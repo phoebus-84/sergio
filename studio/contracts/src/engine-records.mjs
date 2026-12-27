@@ -107,6 +107,9 @@ export const MEDIA_COPIES_DIR = ".cache/media";
 /** The folder of a unit where the cuts its cut replaced are kept (film cut-history.ts). */
 export const CUT_HISTORY_DIR = ".cut/history";
 
+/** The folder of a unit where the lines of its renders wait for a journal that could not be written (film cut-render.ts). */
+export const CUT_JOURNAL_DIR = ".cut/journal";
+
 /** The folder of a unit's steps under way, or left undone (step-record.mjs). */
 export const STEPS_DIR = "journal/steps";
 
@@ -137,7 +140,7 @@ const names = (relative) => relative.split(/[\\/]/).filter(Boolean);
 /** `reviews/references`: a reference's snapshot is anything below it, the folder of one included. */
 const SNAPSHOT = names(REFERENCE_SNAPSHOT_DIR);
 
-const FOLDERS = [["turns", names(TURNS_DIR)], ["turns", ["journal", "turns"]], ["steps", names(STEPS_DIR)], ["media-copies", names(MEDIA_COPIES_DIR)], ["cut-history", names(CUT_HISTORY_DIR)]];
+const FOLDERS = [["turns", names(TURNS_DIR)], ["turns", ["journal", "turns"]], ["steps", names(STEPS_DIR)], ["media-copies", names(MEDIA_COPIES_DIR)], ["cut-history", names(CUT_HISTORY_DIR)], ["cut-work", names(CUT_JOURNAL_DIR)]];
 
 /** Each record by its last names; `*` is any one name, `*.json` any name so ending. */
 const BY_TAIL = [
@@ -232,7 +235,7 @@ export const RECORD_FILES = Object.freeze({ journal: JOURNAL_RELATIVE_PATH, "age
 
 /** Those that are a folder of a level, with all it holds, by their place in it. */
 export const RECORD_FOLDERS = Object.freeze([
-  ["turns", TURNS_DIR], ["turns", "journal/turns"], ["steps", STEPS_DIR], ["media-copies", MEDIA_COPIES_DIR], ["cut-history", CUT_HISTORY_DIR], ["revisions", REVISIONS_DIR], ["locks", LOCKS_DIR],
+  ["turns", TURNS_DIR], ["turns", "journal/turns"], ["steps", STEPS_DIR], ["media-copies", MEDIA_COPIES_DIR], ["cut-history", CUT_HISTORY_DIR], ["cut-work", CUT_JOURNAL_DIR], ["revisions", REVISIONS_DIR], ["locks", LOCKS_DIR],
   ["staging", STAGING_DIR], ["requests", REQUESTS_DIR], ["reference-snapshot", SNAPSHOT.join("/")],
 ]);
 

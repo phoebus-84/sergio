@@ -23,9 +23,10 @@ import {
   checkCut, extractStill, fileIdentitySync, renderCut, renderCutFrame, CutError,
   type Cut, type CutClip as RenderClip, type EffectSpec, type CutProblem as RenderProblem, type RenderCutResult, type RenderProgress, type RenderQuality,
 } from "@av/video-composer";
-import { appendJournalEvent } from "@studio/contracts/src/journal.mjs";
+import { JOURNAL_ACTORS, appendJournalEvent, type JournalActor } from "@studio/contracts/src/journal.mjs";
 import { CUT_TIMELINE_PATH, cutDuration, hasCutErrors, sourceKind, type CutProblem, type CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
 import type { FilmManifest } from "@studio/contracts/src/film.mjs";
+import { CUT_JOURNAL_DIR } from "@studio/contracts/src/engine-records.mjs";
 import { referenceLook, type ReferenceLook } from "@studio/contracts/src/research.mjs";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { placeAsked, takeAway } from "@studio/contracts/src/guarded-write.mjs";
@@ -645,16 +646,13 @@ async function renderHeld(root: string, ref: UnitRef, options: RenderUnitOptions
         }
       }
       if (current && quality === "final" && level !== "episode") {
-        const event: RenderJournalEvent = {
-          type: "deliverable-current-changed", actor: options.actor ?? "pi", episode: ref, correlationId: by.correlationId,
-          data: { renderId, path: `output/${renderId}.mp4`, quality, frames: result.frames, cutRevision: timeline.revision },
-        };
+        const waiting: WaitingLine = { renderId, frames: result.frames, cutRevision: timeline.revision, actor: options.actor ?? "pi", correlationId: by.correlationId };
         // `appendJournalEvent` answers null when the line could not be written, and throws when the event
         // itself is wrong. Neither undoes a render that is made and pointed at; neither goes unsaid.
         let recorded: unknown = null;
         let refused: string | null = null;
         try {
-          recorded = await appendJournalEvent(dir, event);
+          recorded = await appendJournalEvent(dir, lineOf(ref, waiting));
         } catch (error) {
           refused = error instanceof Error ? error.message : String(error);
         }
@@ -664,11 +662,13 @@ async function renderHeld(root: string, ref: UnitRef, options: RenderUnitOptions
             message: `${renderId} is the render of ${unitLabel(ref)}, but the journal refused its record: ${refused}`,
           });
         } else if (recorded === null) {
-          // What is missing is the journal's line. It is kept beside the render and written the next time the unit is rendered.
-          writeAtomically(join(outputDir, `${renderId}${PENDING_JOURNAL}`), serialize(event));
+          // What is missing is the journal's line: what it says is kept, and it is written the next time the unit is rendered.
+          const kept = await makeEngineFolder(dir, ...WAITING_LINES)
+            .then((folder) => inOneGo(root, () => writeAtomically(join(folder, `${renderId}.json`), serialize(waiting), "cut-work")))
+            .then(() => true, () => false);
           warnings.push({
             code: "journal-not-written", path: "$", severity: "warning",
-            message: `${renderId} is the render of ${unitLabel(ref)}, but the journal could not be written: its line is kept in output/${renderId}${PENDING_JOURNAL} and is written at the next render`,
+            message: `${renderId} is the render of ${unitLabel(ref)}, but the journal could not be written: ${kept ? "its line is kept, and is written at the next render" : `nor could its line be kept; output/${renderId}.report.json says what was rendered`}`,
           });
         }
       }
@@ -680,14 +680,60 @@ async function renderHeld(root: string, ref: UnitRef, options: RenderUnitOptions
   });
 }
 
-const PENDING_JOURNAL = ".journal-pending.json";
+// ── The journal's line of a render, when the journal could not be written ───
+// What it says is kept in a folder of the engine's own (contracts
+// engine-records.mjs, `cut-work`), and it says one thing: which render became
+// the film's, the scene's or the shot's. The line is made from it here, of this
+// unit and of this type. Whatever else is there is dropped, and said to the log.
+//
+// An earlier version kept the line itself, whole, in output/, where anyone
+// writes. No file there is read as one, not its own either: nothing tells them
+// apart. It stays where it is and the log says so; the render's own report has
+// what the line would have said.
 
-interface RenderJournalEvent {
-  type: "deliverable-current-changed";
-  actor: NonNullable<RenderUnitOptions["actor"]>;
-  episode: UnitRef;
-  correlationId?: string;
-  data: Record<string, unknown>;
+const WAITING_LINES = CUT_JOURNAL_DIR.split("/");
+/** How an earlier version ended the name of a line it kept in output/. */
+const EARLIER_LINE = ".journal-pending.json";
+
+/** What the journal's line of a render is made from. */
+interface WaitingLine {
+  renderId: string;
+  frames: number;
+  cutRevision: number;
+  /** Who had asked for the render. */
+  actor: JournalActor;
+  correlationId: string;
+}
+
+const lineOf = (unit: UnitRef, { renderId, frames, cutRevision, actor, correlationId }: WaitingLine) => ({
+  type: "deliverable-current-changed" as const, actor, episode: unit, correlationId,
+  data: { renderId, path: `output/${renderId}.mp4`, quality: "final", frames, cutRevision },
+});
+
+/** What waits in the file `name`, or why it is not a render's. Only a regular file is opened. */
+function waitingIn(folder: string, name: string): WaitingLine | string {
+  let said: Partial<Record<keyof WaitingLine, unknown>> | null;
+  try {
+    said = JSON.parse(readRegularFileSync(join(folder, name)).toString("utf-8")) as typeof said;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  const { renderId, frames, cutRevision, correlationId } = said ?? {};
+  const actor = JOURNAL_ACTORS.find((one) => one === said?.actor);
+  const counts = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+  if (typeof renderId !== "string" || !/^final-\d+-[0-9a-f]{8}$/.test(renderId) || name !== `${renderId}.json`) return "it names no final render of its own";
+  if (!counts(frames) || !counts(cutRevision) || !actor || typeof correlationId !== "string" || correlationId === "") return "it does not say what a render's line does";
+  return { renderId, frames, cutRevision, actor, correlationId };
+}
+
+/** The names in a folder of the unit, never through a link that leads out of it; none when it is not there. */
+function namesIn(unitDirectory: string, folder: string): string[] {
+  try {
+    writePlaceSync(unitDirectory, unitDirectory, folder);
+    return readdirSync(folder).sort();
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -696,26 +742,30 @@ interface RenderJournalEvent {
  * left for the next time.
  */
 export async function settleRenderJournal(unitDirectory: string): Promise<string[]> {
-  const outputDir = join(unitDirectory, "output");
-  let names: string[];
-  try {
-    // Its lines are taken away once written: from the unit's own folder alone.
-    writePlaceSync(unitDirectory, unitDirectory, outputDir);
-    names = readdirSync(outputDir).filter((name) => name.endsWith(PENDING_JOURNAL)).sort();
-  } catch {
-    return [];
-  }
+  const { root, unit } = whereUnitIs(unitDirectory);
+  const say = (what: string): void => console.warn(`[render] ${unit ? unitLabel(unit) : basename(unitDirectory)}: ${what}`);
+  const earlier = namesIn(unitDirectory, join(unitDirectory, "output")).filter((name) => name.endsWith(EARLIER_LINE));
+  if (earlier.length > 0) say(`${earlier.map((name) => `output/${name}`).join(", ")} ${earlier.length > 1 ? "are" : "is"} not read: a render's journal line is not kept there any more, and what one says cannot be known to be a render's. The render's report has what it would say; the file can be removed`);
+
   const settled: string[] = [];
-  const { root } = whereUnitIs(unitDirectory);
-  for (const name of names) {
+  const folder = join(unitDirectory, ...WAITING_LINES);
+  for (const name of namesIn(unitDirectory, folder)) {
+    const file = join(folder, name);
     try {
+      const waiting = unit === null || cutLevelOf(root, unit) === "episode" ? "nothing of this unit's waits so" : waitingIn(folder, name);
+      if (typeof waiting === "string") {
+        await inOneGo(root, () => takeAway(file, { own: "cut-work" }));
+        say(`${[...WAITING_LINES, name].join("/")} is no line of a render, and was dropped: ${waiting}`);
+        continue;
+      }
       // Asked for before the line is written: one that could not be taken away would be written again.
-      await inOneGo(root, () => placeAsked(join(outputDir, name)));
-      const written = await appendJournalEvent(unitDirectory, JSON.parse(readFileSync(join(outputDir, name), "utf-8")) as RenderJournalEvent);
-      if (written === null) continue; // still not possible: kept
-      await inOneGo(root, () => takeAway(join(outputDir, name)));
-      settled.push(name.slice(0, -PENDING_JOURNAL.length));
-    } catch { /* a line the journal refuses, or a file that is not one: kept for a person to look at */ }
+      await inOneGo(root, () => placeAsked(file, { own: "cut-work" }));
+      if ((await appendJournalEvent(unitDirectory, lineOf(unit!, waiting))) === null) continue; // still not possible: kept
+      await inOneGo(root, () => takeAway(file, { own: "cut-work" }));
+      settled.push(waiting.renderId);
+    } catch (error) {
+      say(`${[...WAITING_LINES, name].join("/")} waits still: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
   return settled;
 }

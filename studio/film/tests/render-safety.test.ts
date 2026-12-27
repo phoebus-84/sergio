@@ -233,7 +233,7 @@ describe("rendering a film safely", () => {
     const render = await renderUnit(root, sea, { force: true });
     expect(render.current).toBe(true);
     expect(render.warnings.map((w) => w.code)).toContain("journal-not-written");
-    const pending = join(dir, "output", `${render.renderId}.journal-pending.json`);
+    const pending = join(dir, ".cut/journal", `${render.renderId}.json`);
     expect(existsSync(pending)).toBe(true);
     expect(await settleRenderJournal(dir), "still not possible: kept").toEqual([]);
     expect(existsSync(pending)).toBe(true);
@@ -244,5 +244,33 @@ describe("rendering a film safely", () => {
     expect(existsSync(pending)).toBe(false);
     expect(lines().filter((e) => e.type === "deliverable-current-changed" && e.data.renderId === render.renderId)).toHaveLength(1);
     expect(await settleRenderJournal(dir)).toEqual([]);
+  });
+
+  it("makes a waiting line itself, of the unit and of its one type, from what a render keeps; and drops what says anything else, in words to the log", async () => {
+    const dir = unitDir(root, sea);
+    const said = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const waiting = join(dir, ".cut/journal");
+    mkdirSync(waiting, { recursive: true });
+    const before = readFileSync(join(dir, "journal/events.jsonl"), "utf-8");
+    const whole = { renderId: "final-7-0a1b2c3d", frames: 12, cutRevision: 3, actor: "human", correlationId: "step-7" };
+    const put = (name: string, doc: unknown) => writeFileSync(join(waiting, name), typeof doc === "string" ? doc : JSON.stringify(doc));
+    // What else a line could say is not looked at: another's unit, another type, a cost.
+    put("final-7-0a1b2c3d.json", { ...whole, type: "spend-settled", episode: sky, data: { reserveId: "r", cost: { currency: "USD", micros: 0 } } });
+    const wrong: [string, unknown][] = [
+      ["final-8-0a1b2c3d.json", whole], ["preview-8-0a1b2c3d.json", { ...whole, renderId: "preview-8-0a1b2c3d" }], ["final-9-0a1b2c3d.json", "{"], ["final-10-0a1b2c3d.json", "null"],
+      ["final-11-0a1b2c3d.json", { ...whole, renderId: "final-11-0a1b2c3d", actor: "nobody" }], ["final-12-0a1b2c3d.json", { ...whole, renderId: "final-12-0a1b2c3d", frames: "all" }],
+      ["x.json", { type: "spend-settled", actor: "human", episode: sea, data: { reserveId: "r", cost: { currency: "USD", micros: 0 }, basis: "provider" } }],
+    ];
+    for (const [name, doc] of wrong) put(name, doc);
+    expect(await settleRenderJournal(dir)).toEqual(["final-7-0a1b2c3d"]);
+    const lines = readFileSync(join(dir, "journal/events.jsonl"), "utf-8").slice(before.length).split("\n").filter(Boolean).map((line) => JSON.parse(line));
+    expect(lines).toEqual([expect.objectContaining({
+      type: "deliverable-current-changed", actor: "human", episodeRef: sea, correlationId: "step-7",
+      data: { renderId: "final-7-0a1b2c3d", path: "output/final-7-0a1b2c3d.mp4", quality: "final", frames: 12, cutRevision: 3 },
+    })]);
+    expect(readdirSync(waiting)).toEqual([]);
+    const words = said.mock.calls.flat().join("\n");
+    for (const [name] of wrong) expect(words).toContain(`.cut/journal/${name} is no line of a render, and was dropped`);
+    said.mockRestore();
   });
 });

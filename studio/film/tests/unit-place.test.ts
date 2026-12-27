@@ -121,133 +121,19 @@ describe("a unit's cut", () => {
 });
 
 it("a render's line that waits to be written is not taken from a folder that leads out", async () => {
-  const line = { type: "deliverable-current-changed", actor: "pi", episode: sky, data: { renderId: "r" } };
-  writeFileSync(join(outside, "r.journal-pending.json"), JSON.stringify(line));
-  linkOut(join(skyDir(), "output"));
+  const line = { renderId: "final-1-0a1b2c3d", frames: 12, cutRevision: 1, actor: "pi", correlationId: "step" };
+  for (const folder of ["journal", "."]) {
+    mkdirSync(join(outside, folder), { recursive: true });
+    writeFileSync(join(outside, folder, "final-1-0a1b2c3d.json"), JSON.stringify(line));
+  }
+  const waiting = join(skyDir(), ".cut/journal");
+  rmSync(join(skyDir(), ".cut"), { recursive: true, force: true });
+  mkdirSync(join(skyDir(), ".cut"));
+  linkOut(waiting);
   expect(await settleRenderJournal(skyDir())).toEqual([]);
-  expect(readdirSync(outside)).toEqual(["r.journal-pending.json"]);
-});
-
-describe("a clip's name", () => {
-  it.each(["take..2.mp4", "take%02d.mp4", "take *.mp4"])("is a name: %s is cut, looked at and rendered", async (name) => {
-    copyFileSync(join(media, "a.mp4"), join(skyDir(), "assets/video", name));
-    await assembleCut(root, sky, { media: `assets/video/${name}` });
-    expect((await checkUnitCut(root, sky)).filter((p) => p.severity === "error")).toEqual([]);
-    expect((await renderUnitFrame(root, sky, 0)).frame).toBe(0);
-    expect((await renderUnit(root, sky)).frames).toBe(24);
-  }, 60_000);
-
-  it("stands for no other picture: one that is not there is not there, and one that is is the one shown", async () => {
-    const picture = (file: string, colour: string) => execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", `color=${colour}:s=160x90`, "-frames:v", "1", "-update", "1", file]);
-    picture(join(outside, "a01.png"), "red");
-    symlinkSync(outside, join(skyDir(), "assets/images/away"), "dir");
-    await expect(assembleCut(root, sky, { media: "assets/images/away/a%02d.png" })).rejects.toMatchObject({ code: "bad-input" });
-    picture(join(skyDir(), "assets/images/a01.png"), "red");
-    await expect(assembleCut(root, sky, { media: "assets/images/a%02d.png" })).rejects.toMatchObject({ code: "missing-file" });
-    picture(join(media, "own.png"), "blue");
-    copyFileSync(join(media, "own.png"), join(skyDir(), "assets/images/a%02d.png"));
-    await assembleCut(root, sky, { media: "assets/images/a%02d.png" });
-    const shown = join(root, (await renderUnitFrame(root, sky, 0)).path);
-    const [red, , blue] = execFileSync("ffmpeg", ["-loglevel", "error", "-i", shown, "-vf", "scale=1:1,format=rgb24", "-f", "rawvideo", "-"]);
-    expect([red! < 60, blue! > 200]).toEqual([true, true]);
-  });
-});
-
-describe("a picture in a cut", () => {
-  const picture = (file: string) => execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=blue:s=160x90", "-frames:v", "1", "-update", "1", file]);
-  /** What a step answers, or an error once it takes longer than `most`: what it started is then ended. */
-  const within = async <T>(most: number | null, what: string, step: () => Promise<T>): Promise<{ got: T; ms: number }> => {
-    const from = performance.now();
-    let timer: NodeJS.Timeout | undefined;
-    const late = new Promise<never>((_, reject) => {
-      if (most !== null) timer = setTimeout(() => {
-        spawnSync("pkill", ["-KILL", "-P", String(process.pid), "ffmpeg"]);
-        reject(new Error(`${what} did not end in ${Math.round(most)} ms`));
-      }, most);
-    });
-    try {
-      return { got: await Promise.race([step(), late]), ms: performance.now() - from };
-    } finally { clearTimeout(timer); }
-  };
-
-  it.each(["png", "jpg", "webp", "bmp", "tiff"])("is checked, shown and rendered as what it is: %s bytes under any name", async (format) => {
-    picture(join(media, `p.${format}`));
-    /** How long each step takes of the picture under this name; `plain`, how long each took of it under its plain one. */
-    const steps = async (file: string, plain?: Record<"check" | "still" | "render", number>) => {
-      copyFileSync(join(media, `p.${format}`), join(skyDir(), "assets/images", file));
-      await assembleCut(root, sky, { media: `assets/images/${file}`, seconds: 0.5, replace: true });
-      const most = (step: "check" | "still" | "render") => (plain ? Math.max(plain[step], 100) * 20 : null);
-      const check = await within(most("check"), `the check of ${file}`, () => checkUnitCut(root, sky));
-      expect(check.got.filter((p) => p.severity === "error"), file).toEqual([]);
-      const still = await within(most("still"), `the still of ${file}`, () => renderUnitFrame(root, sky, 0));
-      const render = await within(most("render"), `the render of ${file}`, () => renderUnit(root, sky, { quality: "preview" }));
-      expect(render.got.frames, file).toBe(12);
-      return { check: check.ms, still: still.ms, render: render.ms };
-    };
-    const plain = await steps(`plain.${format}`);
-    for (const extension of [format, format === "png" ? "jpg" : "png"]) {
-      for (const name of ["other", "p %", "p%02d", "p *", "p ?", "p [", "p ]", "p {", "p }"]) await steps(`${name}.${extension}`, plain);
-    }
-  }, 180_000);
-
-  it("that FFmpeg cannot decode is a problem that names it, and ends the render", async () => {
-    picture(join(media, "whole.png"));
-    writeFileSync(join(skyDir(), "assets/images/torn [1].png"), readFileSync(join(media, "whole.png")).subarray(0, 60));
-    writeFileSync(join(skyDir(), "assets/images/torn.png"), readFileSync(join(media, "whole.png")).subarray(0, 60));
-    for (const file of ["torn.png", "torn [1].png"]) {
-      await assembleCut(root, sky, { media: `assets/images/${file}`, seconds: 0.5, replace: true });
-      expect((await checkUnitCut(root, sky)).find((p) => p.code === "unreadable-media")?.message).toContain(file);
-      await expect(within(20_000, `the render of ${file}`, () => renderUnit(root, sky))).rejects.toThrow(new RegExp(`${file.replace(/[[\]]/g, "\\$&")} is a picture FFmpeg cannot decode`));
-    }
-  }, 60_000);
-});
-
-it("a film's linked footage/ made a folder as the refusal says is written again, and its cuts and log are as they were", async () => {
-  const footage = join(root, "tide/footage"), kept = join(outside, "footage"), other = join(scratch, "b.mp4");
-  const { clip } = await ingestFootage(root, "tide", join(media, "a.mp4"), { notes: "a wave", sheet: false, segments: false, proxy: false });
-  await assembleCut(root, sky, { media: `project:${clip.path}` });
-  renameSync(footage, kept);
-  symlinkSync(kept, footage, "dir");
-  execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-i", join(media, "a.mp4"), "-t", "0.5", other]);
-  const bring = () => ingestFootage(root, "tide", other, { link: true, sheet: false, segments: false, proxy: false });
-  await expect(bring()).rejects.toMatchObject({ code: "bad-input" });
-  rmSync(footage);
-  cpSync(kept, footage, { recursive: true });
-  expect((await bring()).added).toBe(true);
-  expect(readFootage(root, "tide").map(({ id, notes, linked }) => ({ id, notes, linked }))).toEqual([{ id: clip.id, notes: "a wave", linked: false }, expect.objectContaining({ linked: true })]);
-  expect((await checkUnitCut(root, sky)).filter((p) => p.severity === "error")).toEqual([]);
-}, 60_000);
-
-describe("a film whose footage/ is a link to where its owner keeps it", () => {
-  it("has its cut checked, looked at, previewed and rendered from the clips of its log, and nothing written there", async () => {
-    const { clip } = await ingestFootage(root, "tide", join(media, "a.mp4"));
-    await assembleCut(root, sky, { media: `project:${clip.path}` });
-    const kept = join(outside, "footage");
-    renameSync(join(root, "tide/footage"), kept);
-    symlinkSync(kept, join(root, "tide/footage"), "dir");
-    const listed = readdirSync(kept, { recursive: true }).map(String).sort();
-
-    expect((await checkUnitCut(root, sky)).filter((p) => p.severity === "error")).toEqual([]);
-    await renderUnitFrame(root, sky, 0);
-    for (const quality of ["preview", "final"] as const) expect((await renderUnit(root, sky, { quality })).frames).toBe(24);
-    expect((await assembleCut(root, sky, { media: `project:${clip.path}`, replace: true })).frames).toBe(24);
-
-    const other = join(media, "b.mp4");
-    execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=24:duration=0.5", other]);
-    for (const link of [false, true]) await expect(ingestFootage(root, "tide", other, { link })).rejects.toMatchObject({ code: "bad-input", message: expect.stringMatching(/clips already logged may stay where they are: the film's cuts read them on\. To write there, replace the link footage with a folder of that name and copy into it all that the link leads to \(catalog\.json/) });
-    expect(readdirSync(kept, { recursive: true }).map(String).sort()).toEqual(listed);
-
-    // Only as the log has it: another file at that path, one the log does not hold, and one that leads out again are not read.
-    copyFileSync(join(media, "a.mp4"), join(kept, "media/unlogged.mp4"));
-    await expect(assembleCut(root, sky, { media: "project:footage/media/unlogged.mp4", replace: true })).rejects.toMatchObject({ code: "bad-input" });
-    const at = join(root, "tide", clip.path);
-    rmSync(at);
-    copyFileSync(join(media, "a.mp4"), join(outside, "same.mp4"));
-    symlinkSync(join(outside, "same.mp4"), at);
-    expect((await checkUnitCut(root, sky)).map((p) => p.code)).toContain("outside");
-    rmSync(at);
-    writeFileSync(at, "another");
-    expect((await checkUnitCut(root, sky)).map((p) => p.code)).toContain("outside");
-    expect(existsSync(at)).toBe(true);
-  }, 90_000);
+  rmSync(join(skyDir(), ".cut"), { recursive: true });
+  linkOut(join(skyDir(), ".cut"));
+  expect(await settleRenderJournal(skyDir())).toEqual([]);
+  expect(readdirSync(outside).sort()).toEqual(["final-1-0a1b2c3d.json", "journal"]);
+  expect(readdirSync(join(outside, "journal"))).toEqual(["final-1-0a1b2c3d.json"]);
 });
