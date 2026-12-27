@@ -87,7 +87,7 @@ export interface CutAnswer {
   /** artifacts/cut.json is there, usable or not. */
   exists: boolean;
   hash: CutHash;
-  /** How the cut file differs from what the studio last stored, when it was changed outside the studio's tools (ADR-0073); null when it is the cut the studio stored, or none was recorded. A cut held for it reads `status.state: blocked` until a person keeps it with POST …/cut/accept (refused to the agent's credential, 403 `operator`). */
+  /** How the cut file differs from what the studio last stored, when it was changed outside the studio's tools (ADR-0073); null when it is the cut the studio stored, or none was recorded. A cut the studio stored whose file is not there says so here, with `hash` null and, when a person took it away, `takenAway` (ADR-0116). A cut held for it reads `status.state: blocked` until a person keeps it with POST …/cut/accept (refused to the agent's credential, 403 `operator`). */
   outside: CutDrift | null;
   history: CutHistory;
   /** Only of an answer to a write: the cut was written, and its step back was not kept, or its history was found damaged. Why, in a sentence a person reads. Left out when it was kept. */
@@ -102,7 +102,7 @@ export interface CutAssembled {
   /** artifacts/cut.json is there, usable or not. */
   exists: boolean;
   hash: CutHash;
-  /** How the cut file differs from what the studio last stored, when it was changed outside the studio's tools (ADR-0073); null when it is the cut the studio stored, or none was recorded. A cut held for it reads `status.state: blocked` until a person keeps it with POST …/cut/accept (refused to the agent's credential, 403 `operator`). */
+  /** How the cut file differs from what the studio last stored, when it was changed outside the studio's tools (ADR-0073); null when it is the cut the studio stored, or none was recorded. A cut the studio stored whose file is not there says so here, with `hash` null and, when a person took it away, `takenAway` (ADR-0116). A cut held for it reads `status.state: blocked` until a person keeps it with POST …/cut/accept (refused to the agent's credential, 403 `operator`). */
   outside: CutDrift | null;
   history: CutHistory;
   /** Only of an answer to a write: the cut was written, and its step back was not kept, or its history was found damaged. Why, in a sentence a person reads. Left out when it was kept. */

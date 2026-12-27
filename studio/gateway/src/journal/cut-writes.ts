@@ -29,7 +29,7 @@ import type { FileHistory } from "@studio/contracts/src/file-history.mjs";
 import { FilesBusyError } from "@studio/contracts/src/file-locks.mjs";
 import { CUT_TIMELINE_PATH } from "@studio/contracts/src/cut-timeline.mjs";
 import { realPathOfSync } from "@studio/contracts/src/write-place.mjs";
-import { FilmError, askCutRecord, cutPath, cutUnitDir, holdingCut, onceCutIsFree, putCutWithRecord, unitLabel, type UnitRef } from "@studio/film";
+import { FilmError, askCutRecord, cutPath, cutUnitDir, holdingCut, noteCutTaken, onceCutIsFree, putCutWithRecord, readCutRecord, unitLabel, type UnitRef } from "@studio/film";
 import { unitAt, unitContaining } from "../events/production-watch.js";
 
 /** The unit whose cut file `absolute` is, or null. */
@@ -83,5 +83,16 @@ export const cutRecords = (root: string, by: "person" | "agent", warn?: (message
     keep: (bytes, put) => asRefused(() => putCutWithRecord(root, ref, by, bytes === null ? null : bytes.toString("utf-8"), put, {
       historyNotKept: (why) => warn?.(`the cut at ${put.named}: ${why}`),
     })),
+  };
+};
+
+/** The records of a cut that is taken away (FileHistory `recordGone`): a person's says so in its record; the agent takes none away that has one (contracts doors.mjs). */
+export const cutsGone = (root: string, by: "person" | "agent"): NonNullable<FileHistory["recordGone"]> => ({ target, real }) => {
+  const ref = by === "person" ? cutUnitAt(root, target) ?? cutUnitReading(root, real) : null;
+  if (!ref || !readCutRecord(root, ref)) return null;
+  return {
+    hold: (work) => holdingCut(cutPath(root, ref), unitLabel(ref), work).catch(rethrown),
+    ask: () => asRefused(() => askCutRecord(root, ref)),
+    gone: () => asRefused(() => noteCutTaken(root, ref)),
   };
 };

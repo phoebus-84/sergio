@@ -37,10 +37,19 @@ export interface FileHistory {
    * comes with a folder moved there): the two stand or fall together.
    */
   recordOf?: ((file: { target: string; real: string; folder?: boolean; from?: string }) => FileRecord | null) | undefined;
+  /** The record kept beside a file that is taken away (deleted, moved elsewhere), by where it is: told once it is gone. */
+  recordGone?: ((file: { target: string; real: string }) => GoneRecord | null) | undefined;
   /** The lock's lease and clocks: a test's to give. */
   lockClock?: Pick<LibraryLockOptions, "ttlMs" | "now" | "monotonic">;
   /** Told of a line that could not be written: the change stands. */
   warn?: (message: string) => void;
+}
+
+export interface GoneRecord {
+  ask: () => void;
+  hold?: <T>(work: () => Promise<T>) => Promise<T>;
+  /** Say in the record that the file was taken away, at once, after it was; nothing where it is there. */
+  gone: () => void;
 }
 
 export interface FileRecord {

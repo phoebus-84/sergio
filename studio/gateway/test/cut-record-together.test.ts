@@ -150,8 +150,10 @@ const files = (at = dir(), all: Record<string, string> = {}) => {
 };
 
 describe.each(WAYS)("%s", (what, ready, go, status) => {
+  // Against a lock, a person says it by writing the cut: a folder moved writes none (below).
+  const mine = what === "a cut that comes with its folder" ? "free" : "held";
   it("has its record, by who asked", async () => {
-    await ready("held");
+    await ready(mine);
     const written = await go();
     expect(written.statusCode, written.body).toBe(status);
     const now = readCut(root, SHOT);
@@ -161,7 +163,7 @@ describe.each(WAYS)("%s", (what, ready, go, status) => {
   });
 
   it("is not written where its record cannot be: what was there is back, and the answer says so", async () => {
-    await ready("held");
+    await ready(mine);
     const before = files();
     const history = cutHistory(root, SHOT);
     during.put = () => {
@@ -180,7 +182,7 @@ describe.each(WAYS)("%s", (what, ready, go, status) => {
   });
 
   it("is said to be written, with no record, where what was there could not be put back either", async () => {
-    await ready("held");
+    await ready(mine);
     during.put = () => { rmSync(record(), { force: true, recursive: true }); mkdirSync(join(record(), "in the way"), { recursive: true }); };
     during.back = () => { throw new Error("EIO"); };
     const refused = await go();
@@ -214,6 +216,15 @@ describe.each(WAYS)("%s", (what, ready, go, status) => {
       expect(readCut(root, SHOT).outside).toBeNull();
     });
   }
+});
+
+it("a cut that comes with its folder, and went against a lock while it was away, is held whoever moves the folder, until a person keeps it", async () => {
+  const [, ready, go] = WAYS.find(([what]) => what === "a cut that comes with its folder")!;
+  await ready("held");
+  expect((await go()).statusCode).toBe(200);
+  expect(readCut(root, SHOT).outside).toMatchObject({ held: true, touched: ['clip "held"'] });
+  expect((await ask("POST", `${FILM}/cut/accept`)).statusCode).toBe(200);
+  expect(readCut(root, SHOT).outside).toBeNull();
 });
 
 it("a write and its record are made under the cut's lock: whoever edits the cut comes before both, or after both", async () => {

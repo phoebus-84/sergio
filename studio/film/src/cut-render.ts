@@ -376,7 +376,9 @@ export function cutStatus(root: string, ref: UnitRef, references: ReferenceLook 
   // writer guards its write with 0 (#250).
   const empty = { exists: stored.exists, revision: revisionOf(stored.cut) || null, frames: 0, seconds: 0, clips: 0, tracks: 0 };
   if (!stored.exists) {
-    return { state: "no-cut", reason: `${unitLabel(ref)} has no cut yet (${CUT_TIMELINE_PATH})`, cut: empty, problems: [], final: null, preview: null, children: [] };
+    const { outside } = stored;
+    const now = outside ? { state: outside.held ? "blocked" as const : "no-cut" as const, reason: describeDrift(unitLabel(ref), outside), outside } : { state: "no-cut" as const, reason: `${unitLabel(ref)} has no cut yet (${CUT_TIMELINE_PATH})` };
+    return { ...now, cut: empty, problems: [], final: null, preview: null, children: [] };
   }
   if (!stored.cut || hasCutErrors(stored.problems)) {
     const first = stored.problems.find((p) => p.severity === "error");
@@ -413,7 +415,7 @@ export function cutStatus(root: string, ref: UnitRef, references: ReferenceLook 
 /** Every problem of a unit's cut, its files and its effects included: what a render would refuse or warn about. */
 export async function checkUnitCut(root: string, ref: UnitRef, quality: RenderQuality = "final"): Promise<CutProblem[]> {
   const stored = readCut(root, ref);
-  if (!stored.exists) return [{ code: "no-cut", path: "$", message: `${unitLabel(ref)} has no cut yet`, severity: "error" }];
+  if (!stored.exists) return [{ code: "no-cut", path: "$", message: stored.outside ? describeDrift(unitLabel(ref), stored.outside) : `${unitLabel(ref)} has no cut yet`, severity: "error" }];
   if (!stored.cut || hasCutErrors(stored.problems)) return stored.problems;
   // A change made outside the tools: an error while it is held, a warning
   // until the next write or render takes note of it.

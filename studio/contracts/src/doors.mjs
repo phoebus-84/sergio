@@ -23,6 +23,7 @@ import { PRICE_FILES, REFERENCES_DIR, REFERENCE_SUFFIX, RENDER_DIR, engineRecord
 import { realPathOf } from "./file-place.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
 import { budgetChange, settingsNow, textHeld } from "./budget-said.mjs";
+import { takesKeptCut } from "./cut-kept.mjs";
 import { UNCOUNTED, isCounted, movesRead, whichLibrary } from "./library-moves.mjs";
 import { movedAt, movesOf, movingIn, whichFolder } from "./move-at-once.mjs";
 import { madeAtOnce, madeSoFar } from "./one-at-a-time.mjs";
@@ -256,6 +257,12 @@ export function askForPerson(look, asked, real, own) {
   carryFirst(look, real, named);
 }
 
+/** Throw when the agent would take away the entry at `entry`, or put another in its place, asked as `asked`, and it is a cut that the engine keeps a record or a history of, or the folder it is in (cut-kept.mjs). */
+export function askForCut(asked, entry) {
+  if (!takesKeptCut(entry)) return;
+  throw new DoorRefused("operator", `${asked} is a cut that the engine keeps the record of, with what a person locked in it and its history (ADR-0116): it is a person's to take away, not the agent's. The agent edits it, or takes back its own steps, with the cut's tools. Nothing was changed`, { path: asked });
+}
+
 /** Take in the older spend the agent's change would touch (older-spend.mjs); refused where it cannot be told. */
 function carryFirst(look, real, named, brings = true) {
   try {
@@ -302,7 +309,8 @@ function byName(look, real) {
   const [outer, inner] = CONTAINERS[film ? "film" : "channel"];
   if (names.at(-1) === "settings.yaml" && (parts.length === 2 || (parts[1] === outer && (parts.length === 4 || (parts.length === 6 && parts[3] === inner))))) return "settings";
   if (parts.length === 2 && names[0] === RENDER_DIR && PRICE_FILES.includes(names[1])) return "prices";
-  if (names.at(-1) === "cut-record.json" && names.at(-2) === "artifacts" && (film ? [3, 5, 7].includes(parts.length) : parts.length === 7 && names[1] === outer && names[3] === inner)) return "cut-record";
+  // Of any folder of a project, a unit's or not: one set aside is a unit again when a person brings it back (ADR-0116).
+  if (parts.length > 2 && names.at(-1) === "cut-record.json" && names.at(-2) === "artifacts") return "cut-record";
   return null;
 }
 
@@ -346,6 +354,7 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false, onl
     if (!isCounted(here.moves)) throw new FilesBusyError(UNCOUNTED);
     if (madeSoFar(look.root).alone !== here.seen || movesOf(look.root) !== here.moves) throw new MovedMeanwhile();
   }
+  if (gone && by === "agent" && own !== "cut-record") askForCut(named, real);
   const held = (record) => record !== null && record !== own && !(quiet && record === "settings") && (by === "agent" || !isPersons(record));
   const name = byName(look, real);
   if (held(name)) throw refusal(name, named);

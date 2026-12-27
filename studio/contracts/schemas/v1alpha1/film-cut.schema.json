@@ -212,7 +212,7 @@
         },
         "outside": {
           "oneOf": [{ "$ref": "library-answers.schema.json#/$defs/CutDrift" }, { "type": "null" }],
-          "description": "How the cut file differs from what the studio last stored, when it was changed outside the studio's tools (ADR-0073); null when it is the cut the studio stored, or none was recorded. A cut held for it reads `status.state: blocked` until a person keeps it with POST …/cut/accept (refused to the agent's credential, 403 `operator`)."
+          "description": "How the cut file differs from what the studio last stored, when it was changed outside the studio's tools (ADR-0073); null when it is the cut the studio stored, or none was recorded. A cut the studio stored whose file is not there says so here, with `hash` null and, when a person took it away, `takenAway` (ADR-0116). A cut held for it reads `status.state: blocked` until a person keeps it with POST …/cut/accept (refused to the agent's credential, 403 `operator`)."
         },
         "history": {
           "$ref": "#/$defs/CutHistory"
@@ -261,7 +261,7 @@
         },
         "outside": {
           "oneOf": [{ "$ref": "library-answers.schema.json#/$defs/CutDrift" }, { "type": "null" }],
-          "description": "How the cut file differs from what the studio last stored, when it was changed outside the studio's tools (ADR-0073); null when it is the cut the studio stored, or none was recorded. A cut held for it reads `status.state: blocked` until a person keeps it with POST …/cut/accept (refused to the agent's credential, 403 `operator`)."
+          "description": "How the cut file differs from what the studio last stored, when it was changed outside the studio's tools (ADR-0073); null when it is the cut the studio stored, or none was recorded. A cut the studio stored whose file is not there says so here, with `hash` null and, when a person took it away, `takenAway` (ADR-0116). A cut held for it reads `status.state: blocked` until a person keeps it with POST …/cut/accept (refused to the agent's credential, 403 `operator`)."
         },
         "history": {
           "$ref": "#/$defs/CutHistory"

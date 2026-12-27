@@ -12,6 +12,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { validateFilmCut } from "@studio/contracts/src/film-cut.mjs";
 import { readBudget, reserveSpend, settleSpend } from "@studio/contracts/src/budget.mjs";
 import { createFilm, editCut, filmUnit, type UnitRef } from "@studio/film";
 import { loadConfig } from "../src/config/index.js";
@@ -231,4 +232,126 @@ describe.each(UNITS)("the lock of a cut and the lease of its renders, of $what",
       now = JSON.parse(text()).revision;
     }
   });
+});
+
+describe.each(UNITS)("the file of a cut, of $what", (unit) => {
+  const { ref, level, cut } = unit;
+  const CUT = "artifacts/cut.json";
+  /** A cut with a clip a person locked, at revision 1, and one nobody did. */
+  async function locked() {
+    const s = await studio(unit);
+    expect((await s.ask("person", "PUT", cut, { expectedRevision: 0, ops: [clip("held", { locked: true }), clip("free")] })).status).toBe(200);
+    const now = async (who: Who = "agent") => (await s.ask(who, "GET", cut)).body;
+    return { ...s, now, text: () => s.file(CUT) };
+  }
+  const anew = { expectedRevision: 0, ops: [clip("mine")] };
+
+  it("is not the agent's to delete, move, replace or undo away, by any path; and what is locked in it stays", async () => {
+    const s = await locked();
+    s.put("other.json", JSON.stringify({ ...JSON.parse(s.text()), tracks: [] }));
+    s.put("assets/empty.txt", "");
+    const before = [s.text(), s.file("artifacts/cut-record.json")];
+    const { undo, events } = (await s.ask("agent", "GET", `${level}/journal`)).body;
+    const [parent, inside] = unit.what === "a film" ? [level, ""] : ["/api/channels/lessons/series/physics", "episodes/tides/"];
+    const asks: [string, string, object?][] = [
+      ...[CUT, `./${CUT}`, `assets/../${CUT}`, "artifacts//cut.json"].flatMap((path): [string, string, object?][] => [
+        ["DELETE", `${level}/files?path=${encodeURIComponent(path)}`], ["DELETE", `${level}/files?path=${encodeURIComponent(path)}&recursive=true`],
+        ["POST", `${level}/move`, { from: path, to: "artifacts/old.json" }],
+      ]),
+      ["DELETE", `${parent}/files?path=${encodeURIComponent(inside + CUT)}`], ["POST", `${parent}/move`, { from: inside + CUT, to: `${inside}old.json` }],
+      ["POST", `${level}/move`, { from: "other.json", to: CUT }], ["POST", `${level}/move`, { from: "artifacts", to: "aside" }], ["DELETE", `${level}/files?path=artifacts&recursive=true`],
+      ...(undo ?? []).filter((_: unknown, i: number) => events[i].data.path === CUT).filter(Boolean).map((one: any): [string, string, object?] => [one.method, one.path, one.body]),
+    ];
+    for (const [method, url, body] of asks) {
+      const got = await s.ask("agent", method, url, body);
+      expect(got.status, `${method} ${url} ${JSON.stringify(got.body)}`).toBeGreaterThanOrEqual(400);
+      expect([s.text(), s.file("artifacts/cut-record.json")], `${method} ${url}`).toEqual(before);
+    }
+    const got = await s.ask("agent", "DELETE", `${level}/files?path=${CUT}`);
+    expect([got.status, got.body.error, got.body.details?.path], JSON.stringify(got.body)).toEqual([403, "operator", CUT]);
+    expect(got.body.message).toMatch(/its history/);
+  });
+
+  it("is a person's to take away, in the journal as theirs; what comes after is a new cut that goes on from its revision, and says so before", async () => {
+    for (const way of ["delete", "move"] as const) {
+      const s = await locked();
+      const taken = way === "delete" ? await s.ask("person", "DELETE", `${level}/files?path=${CUT}`) : await s.ask("person", "POST", `${level}/move`, { from: CUT, to: "old-cut.json" });
+      expect(taken.status, JSON.stringify(taken.body)).toBe(200);
+      expect(s.journal().at(-1)).toMatchObject({ type: "file-changed", data: { path: CUT, change: way === "delete" ? "deleted" : "moved", origin: "human" } });
+      const gone = await s.now();
+      expect(gone).toMatchObject({
+        exists: false, cut: null, hash: null, status: { state: "no-cut", reason: expect.stringMatching(/taken away by a person .*revision 1/) },
+        outside: { hash: null, revision: null, held: false, touched: [], recorded: { revision: 1 }, takenAway: { by: "person" } },
+      });
+      expect(validateFilmCut("CutAnswer", gone)).toEqual([]);
+      const made = await s.ask("agent", "PUT", cut, anew);
+      expect([made.status, made.body.cut?.revision, made.body.outside], JSON.stringify(made.body)).toEqual([200, 2, null]);
+      // The cut before is a step back, a person's to take: it brings back what they locked.
+      expect((await s.ask("agent", "POST", `${cut}/undo`, { expectedRevision: 2 })).status).toBeGreaterThanOrEqual(400);
+      const back = await s.ask("person", "POST", `${cut}/undo`, { expectedRevision: 2 });
+      expect(back.body.cut.tracks[0].clips.map(({ id }: { id: string }) => id)).toEqual(["held", "free"]);
+    }
+  });
+
+  it("gone by nobody known, with what a person locked, is held: none is made in its place until a person says so", async () => {
+    const s = await locked();
+    const kept = s.text();
+    rmSync(join(s.dir, CUT));
+    const gone = await s.now();
+    expect(validateFilmCut("CutAnswer", gone)).toEqual([]);
+    expect(gone).toMatchObject({ exists: false, cut: null, outside: { hash: null, held: true, touched: ['clip "held"'], recorded: { revision: 1 } }, status: { state: "blocked", cut: { exists: false, revision: null } } });
+    expect(gone.outside.takenAway).toBeUndefined();
+    for (const body of [anew, { expectedRevision: 1, ops: anew.ops }, { expectedRevision: 0, cut: JSON.parse(kept) }]) {
+      const got = await s.ask("agent", "PUT", cut, body);
+      expect([got.status, got.body.error], JSON.stringify(got.body)).toEqual([409, "outside-change"]);
+    }
+    expect((await s.ask("agent", "POST", `${cut}/accept`)).body.error).toBe("operator");
+    expect(existsSync(join(s.dir, CUT))).toBe(false);
+    // Put in its place through the file's own route by the agent, it is held to what was locked as any file of the cut is.
+    const other = JSON.parse(kept);
+    other.tracks[0].clips.shift();
+    expect((await s.ask("agent", "POST", `${level}/files`, { path: CUT, kind: "file", content: JSON.stringify(other) })).status).toBe(201);
+    expect(await s.now()).toMatchObject({ outside: { held: true } });
+    rmSync(join(s.dir, CUT));
+
+    const said = await s.ask("person", "POST", `${cut}/accept`);
+    expect([said.status, said.body.outside?.held, said.body.outside?.takenAway?.by], JSON.stringify(said.body)).toEqual([200, false, "person"]);
+    expect(s.journal().at(-1)).toMatchObject({ type: "cut-changed", data: { change: "accept", origin: "human", clips: 0 } });
+    expect((await s.ask("agent", "PUT", cut, anew)).body.cut.revision).toBe(2);
+  });
+});
+
+it("a cut's record is a person's to write in a unit set aside too, wherever its folder is; the unit comes back with the one it left with", async () => {
+  const unit = UNITS[0];
+  const s = await studio(unit);
+  const series = "/api/channels/lessons/series/physics";
+  const { cut } = unit;
+  await s.ask("person", "PUT", cut, { expectedRevision: 0, ops: [clip("held", { locked: true }), clip("free")] });
+  const cutNow = JSON.parse(s.file("artifacts/cut.json"));
+  const record = JSON.parse(s.file("artifacts/cut-record.json"));
+  cutNow.tracks[0].clips.shift();
+  const forged = JSON.stringify(cutNow);
+  for (const aside of ["drafts/tides", "episodes/_tides", "episodes/.tides", "kept/by/me"]) {
+    expect((await s.ask("person", "POST", `${series}/move`, { from: "episodes/tides", to: aside })).status, aside).toBe(200);
+    const at = join(s.root, "lessons/series/physics", aside);
+    writeFileSync(join(at, "record.json"), "{}");
+    mkdirSync(join(at, "made"), { recursive: true });
+    writeFileSync(join(at, "made/cut-record.json"), "{}");
+    const asks: [string, string, object?][] = [
+      ["PUT", "files", { path: `${aside}/artifacts/cut-record.json`, content: JSON.stringify({ ...record, cut: cutNow }) }], ["PUT", "files", { path: `${aside}/Artifacts/Cut-Record.json`, content: "{}" }],
+      ["DELETE", `files?path=${aside}/artifacts/cut-record.json`], ["POST", "move", { from: `${aside}/artifacts/cut-record.json`, to: "x.json" }], ["POST", "move", { from: `${aside}/artifacts`, to: `${aside}/a` }],
+      ["DELETE", `files?path=${aside}/artifacts&recursive=true`], ["DELETE", `files?path=${aside}/artifacts/cut.json`], ["POST", "move", { from: `${aside}/artifacts/cut.json`, to: "x.json" }],
+      ["POST", "move", { from: `${aside}/made`, to: `${aside}/made2/artifacts` }], ["POST", "files", { path: "drafts/other/artifacts/cut-record.json", kind: "file", content: "{}" }],
+    ];
+    for (const [method, url, body] of asks) {
+      const got = await s.ask("agent", method, `${series}/${url}`, body);
+      expect([got.status, got.body.error], `${aside} ${method} ${url} ${JSON.stringify(body)} ${JSON.stringify(got.body)}`).toEqual([403, "operator"]);
+    }
+    // The cut itself may be written there, as anywhere, and is told by its record when it is back.
+    expect((await s.ask("agent", "PUT", `${series}/files`, { path: `${aside}/artifacts/cut.json`, content: forged })).status).toBe(200);
+    expect((await s.ask("person", "POST", `${series}/move`, { from: aside, to: "episodes/tides" })).status, aside).toBe(200);
+    expect(JSON.parse(s.file("artifacts/cut-record.json")).cut.tracks[0].clips).toHaveLength(2);
+    // Brought back, not written: whoever moves the folder has not said that the cut in it is theirs.
+    expect((await s.ask("person", "GET", cut)).body, aside).toMatchObject({ outside: { held: true, touched: ['clip "held"'] }, status: { state: "blocked" } });
+  }
 });

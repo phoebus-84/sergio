@@ -166,7 +166,7 @@ function registerCutRoutes(app: FastifyInstance, { root, bus }: CutRouteOptions,
    * before and after, its clips and tracks, and whose credential asked, by
    * the one function that makes the line, the agent's tool's too (ADR-0112).
    */
-  const journalCut = (request: FastifyRequest, ref: UnitRef, change: CutChangeKind, cut: CutTimeline, more: Pick<CutLine, "previousRevision" | "touched" | "step"> = {}) =>
+  const journalCut = (request: FastifyRequest, ref: UnitRef, change: CutChangeKind, cut: CutTimeline | null, more: Pick<CutLine, "previousRevision" | "touched" | "step"> = {}) =>
     journalCutChange(root, ref, { change, cut, origin: originOf(request), ...more }, { warn: (message) => request.log.warn(message) });
 
   /** What a write of a cut says of the history beside it: why its step back was not kept, for the answer, and the log is told (ADR-0112). */
@@ -224,7 +224,7 @@ function registerCutRoutes(app: FastifyInstance, { root, bus }: CutRouteOptions,
       const history = keptOf(request, ref);
       const kept = await whenCutIsFree(root, () => acceptOutsideCut(root, ref, "person", { historyNotKept: history.historyNotKept }));
       const cut = readCut(root, ref).cut;
-      if (kept && cut) {
+      if (kept && (cut || kept.hash === null)) {
         await journalCut(request, ref, "accept", cut, { previousRevision: kept.recorded.revision, touched: kept.touched });
       }
       return cutView(request, ref, history);

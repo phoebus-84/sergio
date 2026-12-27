@@ -41,8 +41,8 @@ export type CutWriter = "agent" | "person" | "assemble";
 export interface OutsideChange {
   /** When the studio accepted it. */
   at: string;
-  /** sha256 of the cut as found. */
-  hash: string;
+  /** sha256 of the cut as found; null for one that was gone. */
+  hash: string | null;
   /** The revision the found cut carries, and the one the store had last written. */
   revision: number | null;
   fromRevision: number;
@@ -62,11 +62,14 @@ export interface CutRecord {
   cut: CutTimeline;
   /** The outside changes accepted so far, newest last; the last twenty. */
   outside?: OutsideChange[];
+  /** A person took the cut away: its file is not there, by their word, and nothing locked in it holds any more. */
+  takenAway?: { by: "person"; at: string };
 }
 
-/** A cut on disk that is not the one the store recorded. */
+/** A cut on disk that is not the one the store recorded, or is not there. */
 export interface CutDrift {
-  hash: string;
+  /** Null when the cut's file is gone. */
+  hash: string | null;
   revision: number | null;
   recorded: { revision: number; by: CutRecord["by"]; at: string };
   /** What a person had locked that the change went against. */
@@ -74,6 +77,8 @@ export interface CutDrift {
   mode: AgentMode;
   /** Whether the studio builds no further on this cut until a person keeps it. */
   held: boolean;
+  /** Of a cut that is gone: a person took it away. Left out when nobody said so. */
+  takenAway?: { by: "person"; at: string };
 }
 
 export const recordPath = (root: string, ref: UnitRef): string => join(cutUnitDir(root, ref), CUT_RECORD_PATH);
@@ -148,12 +153,27 @@ export function lockedTouched(before: CutTimeline, after: CutTimeline | null): s
   return touched;
 }
 
+/** What the cut last recorded holds whoever comes after to: nothing, once a person took it away. */
+const holdsTo = (record: CutRecord): CutTimeline => (record.takenAway ? { ...record.cut, tracks: [] } : record.cut);
+
+/** What a cut that is recorded, and whose file is not there, says: null when none was recorded. */
+export function goneSince(record: CutRecord | null, mode: () => AgentMode): CutDrift | null {
+  if (!record) return null;
+  const touched = lockedTouched(holdsTo(record), null);
+  const chosen = mode();
+  return {
+    hash: null, revision: null, recorded: { revision: record.revision, by: record.by, at: record.at },
+    touched, mode: chosen, held: chosen === "guarded" && touched.length > 0,
+    ...(record.takenAway ? { takenAway: { by: "person", at: record.takenAway.at } } : {}),
+  };
+}
+
 /** The difference between a cut on disk and its record, or null when they agree or nothing was recorded. */
 export function driftOf(
   record: CutRecord | null, hash: string | null, cut: CutTimeline | null, mode: () => AgentMode,
 ): CutDrift | null {
-  if (!record || hash === null || record.hash === hash) return null;
-  const touched = lockedTouched(record.cut, cut);
+  if (!record || hash === null || (record.hash === hash && !record.takenAway)) return null;
+  const touched = lockedTouched(holdsTo(record), cut);
   const chosen = mode();
   return {
     // Only a revision a cut can have; a word or a fraction found on disk is none (#249).
@@ -167,6 +187,12 @@ export function driftOf(
 
 /** One sentence on a drift, for a status line or a refusal. */
 export function describeDrift(label: string, drift: CutDrift): string {
+  if (drift.takenAway) return `the cut of ${label} was taken away by a person on ${drift.takenAway.at.slice(0, 10)}, at revision ${drift.recorded.revision}: the next one is a new cut, and goes on from that revision`;
+  if (drift.hash === null) {
+    const gone = `the cut of ${label} is gone since revision ${drift.recorded.revision}, taken away by none of the studio's tools`;
+    if (!drift.held) return `${gone}: the next one is a new cut, and goes on from that revision`;
+    return `${gone}, and with it what a person locked (${drift.touched.slice(0, 5).join(", ")}${drift.touched.length > 5 ? ` and ${drift.touched.length - 5} more` : ""}). None is made in its place until a person puts it back, writes another, or keeps it gone`;
+  }
   const since = `the cut of ${label} was changed outside the studio's tools since revision ${drift.recorded.revision}`;
   if (drift.touched.length === 0) return `${since}; nothing a person locked was touched`;
   const what = `${drift.touched.slice(0, 5).join(", ")}${drift.touched.length > 5 ? ` and ${drift.touched.length - 5} more` : ""}`;
