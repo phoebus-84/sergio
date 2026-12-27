@@ -11,6 +11,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { EPISODE_SECTIONS_ROUTES, validateEpisodeSections } from "@studio/contracts/src/episode-sections.mjs";
 import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
 import { validateGatewayEvent } from "@studio/contracts/src/gateway-events.mjs";
+import { writeEditTimeline } from "@studio/episode";
 import { editSpec, specEpisode } from "@studio/episode/testing";
 import { registerErrorHandler } from "../src/errors/middleware.js";
 import { createEvent, EventBus, type GatewayEvent } from "../src/events/bus.js";
@@ -156,5 +157,19 @@ describe("sections.changed", () => {
     rmSync(join(dir(), "output", "sections", "poem.mp4"));
     changed(of("output/sections/poem.mp4"));
     expect(await heard(2)).toEqual({ unit: "sample/poetry/morning", sections: [{ id: "poem", state: "missing", rendering: false }] });
+  });
+
+  it("names the one that changed, and not the others", async () => {
+    writeEditTimeline(dir(), { episodeRef: REF });
+    const file = join(dir(), "artifacts", "edit-timeline.json");
+    const doc = JSON.parse(readFileSync(file, "utf-8"));
+    doc.sections = [{ id: "first", from: 0, duration: 100 }, { id: "second", from: 100, duration: doc.durationInFrames - 100 }];
+    writeFileSync(file, JSON.stringify(doc));
+    put("output/sections/first.mp4", "a file");
+    changed(of("output/sections/first.mp4"));
+    expect(await heard(1)).toEqual({ unit: "sample/poetry/morning", sections: [{ id: "first", state: "stale", rendering: false }, { id: "second", state: "missing", rendering: false }] });
+    put("output/sections/second.mp4", "a file");
+    changed(of("output/sections/second.mp4"));
+    expect(await heard(2)).toEqual({ unit: "sample/poetry/morning", sections: [{ id: "second", state: "stale", rendering: false }] });
   });
 });

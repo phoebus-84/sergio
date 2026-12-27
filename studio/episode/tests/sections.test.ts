@@ -202,7 +202,10 @@ describe("a section whose inputs changed is not current, and says why", () => {
 
   it("a picture written over in its place, its date put back", async () => {
     const picture = at("assets", "images", "cat.png");
-    const { size, atime, mtime } = statSync(picture);
+    // A whole second: a date put back by its milliseconds would be another.
+    utimesSync(picture, 1_700_000_000, 1_700_000_000);
+    const identity = () => { const { size, mtimeNs, ino } = statSync(picture, { bigint: true }); return [size, mtimeNs, ino]; };
+    const before = identity();
     anHourOn();
     expect(await states()).toEqual(CURRENT);
     writeFileSync(picture, "y".repeat(size));
@@ -258,13 +261,39 @@ describe("a section whose inputs changed is not current, and says why", () => {
   });
 });
 
-describe("a section's record is the engine's, and its name is of a file of its own", () => {
-  const forged = () => {
-    // The cat's section is stale; its record is made to say otherwise in every way a file can be put there.
-    copyPicture("cat", "saucer");
-    editSpec(dir(), (spec) => { spec.data.panels[2].assetId = "saucer"; });
-  };
 
+  it("a file a person put in the timeline by hand, which the spec names nowhere: a picture, a sound, or one kept outside the library", async () => {
+    const { writeEditTimeline } = await import("../src/episode-render.js");
+    writeEditTimeline(dir(), opts);
+    const path = at("artifacts", "edit-timeline.json");
+    const doc = JSON.parse(readFileSync(path, "utf-8"));
+    const [picture, sound] = [at("assets", "mine.png"), at("assets", "mine.wav")];
+    writeFileSync(picture, "a picture");
+    writeFileSync(sound, "a sound");
+    doc.assets.mine = { path: "assets/mine.png", hash: sha256(readFileSync(picture)), kind: "image" };
+    doc.assets["mine-heard"] = { path: "assets/mine.wav", hash: sha256(readFileSync(sound)), kind: "audio" };
+    doc.tracks.push({ id: "mine", type: "visual", z: 30, items: [{ id: "mine", from: 210, duration: 10, kit: { name: "still", version: "1.0.0" }, props: { src: { $asset: "mine" } } }] });
+    doc.tracks.push({ id: "mine-heard", type: "audio", items: [{ id: "mine-heard", from: 110, duration: 10, asset: "mine-heard" }] });
+    writeFileSync(path, JSON.stringify(doc));
+    expect((await render()).rendered.map(({ id }) => id)).toEqual(["cup", "cat"]);
+    expect(await states()).toEqual(CURRENT);
+    writeFileSync(picture, "another picture");
+    writeFileSync(sound, "another sound");
+    expect((await read()).map(codes)).toEqual([[], ["narration"], ["picture"]]);
+    writeFileSync(picture, "a picture");
+    writeFileSync(sound, "a sound");
+    expect(await states()).toEqual(CURRENT);
+    // The same bytes, through a link that leads out: a render would not read them.
+    const outside = `${root}-outside.png`;
+    renameSync(picture, outside);
+    symlinkSync(outside, picture);
+    try {
+      expect(codes(await one("cat"))).toEqual(["picture"]);
+    } finally {
+      rmSync(outside);
+    }
+  });
+describe("a section's record is the engine's, and its name is of a file of its own", () => {
   it("no tool of the agent's, and no person's route, writes, links, moves or takes away in the folder", async () => {
     const before = all();
     const aside = at("aside.json");
@@ -324,8 +353,8 @@ describe("a section's record is the engine's, and its name is of a file of its o
   });
 
   it("another's record, another's file, or a record that is a link says nothing for it", async () => {
-    forged();
-    expect((await one("cat")).state).toBe("stale");
+    // Asked of a section that is current: each of these alone is why it no longer is.
+    expect(await one("cat")).toMatchObject({ state: "current" });
     const mine = readFileSync(record("cat"));
     const place = record("cat");
     const doc = JSON.parse(mine.toString());
@@ -340,6 +369,7 @@ describe("a section's record is the engine's, and its name is of a file of its o
       "a record of other bytes": () => writeFileSync(place, JSON.stringify({ ...doc, file: { ...doc.file, hash: `sha256:${"0".repeat(64)}` } })),
       "a second name of another file": () => { unlinkSync(file("cat")); linkSync(file("opening"), file("cat")); },
     })) {
+      "a record of another section, of these bytes": () => writeFileSync(place, JSON.stringify({ ...doc, section: "opening" })),
       cpSync(join(dirOf(made), "output"), at("output"), { recursive: true, force: true });
       rmSync(at(".cut"), { recursive: true });
       cpSync(join(dirOf(made), ".cut"), at(".cut"), { recursive: true });

@@ -93,6 +93,21 @@ describe("the parts of an episode, laid end to end", () => {
     expect(shown.filter((level, frame) => Math.abs(level - levelAt(barred, frame)) > 1)).toEqual([]);
   });
 
+  it("an item that is there from a piece's last frame, and one that ends before a piece, are where they are", async () => {
+    // The first part is drawn as 0 to 30 and 30 to 47, the second from 47 to 60 and on.
+    const flashing = { ...timeline, tracks: [...timeline.tracks, { id: "flash", type: "visual", z: 3, items: [still("at-the-end", 46, 1), still("from-the-last", 59, 9), still("to-the-first", 24, 7)] }] };
+    const { files } = await drawAll("flashing", {}, flashing);
+    expect(levelsOf(...files).flatMap((level, frame) => (Math.abs(level - levelAt(flashing, frame)) > 1 ? [frame] : []))).toEqual([]);
+  });
+
+  it("at two frames a second, whose segments are too short to join", async () => {
+    const slow = { ...timeline, fps: 2, durationInFrames: 29, tracks: [{ id: "main", type: "visual", z: 0, items: [still("a", 0, 11), still("b", 11, 18)] }], sections: [{ id: "one", from: 0, duration: 13 }, { id: "two", from: 13, duration: 15 }] };
+    const { files, parts } = await drawAll("slow", { step: 2 }, slow);
+    expect(parts.map(({ id, duration }) => [id, duration])).toEqual([["one", 13], ["two", 15], ["after-two", 1]]);
+    expect(levelsOf(...files).flatMap((level, frame) => (Math.abs(level - levelAt(slow, frame)) > 1 ? [frame] : []))).toEqual([]);
+    for (const [i, part] of parts.entries()) expect(await wrongPicture(files[i]!, slow, part)).toBeNull();
+  });
+
   it("a file with a frame too many, or too few, is not the part", async () => {
     const { files, parts } = await drawAll("counted");
     expect(await wrongPicture(files[0]!, timeline, { from: 0, duration: 46 })).toBe("the file has 47 frames, not 46");
@@ -122,9 +137,14 @@ describe("the parts of a timeline", () => {
     expect(partsOf({ durationInFrames: 90, sections: [{ id: "a", from: 10, duration: 20 }, { id: "b", from: 40, duration: 40 }] }).map(({ id, from, duration }) => [id, from, duration]))
       .toEqual([["before-a", 0, 10], ["a", 10, 20], ["before-b", 30, 10], ["b", 40, 40], ["after-b", 80, 10]]);
   });
-  it("never two that would be one file", () => {
-    expect(() => partsOf({ durationInFrames: 20, sections: [{ id: "Cup", from: 0, duration: 10 }, { id: "cup", from: 10, duration: 10 }] })).toThrow(/"Cup" and "cup" cannot each have a file/);
-    expect(() => partsOf({ durationInFrames: 20, sections: [{ id: "before-b", from: 0, duration: 5 }, { id: "b", from: 10, duration: 10 }] })).toThrow(/cannot each have a file/);
+  it("be it one frame", () => {
+    expect(partsOf({ durationInFrames: 30, sections: [{ id: "a", from: 1, duration: 9 }, { id: "b", from: 11, duration: 18 }] }).map(({ id, from, duration }) => [id, from, duration]))
+      .toEqual([["before-a", 0, 1], ["a", 1, 9], ["before-b", 10, 1], ["b", 11, 18], ["after-b", 29, 1]]);
+  });
+  it("two that would be one file are both refused, and no other is", () => {
+    const refused = (sections: { id: string; from: number; duration: number }[]) => partsOf({ durationInFrames: 30, sections }).filter((part) => part.refused).map(({ id }) => id);
+    expect(refused([{ id: "Cup", from: 0, duration: 10 }, { id: "cup", from: 10, duration: 10 }, { id: "cat", from: 20, duration: 10 }])).toEqual(["Cup", "cup"]);
+    expect(refused([{ id: "before-b", from: 0, duration: 5 }, { id: "b", from: 10, duration: 20 }])).toEqual(["before-b", "before-b"]);
   });
 });
 
@@ -146,6 +166,41 @@ describe("what a part is made from", () => {
     // The first picture ends in the second section, and may draw by how long it stays.
     expect(whyStale(of(silent, "two"), of(longer, "two"), under, under).map(({ code }) => code)).toEqual(["spec"]);
     for (const id of ["before-three", "three", "four"]) expect(whyStale(of(silent, id), of(longer, id), under, under), id).toEqual([]);
+  });
+
+  it("is each thing by which it would be drawn otherwise", () => {
+    const changed = (edit: (doc: any) => void, id = "two") => {
+      const other = structuredClone(timeline);
+      edit(other);
+      return whyStale(of(timeline, id), of(other, id), under, under).map(({ code }) => code);
+    };
+    const [main, over] = [0, 1];
+    expect(changed(() => undefined)).toEqual([]);
+    for (const [what, edit] of Object.entries<(doc: any) => void>({
+      "its width": (doc) => { doc.resolution.width = 128; }, "its height": (doc) => { doc.resolution.height = 72; }, "its frame rate": (doc) => { doc.fps = 25; },
+      "its safe zone": (doc) => { doc.profile.safeZone.top = 4; }, "its profile": (doc) => { doc.profile.id = "another"; },
+    })) expect(changed(edit), what).toEqual(["format"]);
+    for (const [what, edit] of Object.entries<(doc: any) => void>({
+      "an item one frame later": (doc) => { doc.tracks[over].items[0].from += 1; },
+      "an item one frame longer": (doc) => { doc.tracks[over].items[0].duration += 1; },
+      "a transition in": (doc) => { doc.tracks[main].items[1].transitionIn.duration = 6; }, "no transition in": (doc) => { delete doc.tracks[main].items[1].transitionIn; },
+      "a transition out": (doc) => { doc.tracks[main].items[1].transitionOut = { type: "crossfade", duration: 6 }; },
+      "another kit": (doc) => { doc.tracks[over].items[0].kit = { name: "clip", version: "1.0.0" }; }, "other props": (doc) => { doc.tracks[over].items[0].props.fit = "contain"; },
+      "what is over what": (doc) => { doc.tracks[over].z = -1; }, "an item less": (doc) => { doc.tracks[over].items.shift(); },
+    })) expect(changed(edit), what).toEqual(["spec"]);
+  });
+
+  it("is of what is under it alone, to the frame", () => {
+    // The part is frames 47 to 121.
+    const beside = (from: number, duration: number) => {
+      const doc = structuredClone(timeline);
+      doc.tracks[0].items = [];
+      doc.tracks[1].items = [still("near", from, duration)];
+      doc.tracks[2].items = [{ id: "v", from, duration, asset: "voice" }];
+      const { items, narration } = of(doc, "two");
+      return [items.length, narration.length];
+    };
+    expect([beside(40, 7), beside(40, 8), beside(121, 5), beside(122, 5)]).toEqual([[0, 0], [1, 1], [1, 1], [0, 0]]);
   });
 
   it("is what a kit says a stretch of it reads, and not the rest of an item that is under every part", () => {
