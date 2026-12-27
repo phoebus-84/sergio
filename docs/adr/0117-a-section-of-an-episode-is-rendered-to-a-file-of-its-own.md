@@ -128,6 +128,12 @@ that render still is what the shot would give. A section had neither.
    once, whoever asks at the same time; before a machine is paid for; through no
    link; and up to a number of files and of seconds. What could not all be taken
    away leaves no mark, is said, and nothing is drawn: the next goes on from there.
+   **Nor is a mark left while one of the eleven, a name on the way to one, or
+   `.locks` is a link or a file**: what is behind it was not taken away. The render,
+   the sheet or the section is refused, whichever of the folders it would use,
+   and names the one (`ENGINE_FOLDER`). A person then takes the link, or the file,
+   away on the disk, and asks again. A folder they put back in its place is
+   emptied with the others.
    Reading takes nothing away: with no mark, no section's record is believed, by
    the answers (`stale`, for `record`: what its file was made from is not known)
    nor by the freeing of space, which then leaves its file and names it, asked at the

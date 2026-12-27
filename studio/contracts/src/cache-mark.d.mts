@@ -14,5 +14,5 @@ export declare class CacheNotEmptied extends Error {
 }
 /** Whether what is kept in the folder of the unit at `dir` was kept under this guard. Only read. */
 export declare function isCacheMarked(dir: string): Promise<boolean>;
-/** Have the unit at `dir`, of the library at `root`, marked, what is there already taken away first. Throws CacheNotEmptied where it cannot be, and FilesBusyError where another change holds the unit. */
+/** Have the unit at `dir`, of the library at `root`, marked, what is there already taken away first. Throws CacheNotEmptied where it cannot be, EngineFolderRefused (ENGINE_FOLDER) where one of those folders, a name on the way to one, or `.locks` is a link or a file, and FilesBusyError where another change holds the unit. */
 export declare function markCache(root: string, dir: string, most?: { files: number; ms: number }): Promise<void>;

@@ -46,6 +46,28 @@ export class CacheNotEmptied extends Error {
   }
 }
 
+/** A folder the mark is in, or speaks for, is a link or a file, at `place` in the unit: refused as every folder of the engine's is (engine-folder.mjs), by its place and by where it is mended. */
+function notAFolder(place) {
+  const error = new EngineFolderRefused(place);
+  error.message = `${place} is not a folder of its own: it is a link, or a file, where the engine keeps ${place === LOCKS_DIR ? "its locks" : "what is drawn, or what it was drawn from"}. Nothing was drawn. Take it away on the disk, and ask again`;
+  return error;
+}
+
+/** Throw for the first of those folders, or of the names on the way to one, that is there and is no folder. What is behind a link is not looked at, and one put back would be believed by a mark left meanwhile. */
+async function requireFolders(unit) {
+  for (const place of [LOCKS_DIR, ...MARKED_FOLDERS]) {
+    const names = place.split("/");
+    for (let i = 1; i <= names.length; i += 1) {
+      const stat = await fs.lstat(path.join(unit, ...names.slice(0, i))).catch((error) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+      if (stat === null) break;
+      if (!stat.isDirectory()) throw notAFolder(names.slice(0, i).join("/"));
+    }
+  }
+}
+
 /** Whether what is kept in the folder of the unit at `dir` was kept under this guard. Only read; whatever is no mark that can be read, a link and a folder at its name included, is none. */
 export async function isCacheMarked(dir) {
   try {
@@ -78,8 +100,9 @@ async function empty(at, one) {
  * already is taken away first, once, whoever asks at the same time, in this
  * process or another. Asked before anything kept there is used or added to.
  * Throws CacheNotEmptied where it cannot be, and the mark is not left; what is
- * gone by then was to go. A name of these folders that is a link is left as it
- * is: nothing is read through one, nor written.
+ * gone by then was to go. Where one of these folders, or a name on the way to
+ * one, is a link or a file, throws EngineFolderRefused: nothing is taken away,
+ * and no mark is left while it is there.
  *
  * `most` is a test's to give.
  */
@@ -95,12 +118,10 @@ export async function markCache(root, dir, most = MOST) {
       gone += 1;
     };
     try {
+      await requireFolders(real);
       const locks = await makeEngineFolder(real, LOCKS_DIR);
       for (const place of MARKED_FOLDERS) {
-        const at = await engineFolder(real, ...place.split("/")).catch((error) => {
-          if (error instanceof EngineFolderRefused) return null;
-          throw error;
-        });
+        const at = await engineFolder(real, ...place.split("/"));
         if (at !== null) await empty(at, one);
       }
       const mark = path.join(locks, path.basename(CACHE_MARK_PATH));
@@ -118,7 +139,7 @@ export async function markCache(root, dir, most = MOST) {
         await fs.rm(temporary, { force: true }).catch(() => undefined);
       }
     } catch (error) {
-      if (error instanceof CacheNotEmptied) throw error;
+      if (error instanceof CacheNotEmptied || error instanceof EngineFolderRefused) throw error;
       await held.check();
       throw new CacheNotEmptied(error.message.replaceAll(`${real}${path.sep}`, ""));
     }

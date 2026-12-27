@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CACHE_MARK_PATH, isCacheMarked, MARKED_FOLDERS } from "@studio/contracts/src/cache-mark.mjs";
 import { validateEpisodeSections } from "@studio/contracts/src/episode-sections.mjs";
@@ -117,6 +117,24 @@ describe("in an episode with no mark", () => {
     expect(seen).toEqual([]);
     expect(await states()).toEqual([["current", []], ["current", []], ["current", []]]);
     expect((await draw()).kept).toEqual(["opening", "cup", "cat"]);
+  });
+
+  it.each([".cache/remotion-sections", ".cut/sections"])("a render does not vouch for %s while it is a link: put back, what is there is not taken", async (place) => {
+    await renderSections(dirOf(root), { episodeRef: REF, env: {}, open: fakeSegments().open });
+    rmSync(at(CACHE_MARK_PATH));
+    plant();
+    const aside = join(root, "aside");
+    renameSync(at(place), aside);
+    symlinkSync(aside, at(place), "junction");
+    await expect(renderEpisode(dirOf(root), { episodeRef: REF })).rejects.toMatchObject({ code: "ENGINE_FOLDER", message: expect.stringMatching(new RegExp(`^${place} is not a folder of its own.*on the disk`)) });
+    expect([found, await isCacheMarked(dirOf(root))]).toEqual([[], false]);
+    rmSync(at(place));
+    renameSync(aside, at(place));
+    expect((await readSections(dirOf(root), { episodeRef: REF })).sections.map(({ state }) => state)).toEqual(["stale", "stale", "stale"]);
+    let seen: string[] | null = null;
+    const again = fakeSegments(({ cacheDir }) => { seen ??= Object.keys(filesBelow(cacheDir)).filter((name) => name.includes("aaaa")); });
+    expect((await renderSections(dirOf(root), { episodeRef: REF, env: {}, open: again.open })).rendered).toHaveLength(3);
+    expect(seen).toEqual([]);
   });
 
   it("a section never rendered, whose record is there with its file, is not said to be current by them", async () => {

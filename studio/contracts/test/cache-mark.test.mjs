@@ -78,23 +78,54 @@ test("a link, a folder, what cannot be read, an earlier guard and another record
   assert.equal(await isCacheMarked(dir), true, "one left by a later guard is one");
 });
 
-test("nothing is taken away through a link, and none is written through one", async (t) => {
+/** The names a mark speaks for, and those on the way to them. */
+const PLACES = [...new Set(MARKED_FOLDERS.flatMap((folder) => folder.split("/").map((_, i, names) => names.slice(0, i + 1).join("/"))))];
+
+test("no mark is left while a folder it speaks for, or one on the way, is a link or a file: it is said which, nothing goes, and what is put back is emptied", async (t) => {
+  assert.equal(PLACES.length, 15);
+  for (const place of PLACES) {
+    for (const what of ["a link", "a link to nothing", "a file"]) {
+      const { root, dir, read, mark } = await unit(t);
+      const [at, aside] = [path.join(dir, place), path.join(root, "aside")];
+      await fs.rename(at, aside);
+      if (what === "a file") await fs.writeFile(at, "x");
+      else await fs.symlink(what === "a link" ? aside : path.join(root, "nowhere"), at);
+      const before = [await read(), await fs.readdir(aside, { recursive: true })];
+      await assert.rejects(markCache(root, dir), (error) => {
+        assert.equal(error.code, "ENGINE_FOLDER", `${place}, ${what}`);
+        assert.ok(error.message.startsWith(`${place} is not a folder of its own: it is a link, or a file`), error.message);
+        assert.match(error.message, /Nothing was drawn\. Take it away on the disk, and ask again$/);
+        return true;
+      });
+      assert.equal(await isCacheMarked(dir), false, `${place}, ${what}`);
+      assert.deepEqual([await read(), await fs.readdir(aside, { recursive: true })], before, `${place}, ${what}`);
+      // Put back as it was: what is in it is believed no more than before.
+      await fs.rm(at);
+      await fs.rename(aside, at);
+      await markCache(root, dir);
+      assert.deepEqual(await read(), [...KEPT, path.relative(dir, mark).split(path.sep).join("/")].sort(), `${place}, ${what}`);
+    }
+  }
+});
+
+test("a link within one of the folders goes, and what it leads to stays", async (t) => {
   const { root, dir, read } = await unit(t);
   const elsewhere = path.join(root, "elsewhere");
   await fs.mkdir(elsewhere);
   await fs.writeFile(path.join(elsewhere, "theirs.mp4"), "theirs");
-  await fs.rm(path.join(dir, ".cache/remotion/video"), { recursive: true });
-  await fs.symlink(elsewhere, path.join(dir, ".cache/remotion/video"));
   await fs.symlink(elsewhere, path.join(dir, ".cache/remotion/segments/within"));
-  await fs.rm(path.join(dir, ".cache/remotion-sections"), { recursive: true });
-  await fs.symlink(elsewhere, path.join(dir, ".cache/remotion-sections"));
   await markCache(root, dir);
   assert.deepEqual(await fs.readdir(elsewhere), ["theirs.mp4"]);
-  assert.deepEqual((await read()).filter((name) => name.startsWith(".cache/remotion")), [".cache/remotion-sections", ".cache/remotion/notes.txt", ".cache/remotion/video"]);
+  assert.deepEqual(await read(), [...KEPT, CACHE_MARK_PATH].sort());
+});
+
+test("a `.locks` that is a link holds no mark, and none is left through it: it is named first, with where it is taken away", async (t) => {
+  const { root, dir } = await unit(t);
+  await markCache(root, dir);
   await fs.rename(path.join(dir, ".locks"), path.join(dir, "kept"));
   await fs.symlink(path.join(dir, "kept"), path.join(dir, ".locks"));
   assert.equal(await isCacheMarked(dir), false, "a mark is not read through a link");
-  await assert.rejects(markCache(root, dir), { code: "RENDER_CACHE", message: /\.locks/ });
+  await assert.rejects(markCache(root, dir), { code: "ENGINE_FOLDER", message: ".locks is not a folder of its own: it is a link, or a file, where the engine keeps its locks. Nothing was drawn. Take it away on the disk, and ask again" });
 });
 
 test("what could not all be taken away leaves no mark and says so, and the next goes on from there", async (t) => {

@@ -337,7 +337,7 @@ describe("a batch of episodes on one rented machine start", () => {
     mkdirSync(join(dir, "elsewhere"));
     symlinkSync(join(dir, "elsewhere"), locks, "junction");
     const result = await batchTool({ channel: CH, series: SER, machine: "cloud-render" });
-    expect(result.content[0]!.text).toMatch(/ep-a: ❌ not rendered \(nothing started for it\): RENDER_CACHE: /);
+    expect(result.content[0]!.text).toMatch(/ep-a: ❌ not rendered \(nothing started for it\): ENGINE_FOLDER: \.locks is not a folder of its own/);
     expect(runs()).toHaveLength(0);
     expect((await ledger("ep-a")).rentedMachines).toHaveLength(0);
     rmSync(locks);
