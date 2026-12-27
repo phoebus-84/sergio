@@ -118,9 +118,9 @@ describe.skipIf(process.platform !== "linux")("in a folder held open", () => {
 });
 
 it("a folder of .git that git's own upkeep takes away while it is looked at is no matter", () => {
-  const git = (...args: string[]) => execFileSync("git", ["-C", channel(), ...args], { encoding: "utf-8", input: "an object" }).trim();
-  git("init", "-q");
-  const gone = join(channel(), ".git", "objects", git("hash-object", "-w", "--stdin").slice(0, 2));
+  execFileSync("git", ["-C", channel(), "init", "-q"]);
+  const id = execFileSync("git", ["-C", channel(), "hash-object", "-w", "notes/one.md"], { encoding: "utf-8" });
+  const gone = join(channel(), ".git", "objects", id.slice(0, 2));
   calls.before = (name, at) => { if (name === "readdirSync" && at === gone) fs.rmSync(gone, { recursive: true }); };
   libraryGit(channel());
   expect(fs.existsSync(gone)).toBe(false);
