@@ -18,10 +18,17 @@ export function clipped(text, bytes) {
   return `${new TextDecoder().decode(start.subarray(0, bytes - 3), { stream: true })}…`;
 }
 
+/** Characters that a reader does not see, or that end a line or turn its direction: a key can hold any. */
+const UNSEEN = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g;
+
+/** `text` on one line, with every such character written as its escape (`\u000a`), up to `bytes`. */
+export const oneLine = (text, bytes) =>
+  clipped(text.slice(0, bytes + 1).replace(UNSEEN, (each) => `\\u${each.charCodeAt(0).toString(16).padStart(4, "0")}`), bytes);
+
 const short = (problem) => ({
   ...problem,
-  message: clipped(problem.message, PROBLEMS_SAID.message),
-  ...(problem.path === undefined ? {} : { path: clipped(problem.path, PROBLEMS_SAID.path) }),
+  message: oneLine(problem.message, PROBLEMS_SAID.message),
+  ...(problem.path === undefined ? {} : { path: oneLine(problem.path, PROBLEMS_SAID.path) }),
 });
 
 /** What a check adds its problems to (schema-lite's `check`): it keeps the first few, short, and counts the others. */

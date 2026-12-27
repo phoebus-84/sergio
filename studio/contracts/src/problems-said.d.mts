@@ -3,6 +3,8 @@
 export declare const PROBLEMS_SAID: Readonly<{ each: number; most: number; bytes: number; message: number; path: number }>;
 /** `text` up to `bytes` of UTF-8, else its start and an ellipsis within them. */
 export declare function clipped(text: string, bytes: number): string;
+/** `text` on one line, its control characters written as their escapes, up to `bytes`. */
+export declare function oneLine(text: string, bytes: number): string;
 /** Keeps the first few problems pushed, short, and counts the others. */
 export declare class FewProblems<P extends { message: string; path?: string } = { code: string; path: string; message: string }> {
   problems: P[];

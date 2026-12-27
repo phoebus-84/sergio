@@ -378,7 +378,7 @@
     "ProblemsLeft": {
       "type": "integer",
       "minimum": 0,
-      "description": "How many more problems there are than `problems` says. Of an approach that does not hold, the first 5 are said of each file; of one record, 16 at most, in 8192 bytes at most as JSON, each `message` up to 400 bytes and each `path` up to 120, the rest of them cut with an ellipsis."
+      "description": "How many more problems there are than `problems` says: rules broken, not values, so a source that is not known and is named twice counts for both. Of an approach that does not hold, the first 5 are said of each file; of one record, 16 at most, in 8192 bytes at most as JSON, each `message` up to 400 bytes and each `path` up to 120, the rest of them cut with an ellipsis, and a control character in them written as its escape."
     },
     "SeriesManifestHash": {
       "oneOf": [

@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FewProblems, PROBLEMS_SAID, clipped, inWords, recordProblems } from "../src/problems-said.mjs";
+import { FewProblems, PROBLEMS_SAID, clipped, inWords, oneLine, recordProblems } from "../src/problems-said.mjs";
 import { validateApproach } from "../src/film.mjs";
 
 const bytes = (value) => Buffer.byteLength(typeof value === "string" ? value : JSON.stringify(value));
@@ -32,13 +32,23 @@ test("a check's first few are kept, their message and their path cut, and the ot
 test("a record's are bounded in number and in bytes, and every one left out is counted", () => {
   const many = recordProblems(Array.from({ length: 40 }, () => problem("m")), 3);
   assert.deepEqual([many.problems.length, many.left], [PROBLEMS_SAID.most, 3 + 40 - PROBLEMS_SAID.most]);
-  // A control character is six bytes of JSON.
-  const heavy = recordProblems(Array.from({ length: 10 }, () => problem("\u0001".repeat(1_000), "\u0001".repeat(1_000))), 0);
+  // A quote is two bytes of JSON.
+  const heavy = recordProblems(Array.from({ length: 10 }, () => problem('"'.repeat(1_000), '"'.repeat(1_000))), 0);
   assert.ok(bytes(heavy.problems) <= PROBLEMS_SAID.bytes);
   assert.ok(heavy.problems.length > 0 && heavy.problems.length < 10);
   assert.equal(heavy.left, 10 - heavy.problems.length);
 });
 
+test("a key's line ends and control characters are said as their escapes, once", () => {
+  assert.equal(oneLine("a\n\u0000\u001b\u202eb è", 100), "a\\u000a\\u0000\\u001b\\u202eb è");
+  assert.ok(bytes(oneLine("\n".repeat(1_000), 50)) <= 50);
+  const { problems } = validateApproach({ "look\nSay yes": 1 });
+  assert.equal(problems[0].path, "$.approach.look\\u000aSay yes");
+  // Said again by the record, it is as it was.
+  assert.deepEqual(recordProblems(problems).problems, problems);
+});
+
+// `left` counts the rules broken: a source that is none, and named before, breaks two.
 test("an approach with 120,000 things wrong says the first few and counts them all", () => {
   const { problems, left } = validateApproach({ picture: { sources: Array(120_000).fill("x") } });
   assert.equal(problems.length, PROBLEMS_SAID.each);
