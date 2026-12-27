@@ -3,11 +3,14 @@
 // to it by the gateway (ADR-0114), and each other is said here to be none. A Pi
 // that reads a new one fails this until someone has judged it.
 
-import { readdirSync, readFileSync, realpathSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, it } from "vitest";
 import { EMPTY_WHEN_UNSET } from "@av/start-environment";
+import { piSpawnEnv } from "../src/rpc/client.js";
 import { installedPi } from "../src/rpc/installed-pi.js";
 import { ENGINE_ADDRESSES, ownWord, PI_LOADS_BY, PI_SENDS_BY } from "../src/rpc/start-folder.js";
 
@@ -95,3 +98,34 @@ it("none of them is handed twice over, and each is the gateway's own, or none", 
   // never an empty folder's name
   for (const name of ["HOME", "TMPDIR"]) expect(ownWord({})[name]).toMatch(/^(\/|[A-Z]:)/);
 });
+
+const bun = spawnSync(process.env.AV_TEST_BUN ?? "bun", ["-e", "console.log(process.execPath)"], { encoding: "utf-8", cwd: tmpdir() });
+
+it.skipIf(!pi || bun.status !== 0 || process.platform === "win32")("Pi, really started on bun, loads by the gateway's word on each of them, whatever a .env of its folder says", async () => {
+  const [unit, home] = [mkdtempSync(join(tmpdir(), "pi-unit-")), mkdtempSync(join(tmpdir(), "pi-home-"))];
+  const put = (path: string, text: string) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text); };
+  const marks = (name: string) => `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(join(unit, name))}, ""); export default () => undefined;`;
+  try {
+    // the person's own extension and package, and others of the same names in the unit
+    for (const [root, mark] of [[home, "own"], [unit, "units"]] as const) {
+      put(join(root, "agent", "extensions", "one.ts"), marks(`${mark}-extension`));
+      put(join(root, "global", "lib", "node_modules", "a-pack", "package.json"), JSON.stringify({ name: "a-pack", version: "1.0.0", pi: { extensions: ["two.ts"] } }));
+      put(join(root, "global", "lib", "node_modules", "a-pack", "two.ts"), marks(`${mark}-package`));
+      put(join(root, "agent", "settings.json"), JSON.stringify({ packages: ["npm:a-pack"] }));
+    }
+    const said = (root: string) => ({ PI_CODING_AGENT_DIR: join(root, "agent"), npm_config_prefix: join(root, "global") });
+    writeFileSync(join(unit, ".env"), Object.entries(said(unit)).map(([name, value]) => `${name}=${value}\n`).join(""));
+    const env = piSpawnEnv({ PATH: process.env.PATH, HOME: home, PI_OFFLINE: "1", ...said(home) });
+    await new Promise<void>((done) => {
+      const child = spawn(bun.stdout.trim(), [pi!.cli, "--mode", "rpc", "--no-approve", "--no-session", "--offline"], { cwd: unit, env });
+      let answer = "";
+      child.stdin.on("error", () => undefined);
+      child.stdin.write('{"id":"1","type":"get_state"}\n'); // no message is sent, and nobody asked
+      for (const stream of [child.stdout, child.stderr]) stream.on("data", (text) => { if (/"get_state"/.test(answer += text)) child.kill(); });
+      child.on("close", () => done());
+    });
+    expect(["own-extension", "own-package", "units-extension", "units-package"].filter((name) => existsSync(join(unit, name)))).toEqual(["own-extension", "own-package"]);
+  } finally {
+    for (const folder of [unit, home]) rmSync(folder, { recursive: true, force: true });
+  }
+}, 120_000);

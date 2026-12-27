@@ -1,5 +1,6 @@
 // The headless Chrome everything here is drawn in: the engine's own, under
-// this package, whatever folder the process was started in. Remotion looks for
+// this package or where browser/places.mjs says, whatever folder the process
+// was started in. Remotion looks for
 // its browser by that folder unless it is given one, so what opens a browser is
 // called from here, with it: no other file takes these from @remotion/renderer
 // (test/browser.test.ts).
@@ -17,9 +18,9 @@ const PACKAGE = fileURLToPath(new URL('..', import.meta.url));
 const known = new Map<ChromeMode, Promise<string>>();
 
 /**
- * The path of the engine's own headless Chrome, fetched once into this
- * package's node_modules/.remotion (browser/ensure.mjs). `home` is the folder
- * it is kept under, this package but for tests; a process asks once per mode.
+ * The path of the engine's own headless Chrome, fetched once, into this package
+ * when it can be written (browser/ensure.mjs). `home` stands for this package
+ * in tests; a process asks once per mode.
  */
 export function engineBrowser(mode: ChromeMode = 'headless-shell', home: string = PACKAGE): Promise<string> {
   let found = known.get(mode);
@@ -34,7 +35,7 @@ export function engineBrowser(mode: ChromeMode = 'headless-shell', home: string 
 function ensure(mode: ChromeMode, home: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const {command, args} = ownRuntime([path.join(PACKAGE, 'browser', 'ensure.mjs'), mode, home]);
-    const child = spawn(command, args, {cwd: home, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true});
+    const child = spawn(command, args, {cwd: PACKAGE, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true});
     let out = '', err = '';
     child.stdout.on('data', (chunk) => { out += chunk; });
     child.stderr.on('data', (chunk) => { err = (err + chunk).slice(-4000); });
@@ -42,7 +43,7 @@ function ensure(mode: ChromeMode, home: string): Promise<string> {
     child.on('close', (code) => {
       const found = out.trim();
       if (code === 0 && path.isAbsolute(found)) resolve(found);
-      else reject(new Error(`The headless Chrome videos are drawn with could not be fetched into ${home}. In the engine's folder, npm run browser --workspace @av/remotion-composer fetches it. What was said: ${err.trim() || `exit ${code}`}`));
+      else reject(new Error(err.trim() || `the program that finds the headless Chrome videos are drawn with ended (${code})`));
     });
   });
 }

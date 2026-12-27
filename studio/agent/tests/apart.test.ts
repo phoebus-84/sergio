@@ -235,6 +235,28 @@ describe("a picture kept as a reference only (ADR-0095)", () => {
   }, 120_000);
 });
 
+it.skipIf(process.platform === "win32")("the music check, here, and the render of a piece, apart, open the one browser SERGIO_BROWSER_DIR says", async () => {
+  const { ref, at } = unit();
+  mkdirSync(join(at, "music"), { recursive: true });
+  writeFileSync(join(at, "music", "x.strudel"), 'note("c3").s("sine")\n');
+  const named = join(dir, "browsers");
+  const shell = join(named, "node_modules", ".remotion", "chrome-headless-shell");
+  mkdirSync(join(shell, "linux64"), { recursive: true });
+  writeFileSync(join(named, "package.json"), "{}");
+  writeFileSync(join(shell, "VERSION"), "1");
+  // it says it was started, and ends
+  const ran = join(dir, "browser-ran");
+  writeFileSync(join(shell, "linux64", "chrome-headless-shell"), `#!/bin/sh\necho run >> '${ran}'\nexit 1\n`, { mode: 0o755 });
+  for (const name of ["STRUDEL_CHROME_PATH", "CHROME_PATH", "PUPPETEER_EXECUTABLE_PATH"]) vi.stubEnv(name, undefined);
+  tools = await openOperatorTools({ cwd: library, environment: { AVG_LIBRARY_ROOT: library, SERGIO_BROWSER_DIR: named } });
+  for (const [name, params] of [["pva_music_check", {}], ["pva_music_render", { cycles: 1 }]] as const) {
+    rmSync(ran, { force: true });
+    const said = await tools.run(name, { ...ref, path: "music/x.strudel", ...params }, { signal: new AbortController().signal, onUpdate: () => {}, context: { origin: "human", actor: "human", correlationId: `run_${ulid()}` } });
+    expect(said.isError, name).toBe(true);
+    expect(existsSync(ran), `${name}: ${wordsOf(said)}`).toBe(true);
+  }
+}, 60_000);
+
 /** The studio's tools as the extension registers them. */
 async function registered(): Promise<HostedTool[]> {
   const host = createToolHost({ mode: "test", cwd: library, modelRegistry: { getApiKeyForProvider: async () => undefined }, notify: () => {}, setStatus: () => {}, message: () => {} });

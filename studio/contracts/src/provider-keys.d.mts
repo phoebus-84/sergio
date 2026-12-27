@@ -37,7 +37,8 @@ export declare const CHECKABLE_PROVIDERS: readonly string[];
 /** The keys the agent also reads from the .env file SERGIO_ENV_FILE names, when its environment has none. */
 export declare const ENV_FILE_KEY_NAMES: readonly string[];
 
-/** The values a .env text gives the names in `names`, as the agent reads them. Never log what this answers. */
 /** What of a .env's values is taken beside `env`: a name `env` does not set, of a key it does not hold under its other name. */
 export declare function besideEnvironment(env: Record<string, string | undefined>, file: Map<string, string>): Map<string, string>;
+
+/** The values a .env text gives the names in `names`, as the agent reads them. Never log what this answers. */
 export declare function parseEnvFile(text: string, names: Iterable<string>): Map<string, string>;
