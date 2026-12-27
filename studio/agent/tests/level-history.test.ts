@@ -102,11 +102,19 @@ describe.each(LEVELS)("the tools at a $level", ({ level, dir, owner, at, ref }) 
     await held(run, "pva_update_character", { ...owner, id: "guide", release: { form: "dot", release: "v1" } }, /^characters\/guide\/character\.yaml$/);
   });
 
-  it("a style is applied, changed, replaced and, in the project, kept as a template", async () => {
+  const stylesHere = () => listStyles(root, {}).filter((one) => !one.levels || one.levels.includes(level));
+
+  it("a style is applied and changed", async () => {
     const run = tools();
-    const [first, second] = listStyles(root, {}).filter((one) => !one.levels || one.levels.includes(level));
+    const [first] = stylesHere();
     await held(run, "pva_apply_style", { ...at, style: first!.id }, /^style\//);
     await held(run, "pva_set_style", { ...at, brief: "Plain." }, /^style\/STYLE\.md$/, "human");
+  });
+
+  it("a style is replaced and, in the project, kept as a template", async () => {
+    const run = tools();
+    const [first, second] = stylesHere();
+    await run("pva_apply_style", { ...at, style: first!.id });
     await held(run, "pva_apply_style", { ...at, style: second!.id, replace: true }, /^style\//);
     if (level === "channel") await held(run, "pva_save_style", { ...at, id: "ours", scope: "project" }, /^styles\/ours\//);
   });
