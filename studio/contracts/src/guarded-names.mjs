@@ -831,6 +831,15 @@ export const keptThroughLinks = (library, project) =>
 /** Names of a file that counts wherever it is written; a film's manifest does by the project it is made in (`madeAt`). */
 const COUNTED_NAMES = new Set([SETTINGS, CUT_RECORD.at(-1)]);
 
+/** Whether a file at `real` would be where what is kept of a unit's renders has its folders, `.cache` or one in it: they are not rendered while it is there. */
+export function isInCacheWay(library, real) {
+  const names = real.split(path.sep).map(guardedName);
+  const at = (parts) => parts.every((part, i) => names[names.length - parts.length + i] === part);
+  if (CACHES.some((parts) => at(parts) || at(parts.slice(0, 1)))) return true;
+  const { disk } = library;
+  return [...library.names.values()].some((name) => name.record === "render-cache" && name.linked && disk.key(path.dirname(name.real)) === disk.key(real));
+}
+
 /** Whether what is made at `place` is nothing to anything guarded in the library as `library` has it: no guarded name, no settings, and nothing that makes a level or a person's file of what is not one. `{ quiet: place }` is a settings file made with its unit, which sets nothing: it counts only where a link has it read. */
 export const isUntouchedBy = (library, place) => {
   const at = place.quiet ?? place;
@@ -900,10 +909,16 @@ async function readBy(library, level, place) {
  * with `came`, that level: whoever wrote them, they were not of that level. And
  * so is a project that would be a film, or one no more (`mark`).
  */
-export async function changedNames(before, after, { strict = false } = {}) {
+export async function changedNames(before, after, { strict = false, linkless = false } = {}) {
   const { disk } = before;
   const { taken, put } = after.op;
   const same = (a, b) => (a === null || b === null ? a === b : disk.key(a) === disk.key(b));
+  /** Whether a link of a unit's own, on the way to what is kept of its renders, was there before, in that unit and where it was. */
+  const wasThere = (name, level) => {
+    const [then, old] = [before.names.get(name.place), before.levels.get(name.level)];
+    const own = (one, of) => one.hops.slice(of.hops.length).map(disk.key).join("\n");
+    return Boolean(then && old) && disk.key(old.real) === disk.key(level.real) && own(then, old) === own(name, level);
+  };
   /** The level each folder was, before. */
   const was = new Map([...before.levels.values()].map((level) => [disk.key(level.real), level]));
   /** What a level that was not there is, when it is one that travelled: its place before. */
@@ -948,7 +963,10 @@ export async function changedNames(before, after, { strict = false } = {}) {
   for (const [place, name] of after.names) {
     if (letGo.due()) await letGo();
     // A link put on the way to what is kept of a render, whatever it leads to: the composer would write there, past the doors. Those of a unit that is put there, or is a link itself, are its own.
-    if (put !== null && name.record === "render-cache" && name.hops.some((hop) => disk.holds(put, hop)) && ![name.level, after.levels.get(name.level).real].some((unit) => disk.holds(put, unit))) {
+    // With `linkless`, nor does a unit come to have one, wherever it comes from and by however many moves.
+    const its = name.record === "render-cache" && put !== null ? after.levels.get(name.level) : undefined;
+    if (its && ((name.hops.some((hop) => disk.holds(put, hop)) && ![name.level, its.real].some((unit) => disk.holds(put, unit)))
+      || (linkless && name.hops.length > its.hops.length && !wasThere(name, its)))) {
       changes.push({ before: undefined, after: name });
       continue;
     }

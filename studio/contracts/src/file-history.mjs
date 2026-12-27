@@ -1263,7 +1263,7 @@ async function makeFolderOnce(history, { path: asked, named = asked, allow }) {
   return locked(history, named, [place.lock], async (held) => {
     const { refusal: no, make } = await judged(history, { still: async () => (await realPathOf(target)) === place.real }, async () => {
       const looks = {};
-      const hit = await recordTouched(levelDir, target, named, { ...doorOf(history, looks), real: place.real });
+      const hit = await recordTouched(levelDir, target, named, { ...doorOf(history, looks), real: place.real, folder: true });
       if (hit) return { outcome: "record", path: named, hit };
       const refusal = allow ? await allow({ looks, real: place.real }) : null;
       return refusal ? { outcome: "refused", path: named, refusal } : null;
@@ -1407,7 +1407,7 @@ async function moveAsked(history, { from: source, to: destination, namedFrom = s
     let looks = {};
     const { refusal: no, make } = await judged(history, { alone: true, still, looks: () => looks }, async () => {
       looks = {};
-      const hit = await recordTouched(levelDir, from, namedFrom, { ...doorOf(history, looks), tree: true, to: { target: to, named: namedTo } });
+      const hit = await recordTouched(levelDir, from, namedFrom, { ...doorOf(history, looks), tree: true, to: { target: to, named: namedTo, file: stat.isFile() } });
       if (hit) return { outcome: "record", path: hit.path, hit };
       const refusal = allow ? await allow({ looks }) : null;
       return refusal ? { outcome: "refused", path: namedFrom, refusal } : null;

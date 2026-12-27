@@ -2,6 +2,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { validateEpisodeSections } from "@studio/contracts/src/episode-sections.mjs";
 import { validateProductionAnswer } from "@studio/contracts/src/production-answers.mjs";
 import { decideSpec, specEpisode } from "@studio/episode/testing";
@@ -132,6 +134,15 @@ it("no tool puts, or takes away, a file in what is kept of an episode's renders,
     expect(readdirSync(join(dir(), folder))).toEqual([`${"a".repeat(64)}.mp4`]);
     expect(readFileSync(join(dir(), entry), "utf-8")).toBe("drawn");
   }
+});
+
+it("no tool puts a file where a render keeps its folders", async () => {
+  for (const place of [".cache", ".cache/remotion", ".cache/remotion-sections"]) {
+    await expect(putInUnit(root, dir(), [{ path: join(dir(), place), content: "x" }], { by: { origin: "agent" }, rescue: false }), place).rejects.toThrow(/engine/);
+    await expect(askedThrough({ by: "agent", entry: "a tool" }, () => atTheDoors(root, () => putFile(join(dir(), place), "x"))), place).rejects.toMatchObject({ code: "ENGINE_RECORD", details: { record: "render-cache" } });
+  }
+  await askedThrough({ by: "agent", entry: "a tool" }, () => atTheDoors(root, () => putFile(join(dir(), ".cache", "remotion", "notes.txt"), "x")));
+  expect(readFileSync(join(dir(), ".cache", "remotion", "notes.txt"), "utf-8")).toBe("x");
 });
 
 it("what a section's file was made from is off the producer's own edit tools", () => {

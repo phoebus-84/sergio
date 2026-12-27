@@ -84,4 +84,6 @@ export declare function madeAt(library: GuardedLibrary, real: string): { mark: s
 /** The engine's records that the levels of the project at `project` read through a link. */
 export declare function keptThroughLinks(library: GuardedLibrary, project: string): GuardedName[];
 /** The guarded names that a move or a delete changes, before and after it. With `strict`, as the agent is judged: also a level that comes with a guarded thing in it (`came`, and what it is), and a project whose kind changes (`mark`). */
-export declare function changedNames(before: GuardedLibrary, after: GuardedLibrary, options?: { strict?: boolean }): Promise<{ before: GuardedName | undefined; after: GuardedName | undefined; left?: string; came?: string; mark?: string; record?: Guarded }[]>;
+/** Whether a file at `real` would be where what is kept of a unit's renders has its folders. */
+export declare function isInCacheWay(library: GuardedLibrary, real: string): boolean;
+export declare function changedNames(before: GuardedLibrary, after: GuardedLibrary, options?: { strict?: boolean; /** Refuse also that a unit come to have a link on the way to what is kept of its renders. */ linkless?: boolean }): Promise<{ before: GuardedName | undefined; after: GuardedName | undefined; left?: string; came?: string; mark?: string; record?: Guarded }[]>;

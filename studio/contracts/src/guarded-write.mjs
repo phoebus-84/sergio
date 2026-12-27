@@ -93,7 +93,7 @@ function putAt(real, make, { fresh = false } = {}) {
 export function putFile(file, content, { fresh, own } = {}) {
   const real = realPathOfSync(path.resolve(file));
   const quiet = makesQuiet(file, content, real);
-  askTheDoors(file, real, { own: ownAt(real, own), quiet, tells: tellsAll(file, quiet), brings: bringsSpend(file, content), content });
+  askTheDoors(file, real, { own: ownAt(real, own), quiet, tells: tellsAll(file, quiet), brings: bringsSpend(file, content), content, file: true });
   putAt(real, (temporary) => writeFileSync(temporary, content, { flag: "wx" }), { fresh });
 }
 
@@ -105,7 +105,7 @@ export function putFile(file, content, { fresh, own } = {}) {
 export function putFiles(files) {
   const made = files.map(({ file, content }) => {
     const real = realPathOfSync(path.resolve(file));
-    askTheDoors(file, real, { brings: bringsSpend(file, content), content });
+    askTheDoors(file, real, { brings: bringsSpend(file, content), content, file: true });
     return { real, content, temporary: temporaryFor(real), was: statSync(real, { throwIfNoEntry: false }) ? readFileSync(real) : null };
   });
   try {
@@ -140,7 +140,7 @@ export function putFiles(files) {
 export function putCopy(from, file, { own } = {}) {
   const real = realPathOfSync(path.resolve(file));
   askWhereFrom(from, realPathOfSync(path.resolve(from)));
-  askTheDoors(file, real, { own: ownAt(real, own), tells: tellsAll(file, false), brings: bringsSpendFrom(from, file), content: heldFrom(from, file) });
+  askTheDoors(file, real, { own: ownAt(real, own), tells: tellsAll(file, false), brings: bringsSpendFrom(from, file), content: heldFrom(from, file), file: true });
   putAt(real, (temporary) => copyFileSync(from, temporary, constants.COPYFILE_FICLONE));
 }
 

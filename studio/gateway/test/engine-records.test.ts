@@ -504,6 +504,49 @@ describe("the engine's records, refused to the file routes (#264)", () => {
     expect(await fs.readdir(empty)).toEqual([]);
   });
 
+  it("the agent makes no unit whose cache is a link, by however many moves; a person moves theirs whole", async () => {
+    const move = async (who: "agent" | "operator", from: string, to: string) => {
+      const res = await fetch(`${base}${LEVELS.channel.prefix}/move`, { method: "POST", headers: json(who), body: JSON.stringify({ from, to }) });
+      return [res.status, (await res.json()).details?.record];
+    };
+    const link = async () => { await fs.mkdir(at("acme", "empty"), { recursive: true }); await fs.symlink(at("acme", "empty"), at("acme", "a-link")); };
+    const refusal = [403, "render-cache"];
+    // An episode set aside, a link put in it, and the episode put back.
+    await link();
+    expect((await move("agent", "series/s1/episodes/ep-01", "aside"))[0]).toBe(200);
+    expect((await move("agent", "a-link", "aside/.cache/remotion"))[0]).toBe(200);
+    expect(await move("agent", "aside", "series/s1/episodes/ep-01")).toEqual(refusal);
+    expect(await move("agent", "aside", "series/s1/episodes/ep-02")).toEqual(refusal);
+    // By a folder that is a series, with an episode in it.
+    expect((await move("agent", "aside", "made/episodes/ep-03"))[0]).toBe(200);
+    expect(await move("agent", "made", "series/s2")).toEqual(refusal);
+    // A person may keep a cache on another disk, and move what has it.
+    expect((await move("operator", "made/episodes/ep-03", "series/s1/episodes/ep-01"))[0]).toBe(200);
+    expect((await move("operator", "series/s1/episodes/ep-01", "series/s1/episodes/ep-04"))[0]).toBe(200);
+    expect(await move("agent", "series/s1/episodes/ep-04", "series/s1/episodes/ep-05")).toEqual(refusal);
+    expect((await move("agent", "series/s1/episodes/ep-04/notes.md", "series/s1/episodes/ep-04/other.md"))[0]).toBe(200);
+  });
+
+  it("the agent puts no file where a render keeps its folders; a person may, and the folders that are there are nobody's to replace", async () => {
+    const { prefix } = LEVELS.episode;
+    const send = (who: "agent" | "operator", method: string, url: string, body: object) => fetch(`${base}${prefix}${url}`, { method, headers: json(who), body: JSON.stringify(body) });
+    const refused403 = async (res: Response) => { expect([res.status, (await res.json()).details?.record]).toEqual([403, "render-cache"]); };
+    for (const place of [".cache", ".cache/remotion", ".cache/remotion-sections"]) {
+      await refused403(await send("agent", "PUT", "/files", { path: place, content: "x" }));
+      await refused403(await send("agent", "POST", "/files", { path: place, kind: "file", content: "x" }));
+      await refused403(await send("agent", "POST", "/move", { from: "notes.md", to: place }));
+    }
+    const form = new FormData();
+    form.append("dir", ".cache");
+    form.append("file", new Blob(["x"]), "remotion");
+    await refused403(await fetch(`${base}${prefix}/upload`, { method: "POST", headers: auth("agent"), body: form }));
+    expect((await send("agent", "PUT", "/files", { path: ".cache/other", content: "x" })).status).toBe(200);
+    expect((await send("agent", "POST", "/files", { path: ".cache/remotion-sections", kind: "directory" })).status).toBeLessThan(300);
+    expect((await send("operator", "PUT", "/files", { path: ".cache/remotion", content: "x" })).status).toBe(200);
+    // Theirs goes as any file.
+    expect((await fetch(`${base}${prefix}/files?path=.cache/remotion`, { method: "DELETE", headers: auth("operator") })).status).toBe(200);
+  });
+
   it("lets an episode with what its renders keep be moved, and go, whole", async () => {
     await fs.mkdir(at(...EPISODE, ".cache", "remotion", "segments"), { recursive: true });
     await fs.writeFile(at(...EPISODE, ".cache", "remotion", "segments", "a.mp4"), "drawn");

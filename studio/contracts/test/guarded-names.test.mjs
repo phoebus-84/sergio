@@ -238,6 +238,31 @@ test("no link is put on the way to what is kept of a render, whatever it leads t
   assert.deepEqual(await changed(root, "c/one", "c/series/s/episodes/another"), []);
 });
 
+test("a unit put where a link leads has a cache that is a link, and is a person's to put there", async (t) => {
+  const { root, put, link } = library(t);
+  put("c/empty/notes.md");
+  put("c/aside/notes.md");
+  link("c/aside/.cache/remotion", join(root, "c/empty"));
+  // The unit is a link to a folder that is not there yet: what is moved there is read as the unit, and holds none of its names.
+  link("c/series/s/episodes/far", join(root, "c/kept"));
+  assert.deepEqual(await changed(root, "c/aside", "c/kept"), []);
+  assert.deepEqual(await changed(root, "c/aside", "c/series/s/episodes/near"), []);
+  const linkless = async (from, to) => records((await changedNames(await guardedNames(root), await guardedNames(root, op(root, from, to)), { linkless: true })).map((one) => one.before ?? one.after));
+  for (const to of ["c/kept", "c/series/s/episodes/near", "c/series/s2/episodes/near"]) assert.ok((await linkless("c/aside", to)).includes("render-cache"), to);
+  assert.deepEqual(await linkless("c/aside", "c/beside"), []);
+  // Nor as a unit that is a link to it.
+  link("c/to-aside", join(root, "c/aside"));
+  assert.ok((await linkless("c/to-aside", "c/series/s/episodes/by-link")).includes("render-cache"));
+  assert.deepEqual(await changed(root, "c/to-aside", "c/series/s/episodes/by-link"), []);
+  // What is so already stops no other move, nor one in that unit.
+  put("c/series/s/episodes/near/a.md");
+  link("c/series/s/episodes/near/.cache", join(root, "c/empty"));
+  assert.deepEqual(await linkless("c/series/s/episodes/near/a.md", "c/series/s/episodes/near/b.md"), []);
+  assert.deepEqual(await linkless("c/aside", "c/beside"), []);
+  assert.ok((await linkless("c/series/s/episodes/near", "c/series/s/episodes/renamed")).includes("render-cache"));
+  assert.ok((await linkless("c/series/s", "c/series/t")).includes("render-cache"));
+});
+
 // Of each link: that it is read, and what is where it leads.
 test("a cache that is a link, or has them, is asked of the disk a few times for each unit, however many there are", async (t) => {
   const questions = async (units, of) => {
