@@ -19,8 +19,8 @@ it("a line whose file is where a person's settings are kept waits for a person, 
   createFilm(root, { slug: "tide", title: "Tide" });
   const dir = unitDir(root, filmUnit("tide"));
   const id = "final-1-0a1b2c3d";
-  const pending = join(dir, ".cut/journal", `${id}.json`);
-  mkdirSync(join(dir, ".cut/journal"), { recursive: true });
+  const pending = join(dir, ".cache/media/cut-journal", `${id}.json`);
+  mkdirSync(join(dir, ".cache/media/cut-journal"), { recursive: true });
   writeFileSync(pending, JSON.stringify({ renderId: id, frames: 12, cutRevision: 1, actor: "pi", correlationId: "step" }));
   rmSync(join(dir, "settings.yaml"), { force: true });
   symlinkSync(pending, join(dir, "settings.yaml"));

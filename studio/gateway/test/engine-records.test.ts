@@ -137,8 +137,9 @@ describe("the engine's records, refused to the file routes (#264)", () => {
         expect(engineRecordAt([".cache", cache, "video"])).toBe("render-cache");
         expect(engineRecordAt([".cache", cache, "a.png"])).toBeNull();
       }
-      expect(engineRecordAt([".cut", "pieces", "3.mp4"])).toBe("render-cache");
-      for (const work of [["scratch", "picture.txt"], ["journal", "a.json"], ["render.lease.json"]]) expect(engineRecordAt([".cut", ...work])).toBe("cut-work");
+      for (const at of [[".cut", "pieces"], [".cache", "media", "cut-pieces"]]) expect(engineRecordAt([...at, "3.mp4"])).toBe("render-cache");
+      expect(engineRecordAt([".cache", "media", "cut-journal", "a.json"])).toBe("cut-work");
+      for (const work of [["scratch", "picture.txt"], ["render.lease.json"]]) expect(engineRecordAt([".cut", ...work])).toBe("cut-work");
       expect(engineRecordAt(["artifacts", "cut.json.lock"])).toBe("cut-work");
       expect(engineRecordAt([".cache", "previews", "3.jpg"])).toBeNull();
       expect(engineRecordAt(["journal", "notes.md"])).toBeNull();
@@ -421,7 +422,7 @@ describe("the engine's records, refused to the file routes (#264)", () => {
   });
 
   it.each([
-    ...["segments", "video", "audio", "loudness", "stills"].flatMap((kind) => [`.cache/remotion/${kind}`, `.cache/remotion-sections/${kind}`]), ".cut/sections", ".cut/pieces", ".cut/scratch",
+    ...["segments", "video", "audio", "loudness", "stills"].flatMap((kind) => [`.cache/remotion/${kind}`, `.cache/remotion-sections/${kind}`]), ".cut/sections", ".cut/pieces", ".cache/media/cut-pieces", ".cache/media/cut-journal", ".cut/scratch",
   ])("holds %s: no route of files makes, writes, moves, uploads, restores or deletes there, for an episode as for a film's units", async (folder) => {
     await fs.mkdir(at("tide", "scenes", "010"), { recursive: true });
     await fs.writeFile(at("tide", "film.yaml"), "title: Tide\n");
@@ -460,6 +461,8 @@ describe("the engine's records, refused to the file routes (#264)", () => {
         await refused(await fetch(`${base}${prefix}/upload`, { method: "POST", headers: auth(), body: form }));
         expect(await fs.readdir(join(unit, folder))).toEqual([`${"a".repeat(64)}.mp4`]);
         expect(await fs.readFile(join(unit, entry), "utf-8")).toBe("drawn");
+        // A cut's are read through no link, whichever name on the way is one: where it would lead is nothing of the engine's.
+        if (folder.startsWith(".cache/media/")) continue;
         // Kept through a link, it is held where it is.
         await fs.rename(join(unit, folder), join(unit, "kept"));
         await fs.symlink(join(unit, "kept"), join(unit, folder));

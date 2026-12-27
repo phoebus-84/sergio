@@ -17,6 +17,7 @@
 // episode's deliverable, output/current.json, is its pipeline's (ADR-0116).
 // ---------------------------------------------------------------------------
 
+import { lstat, rm } from "node:fs/promises";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, join, relative, resolve, sep } from "node:path";
 import {
@@ -26,7 +27,7 @@ import {
 import { JOURNAL_ACTORS, appendJournalEvent, type JournalActor } from "@studio/contracts/src/journal.mjs";
 import { CUT_TIMELINE_PATH, cutDuration, hasCutErrors, sourceKind, type CutProblem, type CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
 import type { FilmManifest } from "@studio/contracts/src/film.mjs";
-import { CUT_JOURNAL_DIR } from "@studio/contracts/src/engine-records.mjs";
+import { CUT_JOURNAL_DIR, CUT_PIECES_DIR, CUT_SCRATCH_DIR, EARLIER_PIECES_DIR } from "@studio/contracts/src/engine-records.mjs";
 import { referenceLook, type ReferenceLook } from "@studio/contracts/src/research.mjs";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { placeAsked, takeAway } from "@studio/contracts/src/guarded-write.mjs";
@@ -53,7 +54,7 @@ export type { RenderQuality };
 /** Where the frames an editor shows are, in a unit: a cache of its own. The library's mount serves them, by their names alone. */
 export const PREVIEWS: readonly string[] = [".cache", "previews"];
 
-/** Where a unit's pieces are kept between renders. Never content: the name is reserved. */
+/** Where a render of a unit is laid out, beside its cut's history. Never content: the name is reserved. */
 export const WORK_DIR = ".cut";
 
 const POINTER: Record<RenderQuality, string> = { final: "current.json", preview: "preview.json" };
@@ -550,6 +551,29 @@ export async function renderUnit(root: string, ref: UnitRef, options: RenderUnit
   return withRenderLease(root, ref, options.quality ?? "final", () => renderHeld(root, ref, { ...options, by: byOf(options) }, referenceLook(root, ref.channel)));
 }
 
+/** The folder a render is laid out in, empty: whatever was left there is nothing of this one's. Refused where it, or the folder it is in, is a link. */
+async function emptyScratch(dir: string): Promise<void> {
+  const names = CUT_SCRATCH_DIR.split("/");
+  const at = join(await makeEngineFolder(dir, ...names.slice(0, -1)), names.at(-1)!);
+  if (!(await lstat(at).catch(() => null))?.isSymbolicLink()) await rm(at, { recursive: true, force: true });
+  await makeEngineFolder(dir, ...names);
+}
+
+/**
+ * Take away the pieces kept where they were before (EARLIER_PIECES_DIR), with
+ * all that is there: nothing reads them. A link is taken away as it is, never
+ * what it leads to. One that cannot be is said, and stops nothing.
+ */
+async function dropEarlierPieces(dir: string): Promise<CutProblem | null> {
+  try {
+    await rm(join(dir, ...EARLIER_PIECES_DIR.split("/")), { recursive: true, force: true });
+    return null;
+  } catch (error) {
+    const why = (error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.name : "an error");
+    return { code: "earlier-pieces-left", path: "$", severity: "warning", message: `the folder of an earlier version's pieces, ${EARLIER_PIECES_DIR}, could not be taken away (${why}): nothing is read from it, and it can be removed on the disk` };
+  }
+}
+
 /** Render a unit and what is under it. The caller holds the film's, or the episode's, render lease; `references` is one for all of it. */
 async function renderHeld(root: string, ref: UnitRef, options: RenderUnitOptions, references: ReferenceLook): Promise<UnitRender> {
   const dir = existingCutUnitDir(root, ref);
@@ -597,11 +621,14 @@ async function renderHeld(root: string, ref: UnitRef, options: RenderUnitOptions
     const made = join(staging, `${renderId}.mp4`);
     let result: RenderCutResult;
     // The renderer makes, writes and clears its pieces there: never through a link.
-    for (const folder of ["pieces", "scratch"]) await makeEngineFolder(dir, WORK_DIR, folder);
+    await emptyScratch(dir);
+    const piecesDir = await makeEngineFolder(dir, ...CUT_PIECES_DIR.split("/"));
+    const left = await dropEarlierPieces(dir);
     try {
       result = await renderCut(resolved.cut, {
         output: made,
         workDir: join(dir, WORK_DIR),
+        piecesDir,
         quality,
         // The mix is kept for a final render: the unit above reads it instead of the AAC.
         keepMix: quality === "final" && !options.range,
@@ -614,6 +641,8 @@ async function renderHeld(root: string, ref: UnitRef, options: RenderUnitOptions
       if (error instanceof CutError) throw new FilmError(`${unitLabel(ref)}: ${byOwnPaths(root, ref, error.message)}`, error.code, (error.problems as CutProblem[]).map((p) => ({ ...p, message: byOwnPaths(root, ref, p.message) })));
       throw error;
     }
+
+    if (left) result = { ...result, warnings: [...result.warnings, left] };
 
     // A still of the render's middle, to stand for it wherever the unit is listed. Missing one is no failure.
     const still = join(staging, `${renderId}.jpg`);

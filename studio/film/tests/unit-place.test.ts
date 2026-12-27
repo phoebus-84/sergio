@@ -120,22 +120,18 @@ describe("a unit's cut", () => {
   });
 });
 
-it("a render's line that waits to be written is not taken from a folder that leads out", async () => {
-  const line = { renderId: "final-1-0a1b2c3d", frames: 12, cutRevision: 1, actor: "pi", correlationId: "step" };
-  for (const folder of ["journal", "."]) {
-    mkdirSync(join(outside, folder), { recursive: true });
-    writeFileSync(join(outside, folder, "final-1-0a1b2c3d.json"), JSON.stringify(line));
+it("a render's line that waits to be written is not taken from a folder that leads out, whichever on the way is the link", async () => {
+  const [name, line] = ["final-1-0a1b2c3d.json", { renderId: "final-1-0a1b2c3d", frames: 12, cutRevision: 1, actor: "pi", correlationId: "step" }];
+  for (const [n, at] of [".cache/media/cut-journal", ".cache/media", ".cache"].entries()) {
+    const there = [["."], ["cut-journal"], ["media", "cut-journal"]][n]!;
+    mkdirSync(join(outside, ...there), { recursive: true });
+    writeFileSync(join(outside, ...there, name), JSON.stringify(line));
+    rmSync(join(skyDir(), ".cache"), { recursive: true, force: true });
+    mkdirSync(join(skyDir(), at, ".."), { recursive: true });
+    linkOut(join(skyDir(), at));
+    expect(await settleRenderJournal(skyDir()), at).toEqual([]);
+    expect(readdirSync(join(outside, ...there)), at).toContain(name);
   }
-  const waiting = join(skyDir(), ".cut/journal");
-  rmSync(join(skyDir(), ".cut"), { recursive: true, force: true });
-  mkdirSync(join(skyDir(), ".cut"));
-  linkOut(waiting);
-  expect(await settleRenderJournal(skyDir())).toEqual([]);
-  rmSync(join(skyDir(), ".cut"), { recursive: true });
-  linkOut(join(skyDir(), ".cut"));
-  expect(await settleRenderJournal(skyDir())).toEqual([]);
-  expect(readdirSync(outside).sort()).toEqual(["final-1-0a1b2c3d.json", "journal"]);
-  expect(readdirSync(join(outside, "journal"))).toEqual(["final-1-0a1b2c3d.json"]);
 });
 
 describe("a clip's name", () => {

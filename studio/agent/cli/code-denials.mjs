@@ -47,9 +47,9 @@ const RESEARCH_RECORDS = ["references/*.reference.json", "research/sources/*.jso
  * What the engine keeps of a unit's cut and of its renders, and nobody else
  * writes: all of `.cut/` (the history, what each section of an episode was made
  * from, the pieces the renders are made from, ADR-0116, ADR-0117), the lock of
- * who writes the cut, and what an episode's renders keep for the next ones.
+ * who writes the cut, what is in `.cache/media/`, and what an episode's renders keep for the next ones.
  */
-const SECTION_RECORDS = [".cut/**", "artifacts/cut.json.lock", ".cache/remotion/**", ".cache/remotion-sections/**"];
+const SECTION_RECORDS = [".cut/**", ".cache/media/**", "artifacts/cut.json.lock", ".cache/remotion/**", ".cache/remotion-sections/**"];
 
 /** Permission rules that keep the host's own edit tools off research's records, and off what the engine keeps of cuts and renders. A shell is not held by them. */
 export function recordDenials(library) {
@@ -65,7 +65,7 @@ export function isResearchRecord(path) {
 
 /** Whether a path relative to a library is something the engine keeps of a cut, of an episode's sections or of a render. */
 export function isSectionRecord(path) {
-  return /(^|\/)((\.cut|\.cache\/remotion(-sections)?)\/.|artifacts\/cut\.json\.lock$)/i.test(path.replaceAll("\\", "/"));
+  return /(^|\/)((\.cut|\.cache\/media|\.cache\/remotion(-sections)?)\/.|artifacts\/cut\.json\.lock$)/i.test(path.replaceAll("\\", "/"));
 }
 
 function isDirectory(path) {

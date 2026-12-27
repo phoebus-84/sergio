@@ -125,7 +125,7 @@ describe("pva_render_sections", () => {
 });
 
 it("no tool puts, or takes away, a file in what is kept of an episode's renders, nor among the records", async () => {
-  for (const folder of [...["segments", "video", "audio", "loudness", "stills"].flatMap((kind) => [`.cache/remotion/${kind}`, `.cache/remotion-sections/${kind}`]), ".cut/sections", ".cut/pieces", ".cut/scratch"]) {
+  for (const folder of [...["segments", "video", "audio", "loudness", "stills"].flatMap((kind) => [`.cache/remotion/${kind}`, `.cache/remotion-sections/${kind}`]), ".cut/sections", ".cut/pieces", ".cache/media/cut-pieces", ".cache/media/cut-journal", ".cut/scratch"]) {
     const [entry, fresh] = [`${folder}/${"a".repeat(64)}.mp4`, `${folder}/${"b".repeat(64)}.mp4`];
     mkdirSync(join(dir(), folder), { recursive: true });
     writeFileSync(join(dir(), entry), "drawn");
@@ -160,7 +160,7 @@ it("what a section's file was made from is off the producer's own edit tools", (
   for (const name of ["poem~0123456789abcdef.json", "poem~attempt.json"]) {
     expect(blockedEdit({ toolName: "write", path: join(dir(), ".cut", "sections", name), cwd: root, library: root })).toMatch(/only the engine writes there\. .*pva_render_sections/);
   }
-  for (const name of [".cut/pieces/a.mp4", ".cut/render.lease.json", ".cut/history/index.json", "artifacts/cut.json.lock"]) expect(blockedEdit({ toolName: "write", path: join(dir(), name), cwd: root, library: root }), name).toMatch(/only the engine writes there/);
+  for (const name of [".cut/pieces/a.mp4", ".cache/media/cut-pieces/a.mp4", ".cache/media/cut-journal/a.json", ".cut/render.lease.json", ".cut/history/index.json", "artifacts/cut.json.lock"]) expect(blockedEdit({ toolName: "write", path: join(dir(), name), cwd: root, library: root }), name).toMatch(/only the engine writes there/);
   expect(blockedEdit({ toolName: "write", path: join(dir(), "artifacts", "cut.json"), cwd: root, library: root })).toBeNull();
   for (const cache of ["remotion", "remotion-sections"]) {
     expect(recordDenials(library)).toContain(`Edit(//work/library/**/.cache/${cache}/**)`);

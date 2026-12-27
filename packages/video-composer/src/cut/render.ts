@@ -35,15 +35,6 @@ export class CutError extends Error {
 /** Pieces not used for this long are removed from the work directory after a render. */
 const KEEP_PIECES_MS = 14 * 24 * 60 * 60 * 1000;
 
-/**
- * How a piece's name begins: which way of keeping them it was made by. One whose
- * name does not is no piece of this renderer's. Another word here has every
- * piece drawn again, once.
- */
-const PIECE = "p2-";
-/** A piece as an earlier renderer named it, by its key alone, or half of one. */
-const EARLIER_PIECE = /^[0-9a-f]{32}(\.partial)?\.[0-9a-z]+$/;
-
 /** Picture windows: about ten seconds, never more than thirty. */
 const PICTURE_TARGET_SECONDS = 10;
 const PICTURE_MAX_SECONDS = 30;
@@ -129,7 +120,7 @@ async function piece(
     return [file, media.get(file)?.identity ?? await fileIdentity(file)];
   }));
   const key = createHash("sha256").update(JSON.stringify([job.args, encoding, states])).digest("hex").slice(0, 32);
-  const file = path.join(runner.pieces, `${PIECE}${key}${extension}`);
+  const file = path.join(runner.pieces, `${key}${extension}`);
   runner.used.add(path.basename(file));
   if (await exists(file)) {
     const now = new Date();
@@ -137,7 +128,7 @@ async function piece(
     return { file, reused: true };
   }
   // Written beside its name and moved into it: a render that stops halfway leaves no piece that looks whole.
-  const partial = path.join(runner.pieces, `${PIECE}${key}.partial${extension}`);
+  const partial = path.join(runner.pieces, `${key}.partial${extension}`);
   try {
     // What the job names is a caller's file, or a piece made here: each is opened alone. Its key is the job's own.
     await run(runner, [...openedAlone(job.args, job.files), ...encoding, partial], what);
@@ -151,11 +142,6 @@ async function piece(
 
 const concatList = (files: readonly string[]): string =>
   files.map((file) => `file '${file.replace(/'/g, "'\\''")}'`).join("\n") + "\n";
-
-/** Remove the pieces an earlier renderer left: none is used, and none is left to take room. */
-async function removeEarlier(pieces: string): Promise<void> {
-  for (const name of await readdir(pieces)) if (EARLIER_PIECE.test(name)) await rm(path.join(pieces, name), { force: true });
-}
 
 async function removeStale(pieces: string, used: ReadonlySet<string>): Promise<void> {
   const now = Date.now();
@@ -208,10 +194,9 @@ export async function renderCut(cut: Cut, options: RenderCutOptions): Promise<Re
   const size = renderSize(cut, quality);
   const resolveFile = options.resolveFile ?? ((file: string) => file);
 
-  const pieces = path.join(options.workDir, "pieces");
+  const pieces = options.piecesDir ?? path.join(options.workDir, "pieces");
   const scratch = path.join(options.workDir, "scratch");
   await mkdir(pieces, { recursive: true });
-  await removeEarlier(pieces);
   await mkdir(scratch, { recursive: true });
   await mkdir(path.dirname(options.output), { recursive: true });
   const runner: Runner = { ffmpeg: options.ffmpegPath ?? "ffmpeg", signal: options.signal, pieces, used: new Set() };

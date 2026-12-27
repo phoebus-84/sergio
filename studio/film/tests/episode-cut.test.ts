@@ -330,7 +330,7 @@ describe("the renders of an episode's cut", () => {
 
   it("leave no line to wait for the journal: one in its place is dropped, and said to the log", async () => {
     const said = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const line = put(join(dir(), ".cut/journal/final-1-0a1b2c3d.json"), JSON.stringify({ renderId: "final-1-0a1b2c3d", frames: 12, cutRevision: 1, actor: "pi", correlationId: "step" }));
+    const line = put(join(dir(), ".cache/media/cut-journal/final-1-0a1b2c3d.json"), JSON.stringify({ renderId: "final-1-0a1b2c3d", frames: 12, cutRevision: 1, actor: "pi", correlationId: "step" }));
     expect(await settleRenderJournal(dir())).toEqual([]);
     expect([existsSync(line), existsSync(join(dir(), "journal/events.jsonl"))]).toEqual([false, false]);
     expect(said.mock.calls.flat().join("\n")).toMatch(/final-1-0a1b2c3d\.json is no line of a render, and was dropped/);

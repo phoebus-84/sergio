@@ -361,7 +361,7 @@ episode's `path`, and a `UnitSpace` of an episode may name `cutPieces` in `notMe
 
 A cut that was recorded and is gone says so, a film's too: a `CutDrift`'s `hash` may be null, and it may have `takenAway`,
 when a person took the cut away. An `EngineRecord` may be `cut-work`: a render's line that waits for the journal, the lock of
-a cut's writers, the lease of its renders, what one lays out. A `render-cache` may be a unit's `.cut/pieces/` too. **What breaks for a client**, the schemas being closed: those three. In `src/`:
+a cut's writers, the lease of its renders, what one lays out. A `render-cache` may be a unit's `.cache/media/cut-pieces/` too. **What breaks for a client**, the schemas being closed: those three. In `src/`:
 `recordGone` of a `FileHistory`, for a file the engine keeps a record of that is taken away, and `hold` of its records, by
 which a change waits for whoever else writes one; `askForCut` (`doors.mjs`).
 

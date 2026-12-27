@@ -1118,7 +1118,7 @@ do by hand at any point:
   step back. One that is gone and that nobody took away by the studio, with
   something you locked in it, is held like a change against a lock.
 - **A render's line in the journal** that could not be written waits in the
-  unit's `.cut/journal/`, and the next render writes it. If the log names an
+  unit's `.cache/media/cut-journal/`, and the next render writes it. If the log names an
   `output/<render>.journal-pending.json`, an earlier engine left it: it is not
   read, `output/<render>.report.json` says which render it was, and you can
   remove it.

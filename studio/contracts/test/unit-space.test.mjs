@@ -109,7 +109,7 @@ test("a film's space is its own with its scenes' and its shots'; a shot's is its
   // The cuts an undo goes back to are counted, and are no pieces of a render.
   assert.deepEqual([all.cutHistory.files, all.cutHistory.bytes, all.cutHistory.again.possible], [3, 11, false]);
   assert.deepEqual(all.strays, [{ what: "cutHistory", of: "tide/010-shore/020-close", path: ".cut/history/notes.txt" }]);
-  assert.match(all.notMeasured[0].why, /\.cut\/pieces\/.*\.cut\/history\/ is what an undo puts back/);
+  assert.match(all.notMeasured[0].why, /\.cache\/media\/cut-pieces\/.*\.cut\/pieces\/.*\.cut\/history\/ is what an undo puts back/);
   assert.deepEqual(all.keptVersions.files.map(({ unit, path: name, count, bytes }) => [unit, name, count, bytes]), [
     ["tide/010-shore/020-close", "shot.md", 2, 3], ["tide/_/_", "film.md", 1, 1], ["tide/010-shore/_", "scene.md", 1, 1],
   ].sort((a, b) => b[3] - a[3] || a[0].localeCompare(b[0])));
@@ -121,7 +121,14 @@ test("a film's space is its own with its scenes' and its shots'; a shot's is its
   assert.deepEqual((await unitSpace(at.root, EPISODE)).notMeasured.map(({ what }) => what), ["levelFiles", "otherCaches"]);
   // An episode that has rendered its cut has pieces too, and the cuts its edits replaced are counted (ADR-0116).
   await at.put(EPISODE, ".cut/history/1.json", "xxxxxxx");
-  await at.put(EPISODE, ".cut/pieces/a.mp4", "xxxxxxxxxxxx");
+  // By where they are, and by where an earlier version kept them.
+  for (const pieces of [".cut/pieces", ".cache/media/cut-pieces"]) {
+    await at.put(EPISODE, `${pieces}/a.mp4`, "xxxxxxxxxxxx");
+    const has = await unitSpace(at.root, EPISODE);
+    assert.deepEqual([has.notMeasured.map(({ what }) => what), has.strays], [["cutPieces", "levelFiles", "otherCaches"], []], pieces);
+    await rm(path.join(at.dirOf(EPISODE), pieces), { recursive: true });
+  }
+  await at.put(EPISODE, ".cache/media/cut-pieces/a.mp4", "xxxxxxxxxxxx");
   // What else the engine keeps in `.cut/` is neither counted here nor taken for somebody's.
   await at.put(EPISODE, ".cut/sections/intro~attempt.json", "{}");
   const episode = await unitSpace(at.root, EPISODE);

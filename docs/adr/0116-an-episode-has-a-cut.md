@@ -122,13 +122,23 @@ its render as the episode's deliverable.
     episode's: the lock of whoever writes it (`artifacts/cut.json.lock`), the
     lease of whoever renders it, what that render lays out (`.cut/scratch/`), and
     the lines of renders that wait for a journal that could not take them
-    (`.cut/journal/`). They are one more kind of record (`cut-work`), which no
-    route and no tool writes. The pieces its renders are made from
-    (`.cut/pieces/`) are a `render-cache`, as an episode's own renders' are
-    (ADR-0117): the engine's too, so that a render shows its cut. To have their
-    room back the folder is taken away on the disk, and what it held is drawn
-    again. A piece made before this record is not used: a render removes those of
-    its unit as it begins, and draws them anew, once. What a render
+    (`.cache/media/cut-journal/`). They are one more kind of record (`cut-work`),
+    which no route and no tool writes. The pieces its renders are made from
+    (`.cache/media/cut-pieces/`, in the unit) are a `render-cache`, as an episode's
+    own renders' are (ADR-0117): the engine's too, so that a render shows its cut.
+    Both are in `.cache/media/`, which has been the engine's since 0.11.0: no route
+    and no tool wrote there before these names were given. Neither is read or written through
+    a link: a render of a unit whose `.cache`, `.cache/media` or
+    `.cache/media/cut-pieces` is one is refused, `ENGINE_FOLDER`, and says which.
+    To have the pieces' room back the folder is taken away on the disk, and what it
+    held is drawn again.
+    The pieces were kept in `.cut/pieces/` before. Nothing reads that folder, and a
+    render takes it away as it begins, with all that is in it, a link as the link
+    it is; one that cannot be taken away is said in the render's report
+    (`earlier-pieces-left`) and stops nothing. Its name stays the engine's. A
+    render empties `.cut/scratch/` as it begins too. A folder that stands where a
+    lock or a lease goes stops nobody: one with something in it at the lock's name
+    is put beside it, whole, as `artifacts/cut.json.lock.left-<id>`. What a render
     leaves there is what it knows of itself; the journal's line is made from it
     by the engine, of that unit and of its one type. A lock takes its name
     whole, so what says no holder, is no regular file or would hold for longer
@@ -177,13 +187,17 @@ Of a film's units, at the same addresses, since 0.11.0:
   document with tracks that are not a cut's is read `invalid-cut`, and refused as
   one to write, 422 `invalid-cut`, or 400 `bad-edit` by an operation; it was 500.
 - **What is kept of a cut at work.** `artifacts/cut.json.lock`,
-  `.cut/render.lease.json` and anything in `.cut/journal/` or `.cut/scratch/` are 403
-  `ENGINE_RECORD`, `cut-work`, to either credential, and anything in `.cut/pieces/`
-  is, `render-cache`; and so are a delete and a move of `artifacts` or of `.cut`
+  `.cut/render.lease.json` and anything in `.cache/media/cut-journal/` or
+  `.cut/scratch/` are 403
+  `ENGINE_RECORD`, `cut-work`, to either credential, and anything in
+  `.cache/media/cut-pieces/` or `.cut/pieces/`
+  is, `render-cache`; and so are a delete and a move of `artifacts`, of `.cache` or of `.cut`
   alone while one is there. The pieces' room is had back by taking the folder away
   on the disk, and no longer from the application. The first render of each unit's
   cut after the update draws its pieces again, once: time on this machine, and no
-  money. Those made before go as it begins.
+  money. Those made before go as it begins. A unit whose `.cache`, or
+  `.cache/media`, is a link, to keep it on another disk, is not rendered until the
+  link is taken away: `ENGINE_FOLDER`, which names it.
 - **The lock.** One that no writer made is not waited for: the write is made, where
   it was refused 409 `cut-busy` after ten seconds. The gateway answers others while
   a write waits.
@@ -223,8 +237,8 @@ Of a film's units, at the same addresses, since 0.11.0:
   warning): it is not known here which of the two is meant. The first check
   after a change reads the file whole.
 - **Limits.** An episode, or a film's unit, renamed while it renders loses the
-  render. What a render killed at work leaves in `.cut/scratch/` stays there: it
-  can be deleted. A look's file that is not there passes the check.
+  render. What a render killed at work leaves in `.cut/scratch/` goes as the
+  next begins. A look's file that is not there passes the check.
   Where a disk has no hard links, a lock can be seen half made and be taken: its
   writer is then refused, and nothing is lost.
 - A file `output/<render>.journal-pending.json` that an earlier engine left is

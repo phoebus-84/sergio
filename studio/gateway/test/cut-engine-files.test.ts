@@ -119,7 +119,7 @@ describe.each(UNITS)("the line of a render that waits for the journal, of $what"
     const s = await studio(unit);
     const line = JSON.stringify({ renderId: "final-1-00000000" });
     s.put("notes.json", line);
-    for (const path of [".cut/journal/final-1-00000000.json", ".cut/journal", "./.cut//journal/x.json"]) {
+    for (const path of [".cache/media/cut-journal/final-1-00000000.json", ".cache/media/cut-journal", "./.cache//media/cut-journal/x.json"]) {
       for (const who of ["agent", "person"] as const) {
         for (const [method, url, body] of [
           ["POST", "files", { path, kind: "file", content: line }], ["PUT", "files", { path, content: line }], ["POST", "move", { from: "notes.json", to: path }],
@@ -129,21 +129,21 @@ describe.each(UNITS)("the line of a render that waits for the journal, of $what"
         }
       }
     }
-    expect(existsSync(join(s.dir, ".cut/journal"))).toBe(false);
+    expect(existsSync(join(s.dir, ".cache/media/cut-journal"))).toBe(false);
   });
 
   it.skipIf(process.platform === "win32")("a pipe, in its folder or under output/, is not opened", async () => {
     const s = await studio(unit);
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     editCut(s.root, ref, [clip("a")] as never);
-    for (const at of ["output", ".cut/journal"]) {
+    for (const at of ["output", ".cache/media/cut-journal"]) {
       mkdirSync(join(s.dir, at), { recursive: true });
       expect(spawnSync("mkfifo", [join(s.dir, at, "z.journal-pending.json"), join(s.dir, at, "final-1-00000000.json")]).status).toBe(0);
     }
     // In a process of its own, killed if it is held: opened here, a pipe would hold the test itself.
     const settled = spawnSync(process.execPath, ["--input-type=module", "-e", `import { settleRenderJournal } from "@studio/film"; console.log(JSON.stringify(await settleRenderJournal(process.argv[1])));`, s.dir], { cwd: join(import.meta.dirname, ".."), encoding: "utf-8", timeout: 20_000, killSignal: "SIGKILL" });
     expect([settled.signal, settled.stdout.trim()], settled.stderr).toEqual([null, "[]"]);
-    expect([readdirSync(join(s.dir, ".cut/journal")), readdirSync(join(s.dir, "output")).length]).toEqual([[], 2]);
+    expect([readdirSync(join(s.dir, ".cache/media/cut-journal")), readdirSync(join(s.dir, "output")).length]).toEqual([[], 2]);
   }, 90_000);
 });
 
@@ -410,9 +410,9 @@ describe.each(UNITS)("what stands in the way of a cut, of $what, is said in word
 
   it.skipIf(!hasFfmpeg)("a file where a folder of its render goes", async () => {
     const s = await studio(unit);
-    for (const at of [".cut", ".cut/pieces", ".cut/scratch", "output"]) {
+    for (const at of [".cut", ".cache", ".cache/media", ".cache/media/cut-pieces", "output"]) {
       rmSync(join(s.dir, "output"), { recursive: true, force: true });
-      rmSync(join(s.dir, ".cut"), { recursive: true, force: true });
+      for (const own of [".cut", ".cache"]) rmSync(join(s.dir, own), { recursive: true, force: true });
       rmSync(join(s.dir, "artifacts/cut.json"), { force: true });
       rmSync(join(s.dir, "artifacts/cut-record.json"), { force: true });
       expect((await s.ask("person", "PUT", cut, put)).status).toBe(200);
@@ -473,14 +473,14 @@ describe.each(UNITS)("what the renders of a cut are made from, of $what", (unit)
     const s = await studio(unit);
     expect((await s.ask("person", "PUT", cut, { expectedRevision: 0, ops: [clip("a", { source: { color: "#ff0000" } })] })).status).toBe(200);
     const first = await s.render("person");
-    const pieces = readdirSync(join(s.dir, ".cut/pieces"));
+    const pieces = readdirSync(join(s.dir, PIECES));
     const drawn = pieces.find((name) => name.endsWith(".mp4"))!;
-    const before = readFileSync(join(s.dir, ".cut/pieces", drawn));
+    const before = readFileSync(join(s.dir, PIECES, drawn));
     spawnSync("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", "color=blue:size=160x90:rate=24:duration=0.5", "-pix_fmt", "yuv420p", join(s.dir, "blue.mp4")]);
     const asks: [string, string, object?][] = [
-      ["DELETE", `files?path=.cut/pieces/${drawn}`], ["POST", "move", { from: "blue.mp4", to: `.cut/pieces/${drawn}` }], ["POST", "move", { from: `.cut/pieces/${drawn}`, to: "taken.mp4" }],
-      ["DELETE", "files?path=.cut/pieces&recursive=true"], ["POST", "move", { from: ".cut/pieces", to: "taken" }], ["DELETE", "files?path=.cut&recursive=true"], ["POST", "move", { from: ".cut", to: "taken" }],
-      ...[`.cut/pieces/${drawn}`, ".cut/pieces/new.mp4", ".cut/pieces/a/b", ".cut/scratch/picture.txt", "assets/../.cut//pieces/new.mp4"].flatMap((path): [string, string, object?][] => [
+      ["DELETE", `files?path=${PIECES}/${drawn}`], ["POST", "move", { from: "blue.mp4", to: `${PIECES}/${drawn}` }], ["POST", "move", { from: `${PIECES}/${drawn}`, to: "taken.mp4" }],
+      ["DELETE", `files?path=${PIECES}&recursive=true`], ["POST", "move", { from: PIECES, to: "taken" }], ["DELETE", "files?path=.cache&recursive=true"], ["POST", "move", { from: ".cache", to: "taken" }],
+      ...[`${PIECES}/${drawn}`, `${PIECES}/new.mp4`, `${PIECES}/a/b`, `${EARLIER}/new.mp4`, ".cut/scratch/picture.txt", "assets/../.cut//pieces/new.mp4"].flatMap((path): [string, string, object?][] => [
         ["PUT", "files", { path, content: "x" }], ["POST", "files", { path, kind: "file", content: "x" }], ["PUT", `file/${path.split("/").map(encodeURIComponent).join("/")}`, { content: "x" }], ["POST", "revisions/restore", { path, id: "2026-01-01T00-00-00-000Z__0123456789abcdef" }],
       ]),
     ];
@@ -504,32 +504,89 @@ describe.each(UNITS)("what the renders of a cut are made from, of $what", (unit)
     expect(await forced()).toEqual(red);
     // Onto what is there, a move is refused as it is for any file.
     expect(answered.filter((line) => !/POST move \{"from":"blue\.mp4".*: 409/.test(line))).toEqual([]);
-    expect(readdirSync(join(s.dir, ".cut/pieces")).sort()).toEqual(pieces.sort());
-    expect(readFileSync(join(s.dir, ".cut/pieces", drawn)).equals(before)).toBe(true);
+    expect(readdirSync(join(s.dir, PIECES)).sort()).toEqual(pieces.sort());
+    expect(readFileSync(join(s.dir, PIECES, drawn)).equals(before)).toBe(true);
   }, 120_000);
 
-  it.skipIf(!hasFfmpeg)("is made by this engine: a piece named as an earlier one named it is not taken, and is gone once a render begins", async () => {
-    const s = await studio(unit);
-    expect((await s.ask("person", "PUT", cut, { expectedRevision: 0, ops: [clip("a", { source: { color: "#ff0000" } })] })).status).toBe(200);
-    const shown = ({ type, data }: GatewayEvent) => {
-      expect(type, JSON.stringify(data)).toBe("render.completed");
-      return colourOf(join(s.root, data.path as string));
-    };
-    const red = shown(await s.render("person"));
-    const folder = join(s.dir, ".cut/pieces");
-    const drawn = readdirSync(folder);
-    expect(drawn.length).toBeGreaterThan(0);
-    // By its key alone, as it was named; and none of this engine's own beside it.
-    const earlier = drawn.map((name) => /[0-9a-f]{32}\..*$/.exec(name)![0]);
-    for (const name of drawn) rmSync(join(folder, name));
-    for (const name of [...earlier, "0123456789abcdef0123456789abcdef.partial.mp4"]) spawnSync("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", "color=blue:size=160x90:rate=24:duration=0.5", "-pix_fmt", "yuv420p", join(folder, name)]);
-    writeFileSync(join(folder, "mine.txt"), "not a piece");
+  /** Asked for anew, and over: what it shows, and its answer. */
+  async function forced(s: Awaited<ReturnType<typeof studio>>) {
     const begun = s.events.length;
     expect((await s.ask("person", "POST", `${cut}/render`, { quality: "preview", force: true })).status).toBe(202);
     const over = () => s.events.slice(begun).find(({ type }) => type === "render.completed" || type === "render.failed");
     await expect.poll(over, { timeout: 60_000, interval: 50 }).toBeDefined();
-    expect(shown(over()!)).toEqual(red);
-    // Drawn anew, once, by the names it has now; what was no piece is left.
-    expect(readdirSync(folder).sort()).toEqual([...drawn, "mine.txt"].sort());
+    const { type, data } = over()!;
+    expect(type, JSON.stringify(data)).toBe("render.completed");
+    return { colour: colourOf(join(s.root, data.path as string)), data };
+  }
+  const blue = (file: string) => { mkdirSync(dirname(file), { recursive: true }); spawnSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=blue:size=160x90:rate=24:duration=0.5", "-pix_fmt", "yuv420p", file]); };
+  const EARLIER = ".cut/pieces";
+  const PIECES = ".cache/media/cut-pieces";
+
+  it.skipIf(!hasFfmpeg)("is none of what stands where an earlier version kept them, under any name: a render takes that away as it begins, whatever it is, and goes on", async () => {
+    const s = await studio(unit);
+    expect((await s.ask("person", "PUT", cut, { expectedRevision: 0, ops: [clip("a", { source: { color: "#ff0000" } })] })).status).toBe(200);
+    const { colour: red } = await forced(s);
+    expect([red[0]! > 200, red[2]! < 60]).toEqual([true, true]);
+    const drawn = readdirSync(join(s.dir, PIECES));
+    expect(drawn.length).toBeGreaterThan(0);
+    const key = "0123456789abcdef".repeat(2);
+    const outside = scratch();
+    writeFileSync(join(outside, "theirs.txt"), "theirs");
+    const left: [string, () => void][] = [
+      ["a folder named as a piece", () => s.put(`${EARLIER}/${key}.mp4/x.txt`, "x")],
+      ["pieces under these very names", () => { for (const name of drawn) { blue(join(s.dir, EARLIER, name)); blue(join(s.dir, EARLIER, `p2-${name}`)); } }],
+      ["many, files and folders alike", () => { for (let i = 0; i < 10_000; i += 1) { if (i % 100 === 0) mkdirSync(join(s.dir, EARLIER, `d${i / 100}`), { recursive: true }); writeFileSync(join(s.dir, EARLIER, `d${Math.floor(i / 100)}`, `${i}`), ""); } }],
+      ["a file", () => s.put(EARLIER, "x")],
+      ["a link that leads out", () => symlinkSync(outside, join(s.dir, EARLIER))],
+      ["a folder with links that lead out", () => { mkdirSync(join(s.dir, EARLIER)); symlinkSync(outside, join(s.dir, EARLIER, "away")); symlinkSync(join(outside, "theirs.txt"), join(s.dir, EARLIER, `${key}.mp4`)); }],
+    ];
+    for (const [what, make] of left) {
+      expect(existsSync(join(s.dir, EARLIER)), what).toBe(false);
+      make();
+      // None of this version's own beside them: what is shown was drawn, or taken from there.
+      rmSync(join(s.dir, PIECES), { recursive: true });
+      expect((await forced(s)).colour, what).toEqual(red);
+      expect((await forced(s)).colour, `${what}, again`).toEqual(red);
+      expect(readdirSync(join(s.dir, PIECES)).sort(), what).toEqual([...drawn].sort());
+      expect([readdirSync(outside), readFileSync(join(outside, "theirs.txt"), "utf-8")], what).toEqual([["theirs.txt"], "theirs"]);
+    }
+    // Nobody's to write in meanwhile.
+    for (const who of ["agent", "person"] as const) expect((await s.ask(who, "POST", `${level}/files`, { path: `${EARLIER}/a.mp4`, kind: "file", content: "x" })).body.details?.record).toBe("render-cache");
+  }, 180_000);
+
+  it.skipIf(!hasFfmpeg)("is kept through no link: with one on the way the render is refused, and says which", async () => {
+    const s = await studio(unit);
+    expect((await s.ask("person", "PUT", cut, { expectedRevision: 0, ops: [clip("a")] })).status).toBe(200);
+    for (const at of [".cache", ".cache/media", PIECES]) {
+      const outside = scratch();
+      rmSync(join(s.dir, ".cache"), { recursive: true, force: true });
+      mkdirSync(dirname(join(s.dir, at)), { recursive: true });
+      symlinkSync(outside, join(s.dir, at));
+      const failed = await s.render("person");
+      expect([failed.type, failed.data.code], JSON.stringify(failed.data)).toEqual(["render.failed", "ENGINE_FOLDER"]);
+      expect(failed.data.error ?? failed.data.message, at).toMatch(new RegExp(`${at.replaceAll(".", "\\.")} is not a folder of its own: it is a link`));
+      expect(readdirSync(outside), at).toEqual([]);
+    }
+  }, 90_000);
+
+  it.skipIf(!hasFfmpeg)("a folder at a name that is only the engine's now, left from before it was, stops nobody: a cut is edited and rendered", async () => {
+    const s = await studio(unit);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    for (const at of ["artifacts/cut.json.lock", ".cut/render.lease.json", ".cut/scratch/picture.txt"]) s.put(`${at}/mine/x.txt`, "x");
+    expect((await s.ask("person", "PUT", cut, { expectedRevision: 0, ops: [clip("a")] })).status).toBe(200);
+    await forced(s);
+    await forced(s);
+    // What was in the way of the lock is somebody's: it is beside, whole.
+    const aside = readdirSync(join(s.dir, "artifacts")).filter((name) => name.startsWith("cut.json.lock"));
+    expect(aside).toHaveLength(1);
+    expect(s.file(`artifacts/${aside[0]}/mine/x.txt`)).toBe("x");
+  }, 90_000);
+
+  it.skipIf(!hasFfmpeg)("a line left where none waited before is none of a render's", async () => {
+    const s = await studio(unit);
+    expect((await s.ask("person", "PUT", cut, { expectedRevision: 0, ops: [clip("a")] })).status).toBe(200);
+    s.put(".cut/journal/final-1-0a1b2c3d.json", JSON.stringify({ renderId: "final-1-0a1b2c3d", frames: 12, cutRevision: 1, actor: "human", correlationId: "step" }));
+    await forced(s);
+    expect(s.journal().filter(({ data }) => data.renderId === "final-1-0a1b2c3d")).toEqual([]);
   }, 90_000);
 });

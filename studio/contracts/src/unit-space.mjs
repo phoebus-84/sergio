@@ -28,7 +28,7 @@ import { NotAnswering } from "./disk-gate.mjs";
 import * as fs from "./disk.mjs";
 import { EngineFolderRefused, engineFolder, makeEngineFolder } from "./engine-folder.mjs";
 import { citedInCut } from "./cited-by-cut.mjs";
-import { CUT_HISTORY_DIR, CUT_PIECES_DIR, LOCKS_DIR, MEDIA_COPIES_DIR, REVISIONS_DIR, SECTIONS_DIR, SECTION_RECORDS_DIR, SECTIONS_HELD, sectionsHold } from "./engine-records.mjs";
+import { CUT_HISTORY_DIR, CUT_PIECES_DIR, EARLIER_PIECES_DIR, LOCKS_DIR, MEDIA_COPIES_DIR, REVISIONS_DIR, SECTIONS_DIR, SECTION_RECORDS_DIR, SECTIONS_HELD, sectionsHold } from "./engine-records.mjs";
 import { FilesBusyError, isNameHeld, withLibraryLocks, withNameHeld } from "./file-locks.mjs";
 import { placeAt, projectKindOf, realPathOf } from "./file-place.mjs";
 import { dropVersion, droppedBy, keptOf, revisionOfFile, storedFiles } from "./file-revisions.mjs";
@@ -54,7 +54,7 @@ const MEASURED = MEDIA_COPIES_DIR.split("/");
 /** Where a unit keeps the cuts its cut replaced (@studio/film's cut-history.ts, ADR-0112). */
 const CUTS = CUT_HISTORY_DIR.split("/");
 /** Where the pieces a cut was rendered from are kept (@studio/film's cut-render.ts). */
-const PIECES = CUT_PIECES_DIR.split("/");
+const PIECES = [CUT_PIECES_DIR, EARLIER_PIECES_DIR].map((dir) => dir.split("/"));
 /** Where an episode keeps the files of its sections, and the records of what each was made from (@studio/episode's sections.ts, ADR-0117). */
 const SECTIONS = SECTIONS_DIR.split("/");
 const SECTION_RECORDS = SECTION_RECORDS_DIR.split("/");
@@ -83,10 +83,20 @@ const AGAIN = Object.freeze({
  * only a channel has files in no unit.
  */
 const NOT_MEASURED = Object.freeze({
-  cutPieces: { what: "cutPieces", why: "The pieces a cut was rendered from (.cut/pieces/): a render without them draws them again. They can be large. The rest of .cut/ is not theirs: .cut/history/ is what an undo puts back, and is counted as cutHistory" },
+  cutPieces: { what: "cutPieces", why: "The pieces a cut was rendered from (.cache/media/cut-pieces/ in its unit, and .cut/pieces/ from before, which the next render of the unit takes away): a render without them draws them again. They can be large, and are taken away on the disk. .cut/history/ is what an undo puts back, and is counted as cutHistory" },
   levelFiles: { what: "levelFiles", why: "The earlier versions of the channel's and the series' own files, which are in no unit" },
   otherCaches: { what: "otherCaches", why: "The rest of .cache/, what a tool at work is making (.making/), the keys of the requests that started work here (.requests/), some hundreds of bytes each beside its answer, and what each section of an episode was made from (.cut/sections/), some kilobytes each" },
 });
+/** Whether the unit at `dir` has any. */
+async function hasPieces(dir) {
+  for (const names of PIECES) {
+    if (await engineFolder(dir, ...names).catch((error) => {
+      if (error instanceof EngineFolderRefused) return null;
+      throw error;
+    })) return true;
+  }
+  return false;
+}
 const notMeasured = (level, pieces) => [...(level !== "episode" || pieces ? [NOT_MEASURED.cutPieces] : []), ...(level === "episode" ? [NOT_MEASURED.levelFiles] : []), NOT_MEASURED.otherCaches];
 
 // ── The units asked about ───────────────────────────────────────────────────
@@ -388,7 +398,7 @@ async function measure(root, scope) {
     turnRecords: { ...measured(turns), oldest: turns.length > 0 ? iso(Math.min(...turns.map((one) => one.at))) : null, again: AGAIN.turnRecords },
     recovered: { ...recovered, again: AGAIN.recovered },
   };
-  return { ...answer, bytes: sum([answer.keptVersions, answer.previews, answer.mediaIndex, answer.proxies, answer.proxies.halfMade, answer.mediaMeasures, answer.mediaMeasures.halfMade, answer.cutHistory, answer.sections, answer.turnRecords, answer.recovered], (one) => one.bytes), strays: [...stored.strays, ...previews.strays, ...index.strays, ...cuts.strays, ...sections.strays], notMeasured: notMeasured(scope.level, (await engineFolder(scope.dir, ...PIECES).catch(() => null)) !== null) };
+  return { ...answer, bytes: sum([answer.keptVersions, answer.previews, answer.mediaIndex, answer.proxies, answer.proxies.halfMade, answer.mediaMeasures, answer.mediaMeasures.halfMade, answer.cutHistory, answer.sections, answer.turnRecords, answer.recovered], (one) => one.bytes), strays: [...stored.strays, ...previews.strays, ...index.strays, ...cuts.strays, ...sections.strays], notMeasured: notMeasured(scope.level, await hasPieces(scope.dir)) };
 }
 
 /**

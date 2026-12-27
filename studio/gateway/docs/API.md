@@ -1039,12 +1039,12 @@ making, which no listing shows), anything in a unit's `.cache/turns`
 removed then) or `journal/turns` (`turns` too), anything in a unit's
 `.cut/history` (`cut-history`: the cuts an undo puts back, ADR-0112), what is
 kept of its cut while it is written or rendered (`cut-work`, ADR-0116: anything
-in `.cut/journal`, the lines of renders that wait for the journal;
+in `.cache/media/cut-journal`, the lines of renders that wait for the journal;
 `artifacts/cut.json.lock`, whoever writes the cut; `.cut/render.lease.json`,
 whoever renders it; anything in `.cut/scratch`, what that render lays out), anything
 in an episode's `.cut/sections` (`sections`: what each file of its sections was
 made from), in the `segments`, `video`, `audio`, `loudness` or `stills`
-of its `.cache/remotion` or its `.cache/remotion-sections` and in a unit's `.cut/pieces` (`render-cache`: what its renders, and its cut's, are made from without being drawn again,
+of its `.cache/remotion` or its `.cache/remotion-sections` and in a unit's `.cache/media/cut-pieces`, and `.cut/pieces` where they were before (`render-cache`: what its renders, and its cut's, are made from without being drawn again,
 ADR-0117, ADR-0116; the room it takes is had back by taking the folder away on the disk),
 and anything in a project's `.cache/media` (`media-copies`: what is measured of
 its files, and their proxies, ADR-0111; a person drops either with

@@ -4,6 +4,8 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import fsp from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -230,22 +232,49 @@ describe("rendering a film safely", () => {
   });
 
   it("makes a render's pieces, and lays it out, through no link: it is refused before anything is drawn", async () => {
-    const work = join(unitDir(root, sea), ".cut");
+    const dir = unitDir(root, sea);
     const outside = mkdtempSync(join(tmpdir(), "film-pieces-outside-"));
     try {
-      for (const folder of ["pieces", "scratch"]) {
-        const [own, aside] = [join(work, folder), join(work, `${folder}.aside`)];
-        if (existsSync(own)) renameSync(own, aside);
+      for (const at of [".cut/scratch", ".cache/media/cut-pieces", ".cache/media", ".cache"]) {
+        const [own, aside] = [join(dir, at), join(dir, "aside")];
+        mkdirSync(own, { recursive: true });
+        renameSync(own, aside);
         symlinkSync(outside, own);
-        await expect(renderUnit(root, sea, { force: true }), folder).rejects.toMatchObject({ code: "ENGINE_FOLDER" });
-        expect(readdirSync(outside), folder).toEqual([]);
+        await expect(renderUnit(root, sea, { force: true }), at).rejects.toMatchObject({ code: "ENGINE_FOLDER" });
+        expect(readdirSync(outside), at).toEqual([]);
         rmSync(own);
-        if (existsSync(aside)) renameSync(aside, own);
+        renameSync(aside, own);
       }
     } finally {
       rmSync(outside, { recursive: true, force: true });
     }
   });
+
+  it.skipIf(!hasFfmpeg)("goes on when the folder of an earlier version's pieces cannot be taken away, and its report says so and why", async () => {
+    const earlier = join(unitDir(root, sea), ".cut", "pieces");
+    mkdirSync(earlier, { recursive: true });
+    const { rm: real } = fsp;
+    const asked: unknown[] = [];
+    fsp.rm = (async (at: string, ...rest: []) => {
+      if (at !== earlier) return real(at, ...rest);
+      asked.push(at);
+      throw Object.assign(new Error(`EPERM: ${at}`), { code: "EPERM" });
+    }) as typeof fsp.rm;
+    syncBuiltinESMExports();
+    try {
+      const render = await renderUnit(root, sea, { force: true });
+      expect([render.current, asked]).toEqual([true, [earlier]]);
+      const said = expect.objectContaining({ code: "earlier-pieces-left", severity: "warning", message: expect.stringMatching(/^the folder of an earlier version's pieces, \.cut\/pieces, could not be taken away \(EPERM\)/) });
+      expect(render.warnings).toContainEqual(said);
+      expect(JSON.parse(readFileSync(join(root, render.reportPath), "utf-8")).result.warnings).toContainEqual(said);
+    } finally {
+      fsp.rm = real;
+      syncBuiltinESMExports();
+    }
+    const next = await renderUnit(root, sea, { force: true });
+    expect([existsSync(earlier), next.warnings.map(({ code }) => code)]).toEqual([false, []]);
+  });
+
 
   it.skipIf(!hasFfmpeg)("keeps the journal's line of a render it could not write, and writes it later", async () => {
     const dir = unitDir(root, sea);
@@ -258,7 +287,7 @@ describe("rendering a film safely", () => {
     const render = await renderUnit(root, sea, { force: true });
     expect(render.current).toBe(true);
     expect(render.warnings.map((w) => w.code)).toContain("journal-not-written");
-    const pending = join(dir, ".cut/journal", `${render.renderId}.json`);
+    const pending = join(dir, ".cache/media/cut-journal", `${render.renderId}.json`);
     expect(existsSync(pending)).toBe(true);
     expect(await settleRenderJournal(dir), "still not possible: kept").toEqual([]);
     expect(existsSync(pending)).toBe(true);
@@ -274,7 +303,7 @@ describe("rendering a film safely", () => {
   it("makes a waiting line itself, of the unit and of its one type, from what a render keeps; and drops what says anything else, in words to the log", async () => {
     const dir = unitDir(root, sea);
     const said = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const waiting = join(dir, ".cut/journal");
+    const waiting = join(dir, ".cache/media/cut-journal");
     mkdirSync(waiting, { recursive: true });
     const before = readFileSync(join(dir, "journal/events.jsonl"), "utf-8");
     const whole = { renderId: "final-7-0a1b2c3d", frames: 12, cutRevision: 3, actor: "human", correlationId: "step-7" };
@@ -295,7 +324,7 @@ describe("rendering a film safely", () => {
     })]);
     expect(readdirSync(waiting)).toEqual([]);
     const words = said.mock.calls.flat().join("\n");
-    for (const [name] of wrong) expect(words).toContain(`.cut/journal/${name} is no line of a render, and was dropped`);
+    for (const [name] of wrong) expect(words).toContain(`.cache/media/cut-journal/${name} is no line of a render, and was dropped`);
     said.mockRestore();
   });
 });
