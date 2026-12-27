@@ -87,8 +87,11 @@ const times = async (said: string, expected: number) => {
 test("another file open, or another stage chosen, before it is sent again: once, as it was first sent", async () => {
   const { agent } = await page();
   next = ["lose"];
-  expect(await agent.steer("Slower A.", about({ path: "artifacts/one.md" }))).toMatchObject({ kind: "unavailable", text: expect.stringMatching(/Send it again: Claude will not have it twice/) });
-  expect(await agent.steer("Slower A.", about({ path: "artifacts/two.md" }))).toMatchObject({ kind: "working" });
+  expect(await agent.steer("Slower A.", about({ path: "artifacts/one.md", label: "one.md" }))).toMatchObject({ kind: "unavailable", text: expect.stringMatching(/Send it again: Claude will not have it twice/) });
+  // What went is said, and what did not: the words were not sent about the file open now.
+  expect(await agent.steer("Slower A.", about({ path: "artifacts/two.md", label: "two.md" }))).toEqual({
+    kind: "working", text: "Claude has the message that had no answer, about one.md, as it was first sent. For the same words about two.md, write them again",
+  });
   next = ["lose"];
   await agent.steer("Slower B.", about({ about: "the stage script" }));
   expect((await agent.steer("Slower B.", about({ about: "the stage voice" })))?.kind).toBe("working");
@@ -97,6 +100,10 @@ test("another file open, or another stage chosen, before it is sent again: once,
   expect(received.join()).toContain("artifacts/one.md");
   expect(received.join()).not.toMatch(/two\.md|stage voice/);
   expect(agent.unanswered(ONE)).toEqual([]);
+  // Written again, they are a message about it.
+  await agent.steer("Slower A.", about({ path: "artifacts/two.md", label: "two.md" }));
+  await times("Slower A.", 2);
+  expect(received.at(-1)).toContain("artifacts/two.md");
 });
 
 test("another message sent between, and one to another unit: each once", async () => {

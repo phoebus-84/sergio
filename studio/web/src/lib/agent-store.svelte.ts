@@ -130,13 +130,18 @@ class AgentStore {
       };
     }
 
-    const first = this.#kept.find((one) => one.unit === anchor.unit && one.said === said);
-    if (first) return this.#send(first);
     const message: AgentMessage = {
       text: anchor.about ? `${said}\n\n(About ${anchor.about}.)` : said,
       ...(anchor.path ? { references: [{ path: anchor.path }] } : {}),
     };
-    return this.#send({ key: newRequestKey(), unit: anchor.unit, said, label: anchor.label, body: JSON.stringify(message), state: "lost" });
+    const body = JSON.stringify(message);
+    const first = this.#kept.find((one) => one.unit === anchor.unit && one.said === said);
+    if (!first) return this.#send({ key: newRequestKey(), unit: anchor.unit, said, label: anchor.label, body, state: "lost" });
+    const status = await this.#send(first);
+    /* Meant for what is open now, perhaps: that these words went as they first were is said, never passed over. */
+    return status.kind === "working" && first.body !== body
+      ? { kind: "working", text: `${this.name} has the message that had no answer, about ${first.label}, as it was first sent. For the same words about ${anchor.label}, write them again` }
+      : status;
   }
 
   /** Send a message that had no answer again, as it was first sent. */
