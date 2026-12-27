@@ -284,12 +284,12 @@ export function initChannelRepo(
   const media = writeMediaLock(channelDir);
   created.push(MEDIA_LOCK);
 
-  const files = [...mediaFiles(channelDir).keys()];
-  const ignored = new Set(
-    git.ask(["check-ignore", "-z", "--stdin"], { input: files.join("\0"), well: [0, 1] })
-      .split("\0").filter(Boolean).map((p) => p.normalize("NFC")),
-  );
-  const notIgnored = files.filter((f) => !ignored.has(f));
+  // git is asked by the names on the disk, whatever way they are spelled
+  const files = [...mediaFiles(channelDir)].map(([key, file]) => ({ key, name: relative(channelDir, file).split(sep).join("/") }));
+  const ignored = new Set(git.ask(["check-ignore", "-z", "--stdin"], { input: files.map(({ name }) => name).join("\0"), well: [0, 1] })
+    .split("\0").map((name) => name.normalize("NFC")));
+  const left = files.filter(({ key }) => !ignored.has(key));
+  const notIgnored = left.map(({ key }) => key);
   const warnings: string[] = [];
   const merge = (path: string) => git.ask(["check-attr", "merge", "--", path]).trim().endsWith(": union");
   if (!merge(MEDIA_LOCK)) warnings.push(`.gitattributes does not merge ${MEDIA_LOCK} by union: add "${MEDIA_LOCK} merge=union"`);
@@ -305,13 +305,13 @@ export function initChannelRepo(
   }
   // a few hundred names at a time: a command line has an end
   const inGit = new Set<string>();
-  for (let i = 0; i < notIgnored.length; i += 200) for (const path of git.committed(notIgnored.slice(i, i + 200)).keys()) inGit.add(path);
+  for (let i = 0; i < left.length; i += 200) for (const path of git.committed(left.slice(i, i + 200).map(({ name }) => name)).keys()) inGit.add(path.normalize("NFC"));
   const out = notIgnored.filter((path) => !inGit.has(path));
   if (out.length > 0) {
     const many = `${out.length} media file${out.length > 1 ? "s" : ""}`;
     const names = `${out.slice(0, 5).join(", ")}${out.length > 5 ? ` and ${out.length - 5} more` : ""}`;
     warnings.push(commit
-      ? `${many} ${out.length > 1 ? "are" : "is"} not in this commit, because heavy media stay out of git and your .gitignore does not leave them out: ${names}. ${MEDIA_LOCK} names them; add them to .gitignore, or a later git add -A takes them in`
+      ? `${many} ${out.length > 1 ? "are" : "is"} not in this commit, because heavy media stay out of git and your .gitignore does not leave them out: ${names}. ${MEDIA_LOCK} names them; add them to .gitignore, or a later git add -A takes them in. Until then git clean, run by hand, would delete them`
       : `your .gitignore leaves ${many} to git: ${names}. Add them to .gitignore before you commit`);
   }
   const committed = git.committed([...OWN.map(([path]) => path), MEDIA_LOCK]);

@@ -98,7 +98,7 @@ describe("initChannelRepo", () => {
     git("add", "staged.md");
     put("staged.md", "changed since");
     const made = initChannelRepo(channel(), { commit: true, author: AUTHOR });
-    expect(made.warnings).toContain(`3 media files are not in this commit, because heavy media stay out of git and your .gitignore does not leave them out: ${made.notIgnored.join(", ")}. ${MEDIA_LOCK} names them; add them to .gitignore, or a later git add -A takes them in`);
+    expect(made.warnings).toContain(`3 media files are not in this commit, because heavy media stay out of git and your .gitignore does not leave them out: ${made.notIgnored.join(", ")}. ${MEDIA_LOCK} names them; add them to .gitignore, or a later git add -A takes them in. Until then git clean, run by hand, would delete them`);
     expect(made.uncommitted).toEqual([]);
     expect(git("ls-tree", "-r", "--name-only", "HEAD").trim().split("\n").sort()).toEqual([
       ".gitattributes", ".gitignore", "channel.json", "draft.md", MEDIA_LOCK, `${EP}/artifacts/edit-timeline.1a2b3c4d.bak.json`, `${EP}/episode-spec.json`, `${EP}/journal/events.jsonl`, "staged.md"]);
@@ -117,6 +117,19 @@ describe("initChannelRepo", () => {
     expect(said).not.toContain("sea.png");
     expect(said).toContain("and 5 more");
     expect(initChannelRepo(channel()).warnings).toContainEqual(expect.stringMatching(/^your \.gitignore leaves 10 media files to git: .* and 5 more\. Add them to \.gitignore before you commit$/));
+  });
+
+  it("leaves out a media file whatever way its name is spelled on the disk, and knows one that is committed", () => {
+    git("init", "-q");
+    put(".gitignore", "*.wav\n");
+    const [out, staged] = ["e\u0301te\u0301.png", "e\u0301.png"] as const; // letters and accents apart
+    for (const name of [out, staged, "e\u0301.wav"]) put(name, name);
+    git("add", staged);
+    const { warnings } = initChannelRepo(channel(), { commit: true, author: AUTHOR });
+    expect(git("ls-tree", "-r", "-z", "--name-only", "HEAD").split("\0").filter((path) => path.endsWith(".png"))).toEqual([staged]);
+    expect(warnings.join()).toMatch(/^3 media files are not in this commit/);
+    expect(warnings.join()).not.toContain(".wav");
+    expect(warnings.join()).toContain("git clean");
   });
 
   it("commits nothing, and says so, when there is nothing new", () => {
