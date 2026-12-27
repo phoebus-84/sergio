@@ -1,0 +1,149 @@
+{
+  "EpisodeSections": [
+    {
+      "unit": "kitchen/basics/bread",
+      "fps": 30,
+      "width": 1920,
+      "height": 1080,
+      "durationInFrames": 900,
+      "sections": [
+        {
+          "id": "before-opening",
+          "title": null,
+          "from": 0,
+          "duration": 30,
+          "state": "missing",
+          "rendering": false,
+          "reasons": [
+            {
+              "code": "not-rendered",
+              "message": "it was not rendered yet"
+            }
+          ],
+          "file": null,
+          "ownSound": []
+        },
+        {
+          "id": "opening",
+          "title": "The flour",
+          "from": 30,
+          "duration": 240,
+          "state": "current",
+          "rendering": false,
+          "reasons": [],
+          "file": {
+            "path": "output/sections/opening.mp4",
+            "bytes": 812345,
+            "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "frames": 240,
+            "madeAt": "2026-12-26T10:00:00.000Z",
+            "by": "agent"
+          },
+          "ownSound": []
+        },
+        {
+          "id": "kneading",
+          "title": null,
+          "from": 270,
+          "duration": 300,
+          "state": "stale",
+          "rendering": true,
+          "reasons": [
+            {
+              "code": "narration",
+              "message": "the narration under it was made again: assets/takes/kneading.wav"
+            }
+          ],
+          "file": {
+            "path": "output/sections/kneading.mp4",
+            "bytes": 812345,
+            "hash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "frames": 240,
+            "madeAt": "2026-12-26T10:00:00.000Z",
+            "by": "human"
+          },
+          "ownSound": []
+        },
+        {
+          "id": "oven",
+          "title": null,
+          "from": 570,
+          "duration": 330,
+          "state": "failed",
+          "rendering": false,
+          "reasons": [
+            {
+              "code": "interrupted",
+              "message": "its last render was cut short"
+            },
+            {
+              "code": "record",
+              "message": "nothing that can be read says what its file was made from"
+            }
+          ],
+          "file": {
+            "path": "output/sections/oven.mp4",
+            "bytes": 812345,
+            "hash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "frames": null,
+            "madeAt": null,
+            "by": null
+          },
+          "ownSound": [
+            {
+              "item": "crackle",
+              "kit": "fire@1.0.0"
+            }
+          ]
+        }
+      ],
+      "leftOver": [
+        {
+          "path": "output/sections/tasting.mp4",
+          "bytes": 52000
+        }
+      ],
+      "problems": []
+    },
+    {
+      "unit": "kitchen/basics/bread",
+      "fps": null,
+      "width": null,
+      "height": null,
+      "durationInFrames": null,
+      "sections": [
+        {
+          "id": "opening",
+          "title": null,
+          "from": null,
+          "duration": null,
+          "state": "stale",
+          "rendering": false,
+          "reasons": [
+            {
+              "code": "timeline",
+              "message": "the episode cannot be compiled as it is"
+            }
+          ],
+          "file": {
+            "path": "output/sections/opening.mp4",
+            "bytes": 812345,
+            "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "frames": 240,
+            "madeAt": "2026-12-26T10:00:00.000Z",
+            "by": "agent"
+          },
+          "ownSound": []
+        }
+      ],
+      "leftOver": [],
+      "problems": [
+        {
+          "code": "missing-asset",
+          "message": "no image for \"flour\" in assets/images",
+          "path": "episode-spec.json#$.data.panels[0].assetId"
+        }
+      ]
+    }
+  ]
+}

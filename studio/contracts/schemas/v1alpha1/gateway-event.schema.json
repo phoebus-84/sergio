@@ -55,6 +55,9 @@
           "$ref": "#/$defs/CutChanged"
         },
         {
+          "$ref": "#/$defs/SectionsChanged"
+        },
+        {
           "$ref": "#/$defs/JournalAppended"
         },
         {
@@ -289,9 +292,33 @@
       },
       "allOf": [
         {
-          "if": { "properties": { "kind": { "const": "episode" } } },
-          "then": { "required": ["episode"], "properties": { "series": { "type": "string" }, "episode": { "type": "string" } } },
-          "else": { "not": { "required": ["episode"] } }
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "episode"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "episode"
+            ],
+            "properties": {
+              "series": {
+                "type": "string"
+              },
+              "episode": {
+                "type": "string"
+              }
+            }
+          },
+          "else": {
+            "not": {
+              "required": [
+                "episode"
+              ]
+            }
+          }
         }
       ]
     },
@@ -740,6 +767,53 @@
         "required": [
           "change"
         ]
+      }
+    },
+    "SectionsChangedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "sections"
+      ],
+      "description": "The sections of an episode that are no longer as the gateway last said them, and no others.",
+      "properties": {
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey"
+        },
+        "sections": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "state",
+              "rendering"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "state": {
+                "oneOf": [
+                  {
+                    "$ref": "episode-sections.schema.json#/$defs/SectionState"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Null for a section the episode no longer has."
+              },
+              "rendering": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
       }
     },
     "UnitChangedData": {
@@ -2633,6 +2707,48 @@
         },
         "data": {
           "$ref": "#/$defs/CutChangedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself)."
+        }
+      }
+    },
+    "SectionsChanged": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pipeline` `sections.changed`: sections of an episode are no longer as they were last said (ADR-0117): one was rendered, failed or is being made, or a file it is made from changed. `GET {unit}/sections` says why.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pipeline"
+        },
+        "type": {
+          "type": "string",
+          "const": "sections.changed"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/SectionsChangedData"
         },
         "episodeSlug": {
           "type": "string",
