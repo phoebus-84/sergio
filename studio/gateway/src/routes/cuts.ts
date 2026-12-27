@@ -364,8 +364,9 @@ function registerCutRoutes(app: FastifyInstance, { root, bus }: CutRouteOptions,
       { rendering: elsewhere.unit });
     }
     const status = cutStatus(root, ref);
-    if (status.state === "no-cut" || status.state === "invalid-cut") {
-      return refuseCarried(reply, 409, root, { code: status.state, message: status.reason, problems: status.problems });
+    // One that is gone is none to render, held or not.
+    if (status.state === "no-cut" || status.state === "invalid-cut" || !status.cut.exists) {
+      return refuseCarried(reply, 409, root, { code: status.cut.exists ? status.state : "no-cut", message: status.reason, problems: status.problems });
     }
     const job: RunningRender = { key: unitKey(ref), quality, startedAt: new Date().toISOString(), controller: new AbortController(), progress: null };
     running.set(heldBy(ref), job);

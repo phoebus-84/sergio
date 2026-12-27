@@ -370,3 +370,24 @@ it("a cut's record is a person's to write in a unit set aside too, wherever its 
     expect((await s.ask("person", "GET", cut)).body, aside).toMatchObject({ outside: { held: true, touched: ['clip "held"'] }, status: { state: "blocked" } });
   }
 });
+
+describe.each(UNITS)("what stands in the way of a cut, of $what, is said in words, with a code", (unit) => {
+  const { ref, level, cut } = unit;
+  const put = { expectedRevision: 0, ops: [clip("a")] };
+
+  it("a render of a cut that is gone is refused as it is asked, held or not: nothing is started", async () => {
+    const s = await studio(unit);
+    for (const [locked, state] of [[true, "blocked"], [false, "no-cut"]] as const) {
+      expect((await s.ask("person", "PUT", cut, { expectedRevision: 0, ops: [clip("a", { locked })] })).status).toBe(200);
+      rmSync(join(s.dir, "artifacts/cut.json"));
+      expect((await s.ask("person", "GET", cut)).body.status.state).toBe(state);
+      for (const who of ["agent", "person"] as const) {
+        const got = await s.ask(who, "POST", `${cut}/render`, { quality: "preview" });
+        expect([got.status, got.body.error], JSON.stringify(got.body)).toEqual([409, "no-cut"]);
+      }
+      rmSync(join(s.dir, "artifacts/cut-record.json"));
+    }
+    expect(s.events.filter(({ type }) => type.startsWith("render."))).toEqual([]);
+  });
+
+});
