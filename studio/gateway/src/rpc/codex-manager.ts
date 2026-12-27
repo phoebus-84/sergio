@@ -1095,24 +1095,28 @@ export class CodexSessionManager implements AgentSessionManager {
    */
   get unavailable(): string | null {
     void this.chooser.last;
+    const words = this.held;
+    if (words !== null && !this.chosen?.unavailable && Date.now() - this.loginAsked >= (this.options.loginRecheckMs ?? LOGIN_RECHECK_MS)) void this.askLogin();
+    return words;
+  }
+
+  /** What `unavailable` says, from what is known: it asks nothing and starts nothing. */
+  private get held(): string | null {
     if (!this.chosen) return null;
     if (this.chosen.unavailable) return this.chosen.unavailable;
-    const words = this.login.state === "out" || this.login.state === "failed" ? this.login.words : this.configured;
-    if (words !== null) {
-      if (Date.now() - this.loginAsked >= (this.options.loginRecheckMs ?? LOGIN_RECHECK_MS)) void this.askLogin();
-      return words;
-    }
-    return null;
+    return this.login.state === "out" || this.login.state === "failed" ? this.login.words : this.configured;
   }
 
   /**
    * Health, as GET /health says it: unknown while the Codex is first chosen
    * and asked whether it is logged in; down with why none can be used, why it
    * cannot be asked, that it is not logged in, or why the last session did
-   * not start; else which Codex, its version, and the sessions live.
+   * not start; else which Codex, its version, and the sessions live. It only
+   * reads what is known: nothing is chosen or asked again for it, since the
+   * route takes no token; a unit's page and a message do that.
    */
   health(): Omit<ComponentHealth, "lastChecked"> {
-    const unavailable = this.unavailable;
+    const unavailable = this.held;
     if (!this.chosen) return { status: "unknown", detail: "Choosing which Codex to start: each one found is asked its version." };
     const codex = this.chosen.chosen;
     if (!codex) return { status: "down", detail: unavailable ?? "No Codex can be driven." };

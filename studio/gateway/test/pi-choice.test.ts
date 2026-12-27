@@ -108,7 +108,7 @@ describe("asking a Pi its version", () => {
     expect(asked).toBe(2);
     expect(manager.unavailable).toBeNull();
     await manager.runChoice.models();
-    expect(manager.health()).toMatchObject({ status: "ready", detail: "Pi 0.84.2 (/opt/pi): 0 live sessions" });
+    expect(manager.health()).toMatchObject({ status: "ready", detail: expect.stringMatching(/^Pi 0\.84\.2 \(\/opt\/pi\): 0 live sessions; 1 model it can run/) });
     // A Pi it can drive is kept: never asked again.
     await new Promise((resolve) => setTimeout(resolve, 120));
     manager.health();
@@ -124,6 +124,6 @@ describe("asking a Pi its version", () => {
     answer("0.84.2");
     await manager.choosing();
     await manager.runChoice.models();
-    expect(manager.health()).toMatchObject({ status: "ready", detail: "Pi 0.84.2 (/opt/pi): 0 live sessions" });
+    expect(manager.health()).toMatchObject({ status: "ready", detail: expect.stringMatching(/^Pi 0\.84\.2 \(\/opt\/pi\): 0 live sessions; 1 model it can run/) });
   });
 });

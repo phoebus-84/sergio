@@ -4,7 +4,7 @@
 // stand-ins: a query() of the test's for Claude, scripted-pi.mjs for Pi. No
 // agent is started, no message is sent to one, and nobody's login is read.
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -65,7 +65,8 @@ async function gatewayWith(make: (libraryRoot: string, bus: EventBus, dir: strin
     throw new Error("the agent's part stayed unknown");
   };
   const post = (path: string, body: unknown) => fetch(base + path, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
-  return { health, known, post, manager, dir };
+  const get = (path: string) => fetch(base + path, { headers: { authorization: `Bearer ${token}` } });
+  return { health, known, post, get, manager, dir };
 }
 
 describe("the agent's part of /health, under Claude", () => {
@@ -155,21 +156,41 @@ describe("the agent's part of /health, under Pi", () => {
     const running = await pi({ models: "[]" });
     const report = await running.known();
     expect(report.agent).toEqual({ backend: "pi", label: "Pi" });
-    expect(report.pi).toMatchObject({ status: "degraded", detail: expect.stringMatching(/^Pi 0\.84\.2 \(pi\) was found, but it has no model to converse with.*\/login/) });
+    expect(report.pi).toMatchObject({ status: "degraded", detail: expect.stringMatching(/^Pi 0\.84\.2 \(pi\) was found, but it had no model to converse with when asked at 20.*\/login/) });
     // Asked of a Pi started only for the question: no session, no prompt.
     const commands = readFileSync(join(running.dir, "commands.jsonl"), "utf-8").trim().split("\n").map((line) => JSON.parse(line).type);
     expect(new Set(commands)).toEqual(new Set(["get_state", "get_available_models"]));
   });
 
   it("is ready when it has one, naming the Pi without its place", async () => {
-    expect((await (await pi({})).known()).pi).toMatchObject({ status: "ready", detail: "Pi 0.84.2 (pi): 0 live sessions" });
+    expect((await (await pi({})).known()).pi).toMatchObject({ status: "ready", detail: expect.stringMatching(/^Pi 0\.84\.2 \(pi\): 0 live sessions; 3 models it can run, asked at 20\S+Z$/) });
+  });
+
+  it("starts nothing when it is read, however old what is known is: a request with the token asks again", async () => {
+    const running = await pi({ models: "[]" });
+    await running.known();
+    const starts = () => readFileSync(join(running.dir, "argv.jsonl"), "utf-8").trim().split("\n").length;
+    expect(starts()).toBe(1);
+    // The person logged in, and long after.
+    rmSync(join(running.dir, "models"));
+    const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3_600_000);
+    try {
+      for (let i = 0; i < 5; i++) expect((await running.health()).pi.status).toBe("degraded");
+      expect(starts()).toBe(1);
+      expect((await running.get("/api/agent/models")).status).toBe(200);
+      expect(starts()).toBe(2);
+      expect((await running.health()).pi.status).toBe("ready");
+    } finally {
+      later.mockRestore();
+    }
   });
 
   it("says that its models could not be asked, never that it is ready", async () => {
     const running = await pi({ "fail-start": "no settings in /srv/somebody/pi/settings.json" });
-    const { pi: part } = await running.known();
-    expect(part.status).toBe("degraded");
-    expect(part.detail).toMatch(/whether it has a model to converse with is not known: .*settings\.json/);
+    let { pi: part } = await running.health();
+    while (!part.detail.includes("settings.json")) { await tick(); part = (await running.health()).pi; }
+    expect(part.status).toBe("unknown");
+    expect(part.detail).toMatch(/which models it can run is not known yet \(asked at 20\S+Z\): .*settings\.json/);
     expect(part.detail).not.toContain("somebody");
   });
 });

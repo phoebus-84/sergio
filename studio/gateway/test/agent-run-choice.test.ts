@@ -847,7 +847,8 @@ describe("a message to an agent whose folder decides what it runs (ADR-0114)", (
     expect(answer.body.message).toMatch(SAID);
     expect(answer.body.message).toMatch(/^Codex was not started/);
     writeFileSync(join(root, ".env"), "FAL_KEY=made-up\n");
-    while (await health() !== "ready") await tick();
+    // a page read asks again; /health only says what is known
+    while (await health() !== "ready") { await page(running); await tick(); }
     await say(running, "Hello.");
   }, 30_000);
 
@@ -941,7 +942,7 @@ describe("a message to an agent whose folder decides what it runs (ADR-0114)", (
     expect(answer.body.failure.error).toMatch(FILES["bunfig.toml"].says);
     // the first goes on, the same one
     expect((await page(running)).session).toMatchObject({ sessionId: (live as { sessionId: string }).sessionId });
-    expect((await running.request("/health")).body.pi).toMatchObject({ status: "down", detail: expect.stringMatching(/^The last Codex session did not start: Codex was not started: (?:ch\/\S+\/)?bunfig\.toml is in/) });
+    expect((await running.request("/health")).body.pi).toMatchObject({ status: "down", detail: expect.stringMatching(/^The last Codex session did not start: Codex was not started: \S+\/bunfig\.toml/) });
     // taken away, the second is started, and the first makes room for it
     rmSync(join(folderOf(root), "bunfig.toml"));
     expect((await running.request(`${second}/messages`, { method: "POST", body: { text: "Hello." } })).status).toBe(202);

@@ -192,6 +192,11 @@ export class AgentChooser {
     return this.settled;
   }
 
+  /** The last choice that settled, beginning none: what GET /health reads, which starts no process (#308). */
+  get held(): AgentChoice | null {
+    return this.settled;
+  }
+
   /** The choice: the one being made, when one is, else the one kept. */
   choose(): Promise<AgentChoice> {
     this.due();

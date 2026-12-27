@@ -55,7 +55,8 @@ export interface AgentSessionManager {
    * The agent's own word on its health, for GET /health: `down` when it
    * takes no message, `degraded` when it was found and has nothing to
    * converse with, `unknown` while that cannot be said, each with why and
-   * what to do. Starts no turn. Optional: health says of an agent without it
+   * what to do. It reads what is known and starts
+   * no process: GET /health takes no token. Optional: health says of an agent without it
    * that it does not say.
    */
   health?(): Omit<ComponentHealth, "lastChecked">;

@@ -1473,7 +1473,8 @@ Expect `"overall":"healthy"` with `gateway: ready` and `runtime: ready`.
 Codex. For Pi it says which one the gateway starts, its version and how many
 sessions it has live (`Pi 0.84.2 (pi on PATH): 0 live sessions`); `degraded`
 says that it was found but has no model to converse with (no provider's key, no
-login) and what to do; `down` says why none can be used (the gateway needs Pi
+login) and what to do, from what Pi said when the gateway started or was last
+asked: reading `/health` starts nothing; `down` says why none can be used (the gateway needs Pi
 0.80.4 or later) or why the last session did not start. For Claude it is
 `unknown` until the first turn when the gateway's environment holds no key:
 whether Claude Code is logged in is known only then. One entry is *expected* not to be ready

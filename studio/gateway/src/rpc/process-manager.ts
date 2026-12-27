@@ -293,39 +293,41 @@ export class PiProcessManager implements AgentSessionManager {
   }
 
   /**
-   * Health, as GET /health says it: unknown while the Pi is first chosen;
-   * and asked its models; down with why no Pi can be used, or why the last
-   * session did not start; degraded when the Pi found has no model it can run
-   * (no provider's key and no login, #308), or could not say; else which Pi,
-   * its version, and the sessions live. The question starts a Pi of its own,
-   * offline and with no prompt (PI_MODELS_ARGUMENTS), and its answer is kept.
+   * Health, as GET /health says it: unknown while the Pi is first chosen and
+   * until its models are known; down with why no Pi can be used, or why the
+   * last session did not start; degraded when the Pi found has no model it
+   * can run (no provider's key and no login, #308); else which Pi, its
+   * version, the sessions live, and when its models were asked. It only reads
+   * what is held and starts no process, since the route takes no token: Pi is
+   * asked at the gateway's start, and again by the models route and a
+   * session's start once the answer is old (RunChoiceKeeper).
    */
   health(): Omit<ComponentHealth, "lastChecked"> {
-    const last = this.chooser.last;
+    const last = this.chooser.held;
     if (!last) return { status: "unknown", detail: "Choosing which Pi to start: each one found is asked its version." };
     const { chosen, unavailable } = last;
     if (!chosen) return { status: "down", detail: unavailable ?? "No Pi can be driven." };
     if (this.startFailure) return { status: "down", detail: `The last Pi session did not start: ${this.startFailure}` };
     const n = this.activeSessions;
     const which = `Pi ${chosen.version ?? "(version unknown)"} (${chosen.name})`;
-    const ready = { status: "ready" as const, detail: `${which}: ${n} live session${n === 1 ? "" : "s"}` };
-    if (n > 0) return ready;
-    void this.runChoice.models(); // asked when what is kept has run out; it never fails
+    const live = `${which}: ${n} live session${n === 1 ? "" : "s"}`;
+    if (n > 0) return { status: "ready", detail: live };
     const said = this.runChoice.last;
-    if (!said) return { status: "unknown", detail: `Asking ${which} which models it can run.` };
-    if (!said.known) return { status: "degraded", detail: `${which} was found, but whether it has a model to converse with is not known: ${said.reason}` };
+    if (!said) return { status: "unknown", detail: `${which}: which models it can run is not known yet.` };
+    if (!said.known) return { status: "unknown", detail: `${which}: which models it can run is not known yet (asked at ${said.askedAt}): ${said.reason}` };
     if (said.models.length === 0) {
-      return { status: "degraded", detail: `${which} was found, but it has no model to converse with: no provider's key is set and Pi is not logged in to one. ` +
+      return { status: "degraded", detail: `${which} was found, but it had no model to converse with when asked at ${said.askedAt}: no provider's key is set and Pi is not logged in to one. ` +
         "Run `pi` as the user who runs the gateway and log in with /login, or start the gateway with a provider's key in its environment." };
     }
-    return ready;
+    return { status: "ready", detail: `${live}; ${said.models.length} model${said.models.length === 1 ? "" : "s"} it can run, asked at ${said.askedAt}` };
   }
 
-  /** Start the idle eviction scanner. */
+  /** Start the idle eviction scanner, choose the Pi, and ask it its models once: a gateway's start is a person's act. */
   start(): void {
-    void this.choosing();
-    if (this.evictionTimer) return;
-    this.evictionTimer = setInterval(() => this.evictIdle(), this.evictionScanMs);
+    const chosen = this.choosing();
+    if (!this.evictionTimer) this.evictionTimer = setInterval(() => this.evictIdle(), this.evictionScanMs);
+    // Not after a stop, nor when there is no Pi to ask.
+    void chosen.then((choice) => { if (choice.chosen && this.evictionTimer) void this.runChoice.models(); }, () => { /* said where a session is asked for */ });
   }
 
   /** Stop the eviction scanner and shut down all sessions. */
@@ -361,6 +363,8 @@ export class PiProcessManager implements AgentSessionManager {
     const choice = await this.choosing();
     const pi = choice.chosen;
     if (!pi) throw new Error(choice.unavailable ?? "No Pi can be driven.");
+    // What /health says of its models is asked again here, when it is old; the session does not wait for it.
+    void this.runChoice.models();
 
     // Evict dead sessions
     if (existing) {

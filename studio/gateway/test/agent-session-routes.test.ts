@@ -272,7 +272,7 @@ function piAgent(): Agent & { dir: string; lines(name: string): Array<Record<str
       if (reason === null) rmSync(file("refuse"), { force: true });
       else writeFileSync(file("refuse"), reason);
     },
-    make: (libraryRoot, bus, turnFiles) => new PiProcessManager({ libraryRoot, bus, turnFiles, piCommand: command, agentExtension: "" }),
+    make: (libraryRoot, bus, turnFiles) => new PiProcessManager({ libraryRoot, bus, turnFiles, piCommand: command, agentExtension: "", askModels: async () => ({ models: [{ id: "local/tiny", label: "Tiny", isDefault: true, takesEffort: false, efforts: [] }] }) }),
     sessionId: /^pi-/,
     tools: ["read", "pva_journal"],
     turns: 2,
@@ -926,7 +926,7 @@ describe("the agent's health", () => {
     const running = await gatewayOver(root, pi);
     try {
       await piChosen(running);
-      expect(await health(running)).toEqual(expect.objectContaining({ status: "ready", detail: "Pi 0.84.2 (pi): 0 live sessions" }));
+      expect(await health(running)).toEqual(expect.objectContaining({ status: "ready", detail: expect.stringMatching(/^Pi 0\.84\.2 \(pi\): 0 live sessions; 1 model it can run/) }));
       expect((await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Hello." } })).status).toBe(202);
       expect((await health(running)).detail).toMatch(/: 1 live session$/);
     } finally {

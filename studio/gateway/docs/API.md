@@ -194,24 +194,33 @@ Reports independent readiness of four components:
 **Overall:** `healthy` when no component is `down`, otherwise `unhealthy`.
 
 The `pi` part is the agent's, whichever the gateway runs: `agent` names it
-(`backend`, `label`; `null` when there is none). It starts no turn. It is
+(`backend`, `label`; `null` when there is none). The route only reads what the
+gateway knows: it takes no token, so it starts no process and asks no agent
+anything. The part is
 `ready` when the agent can converse as far as is known without one,
 `degraded` when it was found and has nothing to converse with, `down` when none
-can be used or the last session did not start, `unknown` while that is being
-asked or when only a turn would say; `detail` says why and what to do. No
+can be used or the last session did not start, `unknown` when that is not known
+yet or only a turn would say; `detail` says why and what to do. No
 part's `detail` names a place of the machine: the route needs no token.
 
 On Pi it says which Pi the gateway starts, its version and the sessions live.
-With no session live, that Pi is asked its models (a Pi started only for the
-question, offline, with no prompt; the answer is kept as `GET /api/agent/models`
-keeps it): with none it can run, for want of a provider's key or a login, the
-part is `degraded`. It is `down` with why
+With no session live it says what that Pi said of its models, and when: with
+none it can run, for want of a provider's key or a login, the part is
+`degraded`; until it has said, `unknown`. Pi is asked once when the gateway
+starts, and again by `GET /api/agent/models` and a session's start when the
+answer is over ten minutes old (ten seconds, when it had none or could not
+say). It is a Pi started only for the question, offline and with no prompt, in
+the home of the person who runs the gateway, since that is where its login is:
+it reads `settings.json`, `auth.json`, `models.json` and `models-store.json` in
+Pi's own folder (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`). It changes none of
+them; as any start of Pi, it locks each while it reads it, and makes an empty
+`auth.json` and `models-store.json` where there is none. It is `down` with why
 when no Pi can be used (none found, or none of 0.80.4 or later, each named with
 its version, or that it did not say one within 5 s) or when the last session
 did not start (with what Pi said), until one does. A choice that found no Pi to
 drive is made again when next asked for, 10 s or more after it settled, so a Pi
 slow to answer or installed meanwhile is taken without a restart; until the new
-choice settles, the part says the last one. Codex is chosen the same way, and is `down`
+choice settles, the part says the last one; reading `/health` is not asking. Codex is chosen the same way, and is `down`
 when it is not logged in. On Claude the part is `down` when this installation
 holds no Claude Code; `ready` once a turn was taken, or when the gateway's
 environment holds what logs it in (`ANTHROPIC_API_KEY`…, set, not checked);
