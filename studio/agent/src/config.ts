@@ -354,8 +354,15 @@ async function gatewayTokenPlace(token: string): Promise<string> {
   return "the token from .gateway-token of the folder the agent runs in";
 }
 
+/** Whether the gateway refused the name it was called by, before it looked at any token (ADR-0071). */
+const nameRefused = (status: number, body: unknown) =>
+  status === 403 && (body as { details?: { reason?: unknown } } | null)?.details?.reason === "UNKNOWN_HOST";
+
+const NAME_REFUSED = "The gateway does not answer under the name it was called by (403): in AVG_GATEWAY_URL call it by 127.0.0.1 or localhost and its port, or list that name in `allowedHosts` of its configuration and start it again";
+
 /** Why the gateway did not say its library roots, and what to do: its refusal of the token is not a gateway with none (#118). */
-async function rootsNotSaid(status: number, token: string): Promise<string> {
+async function rootsNotSaid(status: number, token: string, body: unknown): Promise<string> {
+  if (nameRefused(status, body)) return NAME_REFUSED;
   if (status !== 401 && status !== 403) return `The gateway did not say which library it serves: HTTP ${status}. Its log says why`;
   const kept = "(the gateway keeps it in the file its `token.file` names, by default `.gateway-token` where it was started), then start the agent again";
   if (!token) return `The gateway asks for a token and the agent has none (${status}): set AVG_GATEWAY_TOKEN to the gateway's token ${kept}`;
@@ -396,7 +403,7 @@ export async function checkServiceHealth(
     });
     health["gateway"] = {
       available: res.ok,
-      message: res.ok ? "Healthy" : `Status ${res.status}`,
+      message: res.ok ? "Healthy" : nameRefused(res.status, await res.json().catch(() => null)) ? NAME_REFUSED : `Status ${res.status}`,
       checkedAt: now,
     };
   } catch {
@@ -418,7 +425,7 @@ export async function checkServiceHealth(
         : [];
       const verdict = res.ok
         ? describeLibraryVisibility(await realpathOrSelf(config.libraryRoot), roots)
-        : { visible: false, message: await rootsNotSaid(res.status, token) };
+        : { visible: false, message: await rootsNotSaid(res.status, token, await res.json().catch(() => null)) };
       health["library-visibility"] = {
         available: verdict.visible,
         message: verdict.message,

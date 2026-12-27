@@ -145,4 +145,21 @@ describe("whether the gateway serves this library (#118)", () => {
     rootAnswer = () => { throw new TypeError("fetch failed"); };
     expect((await visibility())?.message).toMatch(/stopped answering/);
   });
+
+  it("a name the gateway does not answer under is said as such, never as a refused token", async () => {
+    const refused = () => Response.json({ error: "FORBIDDEN", message: "no", correlationId: "c", details: { reason: "UNKNOWN_HOST" } }, { status: 403 });
+    rootAnswer = refused;
+    expect((await visibility())?.message).toMatch(/does not answer under the name.*allowedHosts/);
+    expect((await visibility())?.message).not.toMatch(/token/);
+    healthAnswer = refused;
+    expect((await checkServiceHealth(config)).health["gateway"]).toMatchObject({ available: false, message: expect.stringMatching(/does not answer under the name/) });
+  });
+
+  it("an address that carries a secret is said without it", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("fetch failed"); }));
+    for (const address of ["http://127.0.0.1:5198/?token=a-secret", "http://127.0.0.1:5198#a-secret", "http://ana:a-secret@127.0.0.1:5198/?token=a-secret&x=y@z"]) {
+      config.gatewayUrl = address;
+      expect(JSON.stringify(await checkServiceHealth(config)), address).not.toMatch(/a-secret|ana/);
+    }
+  });
 });
