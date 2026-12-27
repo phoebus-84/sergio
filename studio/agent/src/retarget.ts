@@ -258,7 +258,8 @@ function readRig(target: Uint8Array, faces: Facing) {
 
 /** Refuses a rig that no person's motion can be put on, whatever the motion: known before one is paid for. */
 export function holdTwoLegged(target: Uint8Array, faces: Facing = "+z"): void {
-  if (!isBiped(readRig(target, faces).roles)) throw new Error(notBiped("the rig's"));
+  if (isBiped(readRig(target, faces).roles)) return;
+  throw new Error(`${notBiped("the rig's")}. Say which way it faces with \`faces\` if that is not ${faces}; else generate the motion on a two-legged rig, and carry it to this one with pva_retarget_clip and its \`map\``);
 }
 
 /** Add a clip to a rigged binary glTF: the source's motion, on the target's skeleton. */
