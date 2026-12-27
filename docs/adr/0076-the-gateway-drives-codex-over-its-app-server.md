@@ -82,7 +82,9 @@ generates (`codex app-server generate-json-schema`) and its source at
   Codex's `:workspace`: the unit's folder can be written, but for the engine's
   own in it, which are read (`.locks/`, `.cut/`, and the caches of its renders,
   [ADR-0117](0117-a-section-of-an-episode-is-rendered-to-a-file-of-its-own.md)),
-  and there is no network. No request gives a sandbox, which would win over it; a
+  and there is no network. Those are the unit's own: on a film, or on a scene,
+  the same folders of the scenes and shots within it can be written by Codex's
+  own editor and shell. No request gives a sandbox, which would win over it; a
   thread from before it is held by it once resumed. The gateway makes those
   folders before each turn, since Codex holds one that is not there by a file at
   its name while a command runs. What is confined is the
