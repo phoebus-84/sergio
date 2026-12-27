@@ -13,6 +13,7 @@
 // init and resolve — which the service does not own.
 
 import { spawn, type ChildProcess } from "node:child_process";
+import { hearPipes } from "../lib/pipes.js";
 import { createInterface } from "node:readline";
 import { createRequire } from "node:module";
 import { ownRuntime } from "@av/start-environment/runtime";
@@ -270,6 +271,7 @@ export class RuntimeClient {
         return;
       }
 
+      hearPipes(proc);
       // Timeout
       const timer = setTimeout(() => {
         proc.kill("SIGTERM");

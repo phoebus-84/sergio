@@ -8,6 +8,7 @@
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { hearPipes } from "../lib/pipes.js";
 import type { ComponentHealth, ReadinessState } from "../health/index.js";
 import { falHealthLine } from "../health/provider-keys.js";
 
@@ -25,8 +26,9 @@ const runFfmpeg: FfmpegRunner = async (args, signal) => {
   // on Windows only when Git's tools are on PATH, and without them a
   // working ffmpeg was reported as not found.
   // Beside the gateway's work, never holding it.
-  const { stdout } = await promisify(execFile)("ffmpeg", ["-hide_banner", ...args], { encoding: "utf-8", timeout: 3000, windowsHide: true, ...(signal ? { signal } : {}) });
-  return stdout;
+  const asked = promisify(execFile)("ffmpeg", ["-hide_banner", ...args], { encoding: "utf-8", timeout: 3000, windowsHide: true, ...(signal ? { signal } : {}) });
+  hearPipes(asked.child);
+  return (await asked).stdout;
 };
 
 /** Filters the composition needs: burnt-in captions and loudness normalisation. */

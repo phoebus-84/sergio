@@ -1734,12 +1734,16 @@ no listing of a unit's files offers it, and the `workspace` channel's
 
 The web studio's agent bar sends its message here. One whose answer was lost is
 sent again as it was first sent, under its first key, whatever the page shows by
-then; the tab keeps it, a reload included, until an answer comes. After
-`409 REQUEST_KEY_UNANSWERED` the bar says that it is not known whether the agent
-has it, and only "Send as a new message" sends its words under another key.
-Another tab knows nothing of it: the same words written there are another
-message. `/api/intent`,
-`/api/ui/pending` and `/api/ui/respond` are mounted by no gateway: they
+then; the same words meant for another file by now are that message, and the bar
+says so: written once more, they are a message about it. The tab keeps it, a
+reload included, until an answer comes. After `409 REQUEST_KEY_UNANSWERED` the
+bar says that it is not known whether the agent has it, and only "Send as a new
+message" sends its words under another key. Two limits: another tab knows nothing
+of it, and the same words written there are another message; and in a browser
+whose storage for the page is full or off, a reload forgets it, so that its words
+sent after one can reach the agent a second time.
+
+`/api/intent`, `/api/ui/pending` and `/api/ui/respond` are mounted by no gateway: they
 answer 404.
 
 ### The agent's model and effort (authenticated)

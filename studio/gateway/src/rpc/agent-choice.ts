@@ -16,6 +16,7 @@
 // ---------------------------------------------------------------------------
 
 import { execFile } from "node:child_process";
+import { hearPipes } from "../lib/pipes.js";
 import { piSpawnEnv } from "./client.js";
 
 /** A binary that can be started: the command, and the arguments before the agent's own. */
@@ -114,12 +115,13 @@ export function askVersionOrSilence(
   env: NodeJS.ProcessEnv = piSpawnEnv(process.env),
 ): Promise<VersionAnswer> {
   return new Promise((resolve) => {
-    execFile(command, [...prefix, "--version"], { encoding: "utf-8", timeout: timeoutMs, killSignal: "SIGKILL", windowsHide: true, env }, (error, stdout) => {
+    const asked = execFile(command, [...prefix, "--version"], { encoding: "utf-8", timeout: timeoutMs, killSignal: "SIGKILL", windowsHide: true, env }, (error, stdout) => {
       // execFile kills it at the time-out: `killed`, by the signal it was given.
       if (error) return resolve(error.killed && error.signal === "SIGKILL" ? { notSaidWithinMs: timeoutMs } : ["ENOENT", "EACCES"].includes(String(error.code)) ? { notRunnable: true } : null);
       const line = /\d+\.\d+\.\d+\S*/.exec(stdout ?? "");
       resolve(line ? line[0] : null);
-    }).stdin?.end();
+    });
+    hearPipes(asked).stdin?.end();
   });
 }
 
