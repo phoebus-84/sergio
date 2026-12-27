@@ -1,0 +1,79 @@
+// A cast.yaml that is there and cannot be read is never taken for one that is
+// not: a scene whose cast is out of reach has not left its roles to the film
+// (issue 429). What would hold whoever opens it is refused, not waited on.
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { RECORD_LONGEST, castRole, castSeen, checkAsks, createCharacter, readCast } from "../src/index.js";
+
+const FILM = { film: "tide" }, SCENE = { channel: "tide", series: "010-shore" };
+let box: string;
+let root: string;
+const at = { scene: () => join(root, "tide/scenes/010-shore/cast.yaml"), film: () => join(root, "tide/cast.yaml") };
+
+beforeEach(() => {
+  box = mkdtempSync(join(tmpdir(), "cast-unread-"));
+  root = join(box, "library");
+  mkdirSync(join(root, "tide/scenes/010-shore"), { recursive: true });
+  writeFileSync(join(root, "tide/film.yaml"), "title: Tide\n");
+  for (const id of ["fox", "owl"]) createCharacter(root, ["tide"], { id, name: id.toUpperCase() });
+  castRole(root, FILM, { role: "host", character: "fox" });
+  castRole(root, FILM, { role: "guide", character: "fox" });
+  castRole(root, SCENE, { role: "host", character: "owl" });
+});
+afterEach(() => rmSync(box, { recursive: true, force: true }));
+
+const who = () => castSeen(root, SCENE).roles.map(({ role, castIn }) => [role.role, role.character, "film" in castIn ? "film" : "scene"]);
+
+/** What a cast.yaml can be when it is there and is not one that is read. */
+const UNREAD: [what: string, says: RegExp, change: (file: string) => void][] = [
+  ["a link whose target is away", /cast\.yaml is a link that leads to nothing/, (file) => { renameSync(file, join(box, "kept.yaml")); symlinkSync(join(box, "away/cast.yaml"), file); }],
+  ["a link that leads round to itself", /cast\.yaml is a link that leads round to itself/, (file) => { rmSync(file); symlinkSync("cast.yaml", file); }],
+  ["a pipe", /cast\.yaml is not a regular file/, (file) => { rmSync(file); execFileSync("mkfifo", [file]); }],
+  ["a folder", /cast\.yaml is not a regular file/, (file) => { rmSync(file); mkdirSync(file); }],
+  ["longer than a record is read", /cast\.yaml is longer than the \d+ bytes a record is read to/, (file) => writeFileSync(file, "#".repeat(RECORD_LONGEST + 1))],
+];
+
+describe.each(UNREAD)("%s", (_what, says, change) => {
+  it("as the scene's cast.yaml, is a cast that cannot be read, and the film's roles are not taken for it", () => {
+    change(at.scene());
+    expect(readCast(root, SCENE)).toMatchObject({ cast: null, exists: true, problems: [{ message: expect.stringMatching(says) }] });
+    expect(() => castSeen(root, SCENE)).toThrow(says);
+    expect(() => castSeen(root, SCENE)).toThrow(/the cast of tide\/010-shore cannot be read/);
+    // Nor is it written over.
+    expect(() => castRole(root, SCENE, { role: "host", character: "owl" })).toThrow(says);
+  });
+
+  it("as the film's, is said, and the scene keeps its own", () => {
+    change(at.film());
+    expect(who()).toEqual([["host", "owl", "scene"]]);
+    expect(castSeen(root, SCENE).unread?.message).toMatch(says);
+    expect(castSeen(root, SCENE).unread?.message).not.toContain(box);
+    expect(checkAsks(root, SCENE, [{ role: "host" }])).toEqual([]);
+    expect(() => checkAsks(root, SCENE, [{ role: "guide" }])).toThrow(/the cast of tide cannot be read/);
+  });
+});
+
+it("a scene's folder that may not be searched is a cast that cannot be read", () => {
+  // Root may search any folder: the test is then somebody else while it asks.
+  const uid = process.getuid!();
+  chmodSync(box, 0o755);
+  chmodSync(join(root, "tide/scenes/010-shore"), 0o000);
+  try {
+    if (uid === 0) process.seteuid!(65534);
+    expect(() => castSeen(root, SCENE)).toThrow(/the cast of tide\/010-shore cannot be read: \$ cast\.yaml could not be read \(EACCES\)/);
+  } finally {
+    if (uid === 0) process.seteuid!(0);
+    chmodSync(join(root, "tide/scenes/010-shore"), 0o755);
+  }
+});
+
+it("a link that leads to a cast is followed, and one that is not there is no cast", () => {
+  renameSync(at.scene(), join(box, "kept.yaml"));
+  expect(who()).toEqual([["host", "fox", "film"], ["guide", "fox", "film"]]);
+  symlinkSync(join(box, "kept.yaml"), at.scene());
+  expect(who()).toEqual([["host", "owl", "scene"], ["guide", "fox", "film"]]);
+});

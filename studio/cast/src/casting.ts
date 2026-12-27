@@ -8,16 +8,18 @@
 // whether what it pins is still there and still what it was.
 // ---------------------------------------------------------------------------
 
-import { existsSync, readFileSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
 import {
   CAST_MANIFEST, CHARACTER_API_VERSION, cannot, currentReleaseOf, defaultFormOf, parseCharacterRef, validateCast,
   type CastManifest, type CastRole, type CharacterForm, type CharacterManifest, type FormCan, type FormRelease, type RoleStanding,
 } from "@studio/contracts/src/character.mjs";
+import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 import { readCharacter, serializeYaml, writeAtomically, type Problem, type StoredCharacter } from "./characters.js";
 import { verifyRelease, type ReleaseState } from "./forms.js";
 import { CastError, assertSlug, castWritePlace, castingOwners, castsAsked, ownerLabel, productionDir, productionLabel, productionOwner, type Owner, type Production } from "./owners.js";
+import { LONGEST } from "./record-reader.js";
 
 export const castPath = (root: string, production: Production): string => join(productionDir(root, production), CAST_MANIFEST);
 
@@ -27,11 +29,37 @@ export interface StoredCast {
   problems: Problem[];
 }
 
-/** A production's cast as it is on disk. A production with no cast.yaml has an empty cast, not a broken one. */
+/**
+ * A production's cast as it is on disk. A production with no cast.yaml has an
+ * empty cast, not a broken one: that is nothing at that name, and only that.
+ * One that is there and out of reach — a link whose target is away, a folder
+ * that may not be searched — is a cast that cannot be read, or a scene's roles
+ * would be taken from its film. A regular file is read, no longer than a record
+ * is anywhere; a link to one is followed, and a pipe is not waited on.
+ */
 export function readCast(root: string, production: Production): StoredCast {
   const file = castPath(root, production);
-  if (!existsSync(file)) return { cast: null, exists: false, problems: [] };
-  return castFrom(() => readFileSync(file, "utf-8"));
+  let link = false;
+  let text: string;
+  try {
+    const there = lstatSync(file, { throwIfNoEntry: false });
+    if (!there) return { cast: null, exists: false, problems: [] };
+    link = there.isSymbolicLink();
+    text = readRegularFileSync(file, { maxBytes: LONGEST }).toString("utf-8");
+  } catch (error) {
+    return { cast: null, exists: true, problems: [{ path: "$", ...notRead(error, link) }] };
+  }
+  return castFrom(() => text);
+}
+
+/** Why a cast.yaml that is there was not read. What the system says names the machine's own path, so only its code is said. */
+function notRead(error: unknown, link: boolean): { code: string; message: string } {
+  const code = (error as NodeJS.ErrnoException).code ?? "unknown";
+  if (link && code === "ENOENT") return { code: "link", message: `${CAST_MANIFEST} is a link that leads to nothing` };
+  if (link && code === "ELOOP") return { code: "link", message: `${CAST_MANIFEST} is a link that leads round to itself` };
+  if (code === "FILE_TOO_LARGE") return { code: "too-large", message: `${CAST_MANIFEST} is longer than the ${LONGEST} bytes a record is read to` };
+  if (error instanceof Error && error.name === "NotRegularFile") return { code: "not-regular", message: `${CAST_MANIFEST} is not a regular file` };
+  return { code: "unreadable", message: `${CAST_MANIFEST} could not be read (${code})` };
 }
 
 /** What the text of a cast.yaml says, for whoever read it in its own way; `read`, a reading of YAML that gives what `parse` does. */

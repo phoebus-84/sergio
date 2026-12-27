@@ -9,7 +9,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { castRole, createCharacter, ownerDir, releaseForm, updateCharacter, type Owner } from "@studio/cast";
@@ -250,6 +250,16 @@ describe("pva_rig_shot", () => {
       await expect(shoot({ series: "_", episode: "_", role: "villain" })).rejects.toThrow(
         'there is no role "villain" in the cast of the film sample-film: give the role to a character with pva_cast { film: "sample-film", role: "villain", character }',
       );
+    });
+
+    it("is not taken from the film when the scene casts it in a file that is a link to a place that is away", async () => {
+      release([FILM], "owl", "The Owl");
+      castRole(root, SCENE, { role: "host", character: "owl" });
+      const scene = join(root, FILM, "scenes", SCENE.series, "cast.yaml");
+      rmSync(scene);
+      symlinkSync(join(root, "a-disk-that-is-away", "cast.yaml"), scene);
+      await expect(shoot()).rejects.toThrow("the cast of sample-film/010-shore cannot be read: $ cast.yaml is a link that leads to nothing");
+      expect(existsSync(join(root, FILM, "scenes", SCENE.series, "shots", "0100", "assets"))).toBe(false);
     });
 
     it("is not taken from the film while the scene's cast cannot be read, and is the scene's though the film's cannot", async () => {

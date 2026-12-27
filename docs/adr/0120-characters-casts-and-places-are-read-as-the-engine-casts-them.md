@@ -78,6 +78,8 @@ a link, a pipe or 50 MB long, and there may be thousands.
    over 256 KB, one that takes over 5 s or more memory than a thread has, one whose turn did not come,
    and one that, with its aliases written out, is over 1 MB, or whose merges copy over 500,000 nodes. Under Bun, which allows deeper nesting than
    Node, a deeply nested record can be read here that a tool run by Node refuses.
+   A `cast.yaml` over 256 KB, or that is no regular file, the tools refuse too: a scene's that is there and
+   cannot be read is never taken for none, or the film's roles would stand for its own.
 8. **The work ends with who asked.** Every look, listing, reading and hash takes the request's signal.
 9. **A path is relative to the level its entry names in `at`**, whose file routes serve it. No answer
    has a path of the machine.
