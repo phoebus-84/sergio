@@ -130,7 +130,9 @@ async function scopeOf(root, ref, as) {
       for (const episode of await foldersIn(path.join(pathOf(series, SELF), EPISODES_CONTAINER))) await add(series, episode);
     }
   }
-  return placed(root, { key: units[0].key, level, dir: units[0].dir, project: await realPathOf(path.join(root, ref.channel)), units });
+  // What a channel's sources kept in their own folders, before their files had the channel's one store.
+  const sources = level === "channel" ? await Promise.all((await foldersIn(path.join(dir, "sources"))).map((source) => realPathOf(path.join(dir, "sources", source)))) : [];
+  return placed(root, { key: units[0].key, level, dir: units[0].dir, project: await realPathOf(path.join(root, ref.channel)), units, sources: sources.filter((source) => isWithin(units[0].dir, source)) });
 }
 
 /**
@@ -161,7 +163,9 @@ function freeable(scope) {
  * through those levels' routes was kept before a file had one store (ADR-0077).
  */
 function storesOf(scope) {
-  const stores = scope.units.map(({ dir }) => ({ dir, under: "" }));
+  // A source's own first: of a file kept in both, it is the one that knows of the channel's.
+  const sources = scope.units.some((unit) => unit.dir === scope.dir) ? scope.sources ?? [] : [];
+  const stores = [...sources, ...scope.units.map(({ dir }) => dir)].map((dir) => ({ dir, under: "" }));
   for (const [i, unit] of scope.units.entries()) {
     // Of a unit in the first one's folder, what is around it is around that one, or is its own unit.
     if (unit.top === null || (i > 0 && unit.dir.startsWith(scope.dir + path.sep))) continue;

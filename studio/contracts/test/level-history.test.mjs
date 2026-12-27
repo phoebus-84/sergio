@@ -9,10 +9,11 @@ import { mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } fro
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parse as parseYaml } from "yaml";
 import { askedThrough } from "../src/doors.mjs";
 import { journalChange, moveFile, writeFiles } from "../src/file-history.mjs";
 import { ownerOf } from "../src/file-place.mjs";
-import { listRevisions } from "../src/file-revisions.mjs";
+import { listRevisions, recordRevision, storedFiles } from "../src/file-revisions.mjs";
 import { finishStep, undoStep } from "../src/generation-results.mjs";
 import { putFile, putMade, takeAway } from "../src/guarded-write.mjs";
 import { parseJournal } from "../src/journal.mjs";
@@ -20,6 +21,7 @@ import { keptInOneGo } from "../src/kept-in-one-go.mjs";
 import { UnitNameError, episodePath, historyPath } from "../src/layout.mjs";
 import { LEVEL_EVENTS, appendLevelEvent, levelItself, levelJournal } from "../src/level-journal.mjs";
 import { unfinishedSteps } from "../src/step-record.mjs";
+import { freeSpace, unitSpace } from "../src/unit-space.mjs";
 import { changeOutputs, placeOutputs } from "../src/unit-outputs.mjs";
 
 const CHANNEL = { channel: "lessons", series: "_", episode: "_" };
@@ -39,6 +41,13 @@ async function library(t) {
   return { root, channel, series, episode, film, lines };
 }
 const history = (at, levelDir, more = {}) => ({ root: at.root, levelDir, unit: null, origin: "human", asked: true, ...more });
+
+const KILLED = fileURLToPath(new URL("../scripts/lib/killed-step.mjs", import.meta.url));
+/** Put files in a folder together in a process that is killed just before the nth. */
+async function stopped(at, dir, put, n) {
+  const killed = spawnSync(process.execPath, [KILLED, at.root, "null", JSON.stringify({ dir, put }), String(n)], { encoding: "utf-8" });
+  assert.equal(killed.signal, "SIGKILL", killed.stderr);
+}
 
 test("a level itself is named for its history alone: it is no unit's folder", async (t) => {
   const at = await library(t);
@@ -117,9 +126,7 @@ test("a step stopped in a source is its channel's to list and to finish, and unt
   const source = path.join(at.channel, "sources", "storm");
   await placeOutputs(source, [{ path: "a.md", content: "a1" }], { origin: "agent", correlationId: "run_1" });
   const put = [{ path: "a.md", put: { content: "a2" } }, { path: "b.md", put: { content: "b2" } }];
-  const KILLED = fileURLToPath(new URL("../scripts/lib/killed-step.mjs", import.meta.url));
-  const killed = spawnSync(process.execPath, [KILLED, at.root, "null", JSON.stringify({ dir: source, put }), "1"], { encoding: "utf-8" });
-  assert.equal(killed.signal, "SIGKILL", killed.stderr);
+  await stopped(at, source, put, 1);
   const names = ["sources/storm/a.md", "sources/storm/b.md"];
   const [left, ...others] = await unfinishedSteps(at.root, at.channel);
   assert.deepEqual([left?.step, left?.finishable, left?.files.map((file) => file.path).sort(), others], ["run_killed", true, names, []]);
@@ -248,4 +255,23 @@ test("a channel its owner keeps on another disk, through a link, has one history
   for (const step of ["step_2", "step_1"]) assert.equal((await undoStep({ ...history(at, at.series), unit: SERIES }, step)).outcome, "undone", step);
   assert.equal((await undoStep({ ...history(at, at.channel), unit: CHANNEL }, "run_2")).outcome, "undone");
   assert.deepEqual([readFileSync(path.join(at.series, "series.md"), "utf-8"), readFileSync(path.join(source, "a.md"), "utf-8")], ["1", "one"]);
+});
+
+test("what a source's own folder kept, before its files were its channel's, is in the channel's space and is freed with it", async (t) => {
+  const at = await library(t);
+  const source = path.join(at.channel, "sources", "storm");
+  await mkdir(source, { recursive: true });
+  const kept = async (dir, key, text) => {
+    await writeFile(path.join(source, "a.md"), text);
+    await recordRevision([{ levelDir: dir, key }], path.join(source, "a.md"), "edit");
+  };
+  await kept(source, "a.md", "older");
+  await kept(at.channel, "sources/storm/a.md", "old!");
+  await writeFile(path.join(source, "a.md"), "now");
+  assert.deepEqual((await unitSpace(at.root, CHANNEL, { as: "level" })).keptVersions.files.map(({ unit, path: name, count, bytes }) => [unit, name, count, bytes]), [["lessons/_/_", "sources/storm/a.md", 2, 9]]);
+  const free = (keepLast) => freeSpace(at.root, CHANNEL, { dryRun: false, olderThanDays: 1, keepLast }, { as: "level", origin: "human", correlationId: "step_1", now: () => Date.now() + 40 * 24 * 60 * 60 * 1000, parseYaml });
+  await free(1);
+  // The oldest goes, wherever it was kept.
+  assert.deepEqual([(await storedFiles(source)).files, (await storedFiles(at.channel)).files], [[], ["sources/storm/a.md"]]);
+  assert.deepEqual((await at.lines(at.channel)).filter(({ type }) => type === "space-freed").map(({ data }) => data.keptVersions?.count ?? data), [1]);
 });
