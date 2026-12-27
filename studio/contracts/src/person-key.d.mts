@@ -1,6 +1,6 @@
-/** The public key of the person who holds `operatorKey`: their id. */
+/** The public key of the person who holds `operatorKey`: their id. Throws for a key that is not as the gateway makes one. */
 export declare function personKeyOf(operatorKey: string): string;
-/** Whether `value` is spelled as a person's key is, and is none that anybody can sign with. */
+/** Whether `value` is a person's key: spelled as one is, and of the group that keys are in. */
 export declare function isPersonKey(value: unknown): value is string;
 /** The signature of `doc` by the person who holds `operatorKey`; `kind` says what sort of thing it is. */
 export declare function signAs(operatorKey: string, kind: string, doc: object): string;

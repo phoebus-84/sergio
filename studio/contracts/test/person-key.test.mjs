@@ -1,28 +1,65 @@
 import { describe, it } from "node:test";
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createPublicKey, randomBytes, verify } from "node:crypto";
 import { tmpdir } from "node:os";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import path from "node:path";
+import { signReceipt, verifyReceipt } from "../src/receipt.mjs";
 import { isPersonKey, personKeyOf, signAs, verifyAs } from "../src/person-key.mjs";
 
 // Made for this file, and used nowhere else.
 const VECTORS = [
   {
-    operatorKey: "throwaway-operator-key-for-the-tests-only-1",
-    key: "DYOFlEqwwrRMRyN3SvJeBdEBcafBjGATMMu-K-qGWcI",
+    operatorKey: "wHoexyHZUuTBP8lWBRMDVsGdtZjZKMMvjdfp_MvMmow",
+    key: "8-rMId3zatQGm7KlaOgJ1Yx520Xt-MbTb4Hz4op2PGA",
     context: "decision",
     doc: { stageId: "script", decision: "approved", note: "così va bene — ✓", binding: { outputs: [{ path: "a.md", sha256: "b".repeat(64) }], inputs: [] } },
-    signature: "LV3mPAVoqHykjZKcJ7mtHcIcOHI3uL_xHze1Zd6LzRXcRfKHR5Ej5Le2gyEkeO0AsuPogzbAy_8jvU-MwOmIDw",
+    signature: "JJB7zkuAIRcer8T9MzCMLWDZBEhImohJdxGa4sBj5V6nPYRIsPMsFPZnpVZWITvujlKX6SvpM8aZ7DHdJty5Dg",
   },
   {
-    operatorKey: "throwaway-operator-key-for-the-tests-only-2",
-    key: "OwAihnMs66pQLpOzeBP3y42Z1n9lu9orMJJXwHOv8N0",
+    operatorKey: "ACJblS0o9MpOgdUsn59KBZXlStyGPEK6r9yctQWO6HY",
+    key: "2StH5Q50OmB_ybL9yF9L_O5H7CoYFdT7EjvtR4wH-U4",
     context: "journal-line",
     doc: { id: "evt_1", data: { "10": "ten", "9": "nine", cost: 0.1, none: null, on: true }, list: [3, 1, 2] },
-    signature: "ICjEnCBttjEDz8-8c9cAx4yn_tIDPWbIeVItz2P4KYer2DVBND3ZvJNlUGhgbXORE74NP03pMXYK35Fv1M98Bw",
+    signature: "AL3VTjJ_AnhQJKX800q-Wv4CUmyBb4epL-KEFRpre6nju7ak-CRoeabk32y4WnUq8-Y6u3-80BgcqwMsUj2sAg",
   },
+];
+
+/**
+ * Keys that are a true one with a point of small order added, each with a
+ * signature of MIXED_DOC by whoever holds the scalar: Ed25519 alone takes them.
+ */
+const MIXED_DOC = { decision: "approved" };
+const MIXED = [
+ [
+  "eiNtFp8lMiIUEDKDAhzmI0FW9IEVDr9X6ktw3cobn1I",
+  "wKZReB4a1QmDZt_GGedJ_B3JzzBFa-MyycJPbXt3QoMbaL7bB7vfgT5XPuTiVZNAJupaUJsFI7mlRCI8h9fqDw"
+ ],
+ [
+  "4Vu1239eJ2BbjEbHyqaqKd9K9eMFaaVRjvYY2LYW3Fg",
+  "ZQdCmFWJCXh61EvKy5cG_27Xie6gQmj2OXKDnhDAyT5jviQ-jvJdYWG1EtDIrhYldXKPnUkI09h567fTVs0WBA"
+ ],
+ [
+  "KXLGrvC40n-9dbyaKqp8SVFcNKigH9gFPmr4mCd8NmA",
+  "oRDCga43QE3vnN3_JWG3Do8xpa6lfqz9pjRqHNrA1ce17-L_IVnIbpjwd3elbOWaoMth97_0t-G-sOwLdYMxDQ"
+ ],
+ [
+  "V8aOK6jiZxeozMuA_-gclNuoDIqW2B39ZCwnjyvFgfQ",
+  "G-7WsCxdL1fD0pB5ZkKKacE-8cXe59wVGzMKIm-lOwlY1TF5ab5ubHsE4J3KEYGI06elNhPgAc8jDImSDuYFDw"
+ ],
+ [
+  "c9yS6WDazd3r7818_eMZ3L6pC37q8UCoFbSPIjXkYK0",
+  "wXzjy3-R55ClmByIF0Wu7qgQYVkLF16fkU7qCU2xJ5l29kU6wKGpOb1Rl8ZX-OnISs8qrWSBkRZRhUhdFc9WAQ"
+ ],
+ [
+  "DKRKJICh2J-kc7k4NVlV1iC1Chz6llqucQnnJ0npI6c",
+  "u9JXtcBNe1boalZdh5nQfh2esC0YLTwLG_2O6lwtMaiT-noHfJfnDh3nPiobfPBUzZtqgiDZaN1Ir1nKBpjsDQ"
+ ],
+ [
+  "xI05UQ9HLYBCikNl1VWDtq6jy1df4Cf6wZUHZ9iDyZ8",
+  "iu_D92uKRdgKFGxk7BxUIDVaR-Iglz16DbgYKiFZhx6JyHUNhwDoDlwdYjqkVfqqa3Ji6AhBssb9sLu4mbx9Cw"
+ ]
 ];
 
 const MODULE = fileURLToPath(new URL("../src/person-key.mjs", import.meta.url));
@@ -48,9 +85,32 @@ describe("a person's key", () => {
 
   it("is not made of no operator key", () => {
     for (const none of ["", undefined, null, 3, Buffer.alloc(32)]) {
-      assert.throws(() => personKeyOf(none), /without an operator key/);
-      assert.throws(() => signAs(none, "decision", doc()), /without an operator key/);
+      assert.throws(() => personKeyOf(none), /43 characters/);
+      assert.throws(() => signAs(none, "decision", doc()), /43 characters/);
     }
+  });
+
+  it("is made only of an operator key as the gateway makes one, and says how to get it; the receipts of any other go on", () => {
+    const all = mine();
+    for (const short of ["a", "correct horse battery staple", all.slice(1), `${all}A`, `${all}=`, randomBytes(32).toString("hex"), "a".repeat(42) + "E", respelled(all), "A".repeat(43)]) {
+      for (const ask of [() => personKeyOf(short), () => signAs(short, "decision", doc())]) {
+        assert.throws(ask, (error) => /43 characters/.test(error.message) && /gateway/.test(error.message) && !error.message.includes(short.length > 1 ? short : "\u0000"));
+      }
+      const receipt = signReceipt({ stageId: "script", decision: "approved", origin: "human" }, short);
+      assert.ok(verifyReceipt(receipt, short));
+    }
+  });
+
+  it("is a point of the curve's own group, and no other that a signature may pass under", () => {
+    for (const [key, signature] of MIXED) {
+      const raw = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: key }, format: "jwk" });
+      assert.ok(verify(null, Buffer.from('sergio/decision/v1\n{"decision":"approved"}'), raw, Buffer.from(signature, "base64url")), key);
+      assert.equal(isPersonKey(key), false, key);
+      assert.equal(verifyAs(key, "decision", MIXED_DOC, signature), false, key);
+    }
+    // No point of the curve at all: half of what is spelled as a key.
+    assert.equal(isPersonKey(Buffer.from([2, ...Array(31).fill(0)]).toString("base64url")), false);
+    for (let i = 0; i < 20; i++) assert.ok(isPersonKey(personKeyOf(mine())));
   });
 
   it("has one spelling", () => {
@@ -93,7 +153,7 @@ describe("what a person signs", () => {
 
   it("is signed as a file will hold it", () => {
     const secret = mine();
-    const said = { at: new Date(0), left: undefined, many: [undefined, NaN, -0], text: "\ud800" };
+    const said = { at: new Date(0), left: undefined, many: [undefined, 1.5, -0], text: "\ud800" };
     assert.ok(verifyAs(personKeyOf(secret), "decision", JSON.parse(JSON.stringify(said)), signAs(secret, "decision", said)));
   });
 
@@ -116,6 +176,15 @@ describe("what a person signs", () => {
     assert.equal(verifyAs(key, "decision", JSON.parse('{"a":1,"__proto__":{"b":2}}'), plain), false);
     assert.equal(verifyAs(key, "decision", JSON.parse('{"a":1,"c":[{"__proto__":3}]}'), signAs(secret, "decision", { a: 1, c: [{}] })), false);
     assert.throws(() => signAs(secret, "decision", JSON.parse('{"__proto__":3}')), /__proto__/);
+  });
+
+  it("has no number that a file cannot hold: one too large for any is not signed, nor passes for a null", () => {
+    const secret = mine();
+    const key = personKeyOf(secret);
+    for (const number of [Infinity, -Infinity, NaN]) assert.throws(() => signAs(secret, "decision", { a: [{ b: number }] }), /number/);
+    const signature = signAs(secret, "decision", { cost: null });
+    assert.ok(verifyAs(key, "decision", JSON.parse('{"cost":null}'), signature));
+    assert.equal(verifyAs(key, "decision", JSON.parse('{"cost":1e400}'), signature), false);
   });
 
   it("is a thing with fields, of a kind that is named", () => {
@@ -155,9 +224,9 @@ describe("what a person signs", () => {
 
 describe("the runtimes the engine runs under", () => {
   const bun = process.env.AV_TEST_BUN ?? "bun";
-  const program = `const { personKeyOf, signAs, verifyAs } = await import(${JSON.stringify(pathToFileURL(path.resolve(MODULE)).href)});
+  const program = `const { isPersonKey, personKeyOf, signAs, verifyAs } = await import(${JSON.stringify(pathToFileURL(path.resolve(MODULE)).href)});
     const vectors = ${JSON.stringify(VECTORS)};
-    console.log(JSON.stringify({ bun: Boolean(process.versions.bun), said: vectors.map((v) =>
+    console.log(JSON.stringify({ bun: Boolean(process.versions.bun), mixed: ${JSON.stringify(MIXED)}.filter(([key, signature]) => isPersonKey(key) || verifyAs(key, "decision", ${JSON.stringify(MIXED_DOC)}, signature)).length, said: vectors.map((v) =>
       ({ key: personKeyOf(v.operatorKey), signature: signAs(v.operatorKey, v.context, v.doc), holds: verifyAs(v.key, v.context, v.doc, v.signature) })) }));`;
   const expected = VECTORS.map(({ key, signature }) => ({ key, signature, holds: true }));
   const hasBun = spawnSync(bun, ["--version"], { cwd: tmpdir() }).status === 0;
@@ -166,7 +235,7 @@ describe("the runtimes the engine runs under", () => {
       const [command, args] = runtime === "bun" ? [bun, ["-e", program]] : [process.execPath, ["--input-type=module", "-e", program]];
       const run = spawnSync(command, args, { cwd: tmpdir(), encoding: "utf-8" });
       assert.equal(run.status, 0, run.stderr);
-      assert.deepEqual(JSON.parse(run.stdout), { bun: runtime === "bun", said: expected });
+      assert.deepEqual(JSON.parse(run.stdout), { bun: runtime === "bun", mixed: 0, said: expected });
     });
   }
 });
