@@ -100,6 +100,27 @@ function validateRpcMessage(msg: unknown): { valid: boolean; reason?: string } {
   return { valid: true };
 }
 
+// ── Where the events are ────────────────────────────────────────────────────
+
+/**
+ * The address of the gateway's events, from the gateway's own: its `/ws`.
+ * `AVG_GATEWAY_URL` is the address requests are made to (`http://host:port`, what
+ * the gateway gives each agent it starts); one that names `/ws` already stays.
+ * The host, the port and any path before stay as they are given, so what is
+ * connected to is on the host that was let through. An address that cannot be
+ * one is refused without repeating it: it may hold a password.
+ */
+export function eventsAddress(gateway: string): URL {
+  const url = URL.canParse(gateway) ? new URL(gateway) : null;
+  if (!url || !/^(http|ws)s?:$/.test(url.protocol)) {
+    throw new Error("AVG_GATEWAY_URL is not the address of a gateway, such as http://127.0.0.1:5198");
+  }
+  url.protocol = url.protocol.replace("http", "ws");
+  url.pathname = `${url.pathname.replace(/\/+$/, "").replace(/\/ws$/, "")}/ws`;
+  url.hash = "";
+  return url;
+}
+
 // ── Registration ────────────────────────────────────────────────────────────
 
 export function registerRpcHardening(pi: ExtensionAPI): void {
@@ -108,7 +129,12 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
   // ── WebSocket client state ──────────────────────────────────────────
   let ws: WebSocket | null = null;
   let wsReconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  let currentEpisodeSlug: string | null = null;
+  /**
+   * The unit this Pi was started for, when the gateway started it
+   * (`AVG_AGENT_UNIT`): it acts on that unit's events alone. A Pi a person
+   * starts is given none, and hears every unit's.
+   */
+  const ownUnit = process.env.AVG_AGENT_UNIT || null;
 
   /** Close code the gateway uses to reject a bad token. */
   const WS_UNAUTHORIZED = 4001;
@@ -185,11 +211,11 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
     return null;
   }
 
-  let gatewayUrl = "ws://127.0.0.1:5198/ws";
-  /** Why the gateway is not connected to, when its address is not the person's. */
+  let gatewayEvents: URL | null = null;
+  /** Why the gateway is not connected to, when its address is not the person's or is none. */
   let gatewayRefused: string | null = null;
   try {
-    gatewayUrl = ownAddress("AVG_GATEWAY_URL") ?? gatewayUrl;
+    gatewayEvents = eventsAddress(ownAddress("AVG_GATEWAY_URL") ?? "http://127.0.0.1:5198");
   } catch (e) {
     gatewayRefused = e instanceof Error ? e.message : String(e);
   }
@@ -238,12 +264,25 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
     }
   }
 
+  /**
+   * Take one event of the gateway's. The gateway sends this Pi its unit's, and
+   * those that name none: an event is held to the unit here too, since a turn is
+   * paid, and nobody could say that one of no unit is this one's.
+   */
+  function hear(event: { channel: string; type: string; data?: Record<string, unknown>; episodeSlug?: string }): void {
+    monitor.markEvent();
+    const data = event.data ?? {};
+    // `episodeSlug` can be the unit's last part alone; `data.unit` is whole.
+    if (ownUnit && (data.unit ?? event.episodeSlug) !== ownUnit) return;
+    processGatewayEvent({ ...event, data }, notify);
+  }
+
   /** Connect WebSocket to the gateway. */
   function connectWs(): void {
     if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
     if (gatewayGaveUp) return;
 
-    if (gatewayRefused) {
+    if (!gatewayEvents) {
       gatewayGaveUp = true;
       notify({ type: "gateway:unconfigured", message: `The event stream is disabled: ${gatewayRefused}` });
       return;
@@ -261,9 +300,24 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
       return;
     }
 
-    const url = `${gatewayUrl}?token=${encodeURIComponent(gatewayToken)}`;
+    const url = new URL(gatewayEvents);
+    url.searchParams.set("token", gatewayToken);
+    if (ownUnit) {
+      url.searchParams.set("unit", ownUnit);
+      // A thread or a reply of the agent's would wake it to write another. The
+      // event does not say whose it is, so the gateway, which knows, keeps it.
+      url.searchParams.set("notByAgent", "true");
+    }
+    /** The HTTP status the connection was refused with, when it was answered and never opened. */
+    let refusedWith: number | null = null;
     try {
-      ws = new WebSocket(url);
+      const socket = new WebSocket(url);
+      ws = socket;
+
+      socket.on("unexpected-response", (_request, response) => {
+        refusedWith = response.statusCode ?? null;
+        socket.terminate(); // its close is said below
+      });
 
       ws.on("open", () => {
         monitor.markConnected();
@@ -276,9 +330,6 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
           type: "subscribe",
           channels: ["pipeline", "review", "workspace", "pi"],
         };
-        if (currentEpisodeSlug) {
-          subMsg.episodeSlug = currentEpisodeSlug;
-        }
         ws?.send(JSON.stringify(subMsg));
         notify({ type: "gateway:connected", message: "Connected to the gateway" });
       });
@@ -287,38 +338,14 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
         try {
           const msg = JSON.parse(data.toString());
           // The gateway sends events in GatewayEvent format
-          if (msg.channel && msg.type) {
-            monitor.markEvent();
-            processGatewayEvent(
-              {
-                channel: msg.channel as string,
-                type: msg.type as string,
-                data: (msg.data as Record<string, unknown>) ?? {},
-                episodeSlug: (msg.episodeSlug as string) ?? currentEpisodeSlug ?? undefined,
-              },
-              (update) => {
-                notify(update);
-              }
-            );
-          }
+          if (msg.channel && msg.type) hear(msg);
           // Also handle SSE-style events
           if (msg.data) {
             const sseData = typeof msg.data === "string" ? msg.data : null;
             if (sseData) {
               try {
                 const parsed = JSON.parse(sseData);
-                if (parsed.channel && parsed.type) {
-                  monitor.markEvent();
-                  processGatewayEvent(
-                    {
-                      channel: parsed.channel as string,
-                      type: parsed.type as string,
-                      data: (parsed.data as Record<string, unknown>) ?? {},
-                      episodeSlug: (parsed.episodeSlug as string) ?? currentEpisodeSlug ?? undefined,
-                    },
-                    (update) => { notify(update); }
-                  );
-                }
+                if (parsed.channel && parsed.type) hear(parsed);
               } catch { /* not SSE JSON */ }
             }
           }
@@ -344,6 +371,21 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
               `works without the event stream. Fix by starting the gateway and using ` +
               `the token it writes to studio/gateway/.gateway-token, or set ` +
               `AVG_GATEWAY_TOKEN to match.`,
+          });
+          return;
+        }
+
+        // Answered, and not with the events: asking again gets the same answer.
+        // A 5xx is a gateway, or what stands before it, that is not up yet.
+        if (refusedWith !== null && refusedWith < 500) {
+          gatewayGaveUp = true;
+          notify({
+            type: "gateway:refused",
+            message:
+              `The gateway's events cannot be heard: ${url.host}${url.pathname} refused the connection ` +
+              `(HTTP ${refusedWith}). Not retrying. The agent works without them, and does not hear of ` +
+              `reviews by itself. Check that AVG_GATEWAY_URL is the gateway's address and ` +
+              `AVG_GATEWAY_TOKEN its token, then start Pi again.`,
           });
           return;
         }
@@ -378,6 +420,8 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
     }
     if (ws) {
       ws.removeAllListeners();
+      // Closed before it opened, it says so as an error: with nobody listening, one that ends Pi.
+      ws.on("error", () => undefined);
       ws.close();
       ws = null;
     }
@@ -386,6 +430,11 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
   pi.on("session_start", async (_event, ctx) => {
     monitor.markConnected();
     ui = ctx.ui;
+    if (process.env.AVG_GATEWAY_EVENTS === "off") {
+      // Said by the gateway to an agent it wakes itself (rpc/client.ts there).
+      setLinkStatus("gateway: the gateway wakes this agent");
+      return;
+    }
     setLinkStatus("gateway: connecting");
     // ── Connect to gateway WebSocket ─────────────────────────────────
     gatewayToken = await resolveToken();
@@ -424,7 +473,8 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
 /**
  * What the agent is told of review activity, or null when it is told nothing:
  * its own answers come back through the bus and start no turn. The event of a
- * thread opened does not say who opened it, so the words do not either.
+ * thread opened does not say who opened it, so the words do not either: a Pi the
+ * gateway started is not sent its own, and one a person started is.
  */
 export function reviewWords(update: { type: string; message: string; author?: string }): string | null {
   const arrived = `New review activity just arrived: ${update.message}. Please call pva_journal to read the latest reviews`;

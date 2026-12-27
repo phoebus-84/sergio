@@ -1133,7 +1133,8 @@ export class CodexSessionManager implements AgentSessionManager {
     }
     if (!this.reviewSubscriber) {
       // As under Claude, the gateway is the one that hears review activity:
-      // nothing of Codex's listens to the gateway's stream.
+      // nothing of Codex's listens to the gateway's stream (piSpawnEnv says so
+      // to its MCP server, which runs the extension that would).
       let open = true;
       this.reviewSubscriber = {
         channels: ["review"],

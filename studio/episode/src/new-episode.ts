@@ -21,6 +21,8 @@ export interface NewEpisode {
   request?: string | undefined;
   /** The text of its own pipeline.yaml: without one it runs its series'. */
   pipeline?: string | undefined;
+  /** Its own parts of how it is made (ADR-0082), as they are written; what it does not say is its series'. */
+  approach?: unknown;
 }
 
 export interface EpisodeLayout {
@@ -37,9 +39,9 @@ const FOLDERS = [
 
 const json = (value: Record<string, unknown>): string => `${JSON.stringify(value, null, 2)}\n`;
 
-/** The episode's episode.json: what its series' listing calls it by. */
-export function episodeJson({ channel, series, slug, title, description }: NewEpisode): string {
-  return json({ version: 1, channel, series, slug, title, description });
+/** The episode's episode.json: what its series' listing calls it by, and how it is meant to be made where that is not as its series. */
+export function episodeJson({ channel, series, slug, title, description, approach }: NewEpisode): string {
+  return json({ version: 1, channel, series, slug, title, description, ...(approach === undefined ? {} : { approach }) });
 }
 
 /**
