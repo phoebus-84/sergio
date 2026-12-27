@@ -234,8 +234,34 @@ describe("alignTake with ElevenLabs", () => {
       return { minutes, sent };
     };
 
-    it("is the sound the engine sends, whatever the take's record says it lasts", async () => {
-      lyingTake(6, 0.5, 6);
+    /** The words of the take's text, each at a time of its own, as the provider says them; `last` begins the last. */
+    const answers = (last: number) => {
+      const words = ["Light", "falls", "across", "the", "quiet", "room."].map((text, i, all) => (i === all.length - 1 ? { text, start: last, end: last + 0.6, loss: 0.1 } : { text, start: i * 0.4, end: i * 0.4 + 0.35, loss: 0.1 }));
+      api.removeAllListeners("request");
+      api.on("request", (req, res) => { req.resume(); req.on("end", () => { apiCalls++; res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ words, loss: 0.1 })); }); });
+    };
+    const paidAlign = async (asked: number[] = []) => alignTake(dir(), { take: "light", language: "en", provider: "elevenlabs", elevenlabs: { apiKey: "sk_test", baseUrl, pay: async (minutes, call) => { asked.push(minutes); return call(); } } });
+
+    it.each(["a WAV recorded as 3 s of 5", "an MP3 whose rate falls, reckoned at a third of its sound"])("is refused, unpaid, where the take is recorded shorter than its sound, whose last words would all be put at its end: %s", async (which) => {
+      if (which.startsWith("a WAV")) lyingTake(5, 3, 5); else reckonedTake("160k", "32k");
+      answers(3.6);
+      const before = readFileSync(at("artifacts/narration/takes.json"), "utf-8");
+      const asked: number[] = [];
+      await expect(paidAlign(asked)).rejects.toMatchObject({ code: "audio-changed", message: expect.stringMatching(/^take "light" is recorded as [\d.]+ s, and its sound lasts [\d.]+ s.*register it again.*Nothing was reserved or sent$/) });
+      expect([asked, apiCalls]).toEqual([[], 0]);
+      expect(readFileSync(at("artifacts/narration/takes.json"), "utf-8")).toBe(before);
+    });
+
+    it.each([["as long as its sound", 5], ["a frame shorter than its sound", 4.936], ["longer than its sound", 9]])("keeps every word where the provider heard it, where the take is recorded %s", async (_how, said) => {
+      lyingTake(5, said, 5);
+      answers(3.6);
+      const { timing } = await paidAlign();
+      const words = timing.words as { text: string; start: number; end: number }[];
+      expect(words.map(({ text, start, end }) => [text, start, end])).toEqual([["Light", 0, 0.35], ["falls", 0.4, 0.75], ["across", 0.8, 1.15], ["the", 1.2, 1.55], ["quiet", 1.6, 1.95], ["room.", 3.6, 4.2]]);
+    });
+
+    it("is the sound the engine sends, whatever longer the take's record says it lasts", async () => {
+      lyingTake(6, 60, 6);
       const { minutes, sent } = await priced();
       expect(minutes).toBeCloseTo(0.1, 6);
       expect(sent).toBeCloseTo(minutes, 9);
@@ -256,14 +282,14 @@ describe("alignTake with ElevenLabs", () => {
       return reckoned;
     };
 
-    it.each([["32k", "160k"], ["160k", "32k"]])("is what the silences are measured on, never past the take's own length: %s then %s", async (first, then) => {
-      const reckoned = reckonedTake(first, then);
+    it("is what the silences are measured on: the timing ends where the sound that was paid does", async () => {
+      const reckoned = reckonedTake("32k", "160k");
       let seconds = 0;
       const { timing } = await alignTake(dir(), { take: "light", language: "en", provider: "elevenlabs", elevenlabs: { apiKey: "sk_test", baseUrl, pay: async (minutes, call) => { seconds = minutes * 60; return call(); } } });
       expect(seconds).toBeGreaterThan(5.9);
       expect(seconds).toBeLessThan(6.2);
       expect(Math.abs(reckoned - seconds)).toBeGreaterThan(2);
-      expect((timing.speech as [number, number][]).at(-1)![1]).toBeCloseTo(Math.min(seconds, reckoned), 1);
+      expect((timing.speech as [number, number][]).at(-1)![1]).toBeCloseTo(seconds, 2);
     });
 
     it.skipIf(process.platform === "win32")("is all measured before anything is reserved: FFmpeg is not asked again once the call is paid, and one that fails costs nothing", async () => {
@@ -276,16 +302,20 @@ describe("alignTake with ElevenLabs", () => {
       };
       named("ffmpeg", "nothing");
       named("ffprobe", "nothing");
+      const temporary = mkdtempSync(join(root, "temporary-"));
+      vi.stubEnv("TMPDIR", temporary);
       let before = 0;
       const align = () => alignTake(dir(), { take: "light", language: "en", provider: "elevenlabs", elevenlabs: { apiKey: "sk_test", baseUrl, pay: async (_minutes, call) => { before = asked(); return call(); } } });
       await align();
       expect(before).toBeGreaterThan(0);
       expect(asked()).toBe(before);
+      expect(readdirSync(temporary)).toEqual([]);
       for (const step of ["*silencedetect*", "*\"s16le -\""]) {
         [before, apiCalls] = [0, 0];
         named("ffmpeg", step);
         await expect(align()).rejects.toMatchObject({ code: "bad-audio", message: expect.stringContaining("light.wav") });
         expect([before, apiCalls]).toEqual([0, 0]);
+        expect(readdirSync(temporary), "the sound's copy is not left there").toEqual([]);
       }
     });
 

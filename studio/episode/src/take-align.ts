@@ -187,12 +187,25 @@ async function synthesisWords(episodeDir: string, hash: string, takeId: string):
 /** The longest take sent to be aligned: an hour, where it is no larger than MOST_SOUND_BYTES. */
 export const MOST_ALIGNED_SECONDS = 3600;
 
-async function alignWithElevenLabs(options: AlignTakeOptions["elevenlabs"], audioPath: string, text: string, takeSeconds: number): Promise<{ words: RawWord[]; model: string; sound: string[]; measured: MeasuredSound }> {
+/**
+ * How much shorter than its sound a take may be recorded, in seconds, and still
+ * be aligned. A decoder gives back the padding of a coded sound's last frame:
+ * up to 0.128 s, an AAC frame of 1,024 samples at 8 kHz, however long the take
+ * (0.064 s at most was measured, over half an hour). That much is no word.
+ */
+export const RECORDED_SHORT_SECONDS = 0.15;
+
+async function alignWithElevenLabs(options: AlignTakeOptions["elevenlabs"], audioPath: string, text: string, { id, seconds: takeSeconds }: { id: string; seconds: number }): Promise<{ words: RawWord[]; model: string; sound: string[]; measured: MeasuredSound }> {
   if (!options?.apiKey) throw new AlignError("no-key", "ElevenLabs needs its API key (ELEVENLABS_API_KEY)");
   // Paid by the minute of what is sent, which is the engine's own copy (ADR-0115): takes.json and the file only say how long they are.
   const own = await ownSound(audioPath, { mostSeconds: MOST_ALIGNED_SECONDS });
   const { wav, seconds, notes } = own;
   if (seconds > MOST_ALIGNED_SECONDS) throw new AlignError("too-long", `the take is longer than the ${MOST_ALIGNED_SECONDS / 60} minutes that are sent to be aligned: nothing was reserved or sent`);
+  // A timing ends where the take is recorded to: each word past it would be put on that instant. One recorded longer than its sound loses none.
+  if (seconds - takeSeconds > RECORDED_SHORT_SECONDS) {
+    throw new AlignError("audio-changed", `take "${id}" is recorded as ${takeSeconds} s, and its sound lasts ${seconds.toFixed(3)} s: what is said after the first would be timed at its end. `
+      + "Make a WAV of it, since an MP3 may not say its own length, and register it again (pva_register_take). Nothing was reserved or sent");
+  }
   // Measured on that copy too, and now: a sound that cannot be measured is refused while it costs nothing, and the timing is as long as what was paid.
   const measured = await measureOwnSound(own, audioPath, takeSeconds);
   const audio = { bytes: wav, name: `${basename(audioPath, extname(audioPath))}.wav` };
@@ -253,7 +266,7 @@ export async function alignTake(episodeDir: string, options: AlignTakeOptions): 
     ?? (provider === "derived"
     ? derivedWords(episodeDir, take.audio.hash, take.id)
     : provider === "elevenlabs"
-    ? await alignWithElevenLabs(options.elevenlabs, audioPath, take.text, take.audio.durationSeconds)
+    ? await alignWithElevenLabs(options.elevenlabs, audioPath, take.text, { id: take.id, seconds: take.audio.durationSeconds })
     : await alignLocally(options.workerUrl, audioPath, take.text, language));
   const sound = "sound" in aligned ? (aligned.sound as string[]) : [];
   const { words, unmapped } = mapToText(take.text, aligned.words);
