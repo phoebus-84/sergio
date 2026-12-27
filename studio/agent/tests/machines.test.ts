@@ -12,6 +12,9 @@ import { join } from "node:path";
 import { EventEmitter } from "node:events";
 import { TunnelPool, type Exec, type SpawnTunnel } from "@av/machines";
 import { machinesCapabilities, machinesReport, setMachineDeps } from "../src/machines.js";
+import { servicesAreNobody } from "./fixtures/nobody.js";
+
+servicesAreNobody();
 
 let root: string;
 let calls: { destination: string; command: string }[];

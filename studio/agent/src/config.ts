@@ -108,7 +108,8 @@ export interface ServiceHealth {
 // ── Configuration resolution ────────────────────────────────────────────────
 
 const DEFAULT_LIBRARY_ROOT = path.resolve(process.cwd(), "library");
-const DEFAULT_GATEWAY_URL = "http://127.0.0.1:5198";
+/** Where the gateway listens when nothing says another address. */
+export const DEFAULT_GATEWAY_URL = "http://127.0.0.1:5198";
 /**
  * Where the voice worker listens.
  *

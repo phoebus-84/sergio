@@ -7,6 +7,9 @@ import { resolveConfig } from "../src/config.js";
 import { discoverSkills } from "../src/skills.js";
 import { gatherContext } from "../src/context.js";
 import { trustGuard, sanitizeSlug, guardPath, guardDestructive, guardOutput } from "../src/trust-guards.js";
+import { servicesAreNobody } from "./fixtures/nobody.js";
+
+servicesAreNobody();
 
 // ── E2E scenarios ───────────────────────────────────────────────────────────
 

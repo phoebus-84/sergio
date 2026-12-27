@@ -20,6 +20,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import createExtension from "../extensions/index.js";
 import type { PvaVersionResult, PvaDiagnostics } from "../extensions/index.js";
 import { INTEGRATIONS } from "../src/integrations.generated.js";
+import { servicesAreNobody } from "./fixtures/nobody.js";
+
+servicesAreNobody();
 
 // ---------------------------------------------------------------------------
 // Minimal mock of ExtensionAPI + ExtensionContext
