@@ -94,7 +94,9 @@ What reads which, at #187:
    stage names is no part of its take, and a take put in place, or taken away for
    another, leaves it as it is, whoever chooses. The journal's line (`left`) and
    the answer say which were left. Which files they are is the doors' one table
-   (contracts `guarded-names.mjs`, asked by `heldFiles`). A render that a golden
+   (contracts `guarded-names.mjs`, asked by `heldFiles`), and with them what
+   says what a unit is or which pipeline it runs (`film.yaml`, `scene.yaml`,
+   `shot.yaml`, an episode's manifest, `pipeline.yaml`). A render that a golden
    reference names is a stage's: its take puts it back as any of its files, and
    another take, which does not have it, does not take it away.
 

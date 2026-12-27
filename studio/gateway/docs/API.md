@@ -1568,10 +1568,16 @@ by a client with `validateReviewThread` from
 |---|---|
 | `GET …/episodes/:episode/reviews` | `ReviewThreadList`: `{ threads }`, the unit's threads and those written where threads went before layout 2, each once. A file of `reviews/` that is not a thread is not listed |
 | `GET …/reviews/:threadId` | `ReviewThread`; `404 THREAD_NOT_FOUND` for none by that id, `500 INTERNAL` for a file that is there and is not a thread |
-| `POST …/reviews` | `{ anchor, body? }` · `201` `ReviewThread`, with one message `open` when there is a body; a unit that is not there is refused 404 (ADR-0079) and nothing is made |
+| `POST …/reviews` | `{ anchor, body? }` · `201` `ReviewThread`, with one message `open` when there is a body; a unit that is not there, or is removed meanwhile, is refused 404 (ADR-0079) and nothing is made |
 | `POST …/reviews/:threadId/messages` | `{ body, status?, agentStatus? }` · `201` `ReviewMessageAdded`: `{ thread, message }`. An `author` in the body is taken and ignored |
 | `PATCH …/reviews/:threadId/messages/:messageId` | `{ status?, agentStatus?, body? }` · `ReviewThread`; `404 MESSAGE_NOT_FOUND`; `403 NOT_THE_AUTHOR` for a `body` sent with another credential than its author's: nothing of the request is made |
 | `PATCH …/reviews/:threadId/resolve` | `ReviewThread`, every message `resolved` |
+
+Each change of a thread is made on the thread the one before it left: of
+several sent at once none is lost, and a reply is in the thread's order as its
+answer has it. An event is sent for what the thread holds. That holds in one
+gateway: two gateways on one library do not wait for each other, and may still
+write over one another's change of a thread.
 
 A message is of whoever's credential sent it: `operator`, a person, with the
 operator's key; `pi`, the agent, with the gateway's token. A client that has
@@ -1581,12 +1587,17 @@ agent, nor does a thread it opens. The words of a message are changed with its a
 keeps the author it was stored with. The thread's file is a
 person's to change, move or delete by the file routes (`403 operator` for the
 agent's credential); a unit renamed or deleted whole takes its threads with it.
-No stage makes one, nor any other person's file or record of the engine's: a
-completion that names one among its `outputs` fails with the reason, and one in a
+No stage makes one, nor any other person's file or record of the engine's, nor
+what says what a unit is (`film.yaml`, `scene.yaml`, `shot.yaml`,
+`episode.json`, `episode.yaml`, `.workspace/metadata.json`) or its
+`pipeline.yaml`: a completion that names one among its `outputs` fails with the reason, and one in a
 folder it names is left out of the take. A take chosen or replaced leaves such a
 file as it is, and the outcome's `reason` says which. A render that a golden
 reference names is put back with its take as any file of it, and is not taken away
-for a take that does not have it.
+for a take that does not have it. A take that could not be put in place answers
+`blocked`: its `reason` names what is in the way, of which attempt the files in
+place are, and which take is still selected; it says to select it again only
+where that alone can finish it.
 
 A thread is `{ id, anchor, episodeSlug, messages, createdAt, updatedAt }`:
 `anchor` is a string, `<kind>/<target>` (`render/<file>`, `script/scene-3`,
