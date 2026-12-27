@@ -16,7 +16,7 @@ import { validateGatewayInfo } from "@studio/contracts/src/gateway-info.mjs";
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
-import { KEY_CHECK_KEPT_MS } from "../src/health/provider-keys.js";
+import { KEY_CHECK_KEPT_MS, createKeyChecker } from "../src/health/provider-keys.js";
 
 const FAL_VALUE = "fal-test-key-0123456789";
 
@@ -311,4 +311,15 @@ describe("the list of keys cannot go stale (#238)", () => {
       expect(read.has(name), name).toBe(true);
     }
   });
+});
+
+it("says a key no request can carry is one, without sending or saying it", async () => {
+  const key = "a-key-of\nsomebody";
+  // The real fetch would refuse the header by quoting it; none is asked here.
+  const asked: unknown[] = [];
+  const check = createKeyChecker({ env: { FAL_KEY: key }, fetch: (async (url: string, init: RequestInit) => { asked.push(url); new Headers(init.headers); return new Response("{}"); }) as typeof fetch });
+  const answer = await check("fal");
+  expect(answer).toMatchObject({ provider: "fal", key: "FAL_KEY", result: "unreachable", keptUntil: null });
+  expect(JSON.stringify(answer)).not.toMatch(/a-key-of|somebody/);
+  expect(asked).toEqual([]);
 });

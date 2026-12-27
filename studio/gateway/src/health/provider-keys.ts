@@ -117,11 +117,18 @@ export function falHealthLine(env: NodeJS.ProcessEnv = process.env, envFile: str
 
 /** Asks fal whether it takes the key, with an empty input, so nothing is generated. */
 async function askFal(key: string, fetcher: typeof fetch): Promise<Asked> {
+  const headers = { Authorization: `Key ${key}`, "Content-Type": "application/json" };
+  try {
+    new Headers(headers);
+  } catch {
+    // The words of that error have the key in them.
+    return { result: "unreachable", detail: "the key was not sent: it holds a character no request can carry, a line break as often as not" };
+  }
   let res: Response;
   try {
     res = await fetcher(FAL_CHECK_URL, {
       method: "POST",
-      headers: { Authorization: `Key ${key}`, "Content-Type": "application/json" },
+      headers,
       body: "{}",
       redirect: "manual", // the key is for fal alone
       signal: AbortSignal.timeout(FAL_TIMEOUT_MS),
