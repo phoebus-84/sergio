@@ -888,13 +888,35 @@ export async function changeTogether(history, changes, options) {
   return begunAgain(history, changes[0]?.path ?? "", (judging) => changeOnce(judging, changes, options));
 }
 
+/**
+ * Where a step made in the folder `levelDir` is written down, whose files the
+ * paths of its record name, by `keyOf`: in the folder itself; but for one of a
+ * channel's or a series' own (a channel's source), in the level it is of, as
+ * its history is, where the step is listed and finished.
+ */
+async function stepsHome(history, levelDir) {
+  const owner = history.unit ? null : await ownerOf(history.root, levelDir, "x");
+  if (owner && path.dirname(owner.key) !== ".") {
+    const [{ dir: level }, { dir: folder }] = [await realLevelOf(owner.dir), await realLevelOf(levelDir)];
+    const under = path.relative(level, folder).split(path.sep).join("/");
+    // One that a link takes out of the level is none of its folders.
+    if (under !== "" && under.split("/")[0] !== ".." && !path.isAbsolute(under)) {
+      // Whoever asked is told of the files as they named them.
+      const placed = history.placed && ((at, ...rest) => history.placed(path.posix.relative(under, at), ...rest));
+      return { dir: owner.dir, keyOf: (key) => `${under}/${key}`, history: { ...history, levelDir: owner.dir, placed } };
+    }
+  }
+  return { dir: levelDir, keyOf: (key) => key, history };
+}
+
 async function changeOnce(history, changes, { lines = [], what = "result" } = {}) {
   const levelDir = levelOf(history);
   if (!levelDir) return { outcome: "no-unit", path: changes[0]?.path ?? "" };
   const step = history.correlationId ?? newStepId();
   const asked = await placesOf(history, levelDir, changes);
   if (!Array.isArray(asked)) return asked;
-  const steps = await stepsLock(levelDir);
+  const home = await stepsHome(history, levelDir);
+  const steps = await stepsLock(home.dir);
   if (steps === null) return { outcome: "outside", path: "journal" };
   return withLeft(history, asked[0]?.named ?? "", [steps, ...asked.map(({ place }) => place.lock)], async (held, isHeld) => {
     const { refusal: no, make } = await judgedStep(history, levelDir, changes);
@@ -930,11 +952,11 @@ async function changeOnce(history, changes, { lines = [], what = "result" } = {}
       todo.push({ ...one, now, mode: there ? there.mode & 0o7777 : null, restored: put?.id ?? null });
     }
     // The lock on the unit's steps is ours, so nobody is at work on one: each that is there was left.
-    const { steps: others, unreadable } = await readSteps(levelDir);
+    const { steps: others, unreadable } = await readSteps(home.dir);
     const givenUp = [], kept = [];
     for (const left of others) {
-      const states = await statesOf(history.root, levelDir, left);
-      const isOver = left.files.some((file) => asked.some(({ place }) => place.key === file.path));
+      const states = await statesOf(history.root, home.dir, left);
+      const isOver = left.files.some((file) => asked.some(({ place }) => home.keyOf(place.key) === file.path));
       if (isOver && canBeFinished(states)) return { outcome: "unfinished", path: left.files[0].path, step: left.step };
       (isOver ? givenUp : kept).push({ left, states });
     }
@@ -949,10 +971,10 @@ async function changeOnce(history, changes, { lines = [], what = "result" } = {}
       }
       givenUp.push(one);
     }
-    const more = await locksToGiveUp(history, levelDir, givenUp, isHeld);
+    const more = await locksToGiveUp(history, home.dir, givenUp, isHeld);
     if (more) return more;
-    for (const one of givenUp) await giveUp({ ...history, correlationId: step }, levelDir, one);
-    await clearSteps(levelDir);
+    for (const one of givenUp) await giveUp({ ...home.history, correlationId: step }, home.dir, one);
+    await clearSteps(home.dir);
 
     const records = todo.map(({ put, target, place }) => ({ target, real: place.real, gone: put === null }));
     return withRecords(history, records, async (kept) => {
@@ -967,8 +989,8 @@ async function changeOnce(history, changes, { lines = [], what = "result" } = {}
           if (put === null) continue;
           await makeReady(one, put.content ?? one.from);
         }
-        record.files = todo.map(({ place, now, revision, previous, restored, mode, ready }) => ({ path: place.key, from: now, to: revision, previous: previous?.id ?? null, restored, mode, ready }));
-        await writeStep(levelDir, record);
+        record.files = todo.map(({ place, now, revision, previous, restored, mode, ready }) => ({ path: home.keyOf(place.key), from: now, to: revision, previous: previous?.id ?? null, restored, mode, ready }));
+        await writeStep(home.dir, record);
         await make(() => putInPlace(history, levelDir, held, todo, made));
       } catch (error) {
         const left = error instanceof RecordNotKept && error.isWritten ? [`${error.path} (its record could not be written)`] : [];
@@ -977,14 +999,14 @@ async function changeOnce(history, changes, { lines = [], what = "result" } = {}
         await changed();
         // Written down still: what stayed is told, and the step can be finished.
         if (left.length > 0) throw new StepNotPutBack(left, error);
-        await dropStep(levelDir, step);
+        await dropStep(home.dir, step);
         throw await stoppedBy(error, held);
       }
-      await sayStep(history, record);
+      await sayStep(home.history, record);
       await changed();
       for (const { remove } of todo) await remove?.();
-      await dropStep(levelDir, step).catch((error) => history.warn?.(`the step ${step} is made, and its record could not be removed: ${error.message}`));
-      return { outcome: "changed", files: record.files.map(({ path: key, to, previous }) => ({ path: key, revision: to, previous })) };
+      await dropStep(home.dir, step).catch((error) => history.warn?.(`the step ${step} is made, and its record could not be removed: ${error.message}`));
+      return { outcome: "changed", files: todo.map(({ place, revision, previous }) => ({ path: place.key, revision, previous: previous?.id ?? null })) };
     });
   });
 }

@@ -3,22 +3,24 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { askedThrough } from "../src/doors.mjs";
 import { journalChange, moveFile, writeFiles } from "../src/file-history.mjs";
 import { ownerOf } from "../src/file-place.mjs";
 import { listRevisions } from "../src/file-revisions.mjs";
-import { undoStep } from "../src/generation-results.mjs";
+import { finishStep, undoStep } from "../src/generation-results.mjs";
 import { putFile, putMade, takeAway } from "../src/guarded-write.mjs";
 import { parseJournal } from "../src/journal.mjs";
 import { keptInOneGo } from "../src/kept-in-one-go.mjs";
 import { UnitNameError, episodePath, historyPath } from "../src/layout.mjs";
 import { LEVEL_EVENTS, appendLevelEvent, levelItself, levelJournal } from "../src/level-journal.mjs";
-import { placeOutputs } from "../src/unit-outputs.mjs";
+import { unfinishedSteps } from "../src/step-record.mjs";
+import { changeOutputs, placeOutputs } from "../src/unit-outputs.mjs";
 
 const CHANNEL = { channel: "lessons", series: "_", episode: "_" };
 const SERIES = { channel: "lessons", series: "physics", episode: "_" };
@@ -108,6 +110,33 @@ test("a source's files are its channel's: one journal, and one store of what the
   assert.equal((await listRevisions([{ levelDir: at.channel, key: "sources/storm/README.md" }])).length, 1);
   assert.equal((await undoStep({ ...history(at, at.channel), unit: CHANNEL }, "run_2")).outcome, "undone");
   assert.equal(readFileSync(path.join(source, "README.md"), "utf-8"), "one");
+});
+
+test("a step stopped in a source is its channel's to list and to finish, and until then keeps its files", async (t) => {
+  const at = await library(t);
+  const source = path.join(at.channel, "sources", "storm");
+  await placeOutputs(source, [{ path: "a.md", content: "a1" }], { origin: "agent", correlationId: "run_1" });
+  const put = [{ path: "a.md", put: { content: "a2" } }, { path: "b.md", put: { content: "b2" } }];
+  const KILLED = fileURLToPath(new URL("../scripts/lib/killed-step.mjs", import.meta.url));
+  const killed = spawnSync(process.execPath, [KILLED, at.root, "null", JSON.stringify({ dir: source, put }), "1"], { encoding: "utf-8" });
+  assert.equal(killed.signal, "SIGKILL", killed.stderr);
+  const names = ["sources/storm/a.md", "sources/storm/b.md"];
+  const [left, ...others] = await unfinishedSteps(at.root, at.channel);
+  assert.deepEqual([left?.step, left?.finishable, left?.files.map((file) => file.path).sort(), others], ["run_killed", true, names, []]);
+  assert.ok(!existsSync(path.join(source, "journal")));
+  // Neither the source's folder nor the channel changes the same files meanwhile.
+  await assert.rejects(changeOutputs(source, [{ path: "b.md", put: { content: Buffer.from("b3") } }], { origin: "agent" }, "result"), /run_killed/);
+  assert.equal((await undoStep({ ...history(at, at.channel), unit: CHANNEL }, "run_killed")).outcome, "unfinished");
+  const done = await finishStep({ ...history(at, at.channel), unit: CHANNEL }, "run_killed");
+  assert.deepEqual([done.outcome, done.files?.map((file) => file.path).sort()], ["finished", names]);
+  assert.deepEqual(["a.md", "b.md"].map((name) => readFileSync(path.join(source, name), "utf-8")), ["a2", "b2"]);
+  assert.deepEqual([(await unfinishedSteps(at.root, at.channel)).length, (await at.lines(at.channel)).filter((line) => line.correlationId === "run_killed").map(({ actor, data }) => [actor, data.path]).sort()], [0, names.map((name) => ["pi", name])]);
+  assert.equal((await undoStep({ ...history(at, at.channel), unit: CHANNEL }, "run_killed")).outcome, "undone");
+  assert.deepEqual([readFileSync(path.join(source, "a.md"), "utf-8"), existsSync(path.join(source, "b.md"))], ["a1", false]);
+  // Whoever puts them is told of each as it named them.
+  const told = [];
+  await changeOutputs(source, [{ path: "b.md", put: { content: Buffer.from("b4") } }], { origin: "agent", placed: (name) => told.push(name) }, "result");
+  assert.deepEqual(told, ["b.md"]);
 });
 
 test("a folder of a level's that says no library is told one, and its files are the level's", async (t) => {
