@@ -361,9 +361,14 @@ episode's `path`, and a `UnitSpace` of an episode may name `cutPieces` in `notMe
 
 A cut that was recorded and is gone says so, a film's too: a `CutDrift`'s `hash` may be null, and it may have `takenAway`,
 when a person took the cut away. An `EngineRecord` may be `cut-work`: a render's line that waits for the journal, the lock of
-a cut's writers, the lease of its renders. **What breaks for a client**, the schemas being closed: those three. In `src/`:
+a cut's writers, the lease of its renders, what one lays out. A `render-cache` may be a unit's `.cut/pieces/` too. **What breaks for a client**, the schemas being closed: those three. In `src/`:
 `recordGone` of a `FileHistory`, for a file the engine keeps a record of that is taken away, and `hold` of its records, by
 which a change waits for whoever else writes one; `askForCut` (`doors.mjs`).
+
+An episode's sections say which its cut cites: `citedByCut` on each of them and of `leftOver` (`episode-sections.schema.json`),
+true, false, or null where the cut is there and cannot be read; and in `unit-space.schema.json` `sections.cited`, their paths,
+beside `sections.citedByCut`, which was always null and is now how many. **What breaks for a client**, the schemas being closed:
+those two fields, required. In `src/`: `citedInCut` (`cited-by-cut.mjs`).
 
 **0.40.0** (ADR-0117) has the sections of an episode, each rendered to a file of its own. `EpisodeSections`
 (`episode-sections.schema.json`) is what `GET {unit}/sections` answers: each part of the episode with its place, its

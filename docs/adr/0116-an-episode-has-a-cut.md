@@ -104,8 +104,9 @@ its render as the episode's deliverable.
    frame of it by the routes: the runs of tools that a person asks for go on
    offering these for a film's unit alone.
 
-9. **`assemble` answers no** (409 `no-sections`): what an episode's cut is laid
-   from, its sections each rendered to a file, is not made yet. It writes
+9. **`assemble` answers no** (409 `no-sections`): an episode's cut is to be laid
+   from its sections, each rendered to a file (ADR-0117), and that is the third
+   step's. It writes
    nothing, an empty cut least of all. Until then the cut is laid by
    operations.
 
@@ -119,9 +120,14 @@ its render as the episode's deliverable.
 
 11. **What is kept of a cut at work is the engine's**, a film's as an
     episode's: the lock of whoever writes it (`artifacts/cut.json.lock`), the
-    lease of whoever renders it, and the lines of renders that wait for a
-    journal that could not take them (`.cut/journal/`). They are one more kind
-    of record (`cut-work`), which no route and no tool writes. What a render
+    lease of whoever renders it, what that render lays out (`.cut/scratch/`), and
+    the lines of renders that wait for a journal that could not take them
+    (`.cut/journal/`). They are one more kind of record (`cut-work`), which no
+    route and no tool writes. The pieces its renders are made from
+    (`.cut/pieces/`) are a `render-cache`, as an episode's own renders' are
+    (ADR-0117): the engine's too, so that a render shows its cut. To have their
+    room back the folder is taken away on the disk, and what it held is drawn
+    again. What a render
     leaves there is what it knows of itself; the journal's line is made from it
     by the engine, of that unit and of its one type. A lock takes its name
     whole, so what says no holder, is no regular file or would hold for longer
@@ -139,7 +145,11 @@ its render as the episode's deliverable.
 
 13. **Its space.** The cuts an edit replaced are counted with the episode's
     (`cutHistory`). The pieces of its renders are named among what is not
-    counted, once it has any.
+    counted, once it has any. An episode's sections that its cut cites are named
+    before a person frees them and once they are freed (`cited`), and wherever the
+    sections are listed (`citedByCut`), a clip that is turned off included: the
+    clip has no picture until its section is rendered again. A cut that is there
+    and cannot be read says that it is not known.
 
 ## What changes for a film
 
@@ -166,9 +176,11 @@ Of a film's units, at the same addresses, since 0.11.0:
   document with tracks that are not a cut's is read `invalid-cut`, and refused as
   one to write, 422 `invalid-cut`, or 400 `bad-edit` by an operation; it was 500.
 - **What is kept of a cut at work.** `artifacts/cut.json.lock`,
-  `.cut/render.lease.json` and anything in `.cut/journal/` are 403
-  `ENGINE_RECORD`, `cut-work`, to either credential; and so are a delete and a
-  move of `artifacts` or of `.cut` alone while one is there.
+  `.cut/render.lease.json` and anything in `.cut/journal/` or `.cut/scratch/` are 403
+  `ENGINE_RECORD`, `cut-work`, to either credential, and anything in `.cut/pieces/`
+  is, `render-cache`; and so are a delete and a move of `artifacts` or of `.cut`
+  alone while one is there. The pieces' room is had back by taking the folder away
+  on the disk, and no longer from the application.
 - **The lock.** One that no writer made is not waited for: the write is made, where
   it was refused 409 `cut-busy` after ten seconds. The gateway answers others while
   a write waits.
@@ -178,9 +190,12 @@ Of a film's units, at the same addresses, since 0.11.0:
   no longer names a file in `output/`. A file that cannot be read is named by its
   path in the unit or the film. A look's file whose path climbs out of its unit and
   of the film is `outside the film`, there or not; it could say `outside the shot`.
-- **A client on contracts 0.39.0**, whose schemas are closed, refuses a film's whole
-  tree when a recorded cut in it is gone (`outside.hash` null, `takenAway`), and an
-  `EngineRecordRefusal` whose record is `cut-work`.
+- **Its space.** `sections`, of which a film has none, has `cited`, empty, and its
+  `citedByCut` is 0 where it was null.
+- **A client on contracts 0.40.0 or before**, whose schemas are closed, refuses a
+  film's whole tree when a recorded cut in it is gone (`outside.hash` null,
+  `takenAway`), an `EngineRecordRefusal` whose record is `cut-work`, and a
+  `UnitSpace` for its `cited`.
 
 ## Consequences
 
@@ -214,7 +229,7 @@ Of a film's units, at the same addresses, since 0.11.0:
   what it says, and an operator can remove it.
 - An episode that another pins whole is changed, to that pin, by an edit of its
   cut, as by any file of it.
-- A reader of the contracts before 0.40.0 knows no `level: "episode"` in a
+- A reader of the contracts before 0.41.0 knows no `level: "episode"` in a
   cut's answer, nor an undo at an episode's address in a journal's page. It
   meets neither in a library whose episodes have no cut.
 - A file of the channel moved or renamed is missing from the cuts that name

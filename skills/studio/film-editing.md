@@ -221,9 +221,13 @@ new revisions. Always read before you write.
 The same tools edit the cut of a series' episode, named by `channel`, `series`
 and `episode` in place of `film`, `scene` and `shot`. What differs:
 
-- `pva_assemble_cut` refuses (`no-sections`): an episode's sections are not
-  rendered to files yet. Lay the cut with `pva_edit_cut` when a person asks
-  for one; do not offer it in place of the episode's timeline.
+- `pva_assemble_cut` refuses (`no-sections`): a cut is not laid from an
+  episode's sections yet. Lay it with `pva_edit_cut` when a person asks for
+  one; do not offer it in place of the episode's timeline. A section rendered
+  to a file (`pva_render_sections`) is cited by its `path`,
+  `output/sections/<section>.mp4`, and `pva_episode_sections` says which the
+  cut cites: one freed leaves its clip with no picture until it is rendered
+  again.
 - `project` names a file of the channel: its shared folders, the episode's own
   series (`series/<series>/…`), or a file the episode pins. `path` is a file of
   the episode, its `footage/` included.

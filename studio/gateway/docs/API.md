@@ -1041,11 +1041,11 @@ removed then) or `journal/turns` (`turns` too), anything in a unit's
 kept of its cut while it is written or rendered (`cut-work`, ADR-0116: anything
 in `.cut/journal`, the lines of renders that wait for the journal;
 `artifacts/cut.json.lock`, whoever writes the cut; `.cut/render.lease.json`,
-whoever renders it), anything
+whoever renders it; anything in `.cut/scratch`, what that render lays out), anything
 in an episode's `.cut/sections` (`sections`: what each file of its sections was
 made from), in the `segments`, `video`, `audio`, `loudness` or `stills`
-of its `.cache/remotion` or its `.cache/remotion-sections` (`render-cache`: what its renders are made from without being drawn again,
-ADR-0117; the room it takes is had back by taking the folder away on the disk),
+of its `.cache/remotion` or its `.cache/remotion-sections` and in a unit's `.cut/pieces` (`render-cache`: what its renders, and its cut's, are made from without being drawn again,
+ADR-0117, ADR-0116; the room it takes is had back by taking the folder away on the disk),
 and anything in a project's `.cache/media` (`media-copies`: what is measured of
 its files, and their proxies, ADR-0111; a person drops either with
 `POST {unit}/space/free`, and a project's `.cache` that holds any is removed by
@@ -1861,7 +1861,12 @@ episode's as any other, in its history: one changed or put back by hand is told
 by its bytes, and is current only when they are what would be drawn. What each
 was made from is recorded in `.cut/sections/`, where no route of files writes
 (`403 ENGINE_RECORD`, `record: "sections"`). A person frees the files, and not the records, with the unit's
-space (`sections: true`): those whose bytes a record names. One put there by
+space (`sections: true`): those whose bytes a record names. Which of them a clip
+of the episode's cut cites is said: here by `citedByCut` on each section and each
+of `leftOver` (true while its file is not there, too), and in a `UnitSpace` and a `SpaceFreed`, a dry
+run's included, by `sections.citedByCut`, how many, and `sections.cited`, their
+paths. Such a clip has no picture until its section is rendered again. Null where
+the cut is there and cannot be read. One put there by
 hand, or written over since, stays, and is among the answer's `strays`. A
 section whose id no file can be named after (longer than 128 characters, or
 another's) has the reason `name`, and is not rendered.
