@@ -1784,6 +1784,45 @@ A run keeps a mebibyte of `details`: past it they are null, the previews with th
 candidates are within it whatever the archives, and several hundred of most: ask fewer archives at once, or a smaller
 `limit`, to have more.
 
+### Characters, casts and places (authenticated)
+
+| Route | Answer |
+|---|---|
+| `GET {level}/characters` | `200 CharacterList`: `{ at, characters, problems, limits }` |
+| `GET {level}/cast` | `200 CastRead`: `{ at, path, exists, roles, problems, limits }` |
+| `GET /api/films/:film/places` | `200 PlaceList`: `{ at, places, problems, limits }` |
+
+`{level}` is `/api/channels/:channel` (a channel or a film) or that with `/series/:series` (a
+series, or a film's scene). Read only, by a person's credential and the agent's alike (ADR-NNNN);
+in `character-answers.schema.json`, held with `validateCharacterAnswer`.
+
+**Characters**: the level's own, then those of the level above that none of its own hides: a series
+sees its channel's, a scene its film's. One that takes the place of another says which in `hides`;
+the two are never merged. `state` is `usable`, `broken` (its record cannot be used, and a casting
+passes it over) or `not-read`. Each has its `forms`, each form its `releases`, and each release what
+its folder holds: the `entry` to open, a `preview` picture, `clips`, `sheets`, `face`, and in
+`record` what its `form.json` says. Every path is relative to the `at` of its character:
+`GET {that level}/file/<path>` serves it.
+
+**A cast**: each role with what it pins and its `state`: `ready`, `behind`, `on-paper`, `unpinned`
+or `broken` as `pva_cast` says them, with the released files read again and compared; or
+`not-checked`, when that could not be told, with why in `reason`: it is not to be shown as ready.
+`exists: false` is a series or a film that has cast nobody.
+
+**Places**: a film's, each with its text (`locations/<name>.md`) and its `sets`, each with its
+pictures, posed files, splats, meshes, views with their stills and plate, licence, and the steps
+that are `pending`.
+
+**What is not read is said.** No link is followed below the level's folder, nothing that is no
+regular file is opened, and a record over 512 KB is not parsed: each is a problem
+`{ code, at, path, message }` on its entry, or beside the list. An answer reads 500 characters, 500
+places and 200 roles at most; 50 forms of a character, 100 releases of a form, 50 sets of a place
+and 50 views of a set; 20,000 files looked at, 8 MiB of records and 2 GiB of released files
+compared. A ceiling that was reached is in `limits`.
+
+Refused: `404 CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND` or `SCENE_NOT_FOUND`; `404 no-cast` for the
+cast of a channel; `404 not-a-film` for the places of one.
+
 ### What a level's research holds (authenticated)
 
 | Route | Answer |
