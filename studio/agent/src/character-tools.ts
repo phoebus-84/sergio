@@ -16,7 +16,7 @@ import {
 } from "@studio/contracts/src/character.mjs";
 import {
   CastError, castRole, checkAsks, checkCharacter, createCharacter, inCast, inCharacter, listCharacters, ownerLabel, productionLabel, readCharacter, releaseForm,
-  resolveCast, uncastRole, updateCharacter, type Ask, type Owner, type Problem, type Production, type ResolvedRole,
+  castSeen, castsAsked, productionKind, uncastRole, updateCharacter, type Ask, type Owner, type Problem, type Production, type ResolvedRole, type SeenRole,
 } from "@studio/cast";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -91,14 +91,16 @@ function describeCharacter(owner: Owner, manifest: CharacterManifest, problems: 
 
 const MARK: Record<ResolvedRole["state"], string> = { ready: "●", behind: "◐", "on-paper": "○", unpinned: "○", broken: "✗" };
 
-function describeCast(production: Production, roles: ResolvedRole[]): string {
-  if (roles.length === 0) return `${productionLabel(production)} has no cast yet: give a role to a character with pva_cast { role, character }`;
+function describeCast(library: string, production: Production, roles: SeenRole[]): string {
+  const [own, ...above] = castsAsked(library, production).map(productionLabel);
+  if (roles.length === 0) return `${own} has no cast yet${above.map((label) => `, nor has ${label}`).join("")}: give a role to a character with pva_cast { role, character }`;
   const lines = [`Cast of ${productionLabel(production)}:`];
   for (const entry of roles) {
     const { role } = entry;
+    const from = productionLabel(entry.castIn);
     lines.push(
       `${MARK[entry.state]} ${role.role}${role.name ? ` "${role.name}"` : ""} — ${entry.character?.name ?? role.character}` +
-        `${entry.owner && role.character.includes("/") ? ` (of ${ownerLabel(entry.owner)})` : ""}${role.standing ? ` · ${role.standing}` : ""} · ${entry.state}: ${entry.reason}`,
+        `${entry.owner && role.character.includes("/") ? ` (of ${ownerLabel(entry.owner)})` : ""}${role.standing ? ` · ${role.standing}` : ""}${from === own ? "" : ` · from the ${productionKind(library, entry.castIn)}'s cast (${from})`} · ${entry.state}: ${entry.reason}`,
     );
     const can = [list("actions", entry.form?.can?.actions), list("expressions", entry.form?.can?.expressions), list("mouths", entry.form?.can?.mouths), list("views", entry.form?.can?.views)].filter(Boolean);
     if (can.length > 0) lines.push(`    ${can.join(" · ")}`);
@@ -283,14 +285,14 @@ export function registerCharacterTools(pi: ExtensionAPI): void {
     name: "pva_cast",
     label: "Cast",
     description:
-      "A production's cast: who plays what in a series (channel and series) or a film. With nothing else, shows every role with the character, the " +
+      "A production's cast: who plays what in a series (channel and series) or a film. A scene of a film (the film as channel, the scene as series) has the film's roles and can cast one in its own way: the nearest is the one filmed. With nothing else, shows every role with the character, the " +
       "form it wears, the release it is pinned to, what that form can do, and whether what it pins is still there. With role and character, gives " +
       "the role to that character and pins its form's current release (cast it again to take a newer one: its name, standing, voice and note stay unless given anew); a series finds a character in itself and " +
       "then in its channel, and another owner's is named owner/id. With role and remove, takes the role away. With asks, checks what a script asks " +
       "of its roles — actions, expressions, mouths, views — against what their forms can do, before anything is animated. " +
       "The same character may hold different roles in different productions.",
     parameters: Type.Object({
-      channel: Type.Optional(Type.String({ description: "The channel, with series" })),
+      channel: Type.Optional(Type.String({ description: "The channel, with series; or a film, with one of its scenes as series" })),
       series: Type.Optional(Type.String({ description: "The series whose cast this is" })),
       film: Type.Optional(Type.String({ description: "The film whose cast this is, instead of channel and series" })),
       role: Type.Optional(Type.String({ description: "The part, as this production's scripts name it (a slug)" })),
@@ -325,14 +327,17 @@ export function registerCharacterTools(pi: ExtensionAPI): void {
           const { role } = await inCast(library, production, () => castRole(library, production, asked));
           lines.push(`✅ "${role.role}" is ${role.character}${role.form ? ` as "${role.form}"` : ""}${role.release ? `, pinned to ${role.release}` : ", with nothing to pin yet"}`);
         }
-        const resolved = resolveCast(library, production, { verify: params.verify === true });
-        lines.push(describeCast(production, resolved));
+        const { roles: resolved, unread } = castSeen(library, production, { verify: params.verify === true });
+        lines.push(describeCast(library, production, resolved));
+        if (unread) lines.push(`❌ ${unread.message}`);
         const problems = params.asks ? checkAsks(library, production, params.asks as Ask[]) : [];
         if (params.asks) {
           lines.push("", problems.length === 0 ? "✅ the cast can do everything asked" : `❌ ${problems.length} thing(s) asked that the cast cannot do:`, ...problems.map((p) => `  - ${p.message}`));
         }
-        const broken = resolved.some((entry) => entry.state === "broken") || problems.length > 0;
-        return { ...ok(lines.join("\n"), { roles: resolved.map(({ dir: _dir, ...rest }) => rest), problems }), ...(broken ? { isError: true as unknown as boolean } : {}) };
+        // Only a film has more than one cast a role can be of.
+        const filmed = productionKind(library, production) !== "series";
+        const broken = resolved.some((entry) => entry.state === "broken") || problems.length > 0 || unread !== null;
+        return { ...ok(lines.join("\n"), { roles: resolved.map(({ dir: _dir, castIn, ...rest }) => ({ ...rest, ...(filmed ? { castIn: productionLabel(castIn) } : {}) })), problems }), ...(broken ? { isError: true as unknown as boolean } : {}) };
       } catch (error) {
         return fail(error);
       }

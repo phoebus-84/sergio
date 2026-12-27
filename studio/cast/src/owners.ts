@@ -5,12 +5,15 @@
 // one of its series, or a film (ADR-0052). A production — a series or a film —
 // casts from its own owner first and then from the one above it; another
 // owner's character is named by its path.
+//
+// A role is looked for the same way (`castsAsked`): in a film's scene, the
+// scene's cast and then the film's. A series' cast is its episodes' only one.
 // ---------------------------------------------------------------------------
 
 import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
 import { CHARACTERS_DIR } from "@studio/contracts/src/character.mjs";
-import { channelPath, seriesPath } from "@studio/contracts/src/layout.mjs";
+import { SELF, channelPath, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 
 export class CastError extends Error {
@@ -23,7 +26,7 @@ export class CastError extends Error {
 /** A channel or a film by its slug, or a channel's series as [channel, series]. */
 export type Owner = readonly [project: string] | readonly [channel: string, series: string];
 
-/** A series of a channel, or a film: what a cast belongs to. */
+/** A series of a channel, a scene of a film (the film as `channel`, the scene as `series`), or a film: what a cast belongs to. */
 export type Production = { channel: string; series: string } | { film: string };
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -79,4 +82,21 @@ export const productionOwner = (production: Production): Owner => ("film" in pro
 /** Where a production looks for a character it names by id alone: itself, then what is above it. */
 export function castingOwners(production: Production): Owner[] {
   return "film" in production ? [[production.film]] : [[production.channel, production.series], [production.channel]];
+}
+
+/** The production of a level or a unit, as the library names it: `_`, or no series, is the project itself. Null for a channel, which casts nobody. */
+export function productionAt(root: string, { channel, series }: { channel: string; series?: string | undefined }): Production | null {
+  if (series !== undefined && series !== SELF) return { channel, series };
+  return projectKind(root, channel) === "film" ? { film: channel } : null;
+}
+
+/** What a production is, in a word. */
+export function productionKind(root: string, production: Production): "series" | "scene" | "film" {
+  if ("film" in production) return "film";
+  return projectKind(root, production.channel) === "film" ? "scene" : "series";
+}
+
+/** Whose casts a production's roles are looked for in, the nearest first: a film's scene has its own, then the film's. */
+export function castsAsked(root: string, production: Production): Production[] {
+  return "channel" in production && productionKind(root, production) === "scene" ? [production, { film: production.channel }] : [production];
 }

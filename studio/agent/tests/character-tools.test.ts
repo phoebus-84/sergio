@@ -100,6 +100,17 @@ describe("character tools", () => {
     expect(film.text).toContain('● keeper "The keeper" — Sergeant Hale (of jokes) · ready');
     expect(film.text).toContain("voice: keeper-low");
 
+    // A scene has the film's roles, and says they are the film's; one it casts itself takes the place of the film's (issue 429).
+    mkdirSync(join(root, "tide", "scenes", "010-shore"), { recursive: true });
+    const scene = { channel: "tide", series: "010-shore" };
+    const seen = await run("pva_cast", { ...scene, asks: [{ role: "keeper" }] });
+    expect(seen.text).toContain('Cast of tide/010-shore:');
+    expect(seen.text).toMatch(/keeper "The keeper" — .* · from the film's cast \(tide\) · /);
+    expect(seen.text).toContain("✅ the cast can do everything asked");
+    expect((await run("pva_cast", { ...scene, role: "keeper", character: "jokes/sergeant" })).text).not.toContain("from the film's cast");
+    const removed = await run("pva_cast", { ...scene, role: "keeper", remove: true });
+    expect(removed.text).toContain('"keeper" is no longer in the cast of tide/010-shore');
+    expect(removed.text).toContain("from the film's cast (tide)");
     const asked = await run("pva_cast", { channel: "jokes", series: "sketches", asks: [{ role: "sergeant", actions: ["salute", "cartwheel"] }, { role: "doctor" }] });
     expect(asked.isError).toBe(true);
     expect(asked.text).toContain('"sergeant" (Sergeant Hale, form "puppet") has no action "cartwheel": it has idle, walk, salute');

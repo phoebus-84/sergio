@@ -17,7 +17,7 @@ import {
 } from "@studio/contracts/src/character.mjs";
 import { readCharacter, serializeYaml, writeAtomically, type Problem, type StoredCharacter } from "./characters.js";
 import { verifyRelease, type ReleaseState } from "./forms.js";
-import { CastError, assertSlug, castWritePlace, castingOwners, ownerLabel, productionDir, productionLabel, productionOwner, type Owner, type Production } from "./owners.js";
+import { CastError, assertSlug, castWritePlace, castingOwners, castsAsked, ownerLabel, productionDir, productionLabel, productionOwner, type Owner, type Production } from "./owners.js";
 
 export const castPath = (root: string, production: Production): string => join(productionDir(root, production), CAST_MANIFEST);
 
@@ -206,9 +206,49 @@ export interface ResolveOptions {
   verify?: boolean;
 }
 
-/** Every role of a production with the character, the form and the release it resolves to. */
+/** Every role of a production's own cast with the character, the form and the release it resolves to. What its shots have is `castSeen`. */
 export function resolveCast(root: string, production: Production, options: ResolveOptions = {}): ResolvedRole[] {
   return usableCast(root, production).roles.map((role) => judgeRole(role, findCharacter(root, production, role.character), options.verify ? (dir, release) => verifyRelease(dir, release).state : undefined));
+}
+
+/**
+ * The roles a production has, each with the production whose cast gives it:
+ * its own, and those of the casts above it that no nearer one casts (a film's
+ * scene has the film's). `rolesOf` gives a cast's roles; null for one that
+ * cannot be read, and then nothing above it is taken, since a role up there
+ * may be cast anew in what was not read. Reads no file itself.
+ */
+export function rolesSeen<T extends { role: CastRole }>(casts: readonly Production[], rolesOf: (production: Production) => readonly T[] | null): (T & { castIn: Production })[] {
+  const seen: (T & { castIn: Production })[] = [];
+  const taken = new Set<string>();
+  for (const castIn of casts) {
+    const roles = rolesOf(castIn);
+    if (roles === null) break;
+    seen.push(...roles.filter(({ role }) => !taken.has(role.role)).map((entry) => ({ ...entry, castIn })));
+    for (const { role } of roles) taken.add(role.role);
+  }
+  return seen;
+}
+
+export type SeenRole = ResolvedRole & { castIn: Production };
+
+/**
+ * The cast a production's shots are filmed with, resolved: `rolesSeen` of the
+ * casts on disk. The production's own cast that cannot be read throws; one
+ * above it is `unread`, to be thrown by who asks for a role that is not here.
+ */
+export function castSeen(root: string, production: Production, options: ResolveOptions = {}): { roles: SeenRole[]; unread: CastError | null } {
+  let unread: CastError | null = null;
+  const roles = rolesSeen(castsAsked(root, production), (castIn) => {
+    try {
+      return resolveCast(root, castIn, options);
+    } catch (error) {
+      if (castIn === production || !(error instanceof CastError)) throw error;
+      unread = error;
+      return null;
+    }
+  });
+  return { roles, unread };
 }
 
 /**
@@ -266,12 +306,14 @@ export interface Ask {
  * holds, an action or an expression the form it wears does not have.
  */
 export function checkAsks(root: string, production: Production, asks: readonly Ask[]): Problem[] {
-  const resolved = new Map(resolveCast(root, production).map((entry) => [entry.role.role, entry]));
+  const { roles, unread } = castSeen(root, production);
+  const resolved = new Map(roles.map((entry) => [entry.role.role, entry]));
   const problems: Problem[] = [];
   asks.forEach((ask, index) => {
     const at = `$[${index}]`;
     const entry = resolved.get(ask.role);
     if (!entry) {
+      if (unread) throw unread;
       problems.push({ code: "no-role", path: `${at}.role`, message: `nobody is cast as "${ask.role}"`, severity: "error" });
       return;
     }
