@@ -25,7 +25,7 @@ const library = mkdtempSync(join(tmpdir(), "engine-file-"));
 const unhandled: unknown[] = [];
 const heard = (reason: unknown) => { unhandled.push(reason); };
 process.on("unhandledRejection", heard);
-afterEach(() => { there.is = false; });
+afterEach(() => { there.is = false; vi.unstubAllEnvs(); });
 const settled = () => new Promise((done) => setImmediate(() => setImmediate(done)));
 
 it("Codex: health says down with the words, and asks again once the file is back", async () => {
@@ -46,6 +46,7 @@ it("Codex: health says down with the words, and asks again once the file is back
 });
 
 it("Pi: the manager is made, the Pi of the repository says why it is not one, and any other is still chosen", async () => {
+  vi.stubEnv("AVG_PI_COMMAND", undefined); // the places a Pi is looked for; none is asked, nor started
   const manager = new PiProcessManager({ libraryRoot: library, bus: new EventBus(), versionOf: () => null });
   manager.start();
   await manager.choosing();
