@@ -32,8 +32,8 @@
 //
 // Before it reports a package it unpacks the archive somewhere else and, on a
 // PATH where node, bun, npm and npx are missing, asks the engine for its
-// version, makes a studio folder, lists the tools over MCP and starts the
-// gateway. The check fails if the engine tried to start any of them. With
+// version, makes a studio folder, lists the tools over MCP, reads a character
+// with them and starts the gateway. The check fails if the engine tried to start any of them. With
 // --render it also makes the first render (tools/first-render.mjs: FFmpeg on
 // PATH, and Remotion's browser downloaded), which is how a system is measured.
 // ---------------------------------------------------------------------------
@@ -435,50 +435,94 @@ function stop(child) {
   });
 }
 
-/** The tools `sergio mcp` lists, asked the way a harness asks. */
-async function listTools(command, options) {
+/**
+ * Do `work` with `sergio mcp` started, asked the way a harness asks: it is
+ * handed `ask(method, params)`, which gives the answer's result.
+ */
+async function askingMcp(command, options, work) {
   const child = spawn(command[0], [...command.slice(1), "mcp"], { ...options, stdio: ["pipe", "pipe", "pipe"] });
   let stderr = "";
   child.stderr.on("data", (chunk) => (stderr += chunk));
-  try {
-    return await new Promise((done, fail) => {
-      const timer = setTimeout(() => fail(new Error(`sergio mcp did not answer in 180 s. It wrote:\n${stderr.slice(-2000)}`)), 180_000);
-      let buffer = "";
-      child.on("error", fail);
-      child.on("exit", (code) => fail(new Error(`sergio mcp ended with ${code} before it listed its tools. It wrote:\n${stderr.slice(-2000)}`)));
-      child.stdout.on("data", (chunk) => {
-        buffer += chunk;
-        let end;
-        while ((end = buffer.indexOf("\n")) >= 0) {
-          const line = buffer.slice(0, end).trim();
-          buffer = buffer.slice(end + 1);
-          if (!line) continue;
-          let message;
-          try {
-            message = JSON.parse(line);
-          } catch {
-            continue;
-          }
-          if (message.id === 1) {
-            child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
-            child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" })}\n`);
-          } else if (message.id === 2) {
-            clearTimeout(timer);
-            done((message.result?.tools ?? []).map((tool) => tool.name));
-          }
-        }
+  const waiting = new Map();
+  let ended = null;
+  const end = (why) => {
+    ended ??= new Error(`sergio mcp ${why}. It wrote:\n${stderr.slice(-2000)}`);
+    for (const { fail } of waiting.values()) fail(ended);
+  };
+  child.on("error", (error) => end(`did not start: ${error.message}`));
+  child.on("exit", (code) => end(`ended with ${code} before it answered`));
+  child.stdin.on("error", () => {}); // it ended: said by its exit
+  let buffer = "";
+  child.stdout.on("data", (chunk) => {
+    buffer += chunk;
+    let at;
+    while ((at = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, at).trim();
+      buffer = buffer.slice(at + 1);
+      let message;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (message.error) waiting.get(message.id)?.fail(new Error(`sergio mcp refused ${waiting.get(message.id).method}: ${message.error.message}`));
+      else waiting.get(message.id)?.done(message.result);
+    }
+  });
+  const send = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+  let id = 0;
+  const ask = async (method, params = {}) => {
+    if (ended) throw ended;
+    const mine = ++id;
+    let timer;
+    try {
+      return await new Promise((done, fail) => {
+        waiting.set(mine, { method, done, fail });
+        timer = setTimeout(() => fail(new Error(`sergio mcp did not answer ${method} in 180 s. It wrote:\n${stderr.slice(-2000)}`)), 180_000);
+        send({ id: mine, method, params });
       });
-      child.stdin.write(`${JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "initialize",
-        params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "package-engine", version: "1" } },
-      })}\n`);
-    });
+    } finally {
+      clearTimeout(timer);
+      waiting.delete(mine);
+    }
+  };
+  try {
+    await ask("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "package-engine", version: "1" } });
+    send({ method: "notifications/initialized" });
+    return await work(ask);
   } finally {
     child.removeAllListeners("exit");
     await stop(child);
   }
+}
+
+/** The tools `sergio mcp` lists. */
+const listTools = (command, options) =>
+  askingMcp(command, options, async (ask) => ((await ask("tools/list"))?.tools ?? []).map((tool) => tool.name));
+
+/**
+ * A character made in `library` and read back by the engine's own tools, then
+ * read again with one of its documents gone, which the reading has to say: a
+ * package whose reader of characters is not whole fails here, and not at the
+ * first person who has one.
+ */
+export async function readsACharacter(command, options, library) {
+  const [owner, id, name] = ["package-check", "somebody", "Somebody"];
+  mkdirSync(join(library, owner), { recursive: true });
+  await askingMcp(command, { ...options, env: { ...options.env, AVG_LIBRARY_ROOT: library } }, async (ask) => {
+    const call = async (tool, params) => {
+      const answer = await ask("tools/call", { name: tool, arguments: params });
+      const said = (answer?.content ?? []).map((part) => part.text ?? "").join("\n");
+      if (answer?.isError) throw new Error(`${tool} failed: ${said}`);
+      return said;
+    };
+    await call("pva_create_character", { owner, id, name });
+    const read = await call("pva_characters", { owner, id });
+    if (!read.includes(`${name} (${owner}/${id})`) || read.includes("❌")) throw new Error(`pva_characters did not read the character just made. It said:\n${read}`);
+    rmSync(join(library, owner, "characters", id, "backstory.md"));
+    const spoiled = await call("pva_characters", { owner, id });
+    if (!spoiled.includes("missing-document")) throw new Error(`pva_characters did not say that a document of the character is gone. It said:\n${spoiled}`);
+  });
 }
 
 /** What the gateway says it is at `/`, once it answers at `/health`, and the tools it runs for the operator. */
@@ -572,6 +616,8 @@ export async function verify(dir, { render = false } = {}) {
 
     const tools = await timed("sergio mcp, tools listed", () => listTools(command, { env, cwd: studio }));
     if (!tools.some((name) => name.startsWith("pva_"))) throw new Error(`sergio mcp listed no pva_ tool (${tools.length} tools)`);
+
+    await timed("a character, made and read by the tools", () => readsACharacter(command, { env, cwd: studio }, join(scratch, "characters")));
 
     const { root, tools: operatorTools } = await timed("sergio gateway, answering, the operator's tools loaded", () => gatewayAnswers(command, { env, cwd: scratch }, scratch, join(studio, "library")));
     const said = `${root.engine?.version} (${root.engine?.commit}), contracts ${root.contracts}`;

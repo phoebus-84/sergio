@@ -9,7 +9,7 @@
 // where. No real cloud, no GPU. Machine names are made up.
 // ---------------------------------------------------------------------------
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -20,6 +20,9 @@ import { fakeRunPod, noSleep, RUNPOD_KEY } from "@av/machines/testing/cloud-fake
 import { readBudget } from "@studio/contracts/src/budget.mjs";
 import { episodePath, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { setMachineDeps } from "../src/machines.js";
+
+// Loaded here, not in the first test, whose time it would take.
+beforeAll(async () => { await import("../src/capability-tools.js"); }, 60_000);
 
 const REF = { channel: "chan", series: "ser", episode: "ep1" };
 const sha = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
