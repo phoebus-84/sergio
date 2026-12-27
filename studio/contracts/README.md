@@ -353,6 +353,12 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
+**0.48.0** (ADR-0063, #308) has `GET /health` say which agent it speaks of. `HealthReport` gains a
+required `agent` (`HealthAgent`: `backend`, `label`; `null` when the gateway runs none), and each
+part (`ComponentHealth`) a required `askedAt`, when it last said what is told of it, or null: a
+client that validates strictly is generated again. `pi` stays, for whichever agent runs, and is
+`degraded` for one that was found and has nothing to converse with.
+
 **0.47.0** (ADR-0126) has a status say who accepts each stage, beside who may do it: `acceptance` of a `StageStatusReport`
 (`StageAcceptance`, `production-answers.schema.json`), whatever the stage's state. `by` is `nobody`, `person`, `agent`, `rule` (with the
 check's name in `rule`), `files` or `unknown`. **What breaks for a client**, the schemas being closed and the field required: a

@@ -1477,12 +1477,25 @@ Verify:
 curl -s http://127.0.0.1:5198/health
 ```
 
-Expect `"overall":"healthy"` with `gateway: ready` and `runtime: ready`.
+Expect `"overall":"healthy"` with `gateway: ready` and `runtime: ready`. In the
+first moments `runtime` and `adapter` say "Not asked yet": the gateway asks them as
+it starts, and `/health` says what they last answered.
 
-`pi` says which Pi the gateway starts, its version and how many sessions it
-has live (`Pi 0.84.2 (pi on PATH): 0 live sessions`); `pi: down` says why no
-Pi can be used (the gateway needs Pi 0.80.4 or later) or why the last session
-did not start. One entry is *expected* not to be ready
+`pi` is the agent the gateway runs, and `agent` says which: Pi, Claude or
+Codex. For Pi it says which one the gateway starts, its version and how many
+sessions it has live (`Pi 0.84.2 (pi on PATH): 0 live sessions`); `degraded`
+says that it was found but has no model to converse with (no provider's key, no
+login) and what to do, from what Pi said when the gateway started or was last
+asked (`askedAt`); `down` says why none can be used (the gateway needs Pi
+0.80.4 or later) or why the last session did not start. For Claude it is
+`unknown` until the first turn when the gateway's environment holds no key:
+whether Claude Code is logged in is known only then. Reading `/health` starts
+nothing and asks nothing: after a login (`pi`, then
+`/login`; `codex login`) it keeps the old answer, with its time, until a request
+with the token asks again, `GET /api/agent/models`. Asking Pi starts one, offline
+and with no prompt, in your home: it locks Pi's `settings.json`, `auth.json` and
+`models-store.json` for the moment it reads them, changes none, and makes an empty
+`auth.json` and `models-store.json` where there is none. One entry is *expected* not to be ready
 yet, and is not your setup being wrong:
 
 - `adapter: degraded` — a provider whose requirement is unmet. `FAL_KEY` unset
@@ -1547,8 +1560,10 @@ stop is Pi's `abort`. Nobody is there to answer a dialog an extension opens
 (`select`, `confirm`, `input`, `editor`): the gateway refuses it at once, and
 says so on the `adapter` channel as `pi-stderr`.
 
-The web studio's agent bar does not use them yet: it posts to
-`/api/intent`, which no gateway mounts, and gets 404. Operator review
+The web studio's agent bar sends its messages through `POST messages`, about
+the unit that is open, and says what the gateway answered (a message that had no
+answer is offered again there, and is not taken twice; only in the tab that sent it); what the agent then
+says is in `GET session`, which the bar does not show. Operator review
 activity starts a turn in a unit's live session on its own: with Claude the
 gateway starts it, with Pi the studio extension does, from the gateway's
 event stream. For a Pi the gateway started, one comment sent with the
@@ -2485,6 +2500,17 @@ repository root is `../../library`.
 error. Pass the flag rather than relying on `AVG_LIBRARY_ROOT`: the fallback
 exists, but a command that journals into a library you did not mean is worse
 than one that refuses.
+
+**A Bash call of the agent prints nothing until it times out** — under Claude
+Code it ran with your shell's aliases, and an `ls` that is really another
+program (`eza`) can wait for input that never comes. `bun run doctor` names such
+an alias of `ls` or `cat` in bash or zsh. To read them it starts your shell once, as
+Claude Code does, so whatever your start file does is done once more: it says so
+as it does it, gives the shell your environment and nothing else, shows nothing
+the shell prints, and gives it up after five seconds. `bun run doctor --no-shell`
+starts none and reads the start files as text, which misses an alias set by a
+framework or another file. Set it only in a terminal
+(`[ -t 0 ] && alias ls=…`), then start the agent again.
 
 **A capability fails mid-session** — check `bun run doctor`. The agent is
 designed to fail rather than substitute a provider, so an unmet requirement

@@ -145,10 +145,22 @@ for (const key of envKeys) {
 }
 
 // The studio folder agents are started in: the one named here (npm run doctor -- <folder>), the harness's, or the one install.sh makes.
-const studio = process.argv[2] ?? process.env.SERGIO_STUDIO_DIR ?? join(homedir(), "sergio-studio");
+const studio = process.argv.slice(2).find((word) => !word.startsWith("--")) ?? process.env.SERGIO_STUDIO_DIR ?? join(homedir(), "sergio-studio");
 const { folderWarning } = await import("../packages/start-environment/src/index.mjs").catch(() => ({ folderWarning: () => null })); // an engine that is not whole
 const warning = folderWarning(resolve(studio));
 if (warning) console.log(`\nStudio folder:\n  ! ${warning}`);
+
+// The aliases of the operator's shell, which an agent's Bash commands run through.
+const shells = await import("./shell-aliases.mjs").catch(() => null); // an engine that is not whole
+if (shells?.isAsked()) {
+  const started = !process.argv.includes("--no-shell");
+  console.log(`\nShell:\n  ${started
+    ? "starting your shell once to read its aliases (it runs its start file; --no-shell leaves that out)"
+    : "your shell was not started: its start files were read as text, which may miss some aliases"}`);
+  const { aliases, failed } = started ? shells.aliasedAway() : shells.aliasesWritten();
+  if (failed) console.log(`  ! your shell did not say its aliases: ${failed}. Look with \`alias ls\` in a terminal`);
+  for (const line of shells.aliasWarnings(aliases)) console.log(`  ! ${line}`);
+}
 
 // The library's infographic specs that were drawn with words no spec says any more.
 const library = process.env.AVG_LIBRARY_ROOT ?? [join(resolve(studio), "library"), join(ROOT, "library")].find((dir) => existsSync(dir));

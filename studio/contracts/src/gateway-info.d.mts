@@ -3,7 +3,7 @@
 
 export type GatewayInfoDefinition =
   | "GatewayInfo" | "HealthReport" | "ProviderKeys" | "ProviderKeyCheck" | "AgentModels" | "AgentChoiceAnswer"
-  | "ComponentHealth" | "ProviderKey" | "RunChoice" | "AgentChoiceBody" | "AgentChoiceError" | "AgentModel";
+  | "ComponentHealth" | "HealthAgent" | "ProviderKey" | "RunChoice" | "AgentChoiceBody" | "AgentChoiceError" | "AgentModel";
 
 /** Each route's answer, by the definition of gateway-info.schema.json that describes it. */
 export declare const GATEWAY_INFO_ROUTES: Readonly<{

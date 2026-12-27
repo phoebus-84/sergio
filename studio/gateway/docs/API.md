@@ -191,21 +191,26 @@ Reports independent readiness of four components:
   "timestamp": "2024-01-01T00:00:00.000Z",
   "gateway": {
     "status": "ready",
+    "askedAt": "2024-01-01T00:00:00.000Z",
     "lastChecked": "2024-01-01T00:00:00.000Z"
   },
   "runtime": {
-    "status": "unknown",
-    "detail": "Runtime connection not yet wired",
+    "status": "ready",
+    "detail": "vpr 0.11.0",
+    "askedAt": "2024-01-01T00:00:00.000Z",
     "lastChecked": "2024-01-01T00:00:00.000Z"
   },
+  "agent": { "backend": "pi", "label": "Pi" },
   "pi": {
     "status": "ready",
     "detail": "Pi 0.84.2 (pi on PATH): 0 live sessions",
+    "askedAt": "2024-01-01T00:00:00.000Z",
     "lastChecked": "2024-01-01T00:00:00.000Z"
   },
   "adapter": {
-    "status": "unknown",
-    "detail": "Adapter bridge not yet wired",
+    "status": "ready",
+    "detail": "3 providers: fal: unknown (FAL_KEY set; not checked here: POST /api/keys/fal/check), tts: ready (model=none), ffmpeg: ready (ffmpeg 7.1)",
+    "askedAt": "2024-01-01T00:00:00.000Z",
     "lastChecked": "2024-01-01T00:00:00.000Z"
   }
 }
@@ -215,17 +220,54 @@ Reports independent readiness of four components:
 
 **Overall:** `healthy` when no component is `down`, otherwise `unhealthy`.
 
-The `pi` part is the agent's. On Pi it says which Pi the gateway starts, its
-version and the sessions live, from the gateway's start; it is `down` with why
+**What it asks.** Nothing: a read starts no program and calls nobody, with a
+credential or without. It answers what is kept, and each part says when it last
+said it (`askedAt`, `null` before it did). The runtime (its doctor) and the
+adapter (FFmpeg, the speech worker) are asked when the gateway starts; a read
+that carries the token or the operator key has them asked again, behind its
+answer, when the last asking began a minute ago or more. The agent is asked as
+below.
+
+The `pi` part is the agent's, whichever the gateway runs: `agent` names it
+(`backend`, `label`; `null` when there is none). It is `ready` when the agent
+can converse as far as is known without a turn, `degraded` when it was found and
+has nothing to converse with, `down` when none can be used or the last session
+did not start, `unknown` when that is not known yet or only a turn would say;
+`detail` says why and what to do. What a program of the agent's printed is not in
+it: a message's answer, the unit's session and `GET /api/agent/models` have that. A
+start the gateway itself refused, for a file in the folder, is said in its own words,
+and looked at again at each read.
+A login made since is not seen here until a request that carries a credential
+asks again: `GET /api/agent/models` does, for each agent that can be asked
+without a turn (Pi, Codex), when the answer is old. No part's `detail` names a
+place of the machine.
+
+On Pi it says which Pi the gateway starts, its version and the sessions live.
+With no session live it says what that Pi said of its models, and when: with
+none it can run, for want of a provider's key or a login, the part is
+`degraded`; until it has said, `unknown`. Pi is asked once when the gateway
+starts, and again by `GET /api/agent/models` and a session's start when the
+answer is over ten minutes old (ten seconds, when it had none or could not
+say). It is a Pi started only for the question, offline and with no prompt, in
+the home of the person who runs the gateway, since that is where its login is:
+it reads `settings.json`, `auth.json`, `models.json` and `models-store.json` in
+Pi's own folder (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`). It changes none of
+them; as any start of Pi, it locks each while it reads it, and makes an empty
+`auth.json` and `models-store.json` where there is none. It is `down` with why
 when no Pi can be used (none found, or none of 0.80.4 or later, each named with
 its version, or that it did not say one within 5 s) or when the last session
 did not start (with what Pi said), until one does; when what refused it was a
 file of the folder it starts in, the folder is looked at again at each question. A choice that found no Pi to
 drive is made again when next asked for, 10 s or more after it settled, so a Pi
 slow to answer or installed meanwhile is taken without a restart; until the new
-choice settles, the part says the last one. Codex is chosen the same way. On Claude it is what it was before Pi was driven: `unknown` until
-`POST /api/pi/start`, then `Claude agent connected (N sessions)`. On either,
-`POST /api/pi/stop` or a failed `POST /api/pi/start` makes it `down` with that.
+choice settles, the part says the last one; reading `/health` is not asking. Codex is chosen the same way, and is `down`
+when it is not logged in. On Claude the part is `down` when this installation
+holds no Claude Code; `ready` once a turn was taken, or when the gateway's
+environment holds what logs it in (`ANTHROPIC_API_KEY`…, set, not checked);
+`degraded` when the last turn was refused for the account; else `unknown`: a
+login Claude Code keeps itself is not looked for, and is known at the first turn.
+On any of them, `POST /api/pi/stop` of every session or a failed
+`POST /api/pi/start` makes it `down` with that, until a session is live.
 
 Both this answer and `GET /`'s have a schema in `@studio/contracts`,
 `gateway-info.schema.json` (#185): `HealthReport` and `GatewayInfo`, held to
@@ -1774,8 +1816,20 @@ recorded. Each entry, once written, is published on the event stream's
 no listing of a unit's files offers it, and the `workspace` channel's
 `file-changed` never names it.
 
-The web studio's agent bar posts to `/api/intent`, which no gateway mounts
-(nor `/api/ui/pending` and `/api/ui/respond`): they answer 404.
+The web studio's agent bar sends its message here. One whose answer was lost is
+sent again as it was first sent, under its first key, whatever the page shows by
+then; the same words meant for another file by now are that message, and the bar
+says so: written once more, they are a message about it. The tab keeps it, a
+reload included, until an answer comes. After `409 REQUEST_KEY_UNANSWERED` the
+bar says that it is not known whether the agent has it, and after
+`409 REQUEST_KEY_LET_GO` that the agent never had it; only "Send as a new
+message" sends its words under another key. Two limits: another tab knows nothing
+of it, and the same words written there are another message; and in a browser
+whose storage for the page is full or off, a reload forgets it, so that its words
+sent after one can reach the agent a second time.
+
+`/api/intent`, `/api/ui/pending` and `/api/ui/respond` are mounted by no gateway: they
+answer 404.
 
 ### The agent's model and effort (authenticated)
 
@@ -1801,8 +1855,11 @@ generated again.
   from a query started without a message and closed once it answers; Pi's
   `get_available_models`, from a Pi started only for the question (a Pi
   with no provider's key lists none); Codex's `model/list`, from a live
-  app-server or one started for it, without a login. It is kept ten
-  minutes, a failure ten seconds. Each question is bounded (a live Claude
+  app-server or one started for it, without a login. So a read of this
+  route can cost the start of a process, and under Claude one that reaches
+  Anthropic's servers and writes Claude Code's own files in its home, logged in
+  or not. The answer is kept ten minutes; a failure, or a list with no model,
+  ten seconds. Each question is bounded (a live Claude
   session 10 s, a query started for it 30 s). When the backend cannot be
   asked, or does not answer in time, `known` is `false`, `models` is empty
   and `reason` says why.
