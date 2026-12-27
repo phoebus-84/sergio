@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -428,6 +428,15 @@ test("an empty lock is removed for its own age alone, and never another in its p
   await writeFile(file, "");
   await reclaimLock(file, lapsed);
   assert.equal(await readFile(file, "utf-8"), "");
+  // Nor one that has all of its times, and another file's number.
+  const { stat } = fs.promises;
+  t.after(() => { fs.promises.stat = stat; syncBuiltinESMExports(); });
+  fs.promises.stat = async (at, ...rest) => Object.assign(await stat(at, ...rest), { mtimeMs: lapsed.at.mtimeMs, ctimeMs: lapsed.at.ctimeMs });
+  syncBuiltinESMExports();
+  await reclaimLock(file, { ...lapsed, at: { ...lapsed.at, ino: lapsed.at.ino + 1 } });
+  assert.equal(await readFile(file, "utf-8"), "");
+  fs.promises.stat = stat;
+  syncBuiltinESMExports();
   // Nor is one as old as it was, that is another.
   await utimes(file, new Date(old.getTime() - 5_000), new Date(old.getTime() - 5_000));
   await reclaimLock(file, lapsed);
@@ -447,4 +456,38 @@ test("only the sections' names are freed so: no other source asks for it", async
   };
   await walk(studio);
   assert.deepEqual(found.sort(), ["contracts/src/engine-records.mjs", "contracts/src/file-locks.mjs", "contracts/src/unit-space.mjs", "episode/src/sections.ts"]);
+});
+
+test("a lock that was made and not written is taken away by its maker while nobody else may, and not after", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "lock-late-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const real = { writeFile: fs.promises.writeFile, now: performance.now };
+  t.after(() => { fs.promises.writeFile = real.writeFile; performance.now = real.now; syncBuiltinESMExports(); });
+  let took = 0;
+  let clock = 0;
+  performance.now = () => clock;
+  fs.promises.writeFile = async (at, _text, options) => {
+    await real.writeFile(at, "", options);
+    clock += took;
+    throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC", syscall: "write" });
+  };
+  syncBuiltinESMExports();
+  // From half a lease on, what is there may be the next one's before it is looked at again.
+  for (const [ms, left] of [[499, []], [500, ["500.lock"]], [900, ["500.lock", "900.lock"]]]) {
+    took = ms;
+    await assert.rejects(takeLock(path.join(root, `${ms}.lock`), "x", Date.now, 1_000), { code: "ENOSPC" });
+    assert.deepEqual((await readdir(root)).sort(), left, `${ms} ms`);
+  }
+});
+
+test("a lock of which nothing can be told is held: whoever asks beside it is refused", async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "lock-untold-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, ".locks"));
+  // A link to itself: neither read nor looked at, and there.
+  const file = path.join(root, ".locks", "another.lock");
+  await symlink(file, file);
+  assert.deepEqual(await readLock(file), { token: null, resource: null, until: NaN });
+  await assert.rejects(withLibraryLocks(root, [path.join(root, "film")], async () => assert.fail("it was taken for lapsed"), { waitMs: 0 }), { code: "FILE_BUSY" });
+  assert.deepEqual(await locksIn(root), ["another.lock"]);
 });
