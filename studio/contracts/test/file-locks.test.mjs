@@ -4,9 +4,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { mkdir, mkdtemp, readFile, readdir, readlink, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -322,6 +323,115 @@ test("a lock that could not be written is not there: the next to ask has it, and
   await assert.rejects(takeLock(file, "x"), { code: "EMFILE" });
   as(real);
   assert.equal((await readLock(file)).token, theirs.token);
+});
+
+/**
+ * A lock is seen empty by one who asks for it, `B`, as `A`, who made it and
+ * could not write it, takes it away; and as B goes on, `C` has made it and has
+ * not written it yet. In that order, by the calls each makes, and by no time.
+ */
+async function threeAtOnce(t, file, { ask, take }) {
+  const real = { writeFile: fs.promises.writeFile, readFile: fs.promises.readFile, stat: fs.promises.stat };
+  const as = (some) => { Object.assign(fs.promises, some); syncBuiltinESMExports(); };
+  t.after(() => as(real));
+  let failing;
+  const made = new Promise((resolve) => {
+    as({ writeFile: async (at, text, options) => {
+      if (at !== file) return real.writeFile(at, text, options);
+      as({ writeFile: real.writeFile });
+      await real.writeFile(at, "", options);
+      resolve();
+      await new Promise((fail) => { failing = fail; });
+      throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC", syscall: "write" });
+    } });
+  });
+  const a = assert.rejects(ask(), { code: "ENOSPC" });
+  await made;
+  let c = null;
+  const makeC = async () => { c ??= await fs.promises.open(file, "wx"); };
+  as({
+    readFile: async (at, ...rest) => {
+      const text = await real.readFile(at, ...rest);
+      if (at !== file || text !== "" || c) return text;
+      failing();
+      await a;
+      return text;
+    },
+    stat: async (at, ...rest) => {
+      try {
+        return await real.stat(at, ...rest);
+      } finally {
+        if (at === file) await makeC();
+      }
+    },
+  });
+  const b = await take().then(() => "taken", (error) => error);
+  as(real);
+  assert.ok(c, "C was there while B asked");
+  await c.writeFile(JSON.stringify({ token: "c", expiresAt: new Date(Date.now() + 60_000).toISOString(), resource: "x" }));
+  await c.close();
+  assert.notEqual(b, "taken", "B holds what C has made");
+  assert.equal((await readLock(file))?.token, "c", "what C has made is there");
+}
+
+test("a name seen empty as its maker takes it away is not taken from who made it next", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "lock-three-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, ".locks"));
+  const { withNameHeld: another } = await import("../src/file-locks.mjs?another-of-three");
+  for (const options of [{}, GONE]) {
+    const name = `a clip ${JSON.stringify(options)}`;
+    const file = path.join(await realpath(root), ".locks", `${createHash("sha256").update(name).digest("hex")}.name`);
+    await threeAtOnce(t, file, { ask: () => withNameHeld(root, name, async () => assert.fail("A holds nothing"), takenError, options), take: () => another(root, name, async () => undefined, takenError, options) });
+  }
+});
+
+test("nor is a file's lock", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "lock-three-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, ".locks"));
+  const key = path.join(await realpath(root), "film");
+  const file = path.join(await realpath(root), ".locks", `${createHash("sha256").update(key).digest("hex")}.lock`);
+  const { withLibraryLocks: another } = await import("../src/file-locks.mjs?another-of-three");
+  await threeAtOnce(t, file, { ask: () => withLibraryLocks(root, [key], async () => assert.fail("A holds nothing"), { waitMs: 0 }), take: () => another(root, [key], async () => undefined, { waitMs: 0 }) });
+});
+
+test("a lock that is gone once it was read empty is no lock, and none that lapsed", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "lock-gone-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = path.join(root, "a.lock");
+  await writeFile(file, "");
+  const { readFile: real } = fs.promises;
+  t.after(() => { fs.promises.readFile = real; syncBuiltinESMExports(); });
+  fs.promises.readFile = async (at, ...rest) => {
+    const text = await real(at, ...rest);
+    await rm(at);
+    return text;
+  };
+  syncBuiltinESMExports();
+  assert.equal(await readLock(file), null);
+});
+
+test("an empty lock is removed for its own age alone, and never another in its place", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "lock-empty-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = path.join(root, "a.lock");
+  const old = new Date(Date.now() - 31_000);
+  await writeFile(file, "");
+  await reclaimLock(file, await readLock(file));
+  assert.equal(await readFile(file, "utf-8"), "", "one that was just made is being written");
+  await utimes(file, old, old);
+  const lapsed = await readLock(file);
+  // Two have seen it lapsed: the first removes it, another is made, and the second comes late.
+  await reclaimLock(file, lapsed);
+  assert.equal(await readLock(file), null);
+  await writeFile(file, "");
+  await reclaimLock(file, lapsed);
+  assert.equal(await readFile(file, "utf-8"), "");
+  // Nor is one as old as it was, that is another.
+  await utimes(file, new Date(old.getTime() - 5_000), new Date(old.getTime() - 5_000));
+  await reclaimLock(file, lapsed);
+  assert.equal(await readFile(file, "utf-8"), "");
 });
 
 test("only the sections' names are freed so: no other source asks for it", async () => {

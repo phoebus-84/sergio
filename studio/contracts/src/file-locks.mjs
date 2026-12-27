@@ -172,7 +172,8 @@ const lockName = (key) => `${createHash("sha256").update(key).digest("hex")}.loc
 async function isLive(file, { now, monotonic, ttlMs, seen }) {
   const held = await readLock(file);
   if (!held) return null;
-  const until = Number.isNaN(held.until) ? await fs.stat(file).then((at) => at.mtimeMs + ttlMs, () => 0) : held.until;
+  // One of which nothing can be told is taken to be held.
+  const until = Number.isNaN(held.until) ? (held.at?.mtimeMs ?? Infinity) + ttlMs : held.until;
   const says = `${held.token} ${until}`;
   if (seen.get(file)?.says !== says) seen.set(file, { says, since: monotonic() });
   if (until > now() && monotonic() - seen.get(file).since < ttlMs) return held;
