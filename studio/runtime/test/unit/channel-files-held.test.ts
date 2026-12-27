@@ -1,0 +1,120 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type * as Fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+/**
+ * A file of the channel is read as the one that was looked at, and one of the
+ * engine's is written in the folder that was: whatever takes the place of
+ * either meanwhile. The change is placed before each call the engine makes of
+ * the disk, one after another, and put back before each later one.
+ */
+
+const calls = vi.hoisted(() => ({ before: null as (() => void) | null }));
+vi.mock("node:fs", async (original) => {
+  const real = await original<typeof Fs>();
+  const told = Object.fromEntries(Object.entries(real).map(([name, value]) => [name, typeof value === "function" && name.endsWith("Sync")
+    ? (...args: unknown[]) => { calls.before?.(); return (value as (...all: unknown[]) => unknown)(...args); } : value]));
+  return { ...told, default: told };
+});
+const fs = await vi.importActual<typeof Fs>("node:fs");
+const { openIn, putOwn } = await import("../../src/channel-files.js");
+
+const PRIVATE = "not the channel's";
+let root: string;
+const channel = () => join(root, "channel");
+const outside = () => join(root, "outside");
+
+beforeEach(() => {
+  root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "channel-files-held-")));
+  for (const [folder, text] of [[join(channel(), "notes"), "the channel's"], [outside(), PRIVATE]] as const) {
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(join(folder, "one.md"), text);
+    fs.symlinkSync(text, join(folder, "link"));
+  }
+});
+afterEach(() => {
+  calls.before = null;
+  vi.restoreAllMocks();
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+/** A thing of the channel, for a link out of it; and back. */
+const swap = (at: string, to: string) => ({
+  there: () => { fs.renameSync(join(channel(), at), join(root, "aside")); fs.symlinkSync(to, join(channel(), at)); },
+  back: () => { fs.rmSync(join(channel(), at)); fs.renameSync(join(root, "aside"), join(channel(), at)); },
+});
+const SWAPS: Record<string, () => ReturnType<typeof swap>> = {
+  "the file": () => swap("notes/one.md", join(outside(), "one.md")),
+  "its folder": () => swap("notes", outside()),
+};
+
+/** What `work` gives, or null when it refuses, with the change made before its call `from`, and undone before its call `to`. */
+function placed<T>(work: () => T, change: ReturnType<typeof swap>, from: number, to: number): { gave: T | null; made: number } {
+  let made = 0;
+  let there = false;
+  calls.before = () => {
+    made += 1;
+    if (made === from) { change.there(); there = true; }
+    if (made === to) { change.back(); there = false; }
+  };
+  try {
+    return { gave: work(), made };
+  } catch {
+    return { gave: null, made };
+  } finally {
+    calls.before = null;
+    if (there) change.back();
+  }
+}
+
+/** The change at every place of `work`, each with every place it is put back at, or none. */
+function everywhere<T>(work: () => T, change: () => ReturnType<typeof swap>, look: (gave: T | null, where: string) => void, back = true): void {
+  const { made } = placed(work, change(), 0, 0);
+  expect(made).toBeGreaterThan(5);
+  for (let from = 1; from <= made; from++) {
+    for (let to = back ? from + 1 : made + 100; to <= made + (back ? 1 : 100); to++) look(placed(work, change(), from, to).gave, `there before call ${from} of ${made}, back before ${to}`);
+  }
+}
+
+/** What is read of a path: the text of a file, or where a link leads. */
+const read = (path: string) => () => {
+  const opened = openIn(channel(), path);
+  if ("link" in opened) return opened.link.toString("utf-8");
+  try {
+    return fs.readFileSync(opened.fd, "utf-8");
+  } finally {
+    fs.closeSync(opened.fd);
+  }
+};
+const files = (dir: string) => fs.readdirSync(dir).sort().map((name) => [name, fs.lstatSync(join(dir, name)).isFile() ? fs.readFileSync(join(dir, name), "utf-8") : null]);
+
+describe.skipIf(process.platform !== "linux")("in a folder held open", () => {
+  it.each(Object.keys(SWAPS))("a file is read as itself, with a link in place of %s at any moment", (what) => {
+    let itself = 0;
+    everywhere(read("notes/one.md"), SWAPS[what]!, (gave, where) => {
+      expect(["the channel's", join(outside(), "one.md"), null], where).toContain(gave);
+      if (gave === "the channel's") itself += 1;
+    });
+    expect(itself).toBeGreaterThan(0);
+  });
+
+  it("and so is where a link leads", () => {
+    everywhere(read("notes/link"), SWAPS["its folder"]!, (gave, where) => expect(["the channel's", null], where).toContain(gave));
+  });
+
+  it("and the engine's file is written in it", () => {
+    const before = files(outside());
+    everywhere(() => putOwn(channel(), "notes/hashes.json", "{}"), SWAPS["its folder"]!, (_, where) => expect(files(outside()), where).toEqual(before));
+    expect(fs.readFileSync(join(channel(), "notes", "hashes.json"), "utf-8")).toBe("{}");
+    expect(fs.readdirSync(join(channel(), "notes")).sort()).toEqual(["hashes.json", "link", "one.md"]);
+  });
+});
+
+describe("where a folder cannot be held", () => {
+  beforeEach(() => { vi.spyOn(process, "platform", "get").mockReturnValue("darwin"); });
+
+  it.each(Object.keys(SWAPS))("a file is read as itself, with a link in place of %s that stays", (what) => {
+    everywhere(read("notes/one.md"), SWAPS[what]!, (gave, where) => expect(["the channel's", join(outside(), "one.md"), null], where).toContain(gave), false);
+  });
+});

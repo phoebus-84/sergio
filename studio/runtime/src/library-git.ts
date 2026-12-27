@@ -16,8 +16,9 @@
 // ---------------------------------------------------------------------------
 
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, type Stats } from "node:fs";
+import { closeSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
+import { openIn } from "./channel-files.js";
 
 /** Settings are given to git by the environment from this version on. */
 const LEAST_GIT = [2, 31] as const;
@@ -56,13 +57,13 @@ function environment(dir: string, settings: Settings, more: Record<string, strin
   };
 }
 
-interface Asked { input?: string | Buffer; well?: readonly number[]; more?: Record<string, string>; /** The folder its files are said to be in, when not the channel: asked after another call has found the repository the person's own. */ over?: string; waitMs?: number }
+interface Asked { input?: string | Buffer; /** An open file it reads, in place of `input`. */ from?: number; well?: readonly number[]; more?: Record<string, string>; /** The folder its files are said to be in, when not the channel: asked after another call has found the repository the person's own. */ over?: string; waitMs?: number }
 
 /** git's answer, as bytes; it throws git's own words for a status not in `well`. */
-function ask(dir: string, settings: Settings, args: readonly string[], { input, well = [0], more, waitMs = WAIT_MS }: Asked = {}): { status: number; stdout: Buffer } {
+function ask(dir: string, settings: Settings, args: readonly string[], { input, from, well = [0], more, waitMs = WAIT_MS }: Asked = {}): { status: number; stdout: Buffer } {
   const run = spawnSync("git", ["-C", dir, ...args], {
     env: environment(dir, settings, more), windowsHide: true, timeout: waitMs, maxBuffer: 256 * 1024 * 1024,
-    stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"], ...(input === undefined ? {} : { input }),
+    stdio: [from ?? (input === undefined ? "ignore" : "pipe"), "pipe", "pipe"], ...(input === undefined ? {} : { input }),
   });
   const command = args.find((arg) => /^[a-z]/.test(arg));
   if ((run.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") {
@@ -173,8 +174,6 @@ function nested(channel: string, dir: string): string | null {
   return null;
 }
 
-/** A program, or a file. */
-const modeOf = (stat: Stats) => ((stat.mode & 0o100) !== 0 ? "100755" : "100644");
 /** The folder a run works in, inside .git, by the process it is of. */
 const WORK = /^sergio-(\d+)-\w+$/;
 /** What a disk with no hard links says. */
@@ -188,9 +187,6 @@ function isAlive(pid: number): boolean {
     return (error as NodeJS.ErrnoException).code !== "ESRCH";
   }
 }
-
-/** How many files one git is handed. */
-const AT_ONCE = 100;
 
 export interface LibraryGit {
   /** Make the repository, from no template. */
@@ -228,7 +224,6 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
   const line = (args: readonly string[], asked: Asked = {}, settings: Settings = []) => git(args, asked, settings).stdout.toString("utf-8").trim();
   /** The person's, of what they stage. */
   const index = join(dir, ".git", "index");
-  const at = (path: Buffer) => Buffer.concat([Buffer.from(`${dir}/`), path]);
 
   /** The last commit's id, or null before there is one. */
   const last = () => git(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { well: [0, 1] }).stdout.toString("utf-8").trim() || null;
@@ -248,26 +243,25 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
     return paths;
   }
 
-  /** The files kept as git's objects, as they are, and the lines of an index that name them. */
+  /**
+   * The files kept as git's objects, as they are, and the lines of an index
+   * that name them. The engine opens each, as the file it looked at, and git is
+   * handed what is open and no name: git runs no filter then, nor follows a link.
+   */
   function kept(paths: readonly Buffer[]): Buffer {
-    const id = (content: Buffer) => line(["hash-object", "-w", "--no-filters", "--stdin"], { input: content });
-    const rows: [mode: string, id: string, path: Buffer][] = [];
-    const plain: [stat: Stats, name: string, path: Buffer][] = [];
-    for (const path of paths) {
-      const stat = lstatSync(at(path));
-      const mode = modeOf(stat);
-      const name = path.toString("utf-8");
-      if (stat.isSymbolicLink()) rows.push(["120000", id(readlinkSync(at(path), { encoding: "buffer" })), path]);
-      else if (!stat.isFile()) throw new Error(`${name} is no file: nothing was committed`);
-      else if (Buffer.from(name, "utf-8").equals(path)) plain.push([stat, name, path]);
-      else rows.push([mode, id(readFileSync(at(path))), path]); // a name that is no text cannot be handed over
-    }
-    for (let i = 0; i < plain.length; i += AT_ONCE) {
-      const some = plain.slice(i, i + AT_ONCE);
-      const ids = line(["hash-object", "-w", "--no-filters", "--", ...some.map(([, name]) => name)]).split("\n");
-      some.forEach(([stat, , path], n) => rows.push([modeOf(stat), ids[n]!, path]));
-    }
-    return Buffer.concat(rows.flatMap(([mode, object, path]) => [Buffer.from(`${mode} ${object}\t`), path, Buffer.from([0])]));
+    const settings = [...OFF, ...hooks(dir, waitMs)];
+    const id = (asked: Asked) => ask(dir, settings, ["hash-object", "-w", "--no-filters", "--stdin"], { waitMs, ...asked }).stdout.toString("utf-8").trim();
+    return Buffer.concat(paths.flatMap((path) => {
+      const opened = openIn(dir, path);
+      const line = (mode: string, object: string) => [Buffer.from(`${mode} ${object}\t`), path, Buffer.from([0])];
+      if ("link" in opened) return line("120000", id({ input: opened.link }));
+      try {
+        // a program, or a file
+        return line((opened.stat.mode & 0o100n) !== 0n ? "100755" : "100644", id({ from: opened.fd }));
+      } finally {
+        closeSync(opened.fd);
+      }
+    }));
   }
 
   /**

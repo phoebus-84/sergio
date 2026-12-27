@@ -273,6 +273,19 @@ describe("the commit it makes", () => {
     expect(readdirSync(join(channel(), ".git")).filter((name) => /sergio|lock/.test(name))).toEqual([]);
   });
 
+  it.each([["a file", "notes/one.md", "one.md"], ["a folder", "notes", ""]])("holds nothing from outside the channel, with a link put in place of %s as the files are read", (_, at, to) => {
+    put(join(root, "outside", "one.md"), "not the channel's");
+    for (const name of ["a.md", "notes/one.md", "z.md"]) put(join(channel(), name), name);
+    beforeGit("hash-object", `[ -e '${root}/aside' ] || { mv '${join(channel(), at)}' '${root}/aside'; ln -s '${join(root, "outside", to)}' '${join(channel(), at)}'; }`);
+    let error: Error | null = null;
+    try { initChannelRepo(channel(), { commit: true, author: AUTHOR }); } catch (e) { error = e as Error; }
+    vi.unstubAllEnvs();
+    expect(existsSync(join(root, "aside")), "it was put there").toBe(true);
+    expect(git(channel(), "cat-file", "--batch-all-objects", "--batch")).not.toContain("not the channel's");
+    if (at === "notes") expect(error?.message).toMatch(/^notes is a link/);
+    else expect(git(channel(), "ls-tree", "HEAD", at)).toMatch(/^120000 /);
+  });
+
   it("with nothing new to commit, the index has what the last commit does", () => {
     repository();
     initChannelRepo(channel(), { commit: true, author: AUTHOR });
