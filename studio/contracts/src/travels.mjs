@@ -9,14 +9,14 @@
 // a place is known by its last names, as a record is.
 // ---------------------------------------------------------------------------
 
-import { LOCAL_FOLDERS, RECORD_FILES, RECORD_FOLDERS, RECORD_TRAVELS, REVISIONS_DIR, REVISIONS_THAT_TRAVEL } from "./engine-records.mjs";
+import { LOCAL_FILES, LOCAL_FOLDERS, RECORD_FILES, RECORD_FOLDERS, RECORD_TRAVELS, REVISIONS_DIR, REVISIONS_THAT_TRAVEL, engineRecordAt } from "./engine-records.mjs";
 
 const namesOf = (place) => place.split("/");
 const inLocalFolder = (place) => LOCAL_FOLDERS.includes(namesOf(place)[0]);
 
 /** The folders that stay: those that do whole, and each of a record that does and is in none of them. */
 const FOLDERS = [...LOCAL_FOLDERS, ...RECORD_FOLDERS.filter(([kind, place]) => !RECORD_TRAVELS[kind] && !inLocalFolder(place)).map(([, place]) => place)].map(namesOf);
-const FILES = Object.entries(RECORD_FILES).filter(([kind]) => !RECORD_TRAVELS[kind]).map(([, place]) => namesOf(place));
+const FILES = [...Object.entries(RECORD_FILES).filter(([kind]) => !RECORD_TRAVELS[kind]).map(([, place]) => place), ...LOCAL_FILES].map(namesOf);
 /** What a write puts beside its place for an instant (write-temporary.mjs). */
 const TEMPORARIES = ["write", "removing", "removed"];
 const TEMPORARY = new RegExp(`^\\..+\\.\\d+\\.\\d+\\.sergio-(${TEMPORARIES.join("|")})$`);
@@ -37,7 +37,7 @@ export const LOCAL_PLACES = Object.freeze([
     ? { place: `${REVISIONS_DIR}/`, rules: EARLIER, example: `${REVISIONS_DIR}/a.json/1` }
     : { place: `${names.join("/")}/`, rules: [`${anywhere(names)}/`], example: `${names.join("/")}/a` })),
   ...FILES.map((names) => ({ place: names.join("/"), rules: [anywhere(names)], example: names.join("/") })),
-  ...TEMPORARIES.map((what) => ({ place: `.*.sergio-${what}`, rules: [`.*.sergio-${what}`], example: `.a.json.1.2.sergio-${what}` })),
+  ...TEMPORARIES.map((what) => ({ place: `.*.sergio-${what}`, rules: [`.*.[0-9]*.[0-9]*.sergio-${what}`], example: `.a.json.1.2.sergio-${what}` })),
 ].map((one) => Object.freeze(one)));
 
 /** A path that travels though the folder it is in stays, for whoever asks whether rules let it. */
@@ -64,4 +64,20 @@ export function localPlaceOf(path) {
   if (file) return file.join("/");
   const temporary = parts.map((part) => TEMPORARY.exec(part)?.[1]).find(Boolean);
   return temporary ? `.*.sergio-${temporary}` : null;
+}
+
+/** What says what a level is and how it is made, by its name. */
+const MANIFESTS = new Set(["channel.md", "series.md", "episode.yaml", "episode-spec.json", "film.yaml", "scene.yaml", "shot.yaml", "settings.yaml"]);
+/** The work a channel is shared for, one path of each sort, for whoever asks whether rules let it. */
+export const WORK_EXAMPLES = Object.freeze([
+  ...Object.entries(RECORD_FILES).filter(([kind]) => RECORD_TRAVELS[kind]).map(([, place]) => place),
+  ...RECORD_FOLDERS.filter(([kind, place]) => RECORD_TRAVELS[kind] && !inLocalFolder(place)).map(([, place]) => `${place}/a.json`),
+  "artifacts/cut-timeline.json", "artifacts/cut-record.json", "reviews/a.json", "settings.yaml", "episode.yaml",
+]);
+/** Whether a file is of that work, by its names: a record that travels, what a level is, or what its stages and its reviews wrote. */
+export function isWork(path) {
+  if (localPlaceOf(path) || /\.bak\.json$/.test(path)) return false;
+  const parts = path.split("/");
+  const kind = engineRecordAt(parts);
+  return (kind !== null && RECORD_TRAVELS[kind]) || MANIFESTS.has(parts.at(-1)) || (["artifacts", "reviews"].includes(parts.at(-2)) && parts.at(-1).endsWith(".json"));
 }

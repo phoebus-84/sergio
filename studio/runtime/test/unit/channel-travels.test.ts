@@ -55,7 +55,7 @@ describe("vpr channel init, of what stays on a machine", () => {
 
   it("git reads the rules as the engine does", () => {
     initChannelRepo(channel());
-    const paths = [...everything(), ".revisions/references/a.png/1", "series/one/.revisions/references/a.reference.json.txt/1", ".revisions/settings.yaml/1"].flatMap((path) => [path, `deep/er/${path}`, path.replace("/a", "/b")]);
+    const paths = [...everything(), ".revisions/references/a.png/1", "series/one/.revisions/references/a.reference.json.txt/1", ".revisions/settings.yaml/1", ".notes.sergio-write"].flatMap((path) => [path, `deep/er/${path}`, path.replace("/a", "/b")]);
     const ignored = new Set(execFileSync("git", ["-C", channel(), "check-ignore", "-z", "--no-index", "--stdin"], { input: paths.join("\0"), encoding: "utf-8" }).split("\0"));
     for (const path of paths) expect(ignored.has(path), path).toBe(localPlaceOf(path) !== null);
   });
@@ -104,6 +104,39 @@ describe("vpr channel init, of what stays on a machine", () => {
     expect(added).toEqual([]);
     expect(warnings).toEqual([expect.stringMatching(/lets back in what stays on this machine: \.locks\/\. A git add takes it/), expect.stringMatching(/leaves out \.revisions\/references\/\*\.reference\.json\/, which is to travel/)]);
     expect(readFileSync(join(channel(), ".gitignore"), "utf-8")).toBe(`${with_}!.locks/\n.revisions/\n`);
+  });
+
+  it("the first commit has none of them, staged before or let back in by a rule of a folder; and what is staged is said", () => {
+    git("ada", "init", "-q", "-b", "main");
+    const talk = "series/one/episodes/two/journal/agent-session.jsonl";
+    for (const path of [talk, "series/one/.locks/a", "series/one/journal/events.jsonl"]) put(path, "x");
+    put("series/one/.gitignore", "!.locks/\n!agent-session.jsonl\n");
+    git("ada", "add", talk);
+    const made = initChannelRepo(channel(), { commit: true, author: AUTHOR });
+    expect(tracked().sort()).toEqual([".gitattributes", ".gitignore", "channel.json", "media.lock.jsonl", "series/one/.gitignore", "series/one/journal/events.jsonl"]);
+    expect(git("ada", "diff", "--cached", "--name-status").trim()).toBe(`A\t${talk}`);
+    expect(made.warnings).toEqual([expect.stringMatching(/^staged, and of what stays on one machine: .*agent-session\.jsonl\. The next commit you make has it.*git rm --cached/)]);
+    expect(git("ada", "log", "--all", "--format=", "--name-only")).not.toContain("agent-session");
+  });
+
+  it.each([["*.jsonl", "journal/events.jsonl"], ["journal/", "journal/events.jsonl"], ["artifacts/", "artifacts/cut-timeline.json"], ["/scenes/one/artifacts/", "artifacts/cut-timeline.json"]])("says of a rule of the person's that leaves out the work: %s", (rule, path) => {
+    for (const each of ["journal/events.jsonl", "artifacts/cut-timeline.json", "artifacts/edit.1a.bak.json"]) put(`scenes/one/${each}`, "x");
+    put(".gitignore", `${rule}\n`);
+    const { warnings } = initChannelRepo(channel(), { commit: true, author: AUTHOR });
+    expect(warnings.at(-1)).toBe(`a rule of yours leaves out of git what the channel is shared for: scenes/one/${path}. Whoever pulls it does not get it`);
+  });
+
+  it("says it of the kinds a rule leaves out, before there is a file of them", () => {
+    put(".gitignore", "artifacts/\n");
+    expect(initChannelRepo(channel()).warnings).toEqual([expect.stringMatching(/shared for: .*artifacts\/cut-timeline\.json, artifacts\/cut-record\.json\. Whoever/)]);
+  });
+
+  it("finds the rules it has in a .gitignore with Windows' line ends", () => {
+    initChannelRepo(channel());
+    const crlf = readFileSync(join(channel(), ".gitignore"), "utf-8").replaceAll("\n", "\r\n");
+    put(".gitignore", crlf);
+    expect(initChannelRepo(channel()).added).toEqual([]);
+    expect(readFileSync(join(channel(), ".gitignore"), "utf-8")).toBe(crlf);
   });
 
   it("the lock names no media of those places, nor asks for any that an older one names", () => {
@@ -171,7 +204,7 @@ describe("vpr channel init --untrack-local", () => {
     const done = untrackLocal(channel(), { everyoneTold: true, author: AUTHOR });
     expect(done.commit).not.toBeNull();
     expect(tracked()).not.toContain(".gitignore");
-    expect(done.warnings).toEqual([expect.stringMatching(/^\.gitignore has changes of yours, and is not in this commit/)]);
+    expect(done.warnings).toEqual([expect.stringMatching(/^\.gitignore has changes of yours, on the disk or staged, and is not in this commit/)]);
   });
 
   it.each([
@@ -213,6 +246,121 @@ describe("vpr channel init --untrack-local", () => {
     put("series/one/episodes/two/.revisions/spec.json/2", "their own", who);
   }
   const publish = () => { untrack(); git("ada", "push", "-q", "origin", "HEAD:main"); };
+
+  it("says, before it commits, that this disk loses them too at an older commit, and that they are to be copied first", () => {
+    before();
+    const says = /ON YOUR OWN DISK TOO: git deletes and overwrites these files without asking when you check out a commit or a branch from before this and come back.* copy them out of the channel first/;
+    expect(untrackLocal(channel(), { author: AUTHOR }).said).toMatch(says);
+    const told: string[] = [];
+    untrackLocal(channel(), { everyoneTold: true, author: AUTHOR, telling: (message) => told.push(message) });
+    expect(told.join()).toMatch(says);
+  });
+
+  it("THE LIMIT: at a commit from before and back, git takes them from this disk", () => {
+    before();
+    untrack();
+    put(LOCAL[0] ?? "", "newer");
+    git("ada", "checkout", "-q", "HEAD~1");
+    git("ada", "checkout", "-q", "main");
+    expect(LOCAL.filter((path) => existsSync(join(channel(), path)))).toEqual([]);
+  });
+
+  it.each([
+    ["no branch checked out", () => git("ada", "checkout", "-q", "--detach"), /^no branch is checked out/],
+    ["a rebase", () => {
+      git("ada", "checkout", "-q", "-b", "side", "HEAD");
+      put("channel.json", "side\n"); git("ada", "commit", "-qam", "side");
+      git("ada", "checkout", "-q", "main");
+      put("channel.json", "main\n"); git("ada", "commit", "-qam", "main");
+      expect(() => git("ada", "rebase", "side")).toThrow();
+    }, /^a rebase is under way/],
+    ["a merge", () => {
+      git("ada", "checkout", "-q", "-b", "side", "HEAD");
+      put(LOCAL[0] ?? "", "side\n"); git("ada", "commit", "-qam", "side");
+      git("ada", "checkout", "-q", "main");
+      put(LOCAL[0] ?? "", "main\n"); git("ada", "commit", "-qam", "main");
+      expect(() => git("ada", "merge", "side")).toThrow();
+    }, /^a merge is under way/],
+  ])("refuses with %s, and nothing is written", (_, make, says) => {
+    before();
+    make();
+    const at = () => [git("ada", "rev-parse", "HEAD"), git("ada", "status", "--porcelain"), existsSync(join(channel(), ".gitignore")), ...LOCAL.map((path) => readFileSync(join(channel(), path), "utf-8"))];
+    const was = at();
+    for (const everyoneTold of [true, false]) expect(() => untrackLocal(channel(), { everyoneTold, author: AUTHOR })).toThrow(says);
+    expect(at()).toEqual(was);
+  });
+
+  it("a file that did not merge is named once", () => {
+    before();
+    put(LOCAL[0] ?? "", "stashed\n");
+    git("ada", "stash", "-q");
+    put(LOCAL[0] ?? "", "main\n");
+    git("ada", "commit", "-qam", "main");
+    expect(() => git("ada", "stash", "pop")).toThrow();
+    expect(() => untrackLocal(channel(), { author: AUTHOR })).toThrow(new RegExp(`^staged, and of what stays on one machine: ${LOCAL[0]?.replaceAll(".", "\\.")}\\. Nothing`));
+  });
+
+  it("with no name git could say made it, neither it nor init --commit writes a thing", () => {
+    const nobody = /tell me who you are|useConfigOnly|no email was given|empty ident/i;
+    writeFileSync(join(root, "nobody"), "[user]\n\tuseConfigOnly = true\n");
+    vi.stubEnv("GIT_CONFIG_GLOBAL", join(root, "nobody"));
+    expect(() => initChannelRepo(channel(), { commit: true })).toThrow(nobody);
+    expect(readdirSync(channel())).toEqual(["channel.json"]);
+    before();
+    expect(() => untrackLocal(channel(), { everyoneTold: true })).toThrow(nobody);
+    expect([existsSync(join(channel(), ".gitignore")), git("ada", "rev-list", "--count", "HEAD").trim()]).toEqual([false, "1"]);
+  });
+
+  it("leaves a .gitignore the person staged as they staged it", () => {
+    before();
+    put(".gitignore", "a/\n");
+    git("ada", "add", ".gitignore");
+    git("ada", "commit", "-qm", "rules");
+    put(".gitignore", "a/\nb/\n");
+    git("ada", "add", ".gitignore");
+    put(".gitignore", "a/\n");
+    const done = untrackLocal(channel(), { everyoneTold: true, author: AUTHOR });
+    expect(git("ada", "show", ":.gitignore")).toBe("a/\nb/\n");
+    expect(git("ada", "show", "HEAD:.gitignore")).toBe("a/\n");
+    expect(done.warnings).toEqual([expect.stringMatching(/^\.gitignore has changes of yours, on the disk or staged/)]);
+    const again = initChannelRepo(channel(), { commit: true, author: AUTHOR });
+    expect(again.uncommitted).toEqual([".gitignore"]);
+    expect(git("ada", "show", ":.gitignore")).toBe("a/\nb/\n");
+  });
+
+  it("knows its own rules whatever the line ends git writes, and commits them in git's", () => {
+    before();
+    put(".gitignore", "a/\nb/\n");
+    git("ada", "add", ".gitignore");
+    git("ada", "commit", "-qm", "rules");
+    git("ada", "config", "core.autocrlf", "true");
+    rmSync(join(channel(), ".gitignore"));
+    git("ada", "checkout", "-q", "--", ".gitignore");
+    expect(readFileSync(join(channel(), ".gitignore"), "utf-8")).toBe("a/\r\nb/\r\n");
+    const done = untrackLocal(channel(), { everyoneTold: true, author: AUTHOR });
+    expect(done.warnings).toEqual([]);
+    expect(readFileSync(join(channel(), ".gitignore"), "utf-8").replaceAll("\r\n", "")).not.toMatch(/[\r\n]/);
+    expect(git("ada", "show", "HEAD:.gitignore")).not.toContain("\r");
+    expect(git("ada", "show", "HEAD:.gitignore")).toBe(readFileSync(join(channel(), ".gitignore"), "utf-8").replaceAll("\r\n", "\n"));
+    expect(git("ada", "status", "--porcelain")).toBe("");
+    const again = initChannelRepo(channel(), { commit: true, author: AUTHOR });
+    expect([again.added, again.uncommitted]).toEqual([[], []]);
+  });
+
+  it("THE LIMIT: two copies with a .gitignore each of their own do not merge by themselves, and lose nothing", () => {
+    shared("bea");
+    put(".gitignore", "ada/\n");
+    git("ada", "add", ".gitignore");
+    git("ada", "commit", "-qm", "ada's");
+    put(".gitignore", "bea/\n", "bea");
+    git("bea", "add", ".gitignore");
+    git("bea", "commit", "-qm", "bea's");
+    publish();
+    untrack("bea");
+    expect(() => git("bea", "pull", "-q", "--no-edit")).toThrow();
+    expect(git("bea", "status", "--porcelain")).toBe("AA .gitignore\n");
+    for (const path of LOCAL) expect(existsSync(join(channel("bea"), path)), path).toBe(true);
+  });
 
   it("a colleague who runs it before they pull keeps every file, and the pull merges clean", () => {
     shared("bea");

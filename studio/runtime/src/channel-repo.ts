@@ -19,7 +19,7 @@ import { createHash } from "node:crypto";
 import { closeSync, existsSync, lstatSync, readSync, statSync } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { entriesIn, noText, openIn, ownBytes, ownText, placesOf, putOwn } from "./channel-files.js";
-import { LOCAL_PLACES, localPlaceOf, TRAVELLING_EXAMPLE } from "@studio/contracts/src/travels.mjs";
+import { isWork, LOCAL_PLACES, localPlaceOf, TRAVELLING_EXAMPLE, WORK_EXAMPLES } from "@studio/contracts/src/travels.mjs";
 import { libraryGit, LOCAL_FOLDERS, type LibraryGit } from "./library-git.js";
 
 export const MEDIA_LOCK = "media.lock.jsonl";
@@ -72,10 +72,13 @@ function withRules(content: Buffer): Buffer {
   const missing = missingRules(content);
   if (missing.length === 0) return content;
   const joint = content.length === 0 ? "" : content.at(-1) === 0x0a ? "\n" : "\n\n";
-  return Buffer.concat([content, Buffer.from(`${joint}# What stays on this machine, and is not for who shares the channel (vpr channel init).
+  const block = `${joint}# What stays on this machine, and is not for who shares the channel (vpr channel init).
 # A rule of yours that is to say otherwise goes below.
 ${missing.flatMap(({ rules }) => rules).join("\n")}
-`)]);
+`;
+  // with the line ends it has
+  const end = content.indexOf(0x0a);
+  return Buffer.concat([content, Buffer.from(end > 0 && content[end - 1] === 0x0d ? block.replaceAll("\n", "\r\n") : block)]);
 }
 
 const GITIGNORE = withRules(Buffer.from(MEDIA_RULES));
@@ -121,6 +124,17 @@ function mediaFiles(channelDir: string): Map<string, string> {
   };
   walk(channelDir);
   return new Map([...out].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+}
+
+/** The files of the channel that are `wanted`, by their paths, outside the local folders; what has a name that is no text is passed over. */
+function filesOf(channelDir: string, wanted: (path: string) => boolean): string[] {
+  const walk = (folder: string): string[] => entriesIn(join(channelDir, folder)).flatMap(({ name, isText, entry }) => {
+    const path = folder + name;
+    if (!isText) return [];
+    if (entry.isDirectory()) return LOCAL_DIRS.has(name) ? [] : walk(`${path}/`);
+    return entry.isFile() && wanted(path) ? [path] : [];
+  });
+  return walk("").sort();
 }
 
 /** sha256 of an open file read in chunks: a video of any size, never whole in memory. */
@@ -302,6 +316,7 @@ export function initChannelRepo(
   const git = libraryGit(channelDir);
   placesOf(channelDir, [GITIGNORE_AT, GITATTRIBUTES_AT, HASHES, MEDIA_LOCK]);
   mediaFiles(channelDir);
+  if (options.commit) git.requireIdentity(options.author);
   const created: string[] = [];
   const kept: string[] = [];
   const added: string[] = [];
@@ -331,8 +346,12 @@ export function initChannelRepo(
   let commit: string | null = null;
   if (options.commit) {
     const name = channelDir.split(sep).filter(Boolean).pop();
-    const mine = OWN.filter(([path, content]) => created.includes(path) || isOurs(git, channelDir, path, content)).map(([path]) => path);
-    commit = git.commit(`The ${name} channel as a repository: its media named in ${MEDIA_LOCK}`, [...mine, MEDIA_LOCK], { author: options.author, telling: options.telling, leaving: notIgnored, own: [...OWN.map(([path]) => path), MEDIA_LOCK] });
+    const mine = OWN.flatMap(([path, content]) => {
+      const wanted = ofOurs(git, channelDir, path, content);
+      return wanted ? [[path, wanted] as const] : [];
+    });
+    const contents = new Map(mine.filter(([path, wanted]) => !ownBytes(channelDir, path)?.equals(wanted)));
+    commit = git.commit(`The ${name} channel as a repository: its media named in ${MEDIA_LOCK}`, [...mine.map(([path]) => path), MEDIA_LOCK], { author: options.author, contents, never: (path) => localPlaceOf(path) !== null, telling: options.telling, leaving: notIgnored, own: [...OWN.map(([path]) => path), MEDIA_LOCK] });
   }
   const committed = git.committed();
   const staged = git.staged();
@@ -366,20 +385,26 @@ function addRules(channelDir: string, there: Buffer): string[] {
   return missing.map(({ place }) => place);
 }
 
-const inCommit = (git: LibraryGit, path: string): Buffer | null => {
-  const id = git.committed().get(path);
-  return id === undefined ? null : git.content(id);
-};
+/** The same text whatever its line ends are: git keeps them in one way, and may write them in another (core.autocrlf). */
+const isSameText = (a: Buffer, b: Buffer) => a.toString("latin1").replaceAll("\r\n", "\n") === b.toString("latin1").replaceAll("\r\n", "\n");
 
 /**
- * Whether one of the engine's own files is all the engine's to commit: the last
- * commit has none and it is as the engine writes it, or it is what that commit
- * has with the rules added. One a person changed besides is theirs to commit.
+ * What the engine commits of one of its own files; null when that is a person's
+ * to do. It commits one that git has not, as the engine writes it, and a
+ * .gitignore as git has it with the rules added: not when a person changed
+ * something besides, on the disk or in what they staged.
  */
-function isOurs(git: LibraryGit, channelDir: string, path: string, content: Buffer): boolean {
-  const [now, before] = [ownBytes(channelDir, path), inCommit(git, path)];
-  if (!now) return false;
-  return before === null ? now.equals(content) : path === GITIGNORE_AT && !now.equals(before) && now.equals(withRules(before));
+function ofOurs(git: LibraryGit, channelDir: string, path: string, content: Buffer): Buffer | null {
+  const idIn = (of: "commit" | "index") => git.entries(of).find((entry) => entry.path.toString("utf-8") === path)?.what.split(" ")[1];
+  const [now, last, staged] = [ownBytes(channelDir, path), idIn("commit"), idIn("index")];
+  if (!now) return null;
+  const isFirst = git.committed().size === 0;
+  const id = isFirst ? staged : last;
+  const before = id === undefined ? null : git.content(id);
+  const wanted = before === null ? content : path === GITIGNORE_AT ? withRules(before) : before;
+  if (!isSameText(now, wanted) || before?.equals(wanted)) return null;
+  // what a run that was stopped staged is the engine's too
+  return isFirst || staged === last || (staged !== undefined && git.content(staged).equals(wanted)) ? wanted : null;
 }
 
 /** Whether the last commit has a file of the engine's, a .gitignore with the rules for what stays. */
@@ -388,23 +413,24 @@ const isCommitted = (git: LibraryGit, committed: ReadonlyMap<string, string>, pa
   return id !== undefined && (path !== GITIGNORE_AT || missingRules(git.content(id)).length === 0);
 };
 
-/** The files git has, in the last commit or staged, of the places that stay on a machine: how many of each, and their paths in the commit. */
+/** The files git has of the places that stay on a machine, in the last commit or staged: how many of each. And their paths in the commit, and those staged otherwise than it has them. */
 function localInGit(git: LibraryGit): { places: Map<string, number>; committed: Buffer[]; staged: string[] } {
   const last = new Map(git.entries("commit").map(({ path, what }) => [path.toString("latin1"), { path, what }]));
   const local = (path: Buffer) => localPlaceOf(path.toString("utf-8"));
   const index = git.entries("index").filter(({ path }) => local(path));
+  const committed = [...last.values()].filter(({ path }) => local(path)).map(({ path }) => path);
   const places = new Map<string, number>();
-  for (const at of new Set([...last.keys(), ...index.map(({ path }) => path.toString("latin1"))])) {
+  for (const at of new Set([...committed, ...index.map(({ path }) => path)].map((path) => path.toString("latin1")))) {
     const place = local(Buffer.from(at, "latin1"));
     if (place) places.set(place, (places.get(place) ?? 0) + 1);
   }
-  return {
-    places,
-    committed: [...last.values()].filter(({ path }) => local(path)).map(({ path }) => path),
-    staged: index.filter(({ path, what }) => last.get(path.toString("latin1"))?.what !== what).map(({ path }) => path.toString("utf-8")),
-  };
+  // one that did not merge is in the index more than once
+  const staged = [...new Set(index.filter(({ path, what }) => last.get(path.toString("latin1"))?.what !== what).map(({ path }) => path.toString("utf-8")))];
+  return { places, committed, staged };
 }
 
+/** A few of many names. */
+const few = (names: readonly string[]) => `${names.slice(0, 5).join(", ")}${names.length > 5 ? ` and ${names.length - 5} more` : ""}`;
 const counted = (places: ReadonlyMap<string, number>) => {
   const files = [...places.values()].reduce((sum, n) => sum + n, 0);
   return `${files} file${files === 1 ? "" : "s"} (${[...places].map(([place, n]) => `${place} ${n}`).join(", ")})`;
@@ -412,18 +438,27 @@ const counted = (places: ReadonlyMap<string, number>) => {
 const untracking = (channelDir: string) => `vpr channel init ${basename(resolve(channelDir))} --untrack-local`;
 /** What whoever takes these files out of git has to know: git takes them from the disk of a colleague who pulls it. */
 const beforePulling = (channelDir: string) => `Everyone who has this channel must run ${untracking(channelDir)} --everyone-told in their own copy BEFORE they pull that. ` +
-  "Whoever pulls first loses those files from their disk, for git takes them away: what undoes a change of a file, and of the cut, is among them";
+  "Whoever pulls first loses those files from their disk, for git takes them away: what undoes a change of a file, and of the cut, is among them. " +
+  "ON YOUR OWN DISK TOO: git deletes and overwrites these files without asking when you check out a commit or a branch from before this and come back, for it does not look after what it ignores. What changed in them since is in no commit then: copy them out of the channel first";
 
-/** What to say of the places that stay on this machine: those git has all the same, and those a rule of the person's lets back in, or keeps from travelling. */
+/** What to say of what stays on this machine and of what travels: what git has all the same, and what a rule of the person's lets back in or leaves out. */
 function ofLocal(git: LibraryGit, channelDir: string): string[] {
-  const { places } = localInGit(git);
+  const { places, committed, staged } = localInGit(git);
   const none = ".none/"; // a folder that is not there, so that no link is on the way
-  const ignored = git.ignored([...LOCAL_PLACES.map(({ example }) => none + example), none + TRAVELLING_EXAMPLE]);
+  const ignored = git.ignored([...LOCAL_PLACES.map(({ example }) => none + example), none + TRAVELLING_EXAMPLE, ...WORK_EXAMPLES.map((path) => none + path)]);
   const back = LOCAL_PLACES.filter(({ example }) => !ignored.has(none + example)).map(({ place }) => place);
+  const work = filesOf(channelDir, isWork);
+  const has = new Set([...git.committed().keys(), ...git.staged()]);
+  const left = git.ignored(work);
+  const hidden = work.filter((path) => left.has(path.normalize("NFC")) && !has.has(path.normalize("NFC")));
+  const hides = hidden.length > 0 ? hidden : WORK_EXAMPLES.filter((path) => ignored.has(none + path));
+  const them = staged.length === 1 ? "it" : "them";
   return [
-    ...(places.size > 0 ? [`git has ${counted(places)} of what stays on one machine. ${untracking(channelDir)} says what to do before anyone takes them out`] : []),
+    ...(committed.length > 0 ? [`git has ${counted(places)} of what stays on one machine. ${untracking(channelDir)} says what to do before anyone takes them out`] : []),
+    ...(staged.length > 0 ? [`staged, and of what stays on one machine: ${few(staged)}. The next commit you make has ${them}, for good and for whoever shares the channel: take ${them} off the index (${committed.length > 0 ? "git reset" : "git rm --cached"} -- <file>), and ${them === "it" ? "it stays" : "they stay"} on the disk`] : []),
     ...(back.length > 0 ? [`a rule of yours in .gitignore lets back in what stays on this machine: ${back.join(", ")}. A git add takes it, and whoever shares the channel gets it`] : []),
     ...(ignored.has(none + TRAVELLING_EXAMPLE) ? [`a rule of yours in .gitignore leaves out ${dirname(TRAVELLING_EXAMPLE).replace("/a.", "/*.")}/, which is to travel: by it a picture kept as a reference only is known as one`] : []),
+    ...(hides.length > 0 ? [`a rule of yours leaves out of git what the channel is shared for: ${few(hides)}. Whoever pulls it does not get it`] : []),
   ];
 }
 
@@ -463,8 +498,10 @@ export function untrackLocal(
   const git = libraryGit(channelDir);
   placesOf(channelDir, [GITIGNORE_AT]);
   const { places, committed, staged } = localInGit(git);
+  const underWay = places.size > 0 ? git.underWay() : null;
+  if (underWay) throw new Error(`${underWay}, and to end it would put what git had of these files over those on the disk. Nothing was written. End it, or switch to a branch (copy these files out of the channel first), and run this again`);
   if (staged.length > 0) {
-    throw new Error(`staged, and of what stays on one machine: ${staged.slice(0, 5).join(", ")}${staged.length > 5 ? ` and ${staged.length - 5} more` : ""}. Nothing was written. Take them off the index (${git.committed().size > 0 ? "git reset -- <file>" : "git rm --cached <file>"}: they stay on the disk), and run this again`);
+    throw new Error(`staged, and of what stays on one machine: ${few(staged)}. Nothing was written. Take them off the index (${git.committed().size > 0 ? "git reset -- <file>" : "git rm --cached <file>"}: they stay on the disk), and run this again`);
   }
   const files = committed.map((path) => path.toString("utf-8"));
   const found = { places: Object.fromEntries(places), files };
@@ -473,14 +510,15 @@ export function untrackLocal(
   if (!options.everyoneTold) {
     return { ...found, said: `${counted(places)} would leave git, and stay on this disk. Nothing was written. ${told}. Once everyone is told: ${untracking(channelDir)} --everyone-told`, warnings: [], commit: null };
   }
+  git.requireIdentity(options.author);
   options.telling?.(told);
   const there = ownBytes(channelDir, GITIGNORE_AT);
   if (there) addRules(channelDir, there);
   else putOwn(channelDir, GITIGNORE_AT, GITIGNORE);
-  const rules = isOurs(git, channelDir, GITIGNORE_AT, GITIGNORE);
-  const commit = git.commit(`What stays on one machine leaves git: run \`${untracking(channelDir)} --everyone-told\` before pulling this`, rules ? [GITIGNORE_AT] : [], { author: options.author, gone: committed });
+  const rules = ofOurs(git, channelDir, GITIGNORE_AT, GITIGNORE);
+  const commit = git.commit(`What stays on one machine leaves git: run \`${untracking(channelDir)} --everyone-told\` before pulling this`, rules ? [GITIGNORE_AT] : [], { author: options.author, gone: committed, contents: new Map(rules ? [[GITIGNORE_AT, rules]] : []) });
   const warnings = [
-    ...(isCommitted(git, git.committed(), GITIGNORE_AT) ? [] : [".gitignore has changes of yours, and is not in this commit: commit it, so that these files are not added again"]),
+    ...(isCommitted(git, git.committed(), GITIGNORE_AT) ? [] : [".gitignore has changes of yours, on the disk or staged, and is not in this commit: commit it, so that these files are not added again"]),
     ...ofLocal(git, channelDir),
   ];
   return { ...found, said: `${counted(places)} left git, and stay on this disk. ${told}`, warnings, commit };

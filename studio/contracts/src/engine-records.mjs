@@ -304,6 +304,8 @@ export const RECORD_TRAVELS = Object.freeze({
 export const REVISIONS_THAT_TRAVEL = Object.freeze([REVISIONS_DIR, REFERENCES_DIR, `*${REFERENCE_SUFFIX}`]);
 /** Folders that hold records, or none, and stay whole on the machine: what is made again, and a cut's own workings. */
 export const LOCAL_FOLDERS = Object.freeze([".cache", ".cut"]);
+/** Files that are no record and stay too, by their place in a unit: the lock of a cut being written, which a crash can leave (film cut-lock.ts). */
+export const LOCAL_FILES = Object.freeze(["artifacts/cut-timeline.json.lock"]);
 
 /** Whether `dir/name` is a unit's record of its session with the agent. */
 export function isAgentSessionRecord(dir, name) {

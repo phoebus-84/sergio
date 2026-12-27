@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
 // `vpr channel init` and `vpr channel media` (avg-d1x phase 5): a channel as
-// its own repository, its media named by hash. Spawns the compiled CLI.
+// its own repository, its media named by hash. Runs the command line from its source, so that what is held is what is written.
 // ---------------------------------------------------------------------------
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -10,19 +10,19 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const cliPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../dist/src/cli.js");
+const cliPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../src/cli.ts");
 const roots: string[] = [];
 afterEach(() => { for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true }); });
 
 function vpr(root: string, args: string[]) {
-  const result = spawnSync("node", [cliPath, "channel", ...args, "--library", root, "--json"], {
+  const result = spawnSync(process.execPath, ["--import", "tsx", cliPath, "channel", ...args, "--library", root, "--json"], {
     encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"],
     env: { ...process.env, GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.invalid", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.invalid" },
   });
   return { status: result.status ?? 1, json: result.stdout ? JSON.parse(result.stdout) : null, stderr: result.stderr };
 }
 
-describe("vpr channel", { timeout: 30_000 }, () => {
+describe("vpr channel", { timeout: 120_000 }, () => {
   it("makes a channel its own repository, then checks this machine's media against its lock", () => {
     const root = mkdtempSync(path.join(tmpdir(), "cli-channel-"));
     roots.push(root);

@@ -84,5 +84,7 @@ export declare const RECORD_TRAVELS: Readonly<Record<EngineRecord, boolean>>;
 export declare const REVISIONS_THAT_TRAVEL: readonly string[];
 /** Folders that stay whole on the machine, with the records they hold. */
 export declare const LOCAL_FOLDERS: readonly string[];
+/** Files that are no record and stay too, by their place in a unit. */
+export declare const LOCAL_FILES: readonly string[];
 /** Whether `dir/name` is a unit's record of its session with the agent. */
 export declare function isAgentSessionRecord(dir: string, name: string): boolean;

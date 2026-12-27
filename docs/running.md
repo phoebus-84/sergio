@@ -1986,9 +1986,17 @@ them from the disk of whoever pulls that change:
 1. Run `vpr channel init <channel> --untrack-local`. It changes nothing: it lists the
    files and says this again.
 2. Tell everyone who has the channel to run it in their own copy, with
-   `--everyone-told`, **before they pull**. Each keeps all their files.
+   `--everyone-told`, **before they pull**. Each keeps all their files. Where two
+   copies have a `.gitignore` of their own each, git stops at that file on the pull:
+   keep the lines of both, with Sergio's block last.
 3. Run it yourself with `--everyone-told`: it makes one commit. Then push, and pull
    from each other as always.
+
+**On your own disk too:** from then on git does not look after these files. When you
+check out a commit or a branch from before, and come back, git deletes them or puts
+old content over them, without asking. What changed in them since is in no commit:
+copy them out of the channel before you go back that far. The command refuses
+while a rebase, a merge or the like is under way, and where no branch is checked out.
 
 Whoever pulls first loses those files from their disk, undo among them. They are
 still in the commits before it: `git restore --source=<commit> -- <file>` brings one back.

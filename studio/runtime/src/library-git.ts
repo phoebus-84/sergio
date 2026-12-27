@@ -36,6 +36,8 @@ const OFF: readonly (readonly [string, string])[] = [
   ...EVENTS.map((event) => [`hook.${event}.enabled`, "false"] as const),
 ];
 
+const identityOf = (author?: { name: string; email: string }): Settings => (author ? [["user.name", author.name], ["user.email", author.email]] : []);
+
 /** How long one git is waited for: far more than any takes, so that it is said, and not for ever, when what git reads never answers. */
 const WAIT_MS = 10 * 60_000;
 
@@ -248,6 +250,10 @@ export interface LibraryGit {
   ask(args: readonly string[], options?: { input?: string; well?: readonly number[] }): string;
   /** Every path the last commit has, in NFC, each with its id: nothing before there is one. */
   committed(): Map<string, string>;
+  /** Refuses, in git's words, a commit nobody could be said to have made: git knows no name and address. Asked before a word is written. */
+  requireIdentity(author?: { name: string; email: string }): void;
+  /** What is under way in the repository, which a commit beside it would come between, or that no branch is checked out; null when nothing is. */
+  underWay(): string | null;
   /** Every entry of the last commit, or of the person's index, by the bytes of its path; `what` is its mode and its id. */
   entries(of: "commit" | "index"): { path: Buffer; what: string }[];
   /** What a file of the repository's holds, by its id. */
@@ -266,9 +272,11 @@ export interface LibraryGit {
    * committed already: then an index with none of `own`, the engine's files that
    * the last commit has, is given them, as one left behind by it. `gone`, paths
    * of the last commit, are not in the one made, nor in the index any more:
-   * nothing of them is touched on the disk.
+   * nothing of them is touched on the disk. The first commit has no path that is
+   * `never`, staged or not: what is staged stays so. One of `files` that is in
+   * `contents` is committed as that says, and not as it is on the disk.
    */
-  commit(message: string, files: readonly string[], { author, leaving }?: { author?: { name: string; email: string }; leaving?: readonly string[]; own?: readonly string[]; gone?: readonly Buffer[]; telling?: (message: string) => void }): string | null;
+  commit(message: string, files: readonly string[], { author, leaving }?: { author?: { name: string; email: string }; leaving?: readonly string[]; own?: readonly string[]; gone?: readonly Buffer[]; never?: (path: string) => boolean; contents?: ReadonlyMap<string, Buffer>; telling?: (message: string) => void }): string | null;
 }
 
 /** git in the repository `channelDir` is, or is to be. Throws where the engine does not run it, or git does not: nothing is written yet. */
@@ -447,6 +455,17 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
       const [what = "", ...path] = row.toString("utf-8").split("\t");
       return [path.join("\t").normalize("NFC"), what.split(" ")[2] ?? ""];
     })),
+    requireIdentity(author) {
+      for (const who of ["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"]) ask(dir, [...identityOf(author), ...OFF, ...hooks(dir, waitMs)], ["var", who], { waitMs });
+    },
+    underWay() {
+      const there = (...names: string[]) => names.some((name) => existsSync(join(dir, ".git", name)));
+      if (there("rebase-merge", "rebase-apply")) return "a rebase is under way";
+      if (there("MERGE_HEAD")) return "a merge is under way";
+      if (there("CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer")) return "a cherry-pick or a revert is under way";
+      if (there("BISECT_LOG")) return "a bisect is under way";
+      return git(["symbolic-ref", "-q", "HEAD"], { well: [0, 1] }).status === 0 ? null : "no branch is checked out (a detached HEAD)";
+    },
     entries: (of) => (of === "commit" && last() === null ? [] : listed(git(of === "commit" ? ["ls-tree", "-r", "-z", "HEAD"] : ["ls-files", "-z", "--stage"]).stdout)).map((row) => {
       const tab = row.indexOf(0x09);
       const [mode, second, third] = row.subarray(0, tab).toString("utf-8").split(" ");
@@ -457,7 +476,7 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
     // each after ./ and back without: a name of its own could be read as a rule
     ignored: (paths) => new Set(listed(git(["check-ignore", "-z", "--no-index", "--stdin"], { input: paths.map((path) => `./${path}\0`).join(""), well: [0, 1] }).stdout)
       .map((path) => path.toString("utf-8").slice(2).normalize("NFC"))),
-    commit(message, files, { author, leaving = [], own: engines = [], gone = [], telling = () => undefined } = {}) {
+    commit(message, files, { author, leaving = [], own: engines = [], gone = [], never = () => false, contents = new Map(), telling = () => undefined } = {}) {
       clearLeft();
       const work = mkdtempSync(join(dir, ".git", `sergio-${process.pid}-`));
       const [own, next, was, over] = ["index", "next", "was", "nothing"].map((name) => join(work, name)) as [string, string, string, string];
@@ -467,14 +486,22 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
         letGo = hold(work);
         const head = last();
         const left = new Set(leaving);
-        const put = kept(head ? files.map((file) => Buffer.from(file, "utf-8")) : [...others().filter((path) => !left.has(path.toString("utf-8").normalize("NFC"))), ...listed(git(["ls-files", "-z", "--cached", "--", ...files]).stdout)], telling);
+        const said = files.filter((file) => contents.has(file)); // not as they are on the disk
+        const isSaid = (path: Buffer) => said.includes(path.toString("utf-8"));
+        const paths = head ? files.map((file) => Buffer.from(file, "utf-8"))
+          : [...others().filter((path) => !left.has(path.toString("utf-8").normalize("NFC")) && !never(path.toString("utf-8"))), ...listed(git(["ls-files", "-z", "--cached", "--", ...files]).stdout)];
+        const put = Buffer.concat([kept(paths.filter((path) => !isSaid(path)), telling),
+          ...said.map((file) => Buffer.from(`100644 ${line(["hash-object", "-w", "--no-filters", "--stdin"], { input: contents.get(file) ?? "" })}\t${file}\0`))]);
         const none = "0".repeat(head?.length ?? 40);
-        const lines = Buffer.concat([put, ...gone.flatMap((path) => [Buffer.from(`0 ${none}\t`), path, Buffer.from([0])])]);
+        const without = (some: readonly Buffer[]) => some.flatMap((path) => [Buffer.from(`0 ${none}\t`), path, Buffer.from([0])]);
+        const lines = Buffer.concat([put, ...without(gone)]);
+        // of the first commit alone, not of the person's index
+        const apart = head ? [] : listed(git(["ls-files", "-z", "--cached"]).stdout).filter((path) => never(path.toString("utf-8")));
         // The commit's own index: the last commit's files, or what is staged for the first, and these.
         const more = { GIT_INDEX_FILE: own };
         if (!head) copyIndex(own);
         git(["read-tree", head ?? (existsSync(own) ? line(["write-tree"], { more, over }) : "--empty")], { more });
-        git(["update-index", "-z", "--add", "--index-info"], { input: lines, more });
+        git(["update-index", "-z", "--add", "--index-info"], { input: Buffer.concat([lines, ...without(apart)]), more });
         const tree = line(["write-tree"], { more });
         alsoStaged(next, lines, over);
         const staged = (file: string) => git(["ls-files", "-z", "--stage"], { more: { GIT_INDEX_FILE: file } }).stdout;
@@ -487,7 +514,7 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
           if (!isStaged) renameSync(next, index);
           return null;
         }
-        const identity: Settings = author ? [["user.name", author.name], ["user.email", author.email]] : [];
+        const identity = identityOf(author);
         const made = line(["commit-tree", tree, ...(head ? ["-p", head] : []), "-m", message], {}, identity);
         // The index first: a run that ends in between leaves the files staged, never a commit that the index would undo.
         copyIndex(was);

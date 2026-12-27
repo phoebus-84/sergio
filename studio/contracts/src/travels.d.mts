@@ -12,3 +12,7 @@ export declare const LOCAL_PLACES: readonly LocalPlace[];
 export declare const TRAVELLING_EXAMPLE: string;
 /** The place a file of a channel is in that stays on the machine, as LOCAL_PLACES names it; null for one that travels. */
 export declare function localPlaceOf(path: string): string | null;
+/** The work a channel is shared for, one path of each sort. */
+export declare const WORK_EXAMPLES: readonly string[];
+/** Whether a file is of that work, by its names. */
+export declare function isWork(path: string): boolean;
