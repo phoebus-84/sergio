@@ -132,8 +132,10 @@ that render still is what the shot would give. A section had neither.
    `.locks` is a link or a file**: what is behind it was not taken away. The render,
    the sheet or the section is refused, whichever of the folders it would use,
    and names the one (`ENGINE_FOLDER`). A person then takes the link, or the file,
-   away on the disk, and asks again. A folder they put back in its place is
-   emptied with the others.
+   away on the disk, and asks again; the episode has no mark yet, so a folder put
+   back in its place is emptied with the others. An estimate for a rented machine
+   is refused for the same folders. **To keep an episode on another disk, link
+   the episode or a level above it, not a folder within it.**
    Reading takes nothing away: with no mark, no section's record is believed, by
    the answers (`stale`, for `record`: what its file was made from is not known)
    nor by the freeing of space, which then leaves its file and names it, asked at the
@@ -224,6 +226,16 @@ that render still is what the shot would give. A section had neither.
   layout sheet or an episode that was already rendered, whose approval stands.
 - A person's shell, and the agent's under Pi and Claude, are held by none of this.
   Nor is Codex's editor when a person starts it in a studio's folder by themselves.
+- The mark is of the episode, and not of each folder. In an episode that has one,
+  a folder that was a link and is put back is believed, whatever was written in it
+  meanwhile where it was.
+- The folders are looked at again just before the mark is written, which leaves
+  less time for one to be replaced, and still some. Who can write the disk at that
+  moment can write the mark itself.
+- An episode with no mark yet is refused where its render went on before: a render
+  of the whole where `.cache/remotion-sections` or a folder in it, `.cut`,
+  `.cut/sections` or `.locks` is a link, and its sections where
+  `.cache/remotion`, a folder in it, or `.locks` is.
 - The two looks tell that a folder became a link, and do not keep one from
   becoming it between them.
 - Where each of the five folders is a link, each is asked of the disk at every look
