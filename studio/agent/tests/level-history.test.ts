@@ -104,19 +104,29 @@ describe.each(LEVELS)("the tools at a $level", ({ level, dir, owner, at, ref }) 
 
   const stylesHere = () => listStyles(root, {}).filter((one) => !one.levels || one.levels.includes(level));
 
-  it("a style is applied and changed", async () => {
+  it("a style is applied", async () => {
     const run = tools();
     const [first] = stylesHere();
     await held(run, "pva_apply_style", { ...at, style: first!.id }, /^style\//);
+  });
+
+  it("a style is changed", async () => {
+    const run = tools();
+    await run("pva_apply_style", { ...at, style: stylesHere()[0]!.id });
     await held(run, "pva_set_style", { ...at, brief: "Plain." }, /^style\/STYLE\.md$/, "human");
   });
 
-  it("a style is replaced and, in the project, kept as a template", async () => {
+  it("a style is replaced", async () => {
     const run = tools();
     const [first, second] = stylesHere();
     await run("pva_apply_style", { ...at, style: first!.id });
     await held(run, "pva_apply_style", { ...at, style: second!.id, replace: true }, /^style\//);
-    if (level === "channel") await held(run, "pva_save_style", { ...at, id: "ours", scope: "project" }, /^styles\/ours\//);
+  });
+
+  if (level === "channel") it("a style is kept as a template of the project", async () => {
+    const run = tools();
+    await run("pva_apply_style", { ...at, style: stylesHere()[0]!.id });
+    await held(run, "pva_save_style", { ...at, id: "ours", scope: "project" }, /^styles\/ours\//);
   });
 
   it("a source for research and a reference picture are kept", async () => {
