@@ -1824,7 +1824,9 @@ regular file is opened, and a `form.json` or a `set.json` over 512 KB, a `charac
 behind a link is `not-checked`, though the agent's tools follow the link and use what it leads to.
 `too-costly` is a YAML record that took over 5 seconds, or more memory than it is given, to read;
 `not-read` one whose turn did not come while the engine read others'; `too-large` also one that says
-over 1 MB with its aliases written out. The agent's tools have none of these limits: such a record is
+over 1 MB with its aliases written out, or whose merges copy as much. A `too-costly` one is tried
+again after a minute, and until then answered as it was: its `message` says in how many seconds to
+ask again. One that could not be read otherwise is tried at every ask. The agent's tools have none of these limits: such a record is
 to be shown as not known here, and not as one that cannot be used.
 
 **Ceilings.** An answer has at most 500 characters, 500 places and 200 roles; 50 forms of a

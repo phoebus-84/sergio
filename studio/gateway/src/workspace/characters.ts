@@ -24,8 +24,8 @@ import { SELF, channelPath, projectKind, seriesPath } from "@studio/contracts/sr
 import type { Level } from "@studio/contracts/src/research.mjs";
 import { HeldLevel, HeldReading, Said, namesOf, type Ceilings } from "./held-reading.js";
 
-/** How an answer is read: its ceilings, and the signal of the client that asked. */
-export interface ReadOptions { ceilings?: Ceilings | undefined; signal?: AbortSignal | undefined }
+/** How an answer is read: its ceilings, the signal of the client that asked, and whether that is a person. */
+export interface ReadOptions { ceilings?: Ceilings | undefined; signal?: AbortSignal | undefined; person?: boolean }
 
 /** A channel or a film, or one of a channel's series (a film's scene), as a route names it. */
 export interface CastingLevel { channel: string; series?: string | undefined }
@@ -85,8 +85,8 @@ async function readOne(level: HeldLevel, id: string): Promise<Read | null> {
 }
 
 /** What a level sees: CharacterList. */
-export async function charactersSeen(root: string, asked: CastingLevel, { ceilings, signal }: ReadOptions = {}): Promise<CharacterList> {
-  const reading = new HeldReading(ceilings, signal);
+export async function charactersSeen(root: string, asked: CastingLevel, { ceilings, signal, person }: ReadOptions = {}): Promise<CharacterList> {
+  const reading = new HeldReading(ceilings, signal, person);
   const levels = await Promise.all(ownersSeen(root, asked).map((owner) => reading.level(levelOf(root, owner), folderOf(root, owner))));
   const characters: SeenCharacter[] = [];
   /** The ids a nearer level has in the place of one above it. */
@@ -317,10 +317,10 @@ const unknownFor = (level: HeldLevel, path: string, look: Parameters<HeldLevel["
 type FilesRead = { state: ReleaseState } | { unknown: string };
 
 /** Who plays what in a series or a film: CastRead. Null at a channel, which has no cast. */
-export async function castRead(root: string, asked: CastingLevel, { hashOf, ceilings, signal }: CastOptions): Promise<CastRead | null> {
+export async function castRead(root: string, asked: CastingLevel, { hashOf, ceilings, signal, person }: CastOptions): Promise<CastRead | null> {
   const production = productionAt(root, asked);
   if (!production) return null;
-  const reading = new HeldReading(ceilings, signal);
+  const reading = new HeldReading(ceilings, signal, person);
   const own = castingOwners(production)[0]!;
   const level = await reading.level(levelOf(root, own), folderOf(root, own));
   const answer: CastRead = { at: level.at, path: CAST_MANIFEST, exists: true, roles: [], problems: reading.problems, limits: reading.limits };

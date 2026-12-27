@@ -38,7 +38,7 @@ export function registerCharacterRoutes(app: FastifyInstance, { root, hashOf, ce
         const { film, channel = film!, series } = request.params as { film?: string; channel?: string; series?: string };
         const missing = await missingIn([root], { channel, ...(series === undefined ? {} : { series }) });
         if (missing) return refuse(reply, 404, missing.code, missing.message, missing.details);
-        return await answer(request, reply, { ceilings, signal });
+        return await answer(request, reply, { ceilings, signal, person: request.principal === "operator" });
       } catch (error) {
         if (signal.aborted) {
           // Whoever asked has gone: nobody is there to be answered.

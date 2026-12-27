@@ -294,6 +294,12 @@ describe("a cast", () => {
     expect(engine!.state).toBe(state);
   });
 
+  it("a cast.yaml that is too long with its aliases written out is said so, and nobody is said to be cast", async () => {
+    put("lessons/series/physics/cast.yaml", `apiVersion: studio.video/v1alpha1\nkind: Cast\nroles:\n  - &r {role: a, character: fox, note: "${"x".repeat(20_000)}"}\n${"  - *r\n".repeat(80)}`);
+    const answer = await cast(AT.series);
+    expect([answer.exists, answer.roles, answer.problems.map(({ code, message }) => [code, message])]).toEqual([true, [], [["too-large", "cast.yaml says more, written out, than a record may"]]]);
+  });
+
   it("a role with nothing to pin, and one whose owner is not there", async () => {
     createCharacter(root, SERIES, { id: "owl", name: "Owl" });
     castRole(root, PRODUCTION, { role: "judge", character: "owl" });
@@ -508,6 +514,26 @@ describe("a record its reader could not take", () => {
     expect((await cast(AT.series)).problems).toMatchObject([{ code, message: `cast.yaml was not read: ${words}` }]);
     // No one record has all the time of an answer, nor all its wait more than once.
     expect(asked.every(({ ms, waitMs }) => ms <= READ_CEILINGS.time / 2 && waitMs <= READ_CEILINGS.waiting)).toBe(true);
+  });
+
+  it("one that is not tried again at once says in how long it is", async () => {
+    reading.instead = async () => { throw Object.assign(new RecordNotRead("time"), { retryMs: 41_200 }); };
+    expect(one(await characters(AT.channel)).problems).toMatchObject([{ code: "too-costly", message: "characters/fox/character.yaml was not read: it takes too long to read. Ask again in 42 s: it is tried again then" }]);
+  });
+
+  it("a person's asks are told from the agent's, by the credential", async () => {
+    castRole(root, PRODUCTION, { role: "guide", character: "fox" });
+    const asked: (boolean | undefined)[] = [];
+    reading.instead = async (_record, { person }) => { asked.push(person); return null; };
+    for (const principal of ["operator", "agent"] as const) {
+      await app.close();
+      app = Fastify();
+      app.addHook("preHandler", async (request) => { request.principal = principal; });
+      registerCharacterRoutes(app, { root, hashOf: async () => "" });
+      await characters(AT.channel);
+      await cast(AT.series);
+    }
+    expect(asked).toEqual([true, true, true, false, false, false]);
   });
 
   it("what an answer has waited, and that a record of it was slow, goes with its next one", async () => {

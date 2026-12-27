@@ -367,7 +367,7 @@ being drawn again, in its `.cache/remotion/` and `.cache/remotion-sections/`.
 **The next version** (ADR-NNNN) has what a client reads of characters, casts and places
 (`character-answers.schema.json`), and only adds. Among a unit's generations an asset made of an `.spz` or a `.blend` is
 `model3d`, where it was `unknown`. A `character.yaml` or a `cast.yaml` that is
-long (256 KB), takes long to read (5 s, or more memory than a record is given) or says over 1 MB with its aliases written out is
+long (256 KB), takes long to read (5 s, or more memory than a record is given) or says over 1 MB with its aliases and its merges written out is
 said as not read, where the agent's tools, which have no such limits, go on or call it broken. A path in a `character.yaml` is held to its
 folder, whatever characters it has.
 

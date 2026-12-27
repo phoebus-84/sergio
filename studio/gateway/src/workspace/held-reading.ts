@@ -98,7 +98,7 @@ export class HeldReading {
   private slow = false;
 
   /** `signal` is that of the client that asked: when it has gone, the reading ends with the signal's reason, wherever it is. */
-  constructor(readonly ceilings: Ceilings = READ_CEILINGS, readonly signal?: AbortSignal) {}
+  constructor(readonly ceilings: Ceilings = READ_CEILINGS, readonly signal?: AbortSignal, /** Whether a person asks, and not the agent. */ private readonly person = false) {}
 
   /** Say that a ceiling was reached: once for each, with the first place where it was and how many were left out in all, when that is known. */
   reached(what: ReadLimit["what"], at: { at: Level; path: string } | null = null, left: number | null = null): void {
@@ -147,18 +147,20 @@ export class HeldReading {
   /** What a YAML record says, read apart from this process's other work; or the problem it is, when it was not read. */
   async record(asked: RecordAsked, at: { at: Level; path: string }): Promise<RecordRead | ReadProblem> {
     const left = this.ceilings.time - this.spent.time;
-    const notRead = (why: NotReadWhy): ReadProblem => ({ ...at, code: NOT_READ[why].code, message: `${at.path} was not read: ${NOT_READ[why].message}` });
+    const notRead = (why: NotReadWhy, retryMs: number | null = null): ReadProblem => ({
+      ...at, code: NOT_READ[why].code, message: `${at.path} was not read: ${NOT_READ[why].message}${retryMs === null ? "" : `. Ask again in ${Math.max(1, Math.ceil(retryMs / 1000))} s: it is tried again then`}`,
+    });
     if (left <= 0) return notRead("time");
     let cost: RecordCost | undefined;
     try {
-      const read = await readRecord(asked, { ms: Math.min(left, RECORD_MS), waitMs: Math.max(0, this.ceilings.waiting - this.spent.waiting), slow: this.slow, signal: this.signal });
+      const read = await readRecord(asked, { ms: Math.min(left, RECORD_MS), waitMs: Math.max(0, this.ceilings.waiting - this.spent.waiting), person: this.person, slow: this.slow, signal: this.signal });
       cost = read;
       return read;
     } catch (error) {
       if (!(error instanceof RecordNotRead)) throw error;
       cost = error.cost;
       if (error.why === "busy") this.reached("waiting", at, 1);
-      return notRead(error.why);
+      return notRead(error.why, error.retryMs);
     } finally {
       this.spent.time += cost?.took ?? 0;
       this.spent.waiting += cost?.waited ?? 0;
