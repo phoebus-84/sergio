@@ -22,7 +22,7 @@ const make = () => {
   return root;
 };
 
-it.each<[string, (root: string) => Promise<void>]>([
+it.each<[string, (root: string) => Promise<unknown>]>([
   ["put in place", (root) => materialize(dir(root), "brief", 1, [{ path: "artifacts/brief.md", sha256: "x" }] as never)],
   ["one it displaces, removed", (root) => removeDisplaced(dir(root), [], ["artifacts/old.md"])],
 ])("%s", async (_what, run) => {

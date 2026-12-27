@@ -202,10 +202,11 @@ test("what is written counts for a move where it is settings, a cut's record, a 
   const counts = [
     "c/settings.yaml", "c/series/s/settings.yaml", "c/series/new/settings.yaml", "new/settings.yaml", "tide/scenes/a/shots/x/settings.yaml", "c/series/s/Settings.YAML",
     "tide/artifacts/cut-record.json", "tide/scenes/a/shots/x/artifacts/cut-record.json", "tide/scenes/new/artifacts/cut-record.json", "c/notes/cut-record.json",
+    "tide/reviews/t.json", "tide/scenes/a/shots/x/reviews/T.JSON", "c/series/s/episodes/e/reviews/t.json",
     "c/references/one.reference.json", "c/series/s/references/one.reference.json", "new/references/one.reference.json", "tide/references/One.Reference.JSON",
     "c/film.yaml", "c/kept.md", { quiet: "c/kept.md" },
   ];
-  const nothing = ["c/notes.md", "c/series/new/series.json", "c/series/s/episodes/e/episode.json", "new/film.yaml", "new/README.md", "tide/film.yaml", "tide/artifacts/cut.json", { quiet: "c/series/new/settings.yaml" }, { quiet: "new/settings.yaml" }];
+  const nothing = ["c/notes.md", "c/series/s/episodes/e/reviews/compare/t.json", "c/series/new/series.json", "c/series/s/episodes/e/episode.json", "new/film.yaml", "new/README.md", "tide/film.yaml", "tide/artifacts/cut.json", { quiet: "c/series/new/settings.yaml" }, { quiet: "new/settings.yaml" }];
   for (const place of counts) assert.equal(says(place), false, JSON.stringify(place));
   for (const place of nothing) assert.equal(says(place), true, JSON.stringify(place));
 });

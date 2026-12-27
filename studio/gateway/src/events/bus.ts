@@ -131,6 +131,14 @@ export function createEvent(
   };
 }
 
+/** Events of what the agent did itself: told to whoever hears one in the gateway, and no part of what is sent. */
+const agentsOwn = new WeakSet<GatewayEvent>();
+export function asAgents(event: GatewayEvent): GatewayEvent {
+  agentsOwn.add(event);
+  return event;
+}
+export const isAgents = (event: GatewayEvent): boolean => agentsOwn.has(event);
+
 // ── SSE subscriber ──────────────────────────────────────────────────────────
 
 export function createSSESubscriber(reply: {

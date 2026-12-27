@@ -61,6 +61,12 @@ export declare const guardedName: (name: string) => string;
 /** Where a level keeps the pictures it is made after, and how the record of one is named (research.mjs). */
 export declare const REFERENCES_DIR = "references";
 export declare const REFERENCE_SUFFIX = ".reference.json";
+/** Where a unit keeps its review threads, a file each. */
+export declare const REVIEWS_DIR = "reviews";
+/** Whether a file of that folder is one, by its name. */
+export declare const isThreadName: (name: string) => boolean;
+/** Whether a path, by its names from the library's folder, is where a unit's review thread is read. */
+export declare const isThreadPlace: (parts: readonly string[], isFilm: boolean) => boolean;
 /** Those that are a folder of a level, with all it holds, by their place in it. */
 export declare const RECORD_FOLDERS: readonly (readonly [EngineRecord, string])[];
 /** The records that are one file of a unit, by their place in it. */

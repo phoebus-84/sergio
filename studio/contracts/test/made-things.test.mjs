@@ -63,12 +63,14 @@ const TARGETS = [
   "c/all/new/settings.yaml", "c/all/new/notes.md", "c/all/settings.yaml", "f/acts/new/artifacts/cut-record.json", "f/acts/new/shots/x/artifacts/cut-record.json", "f/acts/artifacts/cut-record.json", "g/takes/x/artifacts/cut-record.json", "g/takes/x/notes.md", "d/every/x/notes.md", "d/every/x/journal/events.jsonl",
   "c/eps/e/output/one.mp4", "c/eps/e/output/one.report.json", "c/eps/e/output/two.mp4", "c/eps/f/output/one.mp4", "d/alone/output/one.mp4", "d/alone/output/two.mp4",
   "c/renders/one.mp4", "c/renders/one.report.json", "c/renders/two.mp4", "c/series/s/episodes/e/output/one.mp4",
+  "c/kept/episodes/new/reviews/t.json", "c/kept/episodes/e/reviews/t.json", "f/kept/shot/reviews/t.json", "f/kept/two/reviews/t.json", "c/all/new/episodes/x/reviews/t.json", "d/every/x/reviews/t.json", "d/alone/reviews/t.json", "f/acts/new/reviews/t.json", "f/acts/new/shots/x/reviews/t.json", "g/takes/x/reviews/t.json",
+  "c/series/s/episodes/new/reviews/t.json", "f/reviews/t.json", "f/scenes/new/reviews/t.json", "c/kept/episodes/new/reviews/notes.md", "c/kept/reviews/t.json", "d/alone/reviews/a/t.json",
   "c/series/s/references/x.reference.json", "c/series/s/episodes/new/artifacts/cut-record.json", "c/kept/episodes/new/artifacts/cut-record.json", "d/every/x/artifacts/cut-record.json", "c/scenes/a/shots/b/artifacts/cut-record.json", "c/scenes/new/settings.yaml",
 ];
 /** Of those, what is nobody's but the agent's in every library: a rule that refuses all holds nothing. */
 const FREELY = ["f/kept/shot/notes.md", "f/loose/other.json", "f/scenes/a/shots/new/notes.md", "c/series/s/film.yaml", "c/kept/episodes/new/notes.md", "c/mine/other.yaml", "c/loose/notes.md", "c/end/other.jsonl", "c/series/new/notes.md", "c/series/s/episodes/empty/notes.md",
   "c/tpl/new/references/notes.md", "c/tpl/new/notes.md", "c/tpl/r.json", "c/all/new/notes.md", "c/all/settings.yaml", "g/takes/x/notes.md", "d/every/x/notes.md", "c/renders/two.mp4",
-  "c/eps/e/output/two.mp4", "c/eps/f/output/one.mp4", "d/alone/output/two.mp4"];
+  "c/eps/e/output/two.mp4", "c/eps/f/output/one.mp4", "d/alone/output/two.mp4", "c/kept/episodes/new/reviews/notes.md", "d/alone/reviews/a/t.json"];
 
 const at = (root, name) => join(root, ...name.split("/"));
 function build(root, entries) {
@@ -118,6 +120,8 @@ function guardedThings(root) {
         }
       }
       if (level.length === 5 && level[4] === "e" && !film) for (const each of ["one.mp4", "one.report.json"]) if (there(join(root, ...level.slice(0, 3), "templates", "look", "references", "r.json"))) say(...level, "output", each);
+      const threads = join(root, ...level, "reviews");
+      if ((film || level.length === 5) && fs.statSync(threads, { throwIfNoEntry: false })?.isDirectory()) for (const name of readdirSync(threads)) if (name.endsWith(".json")) say(...level, "reviews", name);
       if (there(join(root, ...level, "references"))) for (const name of readdirSync(join(root, ...level, "references"))) if (name.endsWith(".reference.json")) say(...level, "references", name);
     }
   }
