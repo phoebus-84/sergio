@@ -165,13 +165,13 @@ export function correlationOf(reply: FastifyReply): string | undefined {
  * the request, a plugin's, a package's words carried over): with the request's
  * correlation id, and with no place of the machine in its words, which
  * `placeless` takes out. Registered by the server as an onSend hook; a body
- * that is not the one shape is sent as it is, but for the runtime's refusal
- * a production route answers 200 (`{ ok: false, error }`), whose words are
- * held to the same.
+ * that is not the one shape is sent as it is, but for a production route's
+ * answer in the runtime's words (`{ ok, … }`: its refusal at 200, what a stage
+ * came to and why, the unit it made), which are held to the same.
  */
 export function refusalAsSent(request: FastifyRequest, reply: FastifyReply, payload: unknown, placeless: <T>(body: T) => T = (body) => body): unknown {
   if (typeof payload !== "string") return payload;
-  if (reply.statusCode === 200 && payload.startsWith('{"ok":false')) return JSON.stringify(placeless(JSON.parse(payload)));
+  if (reply.statusCode < 300 && payload.startsWith('{"ok":')) return JSON.stringify(placeless(JSON.parse(payload)));
   if (reply.statusCode < 400) return payload;
   // An answer given again is the first request's, its correlation id with it (ADR-0103).
   if (reply.getHeader(REPLAYED_HEADER) !== undefined) return payload;

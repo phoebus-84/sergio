@@ -10,6 +10,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { appendJournalEvent } from "@studio/contracts/src/journal.mjs";
 import { createFilm, createScene, createShot } from "@studio/film";
 import { loadConfig } from "../src/config/index.js";
 import { resolveOperatorKey, resolveToken } from "../src/auth/index.js";
@@ -37,7 +38,7 @@ const LEVELS = [CHANNEL, SERIES, ...UNITS];
 /** What an answer does say of the machine, on purpose, and why. */
 const SAID: Record<string, string> = {
   "GET /": "the libraries it serves, by their real places, for an agent to know it works on the same one; asked with the token",
-  // UnitDirectory of film-units.schema.json is "a full path on the machine".
+  // Until the unit-key step: UnitDirectory of film-units.schema.json is "a full path on the machine".
   "POST /api/films": "`path`, by its contract",
   "POST /api/films/:film/scenes": "`path`, by its contract",
   "POST /api/films/:film/scenes/:scene/shots": "`path`, by its contract",
@@ -59,7 +60,6 @@ const ONLY_REFUSED: Record<string, string> = {
   ])),
   [`POST ${UNIT_PREFIX}/generations/choose`]: "a result is a provider's work: its answer names the asset from the unit",
   [`DELETE ${UNIT_PREFIX}/tool-runs/:run`]: "the run had ended: the answer is the run, as GET says it",
-  [`POST ${UNIT_PREFIX}/init`]: "refused by the runtime for a unit made otherwise",
   [`POST ${UNIT_PREFIX}/layout-sheet/review`]: "there is no sheet here",
   [`POST ${UNIT_PREFIX}/budget/reservations/:reserveId/release`]: "nothing is reserved here",
   [`POST ${UNIT_PREFIX}/stages/:stage/complete`]: "nothing is claimed by who asks",
@@ -195,6 +195,8 @@ describe.skipIf(!hasFfmpeg)("where things are on the machine", () => {
     await ask("POST", "/api/channels", { slug: "garden", title: "Garden", style: "chalkboard" });
     await ask("POST", "/api/channels/garden/series", { slug: "beds", title: "Beds" });
     await ask("POST", "/api/channels/garden/series/beds/episodes", { slug: "one", title: "One" });
+    // An episode the runtime makes: it says where, and the answer says it from the library's top.
+    expect((await ask("POST", "/api/channels/garden/series/beds/episodes/two/init", {})).body.data.path).toBe("garden/series/beds/episodes/two");
     await ask("POST", "/api/films", { slug: "ember", title: "Ember", style: "risograph" });
     await ask("POST", "/api/films/ember/scenes", { slug: "010-fire", title: "Fire" });
     await ask("POST", "/api/films/ember/scenes/010-fire/shots", { slug: "010-coal", title: "Coal", source: "generated" });
@@ -254,6 +256,17 @@ describe.skipIf(!hasFfmpeg)("where things are on the machine", () => {
     ] as const) await ask(method, CUT + what, payload);
     await ask("DELETE", "/api/films/tide/render");
     await ask("POST", `${CUT}/cut/assemble`, { replace: true });
+    // A stage whose file is gone, decided on: the runtime says why it cannot be, with where it looked.
+    for (const stageId of ["brief", "script"]) {
+      const said = { episode: { channel: "kitchen", series: "basics", episode: "ep-one" }, actor: "runtime" as const };
+      const leaseId = `lease-${stageId}`;
+      const at = join(library, "kitchen/series/basics/episodes/ep-one");
+      await appendJournalEvent(at, { type: "stage-leased", ...said, data: { stageId, leaseId, attemptNumber: 1, ttlMs: 600_000, expiresAt: new Date(Date.now() + 600_000).toISOString(), holder: "seed" } });
+      await appendJournalEvent(at, { type: "stage-started", ...said, data: { stageId, leaseId, attemptNumber: 1 } });
+      await appendJournalEvent(at, { type: "stage-completed", ...said, data: { stageId, leaseId, attemptNumber: 1, outputs: stageId === "script" ? ["artifacts/gone.md"] : [] } });
+    }
+    const { reviewOf } = (await ask("GET", `${EPISODE}/takes`)).body.stages.find((stage: { stageId: string }) => stage.stageId === "script");
+    expect(JSON.stringify((await ask("POST", `${EPISODE}/stages/script/approve`, { reviewOf })).body)).toContain("no such file under kitchen/series/basics/episodes/ep-one");
     // The episode's own record, a pin, its stages, its sheet, its money.
     await ask("PUT", `${EPISODE}/manifest`, { set: { title: "One, again" } });
     const PIN = { source: { kind: "channel-source", name: "loaf" }, usedBy: ["illustrations"] };
@@ -287,6 +300,8 @@ describe.skipIf(!hasFfmpeg)("where things are on the machine", () => {
     await ask("POST", "/api/pi/stop", {});
     await readAll();
     expect(sayingPlaces(asked)).toEqual([]);
+    // One said here says it still: when it no longer does, its line above goes.
+    for (const route of Object.keys(SAID)) expect(asked.some((one) => one.route === route && one.status < 300 && placesIn(one.body).length > 0), `${route} names no place any more: take it out of SAID`).toBe(true);
 
     // Every route was asked, and answered what it is for, or is said here with why not.
     const refused = [...new Set(gateway.routes.filter(({ method }) => method !== "HEAD" && method !== "OPTIONS").map(({ method, url }) => `${method} ${url}`))]
