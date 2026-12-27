@@ -30,6 +30,7 @@ import {
   EPISODES_CONTAINER,
 } from "@studio/contracts/src/layout.mjs";
 import { newEpisodeLayout } from "@studio/episode";
+import { approachMade } from "./approach-tools.js";
 import { resolveConfig } from "./config.js";
 import { refuseLinkToNothing, writePlace } from "./trust-guards.js";
 
@@ -54,6 +55,8 @@ export interface CreateChannelInput {
 
 export interface CreateSeriesInput extends CreateChannelInput {
   channel: string;
+  /** How its episodes are meant to be made, for the most part (ADR-0082). */
+  approach?: unknown;
 }
 
 export interface CreateEpisodeInput {
@@ -64,6 +67,8 @@ export interface CreateEpisodeInput {
   description: string;
   episodeRequest?: string;
   pipelineYaml?: string;
+  /** The episode's own parts of how it is made; the rest is its series'. */
+  approach?: unknown;
 }
 
 function validateSlug(label: string, value: string): void {
@@ -237,6 +242,7 @@ export async function createSeriesWorkspace(input: CreateSeriesInput, libraryRoo
   validateText("Series title", input.title, 120);
   validateText("Series description", input.description, 4000);
   validatePipelineYaml(input.pipelineYaml);
+  const approach = approachMade(input.approach);
 
   const root = libraryRoot ?? (await resolveConfig()).libraryRoot;
   const channelDir = channelPath(root, input.channel);
@@ -260,7 +266,7 @@ export async function createSeriesWorkspace(input: CreateSeriesInput, libraryRoo
   const now = new Date().toISOString();
   // Series knowledge folders, plus the container its episodes live in.
   await makeWhole(root, dir, [
-    ["series.json", jsonDocument({ version: 1, channel: input.channel, slug: input.slug, title: input.title.trim(), description: input.description.trim() })],
+    ["series.json", jsonDocument({ version: 1, channel: input.channel, slug: input.slug, title: input.title.trim(), description: input.description.trim(), ...(approach === undefined ? {} : { approach }) })],
     ["README.md", markdownDocument(input.title, input.description)],
     ...workspaceContract("series", input.title, input.description),
     ["series.md", `---\nseriesId: ${input.slug}\ntitle: ${input.title.trim()}\ncreatedAt: ${now}\n---\n`],
@@ -279,6 +285,7 @@ export async function createEpisodeWorkspace(input: CreateEpisodeInput, libraryR
   validateText("Episode title", input.title, 120);
   validateText("Episode description", input.description, 4000);
   validatePipelineYaml(input.pipelineYaml);
+  const approach = approachMade(input.approach);
 
   const root = libraryRoot ?? (await resolveConfig()).libraryRoot;
   const seriesDir = seriesPath(root, input.channel, input.series);
@@ -292,7 +299,7 @@ export async function createEpisodeWorkspace(input: CreateEpisodeInput, libraryR
   // What an episode is made of is @studio/episode's, for this and for the gateway's route (ADR-0098).
   const { folders, files } = newEpisodeLayout({
     channel: input.channel, series: input.series, slug: input.slug, title: input.title, description: input.description,
-    request: input.episodeRequest, pipeline: input.pipelineYaml,
+    request: input.episodeRequest, pipeline: input.pipelineYaml, approach,
   });
   const result: WorkspaceCreateResult = {
     kind: "episode",

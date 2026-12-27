@@ -280,6 +280,18 @@ channel, a series or a film, not to an episode, and is the same next week:
 - `pva_location_sets` — a film's sets, what they hold and cost, the licence each was
   made under, the jobs still running, and what each step is priced at (free).
 
+**How it is meant to be made** is said once and read everywhere: where the pictures
+come from, the voice, the music, the effects and the ambience, and the person's
+directing notes. A series says it for all its episodes, and an episode may say its own
+parts; a channel has none. Read `pva_approach { channel, series, episode }` before any
+stage that writes, draws, speaks or scores: it says each part and whether it is the
+episode's or its series'. It is a preference, not a rule: follow it for the most part,
+and say every departure with its reason where the plan is written. When the person says how
+they want a series or an episode made, keep it: `approach` on `pva_create_series` and
+`pva_create_episode`, or `pva_set_approach`, which changes one field and leaves the rest
+(`null` takes one back). A film and its scenes say theirs in `pva_film` and
+`pva_update_unit`.
+
 A **style template** — a ready-made look and way of making it — can be given to a
 channel, a series, a film or a scene when the person asks for one; nothing needs one.
 `pva_styles` lists them and finds one by the name a person uses; the creation tools take
