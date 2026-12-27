@@ -347,16 +347,21 @@ function manifestByName(parts, film) {
 /**
  * What says, of a file at a real place, that it is a level's manifest wherever
  * the level is kept (ADR-0097): in the level's real folder, by its name; or
- * where a link of that name leads. Of a level that none of `files` is in, only
- * what the look has listed is known: a link in its own folder.
+ * where a link of that name leads. Links are followed in the projects that
+ * `files` are in, and in no other, whose disk may not answer; of a level that
+ * none of them is in, only a link that the look has listed in its own folder.
  */
 async function manifestsKept(look, files) {
   const levels = [...look.levels.values()].filter(({ kind }) => kind in SAYS_WHAT);
   const folders = new Map();
   for (const level of levels) folders.set(look.disk.key(level.real), [...(folders.get(look.disk.key(level.real)) ?? []), level.kind]);
+  const holdsAny = ({ real }) => files.some((file) => look.disk.holds(real, file));
+  const projectOf = ({ place }) => path.relative(look.root, place).split(path.sep)[0];
+  const asked = new Set(levels.filter(holdsAny).map(projectOf));
   const linked = new Map();
-  for (const { kind, real, disk } of levels) {
-    const holds = files.some((file) => look.disk.holds(real, file));
+  for (const level of levels.filter((one) => asked.has(projectOf(one)))) {
+    const { kind, real, disk } = level;
+    const holds = holdsAny(level);
     const there = [...(disk.listed.get(real) ?? [])];
     for (const parts of manifestsOf(kind)) {
       const link = there.find(([name, is]) => is === "link" && guardedName(name) === guardedName(parts[0]))?.[0];
