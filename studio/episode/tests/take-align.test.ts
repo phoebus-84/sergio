@@ -241,6 +241,54 @@ describe("alignTake with ElevenLabs", () => {
       expect(sent).toBeCloseTo(minutes, 9);
     });
 
+    /** A take whose file has no length of its own to say: an MP3 whose rate changes, of which FFprobe reckons a length from its first seconds, as the take's record then says. */
+    const reckonedTake = (first: string, then: string) => {
+      const file = at("artifacts/narration/rates.mp3");
+      mkdirSync(dirname(file), { recursive: true });
+      const part = (seconds: number, rate: string) => execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", `sine=440:duration=${seconds}:sample_rate=44100`, "-ac", "1", "-c:a", "libmp3lame", "-b:a", rate, "-write_xing", "0", "-id3v2_version", "0", "-f", "mp3", "-"]);
+      const bytes = Buffer.concat([part(1, first), part(5, then)]);
+      writeFileSync(file, bytes);
+      const reckoned = Math.round(1000 * Number(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file], { encoding: "utf-8" }))) / 1000;
+      const doc = takes();
+      const take = doc.takes.find((t: { id: string }) => t.id === "light");
+      take.audio = { ...take.audio, path: "artifacts/narration/rates.mp3", hash: `sha256:${createHash("sha256").update(bytes).digest("hex")}`, durationSeconds: reckoned };
+      writeFileSync(at("artifacts/narration/takes.json"), JSON.stringify(doc));
+      return reckoned;
+    };
+
+    it.each([["32k", "160k"], ["160k", "32k"]])("is what the silences are measured on, never past the take's own length: %s then %s", async (first, then) => {
+      const reckoned = reckonedTake(first, then);
+      let seconds = 0;
+      const { timing } = await alignTake(dir(), { take: "light", language: "en", provider: "elevenlabs", elevenlabs: { apiKey: "sk_test", baseUrl, pay: async (minutes, call) => { seconds = minutes * 60; return call(); } } });
+      expect(seconds).toBeGreaterThan(5.9);
+      expect(seconds).toBeLessThan(6.2);
+      expect(Math.abs(reckoned - seconds)).toBeGreaterThan(2);
+      expect((timing.speech as [number, number][]).at(-1)![1]).toBeCloseTo(Math.min(seconds, reckoned), 1);
+    });
+
+    it.skipIf(process.platform === "win32")("is all measured before anything is reserved: FFmpeg is not asked again once the call is paid, and one that fails costs nothing", async () => {
+      const bin = mkdtempSync(join(root, "asked-"));
+      const asked = () => readFileSync(join(bin, "ran"), "utf-8").trim().split("\n").length;
+      const named = (name: string, refuses: string) => {
+        const real = execFileSync("sh", ["-c", `command -v ${name}`], { encoding: "utf-8" }).trim();
+        writeFileSync(join(bin, name), `#!/bin/sh\necho ${name} >> "${bin}/ran"\ncase "$*" in ${refuses}) echo 'no more memory' >&2; exit 1 ;; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+        vi.stubEnv(`${name.toUpperCase()}_PATH`, join(bin, name));
+      };
+      named("ffmpeg", "nothing");
+      named("ffprobe", "nothing");
+      let before = 0;
+      const align = () => alignTake(dir(), { take: "light", language: "en", provider: "elevenlabs", elevenlabs: { apiKey: "sk_test", baseUrl, pay: async (_minutes, call) => { before = asked(); return call(); } } });
+      await align();
+      expect(before).toBeGreaterThan(0);
+      expect(asked()).toBe(before);
+      for (const step of ["*silencedetect*", "*\"s16le -\""]) {
+        [before, apiCalls] = [0, 0];
+        named("ffmpeg", step);
+        await expect(align()).rejects.toMatchObject({ code: "bad-audio", message: expect.stringContaining("light.wav") });
+        expect([before, apiCalls]).toEqual([0, 0]);
+      }
+    });
+
     it("keeps every sample of a WAV of 16 or 24 bits, and leaves no file of it", async () => {
       const files = () => [...readdirSync(dir(), { recursive: true, encoding: "utf-8" }).filter((name) => !/timing|takes\.json/.test(name)).sort(), ...readdirSync(temporary)];
       const temporary = mkdtempSync(join(root, "temporary-"));

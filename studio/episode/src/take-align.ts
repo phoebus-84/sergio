@@ -27,7 +27,7 @@ import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 import { validateNarrationTakes } from "@studio/contracts/src/narration-takes.mjs";
 import { readCheckedFile } from "@studio/contracts/src/read-checked.mjs";
 import { validateWordTiming } from "@studio/contracts/src/word-timing.mjs";
-import { AlignError, mapToText, measureEnergy, measureSilences, ownSound, snapToSilences, type RawWord } from "./speech-align.js";
+import { AlignError, mapToText, measureOwnSound, measureSound, ownSound, snapToSilences, type MeasuredSound, type RawWord } from "./speech-align.js";
 import { notWritable } from "./inside.js";
 
 export const TAKES_PATH = "artifacts/narration/takes.json";
@@ -187,11 +187,14 @@ async function synthesisWords(episodeDir: string, hash: string, takeId: string):
 /** The longest take sent to be aligned: an hour, where it is no larger than MOST_SOUND_BYTES. */
 export const MOST_ALIGNED_SECONDS = 3600;
 
-async function alignWithElevenLabs(options: AlignTakeOptions["elevenlabs"], audioPath: string, text: string): Promise<{ words: RawWord[]; model: string; sound: string[] }> {
+async function alignWithElevenLabs(options: AlignTakeOptions["elevenlabs"], audioPath: string, text: string, takeSeconds: number): Promise<{ words: RawWord[]; model: string; sound: string[]; measured: MeasuredSound }> {
   if (!options?.apiKey) throw new AlignError("no-key", "ElevenLabs needs its API key (ELEVENLABS_API_KEY)");
   // Paid by the minute of what is sent, which is the engine's own copy (ADR-0115): takes.json and the file only say how long they are.
-  const { wav, seconds, notes } = await ownSound(audioPath, { mostSeconds: MOST_ALIGNED_SECONDS });
+  const own = await ownSound(audioPath, { mostSeconds: MOST_ALIGNED_SECONDS });
+  const { wav, seconds, notes } = own;
   if (seconds > MOST_ALIGNED_SECONDS) throw new AlignError("too-long", `the take is longer than the ${MOST_ALIGNED_SECONDS / 60} minutes that are sent to be aligned: nothing was reserved or sent`);
+  // Measured on that copy too, and now: a sound that cannot be measured is refused while it costs nothing, and the timing is as long as what was paid.
+  const measured = await measureOwnSound(own, audioPath, takeSeconds);
   const audio = { bytes: wav, name: `${basename(audioPath, extname(audioPath))}.wav` };
   const call = async () => {
     try {
@@ -202,7 +205,7 @@ async function alignWithElevenLabs(options: AlignTakeOptions["elevenlabs"], audi
     }
   };
   const result = options.pay ? await options.pay(seconds / 60, call) : await call();
-  return { words: result.words, model: "forced-alignment", sound: notes };
+  return { words: result.words, model: "forced-alignment", sound: notes, measured };
 }
 
 /**
@@ -250,13 +253,12 @@ export async function alignTake(episodeDir: string, options: AlignTakeOptions): 
     ?? (provider === "derived"
     ? derivedWords(episodeDir, take.audio.hash, take.id)
     : provider === "elevenlabs"
-    ? await alignWithElevenLabs(options.elevenlabs, audioPath, take.text)
+    ? await alignWithElevenLabs(options.elevenlabs, audioPath, take.text, take.audio.durationSeconds)
     : await alignLocally(options.workerUrl, audioPath, take.text, language));
   const sound = "sound" in aligned ? (aligned.sound as string[]) : [];
   const { words, unmapped } = mapToText(take.text, aligned.words);
-  const measured = await measureSilences(audioPath);
+  const measured = "measured" in aligned ? (aligned.measured as MeasuredSound) : await measureSound(audioPath, take.audio.durationSeconds);
   const timed = snapToSilences(words, measured.silences, measured.durationSeconds);
-  const energy = await measureEnergy(audioPath, take.audio.durationSeconds);
 
   const reserveId = provider === "elevenlabs" ? options.elevenlabs?.reserveId?.() : undefined;
   const timing = {
@@ -271,7 +273,7 @@ export async function alignTake(episodeDir: string, options: AlignTakeOptions): 
     alignment: { provider: fromSynthesis ? fromSynthesis.provider : provider === "derived" ? "audio-edit" : provider, model: aligned.model, method: provider === "derived" ? "derived" : "forced", ...(options.binding && !fromSynthesis && provider !== "derived" ? { binding: options.binding(aligned.model) } : {}), ...(reserveId ? { reserveId } : {}), createdAt: new Date().toISOString() },
     words: timed,
     speech: measured.speech,
-    energy,
+    energy: measured.energy,
   };
   const timingProblems = validateWordTiming(timing, { audioHash: take.audio.hash });
   if (timingProblems.length > 0) {
