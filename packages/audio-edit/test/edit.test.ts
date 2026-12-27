@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { analyzeAudio, place, quietestPoint, renderRecipe, scan, type Recipe } from "../src/index.js";
-import { duckExpression } from "../src/graph.js";
+import { curveExpression, duckExpression } from "../src/graph.js";
 import { framed, frequency, noise, pcm, rmsDb, tone, workdir } from "./helpers.js";
 
 let dir: string;
@@ -183,4 +183,67 @@ describe("analysis", () => {
     // the two phrases are closer than attack + release: one merged span
     expect(expr).toBe("-12*min(clip((t-0.75)/0.25,0,1),clip((3.6-t)/0.6,0,1))");
   });
+
+  // ffmpeg's parser refuses an expression nested a hundred deep.
+  const depth = (expr: string) => {
+    let now = 0;
+    let most = 0;
+    for (const c of expr) { if (c === "(") most = Math.max(most, ++now); else if (c === ")") now--; }
+    return most;
+  };
+
+  it("nests a duck and a curve no deeper for a thousand phrases or points", () => {
+    const phrases = Array.from({ length: 1000 }, (_, k): [number, number] => [k * 2 + 1, k * 2 + 2]);
+    expect(depth(duckExpression(phrases, -6, 0.2, 0.4))).toBeLessThan(20);
+    expect(depth(curveExpression(phrases.map(([at], k) => [at, -(k % 7)])))).toBeLessThan(20);
+  });
+
+  it("gives every phrase of a duck and every segment of a curve its own level", () => {
+    // The expression as JavaScript: the same words.
+    const level = (expr: string) => {
+      const read = new Function("t", "when", "lt", "clip", "min", `return ${expr.replace(/\bif\b/g, "when")}`);
+      return (t: number): number => read(t, (c: boolean, a: number, b: number) => (c ? a : b), (a: number, b: number) => a < b,
+        (x: number, low: number, high: number) => Math.min(high, Math.max(low, x)), Math.min);
+    };
+    const phrases = Array.from({ length: 37 }, (_, k): [number, number] => [k * 3 + 1, k * 3 + 2]);
+    const duck = level(duckExpression(phrases, -6, 0.2, 0.4));
+    expect(duck(0)).toBeCloseTo(0);
+    for (const [start, end] of phrases) {
+      expect(duck(start - 0.1)).toBeCloseTo(-3);
+      expect(duck((start + end) / 2)).toBeCloseTo(-6);
+      expect(duck(end + 0.2)).toBeCloseTo(-3);
+      expect(duck(end + 0.6)).toBeCloseTo(0);
+    }
+    const points = Array.from({ length: 37 }, (_, k): [number, number] => [k + 1, -((k * 5) % 7)]);
+    const curve = level(curveExpression(points));
+    expect(curve(0)).toBeCloseTo(points[0]![1]);
+    points.forEach(([at, v], k) => {
+      expect(curve(at)).toBeCloseTo(v);
+      const next = points[k + 1];
+      if (next) expect(curve(at + 0.5)).toBeCloseTo((v + next[1]) / 2);
+    });
+    expect(curve(99)).toBeCloseTo(points.at(-1)![1]);
+  });
+
+  it("renders a bed ducked under a thousand phrases, and a curve of a thousand points", async () => {
+    tone(dir, "voice.wav", 3000, 1, -60);
+    tone(dir, "bed.wav", 440, 101, -12);
+    const phrases = 1000;
+    await render({
+      output: {},
+      tracks: [
+        { id: "voice", clips: Array.from({ length: phrases }, (_, k) => ({ id: `v${k}`, source: "voice.wav", in: 0, out: 0.04, at: 0.5 + k * 0.1 })) },
+        { id: "bed", duck: { under: "voice", gain: -20, attack: 0.01, release: 0.01 }, clips: [
+          { id: "bed", source: "bed.wav", at: 0, automation: Array.from({ length: phrases }, (_, k): [number, number] => [k * 0.1, 0]) },
+        ] },
+      ],
+    });
+    // The first, one in the middle and the last: down under the phrase, back up after it.
+    for (const k of [0, 499, phrases - 1]) {
+      const under = rmsDb(pcm(join(dir, "out.wav"), 0.5 + k * 0.1 + 0.01, 0.02));
+      const after = rmsDb(pcm(join(dir, "out.wav"), 0.5 + k * 0.1 + 0.06, 0.02));
+      expect(after - under, `phrase ${k}`).toBeGreaterThan(17);
+      expect(after, `phrase ${k}`).toBeGreaterThan(-16.5);
+    }
+  }, 60_000);
 });

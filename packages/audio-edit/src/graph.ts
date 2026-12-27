@@ -8,17 +8,32 @@ import type { Placement, Recipe } from "./types.js";
 
 const n6 = (n: number) => (Math.round(n * 1e6) / 1e6).toString();
 
+/**
+ * Pieces that follow each other in time as one ffmpeg expression of t: piece k
+ * until the next one starts. Halved each time, not one inside the other:
+ * ffmpeg refuses an expression nested a hundred deep, and reads here only the
+ * piece it is in.
+ */
+function byTime(pieces: { from: number; expr: string }[]): string {
+  if (pieces.length === 1) return pieces[0]!.expr;
+  const half = pieces.length >> 1;
+  return `if(lt(t,${n6(pieces[half]!.from)}),${byTime(pieces.slice(0, half))},${byTime(pieces.slice(half))})`;
+}
+
 /** A dB curve as an ffmpeg expression of t: linear between points, held at the ends. */
 export function curveExpression(points: [number, number][]): string {
-  const [first, ...rest] = points;
+  const [first] = points;
   if (!first) return "0";
-  let expr = n6(points[points.length - 1]![1]);
-  for (let k = points.length - 1; k >= 1; k--) {
-    const [t0, v0] = points[k - 1]!;
-    const [t1, v1] = points[k]!;
-    expr = `if(lt(t,${n6(t1)}),${n6(v0)}+(${n6(v1 - v0)})*(t-${n6(t0)})/${n6(t1 - t0)},${expr})`;
-  }
-  return rest.length === 0 ? n6(first[1]) : `if(lt(t,${n6(first[0])}),${n6(first[1])},${expr})`;
+  if (points.length === 1) return n6(first[1]);
+  const [end, last] = points[points.length - 1]!;
+  return byTime([
+    { from: Number.NEGATIVE_INFINITY, expr: n6(first[1]) },
+    ...points.slice(1).map(([t1, v1], k) => {
+      const [t0, v0] = points[k]!;
+      return { from: t0, expr: `${n6(v0)}+(${n6(v1 - v0)})*(t-${n6(t0)})/${n6(t1 - t0)}` };
+    }),
+    { from: end, expr: n6(last) },
+  ]);
 }
 
 /** The duck as a dB expression of the output's t: down by `gain` while the other track plays, ramped. */
@@ -36,9 +51,12 @@ export function duckExpression(spans: [number, number][], gain: number, attack: 
     const down = release > 0 ? `clip((${n6(e + release)}-t)/${n6(release)},0,1)` : `lte(t,${n6(e)})`;
     return `min(${up},${down})`;
   };
-  const amount = merged.map(one).reduce((acc, x) => `max(${acc},${x})`);
-  return `${n6(gain)}*${amount}`;
+  // Merged spans are further apart than their ramps: at any instant one of them, at most, is heard.
+  return `${n6(gain)}*${byTime(merged.map((span) => ({ from: span[0] - attack, expr: one(span) })))}`;
 }
+
+/** Clips summed at once: past this many, a track is summed in groups of neighbours. */
+const GROUP = 32;
 
 export interface Graph {
   /** Input files, in -i order. */
@@ -61,6 +79,22 @@ export function buildGraph(recipe: Recipe, placements: Placement[], resolve: (so
     return inputs.length - 1;
   };
   const chains: string[] = [];
+  const sum = (count: number) => `amix=inputs=${count}:normalize=0:dropout_transition=0`;
+  // To the sample: a millisecond delay would leave gaps or overlaps of up to half a millisecond at every join.
+  const sampleOf = (p: Placement) => Math.round(p.start * sampleRate);
+  // Where each clip's group starts. Every clip delayed from zero makes ffmpeg write the silence before each of
+  // them, and the time grows with the cube of their number: a group's clips are delayed from its first, and the group from zero.
+  const groups = new Map<string, { from: number; clips: Placement[] }[]>();
+  for (const track of recipe.tracks) {
+    const own = placements.filter((p) => p.track === track.id);
+    if (own.length <= GROUP) continue;
+    own.sort((a, b) => a.start - b.start);
+    groups.set(track.id, Array.from({ length: Math.ceil(own.length / GROUP) }, (_, k) => {
+      const clips = own.slice(k * GROUP, (k + 1) * GROUP);
+      return { from: sampleOf(clips[0]!), clips };
+    }));
+  }
+  const labelOf = new Map<Placement, string>();
   const clipLabels = new Map<string, string[]>();
   placements.forEach((p, k) => {
     const track = recipe.tracks.find((t) => t.id === p.track)!;
@@ -75,28 +109,32 @@ export function buildGraph(recipe: Recipe, placements: Placement[], resolve: (so
     if (clip.automation?.length) steps.push("asetnsamples=n=64:p=0", `volume='pow(10,(${curveExpression(clip.automation)})/20)':eval=frame`);
     if (p.fadeIn > 0) steps.push(`afade=t=in:st=0:d=${n6(p.fadeIn)}:curve=qsin`);
     if (p.fadeOut > 0) steps.push(`afade=t=out:st=${n6(span - p.fadeOut)}:d=${n6(p.fadeOut)}:curve=qsin`);
-    // To the sample: a millisecond delay would leave gaps or overlaps of up to half a millisecond at every join.
-    const offset = Math.round(p.start * sampleRate);
+    const offset = sampleOf(p) - (groups.get(p.track)?.find((group) => group.clips.includes(p))?.from ?? 0);
     if (offset > 0) steps.push(`adelay=delays=${offset}S:all=1`);
     const label = `c${k}`;
+    labelOf.set(p, label);
     chains.push(`[${indexOf(resolve(p.source))}:a]${steps.join(",")}[${label}]`);
     clipLabels.set(p.track, [...(clipLabels.get(p.track) ?? []), label]);
   });
   const trackLabels: string[] = [];
   recipe.tracks.forEach((track, t) => {
-    const labels = clipLabels.get(track.id) ?? [];
+    const labels = groups.get(track.id)?.map((group, g) => {
+      const label = `g${t}_${g}`;
+      const steps = [sum(group.clips.length), ...(group.from > 0 ? [`adelay=delays=${group.from}S:all=1`] : [])];
+      chains.push(`${group.clips.map((p) => `[${labelOf.get(p)}]`).join("")}${steps.join(",")}[${label}]`);
+      return label;
+    }) ?? clipLabels.get(track.id) ?? [];
     const steps: string[] = [];
     if (track.gain) steps.push(`volume=${n6(track.gain)}dB`);
     if (track.duck) {
       const spans = placements.filter((p) => p.track === track.duck!.under).map((p) => [p.start, p.end] as [number, number]);
       steps.push("asetnsamples=n=64:p=0", `volume='pow(10,(${duckExpression(spans, track.duck.gain, track.duck.attack ?? 0.25, track.duck.release ?? 0.6)})/20)':eval=frame`);
     }
-    const sum = labels.length > 1 ? `amix=inputs=${labels.length}:normalize=0:dropout_transition=0` : "anull";
-    chains.push(`${labels.map((l) => `[${l}]`).join("")}${[sum, ...steps].join(",")}[t${t}]`);
+    chains.push(`${labels.map((l) => `[${l}]`).join("")}${[labels.length > 1 ? sum(labels.length) : "anull", ...steps].join(",")}[t${t}]`);
     trackLabels.push(`t${t}`);
   });
   const mix = trackLabels.length > 1
-    ? `${trackLabels.map((l) => `[${l}]`).join("")}amix=inputs=${trackLabels.length}:normalize=0:dropout_transition=0[mix]`
+    ? `${trackLabels.map((l) => `[${l}]`).join("")}${sum(trackLabels.length)}[mix]`
     : `[${trackLabels[0]}]anull[mix]`;
   chains.push(mix);
   return { inputs, filter: chains.join(";"), out: "mix", duration: Math.max(...placements.map((p) => p.end)) };
