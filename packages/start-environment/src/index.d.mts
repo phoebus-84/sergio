@@ -16,6 +16,10 @@ export function mayBeInAFile(name: string): boolean;
 export function isAddress(name: string): boolean;
 /** The names a .env text gives a value. */
 export function namesIn(text: string): Set<string>;
+/** The names of a .env text that are one of FILE_NAMES but for the case of their letters, each with how it is written. */
+export function otherCaseIn(text: string): { name: string; written: string }[];
+/** What is said of such a name, after its file's. */
+export function otherCaseWords(one: { name: string; written: string }): string;
 /** What a .env text holds that it may not: a name, or a sign (a `$`, a backtick, a `\`) and its line, wherever it is. */
 export interface Foreign { name?: string; sign?: string; line?: number; /** What is wrong with the file itself: "is a link", "is larger than 64 KB"… */ is?: string }
 /** The first of them; undefined when there is none. */

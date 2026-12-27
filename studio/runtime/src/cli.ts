@@ -1182,10 +1182,10 @@ async function cmdChannel(ctx: CliContext, args: string[]): Promise<number> {
     }
     if (sub === "init") {
       const commit = args.includes("--commit");
-      const made = initChannelRepo(dir, { commit });
+      const made = initChannelRepo(dir, { commit, telling: (message) => process.stderr.write(`${channel}: ${message}…\n`) });
       const warnings = [
         ...made.warnings,
-        ...(made.notIgnored.length ? [`the kept .gitignore leaves ${made.notIgnored.length} media files to git (${made.notIgnored.slice(0, 3).join(", ")}${made.notIgnored.length > 3 ? ", …" : ""}): ignore them before you commit them`] : []),
+        ...(made.uncommitted.length ? [`not in the last commit as ${made.uncommitted.length > 1 ? "they are" : "it is"}: ${made.uncommitted.join(", ")}. Whoever takes this repository goes without: commit ${made.uncommitted.length > 1 ? "them" : "it"}`] : []),
       ];
       emit(ctx, {
         message: `${channel} is a git repository: ${made.created.join(", ") || "nothing"} written${made.kept.length ? `, ${made.kept.join(", ")} kept` : ""}; ` +
