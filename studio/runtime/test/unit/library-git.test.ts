@@ -380,6 +380,19 @@ describe("the commit it makes", () => {
     git(channel(), "fsck", "--strict");
   });
 
+  it("says how far it is when the files are many, and each file is kept under its own name", () => {
+    for (let i = 0; i < 1200; i++) put(join(channel(), "notes", `${i}.md`), i % 7 === 0 ? "" : `blob\nmark :${i}\ndata 3\n${i}`);
+    const told: string[] = [];
+    initChannelRepo(channel(), { commit: true, author: AUTHOR, telling: (message) => told.push(message) });
+    expect(told).toEqual(["keeping 1204 files in git", "1204 of 1204 files are in git"]);
+    expect(git(channel(), "status", "--porcelain")).toBe("");
+    git(channel(), "diff", "--exit-code", "HEAD");
+    git(channel(), "fsck", "--strict");
+    told.length = 0;
+    initChannelRepo(channel(), { commit: true, author: AUTHOR, telling: (message) => told.push(message) });
+    expect(told).toEqual([]);
+  });
+
   it("is made in a repository whose ids are SHA-256, with a commit or none yet", () => {
     git(channel(), "init", "-q", "--object-format=sha256");
     const { commit } = initChannelRepo(channel(), { commit: true, author: AUTHOR });

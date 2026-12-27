@@ -203,6 +203,11 @@ function nested(channel: string, dir: string): string | null {
   return null;
 }
 
+/** Bytes: a file over the first is given to a git of its own, as it is open; the others are read, so many bytes at once. Over the last, it is said. */
+const [LARGE, AT_ONCE, HUGE] = [1n << 20n, 32 << 20, 100_000_000n];
+/** As many files are said to be on their way. */
+const MANY = 1000;
+
 /** The folder a run works in, inside .git, by the process it is of. */
 const WORK = /^sergio-(\d+)-\w+$/;
 /** What a disk with no hard links says. */
@@ -234,7 +239,7 @@ export interface LibraryGit {
    * committed already: then an index with none of `own`, the engine's files that
    * the last commit has, is given them, as one left behind by it.
    */
-  commit(message: string, files: readonly string[], { author, leaving }?: { author?: { name: string; email: string }; leaving?: readonly string[]; own?: readonly string[] }): string | null;
+  commit(message: string, files: readonly string[], { author, leaving }?: { author?: { name: string; email: string }; leaving?: readonly string[]; own?: readonly string[]; telling?: (message: string) => void }): string | null;
 }
 
 /** git in the repository `channelDir` is, or is to be. Throws where the engine does not run it, or git does not: nothing is written yet. */
@@ -275,22 +280,54 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
   /**
    * The files kept as git's objects, as they are, and the lines of an index
    * that name them. The engine opens each, as the file it looked at, and git is
-   * handed what is open and no name: git runs no filter then, nor follows a link.
+   * handed bytes and no name: it runs no filter then, nor follows a link. A
+   * large file is given it open; the others together, many to one git.
    */
-  function kept(paths: readonly Buffer[]): Buffer {
-    const settings = [...OFF, ...hooks(dir, waitMs)];
-    const id = (asked: Asked) => ask(dir, settings, ["hash-object", "-w", "--no-filters", "--stdin"], { waitMs, ...asked }).stdout.toString("utf-8").trim();
-    return Buffer.concat(paths.flatMap((path) => {
+  function kept(paths: readonly Buffer[], telling: (message: string) => void): Buffer {
+    const rows: { mode: string; object: string; path: Buffer }[] = [];
+    let waiting: { row: (typeof rows)[number]; content: Buffer }[] = [];
+    let size = 0;
+    const many = paths.length >= MANY;
+    if (many) telling(`keeping ${paths.length} files in git`);
+    const keep = () => {
+      if (waiting.length === 0) return;
+      const input = Buffer.concat([
+        ...waiting.flatMap(({ content }, i) => [Buffer.from(`blob\nmark :${i + 1}\ndata ${content.length}\n`), content, Buffer.from("\n")]),
+        Buffer.from(`${waiting.map((_, i) => `get-mark :${i + 1}\n`).join("")}done\n`),
+      ]);
+      const ids = line(["fast-import", "--quiet", "--done"], { input }).split("\n");
+      if (ids.length !== waiting.length || !ids.every((id) => /^[0-9a-f]{40,64}$/.test(id))) throw new Error(`git fast-import named ${ids.length} objects for ${waiting.length} files: nothing was committed`);
+      waiting.forEach(({ row }, i) => { row.object = ids[i] ?? ""; });
+      waiting = [];
+      size = 0;
+      if (many) telling(`${rows.length} of ${paths.length} files are in git`);
+    };
+    for (const path of paths) {
       const opened = openIn(dir, path);
-      const line = (mode: string, object: string) => [Buffer.from(`${mode} ${object}\t`), path, Buffer.from([0])];
-      if ("link" in opened) return line("120000", id({ input: opened.link }));
-      try {
-        // a program, or a file
-        return line((opened.stat.mode & 0o100n) !== 0n ? "100755" : "100644", id({ from: opened.fd }));
-      } finally {
-        closeSync(opened.fd);
+      const row = { mode: "120000", object: "", path };
+      rows.push(row);
+      let content: Buffer;
+      if ("link" in opened) content = opened.link;
+      else {
+        try {
+          // a program, or a file
+          row.mode = (opened.stat.mode & 0o100n) !== 0n ? "100755" : "100644";
+          if (opened.stat.size > LARGE) {
+            if (opened.stat.size > HUGE) telling(`keeping ${path.toString("utf-8")} in git (${Math.round(Number(opened.stat.size) / 1e6)} MB)`);
+            row.object = line(["hash-object", "-w", "--no-filters", "--stdin"], { from: opened.fd });
+            continue;
+          }
+          content = readFileSync(opened.fd);
+        } finally {
+          closeSync(opened.fd);
+        }
       }
-    }));
+      waiting.push({ row, content });
+      size += content.length;
+      if (size >= AT_ONCE || waiting.length >= MANY * 10) keep();
+    }
+    keep();
+    return Buffer.concat(rows.flatMap(({ mode, object, path }) => [Buffer.from(`${mode} ${object}\t`), path, Buffer.from([0])]));
   }
 
   /**
@@ -359,7 +396,7 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
       const [what = "", ...path] = row.toString("utf-8").split("\t");
       return [path.join("\t"), what.split(" ")[2] ?? ""];
     })),
-    commit(message, files, { author, leaving = [], own: engines = [] } = {}) {
+    commit(message, files, { author, leaving = [], own: engines = [], telling = () => undefined } = {}) {
       clearLeft();
       const work = mkdtempSync(join(dir, ".git", `sergio-${process.pid}-`));
       const [own, next, was, over] = ["index", "next", "was", "nothing"].map((name) => join(work, name)) as [string, string, string, string];
@@ -369,7 +406,7 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
         letGo = hold(work);
         const head = last();
         const left = new Set(leaving);
-        const lines = kept(head ? files.map((file) => Buffer.from(file, "utf-8")) : [...others().filter((path) => !left.has(path.toString("utf-8").normalize("NFC"))), ...listed(git(["ls-files", "-z", "--cached", "--", ...files]).stdout)]);
+        const lines = kept(head ? files.map((file) => Buffer.from(file, "utf-8")) : [...others().filter((path) => !left.has(path.toString("utf-8").normalize("NFC"))), ...listed(git(["ls-files", "-z", "--cached", "--", ...files]).stdout)], telling);
         // The commit's own index: the last commit's files, or what is staged for the first, and these.
         const more = { GIT_INDEX_FILE: own };
         if (!head) copyIndex(own);

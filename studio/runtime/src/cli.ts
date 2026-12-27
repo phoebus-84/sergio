@@ -1168,7 +1168,7 @@ async function cmdChannel(ctx: CliContext, args: string[]): Promise<number> {
     }
     if (sub === "init") {
       const commit = args.includes("--commit");
-      const made = initChannelRepo(dir, { commit });
+      const made = initChannelRepo(dir, { commit, telling: (message) => process.stderr.write(`${channel}: ${message}…\n`) });
       const warnings = [
         ...made.warnings,
         ...(made.uncommitted.length ? [`not in the last commit as ${made.uncommitted.length > 1 ? "they are" : "it is"}: ${made.uncommitted.join(", ")}. Whoever takes this repository goes without: commit ${made.uncommitted.length > 1 ? "them" : "it"}`] : []),

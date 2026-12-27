@@ -265,7 +265,7 @@ export interface ChannelRepo {
  */
 export function initChannelRepo(
   channelDir: string,
-  options: { commit?: boolean; author?: { name: string; email: string } } = {},
+  options: { commit?: boolean; author?: { name: string; email: string }; /** Told, in words, how far a long run is. */ telling?: (message: string) => void } = {},
 ): ChannelRepo {
   if (!existsSync(channelDir) || !statSync(channelDir).isDirectory()) throw new Error(`${channelDir} is not a channel folder`);
   const git = libraryGit(channelDir);
@@ -301,7 +301,7 @@ export function initChannelRepo(
     // one that was kept, but that no commit has and that is word for word the engine's, is of a run that did not end
     const before = git.committed(OWN.map(([path]) => path));
     const mine = OWN.filter(([path, content]) => created.includes(path) || (!before.has(path) && ownText(channelDir, path) === content)).map(([path]) => path);
-    commit = git.commit(`The ${name} channel as a repository: its media named in ${MEDIA_LOCK}`, [...mine, MEDIA_LOCK], { author: options.author, leaving: notIgnored, own: [...OWN.map(([path]) => path), MEDIA_LOCK] });
+    commit = git.commit(`The ${name} channel as a repository: its media named in ${MEDIA_LOCK}`, [...mine, MEDIA_LOCK], { author: options.author, telling: options.telling, leaving: notIgnored, own: [...OWN.map(([path]) => path), MEDIA_LOCK] });
   }
   // a few hundred names at a time: a command line has an end
   const inGit = new Set<string>();
