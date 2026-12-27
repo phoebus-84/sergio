@@ -299,8 +299,8 @@ const VIDEO: EffectDefinition[] = [
       blend: num(0, 1, 0.1, "How soft the edge is", { step: 0.005 }),
     },
     // FFmpeg's works in RGB, and version 6 comes back from it with other colours: the key's transparency alone is taken,
-    // and put on the picture as it was. The labels are closed before the next key opens them again.
-    filters: (p) => [`split=2[kept][seen];[seen]colorkey=color=${hex(p.color as string)}:similarity=${n(p.similarity as number)}:blend=${n(p.blend as number)},format=argb,alphaextract[key];[kept][key]alphamerge`],
+    // and put on the picture as it was, with what was clear in it already. The labels are closed before the next key opens them again.
+    filters: (p) => [`split=3[kept][was][seen];[was]alphaextract[clear];[seen]colorkey=color=${hex(p.color as string)}:similarity=${n(p.similarity as number)}:blend=${n(p.blend as number)},format=argb,alphaextract[key];[clear][key]blend=all_mode=multiply[both];[kept][both]alphamerge`],
   },
 ];
 

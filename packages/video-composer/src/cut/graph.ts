@@ -53,11 +53,16 @@ const RANGE = "out_range=tv";
 /** Seconds of margin read past what a clip needs: FFmpeg's seek lands on a frame, not on an instant. */
 const READ_MARGIN = 1;
 
-/** Effects that keep a picture's transparency go last: a filter after them may not carry an alpha channel. */
+/**
+ * Effects that keep a picture's transparency go last: a filter after them may
+ * not carry an alpha channel. Among them a colour key goes after a chroma key,
+ * which says a picture's transparency anew: the colour key adds to it.
+ */
 function orderedEffects(effects: readonly EffectSpec[] | undefined): EffectSpec[] {
   const list = (effects ?? []).filter((effect) => effect.enabled !== false);
   const makesAlpha = (effect: EffectSpec) => effectDefinition("video", effect.type)?.alpha === true;
-  return [...list.filter((effect) => !makesAlpha(effect)), ...list.filter(makesAlpha)];
+  const adds = (effect: EffectSpec) => effect.type === "color-key";
+  return [...list.filter((effect) => !makesAlpha(effect)), ...list.filter((effect) => makesAlpha(effect) && !adds(effect)), ...list.filter(adds)];
 }
 
 /**

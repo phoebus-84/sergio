@@ -180,7 +180,7 @@ const amplitude = (db: number): string => n(Math.pow(10, db / 20));
  */
 const limiter = (ceiling: number): string[] => ["aresample=192000", `alimiter=limit=${amplitude(ceiling)}:level=disabled:attack=5:release=80:latency=1`, `aresample=${SAMPLE_RATE}`];
 /** Holds sample peaks alone, at the ceiling itself: the least that is taken from a mix that needs a limiter. */
-const lightLimiter = (ceiling: number): string[] => [`alimiter=limit=${amplitude(ceiling)}:level=disabled:attack=5:release=80`, `aresample=${SAMPLE_RATE}`];
+const lightLimiter = (ceiling: number): string[] => [`alimiter=limit=${amplitude(ceiling)}:level=disabled:attack=5:release=80:latency=1`, `aresample=${SAMPLE_RATE}`];
 
 export interface MadeMaster {
   loudness: { integrated: number | null; truePeak: number | null; range: number | null };
