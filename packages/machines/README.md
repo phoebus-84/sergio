@@ -226,7 +226,20 @@ const done = await withRentedMachine(machines, "cloud-gpu", async ({ exec, desti
 - `leftovers(machines, { stateDir })` lists the leases still on disk and every
   instance a provider lists as ours (named `av-<machine>`, tagged
   `av-machine=<machine>` on AWS), each marked `leased` or not. A provider that
-  cannot be asked is a line in `problems`, not an exception.
+  cannot be asked, or that does not answer with a whole list, is a line in
+  `problems`, not an exception, and its machines are in `unasked`: what runs
+  there is not known. Each lease says so too (`seen`): `listed`, `absent` from
+  a whole list that would have it, or `not-known`.
+
+An answer says that a machine is gone only when it is the answer the provider
+documents, whole. RunPod's list must have its `pods`, each with an id, and its
+`pagination`, and is read to its last page; a pod is gone when it is
+`TERMINATED`, or when it answers 404 and that list does not have it. AWS is
+asked for the instance by its id: it is gone when it is `terminated`, or when
+`describe-instances` itself answers `InvalidInstanceID.NotFound` (one to a
+terminate is not enough, as EC2 documents). Anything else (an error body, a
+proxy's page, an empty or cut answer, a rate limit, no answer in time) is
+`stop-unverified` or `provider-failed`: the lease stays.
 
 ### Images
 
@@ -355,7 +368,9 @@ export const other: ProviderDefinition = {
 `start` tries what the block lists in order within `maxPerHour`, calls
 `onCreated` as soon as the instance exists, resolves with the SSH address, and
 deletes what it created before throwing. `stop` resolves only once the
-instance is gone. `list` returns the instances it named or tagged as ours.
+instance is gone. `list` returns the instances it named or tagged as ours,
+every one, or throws: an answer that is not the provider's whole list is never
+an empty one.
 Take the HTTP client or command runner from `deps`, so tests run a fake. Add it
 to `BUILT_IN_PROVIDERS` in `src/providers.ts`, or call `registerProvider(other)`
 before the machines file is read: the file is checked against whatever is
@@ -499,7 +514,8 @@ run the other machine in-process (`test/helpers.ts` runs it in a local `sh`, so
 | `no-capacity` | No type, zone or region of the block had room now. |
 | `over-price` | Everything that had room costs more than `maxPerHour`. |
 | `provider-failed` | The provider refused or failed otherwise; the reason is in the message. |
-| `stop-unverified` | The machine was deleted but the provider still lists it; its lease stays. |
+| `stop-unverified` | The machine was deleted but the provider still lists it, or does not say whether it is there; its lease stays. |
+| `answer-unreadable` | `rentedExists`: the provider answered about that very machine, and not in a way that can be read. Take it to be still there. |
 | `lease-left` | A start or a run failed and the machine could not be shown deleted; the message names its lease. |
 | `interrupted` | A signal stopped the run (the work's abort reason). |
 | `time-limit` | The run went past `maxSeconds` (the work's abort reason, and the error); or `maxSeconds` is not a number of seconds above 0 and at most a day. |

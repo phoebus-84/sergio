@@ -141,11 +141,19 @@ export interface Provisioner {
   /**
    * Whether it still exists, asked as `stop` asks and deleting nothing: false
    * only where `stop` would believe it gone. Throws where that cannot be told
-   * (another address, another account, no answer).
+   * (another address, another account, no answer, one that is not what the
+   * provider documents); with `answer-unreadable` where something answers for
+   * that very machine and it cannot be read: a caller takes it as still there.
    */
   exists?(instance: StopTarget, spec: Provision): Promise<boolean>;
-  /** The instances this package started (by tag or name) that still exist. */
+  /**
+   * The instances this package started (by tag or name) that still exist:
+   * every one, or it throws. An answer that is not the whole list its provider
+   * documents is never "none".
+   */
   list(spec: Provision): Promise<RentedInstance[]>;
+  /** The API base `list` asks for this block, as `Created.endpoint` says it, when the provider has one. */
+  endpoint?(spec: Provision): string;
   /** Today's prices for the block's types, where the provider can say without starting anything. */
   prices?(spec: Provision): Promise<PriceQuote[]>;
   /**

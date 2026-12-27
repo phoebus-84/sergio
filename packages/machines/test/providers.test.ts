@@ -180,10 +180,10 @@ test("aws: on-demand uses the declared price and lets AWS pick the zone; stop te
   assert.equal(ec2.instances.get(started.id)!.state, "terminated");
   assert.ok(ec2.calls.some((c) => c[2] === "wait" && c[3] === "instance-terminated"));
   assert.deepEqual(await p.list(spec), []);
-  // an id AWS no longer knows, started long ago, is gone at the first answer, not an error
+  // an id AWS no longer knows, started long ago, is gone at the first answer to each, not an error: EC2's "not found" to a terminate is not enough
   const before = ec2.calls.length;
   await p.stop({ id: "i-0999", region: "eu-north-1", started: "2026-01-01T00:00:00Z" }, spec);
-  assert.equal(ec2.calls.length - before, 1);
+  assert.deepEqual(ec2.calls.slice(before).map((c) => c[2]), ["terminate-instances", "describe-instances"]);
 });
 
 test("runpod: a lease that cannot be written still deletes the pod", async () => {
@@ -260,7 +260,7 @@ test("runpod: the key goes to the API the operator named in the environment, and
   assert.deepEqual(checkProvision({ provider: "runpod", gpuTypes: ["X"], image: "x", diskGb: 20, maxPerHour: 1, api }, "m", BUILT_IN_PROVIDERS), []);
   const asked: { url: string; redirect: string | undefined }[] = [];
   const at = (status: number, location?: string) => runpodProvisioner({
-    fetch: async (url, init) => { asked.push({ url, redirect: init.redirect }); return { status, headers: new Headers(location ? { location } : {}), text: async () => (status === 200 ? '{"pods":[]}' : "") }; },
+    fetch: async (url, init) => { asked.push({ url, redirect: init.redirect }); return { status, headers: new Headers(location ? { location } : {}), text: async () => (status === 200 ? '{"pods":[],"pagination":{"nextCursor":null,"hasNextPage":false}}' : "") }; },
     env: { ...env, RUNPOD_API_BASE_URL: api }, sleep: noSleep,
   });
   // Stopped at the host its lease recorded, whatever the file says now.
