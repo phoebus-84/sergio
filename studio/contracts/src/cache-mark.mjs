@@ -53,19 +53,23 @@ function notAFolder(place) {
   return error;
 }
 
-/** Throw for the first of those folders, or of the names on the way to one, that is there and is no folder. What is behind a link is not looked at, and one put back would be believed by a mark left meanwhile. */
-async function requireFolders(unit) {
-  for (const place of [LOCKS_DIR, ...MARKED_FOLDERS]) {
-    const names = place.split("/");
-    for (let i = 1; i <= names.length; i += 1) {
-      const stat = await fs.lstat(path.join(unit, ...names.slice(0, i))).catch((error) => {
-        if (error.code === "ENOENT") return null;
-        throw error;
-      });
-      if (stat === null) break;
-      if (!stat.isDirectory()) throw notAFolder(names.slice(0, i).join("/"));
-    }
+/** The folder at `place` in the unit, null when it is not there. Throws where it, or a name on the way to it, is there and is no folder. */
+async function folderAt(unit, place) {
+  const names = place.split("/");
+  for (let i = 1; i <= names.length; i += 1) {
+    const stat = await fs.lstat(path.join(unit, ...names.slice(0, i))).catch((error) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (stat === null) return null;
+    if (!stat.isDirectory()) throw notAFolder(names.slice(0, i).join("/"));
   }
+  return path.join(unit, ...names);
+}
+
+/** Throw for the first of the mark's own folder and those it speaks for that is a link or a file. What is behind a link is not looked at, and put back it would be believed by a mark left meanwhile. */
+async function requireFolders(unit) {
+  for (const place of [LOCKS_DIR, ...MARKED_FOLDERS]) await folderAt(unit, place);
 }
 
 /** Whether what is kept in the folder of the unit at `dir` was kept under this guard. Only read; whatever is no mark that can be read, a link and a folder at its name included, is none. */
@@ -95,6 +99,11 @@ async function empty(at, one) {
   }
 }
 
+/** Throw EngineFolderRefused where `markCache` would for a link or a file, and take nothing away: for who says what a render would cost. */
+export async function requireMarkable(dir) {
+  if (!(await isCacheMarked(dir))) await requireFolders(await fs.realpath(dir));
+}
+
 /**
  * Have the unit at `dir`, of the library at `root`, marked: what is there
  * already is taken away first, once, whoever asks at the same time, in this
@@ -121,7 +130,7 @@ export async function markCache(root, dir, most = MOST) {
       await requireFolders(real);
       const locks = await makeEngineFolder(real, LOCKS_DIR);
       for (const place of MARKED_FOLDERS) {
-        const at = await engineFolder(real, ...place.split("/"));
+        const at = await folderAt(real, place); // looked at again: one that became a link meanwhile is not passed over
         if (at !== null) await empty(at, one);
       }
       const mark = path.join(locks, path.basename(CACHE_MARK_PATH));
@@ -133,6 +142,7 @@ export async function markCache(root, dir, most = MOST) {
       const temporary = temporaryFor(mark);
       try {
         await fs.writeFile(temporary, `${JSON.stringify({ apiVersion: API_VERSION, kind: KIND, guard: CACHE_GUARD, markedAt: new Date().toISOString() }, null, 2)}\n`, { flag: "wx" });
+        await requireFolders(real); // and once more, for one that became a link once it was emptied
         await held.check();
         await fs.rename(temporary, mark);
       } finally {

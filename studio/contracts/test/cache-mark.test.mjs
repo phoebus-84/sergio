@@ -108,6 +108,44 @@ test("no mark is left while a folder it speaks for, or one on the way, is a link
   }
 });
 
+/** Run `then` once, as something of the folder at `place` is about to be taken away. */
+function asEmptied(t, dir, place, then) {
+  const rm = fs.rm;
+  let isDone = false;
+  t.mock.method(fs, "rm", async (at, ...rest) => {
+    if (!isDone && String(at).startsWith(path.join(dir, place) + path.sep)) {
+      isDone = true;
+      await then();
+    }
+    return rm(at, ...rest);
+  });
+  return () => isDone;
+}
+
+test("a folder that is a link when its turn comes is not passed over, though it was none before and is none after", async (t) => {
+  const { root, dir, put, read } = await unit(t);
+  const [first, second, , , last] = MARKED_FOLDERS;
+  const [at, aside] = [path.join(dir, second), path.join(root, "aside")];
+  const swapped = asEmptied(t, dir, first, async () => { await fs.rename(at, aside); await fs.symlink(aside, at); });
+  const back = asEmptied(t, dir, last, async () => { await fs.unlink(at); await fs.rename(aside, at); });
+  await assert.rejects(markCache(root, dir), { code: "ENGINE_FOLDER", message: new RegExp(`^${second} is not a folder of its own`) });
+  assert.deepEqual([swapped(), back(), await isCacheMarked(dir)], [true, false, false]);
+  t.mock.restoreAll();
+  await fs.unlink(at);
+  await fs.rename(aside, at);
+  await put(`${first}/0.mp4`);
+  await markCache(root, dir);
+  assert.deepEqual(await read(), [...KEPT, CACHE_MARK_PATH].sort());
+});
+
+test("a folder that became a link once it was emptied is seen before the mark is left", async (t) => {
+  const { root, dir } = await unit(t);
+  const [first, last] = [MARKED_FOLDERS[0], MARKED_FOLDERS.at(-1)];
+  const swapped = asEmptied(t, dir, last, async () => { await fs.rmdir(path.join(dir, first)); await fs.symlink(root, path.join(dir, first)); });
+  await assert.rejects(markCache(root, dir), { code: "ENGINE_FOLDER", message: new RegExp(`^${first} is not a folder of its own`) });
+  assert.deepEqual([swapped(), await isCacheMarked(dir)], [true, false]);
+});
+
 test("a link within one of the folders goes, and what it leads to stays", async (t) => {
   const { root, dir, read } = await unit(t);
   const elsewhere = path.join(root, "elsewhere");
