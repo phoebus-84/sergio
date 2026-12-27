@@ -47,7 +47,9 @@ export function createFalClient(apiKey?: string): FalClientImpl {
             ? new RigProfileContract(profile)
             : profile.operation === "text-to-motion"
               ? new MotionProfileContract(profile)
-              : new ProfileContract(profile),
+              : profile.operation.endsWith("-to-audio")
+                ? new SoundProfileContract(profile)
+                : new ProfileContract(profile),
     ),
   });
 }
@@ -61,7 +63,7 @@ export function createFalClient(apiKey?: string): FalClientImpl {
 // ---------------------------------------------------------------------------
 
 import type { EndpointContract } from "./contracts/v1.js";
-import { ModelProfileContract, MotionProfileContract, RigProfileContract, ProfileContract, VideoProfileContract } from "./contracts/v1.js";
+import { ModelProfileContract, MotionProfileContract, RigProfileContract, ProfileContract, SoundProfileContract, VideoProfileContract } from "./contracts/v1.js";
 import type {
   Clock,
   FalAdapterConfig,

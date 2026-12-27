@@ -73,53 +73,22 @@ export { HttpDownloader, MAX_DOWNLOAD_BYTES } from "./downloader.js";
 export type { EndpointContract } from "./contracts/v1.js";
 export { createFalServer } from "./server.js";
 export type { FalServerHandle } from "./server.js";
-export { V1BaseContract, ProfileContract, ModelProfileContract, RigProfileContract, MotionProfileContract } from "./contracts/v1.js";
+export { V1BaseContract, ProfileContract, ModelProfileContract, RigProfileContract, MotionProfileContract, SoundProfileContract } from "./contracts/v1.js";
 
-// Profiles
-export {
-  getProfile,
-  listProfiles,
-  computeSchemaFingerprint,
-  validateParameters,
-  requireValidParameters,
-  deprecationDiagnostic,
-  fluxDevV1,
-  fluxFillV1,
-  flux3MaxTextToVideo,
-  flux3MaxImageToVideo,
-  wan22TurboImageToVideo,
-  WAN_22_TURBO_PRICES_USD,
-  H3_PRICES_PER_SECOND_USD,
-  H3_MAX_TURBO_PRICES_PER_SECOND_USD,
-  H3_MAX_LIP_SYNC,
-  h3MaxLipSyncPriceUsd,
-  minimaxH3ImageToVideo,
-  minimaxH3MaxTurboImageToVideo,
-  minimaxH3MaxLipSync,
-  TRIPO_H31,
-  tripoH31PriceUsd,
-  tripoH31ImageTo3d,
-  HYPER3D_RIG,
-  hyper3dRigging,
-  MESHY_RIG,
-  meshyRigPriceUsd,
-  meshyRigging,
-  HUNYUAN_MOTION,
-  hunyuanMotion,
-  HYPER3D_CLIP_CATEGORIES,
-  HYPER3D_CLIPS_ENDPOINT,
-  readStockClips,
-} from "./profiles.js";
-export type { Hyper3dClipCategory, StockClip } from "./profiles.js";
+// Profiles: all of the file, so that a new one is written there and in no list here
+export * from "./profiles.js";
 
 // The profiles in the shape every provider's models are read in
 export { modelProfileOf, modelProfiles } from "./model-profiles.js";
 
 // What a request costs
-export { priceOf, requirePrice } from "./pricing.js";
+export { describePrice, priceOf, requirePrice } from "./pricing.js";
 export type { MeasuredInput, PriceAnswer, PricedProfile } from "./pricing.js";
+
+// A tool's work, read from a profile
+export { falWork } from "./work.js";
+export type { FalWork, WorkCall, WorkPrice, WorkResult } from "./work.js";
 
 // Client
 export { FalClientImpl, createFalClient } from "./client.js";
 export type { FalClient, FalUpload } from "./client.js";
-export type { H3MaxLipSyncResolution, TripoTexture, Hyper3dRigTemplate, Hyper3dSkinning, MeshyRigTemplate } from "./profiles.js";
