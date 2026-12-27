@@ -172,7 +172,7 @@ function keyframesEverySegment({args}: {args: string[]}): string[] {
 
 // What must be the same in two segments for the concat demuxer to join them
 // with -c copy: the stream's parameters and its SPS/PPS (extradata). Not the
-// time base: joinSegments gives its pieces one.
+// time base: joinSegments gives its pieces one (checkJoinable says which it can).
 const joinFields = ['codec_name', 'profile', 'level', 'width', 'height', 'pix_fmt', 'r_frame_rate',
   'color_space', 'color_transfer', 'color_primaries', 'color_range', 'has_b_frames', 'refs', 'extradata_hash'] as const;
 
@@ -189,12 +189,16 @@ async function describeSegment(file: string): Promise<Record<string, unknown>> {
  * agree: the same parameters and SPS/PPS, and each segment its own frames.
  * Windows and Linux agree (same x264 settings, identical SPS/PPS), so their
  * segments join; the check catches an engine whose encoder drifted. A time
- * base may differ: the join evens it out.
+ * base may differ, for the join evens it out, when it holds the video's
+ * frames: a whole number of parts each, and no coarser than 1/1000, below
+ * which FFmpeg 6 copies a piece's last frame too short.
  */
 export async function checkJoinable(files: string[], provided: number[], frames: (index: number) => number): Promise<void> {
   const others = new Set(provided);
   const reference = files.findIndex((_, i) => !others.has(i));
   const base = await describeSegment(files[reference < 0 ? provided[0]! : reference]!);
+  const timescales = await timescalesOf(files);
+  const mixed = new Set(timescales).size > 1;
   for (let at = 0; at < provided.length; at += 8) {
     await Promise.all(provided.slice(at, at + 8).map(async (index) => {
       const stream = await describeSegment(files[index]!);
@@ -204,6 +208,11 @@ export async function checkJoinable(files: string[], provided: number[], frames:
       }
       if (Number(stream.nb_read_packets) !== frames(index)) {
         throw new Error(`segment ${index}, drawn on another machine, has ${String(stream.nb_read_packets)} frames, not ${frames(index)}`);
+      }
+      const [rate, per] = String(stream.r_frame_rate).split('/').map(Number) as [number, number];
+      const timescale = timescales[index]!;
+      if (mixed && (timescale < 1000 || (timescale * per) % rate !== 0)) {
+        throw new Error(`segment ${index}, drawn on another machine, cannot be joined with the others: its time base, 1/${timescale}, ${timescale < 1000 ? 'is coarser than 1/1000' : `holds no whole number of parts for each of ${rate / per} frames a second`}`);
       }
     }));
   }
@@ -480,85 +489,99 @@ export async function renderWithCache(options: {
   }
 }
 
-/** The boxes of an MP4's `bytes` (its own, or a box's content), in order. */
-function* boxes(bytes: Buffer): Generator<{type: string; content: Buffer}> {
-  for (let at = 0; at + 8 <= bytes.length;) {
-    const size = bytes.readUInt32BE(at);
-    if (size < 8 || at + size > bytes.length) return;
-    yield {type: bytes.toString('latin1', at + 4, at + 8), content: bytes.subarray(at + 8, at + size)};
-    at += size;
-  }
-}
-const box = (bytes: Buffer | undefined, type: string): Buffer | undefined => {
-  if (bytes) for (const found of boxes(bytes)) if (found.type === type) return found.content;
-  return undefined;
-};
+/** Boxes looked at to find a piece's time base: the engine's own pieces have about twenty. */
+const MOST_BOXES = 1000;
 
 /**
  * How many parts of a second the picture of an MP4 counts in (its time base
  * is 1/<timescale>), read from the file's index. Not asked of FFprobe: a join
  * reads every segment of the video, and a process each took twice as long as
- * the join itself (180 segments: 2.7 s beside 1.2 s).
+ * the join itself (180 segments: 2.7 s beside 1.2 s). The boxes are walked by
+ * their offsets and only their heads are read, whatever they hold. A file it
+ * cannot be read from is refused by name; what is not a file is not opened.
  */
 async function timescaleOf(file: string): Promise<number> {
+  const name = path.basename(file);
+  if (!(await stat(file)).isFile()) throw new Error(`${name} is not a file to join`);
   const handle = await open(file);
   try {
-    const {size: end} = await handle.stat();
-    const head = Buffer.alloc(16);
-    for (let at = 0; at + 8 <= end;) {
-      const {bytesRead} = await handle.read(head, 0, 16, at);
-      // A size of 1 says the real one follows in 64 bits, 0 that the box is the last.
-      const short = head.readUInt32BE(0);
-      const header = short === 1 ? 16 : 8;
-      const size = short === 1 && bytesRead === 16 ? Number(head.readBigUInt64BE(8)) : short === 0 ? end - at : short;
-      if (size < header || at + size > end) break;
-      if (head.toString('latin1', 4, 8) === 'moov') {
-        const moov = Buffer.alloc(size - header);
-        await handle.read(moov, 0, moov.length, at + header);
-        for (const {type, content} of boxes(moov)) {
-          const media = type === 'trak' ? box(content, 'mdia') : undefined;
-          if (box(media, 'hdlr')?.toString('latin1', 8, 12) !== 'vide') continue;
-          const times = box(media, 'mdhd');
-          // Version 1 writes its two dates in 64 bits before the timescale, version 0 in 32.
-          const timescale = times?.readUInt32BE(times[0] === 1 ? 20 : 12);
-          if (timescale) return timescale;
-        }
-        break;
+    type Box = {type: string; from: number; to: number};
+    const bytesAt = async (from: number, to: number) => {
+      const bytes = Buffer.alloc(Math.max(0, to - from));
+      return bytes.subarray(0, (await handle.read(bytes, 0, bytes.length, from)).bytesRead);
+    };
+    let looked = 0;
+    async function* boxes({from, to}: {from: number; to: number}): AsyncGenerator<Box> {
+      for (let at = from; at + 8 <= to;) {
+        if (++looked > MOST_BOXES) throw new Error(`${name} cannot be joined: its time base is not within its first ${MOST_BOXES} boxes`);
+        const head = await bytesAt(at, Math.min(at + 16, to));
+        if (head.length < 8) return;
+        // A size of 1 says the real one follows in 64 bits, 0 that the box is the last.
+        const short = head.readUInt32BE(0);
+        const wide = short === 1 && head.length === 16;
+        const size = wide ? Number(head.readBigUInt64BE(8)) : short === 0 ? to - at : short;
+        const content = wide ? 16 : 8;
+        if (size < content || at + size > to) return;
+        yield {type: head.toString('latin1', 4, 8), from: at + content, to: at + size};
+        at += size;
       }
-      at += size;
+    }
+    const inside = async (box: Box | undefined, type: string): Promise<Box | undefined> => {
+      if (box) for await (const found of boxes(box)) if (found.type === type) return found;
+      return undefined;
+    };
+    const index = await inside({type: 'file', from: 0, to: (await handle.stat()).size}, 'moov');
+    if (index) for await (const track of boxes(index)) {
+      const media = track.type === 'trak' ? await inside(track, 'mdia') : undefined;
+      const kind = await inside(media, 'hdlr');
+      if (!kind || (await bytesAt(kind.from, Math.min(kind.from + 12, kind.to))).toString('latin1', 8) !== 'vide') continue;
+      const times = await inside(media, 'mdhd');
+      const said = times ? await bytesAt(times.from, Math.min(times.from + 24, times.to)) : Buffer.alloc(0);
+      // Version 1 writes its two dates in 64 bits before the timescale, version 0 in 32.
+      const at = said[0] === 1 ? 20 : 12;
+      if (said.length < at + 4) throw new Error(`${name} cannot be joined: its time base is cut short`);
+      const timescale = said.readUInt32BE(at);
+      if (timescale === 0) throw new Error(`${name} cannot be joined: it says no time base`);
+      return timescale;
     }
   } finally {
     await handle.close();
   }
-  throw new Error(`${path.basename(file)} has no video to join`);
+  throw new Error(`${name} has no video to join`);
 }
 
 /** Pieces read or rewritten at once before a join. */
 const JOIN_READERS = 8;
+
+/** `act` on each item, a few at once. When one fails, those under way end first: nothing still writes when the caller cleans up. */
+async function eachOf<T>(items: readonly T[], act: (item: T, index: number) => Promise<void>): Promise<void> {
+  let next = 0;
+  const reader = async () => { for (let i = next++; i < items.length; i = next++) await act(items[i]!, i); };
+  const ended = await Promise.allSettled(Array.from({length: Math.min(JOIN_READERS, items.length)}, reader));
+  const failure = ended.find((e): e is PromiseRejectedResult => e.status === 'rejected');
+  if (failure) throw failure.reason;
+}
+
+async function timescalesOf(files: readonly string[]): Promise<number[]> {
+  const timescales = new Array<number>(files.length);
+  await eachOf(files, async (file, index) => { timescales[index] = await timescaleOf(file); });
+  return timescales;
+}
 
 /**
  * The pieces, all in one time base: concat reads every file's timestamps in
  * the first one's, so a mix plays some pieces too slow and jumps back after
  * them (#416). Remotion writes a segment drawn alone at 1/90000, FFmpeg's
  * split those of a run at 1/15360. The pieces outside the commonest time base
- * are rewritten in it beside the others (`rewritten`), their packets copied;
- * the pieces themselves are left as they are.
+ * (the finest of those as common) are rewritten in it beside the others
+ * (`rewritten`), their packets copied; the pieces themselves are left as they are.
  */
 async function inOneTimeBase(files: readonly string[], work: string): Promise<{files: string[]; rewritten: string[]}> {
-  const eachOf = async (indices: readonly number[], act: (index: number) => Promise<void>) => {
-    let next = 0;
-    const reader = async () => { while (next < indices.length) await act(indices[next++]!); };
-    // Settled, not only failed: nothing still writes when the caller cleans up.
-    const ended = await Promise.allSettled(Array.from({length: Math.min(JOIN_READERS, indices.length)}, reader));
-    const failure = ended.find((e): e is PromiseRejectedResult => e.status === 'rejected');
-    if (failure) throw failure.reason;
-  };
-  const timescales = new Array<number>(files.length);
-  await eachOf(files.map((_, index) => index), async (index) => { timescales[index] = await timescaleOf(files[index]!); });
+  const timescales = await timescalesOf(files);
   const counts = new Map<number, number>();
   for (const timescale of timescales) counts.set(timescale, (counts.get(timescale) ?? 0) + 1);
   if (counts.size <= 1) return {files: [...files], rewritten: []};
-  const [common] = [...counts].reduce((a, b) => (b[1] > a[1] ? b : a));
+  const [common] = [...counts].reduce((a, b) => (b[1] > a[1] || (b[1] === a[1] && b[0] > a[0]) ? b : a));
   const others = timescales.flatMap((timescale, index) => (timescale === common ? [] : [index]));
   const even = files.map((file, index) => (timescales[index] === common ? file : path.join(work, `rebased-${index}.mp4`)));
   const rewritten = others.map((index) => even[index]!);
