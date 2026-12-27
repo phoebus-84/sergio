@@ -1034,8 +1034,8 @@ nothing is written; where it could not be written after, what was there is back,
 record was not where it could not be put back. A `200` or a `201` says that both are written.
 
 The agent's credential is refused `403 operator` (`FileRefusal`) what is a person's: a film unit's
-`artifacts/cut-record.json`, a reference picture's record, a `settings.yaml` that would change
-`agent.mode`, by any path that leads there; `film.yaml` made or removed in a project that is there; a
+`artifacts/cut-record.json`, a reference picture's record, a unit's review thread
+(`reviews/<id>.json`), a `settings.yaml` that would change `agent.mode`, by any path that leads there; `film.yaml` made or removed in a project that is there; a
 unit that holds a cut's record, or something guarded kept through a link, moved to a place of
 another kind; and a folder moved to where a unit is read with one of these, or a record of the
 engine's, in it. The message says what to do instead.
@@ -1575,10 +1575,25 @@ by a client with `validateReviewThread` from
 |---|---|
 | `GET …/episodes/:episode/reviews` | `ReviewThreadList`: `{ threads }`, the unit's threads and those written where threads went before layout 2, each once. A file of `reviews/` that is not a thread is not listed |
 | `GET …/reviews/:threadId` | `ReviewThread`; `404 THREAD_NOT_FOUND` for none by that id, `500 INTERNAL` for a file that is there and is not a thread |
-| `POST …/reviews` | `{ anchor, body? }` · `201` `ReviewThread`, with one `operator` message `open` when there is a body; a unit that is not there is refused 404 (ADR-0079) and nothing is made |
-| `POST …/reviews/:threadId/messages` | `{ author, body, status?, agentStatus? }` · `201` `ReviewMessageAdded`: `{ thread, message }` |
-| `PATCH …/reviews/:threadId/messages/:messageId` | `{ status?, agentStatus?, body? }` · `ReviewThread`; `404 MESSAGE_NOT_FOUND` |
+| `POST …/reviews` | `{ anchor, body? }` · `201` `ReviewThread`, with one message `open` when there is a body; a unit that is not there is refused 404 (ADR-0079) and nothing is made |
+| `POST …/reviews/:threadId/messages` | `{ body, status?, agentStatus? }` · `201` `ReviewMessageAdded`: `{ thread, message }`. An `author` in the body is taken and ignored |
+| `PATCH …/reviews/:threadId/messages/:messageId` | `{ status?, agentStatus?, body? }` · `ReviewThread`; `404 MESSAGE_NOT_FOUND`; `403 NOT_THE_AUTHOR` for a `body` sent with another credential than its author's: nothing of the request is made |
 | `PATCH …/reviews/:threadId/resolve` | `ReviewThread`, every message `resolved` |
+
+A message is of whoever's credential sent it: `operator`, a person, with the
+operator's key; `pi`, the agent, with the gateway's token. A client that has
+only the token writes as the agent, and what it answers does not call the
+agent, nor does a thread it opens. The words of a message are changed with its author's credential alone;
+`status` and `agentStatus`, and resolving a thread, with either. A message
+keeps the author it was stored with. The thread's file is a
+person's to change, move or delete by the file routes (`403 operator` for the
+agent's credential); a unit renamed or deleted whole takes its threads with it.
+No stage makes one, nor any other person's file or record of the engine's: a
+completion that names one among its `outputs` fails with the reason, and one in a
+folder it names is left out of the take. A take chosen or replaced leaves such a
+file as it is, and the outcome's `reason` says which. A render that a golden
+reference names is put back with its take as any file of it, and is not taken away
+for a take that does not have it.
 
 A thread is `{ id, anchor, episodeSlug, messages, createdAt, updatedAt }`:
 `anchor` is a string, `<kind>/<target>` (`render/<file>`, `script/scene-3`,
@@ -2199,6 +2214,7 @@ Uploads are multipart and capped on their own.
 | `SERIES_NOT_FOUND` · `SCENE_NOT_FOUND` | 404 | A series, or a film's scene, that is not there (#200) |
 | `EPISODE_NOT_FOUND` · `SHOT_NOT_FOUND` | 404 | An episode, or a scene's shot, that is not there (#200) |
 | `THREAD_NOT_FOUND` · `MESSAGE_NOT_FOUND` | 404 | A review thread, or a message of one, that is not there, with `details.threadId` (and `details.messageId`) |
+| `NOT_THE_AUTHOR` | 403 | Other words for a message of a review thread, with another credential than its author's, with `details.threadId` and `details.messageId` |
 | `TOO_MANY_REQUESTS` | 429 | Asked too often; `retryable` |
 | `VALIDATION` | 400 | Request body/param validation failure |
 | `BAD_REQUEST` | 400 | Invalid request (e.g. path outside library roots, a body that is not JSON; a film's shot named without its scene, with `details.reason: "SHOT_OUTSIDE_SCENE"`); also any other 4xx a refusal carries, with that status |
