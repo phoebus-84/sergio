@@ -14,6 +14,8 @@ async function makeApp() {
   const root = await mkdtemp(join(tmpdir(), "gw-reviews-"));
   roots.push(root);
   const app = Fastify();
+  // Asked with the operator's key, as the server's own hook would say; review-authors.test.ts asks with either.
+  app.decorateRequest("principal", "operator");
   registerReviewRoutes(app, { root });
   await app.ready();
   return { app, root };

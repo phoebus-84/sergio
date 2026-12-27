@@ -18,9 +18,9 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import * as path from "node:path";
-import { CONTAINERS } from "./layout.mjs";
-import { PRICE_FILES, REFERENCES_DIR, REFERENCE_SUFFIX, RENDER_DIR, engineRecordAt, guardedName } from "./engine-records.mjs";
-import { realPathOf } from "./file-place.mjs";
+import { CONTAINERS, FILM_MANIFEST } from "./layout.mjs";
+import { PRICE_FILES, REFERENCES_DIR, REFERENCE_SUFFIX, RENDER_DIR, engineRecordAt, guardedName, isThreadPlace } from "./engine-records.mjs";
+import { realPathOf, rendersNamedIn } from "./file-place.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
 import { budgetChange, settingsNow, textHeld } from "./budget-said.mjs";
 import { UNCOUNTED, isCounted, movesRead, whichLibrary } from "./library-moves.mjs";
@@ -237,6 +237,7 @@ const PERSONS = {
   "cut-record": "the record a cut is held to",
   "reference-picture": "the record of a reference picture, which says whether it may be used",
   prices: "where a person says what is paid",
+  "review-thread": "a review thread, with what a person said in it (ADR-0080): read it, and answer them in the conversation",
 };
 
 const refusal = (record, named) => (isPersons(record)
@@ -308,8 +309,47 @@ function byName(look, real) {
   const [outer, inner] = CONTAINERS[film ? "film" : "channel"];
   if (names.at(-1) === "settings.yaml" && (parts.length === 2 || (parts[1] === outer && (parts.length === 4 || (parts.length === 6 && parts[3] === inner))))) return "settings";
   if (parts.length === 2 && names[0] === RENDER_DIR && PRICE_FILES.includes(names[1])) return "prices";
+  if (isThreadPlace(parts, film)) return "review-thread";
   if (film && names.at(-1) === "cut-record.json" && names.at(-2) === "artifacts" && [3, 5, 7].includes(parts.length)) return "cut-record";
   return null;
+}
+
+/**
+ * What each of `files` is, whoever asks, by the same names a door goes by
+ * (`byName`, `guardedAt`): the engine's record or the person's file it is, by
+ * its own name or by a link that leads to it;
+ * `film-manifest` for what makes a project a film, and `reference-source` for a
+ * render that a golden reference of its series names. Null for any other. For
+ * what puts in place, or takes away, files that somebody else named: a stage's
+ * takes. Nothing is refused here, and nothing written.
+ */
+export async function heldFiles(root, files) {
+  if (files.length === 0) return [];
+  const look = await guardedNames(root, null, null, { touches: files });
+  const { disk } = look;
+  const spelled = (name) => (disk.folds ? guardedName(name) : name);
+  const renders = new Map();
+  const named = async (series) => {
+    if (!renders.has(series)) renders.set(series, await rendersNamedIn(series, disk.folds));
+    return renders.get(series);
+  };
+  const held = async (file) => {
+    const asked = path.resolve(file);
+    const entry = path.join(await realPathOf(path.dirname(asked)), path.basename(asked));
+    for (const place of new Set([entry, await realPathOf(asked)])) {
+      const record = byName(look, place) ?? guardedAt(look, place)[0]?.record;
+      if (record) return record;
+      const parts = disk.holds(look.root, place) ? place.split(path.sep).slice(look.root.split(path.sep).length) : [];
+      // Of any folder of a project, as for the agent's budget (askForBudget): one set aside is a level's again when it is renamed.
+      if (parts.length > 1 && guardedName(parts.at(-1)) === "settings.yaml") return "settings";
+      if (parts.length === 2 && guardedName(parts[1]) === FILM_MANIFEST) return "film-manifest";
+      if (parts.length === 7 && spelled(parts[5]) === "output" && (await named(path.join(look.root, ...parts.slice(0, 3)))).get(spelled(parts[4]))?.includes(spelled(parts[6]))) return "reference-source";
+    }
+    return null;
+  };
+  const found = [];
+  for (const file of files) found.push(await held(file));
+  return found;
 }
 
 /**

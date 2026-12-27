@@ -219,17 +219,11 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
       return;
     }
     // For review events, trigger Pi to read the journal and respond.
-    // Only trigger on thread creation and on operator comments; pi's own
-    // comments are echoed back through the bus and must not re-trigger a turn.
-    if (update.type === "review-reply" && update.author !== "operator") {
-      return;
-    }
-    if (update.type === "review-new" || update.type === "review-reply") {
+    const words = reviewWords(update);
+    if (words !== null) {
       try {
         // sendUserMessage always triggers a turn (unlike sendMessage with nextTurn)
-        pi.sendUserMessage?.(`New review activity just arrived: ${update.message}. Please call pva_journal to read the latest reviews and respond to the operator's feedback.`, {
-          deliverAs: "followUp",
-        });
+        pi.sendUserMessage?.(words, { deliverAs: "followUp" });
       } catch { /* best-effort */ }
     }
     // For stage completions, notify Pi via sendMessage (triggers a context-aware turn)
@@ -426,6 +420,18 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
 }
 
 // ── Gateway event processing ────────────────────────────────────────────────
+
+/**
+ * What the agent is told of review activity, or null when it is told nothing:
+ * its own answers come back through the bus and start no turn. The event of a
+ * thread opened does not say who opened it, so the words do not either.
+ */
+export function reviewWords(update: { type: string; message: string; author?: string }): string | null {
+  const arrived = `New review activity just arrived: ${update.message}. Please call pva_journal to read the latest reviews`;
+  if (update.type === "review-new") return `${arrived} and respond to what a person said there; if you opened it yourself, there is nothing to answer.`;
+  if (update.type === "review-reply" && update.author === "operator") return `${arrived} and respond to the operator's feedback.`;
+  return null;
+}
 
 /**
  * Process a gateway event and update production state accordingly.
