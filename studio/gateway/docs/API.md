@@ -1350,7 +1350,8 @@ sentence `stateReason`, a stage carries:
   has not completed), `attendance` (a person has to take it), `review` (a
   review is outstanding, on a stage it depends on or on its own work, or the
   review gate could not be asked), `budget` (no budget guard, or the guard
-  refuses), `stale` (what it was built on changed after it ran),
+  refuses: `budgetRefusal` then has the ledger's own code, `BUDGET_EXHAUSTED`, or
+  `BUDGET_UNREADABLE` with the `level` and the `file` a person has to mend), `stale` (what it was built on changed after it ran),
   `retry-limit` (a failed stage that may not be retried), `spec-sent-back` (it
   is built from a spec a person sent back, ADR-0107). Absent when
   nothing holds it, and when the stages follow a series episode's files
@@ -1418,7 +1419,7 @@ A spec-driven episode's stages follow its files (`source: "files"`) and no claim
 completes them, so its status says where that review stands in the stage's
 `review`: `state` (`unreviewed`, `requested`, `approved`, `rejected`, `changed`,
 `invalid`, `unverifiable`), the last `decision` with its `at`, `origin` and
-`note`, a `reason`, `reviewOf`, what to send back with a decision, and `files`,
+`note`, a `reason` with its `reasonCode` and the engine's own words alone in `detail`, `reviewOf`, what to send back with a decision, and `files`,
 each with its revision as the file routes answer it: a client shows the spec at
 that revision and sends that `reviewOf`. The status is asked again when the two
 differ. A spec nobody was asked about is `completed` when its file is; one that
@@ -1428,14 +1429,16 @@ was sent back, asked about, or changed since it was decided on is
 A spec changed after a decision writes no line in the journal: it is said as
 `review.invalidated` (`unit`, `stageId`, `code`, `changed` or `invalid`,
 `decision?`, `at?`, `reason`). A decision on a spec with placeholders left, or
-that does not load, is `blocked` with the reason.
+that does not load, is `blocked` with the reason and `reasonCode: "unfinished"`; one
+on a stage that a run holds for a moment is `blocked`, `stage-held`: it may be sent again.
 
 **A spec sent back holds the building of its episode**
 ([ADR-0107](../../../docs/adr/0107-a-spec-sent-back-holds-the-building-of-its-episode.md)) until a
 person approves it: an edit of the spec, a request for its review, the agent's approval, another
 pipeline or another name for the episode does not free it. While it holds, the status' `data` and its
 `spec` stage have `hold` (`SpecHold` of the contracts): `code` `spec-sent-back`, `unit`, `stage`,
-`origin` (`human`), `at`, `note?`, `reviewOf?`, the `stages` and the `tools` held, and `message`, a
+`origin` (`human`), `at`, `note?`, `reviewOf?`, the `stages` and the `tools` held, `lapsed?`, why an approval given since does not
+count (`{ why: "unverified" }`, or `{ why: "renamed", as }`: the spec's `episodeRef` has then to name the episode as it is now before it can be approved), and `message`, a
 sentence to show. A client offers no build then, and says why.
 
 - `POST …/stages/spec/approve`, with the operator's key and the hold's `reviewOf`, frees it. It is taken
