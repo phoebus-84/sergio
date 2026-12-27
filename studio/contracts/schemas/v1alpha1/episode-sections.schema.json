@@ -1,0 +1,357 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.studio.video/v1alpha1/episode-sections.schema.json",
+  "title": "The sections of an episode, each a file of its own, over the gateway",
+  "description": "What the gateway answers of the sections an episode's timeline has and of the file each was rendered to (`GET {unit}/sections`, ADR-0117). The agent's tool `pva_episode_sections` answers the same document in `details`. What is refused is gateway-error.schema.json's `GatewayError`. It carries no `apiVersion` or `kind`.",
+  "$defs": {
+    "SectionState": {
+      "enum": [
+        "current",
+        "stale",
+        "failed",
+        "missing"
+      ],
+      "description": "`current`: its file is what would be drawn now. `stale`: there is something at its name, and it is not, or that is not known. `failed`: its last render failed or was cut short, and what it was to make is what is to be made still; the file from before, if any, is there. `missing`: it has no file."
+    },
+    "SectionReason": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message"
+      ],
+      "description": "Why a section is not current.",
+      "properties": {
+        "code": {
+          "enum": [
+            "not-rendered",
+            "spec",
+            "style",
+            "picture",
+            "narration",
+            "kit",
+            "format",
+            "engine",
+            "file",
+            "record",
+            "timeline",
+            "interrupted",
+            "error"
+          ],
+          "description": "`not-rendered`: it has no file; `spec`: what is shown in it changed; `style`: another release of the series' template draws it otherwise; `picture`: a picture or a clip under it is another file; `narration`: the narration under it was made again, moved or cut; `kit`: the code of a kit changed; `format`: the size or the frame rate of the picture changed; `engine`: the code of Sergio that draws changed; `file`: the file at its name is not the one that was rendered, or is no file of its own; `record`: nothing that can be read says what its file was made from; `timeline`: the episode cannot be compiled as it is; `interrupted`: its last render was cut short; `error`: its last render failed."
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The same with what it is of. A sentence a person reads."
+        }
+      }
+    },
+    "SectionFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "bytes",
+        "hash",
+        "frames",
+        "madeAt",
+        "by"
+      ],
+      "description": "The file at a section's name.",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^output/sections/[^/]+\\.mp4$",
+          "description": "In the unit's folder: what a clip of a cut cites. The same from one render to the next."
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "hash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "Of its bytes. Another once the section is rendered again."
+        },
+        "frames": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How many it has; null when no record says it."
+        },
+        "madeAt": {
+          "oneOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When it was rendered; null when no record says it."
+        },
+        "by": {
+          "oneOf": [
+            {
+              "enum": [
+                "human",
+                "agent"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who asked for it; null when no record says it."
+        }
+      }
+    },
+    "OwnSound": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "item",
+        "kit"
+      ],
+      "description": "An item whose kit plays a sound of its own: it is in no section's file, and on no audio track of the timeline.",
+      "properties": {
+        "item": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kit": {
+          "type": "string",
+          "minLength": 1,
+          "description": "`name@version`."
+        }
+      }
+    },
+    "EpisodeSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "from",
+        "duration",
+        "state",
+        "rendering",
+        "reasons",
+        "file",
+        "ownSound"
+      ],
+      "description": "One part of the episode. The parts laid end to end are the episode, frame for frame.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The section's id in the timeline; `before-<id>` and `after-<id>` for the frames that are in no section, `whole` for a timeline that has none."
+        },
+        "title": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its chapter's, when it has one."
+        },
+        "from": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where it starts in the episode now, in frames; null while the episode cannot be compiled."
+        },
+        "duration": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How long it is now, in frames; null while the episode cannot be compiled."
+        },
+        "state": {
+          "$ref": "#/$defs/SectionState"
+        },
+        "rendering": {
+          "type": "boolean",
+          "description": "One is being made now. `state` is of the file that is there meanwhile."
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SectionReason"
+          },
+          "description": "Why it is not `current`; none when it is."
+        },
+        "file": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/SectionFile"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null when there is none, or when what is at its name is no file of its own."
+        },
+        "ownSound": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OwnSound"
+          }
+        }
+      }
+    },
+    "EpisodeSections": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "fps",
+        "width",
+        "height",
+        "durationInFrames",
+        "sections",
+        "leftOver",
+        "problems"
+      ],
+      "description": "`GET {unit}/sections`: the parts of the episode in order, and where the file of each stands. Reading changes nothing.",
+      "properties": {
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey"
+        },
+        "fps": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "height": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "durationInFrames": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The episode's length; null, as the three before it, while it cannot be compiled."
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EpisodeSection"
+          },
+          "description": "In the episode's order. While it cannot be compiled, those that have a file, none of them `current`."
+        },
+        "leftOver": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "bytes"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "description": "Files of sections the episode no longer has. A person frees them with the unit's space."
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "message",
+              "path"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "minLength": 1
+              },
+              "message": {
+                "type": "string",
+                "minLength": 1
+              },
+              "path": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "description": "Why the episode cannot be compiled as it is; none when it can."
+        }
+      }
+    }
+  }
+}

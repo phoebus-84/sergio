@@ -7,9 +7,10 @@
 import type { EntryId, UnitKey, AgentEntry } from "./agent-session.js";
 import type { StageState, RenderQuality } from "./library-answers.js";
 import type { Origin, JournalEvent } from "./journal-event.js";
+import type { SectionState } from "./episode-sections.js";
 import type { ToolKind, ToolName, ToolRunId } from "./tool-runs.js";
 
-export type GatewayEvent = Connected | FileChanged | ArtifactWritten | UnitCreated | ProxyReady | ProxyFailed | StageStarted | StageCompleted | StageFailed | StageChanged | StageClaimLapsed | StageTakeSelected | ReviewRequested | ReviewAnswered | ReviewInvalidated | CutChanged | JournalAppended | UnitManifestChanged | UnitControlChanged | RenderStarted | RenderProgress | RenderCompleted | RenderFailed | ToolRunStarted | ToolRunProgress | ToolRunCompleted | ToolRunFailed | StyleRenewed | PinChanged | ThreadCreated | MessageAdded | MessageUpdated | ThreadResolved | IntentReceived | IntentFailed | SessionEntry | SessionCreated | SessionClosed | PiStateChanged | AgentTurnStarted | ClaudeSessionReady | AgentSaid | AgentToolStarted | AgentToolEnded | AgentTurnCancelled | AgentTurnEnded | AgentError | UiRequest | PiStderr | TurnRecording;
+export type GatewayEvent = Connected | FileChanged | ArtifactWritten | UnitCreated | ProxyReady | ProxyFailed | StageStarted | StageCompleted | StageFailed | StageChanged | StageClaimLapsed | StageTakeSelected | ReviewRequested | ReviewAnswered | ReviewInvalidated | CutChanged | SectionsChanged | JournalAppended | UnitManifestChanged | UnitControlChanged | RenderStarted | RenderProgress | RenderCompleted | RenderFailed | ToolRunStarted | ToolRunProgress | ToolRunCompleted | ToolRunFailed | StyleRenewed | PinChanged | ThreadCreated | MessageAdded | MessageUpdated | ThreadResolved | IntentReceived | IntentFailed | SessionEntry | SessionCreated | SessionClosed | PiStateChanged | AgentTurnStarted | ClaudeSessionReady | AgentSaid | AgentToolStarted | AgentToolEnded | AgentTurnCancelled | AgentTurnEnded | AgentError | UiRequest | PiStderr | TurnRecording;
 
 export type EventId = string;
 
@@ -177,6 +178,16 @@ export interface CutChangedData {
   by: "human" | "agent" | "file";
   /** How the gateway wrote it: an edit of the cut, an assembly from what is under the unit, or a step of its history taken back or done again (ADR-0112). Absent with `by: "file"`. */
   change?: "edit" | "assemble" | "undo" | "redo";
+}
+
+export interface SectionsChangedData {
+  unit: UnitKey;
+  sections: ({
+    id: string;
+    /** Null for a section the episode no longer has. */
+    state: SectionState | null;
+    rendering: boolean;
+  })[];
 }
 
 export interface UnitChangedData {
@@ -683,6 +694,17 @@ export interface CutChanged {
   "type": "cut.changed";
   timestamp: Timestamp;
   data: CutChangedData;
+  /** The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself). */
+  episodeSlug: string;
+}
+
+export interface SectionsChanged {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pipeline";
+  "type": "sections.changed";
+  timestamp: Timestamp;
+  data: SectionsChangedData;
   /** The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself). */
   episodeSlug: string;
 }

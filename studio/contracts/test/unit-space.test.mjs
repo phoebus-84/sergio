@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, fork } from "node:child_process";
 import { readFileSync, readdir as list } from "node:fs";
-import fsp, { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import fsp, { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -13,7 +13,8 @@ import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import { AT_ONCE } from "../src/disk-gate.mjs";
 import { deleteFile, restoreFile, writeFiles } from "../src/file-history.mjs";
-import { withLibraryLocks } from "../src/file-locks.mjs";
+import { sectionsHold } from "../src/engine-records.mjs";
+import { withLibraryLocks, withNameHeld } from "../src/file-locks.mjs";
 import { listRevisions, noLongerKept } from "../src/file-revisions.mjs";
 import { appendJournalEvent, parseJournal } from "../src/journal.mjs";
 import { isJournalEvent } from "../src/journal-answers.mjs";
@@ -123,6 +124,52 @@ test("a film's space is its own with its scenes' and its shots'; a shot's is its
   assert.equal(await unitSpace(at.root, { ...SHOT, episode: "none" }), null);
   await mkdir(path.join(at.root, "lessons/sources/harbour"), { recursive: true });
   held("UnitSpace", await sourceSpace(at.root, "lessons", "harbour"));
+});
+
+test("the files of an episode's sections are counted, can be made again, and go when a person asks", async (t) => {
+  const at = await library(t);
+  await at.put(EPISODE, "output/sections/opening.mp4", "xxxxxxxx");
+  await at.put(EPISODE, ".cut/sections/opening~0123456789abcdef.json", "{}");
+  await at.put(EPISODE, ".cut/sections/opening~attempt.json", "{}");
+  await at.put(EPISODE, "output/sections/gone.mp4", "xxxx"); // of a section the episode has no more
+  await at.put(EPISODE, ".cut/sections/gone~0123456789abcdef.json", "{}");
+  await at.put(EPISODE, "output/sections/by-hand.mp4", "someone's own");
+  await at.put(EPISODE, "output/sections/notes.txt", "mine");
+  await at.put(EPISODE, "output/render-1.mp4", "the episode's");
+  const space = await unitSpace(at.root, EPISODE);
+  held("UnitSpace", space);
+  assert.deepEqual([space.sections.files, space.sections.bytes, space.sections.citedByCut, space.sections.again.possible], [2, 12, null, true]);
+  assert.match(space.sections.again.how, /no money.*the time its render takes/);
+  assert.deepEqual(space.strays.map(({ what, of, path: name }) => [what, of, name]).sort(), ["by-hand.mp4", "notes.txt"].map((name) => ["sections", "lessons/physics/tides", `output/sections/${name}`]));
+  const before = await everything(at.root);
+  const planned = await at.plan(EPISODE, { sections: true });
+  held("SpaceFreed", planned);
+  assert.deepEqual([planned.sections.files, planned.sections.bytes, planned.bytes], [2, 12, 12]);
+  assert.deepEqual(await everything(at.root), before);
+  assert.equal((await at.free(EPISODE, {})).sections, null, "not asked, they stay");
+  // One being made is not taken from under who makes it.
+  await withNameHeld(at.root, sectionsHold(await realpath(at.dirOf(EPISODE))), async () => {
+    const left = await at.free(EPISODE, { sections: true });
+    held("SpaceFreed", left);
+    assert.deepEqual([left.sections.files, left.skipped], [0, [{ what: "sections", unit: planned.unit, why: "busy" }]]);
+  }, () => new Error("held"));
+  const freed = await at.free(EPISODE, { sections: true });
+  held("SpaceFreed", freed);
+  assert.deepEqual(freed.sections, planned.sections);
+  assert.deepEqual(Object.keys(await everything(path.join(at.dirOf(EPISODE), "output"))).map((file) => path.basename(file)).sort(), ["by-hand.mp4", "notes.txt", "render-1.mp4"]);
+  assert.deepEqual((await at.lines(EPISODE)).map(({ data }) => data.sections), [{ files: 2, bytes: 12 }]);
+  assert.deepEqual((await readdir(path.join(at.dirOf(EPISODE), ".cut/sections"))).length, 3, "the records stay, and say what was freed");
+});
+
+test("a folder of sections, or of renders, that is a link is none of the engine's: it is not counted, and nothing in it goes", async (t) => {
+  const at = await library(t);
+  await at.put(EPISODE, "elsewhere/sections/opening.mp4", "xxxxxxxx");
+  await at.put(EPISODE, ".cut/sections/opening~0123456789abcdef.json", "{}");
+  const dir = at.dirOf(EPISODE);
+  await symlink(path.join(dir, "elsewhere"), path.join(dir, "output"), "junction");
+  assert.equal((await unitSpace(at.root, EPISODE)).sections.files, 0);
+  assert.equal((await at.free(EPISODE, { sections: true })).sections.files, 0);
+  assert.equal(await readFile(path.join(dir, "elsewhere/sections/opening.mp4"), "utf-8"), "xxxxxxxx");
 });
 
 for (const [name, unit] of EVERY) {
