@@ -14,6 +14,15 @@ export type StageState = "pending" | "runnable" | "running" | "blocked" | "faile
 
 export type StageReasonCode = "dependencies" | "attendance" | "review" | "budget" | "stale" | "stale-upstream" | "completed" | "retry-limit" | "operator" | "changed" | "holder" | "spec-sent-back";
 
+export interface BudgetRefusal {
+  /** `BUDGET_EXHAUSTED`: it is used up. `BUDGET_UNREADABLE`: a file that says what may be spent, or what was, is there and cannot be read; a person has to mend it, and asking again changes nothing. */
+  code: string;
+  /** Of a `BUDGET_UNREADABLE`: whose file it is. It may be a level above the unit, whose own files are then fine. */
+  level?: "episode" | "series" | "channel" | "shot" | "scene" | "film" | "library";
+  /** And which, by its path inside the library. */
+  file?: string;
+}
+
 export interface SpecHold {
   code: "spec-sent-back";
   /** `<channel>/<series>/<episode>`. */
@@ -102,6 +111,8 @@ export interface StageStatusReport {
   /** Why the stage is in its state, a sentence to show; absent when there is nothing to say. */
   stateReason?: string;
   stateReasonCode?: StageReasonCode;
+  /** With `stateReasonCode: budget`: which refusal of the budget it is. */
+  budgetRefusal?: BudgetRefusal;
   /** The stage declares `autopilot: false`: a person has to take it. */
   attended?: true;
   claimKind?: ClaimKind;
@@ -140,6 +151,8 @@ export interface StageOutcome {
   /** Why, a sentence to show. */
   reason?: string;
   reasonCode?: StageReasonCode;
+  /** With `reasonCode: budget`: which refusal of the budget it is. */
+  budgetRefusal?: BudgetRefusal;
   claimKind?: ClaimKind;
   /** On a decision refused as `changed`: what a review of the stage is about now. */
   reviewOf?: ReviewOf;

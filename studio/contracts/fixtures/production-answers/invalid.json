@@ -6,6 +6,8 @@
   {"name": "a stage that says a field the runtime does not", "definition": "StageStatusReport", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/blockedReason", "value": "x"}]},
   {"name": "a stage with no state", "definition": "StageStatusReport", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/state"}]},
   {"name": "a stage held for a reason there is not", "definition": "StageStatusReport", "base": 1, "code": "enum", "patch": [{"op": "replace", "path": "/stateReasonCode", "value": "mood"}]},
+  {"name": "a budget at fault at a level there is not", "definition": "StageStatusReport", "base": 9, "code": "enum", "patch": [{"op": "replace", "path": "/budgetRefusal/level", "value": "season"}]},
+  {"name": "a refusal of the budget with no code", "definition": "StageStatusReport", "base": 9, "code": "required", "patch": [{"op": "remove", "path": "/budgetRefusal/code"}]},
   {"name": "a stage attended as false", "definition": "StageStatusReport", "base": 2, "code": "const", "patch": [{"op": "replace", "path": "/attended", "value": false}]},
   {"name": "a lease in a state there is not", "definition": "StageStatusReport", "base": 2, "code": "enum", "patch": [{"op": "replace", "path": "/lease/state", "value": "stolen"}]},
   {"name": "a lease that lapses at no time a clock gives", "definition": "StageStatusReport", "base": 2, "code": "format", "patch": [{"op": "replace", "path": "/lease/expiresAt", "value": "soon"}]},

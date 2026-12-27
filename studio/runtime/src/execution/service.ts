@@ -50,7 +50,7 @@ import { propagate } from "../staleness/index.js";
 import type {
   EpisodeRef, EpisodeStatus, ExecutionError, ExecutionServiceOptions, StageStatusReport,
   StageState, CompleteInput, DispatchContext, StageOutcome, ReviewVerdict, ReviewInput, Principal, ReviewContext,
-  OutcomeStatus, SelectInput, EpisodeTakes, StageTakesReport, StageReasonCode, ClaimKind, ClaimOptions,
+  OutcomeStatus, SelectInput, EpisodeTakes, StageTakesReport, StageReasonCode, BudgetRefusal, ClaimKind, ClaimOptions,
   StageEvidenceVerdict, StageReviewReport,
 } from "./types.js";
 
@@ -166,6 +166,9 @@ function noBudgetGuardRefusal(stageId: string): string {
 function budgetRefusal(stageId: string, message: string): string {
   return `budget refused "${stageId}": ${message}`;
 }
+
+/** The guard's refusal as an answer carries it, its sentence apart. */
+const budgetRefusalSaid = ({ code, level, file }: BudgetRefusal): BudgetRefusal => ({ code, ...(level ? { level } : {}), ...(file ? { file } : {}) });
 
 /** The refusal a stage at its retry limit earns — the same sentence from `claim` and `status`. */
 function retryLimitRefusal(stageId: string, failures: number, limit: number): string {
@@ -588,11 +591,11 @@ export class ExecutionService {
     // polled status mints nothing by asking.
     const budgetRefusalOf = async (
       stage: ResolvedStage, attemptNumber: number,
-    ): Promise<{ reason: string; code: StageReasonCode } | null> => {
+    ): Promise<{ reason: string; code: StageReasonCode; budget?: BudgetRefusal } | null> => {
       if (!this.options.budget) return { reason: noBudgetGuardRefusal(stage.definition.id), code: "budget" };
       try {
         const permitted = await this.options.budget.maySpend(stage, { episodeDir, ref, attemptNumber, log: () => {} });
-        return permitted.ok ? null : { reason: budgetRefusal(stage.definition.id, permitted.error.message), code: "budget" };
+        return permitted.ok ? null : { reason: budgetRefusal(stage.definition.id, permitted.error.message), code: "budget", budget: budgetRefusalSaid(permitted.error) };
       } catch (e) {
         return { reason: budgetRefusal(stage.definition.id, e instanceof Error ? e.message : String(e)), code: "budget" };
       }
@@ -613,6 +616,7 @@ export class ExecutionService {
       // described by what the journal already recorded.
       let stateReason: string | null = null;
       let stateReasonCode: StageReasonCode | null = null;
+      let refusedBudget: BudgetRefusal | undefined;
       if (instance.status === "pending") {
         try {
           const refusal = await this.whyBlocked(stage, stages, derived, stale, episodeDir, reviewCtx, hold, verdicts, principal);
@@ -637,7 +641,7 @@ export class ExecutionService {
         // status no longer mints anything by asking.
         if (!stateReason) {
           const refused = await budgetRefusalOf(stage, instance.attempts.length + 1);
-          if (refused) ({ reason: stateReason, code: stateReasonCode } = refused);
+          if (refused) ({ reason: stateReason, code: stateReasonCode, budget: refusedBudget } = refused);
         }
       }
 
@@ -703,7 +707,7 @@ export class ExecutionService {
         // claim's order: the gates (an attended stage the agent may not take,
         // #218), the budget guard, then its retry limit (#235), with the
         // sentence the claim gives.
-        let refusal: { reason: string; code: StageReasonCode } | null = null;
+        let refusal: { reason: string; code: StageReasonCode; budget?: BudgetRefusal } | null = null;
         try {
           refusal = await this.whyBlocked(stage, stages, derived, stale, episodeDir, reviewCtx, hold, verdicts, principal);
         } catch {
@@ -715,6 +719,7 @@ export class ExecutionService {
         if (refusal) {
           stateReason = refusal.reason;
           stateReasonCode = refusal.code;
+          refusedBudget = refusal.budget;
         } else if (failures >= DEFAULT_ENGINE_CONFIG.maxAttempts &&
             !currentRetryGrant(events.value, episodeSlug(ref), stage, engine, this.options.operatorKey)) {
           stateReason = retryLimitRefusal(stage.definition.id, failures, DEFAULT_ENGINE_CONFIG.maxAttempts);
@@ -769,6 +774,7 @@ export class ExecutionService {
         ...(gaps.length > 0 ? { gaps } : {}),
         ...(stateReason ? { stateReason } : {}),
         ...(stateReason && stateReasonCode ? { stateReasonCode } : {}),
+        ...(stateReason && stateReasonCode === "budget" && refusedBudget ? { budgetRefusal: refusedBudget } : {}),
         ...(stage.definition.gates.autopilot ? {} : { attended: true as const }),
         ...(claimKind ? { claimKind } : {}),
         ...(reviewOf ? { reviewOf } : {}),
@@ -1134,10 +1140,10 @@ export class ExecutionService {
     }
 
     const stageId = stage.definition.id;
-    const blocked = (reason: string, reasonCode?: StageReasonCode): Result<ClaimInternal, ExecutionError> =>
+    const blocked = (reason: string, reasonCode?: StageReasonCode, budget?: BudgetRefusal): Result<ClaimInternal, ExecutionError> =>
       ok({
         outcome: {
-          stageId, status: "blocked", reason, ...(reasonCode ? { reasonCode } : {}),
+          stageId, status: "blocked", reason, ...(reasonCode ? { reasonCode } : {}), ...(budget ? { budgetRefusal: budget } : {}),
           outputs: [], durationMs: Date.now() - startedAt, dryRun: opts.dryRun,
         },
         episodeDir,
@@ -1270,7 +1276,7 @@ export class ExecutionService {
     }
     const permitted = await this.options.budget.maySpend(stage, ctx);
     if (!permitted.ok) {
-      return blocked(budgetRefusal(stageId, permitted.error.message), "budget");
+      return blocked(budgetRefusal(stageId, permitted.error.message), "budget", budgetRefusalSaid(permitted.error));
     }
 
     // ── The state the stage is actually in ────────────────────────────────

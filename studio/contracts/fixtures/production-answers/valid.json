@@ -605,6 +605,30 @@
         ],
         "message": "the spec of sample/poetry/morning was sent back (\"Shorter.\"), so nothing is built from it"
       }
+    },
+    {
+      "stageId": "illustrations",
+      "name": "Illustrations",
+      "status": "pending",
+      "attempts": 0,
+      "outputArtifacts": [],
+      "lease": {
+        "state": "none"
+      },
+      "dependenciesMet": true,
+      "state": "blocked",
+      "dependsOn": [],
+      "produces": [
+        "brief"
+      ],
+      "stateReason": "budget refused \"illustrations\": the channel's settings cannot be read",
+      "stateReasonCode": "budget",
+      "budgetRefusal": {
+        "code": "BUDGET_UNREADABLE",
+        "level": "channel",
+        "file": "acme/settings.yaml"
+      },
+      "claimKind": "first"
     }
   ],
   "StageOutcome": [
@@ -674,6 +698,17 @@
       "status": "blocked",
       "reason": "\"render\" cannot run: the spec was sent back",
       "reasonCode": "spec-sent-back",
+      "outputs": [],
+      "durationMs": 3
+    },
+    {
+      "stageId": "illustrations",
+      "status": "blocked",
+      "reason": "budget refused \"illustrations\": it is used up",
+      "reasonCode": "budget",
+      "budgetRefusal": {
+        "code": "BUDGET_EXHAUSTED"
+      },
       "outputs": [],
       "durationMs": 3
     }

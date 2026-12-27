@@ -15,6 +15,8 @@ import { registerCapabilityTools } from "../src/capability-tools.js";
 import { fluxDevV1 } from "@av/fal-media";
 import { falCall, falEstimate, paidCall, providerCost } from "../src/spend.js";
 import { costOf } from "../src/cost-tools.js";
+import { runHostedTool } from "../mcp/host.js";
+import { stepPerCall } from "../src/run-context.js";
 import { parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 
 const CHANNEL = "childrens";
@@ -182,6 +184,40 @@ describe("pva_generate_image on the ledger", () => {
     await expect(generate()).rejects.toThrow(/past its \$0\.004 budget/);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(journal()).toEqual([]);
+  });
+
+  describe("a budget that cannot be told", () => {
+    const at = `${CHANNEL}/series/${SERIES}/episodes/${EPISODE}`;
+    /** The tool as each host runs it: a run of its own, a failure folded into its answer. */
+    const asked = async (name = "pva_generate_image", more: Record<string, unknown> = { sceneId: "s1", prompt: "a wolf" }) => {
+      const tools = new Map<string, unknown>();
+      registerCapabilityTools(stepPerCall({ registerTool: (t: Tool) => void tools.set(t.name, t) }, () => root) as never);
+      return runHostedTool({ tools, ctx: {} } as never, name, { channel: CHANNEL, series: SERIES, episode: EPISODE, ...more });
+    };
+
+    it.each([["episode", `${at}/settings.yaml`], ["series", `${CHANNEL}/series/${SERIES}/settings.yaml`], ["channel", `${CHANNEL}/settings.yaml`]])(
+      "for the %s's settings, is one code with the file, in the words and beside them, and nothing is asked of a provider", async (level, file) => {
+        writeFileSync(join(root, file), "budget:\n  limitMicros: lots\n");
+        for (const answer of [await asked(), await asked("pva_generate_images", { images: [{ sceneId: "s1", prompt: "a wolf" }, { sceneId: "s2", prompt: "a door" }] })]) {
+          expect(answer).toMatchObject({ isError: true, details: { code: "BUDGET_UNREADABLE", level, file } });
+          const text = String(answer.content?.[0]?.text);
+          expect([text.startsWith("BUDGET_UNREADABLE: "), text.includes(file), text.includes(root)]).toEqual([true, true, false]);
+        }
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(journal()).toEqual([]);
+      });
+
+    it("for a ledger another writer holds, is the other code", async () => {
+      mkdirSync(join(dir, ".locks"));
+      writeFileSync(join(dir, ".locks", `${Buffer.from("budget").toString("base64url")}.lock`), JSON.stringify({ token: "another", resource: "budget", expiresAt: new Date(Date.now() + 600_000).toISOString() }));
+      // Its wait passes at once: each look at the clock is a second later.
+      let now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 1000));
+      const answer = await asked().finally(() => clock.mockRestore());
+      expect(answer).toMatchObject({ isError: true, details: { code: "BUDGET_UNAVAILABLE" }, content: [{ text: expect.stringMatching(/^BUDGET_UNAVAILABLE: .+ try again in a moment\. Nothing was spent/) }] });
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(journal()).toEqual([]);
+    });
   });
 
   it("releases a call fal refused, so a bad request costs nothing", async () => {

@@ -30,6 +30,7 @@ import {
 
 import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { heard } from "./coded-refusal.js";
 import { filesIn, madeFor, owe, withStagingTaken } from "./paid-work.js";
 import { runActor, runStep } from "./run-context.js";
 
@@ -129,6 +130,10 @@ export async function paidCall<T>(
   call: PaidCall,
   perform: (spend: SpendCall) => Promise<{ value: T; cost?: Money | null; providerRequestId?: string; made?: unknown; sent?: unknown }>,
 ): Promise<T> {
+  return heard(() => paidOn(target, call, perform));
+}
+
+async function paidOn<T>(target: PaidCallTarget, call: PaidCall, perform: Parameters<typeof paidCall<T>>[2]): Promise<T> {
   const ref = { channel: target.channel, series: target.series, episode: target.episode };
   // The ledger is the episode's journal; in a film, the journal of the level that declares the budget.
   const { envelope, ledgerDir: dir } = await resolveBudgetEnvelope(target.libraryRoot, ref, (text) => loadYaml(text));

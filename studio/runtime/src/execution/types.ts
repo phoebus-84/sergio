@@ -2,6 +2,7 @@
 // Execution service types
 // ---------------------------------------------------------------------------
 
+import type { BudgetLevel } from "@studio/contracts/src/budget.mjs";
 import type { SpecHold } from "./spec-hold.js";
 import type { ResolvedStage } from "../pipeline/types.js";
 import type { Result } from "../result.js";
@@ -113,6 +114,19 @@ export interface Reservation {
 }
 
 /**
+ * Which refusal of the budget holds a stage, beside the sentence that says it:
+ * the ledger's own code, the same a route and a tool answer (#427).
+ */
+export interface BudgetRefusal {
+  /** `BUDGET_EXHAUSTED`: it is used up. `BUDGET_UNREADABLE`: a file it is told by cannot be read, and a person has to mend it. */
+  code: string;
+  /** Of a `BUDGET_UNREADABLE`: whose file it is, which may be a level above the unit. */
+  level?: BudgetLevel | "library";
+  /** And which, by its path inside the library. */
+  file?: string;
+}
+
+/**
  * Whether a stage may spend.
  *
  * Absence is refusal: a service with no guard does not run stages that could
@@ -124,7 +138,7 @@ export interface Reservation {
  * paid capability once the episode's budget is used up.
  */
 export interface BudgetGuard {
-  maySpend(stage: ResolvedStage, ctx: DispatchContext): Promise<Result<Reservation, { code: string; message: string }>>;
+  maySpend(stage: ResolvedStage, ctx: DispatchContext): Promise<Result<Reservation, BudgetRefusal & { message: string }>>;
 }
 
 /**
@@ -224,6 +238,8 @@ export interface StageOutcome {
    * `StageStatusReport.stateReasonCode` gives it (#218).
    */
   reasonCode?: StageReasonCode;
+  /** With `reasonCode: "budget"`: which refusal of the budget it is (#427). */
+  budgetRefusal?: BudgetRefusal;
   /** On `would-run` and `claimed`: what the claim is, a first run, a retry or a rerun (#235). */
   claimKind?: ClaimKind;
   /**
@@ -428,6 +444,8 @@ export interface StageStatusReport {
    * `StageReasonCode`; absent when there is nothing to say.
    */
   stateReasonCode?: StageReasonCode;
+  /** With `stateReasonCode: "budget"`: which refusal of the budget it is (#427). */
+  budgetRefusal?: BudgetRefusal;
   /**
    * Present, and true, on a stage that declares `autopilot: false`: a person
    * has to take it, whoever asks (#218). Absent otherwise.

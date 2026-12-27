@@ -460,6 +460,14 @@ describe("every rented run goes through one door: budget before, real cost after
     expect(leaseFiles()).toEqual([]);
     expect((await ledger()).spentMicros).toBe(15_000);
     expect((await ledger(OTHER)).counts.open).toBe(1);
+    // nor lost while its ledger cannot be read, which only a person mends (#427)
+    rmSync(locks);
+    const journal = join(episodePath(root, OTHER.channel, OTHER.series, OTHER.episode), "journal/events.jsonl");
+    const whole = readFileSync(journal, "utf-8");
+    writeFileSync(journal, `${whole}{\n`);
+    expect(await stopLease(root, pod)).toMatchObject({ alreadyStopped: true, budget: { settled: false, retry: true } });
+    writeFileSync(journal, whole);
+    writeFileSync(locks, "");
     // the machine is gone and so is its lease; what is left to settle is not
     const listed = await listRented(root);
     expect(listed.leases).toEqual([]);

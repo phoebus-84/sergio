@@ -92,11 +92,14 @@ export interface BudgetState {
 
 export type LedgerRefusalCode =
   | "BUDGET_INVALID" | "BUDGET_CURRENCY" | "BUDGET_UNPRICED" | "BUDGET_EXCEEDED"
-  | "BUDGET_UNRECORDED" | "BUDGET_UNAVAILABLE" | "BUDGET_NOT_OPEN";
+  | "BUDGET_UNRECORDED" | "BUDGET_UNAVAILABLE" | "BUDGET_UNREADABLE" | "BUDGET_NOT_OPEN";
+
+/** Whose file cannot be read, and which, by its path inside the library: the `details` of a `BUDGET_UNREADABLE`, wherever it is answered. */
+export interface BudgetFileAtFault { level: BudgetLevel | "library"; file: string }
 
 export type LedgerResult<T extends object = object> =
   | ({ ok: true } & T)
-  | { ok: false; code: LedgerRefusalCode; reason: string };
+  | { ok: false; code: LedgerRefusalCode; reason: string; details?: BudgetFileAtFault };
 
 export declare const PAID_CAPABILITIES: readonly string[];
 export declare const BUDGET_LOCK_RESOURCE: "budget";
@@ -113,10 +116,18 @@ export declare function toMicros(amount: number): number;
 export declare function formatMoney(micros: number, currency: string | null): string;
 
 export declare function envelopeFromSettings(doc: unknown): BudgetEnvelope | null;
-/** A settings.yaml that may set a unit's budget is there and cannot be read. */
+/** The code of a budget that cannot be told until a person mends a file: asking again changes nothing. */
+export declare const BUDGET_UNREADABLE: "BUDGET_UNREADABLE";
+/** The code of a ledger another writer holds: the same request may go through in a moment. */
+export declare const BUDGET_UNAVAILABLE: "BUDGET_UNAVAILABLE";
+/** A file that says what may be spent, or what was, is there and cannot be read. Its message holds no path of the machine. */
 export declare class BudgetUnreadable extends Error {
-  /** The level whose settings they are. */
-  level: BudgetLevel;
+  code: "BUDGET_UNREADABLE";
+  /** The level whose file it is. */
+  level: BudgetFileAtFault["level"];
+  /** Its path inside the library. */
+  file: string;
+  details: BudgetFileAtFault;
 }
 /** Take what was spent before the ledger into the journal of the unit at `episodeDir`, where that is not done; with `always`, that there was nothing too. At once. Throws when the file cannot be read. */
 export declare function carryOlder(episodeDir: string, episode: EpisodeRef, options?: { always?: boolean }): void;
@@ -189,7 +200,8 @@ export declare function releaseSpend(episodeDir: string, input: CloseInput & { r
 
 export declare class SpendRefused extends Error {
   code: LedgerRefusalCode;
-  constructor(reason: string, code: LedgerRefusalCode);
+  details?: BudgetFileAtFault;
+  constructor(reason: string, code: LedgerRefusalCode, details?: BudgetFileAtFault);
 }
 
 export interface SpendCall {

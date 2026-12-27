@@ -21,12 +21,12 @@
 import { load as loadYaml } from "js-yaml";
 import { err, ok, type Result } from "../result.js";
 import {
-  PAID_CAPABILITIES, budgetSaid, carryOlder, formatMoney, readBudget, resolveBudgetEnvelope,
+  BUDGET_UNREADABLE, BudgetUnreadable, PAID_CAPABILITIES, budgetSaid, carryOlder, formatMoney, readBudget, resolveBudgetEnvelope,
   type BudgetLevel, type BudgetState,
 } from "@studio/contracts/src/budget.mjs";
 import { readsSettingsBy } from "@studio/contracts/src/budget-said.mjs";
 import type { ResolvedStage } from "../pipeline/types.js";
-import type { BudgetGuard, DispatchContext, EpisodeRef, Reservation } from "./types.js";
+import type { BudgetGuard, BudgetRefusal, DispatchContext, EpisodeRef, Reservation } from "./types.js";
 
 /** An episode's budget, with where its limit came from. */
 export interface BudgetReport extends BudgetState {
@@ -71,7 +71,7 @@ export class JournalBudgetGuard implements BudgetGuard {
   async maySpend(
     stage: ResolvedStage,
     ctx: DispatchContext,
-  ): Promise<Result<Reservation, { code: string; message: string }>> {
+  ): Promise<Result<Reservation, BudgetRefusal & { message: string }>> {
     // Nothing to reserve: see the header. The value is what the interface
     // has always carried, and says so.
     const none: Reservation = { reserveId: "none", estimatedCost: 0 };
@@ -83,8 +83,9 @@ export class JournalBudgetGuard implements BudgetGuard {
     } catch (e) {
       // A ledger that cannot be read is a ledger that may say "exhausted".
       return err({
-        code: "BUDGET_UNAVAILABLE",
-        message: `its budget cannot be read (${e instanceof Error ? e.message : String(e)})`,
+        code: BUDGET_UNREADABLE,
+        ...(e instanceof BudgetUnreadable ? e.details : {}),
+        message: e instanceof BudgetUnreadable ? e.message : `its budget cannot be read (${e instanceof Error ? e.message : String(e)})`,
       });
     }
     if (budget.exhausted) {

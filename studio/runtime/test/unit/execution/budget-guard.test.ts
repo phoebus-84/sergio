@@ -8,7 +8,7 @@
 // ---------------------------------------------------------------------------
 
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -87,6 +87,7 @@ describe("JournalBudgetGuard", () => {
     expect(report.state).toBe("blocked");
     expect(report.stateReason).toMatch(/budget refused "illustrations": the episode's \$1\.00 budget is used up/);
     expect(report.stateReason).toMatch(/series\/settings\.yaml/);
+    expect(report.budgetRefusal).toEqual({ code: "BUDGET_EXHAUSTED" });
 
     const claim = await service.claim(REF, PIPELINE, { stage: "illustrations" });
     expect(claim.ok && claim.value.status).toBe("blocked");
@@ -119,6 +120,23 @@ describe("JournalBudgetGuard", () => {
     const budget = await readEpisodeBudget(dirname(dirname(dirname(dirname(dirname(dir))))), REF);
     expect(budget.limitMicros).toBeNull();
     expect(budget.spentMicros).toBe(50_000_000);
+  });
+
+  it.each([
+    ["episode", `${REF.channel}/series/${REF.series}/episodes/${REF.episode}/settings.yaml`],
+    ["series", `${REF.channel}/series/${REF.series}/settings.yaml`],
+    ["channel", `${REF.channel}/settings.yaml`],
+  ])("says that the %s's settings cannot be read, by one code with the file, in status and in a claim alike", async (level, file) => {
+    const { root, dir, service } = await episode();
+    await writeFile(join(root, file), "budget:\n  limitMicros: lots\n");
+    const before = await readFile(join(dir, JOURNAL_RELATIVE_PATH), "utf-8");
+    const report = await stateOf(service, "illustrations");
+    expect(report).toMatchObject({ state: "blocked", stateReasonCode: "budget", budgetRefusal: { code: "BUDGET_UNREADABLE", level, file } });
+    expect(report.stateReason).toContain("until a person mends that file");
+    expect(report.stateReason).not.toContain(root);
+    const claim = await service.claim(REF, PIPELINE, { stage: "illustrations" });
+    expect(claim.ok && claim.value).toMatchObject({ status: "blocked", reasonCode: "budget", reason: report.stateReason, budgetRefusal: report.budgetRefusal });
+    expect(await readFile(join(dir, JOURNAL_RELATIVE_PATH), "utf-8")).toBe(before);
   });
 
   it("refuses a paid stage when the ledger cannot be read", async () => {

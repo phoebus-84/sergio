@@ -20,12 +20,11 @@
 // rather than believed.
 // ---------------------------------------------------------------------------
 
-import * as path from "node:path";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { readEpisodeBudget, ledgerDirOf, type BudgetReport as LedgerReport } from "@studio/runtime";
-import { BudgetUnreadable, budgetSettingsFiles, releaseSpend } from "@studio/contracts/src/budget.mjs";
+import { BUDGET_UNAVAILABLE, BUDGET_UNREADABLE, BudgetUnreadable, releaseSpend } from "@studio/contracts/src/budget.mjs";
 import { UnitNameError } from "@studio/contracts/src/layout.mjs";
-import { refuse } from "../errors/index.js";
+import { refuse, refuseCarried } from "../errors/index.js";
 
 type EpisodeParams = { channel: string; series: string; episode: string };
 
@@ -102,12 +101,9 @@ export async function buildBudgetReport(root: string, p: EpisodeParams): Promise
   return toReport(await readEpisodeBudget(root, p));
 }
 
-/** Why a budget cannot be told, where it is a settings file and no ledger: which, by its place in the library (#255), and whose. */
-function settingsAtFault(e: unknown, root: string, p: EpisodeParams): string | null {
-  if (!(e instanceof BudgetUnreadable)) return null;
-  const { file } = budgetSettingsFiles(root, p).find(({ level }) => level === e.level)!;
-  return `${path.relative(root, file).split(path.sep).join("/")}, the settings of the ${e.level}, cannot be read, or its budget has no limitMicros that is a whole number, so what may be spent cannot be told: mend that file.`;
-}
+/** A budget that cannot be told: which file is at fault, by its place in the library (#255), and whose, where that is what stopped it. */
+const unreadable = (e: unknown): { message: string; details?: Record<string, unknown> } =>
+  (e instanceof BudgetUnreadable ? { message: e.message, details: { ...e.details } } : { message: "The budget cannot be read: see the gateway's log" });
 
 export function registerBudgetRoutes(app: FastifyInstance, root: string): void {
   app.get("/api/channels/:channel/series/:series/episodes/:episode/budget", {
@@ -124,7 +120,8 @@ export function registerBudgetRoutes(app: FastifyInstance, root: string): void {
       // A ledger that cannot be read is not a ledger that says $0. Why is
       // logged: the system's message names where the library is (#255).
       request.log.error({ err: e }, "budget unreadable");
-      return refuse(reply, 500, "BUDGET_UNREADABLE", settingsAtFault(e, root, p) ?? "The episode's spend ledger, or what was spent before it, cannot be read: see the gateway's log.");
+      const { message, details } = unreadable(e);
+      return refuse(reply, 500, BUDGET_UNREADABLE, message, details);
     }
   });
 
@@ -152,16 +149,17 @@ export function registerBudgetRoutes(app: FastifyInstance, root: string): void {
     const ledger = await ledgerDirOf(root, p).catch((e: unknown) => {
       if (e instanceof UnitNameError) throw e;
       request.log.error({ err: e }, "budget unreadable");
-      return { why: settingsAtFault(e, root, p) ?? "The unit's budget cannot be read: see the gateway's log." };
+      return unreadable(e);
     });
-    if (typeof ledger !== "string") return refuse(reply, 503, "BUDGET_UNAVAILABLE", `${ledger.why} Nothing was recorded.`);
+    if (typeof ledger !== "string") return refuse(reply, 500, BUDGET_UNREADABLE, `${ledger.message}. Nothing was recorded`, ledger.details);
     const released = await releaseSpend(ledger, {
       episode: p, actor: "human", reserveId,
       reason: note ? `released by the operator: ${note}` : "released by the operator",
     });
     if (!released.ok) {
-      const code = released.code === "BUDGET_NOT_OPEN" ? 409 : released.code === "BUDGET_INVALID" ? 400 : 503;
-      return refuse(reply, code, released.code, released.reason);
+      const status = released.code === "BUDGET_NOT_OPEN" ? 409 : released.code === "BUDGET_INVALID" ? 400 : released.code === BUDGET_UNREADABLE ? 500 : 503;
+      // Held by another writer, it may go through in a moment; a file that cannot be read is a person's to mend.
+      return refuseCarried(reply, status, root, { code: released.code, message: released.reason }, { ...released.details }, { retryable: released.code === BUDGET_UNAVAILABLE });
     }
     return reply.send({ released: reserveId, budget: await buildBudgetReport(root, p) });
   });

@@ -352,6 +352,17 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
+**Next** gives five answers a code a client can act on, where they had a sentence or none.
+
+- **The budget** (#427). `BUDGET_UNREADABLE` is a file that says what may be spent, or what was, and cannot be read: a person mends
+  it, and asking again changes nothing. `BUDGET_UNAVAILABLE` is now only a ledger another writer holds, `retryable`; it was both. The first has
+  `details: { level, file }` (`BudgetFileAtFault`, `budget.d.mts`), whose file it is and which, by its path inside the library, from the
+  budget's routes, a tool's answer and a stage alike; a stage's status and outcome have it as `budgetRefusal` (`BudgetRefusal`,
+  `production-answers.schema.json`) beside the reason code `budget`, with `BUDGET_EXHAUSTED` where the budget is used up. The release of a
+  reservation answers `500 BUDGET_UNREADABLE` where it answered `503 BUDGET_UNAVAILABLE` for such a file. In `src/`: `BudgetUnreadable` has
+  `code`, `file` and `details`, is what `readBudget` and `resolveLibraryBudget` throw too, and its constructor takes
+  `(message, { level, file, cause })`; a refusal of the ledger (`LedgerResult`) and `SpendRefused` may have `details`.
+
 **0.41.0** (ADR-0118) has a history of a series' and of a channel's own files, as a film's have one. `GET
 {series}/journal` answers the series' own lines with its episodes', and `own` in its query the series' own alone;
 `ChannelJournal` and `ChannelJournalQuery` (`series-answers.schema.json`) are the same of a channel. `series` and `channel`

@@ -20,6 +20,7 @@ import type { JournalActor } from "@studio/contracts/src/journal.mjs";
 import { readsSettingsBy } from "@studio/contracts/src/budget-said.mjs";
 import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
 import { newStepId, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
+import { carryRefusal, hearingRefusals, refusalSaid, withCode } from "./coded-refusal.js";
 import { alsoSaying, answeringFor, paidSinks, wordsOf, type Answer } from "./paid-work.js";
 
 // What a tool writes is judged by what it says of a budget (ADR-0115), read as the ledger reads it (./spend.ts): in
@@ -109,25 +110,33 @@ export function leftInUnit(changed: ReadonlyMap<string, string>, said: string): 
   return `What it had already changed in the unit stays, and is in its history: ${unsaid.slice(0, NAMED).join(", ")}${more}`;
 }
 
-/** Run one call of a tool as a run: its files counted, what is made for it answered for (paid-work.ts), and a failure made to say what it leaves. */
+/** Run one call of a tool as a run: its files counted, what is made for it answered for (paid-work.ts), and a failure made to say what it leaves, and the code of what refused it. */
 async function asRun(context: RunContext, call: () => unknown): Promise<unknown> {
   const changed = new Map<string, string>();
   const placed: NonNullable<ChangeBy["placed"]> = (path, unit, revision) => {
     changed.set(`${unit ? `${unit.channel}/${unit.series}/${unit.episode}` : ""}/${path}`, path);
     context.placed?.(path, unit, revision);
   };
-  return withRunContext({ ...context, placed }, () => answeringFor(async () => {
+  return withRunContext({ ...context, placed }, () => hearingRefusals(() => answeringFor(async () => {
     try {
-      const answer = await call() as Answer | undefined;
+      const answer = await call() as (Answer & { details?: unknown }) | undefined;
       if (!answer?.isError) return answer;
+      const refusal = refusalSaid(wordsOf(answer));
+      const [first, ...rest] = answer.content ?? [];
+      const coded = refusal && first ? { ...answer, content: [{ ...first, text: withCode(first.text ?? "", refusal) }, ...rest], details: { ...(answer.details as object | undefined), ...refusal } } : answer;
       const left = leftInUnit(changed, wordsOf(answer));
-      return left ? alsoSaying(answer, left) : answer;
+      return left ? alsoSaying(coded, left) : coded;
     } catch (error) {
+      const refusal = error instanceof Error ? refusalSaid(error.message, error) : null;
+      if (refusal) {
+        carryRefusal(error as Error, refusal);
+        (error as Error).message = withCode((error as Error).message, refusal);
+      }
       const left = error instanceof Error ? leftInUnit(changed, error.message) : null;
       if (left) (error as Error).message += `. ${left}`;
       throw error;
     }
-  }));
+  })));
 }
 
 /**

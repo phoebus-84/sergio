@@ -74,6 +74,7 @@ import { inFlight, RENTED_LEAVE_WAIT_MS, RENTED_SETTLE_WAIT_MS, rentedClosing, t
 import { goneCommand, ledgerRelative, leaseSpends, nothingMade, readUnsettled, stopCommand, thisProcess, type LeaseSpend } from "./rented-ledger.js";
 import { LEASES_RELATIVE, readLibraryLeases, UNREAD_WAY_OUT } from "./rented-records.js";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { heard } from "./coded-refusal.js";
 import { withStagingTaken } from "./paid-work.js";
 import { runActor, runStep } from "./run-context.js";
 
@@ -196,7 +197,7 @@ export async function runRented<T>(run: RentedRun<T>): Promise<RentedOutcome<T>>
   // A place to work in each unit it is for, proven, before a machine is started or anything reserved (paid-work.ts).
   const units = run.split?.filter((s) => s.weight > 0).map((s) => s.unit) ?? (run.unit ? [run.unit] : []);
   const dirs = units.map((unit) => episodePath(run.libraryRoot, unit.channel, unit.series, unit.episode));
-  return withStagingTaken(dirs, () => inFlight(run.machine, (entry) => runApproved(run, run.approvedUsd!, entry)));
+  return withStagingTaken(dirs, () => heard(() => inFlight(run.machine, (entry) => runApproved(run, run.approvedUsd!, entry))));
 }
 
 async function runApproved<T>(run: RentedRun<T>, approvedUsd: number, entry: InFlightRun): Promise<RentedOutcome<T>> {

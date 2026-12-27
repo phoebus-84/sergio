@@ -31,7 +31,7 @@ import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { initChannel, initSeries, initEpisode } from "./workspace/init.js";
 import { ExecutionService, agentClaimMaxTtl, JournalReviewGate, JournalBudgetGuard, readEpisodeBudget, ledgerDirOf } from "./execution/index.js";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
-import { releaseSpend } from "@studio/contracts/src/budget.mjs";
+import { BudgetUnreadable, releaseSpend } from "@studio/contracts/src/budget.mjs";
 import type { SourceRef } from "@studio/contracts/src/source-pins.mjs";
 import type { ExecutionError, Principal, StageEvidence, StageOutcome } from "./execution/index.js";
 import { resolveCliCredential } from "./execution/principal.js";
@@ -510,6 +510,14 @@ async function cmdPin(ctx: CliContext, args: string[]): Promise<number> {
 
 // ── budget (avg-91o) ────────────────────────────────────────────────────────
 
+/** A budget that cannot be told, with its code and the file at fault where it says them. */
+function budgetUnread(ctx: CliContext, e: unknown): number {
+  emit(ctx, e instanceof BudgetUnreadable
+    ? { error: e.message, code: e.code, details: e.details }
+    : { error: `The budget cannot be read: ${e instanceof Error ? e.message : String(e)}` });
+  return EX_RUNTIME;
+}
+
 /**
  * `vpr budget <ep>` reports the spend ledger; `vpr budget <ep> release <id>`
  * closes an open reservation as spending nothing.
@@ -535,8 +543,7 @@ async function cmdBudget(ctx: CliContext, args: string[]): Promise<number> {
       emit(ctx, { message: `Budget for ${positional[0]}`, episode: parsed, budget });
       return EX_OK;
     } catch (e) {
-      emit(ctx, { error: `The budget cannot be read: ${e instanceof Error ? e.message : String(e)}` });
-      return EX_RUNTIME;
+      return budgetUnread(ctx, e);
     }
   }
 
@@ -561,12 +568,18 @@ async function cmdBudget(ctx: CliContext, args: string[]): Promise<number> {
     return EX_RUNTIME;
   }
   const note = flagValue(args, "--note");
-  const released = await releaseSpend(await ledgerDirOf(root, parsed), {
+  let ledger: string;
+  try {
+    ledger = await ledgerDirOf(root, parsed);
+  } catch (e) {
+    return budgetUnread(ctx, e);
+  }
+  const released = await releaseSpend(ledger, {
     episode: parsed, actor: "human", reserveId,
     reason: note ? `released by the operator: ${note}` : "released by the operator",
   });
   if (!released.ok) {
-    emit(ctx, { error: released.reason, code: released.code });
+    emit(ctx, { error: released.reason, code: released.code, ...(released.details ? { details: released.details } : {}) });
     return EX_RUNTIME;
   }
   emit(ctx, { message: `Reservation ${reserveId} is released for ${positional[0]}`, reserveId });

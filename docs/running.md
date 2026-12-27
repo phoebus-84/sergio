@@ -2196,7 +2196,11 @@ budget:
   a `settings.yaml`, but not its `budget`
   ([ADR-0115](adr/0115-what-a-person-pays-is-set-by-nothing-the-agent-can-write.md)).
   Settings that cannot be read, or a budget with no whole `limitMicros`, stop
-  every paid call until they are mended.
+  every paid call until they are mended. The refusal's code is
+  `BUDGET_UNREADABLE`, from a route, a stage and a tool alike, and it says whose
+  file it is and which: it may be the series' or the channel's, above an episode
+  whose own is fine. `BUDGET_UNAVAILABLE` is another thing, a ledger that
+  another writer holds for a moment: ask again.
 - **No `budget:` means no cap, not no record.** Every call is still recorded.
 - **A model with no known price** is refused under a budget, because there is
   nothing to check it against; the refusal says why it is not known. Without a budget it is recorded as unpriced.

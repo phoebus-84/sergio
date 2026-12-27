@@ -208,7 +208,18 @@ describe("on disk", () => {
   it("fails closed on a journal it cannot read", async () => {
     await writeFile(path.join(dir, JOURNAL_RELATIVE_PATH), "{not json\n");
     const result = await reserve(10);
-    assert.equal(result.code, "BUDGET_UNAVAILABLE");
+    assert.equal(result.code, "BUDGET_UNREADABLE");
+    assert.equal(await readFile(path.join(dir, JOURNAL_RELATIVE_PATH), "utf-8"), "{not json\n");
+  });
+
+  it("says a lock that cannot be read is not one that is busy: a second try passes neither, and only the busy one says to try again", async () => {
+    const locks = path.join(dir, ".locks");
+    await mkdir(locks, { recursive: true });
+    await writeFile(path.join(locks, `${Buffer.from("budget").toString("base64url")}.lock`), "half");
+    let clock = Date.now();
+    const result = await reserve(10, { now: () => (clock += 1000) });
+    assert.equal(result.code, "BUDGET_UNREADABLE");
+    assert.match(result.details.file, /\.locks\/.+\.lock$/);
   });
 
   it("refuses rather than wait for ever on a held lock", async () => {
@@ -218,7 +229,9 @@ describe("on disk", () => {
     let clock = Date.now();
     const result = await reserve(10, { now: () => (clock += 1000) });
     assert.equal(result.code, "BUDGET_UNAVAILABLE");
-    assert.match(result.reason, /locked by another writer/);
+    assert.match(result.reason, /locked by another writer .+try again in a moment\. Nothing was spent$/);
+    assert.equal(result.details, undefined);
+    assert.equal(await readFile(path.join(dir, JOURNAL_RELATIVE_PATH), "utf-8").catch(() => ""), "");
   });
 
   it("reclaims an expired lock", async () => {
@@ -353,4 +366,62 @@ describe("rented machines in the ledger (ADR-0060)", () => {
     await writeFile(path.join(root, ".render", "settings.yaml"), '{"budget": {"currency": "USD", "limitMicros": 1000000');
     await assert.rejects(resolveLibraryBudget(root, JSON.parse), /does not parse/);
   });
+});
+
+describe("a budget that cannot be read says which file, by its place in the library", () => {
+  let root;
+  beforeEach(async () => { root = await mkdtemp(path.join(tmpdir(), "budget-fault-")); });
+  afterEach(() => rm(root, { recursive: true, force: true }));
+  const put = async (file, text) => {
+    await mkdir(path.dirname(path.join(root, file)), { recursive: true });
+    await writeFile(path.join(root, file), text);
+  };
+  const told = (error) => {
+    assert.equal(error.message.includes(root), false, error.message);
+    return [error.code, error.details];
+  };
+  const parse = (text) => JSON.parse(text);
+  const film = { channel: "film", series: "sky", episode: "one" };
+
+  for (const [level, file, ref] of [
+    ["episode", "chan/series/ser/episodes/ep1/settings.yaml", REF],
+    ["series", "chan/series/ser/settings.yaml", REF],
+    ["channel", "chan/settings.yaml", REF],
+    ["shot", "film/scenes/sky/shots/one/settings.yaml", film],
+    ["scene", "film/scenes/sky/settings.yaml", film],
+    ["film", "film/settings.yaml", film],
+    ["library", ".render/settings.yaml", null],
+  ]) {
+    it(`the ${level}'s settings`, async () => {
+      if (ref === film) await put("film/film.yaml", "{}");
+      const asked = () => (ref ? resolveBudgetEnvelope(root, ref, parse) : resolveLibraryBudget(root, parse));
+      for (const text of ["{", '{"budget":{"limitMicros":"5"}}']) {
+        await put(file, text);
+        await assert.rejects(asked(), (e) => { assert.deepEqual(told(e), ["BUDGET_UNREADABLE", { level, file }]); assert.match(e.message, /until a person mends that file$/); return true; });
+      }
+      await rm(path.join(root, file));
+      await mkdir(path.join(root, file));
+      await assert.rejects(asked(), (e) => { assert.deepEqual(told(e), ["BUDGET_UNREADABLE", { level, file }]); return true; });
+    });
+  }
+
+  for (const [level, folder] of [
+    ["episode", "chan/series/ser/episodes/ep1"], ["shot", "film/scenes/sky/shots/one"], ["scene", "film/scenes/sky"], ["film", "film"], ["library", ".render/spend"],
+  ]) {
+    it(`the ledger of the ${level}, to whoever reserves, closes or reads it`, async () => {
+      const file = `${folder}/journal/events.jsonl`;
+      await put(file, "{\n");
+      const at = path.join(root, folder);
+      const spend = { episode: REF, capability: "image.generate", provider: "fal", estimate: USD(1) };
+      const release = { episode: REF, reserveId: R1, reason: "x" };
+      for (const refused of [await reserveSpend(at, spend), await releaseSpend(at, release)]) {
+        assert.deepEqual([refused.ok, refused.code, refused.details], [false, "BUDGET_UNREADABLE", { level, file }]);
+        assert.equal(refused.reason.includes(root), false);
+      }
+      await assert.rejects(readBudget(at), (e) => { assert.deepEqual(told(e), ["BUDGET_UNREADABLE", { level, file }]); return true; });
+      let called = false;
+      await assert.rejects(withSpend(at, spend, async () => { called = true; }), (e) => { assert.ok(e instanceof SpendRefused); assert.deepEqual(told(e), ["BUDGET_UNREADABLE", { level, file }]); return true; });
+      assert.equal(called, false);
+    });
+  }
 });

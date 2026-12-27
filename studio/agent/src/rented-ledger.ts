@@ -213,8 +213,13 @@ export async function aboveReserved(libraryRoot: string, lease: Lease, report: S
   return null;
 }
 
-/** Ledger refusals that may pass on a later try; any other (already closed, invalid) never will. */
-const RETRYABLE = new Set(["BUDGET_UNAVAILABLE", "BUDGET_UNRECORDED"]);
+/**
+ * Ledger refusals after which the cost is still owed to the ledger: it was
+ * held by another writer, could not be written, or cannot be read until a
+ * person mends a file. The machine has run, so what it cost is kept to be
+ * settled then (settleKeeping); any other (already closed, invalid) never will.
+ */
+const STILL_OWED = new Set(["BUDGET_UNAVAILABLE", "BUDGET_UNREADABLE", "BUDGET_UNRECORDED"]);
 
 /**
  * Settles the real cost of a leased machine stopped after its run (a machine
@@ -243,7 +248,7 @@ export async function settleLeftover(libraryRoot: string, lease: Lease, report: 
     });
     return result.ok
       ? { settled: true, ledger: spend.unit, reserveId: spend.reserveId, cost: due.cost, ...(note ? { note } : {}) }
-      : { settled: false, ledger: spend.unit, reserveId: spend.reserveId, reason: result.reason, ...(RETRYABLE.has(result.code) ? { retry: true } : {}) };
+      : { settled: false, ledger: spend.unit, reserveId: spend.reserveId, reason: result.reason, ...(STILL_OWED.has(result.code) ? { retry: true } : {}) };
   };
   if (spends.length === 1) return one(spends[0]!);
   const parts: LeftoverSettlement[] = [];
