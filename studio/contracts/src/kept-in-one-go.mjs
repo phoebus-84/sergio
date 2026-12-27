@@ -68,7 +68,8 @@ export async function keptInOneGo(root, dir, places, work, { aside = [], warn = 
     try {
       return await withKeeping(keep, () => inOneGo(root, work));
     } finally {
-      await sayWritten(history, level, before, aside);
+      // The change is made, whatever comes of this.
+      await sayWritten(history, level, before, aside).catch((error) => warn(`what was changed in ${path.basename(level)} could not all be said in its journal: ${error.message}`));
     }
   });
 }
