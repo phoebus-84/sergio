@@ -9,6 +9,7 @@ import {
   type CommandRunner, type Exec, type ImageRecipe, type SignalSource,
 } from "../src/index.js";
 import { fakeAws, fakeRunPod, noSleep, RUNPOD_KEY } from "./cloud-fakes.js";
+import { exitSeen } from "./helpers.js";
 import { localShell } from "./helpers.js";
 
 const MACHINES = parseMachines({
@@ -412,7 +413,7 @@ test("Ctrl-C during create-image waits for its answer, records the image, then d
   const t = setup();
   const signals = new EventEmitter() as EventEmitter & SignalSource;
   const order: string[] = [];
-  const exits: number[] = [];
+  const { exits, exit, exited } = exitSeen();
   const run: CommandRunner = async (program, args, options) => {
     if (args[1] === "create-image") {
       signals.emit("SIGINT", "SIGINT");
@@ -424,8 +425,8 @@ test("Ctrl-C during create-image waits for its answer, records the image, then d
     if (args[1] === "terminate-instances") order.push("builder terminated");
     return t.ec2.run(program, args, options);
   };
-  await assert.rejects(buildImage({ ...t.options, signals, exit: (c) => void exits.push(c), deps: { ...t.options.deps, run } }));
-  await new Promise((r) => setTimeout(r, 30));
+  await assert.rejects(buildImage({ ...t.options, signals, exit, deps: { ...t.options.deps, run } }));
+  await exited;
   assert.deepEqual(order.slice(0, 2), ["create-image answered", "builder terminated"]);
   assert.deepEqual(exits, [130]);
   // the image is never lost: deleted, or recorded to delete

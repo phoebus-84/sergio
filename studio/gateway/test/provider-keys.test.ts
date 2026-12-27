@@ -89,7 +89,10 @@ describe("GET /health (#238)", () => {
 
   it("says the key is set, not that fal accepts it", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("connect ECONNREFUSED"); }));
-    const health = (await gateway.app.inject({ method: "GET", url: "/health" })).json();
+    // A read with the token has it asked, behind the answer.
+    const read = async () => (await gateway.app.inject({ method: "GET", url: "/health", headers: auth })).json();
+    let health = await read();
+    while (health.adapter.askedAt === null) { await new Promise((resolve) => setTimeout(resolve, 10)); health = await read(); }
     expect(validateGatewayInfo("HealthReport", health)).toEqual([]);
     expect(health.adapter.detail).toContain("fal: unknown (FAL_KEY set; not checked here: POST /api/keys/fal/check)");
     expect(JSON.stringify(health)).not.toContain(FAL_VALUE);

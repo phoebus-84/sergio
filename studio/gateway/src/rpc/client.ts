@@ -8,6 +8,7 @@
 
 import { holdStartFolder, ownWord } from "./start-folder.js";
 import { ChildProcess, spawn } from "node:child_process";
+import { hearPipes } from "../lib/pipes.js";
 import { EventEmitter } from "node:events";
 import { OPERATOR_KEY_ENV, HEADLESS_ENV } from "@studio/contracts/src/operator-key.mjs";
 import { MAX_LINE_BYTES, readLines } from "./lines.js";
@@ -202,6 +203,8 @@ export class PiRpcClient extends EventEmitter {
   private reqCounter = 0;
   private stderrBuf: string[] = [];
   private lastStderrLine: string | null = null;
+  /** Why Pi is gone, once it is. */
+  private ended: string | null = null;
   private readonly gateway: AgentGateway | undefined;
   private readonly unit: string | undefined;
   private readonly env: NodeJS.ProcessEnv;
@@ -224,6 +227,7 @@ export class PiRpcClient extends EventEmitter {
     if (this.state === "connected") return;
     holdStartFolder("Pi", this.cwd);
     this.setState("starting");
+    this.ended = null;
 
     return new Promise<void>((resolveCb, rejectCb) => {
       const p = spawn(this.piCmd, this.piArgs, {
@@ -234,9 +238,13 @@ export class PiRpcClient extends EventEmitter {
         windowsHide: true,
       });
 
+      hearPipes(p);
       p.on("error", (err) => {
+        const why = `Failed to start Pi process: ${err.message}`;
+        rejectCb(new Error(why));
+        // connect() resolved before the system said so: what was asked meanwhile is told.
+        if (p.pid === undefined) this.refuseWaiting(why);
         this.setState("disconnected");
-        rejectCb(new Error(`Failed to start Pi process: ${err.message}`));
       });
 
       // Gone once its output has been read to the end ("close"), so what it
@@ -337,7 +345,7 @@ export class PiRpcClient extends EventEmitter {
    * followed at once by its turn's first events).
    */
   async request(command: PiCommand, timeoutMs?: number, onAnswer?: (response: PiResponse) => void): Promise<unknown> {
-    if (this.state !== "connected") throw new RpcDisconnectedError();
+    if (this.state !== "connected") throw new RpcDisconnectedError(this.ended ?? undefined);
 
     const id = this.nextId();
     const timeout = timeoutMs ?? this.defaultTimeoutMs;
@@ -352,20 +360,10 @@ export class PiRpcClient extends EventEmitter {
 
       this.pending.set(id, { command: command.type, resolve: resolveCb, reject: rejectCb, timer, ...(onAnswer ? { onAnswer } : {}) });
 
-      if (!this.proc?.stdin?.writable) {
-        clearTimeout(timer);
-        this.pending.delete(id);
-        rejectCb(new RpcDisconnectedError("Pi stdin not writable"));
-        return;
-      }
-
-      this.proc.stdin.write(JSON.stringify({ ...command, id }) + "\n", (err) => {
-        if (err) {
-          clearTimeout(timer);
-          this.pending.delete(id);
-          rejectCb(new Error(`Failed to write RPC request: ${err.message}`));
-        }
-      });
+      // A Pi that reads no more is ending: its end refuses what waits, with
+      // what it said last. One that goes on without reading is given up at
+      // the request's own time.
+      if (this.proc?.stdin?.writable) this.proc.stdin.write(JSON.stringify({ ...command, id }) + "\n");
     });
   }
 
@@ -418,19 +416,23 @@ export class PiRpcClient extends EventEmitter {
     }
   }
 
+  /** Pi is gone: why is told to what waits for it, and to what is asked later. */
+  private refuseWaiting(why: string): void {
+    this.ended ??= why;
+    for (const [, pen] of this.pending) {
+      clearTimeout(pen.timer);
+      pen.reject(new RpcDisconnectedError(this.ended));
+    }
+    this.pending.clear();
+  }
+
   private onDisconnect(code: number | null, signal: NodeJS.Signals | null): void {
     const wasConnected = this.state === "connected";
     this.setState("disconnected");
     // What Pi last said on stderr is why it stopped, as often as not ("No
     // models available"): it goes with the refusal of what was waiting.
     const last = this.stderrBuf.at(-1);
-    const said = last ? `: ${last}` : "";
-
-    for (const [, pen] of this.pending) {
-      clearTimeout(pen.timer);
-      pen.reject(new RpcDisconnectedError(`Pi process exited (code=${code}, signal=${signal})${said}`));
-    }
-    this.pending.clear();
+    this.refuseWaiting(`Pi process exited (code=${code}, signal=${signal})${last ? `: ${last}` : ""}`);
 
     if (this.parser) {
       this.parser.close();

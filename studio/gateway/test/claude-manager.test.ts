@@ -115,8 +115,8 @@ describe("Claude sessions", () => {
     const agentEvents = events.filter((e) => e.channel === "pi").map((e) => e.type);
     expect(agentEvents).toEqual([
       "session-created",
+      "session-ready", // Claude Code runs before it is given a turn
       "agent_start",
-      "session-ready",
       "message_end",
       "tool_execution_start",
       "agent_end",

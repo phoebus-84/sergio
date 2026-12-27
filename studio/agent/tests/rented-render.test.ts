@@ -315,6 +315,16 @@ describe("a batch of episodes on one rented machine start", () => {
     expect((await ledger("ep-empty")).rentedMachines).toHaveLength(0);
   });
 
+  it.each(["FFMPEG_PATH", "FFPROBE_PATH"])("no machine is paid for where the program %s names, which checks the render that comes back, does not run", async (name) => {
+    episode("ep-a");
+    vi.stubEnv(name, join(root, "not-here"));
+    const result = await batchTool({ channel: CH, series: SER, episodes: ["ep-a"], machine: "cloud-render" }).finally(() => vi.unstubAllEnvs());
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toMatch(new RegExp(`does not run \\(.*not-here\\).*${name}.*Nothing was reserved or spent`));
+    expect(runs()).toHaveLength(0);
+    expect((await ledger("ep-a")).rentedMachines).toHaveLength(0);
+  });
+
   it("an episode whose render cache is a link is refused before a machine is paid for", async () => {
     episode("ep-a");
     const dir = episodePath(root, CH, SER, "ep-a");

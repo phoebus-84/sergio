@@ -52,11 +52,23 @@ export interface AgentSessionManager {
   shutdownSession(episodeSlug: string): Promise<void>;
   readonly activeSessions: number;
   /**
-   * The agent's own word on its health, for GET /health, when it has one:
-   * whether it can be used, and why not. Optional: health reports an agent
-   * without it by what POST /api/pi/start did.
+   * The agent's own word on its health, for GET /health: `down` when it
+   * takes no message, `degraded` when it was found and has nothing to
+   * converse with, `unknown` while that cannot be said, each with why and
+   * what to do. It reads what is known and starts
+   * no process: GET /health takes no token. What a program of
+   * the agent's printed is not in it: that is said where a credential is asked. Optional: health says of an agent without it
+   * that it does not say.
    */
-  health?(): Omit<ComponentHealth, "lastChecked">;
+  health?(): Pick<ComponentHealth, "status" | "detail">;
+  /** When what `health` says was last learnt of the agent itself; null before it was. */
+  readonly askedAt?: string | null;
+  /**
+   * Asks again an agent that could not take a message when last asked (its
+   * login, its configuration), where the models' list does not ask it: for a
+   * request that carries a credential, never for GET /health.
+   */
+  askAgain?(): Promise<void>;
   /**
    * The model and effort the studio chose for this agent, and what it can
    * run (ADR-0078). Optional: a manager without it is one whose model

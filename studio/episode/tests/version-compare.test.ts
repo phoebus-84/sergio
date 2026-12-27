@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { compareVersions, COMPARE_DIR } from "../src/version-compare.js";
 import { CompareError } from "../src/version-diff.js";
 import { sha256 } from "../src/testing.js";
+import { onTestedFfmpeg } from "../../../tools/ffmpeg-version.mjs";
 
 /**
  * compareVersions (avg-jao.5) on real videos: small renders made with ffmpeg
@@ -119,7 +120,7 @@ describe("compareVersions", () => {
     expect(wrong.report.warnings).toEqual(["intro was expected to change and did not"]);
   });
 
-  it("keeps later sections aligned when a section got longer", async () => {
+  it("keeps later sections aligned when a section got longer", onTestedFfmpeg(async () => {
     render("render-1-aaaaaaaa", ORIGINAL);
     render("render-2-bbbbbbbb", withBlock1({ seconds: 3 }));
     const r = await compareVersions(dir(), { old: "render-1-aaaaaaaa", new: "render-2-bbbbbbbb", expect: ["block-1"] });
@@ -127,7 +128,7 @@ describe("compareVersions", () => {
     expect(r.report.pairs.filter((p) => p.changed).every((p) => p.reason === "beyond-old-section")).toBe(true);
     expect(r.report.pairs.filter((p) => p.section === "block-2").every((p) => p.oldFrame === p.newFrame - 30 && !p.changed)).toBe(true);
     expect(r.report.verdict).toBe("ok");
-  });
+  }));
 
   it("sees a section the correction deleted, though no sampled frame can", async () => {
     render("render-1-aaaaaaaa", ORIGINAL);

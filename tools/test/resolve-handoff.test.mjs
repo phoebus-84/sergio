@@ -189,19 +189,21 @@ test("in-flight cancellation reaches the probe instead of reporting success", as
   await assert.rejects(pending, /cancelled in flight/);
 });
 
-test("CLI has no Resolve dependency, honours FFPROBE_BIN and refuses output overwrites", async t => {
+test("CLI has no Resolve dependency, honours FFPROBE_PATH, then FFPROBE_BIN, and refuses output overwrites", async t => {
   const { base, root } = await fixture(t);
   const file = join(base, "manifest.json"), output = join(base, "plan.json");
   await writeFile(file, JSON.stringify(manifest()));
   const fakeProbe = join(base, "probe.cjs");
   await writeFile(fakeProbe, `#!/usr/bin/env node\nconsole.log(JSON.stringify(process.argv.at(-1).endsWith('.wav') ? ${JSON.stringify(audio)} : ${JSON.stringify(video)}));\n`, { mode: 0o755 });
   const args = [cli, "--manifest", file, "--media-root", root, "--out", output];
-  const env = { ...process.env, FFPROBE_BIN: fakeProbe };
+  const env = { ...process.env, FFPROBE_PATH: "", FFPROBE_BIN: fakeProbe };
   const run = spawnSync(process.execPath, args, { encoding: "utf8", env });
   assert.equal(run.status, 0, run.stderr);
   const before = await readFile(output, "utf8"); assert.equal(JSON.parse(before).status, "planned-not-imported");
   const again = spawnSync(process.execPath, args, { encoding: "utf8", env });
   assert.equal(again.status, 1); assert.match(again.stderr, /EEXIST/); assert.equal(await readFile(output, "utf8"), before);
+  const named = spawnSync(process.execPath, args.slice(0, -2), { encoding: "utf8", env: { ...env, FFPROBE_PATH: fakeProbe, FFPROBE_BIN: join(base, "absent") } });
+  assert.equal(named.status, 0, named.stderr);
   const missing = spawnSync(process.execPath, [cli, "--manifest", file, "--media-root", root], { encoding: "utf8", env: { ...env, FFPROBE_BIN: join(base, "absent") } });
   assert.equal(missing.status, 1); assert.match(missing.stderr, /ENOENT/);
   const invalid = spawnSync(process.execPath, [cli, "--manifest", file, "--manifest", file], { encoding: "utf8" });

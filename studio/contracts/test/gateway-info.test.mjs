@@ -40,7 +40,7 @@ test("what the gateway builds is closed: a field it does not send is refused, in
 });
 
 test("a part with nothing to say has no detail, and the gateway runs no agent as null", () => {
-  assert.deepEqual(validateGatewayInfo("ComponentHealth", { status: "ready", lastChecked: "2026-12-15T10:00:00.000Z" }), []);
+  assert.deepEqual(validateGatewayInfo("ComponentHealth", { status: "ready", askedAt: null, lastChecked: "2026-12-15T10:00:00.000Z" }), []);
   assert.deepEqual(validateGatewayInfo("GatewayInfo", { ...valid.GatewayInfo[0], agent: null }), []);
 });
 

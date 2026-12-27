@@ -7,7 +7,7 @@ export {kitLockHash, timelineKits, type LockedKit} from './kit-lock.js';
 export {drawingCodeHash, drawsPictures, NOT_DRAWING} from './identity.js';
 export {loadLibraryKit, readLibraryKits, type LibraryKit} from './library-kits.js';
 export {listKits, previewPath, resolveKit, isApplicationKit, kitVersions, KIT_VERSIONS, type KitListing, type KitVersion, type KitExample, type KitProfile, type KitContext, type KitSound} from './kits/index.js';
-export {ComposerError, type ComposerErrorCode, type ComposerProblem} from './errors.js';
+export {ComposerError, NoBrowserError, type ComposerErrorCode, type ComposerProblem, type NoBrowserWhy} from './errors.js';
 export {BUNDLED_FAMILIES} from './kits/lib/fonts/1.1.0.js';
 export {type LoudnessTarget, type LoudnessResult} from './loudness.js';
 export {auditRender, auditExpectation, LOUDNESS_TOLERANCE, TRUE_PEAK_TOLERANCE, LOOP_TOLERANCE, SOUND_DURATION_TOLERANCE, type AuditExpectation, type AuditFinding, type AuditResult, type AuditTools} from './audit.js';

@@ -1143,7 +1143,9 @@ async function stepLines(dir, step) {
 /**
  * Finish a step a process was stopped in, from what it wrote down before it
  * began: the files it owes are put as it was to put them, and the journal says
- * the whole step, as whoever asked for it, under its own id. A file that holds
+ * the whole step, as whoever asked for it, under its own id; then that it was
+ * finished after a stop, and by whom (`step-finished`), which whoever it was of
+ * never said: a run that generates has no other end (#430). A file that holds
  * neither what it held nor what it was to hold was changed since: nothing is
  * then done (`stale`), and the step can be finished no more.
  */
@@ -1197,7 +1199,11 @@ async function finishOnce(history, step) {
         await changed();
         throw await stoppedBy(error, held);
       }
-      await sayStep(history, record, await stepLines(levelDir, step));
+      const said = await stepLines(levelDir, step);
+      await sayStep(history, record, said);
+      // As dropping one is said, where its files are. Stopped here in turn, it is said once all the same.
+      const ref = history.unit ?? (await ownerOf(history.root, levelDir, "x"))?.ref;
+      if (ref && !said.some(({ type }) => type === "step-finished")) await journalChange(history.root, ref, { type: "step-finished", data: { origin: history.origin, step } }, { ...history, correlationId: step });
       await changed();
       for (const { remove } of todo) await remove?.();
       await dropStep(levelDir, step);

@@ -182,6 +182,31 @@ The film's `scenes` stage and a scene's `shots` stage are yours:
    The stage is complete when every unit is `current`, or the report says
    exactly which are not and why.
 
+## A film drawn in code: its typefaces
+
+A typeface is fetched like any other media, so that its licence, credit and
+evidence are kept with the film:
+
+1. `pva_search_media { channel: <film>, query, mediaType: "font",
+   providers: ["fontsource"] }`: a family's name, or a kind (`sans`, `serif`,
+   `handwriting`, `display`, `mono`). Open licences (OFL, Apache 2.0) are
+   allowed unless the film's settings say otherwise.
+2. `pva_fetch_media { channel: <film>, series: "_", episode: "_", provider:
+   "fontsource", id, name }`, once for each weight and style, each with a `name`
+   of its own and, when the search lists them, its `rendition` (`400-normal`,
+   `700-italic`…). The file is `assets/fonts/<name>.woff2` of the film, its record
+   beside it.
+3. Load that file as a local font (a copy of it in the project's `public/`,
+   `staticFile`; `local-fonts.md` of `remotion-best-practices`). Not
+   `@remotion/google-fonts`: it installs a package and asks the network at
+   every render.
+
+Never a font found in another production's folder, in Sergio's own
+`node_modules` or on the machine, and never one downloaded by hand: nothing
+would say where it came from. The composer's own kits bring Anton, Fraunces and
+Inter: a cut whose look names those needs no download. More on searching and
+licences: `find-archive-media`.
+
 ## Money
 
 Everything the film tools do is local and free: FFmpeg on this machine.

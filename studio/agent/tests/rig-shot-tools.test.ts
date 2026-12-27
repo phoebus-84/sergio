@@ -52,7 +52,7 @@ describe("pva_rig_shot", () => {
   let root: string;
   let dir: string;
   let tool: Tool;
-  const saved = { library: process.env.AVG_LIBRARY_ROOT, blender: process.env.BLENDER_BIN, ffmpeg: process.env.FFMPEG_BIN };
+  const saved = { library: process.env.AVG_LIBRARY_ROOT, blender: process.env.BLENDER_BIN, ffmpeg: process.env.FFMPEG_PATH };
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "pva-rig-shot-"));
@@ -67,7 +67,7 @@ describe("pva_rig_shot", () => {
     }
     process.env.AVG_LIBRARY_ROOT = root;
     process.env.BLENDER_BIN = join(root, "blender.mjs");
-    process.env.FFMPEG_BIN = join(root, "ffmpeg.mjs");
+    process.env.FFMPEG_PATH = join(root, "ffmpeg.mjs");
     const tools: Tool[] = [];
     registerRigShotTools({ registerTool: (one: Tool) => tools.push(one) } as never);
     tool = tools[0]!;
@@ -75,7 +75,7 @@ describe("pva_rig_shot", () => {
 
   afterEach(() => {
     rmSync(root, { recursive: true, force: true });
-    for (const [key, value] of [["AVG_LIBRARY_ROOT", saved.library], ["BLENDER_BIN", saved.blender], ["FFMPEG_BIN", saved.ffmpeg]] as const) {
+    for (const [key, value] of [["AVG_LIBRARY_ROOT", saved.library], ["BLENDER_BIN", saved.blender], ["FFMPEG_PATH", saved.ffmpeg]] as const) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
   });
@@ -189,6 +189,17 @@ describe("pva_rig_shot", () => {
       await expect(filmRole({ clip: "walking" })).rejects.toThrow('the files of "rig" v1 are not what was released: the role "host" is not filmed from them');
       expect(existsSync(join(dir, "assets", "video"))).toBe(false);
     });
+  });
+
+  it("rents no machine for a shot whose speech FFmpeg could not lay here", async () => {
+    writeTake(dir);
+    const face = writeFace(dir, "guide", "the rig, at rest");
+    // A rented machine, whose operator has not been asked yet: the first thing that would be.
+    mkdirSync(join(root, ".render"), { recursive: true });
+    writeFileSync(join(root, ".render", "machines.json"), JSON.stringify({ machines: { "cloud-gpu": { provision: { provider: "runpod", gpuTypes: ["GPU-A"], image: "runpod/pytorch:1.0.2", diskGb: 30, maxPerHour: 1, graphics: true }, roles: { blender: {} } } } }));
+    process.env.FFMPEG_PATH = join(root, "no-ffmpeg");
+    await expect(film({ says: "line", face, machine: "cloud-gpu" })).rejects.toThrow(/a shot's speech is laid with FFmpeg, and it was not found.*Nothing was reserved or spent/);
+    expect((await film({ face, machine: "cloud-gpu", seconds: 1 })).content[0]!.text).toMatch(/Nothing was reserved or started/);
   });
 
   it("films a rig saying a take with the face made on it: as long as the line, its sound kept beside it, its mouth measured", async () => {

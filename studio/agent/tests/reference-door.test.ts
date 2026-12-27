@@ -1,6 +1,8 @@
 // A picture kept as a reference only is no model's content, and may guide one
 // (ADR-0095): asked of every tool that gives a model a picture, before it does anything.
 
+import type { Integration } from "@av/integration";
+import { INTEGRATIONS } from "../src/integrations.generated.js";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { execFile, execFileSync } from "node:child_process";
@@ -58,13 +60,16 @@ const call = (tool: string, param: string, path: string, unit: typeof EPISODE): 
 
 describe("a reference-only picture", () => {
   it("is looked for in every picture a tool gives a model as its content or as guidance", () => {
-    expect(GIVEN.map(({ tool, param, use }) => `${tool} ${param} ${use}`).sort()).toEqual([
+    // An integration's are what it says in its modelRoles, and each is tried below with the rest.
+    const written = GIVEN.filter(({ tool }) => !(INTEGRATIONS as readonly Integration[]).some(({ tools }) => tools.some(({ name }) => name === tool)));
+    expect(written.map(({ tool, param, use }) => `${tool} ${param} ${use}`).sort()).toEqual([
       "pva_generate_avatar_speech imagePath source", "pva_generate_flux3_max_video endImagePath last-frame", "pva_generate_flux3_max_video imagePath first-frame",
       "pva_generate_image referenceImagePaths reference", "pva_generate_images referenceImagePaths reference",
       "pva_generate_minimax_h3_video firstFramePath first-frame", "pva_generate_minimax_h3_video lastFramePath last-frame",
-      "pva_generate_model imagePath source", "pva_generate_wan_video endImagePath last-frame", "pva_generate_wan_video imagePath first-frame",
+      "pva_generate_model imagePath source",
       "pva_location_set pictures source", "pva_rig_model imagePath reference",
     ]);
+    expect(GIVEN).toContainEqual({ tool: "pva_generate_wan_video", param: "endImagePath", use: "last-frame" });
   });
 
   it.each(GIVEN.filter(({ use }) => use !== "reference"))("is refused as the $use of $tool ($param)", ({ tool, param }) => {
