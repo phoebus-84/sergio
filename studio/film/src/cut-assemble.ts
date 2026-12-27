@@ -198,7 +198,7 @@ export async function assembleCut(root: string, ref: UnitRef, options: AssembleO
   if (cutLevelOf(root, ref) === "episode") {
     existingCutUnitDir(root, ref);
     throw new FilmError(
-      `the cut of ${unitLabel(ref)} is not assembled: an episode's is laid from its sections, each rendered to a file of its own, and this engine does not make those yet. Nothing was written. Lay the cut by hand, with operations that add its clips`,
+      `the cut of ${unitLabel(ref)} is not assembled: an episode's is to be laid from its sections, and this engine does not do that yet. Nothing was written. Lay the cut by hand, with operations that add its clips: each section rendered to a file (pva_render_sections) is cited by its path, output/sections/<section>.mp4`,
       "no-sections",
     );
   }

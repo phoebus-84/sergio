@@ -28,6 +28,7 @@ import { hostname } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { drawingCodeHash, EditTimelineSchema, type EditTimeline } from "@av/remotion-composer";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
+import { citedInCut } from "@studio/contracts/src/cited-by-cut.mjs";
 import { SECTION_RECORDS_DIR, SECTIONS_DIR, SECTIONS_HELD, sectionsHold } from "@studio/contracts/src/engine-records.mjs";
 import { engineFolder, makeEngineFolder } from "@studio/contracts/src/engine-folder.mjs";
 import { FilesBusyError, isNameHeld, withNameHeld } from "@studio/contracts/src/file-locks.mjs";
@@ -109,6 +110,8 @@ export interface SectionStatus {
   reasons: SectionReason[];
   /** The file at its name, when it is a file: a cut cites `path`. `madeAt` and `by` are null when no record says them. */
   file: { path: string; bytes: number; hash: string; frames: number | null; madeAt: string | null; by: "human" | "agent" | null } | null;
+  /** Whether a clip of the episode's cut cites its file, there or not; null when the cut is there and cannot be read. */
+  citedByCut: boolean | null;
   /** The items whose kit plays a sound of its own: it is in no file, and on no track of the timeline. */
   ownSound: { item: string; kit: string }[];
 }
@@ -120,8 +123,8 @@ export interface EpisodeSections {
   height: number | null;
   durationInFrames: number | null;
   sections: SectionStatus[];
-  /** Files of sections the episode has no more: nothing cites them for it, and a person may free them. */
-  leftOver: { path: string; bytes: number }[];
+  /** Files of sections the episode has no more: a person may free them. */
+  leftOver: { path: string; bytes: number; citedByCut: boolean | null }[];
   /** Why the episode has no timeline now; none when it has one. */
   problems: { code: string; message: string; path: string | null }[];
 }
@@ -263,7 +266,10 @@ function failureOf(attempt: Attempt): SectionReason {
     : { code: "interrupted", message: `its last render, begun ${attempt.startedAt}, was cut short before its file was whole` };
 }
 
-function statusOf(id: string, found: Found, held: boolean, now: { part: Part; from: MadeFrom; under: MadeUnder; other: SectionReason[]; ownSound: SectionStatus["ownSound"] } | null): SectionStatus {
+/** Where a section stands, before its episode's cut is asked whether it has it. */
+type Standing = Omit<SectionStatus, "citedByCut">;
+
+function statusOf(id: string, found: Found, held: boolean, now: { part: Part; from: MadeFrom; under: MadeUnder; other: SectionReason[]; ownSound: SectionStatus["ownSound"] } | null): Standing {
   const { file, record, attempt } = found;
   const rendering = isUnderWay(attempt, held);
   const whole = file !== null && "hash" in file ? file : null;
@@ -323,13 +329,16 @@ export async function readSections(dir: string, options: Pick<BuildOptions, "epi
     .catch((error: NodeJS.ErrnoException) => ({ file: { wrong: `its file cannot be looked at (${error.code ?? "it was refused"})` }, record: null, otherRecord: false, attempt: null }));
   const there = idsIn(folder);
   const answer = { unit: keyOf(options.episodeRef), problems };
+  const isCited = await citedInCut(dir);
+  const cited = async <T>(one: T, path: string): Promise<T & { citedByCut: boolean | null }> => ({ ...one, citedByCut: isCited && await isCited(path) });
+  const ofCut = (all: Standing[]): Promise<SectionStatus[]> => Promise.all(all.map((one) => cited(one, nameOf(one.id))));
   if (!now) {
     const found = await Promise.all(there.map(async (id) => ({ id, found: await lookAt(id) })));
     found.sort((a, b) => (a.found.record?.place.from ?? Infinity) - (b.found.record?.place.from ?? Infinity));
-    return { ...answer, fps: null, width: null, height: null, durationInFrames: null, sections: found.map(({ id, found: one }) => statusOf(id, one, held, null)), leftOver: [] };
+    return { ...answer, fps: null, width: null, height: null, durationInFrames: null, sections: await ofCut(found.map(({ id, found: one }) => statusOf(id, one, held, null))), leftOver: [] };
   }
   const { timeline, parts, inputs, under } = now;
-  const sections: SectionStatus[] = [];
+  const sections: Standing[] = [];
   for (const part of parts) {
     const place = { id: part.id, title: part.title, from: part.from, duration: part.duration };
     if (part.refused) {
@@ -349,8 +358,8 @@ export async function readSections(dir: string, options: Pick<BuildOptions, "epi
   }
   const ids = new Set(parts.map((part) => part.id));
   return {
-    ...answer, fps: timeline.fps, width: timeline.resolution.width, height: timeline.resolution.height, durationInFrames: timeline.durationInFrames, sections,
-    leftOver: there.filter((id) => !ids.has(id)).map((id) => ({ path: nameOf(id), bytes: lstatSync(join(folder!, `${id}.mp4`), { throwIfNoEntry: false })?.size ?? 0 })),
+    ...answer, fps: timeline.fps, width: timeline.resolution.width, height: timeline.resolution.height, durationInFrames: timeline.durationInFrames, sections: await ofCut(sections),
+    leftOver: await Promise.all(there.filter((id) => !ids.has(id)).map((id) => cited({ path: nameOf(id), bytes: lstatSync(join(folder!, `${id}.mp4`), { throwIfNoEntry: false })?.size ?? 0 }, nameOf(id)))),
   };
 }
 

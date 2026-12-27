@@ -45,6 +45,10 @@ function describeStrays(strays: UnitSpace["strays"]): string[] {
   return [`${some(strays.length, "file")} in the engine's folders that it did not make, left where they are: ${shown.join("; ")}${strays.length > NAMED ? "; and more" : ""}`];
 }
 
+/** What of the files of an episode's sections its cut has: each by its name, since one that goes leaves its clip with no picture. */
+const citedOf = ({ files, citedByCut, cited }: { files: number; citedByCut: number | null; cited: string[] }): string =>
+  (files === 0 || citedByCut === 0 ? "" : citedByCut === null ? "; which of them its cut cites is not known, since it cannot be read" : `, ${citedByCut} of them cited by its cut, which has no picture for ${citedByCut === 1 ? "it" : "them"} without: ${cited.join(", ")}`);
+
 export function describeSpace(space: UnitSpace): string {
   const { unit, keptVersions: kept, previews, mediaIndex, proxies, mediaMeasures, cutHistory, sections, turnRecords, recovered } = space;
   return [
@@ -58,7 +62,7 @@ export function describeSpace(space: UnitSpace): string {
     ...(mediaMeasures.files > 0 ? [`What is measured of the files of ${mediaMeasures.of}, their posters, sheets and drawings of sound, for all its units: ${some(mediaMeasures.files, "file")} (${size(mediaMeasures.bytes)}). ${mediaMeasures.again.how}`] : []),
     ...(mediaMeasures.halfMade.files > 0 ? [`${some(mediaMeasures.halfMade.files, "file")} of measures half made (${size(mediaMeasures.halfMade.bytes)}): being made now, or left by a gateway that was killed, and then removed when one starts`] : []),
     ...(cutHistory.files > 0 ? [`The cuts that edits replaced, ${some(cutHistory.files, "file")} (${size(cutHistory.bytes)}). ${cutHistory.again.how}`] : []),
-    ...(sections.files > 0 ? [`The files of the episode's sections: ${some(sections.files, "file")} (${size(sections.bytes)})${sections.citedByCut ? `, ${sections.citedByCut} of them cited by its cut` : ""}. ${sections.again.how}`] : []),
+    ...(sections.files > 0 ? [`The files of the episode's sections: ${some(sections.files, "file")} (${size(sections.bytes)})${citedOf(sections)}. ${sections.again.how}`] : []),
     ...(turnRecords.files > 0 ? [`${some(turnRecords.files, "record")} of the agent's turns (${size(turnRecords.bytes)}), never freed`] : []),
     ...(recovered.files > 0 ? [`${some(recovered.files, "file")} (${size(recovered.bytes)}, the oldest of ${recovered.oldest!.slice(0, 10)}) that tools made and could not be put in place: in .cache/recovered/, each run's folder with a files.jsonl that says what each was to be called. None is removed by itself: put back what is wanted, and clear the rest`] : []),
     ...describeStrays(space.strays),
@@ -81,7 +85,7 @@ export function describePlan(plan: SpaceFreed): string {
     ...(mediaIndex ? [`The media index (${size(mediaIndex.bytes)}). ${mediaIndex.again.how}`] : []),
     ...(proxies ? [`${some(proxies.files, "proxy").replace(/proxys$/, "proxies")} of the files (${size(proxies.bytes)}). ${proxies.again.how}`] : []),
     ...(mediaMeasures ? [`What is measured of the files (${size(mediaMeasures.bytes)}). ${mediaMeasures.again.how}`] : []),
-    ...(sections ? [`The files of the episode's sections: ${some(sections.files, "file")} (${size(sections.bytes)})${sections.citedByCut ? `, ${sections.citedByCut} of them cited by its cut` : ""}. ${sections.again.how}`] : []),
+    ...(sections ? [`The files of the episode's sections: ${some(sections.files, "file")} (${size(sections.bytes)})${citedOf(sections)}. ${sections.again.how}`] : []),
     ...plan.skipped.filter(({ why }) => why === "elsewhere").map(({ unit }) => `- ${unit ?? "the media index"} is out of the library: left as it is`),
     ...describeStrays(plan.strays),
     "Only a person frees space, from the application",

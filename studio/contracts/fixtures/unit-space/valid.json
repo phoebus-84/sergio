@@ -87,7 +87,8 @@
       "sections": {
         "files": 0,
         "bytes": 0,
-        "citedByCut": null,
+        "citedByCut": 0,
+        "cited": [],
         "again": {
           "possible": true,
           "how": "A section is made again by rendering it: no money, and the time its render takes on this machine"
@@ -197,7 +198,8 @@
       "sections": {
         "files": 6,
         "bytes": 5242880,
-        "citedByCut": null,
+        "citedByCut": 2,
+        "cited": ["output/sections/opening.mp4", "output/sections/tide.mp4"],
         "again": {
           "possible": true,
           "how": "A section is made again by rendering it: no money, and the time its render takes on this machine"

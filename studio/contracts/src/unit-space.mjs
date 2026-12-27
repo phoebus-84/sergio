@@ -27,7 +27,8 @@ import * as path from "node:path";
 import { NotAnswering } from "./disk-gate.mjs";
 import * as fs from "./disk.mjs";
 import { EngineFolderRefused, engineFolder, makeEngineFolder } from "./engine-folder.mjs";
-import { CUT_HISTORY_DIR, LOCKS_DIR, MEDIA_COPIES_DIR, REVISIONS_DIR, SECTIONS_DIR, SECTION_RECORDS_DIR, SECTIONS_HELD, sectionsHold } from "./engine-records.mjs";
+import { citedInCut } from "./cited-by-cut.mjs";
+import { CUT_HISTORY_DIR, CUT_PIECES_DIR, LOCKS_DIR, MEDIA_COPIES_DIR, REVISIONS_DIR, SECTIONS_DIR, SECTION_RECORDS_DIR, SECTIONS_HELD, sectionsHold } from "./engine-records.mjs";
 import { FilesBusyError, isNameHeld, withLibraryLocks, withNameHeld } from "./file-locks.mjs";
 import { placeAt, projectKindOf, realPathOf } from "./file-place.mjs";
 import { dropVersion, droppedBy, keptOf, revisionOfFile, storedFiles } from "./file-revisions.mjs";
@@ -53,7 +54,7 @@ const MEASURED = MEDIA_COPIES_DIR.split("/");
 /** Where a unit keeps the cuts its cut replaced (@studio/film's cut-history.ts, ADR-0112). */
 const CUTS = CUT_HISTORY_DIR.split("/");
 /** Where the pieces a cut was rendered from are kept (@studio/film's cut-render.ts). */
-const PIECES = [".cut", "pieces"];
+const PIECES = CUT_PIECES_DIR.split("/");
 /** Where an episode keeps the files of its sections, and the records of what each was made from (@studio/episode's sections.ts, ADR-0117). */
 const SECTIONS = SECTIONS_DIR.split("/");
 const SECTION_RECORDS = SECTION_RECORDS_DIR.split("/");
@@ -271,11 +272,20 @@ async function ofUnits(what, { units }, names) {
 const previewsOf = (scope) => ofUnits("previews", scope, PREVIEWS);
 const cutsOf = (scope) => ofUnits("cutHistory", scope, CUTS);
 /**
- * How many of an episode's sections' files its cut cites: what is told before
- * they are freed. Null, which is not known, until the engine reads an episode's
- * cut (ADR-0117): the one place where its citations are to be counted.
+ * Which of an episode's sections' files its cut cites, by their paths: what is
+ * told before they are freed, and of those that were (ADR-0117, ADR-0116).
+ * `citedByCut` null, which is not known, where a cut that is there cannot be read.
  */
-const citedByCut = async (_files) => null;
+async function citedOf(files) {
+  const cited = [];
+  let known = true;
+  for (const dir of new Set(files.map((one) => one.dir))) {
+    const isCited = await citedInCut(dir);
+    if (isCited === null) known = false;
+    else for (const one of files) if (one.dir === dir && (await isCited(one.path))) cited.push(one.path);
+  }
+  return { citedByCut: known ? cited.length : null, cited: cited.sort() };
+}
 /** What a file is, for one looked at to be the one that goes: another of its name, or one written over, is not. */
 const identityOf = async (file) => {
   const at = await fs.lstat(file).catch((error) => {
@@ -326,7 +336,7 @@ const sectionsOf = async (scope) => {
       const id = path.basename(one.file, ".mp4");
       const isOne = path.dirname(one.file) === path.join(unit.dir, ...SECTIONS) && one.file.endsWith(".mp4");
       const identity = isOne ? await identityOf(one.file) : null;
-      if (identity !== null && await isRendered(one, id, records.files)) all.files.push({ ...one, dir: unit.dir, identity });
+      if (identity !== null && await isRendered(one, id, records.files)) all.files.push({ ...one, dir: unit.dir, path: strayOf(unit, one.file).path, identity });
       else all.strays.push(strayOf(unit, one.file));
     }
   }
@@ -374,7 +384,7 @@ async function measure(root, scope) {
     proxies: { of: scope.key.split("/")[0], ...measured(proxies.files), halfMade, again: AGAIN.proxies },
     mediaMeasures: { of: scope.key.split("/")[0], ...measured(measures.files), halfMade: await halfMadeOf("mediaMeasures", scope), again: AGAIN.mediaMeasures },
     cutHistory: { ...measured(cuts.files), again: AGAIN.cutHistory },
-    sections: { ...measured(sections.files), citedByCut: await citedByCut(sections.files), again: AGAIN.sections },
+    sections: { ...measured(sections.files), ...(await citedOf(sections.files)), again: AGAIN.sections },
     turnRecords: { ...measured(turns), oldest: turns.length > 0 ? iso(Math.min(...turns.map((one) => one.at))) : null, again: AGAIN.turnRecords },
     recovered: { ...recovered, again: AGAIN.recovered },
   };
@@ -624,7 +634,10 @@ async function dropInto(result, { root, scope, rule, at, cutoff, parseYaml, remo
 
   if (rule.sections && !stopped()) {
     const sections = await sectionsOf(scope);
-    result.sections = { files: 0, bytes: 0, citedByCut: await citedByCut(sections.files) };
+    result.sections = { files: 0, bytes: 0, citedByCut: 0, cited: [] };
+    const going = [];
+    // Before any goes: what a link on the way of a clip's path leads to is told while it is there.
+    const { citedByCut, cited } = await citedOf(sections.files);
     result.strays.push(...sections.strays);
     const busy = new Map();
     for (const one of sections.files) {
@@ -646,7 +659,10 @@ async function dropInto(result, { root, scope, rule, at, cutoff, parseYaml, remo
       }
       result.sections.files += 1;
       result.sections.bytes += one.bytes;
+      going.push(one.path);
     }
+    result.sections.cited = cited.filter((name) => going.includes(name));
+    result.sections.citedByCut = citedByCut === null ? null : result.sections.cited.length;
   }
 
   for (const [what, of] of Object.entries(COPIES)) {

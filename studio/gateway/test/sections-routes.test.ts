@@ -69,6 +69,12 @@ it("answers the sections of an episode and where each stands, and writes nothing
   expect(validateEpisodeSections("EpisodeSections", body)).toEqual([]);
   expect(body).toMatchObject({ unit: "sample/poetry/morning", fps: 30, durationInFrames: 324, sections: [{ id: "poem", title: "Morning", state: "missing", file: null }] });
   expect(readdirSync(root, { recursive: true }).sort()).toEqual(files);
+  // A clip of its cut cites the file it is to have.
+  expect(body.sections[0].citedByCut).toBe(false);
+  put("artifacts/cut.json", JSON.stringify({ tracks: [{ clips: [{ source: { path: "output/sections/poem.mp4" } }] }] }));
+  const cited = (await get(`${EPISODE}/sections`)).body;
+  expect([validateEpisodeSections("EpisodeSections", cited), cited.sections[0].citedByCut]).toEqual([[], true]);
+  rmSync(join(dir(), "artifacts", "cut.json"));
   // A file nobody's record speaks for is not current; nor is anything while the episode cannot be compiled.
   put("output/sections/poem.mp4", "a file");
   expect((await get(`${EPISODE}/sections`)).body.sections).toMatchObject([{ state: "stale", reasons: [{ code: "record" }], file: { path: "output/sections/poem.mp4", bytes: 6, by: null } }]);

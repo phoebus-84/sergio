@@ -112,8 +112,10 @@ export interface UnitSpace {
   sections: {
     files: number;
     bytes: number;
-    /** How many of them the episode's cut cites, which then has no picture for those until each is rendered again. Null when it is not known: this version of Sergio does not read which an episode's cut cites. */
+    /** How many of them the episode's cut cites, which then has no picture for those until each is rendered again. Null when it is not known: the episode's cut is there and cannot be read. */
     citedByCut: number | null;
+    /** Those files, by their paths in the episode, in order. */
+    cited: string[];
     again: Again;
   };
   /** The whole lists of what the agent's turns touched and could not record (`journal/turns/`). Never freed. */
@@ -229,8 +231,10 @@ export interface SpaceFreed {
   sections: {
     files: number;
     bytes: number;
-    /** How many of them the episode's cut cites, which then has no picture for those until each is rendered again. Null when it is not known: this version of Sergio does not read which an episode's cut cites. */
+    /** How many of them the episode's cut cites, which then has no picture for those until each is rendered again. Null when it is not known: the episode's cut is there and cannot be read. */
     citedByCut: number | null;
+    /** Those files, by their paths in the episode, in order. */
+    cited: string[];
     again: Again;
   } | null;
   /** That it cannot be undone. */

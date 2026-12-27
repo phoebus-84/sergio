@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFile, fork } from "node:child_process";
+import { execFile, execFileSync, fork } from "node:child_process";
 import { readFileSync, readdir as list } from "node:fs";
 import fsp, { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
@@ -152,7 +152,7 @@ test("the files of an episode's sections are counted, can be made again, and go 
   await at.put(EPISODE, "output/render-1.mp4", "the episode's");
   const space = await unitSpace(at.root, EPISODE);
   held("UnitSpace", space);
-  assert.deepEqual([space.sections.files, space.sections.bytes, space.sections.citedByCut, space.sections.again.possible], [2, 12, null, true]);
+  assert.deepEqual([space.sections.files, space.sections.bytes, space.sections.citedByCut, space.sections.cited, space.sections.again.possible], [2, 12, 0, [], true]);
   assert.match(space.sections.again.how, /no money.*the time its render takes/);
   assert.deepEqual(space.strays.map(({ what, of, path: name }) => [what, of, name]).sort(), ["by-hand.mp4", "notes.txt"].map((name) => ["sections", "lessons/physics/tides", `output/sections/${name}`]));
   const before = await everything(at.root);
@@ -173,6 +173,50 @@ test("the files of an episode's sections are counted, can be made again, and go 
   assert.deepEqual(Object.keys(await everything(path.join(at.dirOf(EPISODE), "output"))).map((file) => path.basename(file)).sort(), ["by-hand.mp4", "notes.txt", "render-1.mp4"]);
   assert.deepEqual((await at.lines(EPISODE)).map(({ data }) => data.sections), [{ files: 2, bytes: 12 }]);
   assert.equal((await readdir(path.join(at.dirOf(EPISODE), ".cut/sections"))).length, 3, "the records stay, and say what was freed");
+});
+
+test("the files of sections that the episode's cut cites are named, before any goes and once they have", async (t) => {
+  const at = await library(t);
+  const cut = (...paths) => at.put(EPISODE, "artifacts/cut.json", JSON.stringify({ tracks: [{ clips: paths.map((source, i) => ({ id: `c${i}`, source, ...(i === 1 ? { enabled: false } : {}) })) }, { clips: [{ source: { color: "#000000" } }] }] }));
+  for (const id of ["cat", "cup", "dog", "opening"]) await rendered(at, id, id);
+  await symlink("output/sections", path.join(at.dirOf(EPISODE), "laid"));
+  // By its path, by one written otherwise, turned off, and through a link of the episode's own; the same one twice.
+  await cut({ path: "output/sections/opening.mp4" }, { path: "./output//sections/cat.mp4" }, { path: "laid/dog.mp4" }, { path: "output/sections/opening.mp4" }, { path: "output/sections/none.mp4" }, { project: "output/sections/cup.mp4" });
+  const cited = ["cat", "dog", "opening"].map((id) => `output/sections/${id}.mp4`);
+  const space = await unitSpace(at.root, EPISODE);
+  held("UnitSpace", space);
+  assert.deepEqual([space.sections.files, space.sections.citedByCut, space.sections.cited], [4, 3, cited]);
+  const planned = await at.plan(EPISODE, { sections: true });
+  held("SpaceFreed", planned);
+  assert.deepEqual([planned.sections.files, planned.sections.citedByCut, planned.sections.cited], [4, 3, cited]);
+  // Of a cut that is there and cannot be read, it is not known; and no pipe is waited on.
+  const file = path.join(at.dirOf(EPISODE), "artifacts/cut.json");
+  for (const text of ["{", "null", '{"tracks":5}', '{"tracks":[{"clips":5}]}', '{"tracks":[null]}']) {
+    await at.put(EPISODE, "artifacts/cut.json", text);
+    const unread = await unitSpace(at.root, EPISODE);
+    held("UnitSpace", unread);
+    assert.deepEqual([unread.sections.files, unread.sections.citedByCut, unread.sections.cited], [4, null, []], text);
+  }
+  await rm(file);
+  await mkdir(file);
+  assert.equal((await unitSpace(at.root, EPISODE)).sections.citedByCut, null);
+  if (process.platform !== "win32") {
+    await rm(file, { recursive: true });
+    execFileSync("mkfifo", [file]);
+    assert.equal((await unitSpace(at.root, EPISODE)).sections.citedByCut, null);
+  }
+  await rm(file, { recursive: true });
+  await cut({ path: "output/sections/opening.mp4" }, { path: "output/sections/cat.mp4" }, { path: "laid/dog.mp4" });
+  // Those that stay, since they are being made, are not among those that went.
+  await withNameHeld(at.root, sectionsHold(await realpath(at.dirOf(EPISODE))), async () => {
+    const left = await at.free(EPISODE, { sections: true });
+    held("SpaceFreed", left);
+    assert.deepEqual([left.sections.files, left.sections.citedByCut, left.sections.cited], [0, 0, []]);
+  }, () => new Error("held"));
+  const freed = await at.free(EPISODE, { sections: true });
+  held("SpaceFreed", freed);
+  assert.deepEqual([freed.sections.files, freed.sections.citedByCut, freed.sections.cited], [4, 3, cited]);
+  assert.deepEqual((await at.lines(EPISODE)).at(-1).data.sections, { files: 4, bytes: 16 });
 });
 
 test("a file at a section's name whose bytes no record names is a person's: it is named, never counted, and never goes", async (t) => {

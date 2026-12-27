@@ -405,6 +405,7 @@
             "files",
             "bytes",
             "citedByCut",
+            "cited",
             "again"
           ],
           "description": "The files the sections of an episode were rendered to (`output/sections/`, ADR-0117), by their bytes: one put there by hand, or written over since, is among `strays`. Those of sections the episode no longer has among them. The records of what each was made from are small, stay, and are not counted. None in a film.",
@@ -427,7 +428,12 @@
                   "type": "null"
                 }
               ],
-              "description": "How many of them the episode's cut cites, which then has no picture for those until each is rendered again. Null when it is not known: this version of Sergio does not read which an episode's cut cites."
+              "description": "How many of them the episode's cut cites, which then has no picture for those until each is rendered again. Null when it is not known: the episode's cut is there and cannot be read."
+            },
+            "cited": {
+              "type": "array",
+              "items": { "type": "string", "pattern": "^output/sections/[^/]+\\.mp4$" },
+              "description": "Those files, by their paths in the episode, in order."
             },
             "again": {
               "$ref": "#/$defs/Again"
@@ -928,6 +934,7 @@
                 "files",
                 "bytes",
                 "citedByCut",
+                "cited",
                 "again"
               ],
               "properties": {
@@ -949,7 +956,12 @@
                       "type": "null"
                     }
                   ],
-                  "description": "How many of them the episode's cut cites, which then has no picture for those until each is rendered again. Null when it is not known: this version of Sergio does not read which an episode's cut cites."
+                  "description": "How many of them the episode's cut cites, which then has no picture for those until each is rendered again. Null when it is not known: the episode's cut is there and cannot be read."
+                },
+                "cited": {
+                  "type": "array",
+                  "items": { "type": "string", "pattern": "^output/sections/[^/]+\\.mp4$" },
+                  "description": "Those files, by their paths in the episode, in order."
                 },
                 "again": {
                   "$ref": "#/$defs/Again"
