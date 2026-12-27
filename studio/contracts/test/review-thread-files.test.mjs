@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { askedThrough, inOneGo } from "../src/doors.mjs";
+import { changedNames, guardedNames } from "../src/guarded-names.mjs";
 import { putCopy, putFile, putFiles, putMade, takeAway, takeFolder } from "../src/guarded-write.mjs";
 import { placeOutputs } from "../src/unit-outputs.mjs";
 
@@ -63,4 +64,16 @@ test("what a tool puts in a unit, in any of its places for a thread, is refused 
     // Beside the threads a tool writes as before.
     await placeOutputs(at(dir), [{ path: "reviews/compare/a--b/report.json", content: "{}" }], { root, unit, origin: "agent", writer: "pi" });
   }
+});
+
+test("a folder that would become a unit with a thread already in it is a change, by a look at the library as it would be", async () => {
+  fs.mkdirSync(at("harbour/series/boats/aside/two/reviews"), { recursive: true });
+  const op = { taken: at("harbour/series/boats/aside/two"), put: at("harbour/series/boats/episodes/two") };
+  const came = async () => {
+    const before = await guardedNames(root);
+    return (await changedNames(before, await guardedNames(root, op, before), { strict: true })).filter((change) => change.came !== undefined).map(({ came: place, record }) => [path.relative(root, place), record]);
+  };
+  assert.deepEqual(await came(), []);
+  fs.writeFileSync(at("harbour/series/boats/aside/two/reviews/t1.json"), "{}");
+  assert.deepEqual(await came(), [["harbour/series/boats/episodes/two", "review-thread"]]);
 });

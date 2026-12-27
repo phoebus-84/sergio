@@ -33,6 +33,8 @@ export interface StageCompleted {
   digests?: FileDigest[];
   /** False when the candidate was kept but did not become the stage's take, because the operator's selected take is locked. Absent means selected. */
   selected?: boolean;
+  /** Files that are no part of a take and were left as they were: a person's, or records of the engine's, in a folder the outputs name or in a take recorded before a completion was held to it. */
+  left?: string[];
   durationMs?: number;
 }
 
@@ -56,6 +58,8 @@ export interface TakeSelected {
   };
   /** The attempt that was selected when this was decided, or null for none. Informational: the compare-and-swap happened under the stage lock. */
   previous?: number | null;
+  /** Files that are no part of a take and were left as they were: a person's, or records of the engine's, in a folder the outputs name or in a take recorded before a completion was held to it. */
+  left?: string[];
   signature?: string;
 }
 

@@ -77,8 +77,8 @@ What reads which, at #187:
    refused whole, `403 NOT_THE_AUTHOR`. Where a message stands (`status`,
    `agentStatus`, resolving a thread) is no one's words, and either
    credential says it. No tool of Sergio's writes to a thread: it hears of one
-   and reads how many are open. It is called to answer a person, never by a
-   message or a thread of its own.
+   and reads how many are open. It is called to answer a person, and not to
+   answer itself; under Pi, see the limits below.
 
 5. **A thread's file is a person's.** `reviews/<id>.json` of a unit, and where
    an episode's threads used to be, is a person's file as a cut's record and a
@@ -89,6 +89,12 @@ What reads which, at #187:
    with it; one set aside with threads in it, or brought from there, is a
    person's to move. The review routes write a thread for either credential.
    What else is in `reviews/`, in folders of its own, stays the tools'.
+   Nor is it ever a stage's output, as no person's file and no record of the
+   engine's is: a completion that names one is refused, one in a folder that a
+   stage names is no part of its take, and a take put in place, or taken away for
+   another, leaves it as it is, whoever chooses. The journal's line (`left`) and
+   the answer say which were left. Which files they are is the doors' one table
+   (contracts `guarded-names.mjs`, asked by `heldFiles`).
 
 ## Consequences
 
@@ -103,16 +109,22 @@ What reads which, at #187:
   writes as the agent: its messages are shown as the agent's, and neither a
   thread nor an answer of its calls the agent. A person signs in once with the key. A
   client that changed the words of a message of the agent's answers it instead.
+  A person, too, no longer changes the words of the agent's messages (`403
+  NOT_THE_AUTHOR`), and before sign-in the web studio shows what it sends as Pi's.
 - **What the agent asks a person for by point 5.** To set aside, or bring back,
-  a unit that has threads; to move, rename or delete a thread's file, or the
-  `reviews` folder with one in it.
-- **What points 4 and 5 do not hold.** A message stored before keeps the author it
-  was stored with, and nothing tells it from one written since. `operator` is
+  a unit that has threads, be they only its own; to move, rename or delete a
+  thread's file, or the `reviews` folder with one in it. It still renames a unit
+  among those of its kind, and deletes a whole unit, and what a person said there
+  goes with it: the history does not bring it back.
+- **What points 4 and 5 do not hold.** A message keeps the author it was stored with. `operator` is
   a credential, not one person of several (ADR-0070). This is held by the
   engine's routes and tools: a shell, and an agent's own editor, are not held
   by them (ADR-0073). Under Pi the agent hears of a thread it opened itself,
   in words that say there is then nothing to answer: the event does not say
-  who opened it.
+  who opened it. A take recorded before point 5 may hold a copy of a thread, under
+  the unit's `attempts/`: it stays there, is no thread, and is put nowhere; where
+  such a take is the stage's, the thread answered since reads as a file of it that
+  changed, until the stage is made again or another take is chosen.
 - Not done: identity's `rth_` prefix (`identity.schema.json`) and the
   capability binding's `approvalRef` that uses it still name review threads
   by ids no thread has; the bodies of the review routes are held by the

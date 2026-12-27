@@ -17,7 +17,7 @@ import { createHash, randomUUID } from "node:crypto";
 import * as path from "node:path";
 import { candidatePath } from "@studio/contracts/src/takes.mjs";
 import type { ArtifactHash } from "@studio/contracts/src/gate-review.mjs";
-import { inOneGo } from "@studio/contracts/src/doors.mjs";
+import { heldFiles, inOneGo } from "@studio/contracts/src/doors.mjs";
 import { putMade, takeAway } from "@studio/contracts/src/guarded-write.mjs";
 import { whereUnitIs } from "@studio/contracts/src/unit-outputs.mjs";
 import { writePlaceSync } from "@studio/contracts/src/write-place.mjs";
@@ -37,6 +37,21 @@ function insideToWrite(episodeDir: string, relative: string): string {
   writePlaceSync(episodeDir, episodeDir, path.dirname(file));
   return file;
 }
+
+/**
+ * Those of `files`, relative to the episode, that are not a stage's to make,
+ * replace or take away, whoever asks: a person's files and the engine's records
+ * (contracts doors.mjs `heldFiles`). A render that a golden reference names is a
+ * stage's to have made, and no other take's to change: left out with `made`.
+ */
+export async function notAStages(episodeDir: string, files: readonly string[], { made = false } = {}): Promise<string[]> {
+  const held = await heldFiles(whereUnitIs(episodeDir).root, files.map((file) => path.resolve(episodeDir, file)));
+  return files.filter((_file, i) => held[i] !== null && !(made && held[i] === "reference-source"));
+}
+
+/** Said of what a take left as it was. */
+export const leftAsTheyWere = (left: readonly string[]): string =>
+  `${left.join(", ")} ${left.length === 1 ? "was" : "were"} left as ${left.length === 1 ? "it is" : "they are"}: a person's file, or a record of the engine's, is no part of a take`;
 
 /** sha256 of a file, streamed: a take can be a rendered video. */
 export function digestFile(absolute: string): Promise<string> {
@@ -141,11 +156,27 @@ export async function verifyCandidate(
  * whole is not atomic — no filesystem offers that — which is why the journal
  * append that follows is the commit point, and `driftOf` is how a crash in
  * between is noticed. Callers verify the candidate first.
+ *
+ * What is not a stage's (`notAStages`) is neither written nor removed: a take
+ * recorded before this was so may name it. Answers which those are.
  */
 export async function materialize(
   episodeDir: string, stageId: string, attemptNumber: number, outputs: ArtifactHash[], displaced: string[] = [],
-): Promise<void> {
-  for (const { path: relative } of outputs) {
+): Promise<string[]> {
+  const paths = outputs.map((o) => o.path);
+  const left = await notAStages(episodeDir, paths, { made: true });
+  // A render that a golden reference names is put back when it is gone, and is never written over by other bytes.
+  const golden = (await notAStages(episodeDir, paths)).filter((file) => !left.includes(file));
+  for (const { path: relative, sha256 } of outputs) {
+    if (left.includes(relative)) continue;
+    if (golden.includes(relative)) {
+      const there = await digestFile(inside(episodeDir, relative)).catch(() => null);
+      if (there === sha256) continue;
+      if (there !== null) {
+        left.push(relative);
+        continue;
+      }
+    }
     const destination = insideToWrite(episodeDir, relative);
     const source = inside(episodeDir, candidatePath(stageId, attemptNumber, relative));
     const temporary = `${destination}.${randomUUID()}.tmp`;
@@ -159,7 +190,7 @@ export async function materialize(
       await rm(temporary, { force: true }).catch(() => undefined);
     }
   }
-  await removeDisplaced(episodeDir, outputs.map((o) => o.path), displaced);
+  return [...left, ...await removeDisplaced(episodeDir, outputs.map((o) => o.path), displaced)];
 }
 
 /**
@@ -168,15 +199,19 @@ export async function materialize(
  * A stage whose output is a directory — frames, say — can produce fewer
  * files on one attempt than on another, and a reader that lists the
  * directory would otherwise build on frames nobody selected. The displaced
- * files are not lost: their take keeps its own copy under `attempts/`.
+ * files are not lost: their take keeps its own copy under `attempts/`. What is
+ * not a stage's stays, and is answered.
  */
-export async function removeDisplaced(episodeDir: string, incoming: string[], displaced: string[]): Promise<void> {
+export async function removeDisplaced(episodeDir: string, incoming: string[], displaced: string[]): Promise<string[]> {
   const keep = new Set(incoming.map((p) => path.normalize(p)));
-  for (const relative of displaced) {
-    if (keep.has(path.normalize(relative))) continue;
+  const going = displaced.filter((relative) => !keep.has(path.normalize(relative)));
+  const left = await notAStages(episodeDir, going);
+  for (const relative of going) {
+    if (left.includes(relative)) continue;
     const file = insideToWrite(episodeDir, relative);
     await inOneGo(whereUnitIs(episodeDir).root, () => takeAway(file));
   }
+  return left;
 }
 
 /**

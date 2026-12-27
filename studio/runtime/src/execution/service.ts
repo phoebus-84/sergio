@@ -26,7 +26,7 @@ import { signReceipt, planHashOf, verifyReceipt } from "@studio/contracts/src/re
 import { deriveTakes, buildTakeSelection } from "@studio/contracts/src/takes.mjs";
 import { realPlaceWithin } from "@studio/contracts/src/path-guard.mjs";
 import type { ArtifactHash, GateReview } from "@studio/contracts/src/gate-review.mjs";
-import { expandOutputs, preserveCandidate, verifyCandidate, materialize, removeDisplaced, driftOf, quickDriftOf, currentFilesOf } from "./takes.js";
+import { expandOutputs, preserveCandidate, verifyCandidate, materialize, removeDisplaced, notAStages, leftAsTheyWere, driftOf, quickDriftOf, currentFilesOf } from "./takes.js";
 import { resolvePipeline } from "../pipeline/resolver.js";
 import { createDefaultLoader } from "../pipeline/fs-loader.js";
 import type { ResolvedPipeline, ResolvedStage } from "../pipeline/types.js";
@@ -857,7 +857,12 @@ export class ExecutionService {
   /**
    * Every declared output exists, has bytes in it, and stays inside the
    * episode; together they are what the stage's manifest says it makes, and a
-   * document among them reads as one. Returns why not, or null.
+   * document among them reads as one. Returns why not, or the files they name.
+   *
+   * None is a person's file or a record of the engine's (`notAStages`): a take
+   * is put in place and taken away by whoever chooses one, and those are
+   * neither the stage's nor the chooser's to lose. One in a folder that a stage
+   * names is no part of its take, and is answered in `left`.
    *
    * A dispatcher's returned path is trusted enough to `stat`, not enough to
    * record blind: `path.join`/`path.resolve` silently collapse a leading
@@ -868,7 +873,7 @@ export class ExecutionService {
    * this checks the resolved path rather than the string, since dispatchers
    * are allowed to return absolute paths where hashArtifacts's callers are not.
    */
-  private async validateOutputs(episodeDir: string, stage: ResolvedStage, outputs: string[]): Promise<string | null> {
+  private async validateOutputs(episodeDir: string, stage: ResolvedStage, outputs: string[]): Promise<string | { files: string[]; left: string[] }> {
     if (outputs.length === 0) return "the stage produced no outputs";
     const relative: string[] = [];
     for (const file of outputs) {
@@ -891,6 +896,8 @@ export class ExecutionService {
       }
       relative.push(rel);
     }
+    const named = await notAStages(episodeDir, relative, { made: true });
+    if (named.length > 0) return `declared output "${named.join('", "')}" is a person's file, or a record of the engine's: no stage makes it`;
     // And they are what the manifest says this stage makes (declared-outputs.ts).
     // Asked of the files: a performer may name a directory, and a directory
     // answers nothing by itself.
@@ -900,7 +907,10 @@ export class ExecutionService {
     } catch (e) {
       return e instanceof Error ? e.message : String(e);
     }
-    return declaredOutputsProblem(episodeDir, stage.definition.id, stage.definition.produces ?? [], files);
+    const left = await notAStages(episodeDir, files, { made: true });
+    files = files.filter((file) => !left.includes(file));
+    if (files.length === 0) return `declared output "${relative.join('", "')}" holds nothing but a person's files, or records of the engine's: no stage makes those`;
+    return await declaredOutputsProblem(episodeDir, stage.definition.id, stage.definition.produces ?? [], files) ?? { files, left };
   }
 
   /**
@@ -1827,8 +1837,9 @@ export class ExecutionService {
     }
 
     const outputs = input.outputs ?? [];
-    const invalid = await this.validateOutputs(episodeDir, stage, outputs);
-    if (invalid) {
+    const valid = await this.validateOutputs(episodeDir, stage, outputs);
+    if (typeof valid === "string") {
+      const invalid = valid;
       if (!held()) return lapsed(open);
       const recorded = await this.recordFailure(episodeDir, ref, sm, instance, stageId, leaseId, attemptNumber, invalid);
       if (!recorded) return unrecorded(`failed ("${invalid}")`);
@@ -1846,7 +1857,7 @@ export class ExecutionService {
     // honest outcome — the work may be fine, but it cannot be held to.
     let digests: ArtifactHash[];
     try {
-      digests = await preserveCandidate(episodeDir, stageId, attemptNumber, await expandOutputs(episodeDir, relative));
+      digests = await preserveCandidate(episodeDir, stageId, attemptNumber, valid.files);
     } catch (e) {
       const reason = `the outputs could not be kept as a candidate: ${e instanceof Error ? e.message : String(e)}`;
       if (!held()) return lapsed(open);
@@ -1866,6 +1877,9 @@ export class ExecutionService {
       key: this.options.operatorKey ?? null, episode: episodeSlug(ref),
     }).get(stageId)!.selected;
     const lockedTake = current?.locked && current.outputs ? current : null;
+    // What the take displaced had, and is not a stage's to take away: a take recorded before this was so.
+    const going = !lockedTake && current?.outputs ? current.paths.filter((file) => !digests.some((d) => d.path === file)) : [];
+    const left = [...valid.left, ...await notAStages(episodeDir, going)];
 
     // The journal is written before the lease is released. If this process
     // dies in between, the record says what happened and the lease expires on
@@ -1873,7 +1887,7 @@ export class ExecutionService {
     if (!held()) return lapsed(open);
     const completed = await appendJournalEvent(episodeDir, {
       type: "stage-completed", actor: "runtime", episode: ref,
-      data: { stageId, leaseId, attemptNumber, outputs: relative, digests, ...(lockedTake ? { selected: false } : {}) },
+      data: { stageId, leaseId, attemptNumber, outputs: relative, digests, ...(lockedTake ? { selected: false } : {}), ...(left.length > 0 ? { left } : {}) },
     });
     // The `stage-leased` append is checked and rolled back; this one is
     // checked and surfaced. Both are dropped writes; only the first can be
@@ -1991,7 +2005,7 @@ export class ExecutionService {
       status: needsReview ? "awaiting_review" : "completed",
       outputs: relative, attemptNumber, leaseId,
       durationMs: Date.now() - startedAt,
-      ...(base ? { reason: [base, requestNote].filter(Boolean).join("; ") } : {}),
+      ...(base || left.length > 0 ? { reason: [base, requestNote, left.length > 0 ? leftAsTheyWere(left) : undefined].filter(Boolean).join("; ") } : {}),
     });
   }
 
@@ -2318,7 +2332,8 @@ export class ExecutionService {
       if (bad) {
         notes.push(`its files could not be put back: ${bad}`);
       } else {
-        await materialize(episodeDir, stageId, lockedTake.attemptNumber, lockedTake.outputs!, digests.map((d) => d.path));
+        const left = await materialize(episodeDir, stageId, lockedTake.attemptNumber, lockedTake.outputs!, digests.map((d) => d.path));
+        if (left.length > 0) notes.push(leftAsTheyWere(left));
       }
     } catch (e) {
       notes.push(`its files could not be put back: ${e instanceof Error ? e.message : String(e)}`);
@@ -2428,19 +2443,24 @@ export class ExecutionService {
           return blocked(`the operator selected attempt ${currentNumber} of "${stageId}"; only the operator can change it`);
         }
 
-        const bad = await verifyCandidate(episodeDir, stageId, candidate.attemptNumber, candidate.outputs);
+        // A take recorded before a completion was held to it may name a person's file: it is chosen without it.
+        const foreign = await notAStages(episodeDir, candidate.outputs.map((o) => o.path), { made: true });
+        const chosen = candidate.outputs.filter((o) => !foreign.includes(o.path));
+        if (chosen.length === 0) return blocked(`attempt ${candidate.attemptNumber} of "${stageId}" cannot be selected: it holds nothing else, and ${leftAsTheyWere(foreign)}`);
+        const bad = await verifyCandidate(episodeDir, stageId, candidate.attemptNumber, chosen);
         if (bad) return blocked(`attempt ${candidate.attemptNumber} of "${stageId}" cannot be selected: ${bad}`);
 
         const displaced = !same && current?.outputs ? current.paths : [];
+        let left: string[];
         try {
-          await materialize(episodeDir, stageId, candidate.attemptNumber, candidate.outputs, displaced);
+          left = [...new Set([...foreign, ...await materialize(episodeDir, stageId, candidate.attemptNumber, chosen, displaced)])];
         } catch (e) {
           return blocked(
             `attempt ${candidate.attemptNumber} of "${stageId}" could not be put in place: ` +
             `${e instanceof Error ? e.message : String(e)}; select it again to finish`,
           );
         }
-        const paths = candidate.outputs.map((o) => o.path);
+        const paths = chosen.map((o) => o.path);
 
         // Already the take: its files are back in place, and there is
         // nothing new to record — unless the operator is locking a take that
@@ -2449,13 +2469,13 @@ export class ExecutionService {
           return ok({
             stageId, status: "selected", outputs: paths, attemptNumber: candidate.attemptNumber,
             durationMs: Date.now() - startedAt,
-            reason: `attempt ${candidate.attemptNumber} of "${stageId}" was already selected; its files are in place`,
+            reason: `attempt ${candidate.attemptNumber} of "${stageId}" was already selected; its files are in place${left.length > 0 ? `; ${leftAsTheyWere(left)}` : ""}`,
           });
         }
 
         let record = buildTakeSelection({
           stageId, origin, actor: "runtime", attemptNumber: candidate.attemptNumber,
-          leaseId: candidate.leaseId, outputs: candidate.outputs, episode: episodeSlug(ref), previous: currentNumber,
+          leaseId: candidate.leaseId, outputs: chosen, episode: episodeSlug(ref), previous: currentNumber, left,
         });
         if (origin === "human") record = signReceipt(record, this.options.operatorKey!);
         const written = await appendJournalEvent(episodeDir, {
@@ -2490,7 +2510,7 @@ export class ExecutionService {
           if (verdict?.state !== "approved") {
             const request = buildGateReview({
               stageId, decision: "requested", origin: "policy", actor: "runtime", episode: episodeSlug(ref),
-              binding: { planHash: planHashOf(stage.definition), outputs: candidate.outputs },
+              binding: { planHash: planHashOf(stage.definition), outputs: chosen },
             });
             const asked = await appendJournalEvent(episodeDir, {
               type: "approval-requested", actor: "runtime", episode: ref, data: { ...request },
@@ -2504,7 +2524,7 @@ export class ExecutionService {
         return ok({
           stageId, status: "selected", outputs: paths, attemptNumber: candidate.attemptNumber,
           durationMs: Date.now() - startedAt,
-          ...(requestNote ? { reason: requestNote } : {}),
+          ...(requestNote || left.length > 0 ? { reason: [requestNote, left.length > 0 ? leftAsTheyWere(left) : undefined].filter(Boolean).join("; ") } : {}),
         });
       })();
     } finally {

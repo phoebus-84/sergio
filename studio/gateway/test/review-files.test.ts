@@ -206,6 +206,17 @@ describe("what stays the agent's", () => {
     expect(renamed.status, renamed.text).toBe(200);
     expect(readFileSync(at("harbour/series/boats/episodes/two/reviews/t1.json"), "utf-8")).toBe(THREAD("harbour/boats/one"));
     expect((await ask("agent", "DELETE", `${SERIES}/files?path=episodes/two&recursive=true`)).status).toBe(200);
+    // A link moved to where a unit is read would make one of what it leads to.
+    put("harbour/kept/four/reviews/t1.json", THREAD("harbour/boats/four"));
+    symlinkSync(at("harbour/kept/four"), at("harbour/series/boats/way"));
+    const linked = await ask("agent", "POST", `${SERIES}/move`, { from: "way", to: "episodes/four" });
+    expect(linked.status, linked.text).toBe(403);
+    // A scene and a shot are renamed as an episode is.
+    for (const [from, to] of [["scenes/shore/shots/close", "scenes/shore/shots/far"], ["scenes/shore", "scenes/sea"]] as const) {
+      put(`tide/${from}/reviews/t1.json`, THREAD("tide/shore/close"));
+      const moved = await ask("agent", "POST", `${TIDE}/move`, { from, to });
+      expect(moved.status, moved.text).toBe(200);
+    }
     put("harbour/series/boats/aside/three/reviews/t1.json", THREAD("harbour/boats/three"));
     expect((await ask("agent", "POST", `${SERIES}/move`, { from: "aside/three", to: "episodes/three" })).status).toBe(403);
     expect((await ask("person", "POST", `${SERIES}/move`, { from: "aside/three", to: "episodes/three" })).status).toBe(200);

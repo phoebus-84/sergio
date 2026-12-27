@@ -1534,9 +1534,13 @@ operator's key; `pi`, the agent, with the gateway's token. A client that has
 only the token writes as the agent, and what it answers does not call the
 agent, nor does a thread it opens. The words of a message are changed with its author's credential alone;
 `status` and `agentStatus`, and resolving a thread, with either. A message
-stored before keeps the author it was stored with. The thread's file is a
+keeps the author it was stored with. The thread's file is a
 person's to change, move or delete by the file routes (`403 operator` for the
 agent's credential); a unit renamed or deleted whole takes its threads with it.
+No stage makes one, nor any other person's file or record of the engine's: a
+completion that names one among its `outputs` fails with the reason, and one in a
+folder it names is left out of the take. A take chosen or replaced leaves such a
+file as it is, and the outcome's `reason` says which.
 
 A thread is `{ id, anchor, episodeSlug, messages, createdAt, updatedAt }`:
 `anchor` is a string, `<kind>/<target>` (`render/<file>`, `script/scene-3`,
