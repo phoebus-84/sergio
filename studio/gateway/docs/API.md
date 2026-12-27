@@ -78,12 +78,23 @@ Idempotency-Key: 2f0f3c1e-8a4b-4f0e-9d62-6f1f6f3f2b11
   thirty days, and after that while it is among the unit's latest thousand: a run's `202` is given again though the run itself
   is held no longer. A key is known for the unit (for music, the level) it was
   sent to, and for the credential that sent it.
-- **What frees it.** What started nothing: a `4xx`, a `503`, or a `500` that
-  came before the work. The same request may be sent again with the same key,
-  as `retryable` says. Once the work was about to begin its key is kept through
-  a `500` or a `502` `NotHandedOver`, and once some of it is done through a
-  `4xx` too (footage refused after one of its files was in). An answer `200`
-  that says a stage is `blocked` is an answer, and is kept.
+- **An error says what became of the key**, whatever refused the request:
+  `details.requestKey` (`KeyedRefusal`, ADR-0124; a `502` `NotHandedOver` has it
+  beside its other fields). It says with which key to ask again:
+  - `kept`: the key is held, and the same request with it gets this same answer
+    for ever. The work may have begun: a new key may pay for it twice, so look at
+    the unit first. A `500` or a `502` once the work was about to begin, and a
+    `4xx` once some of it is done (footage refused after one of its files was in);
+  - `freed`: nothing was done that was paid for or is left, and nothing ever will
+    be with this key, even by a request that arrives late: a new key is safe, and
+    the old one is refused, `409 REQUEST_KEY_LET_GO`. A `4xx`, a `503`, or a `500`
+    that came before the work. A `retryable` refusal that says `freed` is asked
+    again with a new key;
+  - `not-taken`: refused before the key was looked at (`401`, a body that is not
+    one, a level that is not there): mend it, and send the same key.
+  An answer `200` that says a stage is `blocked` is an answer, and is kept.
+- **No answer at all**, a connection that dropped: send the same request with the
+  same key, and do what its answer says.
 - **Refused** (`RequestKeyRefusal`), with nothing started. No refusal and no log
   line says the key:
   - `400 REQUEST_KEY_MALFORMED`;
@@ -105,7 +116,9 @@ Idempotency-Key: 2f0f3c1e-8a4b-4f0e-9d62-6f1f6f3f2b11
     ones (a level's keys take 16 MiB together). `details.read` is the path to
     `GET` that says what it made. A tool's run is held until the gateway
     restarts: once it answers `404 RUN_NOT_FOUND`, the unit's journal has the
-    run's line, `GET {unit}/journal?correlationId=<run>`.
+    run's line, `GET {unit}/journal?correlationId=<run>`;
+  - `409 REQUEST_KEY_LET_GO`: a request with this key was refused before anything
+    was started, `details.status`. Send it with a new key.
 - **A cut's render** replays its `202` though the gateway that rendered has
   stopped: when `rendering` is null in the film's tree and the cut's `status`
   names no newer render, it is gone, and a new key starts it again.
@@ -2202,6 +2215,7 @@ Uploads are multipart and capped on their own.
 | `REQUEST_KEY_AT_WORK` | 409 | An `Idempotency-Key` whose request is at work in another gateway on the library; `retryable`, with `Retry-After` |
 | `REQUEST_KEY_UNANSWERED` | 409 | An `Idempotency-Key` whose gateway is gone and whose answer is not known, with `details.takenAt`, `details.started` and `details.work`; nothing was started again |
 | `REQUEST_KEY_ANSWER_NOT_KEPT` | 409 | An `Idempotency-Key` whose work was done and whose answer is not kept, with `details.status` and `details.read` |
+| `REQUEST_KEY_LET_GO` | 409 | An `Idempotency-Key` whose request was refused before anything was started, with `details.status`: nothing ever starts with it; a new key is safe (ADR-0124) |
 | `operator` | 403 | The agent's credential asked, of any route that writes in the library, a change of what is a person's (a cut's record, a reference picture's, the settings that choose `agent.mode`, what makes a film, a unit that holds one of these), by whatever path or link leads there, with `details.path`; `message` says what to do; nothing changed. A film's routes answer it also for keeping a cut |
 | `ENGINE_RECORD` | 403 | Any route that writes in the library asked, by whatever path or link leads there, to change a record only the engine writes (a unit's journal, its session record, a signed review or reference, a reference's snapshot or the render it names, a `.revisions` store, a `.making`, a `.requests`, a `.cut/history`, a project's `.cache/media`), or to read or list a `.requests`, which no route does (ADR-0103), with `details.path` and `details.record`; nothing changed |
 | `FORBIDDEN` | 403 | A path the library mount will not serve (e.g. one with `..`); a library address whose signature does not open it, with `details.reason` (`SIGNATURE_INVALID`, `SIGNATURE_EXPIRED`, `SIGNATURE_TOO_LONG`); any request under a `Host` the gateway is not configured for, `details.reason: "UNKNOWN_HOST"` |

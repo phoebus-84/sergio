@@ -21,13 +21,19 @@
 //    While that one lives, another on the library says to wait. Once it is gone
 //    the key stays taken: a repeat is told what is known of the work, and that a
 //    new key may pay twice.
-//  - What started nothing gives the key back.
+//  - What started nothing lets the key go (ADR-0124): it stays there, marked, and
+//    a request that comes with it later, however late, starts nothing and is
+//    told. So whoever was told that it was let go may ask with a new key.
+//  - Every error to a request with a key says which it is, in
+//    `details.requestKey`: `kept`, `freed`, or `not-taken` where the refusal came
+//    before the key was looked at.
 //
 // The keys are in the folder of the level whose work they started, `.requests`,
 // one of the engine's own (contracts engine-folder.mjs: a link there is
 // refused), a file a key, named by its hash: so looking one up costs the same
 // among any number, and they go where the unit goes and when it goes. Those
-// older than 30 days are let go, but for the level's latest 1000. The key
+// older than 30 days are removed, but for the level's latest 1000 that hold
+// something. The key
 // itself is written nowhere, logged nowhere and said in no answer: a client
 // may have made it of something it should not.
 // ---------------------------------------------------------------------------
@@ -44,7 +50,7 @@ import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journ
 import { AGENT_SESSION_PATH, SELF, UnitNameError, workspacePath } from "@studio/contracts/src/layout.mjs";
 import { REPLAYED_HEADER, REQUEST_KEY_HEADER, REQUEST_KEY_ROUTES, isRequestKey } from "@studio/contracts/src/request-key.mjs";
 import { isWriteTemporary, temporaryFor } from "@studio/contracts/src/write-temporary.mjs";
-import type { RequestKeyErrorCode, RequestKeyRefusal, RequestStarted } from "@studio/contracts/bindings/ts/gateway-error.ts";
+import type { RequestKeyErrorCode, RequestKeyRefusal, RequestKeyState, RequestStarted } from "@studio/contracts/bindings/ts/gateway-error.ts";
 import { ErrorCode, refuse as refuseInOneShape } from "../errors/index.js";
 
 const CHANNEL = "/api/channels/:channel";
@@ -157,6 +163,8 @@ interface Kept {
   answer: Answer | null;
   /** The status it was answered with, once its answer is not kept. */
   done: number | null;
+  /** The status its request was refused with, having started nothing: nothing ever will be with this key. Not in a file from before (ADR-0124). */
+  freed?: number | null;
 }
 
 /** A gateway: its machine, its process, and itself, since a process id is given again and a process may hold two. */
@@ -190,20 +198,24 @@ interface Taken extends Kept {
 /** The key each request at work here took. */
 const taken = new WeakMap<object, Taken>();
 
+/** What became of a request's key, once it is known: said in the error it is answered, whatever builds that. */
+const states = new WeakMap<object, RequestKeyState>();
+
 /**
  * Say, before it is started, that a request's work is about to be, and what it
  * is. It is noted beside the key first, so that no work is ever under way that
  * the key says nothing of: await it, and start after. Where nothing may be
  * awaited (a check and a start that must not be parted), call it and go on.
- * A failure (500) before this frees the key, since nothing can have begun; one
- * after it keeps it. A refusal (4xx, 503) frees it still.
+ * A failure (500) before this lets the key go, since nothing can have begun; one
+ * after it keeps it. A refusal (4xx, 503) lets it go still: a client is told by it
+ * that a new key is safe, so a route that has work done calls `workStarted`.
  */
 export async function workStarts(request: FastifyRequest, started?: Started): Promise<void> {
   const key = taken.get(request);
   if (!key) return;
   key.begins = true;
   if (started) key.started.push(started);
-  const noted = key.noted.then(() => write(key));
+  const noted = key.noted.then(async () => { await write(key); });
   // Work that cannot be noted is not started: this throws, and the route with it.
   key.noted = noted.catch(() => undefined);
   await noted;
@@ -274,17 +286,18 @@ async function take(level: string, name: string, kept: Kept): Promise<boolean> {
 }
 
 /** What a key's file is made of. */
-const recordOf = ({ request, route, takenAt, by, begins, started, answer, done }: Kept): string =>
-  JSON.stringify({ request, route, takenAt, by, begins, started, answer, done } satisfies Kept);
+const recordOf = ({ request, route, takenAt, by, begins, started, answer, done, freed = null }: Kept): string =>
+  JSON.stringify({ request, route, takenAt, by, begins, started, answer, done, freed } satisfies Kept);
 
-/** Put `text` in place of a key's file, whole; nothing where its folder has gone. */
-async function replace(level: string, file: string, text: string, at?: Date): Promise<void> {
-  if (!(await engineFolder(level, REQUESTS_DIR))) return; // looked at each time: the work may be long
+/** Put `text` in place of a key's file, whole, and say that it is there; false, and nothing done, where its folder has gone. */
+async function replace(level: string, file: string, text: string, at?: Date): Promise<boolean> {
+  if (!(await engineFolder(level, REQUESTS_DIR))) return false; // looked at each time: the work may be long
   const temporary = temporaryFor(file);
   try {
     await writeFile(temporary, text, { flag: "wx" });
     if (at) await utimes(temporary, at, at);
     await rename(temporary, file);
+    return true;
   } catch (error) {
     await rm(temporary, { force: true }).catch(() => undefined);
     throw error;
@@ -292,7 +305,7 @@ async function replace(level: string, file: string, text: string, at?: Date): Pr
 }
 
 /** Write a key's file over with what is known of its request now. */
-const write = (key: Taken): Promise<void> => replace(key.level, key.file, recordOf(key));
+const write = (key: Taken): Promise<boolean> => replace(key.level, key.file, recordOf(key));
 
 /**
  * Whether the gateway that took a key is still at work on it. On this machine its
@@ -325,15 +338,23 @@ async function filesOf(level: string, temporary = false): Promise<{ file: string
   return files.flat().sort((a, b) => b.at - a.at);
 }
 
+/** Whether a key was let go: nothing was started with it, and it holds nothing but that. */
+const isFreed = (kept: Kept | null | undefined): boolean => typeof kept?.freed === "number";
+
 /**
  * Take the answers of a level's oldest keys away until all its keys take
  * TRIMMED_TO, and say what they take then. The key stays, with the status it
  * was answered with: its work is not done again. One at work has no answer to
- * take away, and is left as it is.
+ * take away, and is left as it is. Those let go are not counted: refusals, which
+ * cost nothing, would take away the answers of paid work.
  */
 async function makeRoom(level: string): Promise<number> {
-  const files = await filesOf(level);
-  let total = files.reduce((sum, { size }) => sum + size, 0);
+  const all = await filesOf(level);
+  const sum = (some: typeof all) => some.reduce((total, { size }) => total + size, 0);
+  if (sum(all) <= MOST_LEVEL) return sum(all);
+  const files: typeof all = [];
+  for (const each of all) if (!isFreed(await readKept(each.file))) files.push(each);
+  let total = sum(files);
   if (total <= MOST_LEVEL) return total;
   for (const { file, at, size } of files.reverse()) {
     if (total <= TRIMMED_TO) break;
@@ -347,13 +368,23 @@ async function makeRoom(level: string): Promise<number> {
 }
 
 /**
- * Let go the keys past both bounds: older than KEEP_MS, and not among the
+ * Remove the keys past both bounds: older than KEEP_MS, and not among the
  * level's KEEP_LATEST; and what a gateway killed in a write left, once as old.
- * One that goes meanwhile was another's to remove.
+ * One let go takes no place among those: it would push out one that holds paid
+ * work, and goes once old whatever its number. One that goes meanwhile was
+ * another's to remove.
  */
-async function letOldGo(level: string): Promise<void> {
+async function removeOld(level: string): Promise<void> {
   const before = Date.now() - KEEP_MS;
-  for (const { file, at } of [...(await filesOf(level)).slice(KEEP_LATEST), ...await filesOf(level, true)]) if (at < before) await rm(file, { force: true });
+  const files = await filesOf(level);
+  const old = files.length > KEEP_LATEST && files.at(-1)!.at < before ? files : []; // else none is past both, and none is read
+  let holding = 0;
+  for (const { file, at } of old) {
+    const freed = isFreed(await readKept(file));
+    if (!freed) holding += 1;
+    if (at < before && (freed || holding > KEEP_LATEST)) await rm(file, { force: true });
+  }
+  for (const { file, at } of await filesOf(level, true)) if (at < before) await rm(file, { force: true });
 }
 
 /**
@@ -423,6 +454,25 @@ function keeps(key: Taken, status: number): boolean {
   return key.began || status < 400 || (key.begins && status >= 500 && status !== 503);
 }
 
+/**
+ * An error's body that says what became of its request's key: in the `details` of
+ * the one shape, or beside the fields of a body of another (a message the agent
+ * did not take). One that says it already, as an answer given again, is left
+ * as it is.
+ */
+function withState(reply: FastifyReply, payload: unknown, state: RequestKeyState): unknown {
+  if (reply.statusCode < 400 || typeof payload !== "string" || !String(reply.getHeader("content-type") ?? "").includes("json")) return payload;
+  let body: { error?: unknown; details?: object; requestKey?: unknown } | null;
+  try {
+    body = JSON.parse(payload) as typeof body;
+  } catch {
+    return payload;
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return payload;
+  if (!("error" in body)) return body.requestKey === undefined ? JSON.stringify({ ...body, requestKey: state }) : payload;
+  return body.details && "requestKey" in body.details ? payload : JSON.stringify({ ...body, details: { ...body.details, requestKey: state } });
+}
+
 /** Where a client reads what a route's work made, for an answer that is not kept: from the address it was asked at. */
 function readAt(request: FastifyRequest, { started }: Kept): string {
   const path = request.url.split("?", 1)[0]!;
@@ -451,7 +501,7 @@ export function registerRequestKeys(app: FastifyInstance, { root }: { root: stri
     const schema = (route.schema ?? {}) as { description?: string; headers?: { properties?: object } };
     route.schema = {
       ...schema,
-      description: `${schema.description ?? ""} Takes ${REQUEST_KEY_HEADER} (RequestKey in gateway-error.schema.json): a repeat with the same key gets the first request's answer, with ${REPLAYED_HEADER}: true, and starts nothing; refused as RequestKeyRefusal.`.trim(),
+      description: `${schema.description ?? ""} Takes ${REQUEST_KEY_HEADER} (RequestKey in gateway-error.schema.json): a repeat with the same key gets the first request's answer, with ${REPLAYED_HEADER}: true, and starts nothing; refused as RequestKeyRefusal. An error to a request with one says in details.requestKey whether the key is kept, freed or not-taken (KeyedRefusal).`.trim(),
       headers: {
         type: "object",
         ...schema.headers,
@@ -464,11 +514,11 @@ export function registerRequestKeys(app: FastifyInstance, { root }: { root: stri
     } as typeof route.schema;
   });
 
-  const refuse = (reply: FastifyReply, status: number, error: RequestKeyErrorCode, message: string, details: NonNullable<RequestKeyRefusal["details"]> = {}, options: { retryable?: boolean } = {}) =>
+  const refuse = (reply: FastifyReply, status: number, error: RequestKeyErrorCode, message: string, details: NonNullable<RequestKeyRefusal["details"]> & { requestKey: RequestKeyState }, options: { retryable?: boolean } = {}) =>
     refuseInOneShape(reply, status, error, message, { header: REQUEST_KEY_HEADER, ...details }, options);
 
-  const reused = (reply: FastifyReply, takenAt?: string) =>
-    refuse(reply, 422, "REQUEST_KEY_REUSED", `This ${REQUEST_KEY_HEADER} was sent before with another request: a key is one piece of work's. Nothing was started; make a new key for this one.`, takenAt ? { takenAt } : {});
+  const reused = (reply: FastifyReply, requestKey: RequestKeyState, takenAt?: string) =>
+    refuse(reply, 422, "REQUEST_KEY_REUSED", `This ${REQUEST_KEY_HEADER} was sent before with another request: a key is one piece of work's. Nothing was started; make a new key for this one.`, { ...(takenAt ? { takenAt } : {}), requestKey });
 
   const again = (reply: FastifyReply, { status, type, body }: Answer) => {
     void reply.status(status).header(REPLAYED_HEADER, "true");
@@ -496,7 +546,7 @@ export function registerRequestKeys(app: FastifyInstance, { root }: { root: stri
     const key = request.headers[REQUEST_KEY_HEADER.toLowerCase()];
     if (key === undefined || !routes.has(route)) return;
     if (!isRequestKey(key)) {
-      return refuse(reply, 400, "REQUEST_KEY_MALFORMED", `The ${REQUEST_KEY_HEADER} is not one this gateway takes: 16 to 128 letters, digits, \`.\`, \`_\`, \`:\` and \`-\`, made once for one piece of work, as a UUID is. Nothing was started.`);
+      return refuse(reply, 400, "REQUEST_KEY_MALFORMED", `The ${REQUEST_KEY_HEADER} is not one this gateway takes: 16 to 128 letters, digits, \`.\`, \`_\`, \`:\` and \`-\`, made once for one piece of work, as a UUID is. Nothing was started.`, { requestKey: "not-taken" });
     }
     const level = await levelOf(request);
     if (level === null) return;
@@ -515,9 +565,12 @@ export function registerRequestKeys(app: FastifyInstance, { root }: { root: stri
     for (;;) {
       const flight = flights.get(file);
       if (flight) {
-        if (flight.request !== asked) return reused(reply);
+        if (flight.request !== asked) return reused(reply, "kept");
         const answer = await flight.over;
-        if (answer) return again(reply, answer);
+        if (answer) {
+          states.set(request, "kept");
+          return again(reply, answer);
+        }
         continue;
       }
 
@@ -529,7 +582,7 @@ export function registerRequestKeys(app: FastifyInstance, { root }: { root: stri
         flights.delete(file);
         settle(answer);
       };
-      const kept: Kept = { request: asked, route, takenAt: new Date().toISOString(), by: me, begins: false, started: [], answer: null, done: null };
+      const kept: Kept = { request: asked, route, takenAt: new Date().toISOString(), by: me, begins: false, started: [], answer: null, done: null, freed: null };
       try {
         if (await take(level, name, kept)) {
           const beat = setInterval(() => { const now = new Date(); utimes(file, now, now).catch(() => undefined); }, BEAT_MS);
@@ -537,28 +590,32 @@ export function registerRequestKeys(app: FastifyInstance, { root }: { root: stri
           taken.set(request, { ...kept, level, file, end, began: false, noted: Promise.resolve(), beat });
           const count = looked.get(level) ?? 0;
           looked.set(level, (count + 1) % LOOK_EVERY);
-          if (count === 0) letOldGo(level).catch((error: unknown) => { request.log.warn({ err: error }, "old keys of requests could not be let go"); });
+          if (count === 0) removeOld(level).catch((error: unknown) => { request.log.warn({ err: error }, "old keys of requests could not be removed"); });
           return;
         }
         const before = await readKept(file);
         end(null);
         if (before === undefined) continue; // given back meanwhile, by another gateway on the library
-        if (before && before.request !== asked) return reused(reply, before.takenAt);
+        if (before && before.request !== asked) return reused(reply, isFreed(before) ? "freed" : "kept", before.takenAt);
+        states.set(request, "kept"); // an answer kept from before says nothing of its key itself
         if (before?.answer) return again(reply, before.answer);
         const since = before ? { takenAt: before.takenAt } : {};
+        if (before && isFreed(before)) {
+          return refuse(reply, 409, "REQUEST_KEY_LET_GO", `A request with this ${REQUEST_KEY_HEADER} was refused, ${before.freed}, before anything was started, and the key was let go. Nothing was started now, nor ever will be with this key: send the request with a new key.`, { ...since, status: before.freed!, requestKey: "freed" });
+        }
         if (before?.done) {
-          return refuse(reply, 409, "REQUEST_KEY_ANSWER_NOT_KEPT", `The work of this ${REQUEST_KEY_HEADER} was done, and answered ${before.done}; that answer was too large to keep, or made room for later ones. Nothing was started now: what it made is read at ${readAt(request, before)}${before.started.some(({ what }) => what === "run") ? ", for as long as this gateway holds the run; after that the unit's journal has its line" : ""}.`, { ...since, status: before.done, read: readAt(request, before) });
+          return refuse(reply, 409, "REQUEST_KEY_ANSWER_NOT_KEPT", `The work of this ${REQUEST_KEY_HEADER} was done, and answered ${before.done}; that answer was too large to keep, or made room for later ones. Nothing was started now: what it made is read at ${readAt(request, before)}${before.started.some(({ what }) => what === "run") ? ", for as long as this gateway holds the run; after that the unit's journal has its line" : ""}.`, { ...since, status: before.done, read: readAt(request, before), requestKey: "kept" });
         }
         if (before && await isAlive(file, before.by)) {
           void reply.header("retry-after", String(ASK_AGAIN_SECONDS));
-          return refuse(reply, 409, "REQUEST_KEY_AT_WORK", `The request with this ${REQUEST_KEY_HEADER} is at work since ${before.takenAt}, in another gateway on this library. Nothing was started now: wait, and send this same request with this same key again for its answer.`, since, { retryable: true });
+          return refuse(reply, 409, "REQUEST_KEY_AT_WORK", `The request with this ${REQUEST_KEY_HEADER} is at work since ${before.takenAt}, in another gateway on this library. Nothing was started now: wait, and send this same request with this same key again for its answer.`, { ...since, requestKey: "kept" }, { retryable: true });
         }
         const started = before ? await whatBecameOf(level, before) : [];
         // Known only where the work is noted before it starts: a record says so, or there is none that it was about to.
         const work = before && (!before.begins || (started.length > 0 && started.every(({ state }) => state === "not-started"))) ? "not-begun" : "not-known";
         return refuse(reply, 409, "REQUEST_KEY_UNANSWERED", `A request with this ${REQUEST_KEY_HEADER} was taken${before ? ` at ${before.takenAt}` : ""}, and its answer is not known: the gateway that took it is gone, or could not write it. Nothing was started now, nor will be with this key. ${work === "not-begun"
           ? "Its work had not begun: send a new key to have it done."
-          : "Whether its work was done is not known, and it may have been paid for: look first at what the unit has, and at `details.started`. A new key has the work done again, and may pay for it twice."}`, { ...since, ...(before ? { started } : {}), work });
+          : "Whether its work was done is not known, and it may have been paid for: look first at what the unit has, and at `details.started`. A new key has the work done again, and may pay for it twice."}`, { ...since, ...(before ? { started } : {}), work, requestKey: work === "not-begun" ? "freed" : "kept" });
       } catch (error) {
         end(null);
         throw error;
@@ -567,22 +624,28 @@ export function registerRequestKeys(app: FastifyInstance, { root }: { root: stri
   });
 
   // The body as it goes: this is after the hook that says the correlation id in a refusal.
-  app.addHook("onSend", async (request, reply, payload) => {
+  app.addHook("onSend", async (request, reply, sent) => {
+    if (request.headers[REQUEST_KEY_HEADER.toLowerCase()] === undefined || !routes.has(`${request.method} ${request.routeOptions.url ?? ""}`)) return sent;
     const key = taken.get(request);
-    if (!key) return payload;
+    if (!key) return withState(reply, sent, states.get(request) ?? "not-taken");
     taken.delete(request);
     clearInterval(key.beat);
+    const status = reply.statusCode;
     const type = reply.getHeader("content-type");
-    const answer: Answer = {
-      status: reply.statusCode,
+    const answerOf = (payload: unknown): Answer => ({
+      status,
       type: type === undefined ? null : String(type),
       body: typeof payload === "string" ? payload : Buffer.isBuffer(payload) ? payload.toString("utf-8") : "",
-    };
+    });
     await key.noted;
+    const keeping = keeps(key, status);
+    // That it was let go is said once it is written, and not before: until then a late request could start its work.
+    let state: RequestKeyState = keeping ? "kept" : "not-taken";
+    let payload = keeping ? withState(reply, sent, state) : sent;
     try {
-      if (keeps(key, answer.status)) {
-        const whole = { ...key, answer };
-        const text = recordOf(Buffer.byteLength(answer.body) <= MOST_ANSWER ? whole : { ...key, done: answer.status });
+      if (keeping) {
+        const answer = answerOf(payload);
+        const text = recordOf(Buffer.byteLength(answer.body) <= MOST_ANSWER ? { ...key, answer } : { ...key, done: status });
         await replace(key.level, key.file, text);
         // One look at a time for a level: the first counts what is there, and each after adds its own.
         const known = sizes.get(key.level);
@@ -593,12 +656,14 @@ export function registerRequestKeys(app: FastifyInstance, { root }: { root: stri
           request.log.warn({ err: error }, "the answers of old keys could not make room");
         });
       }
-      else if (await engineFolder(key.level, REQUESTS_DIR)) await rm(key.file, { force: true });
+      else if (await replace(key.level, key.file, recordOf({ ...key, begins: false, started: [], freed: status }))) state = "freed";
     } catch (error) {
-      // The work is done and its answer goes out; a repeat finds the key taken with no answer, and starts nothing.
-      request.log.warn({ err: error }, "the answer of a request with a key could not be kept");
+      // Whatever was done, the answer goes out; a repeat finds the key taken with no answer, and starts nothing.
+      request.log.warn({ err: error }, "what became of a request with a key could not be kept");
     } finally {
-      key.end(answer);
+      if (!keeping) payload = withState(reply, sent, state);
+      states.set(request, state);
+      key.end(answerOf(payload));
     }
     return payload;
   });
