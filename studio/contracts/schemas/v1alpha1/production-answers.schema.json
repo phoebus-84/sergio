@@ -20,8 +20,19 @@
       "description": "Where a stage stands in its pipeline, as a claim by the caller would see it: what a client switches on."
     },
     "StageReasonCode": {
-      "enum": ["dependencies", "attendance", "review", "budget", "stale", "stale-upstream", "completed", "retry-limit", "operator", "changed", "holder", "spec-sent-back"],
-      "description": "What holds a stage, beside the sentence that says it (#218). `stale-upstream`: a stage it depends on is stale, and the sentence names it; a claim of it is refused, rerun asked or not, taken or running, whoever asks, until that stage has run again or, for a reviewed stage the journal marked stale, been approved as it stands (#169). On a completion: a stage it depends on ran again (or a source pin was renewed) after it was claimed, and the attempt failed. `spec-sent-back`: a person sent the episode's spec back, and its timeline and all that is built on it wait until a person approves it (ADR-0107), whoever asks; the `spec` stage's `hold` says it whole."
+      "enum": ["dependencies", "attendance", "review", "budget", "stale", "stale-upstream", "completed", "retry-limit", "operator", "changed", "holder", "spec-sent-back", "no-browser", "unfinished", "stage-held"],
+      "description": "What holds a stage, beside the sentence that says it (#218). `stale-upstream`: a stage it depends on is stale, and the sentence names it; a claim of it is refused, rerun asked or not, taken or running, whoever asks, until that stage has run again or, for a reviewed stage the journal marked stale, been approved as it stands (#169). On a completion: a stage it depends on ran again (or a source pin was renewed) after it was claimed, and the attempt failed. `spec-sent-back`: a person sent the episode's spec back, and its timeline and all that is built on it wait until a person approves it (ADR-0107), whoever asks; the `spec` stage's `hold` says it whole. `no-browser`: on the outcome of a stage that ran and failed, there was no headless Chrome to draw with; nothing is wrong with the video, and the sentence says what to do. `unfinished` and `stage-held` (#398): on a decision, a selection or a retry refused, the stage has nothing whole to decide on, which its files have to change for; or a run holds it for a moment, and the same request may pass after."
+    },
+    "BudgetRefusal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code"],
+      "description": "Which refusal of the budget holds a stage: the code a route and a tool answer for the same (#427).",
+      "properties": {
+        "code": { "enum": ["BUDGET_EXHAUSTED", "BUDGET_UNREADABLE"], "description": "`BUDGET_EXHAUSTED`: it is used up. `BUDGET_UNREADABLE`: a file that says what may be spent, or what was, is there and cannot be read; a person has to mend it, and asking again changes nothing." },
+        "level": { "enum": ["episode", "series", "channel", "shot", "scene", "film", "library"], "description": "Of a `BUDGET_UNREADABLE`: whose file it is. It may be a level above the unit, whose own files are then fine." },
+        "file": { "type": "string", "minLength": 1, "pattern": "^(?![/\\\\]|[A-Za-z]:|(?:.*/)?\\.\\.(?:/|$))", "description": "And which, by its path inside the library: never an absolute one, nor one that leads out of it." }
+      }
     },
     "SpecHold": {
       "type": "object",
@@ -38,6 +49,13 @@
         "reviewOf": { "$ref": "#/$defs/ReviewOf", "description": "What an approval made now is about, sent with it to the approve route: it is there also where the pipeline has no `spec` stage to say it. Absent when the spec cannot be read." },
         "stages": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "The stages of the unit's pipeline whose claim or run is refused `spec-sent-back`. Empty when the pipeline has none of them, or cannot be read." },
         "tools": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "description": "The tools refused on the unit, by name." },
+        "lapsed": {
+          "oneOf": [
+            { "type": "object", "additionalProperties": false, "required": ["why"], "properties": { "why": { "const": "unverified" } }, "description": "Its signature does not verify: the operator's key may have been replaced since." },
+            { "type": "object", "additionalProperties": false, "required": ["why", "as"], "properties": { "why": { "const": "renamed" }, "as": { "type": "string", "minLength": 1, "description": "The name it was given under, `<channel>/<series>/<episode>`." } }, "description": "It was given under another name of the episode. The spec's `episodeRef` has to name the episode as it is now before a decision is taken again." }
+          ],
+          "description": "Why an approval a person gave since does not count (#398). Absent when none was given."
+        },
         "message": { "type": "string", "minLength": 1, "description": "What is held, why, and what frees it: a sentence to show." }
       }
     },
@@ -77,6 +95,10 @@
         "drift": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/TakeDriftEntry" }, "description": "The take's files that changed or are missing, found cheaply; absent when there are none." }
       }
     },
+    "ReviewReasonCode": {
+      "enum": ["no-operator-key", "unsigned", "bad-signature", "other-episode", "superseded", "type-mismatch", "stage-changed", "names-nothing", "files-changed", "reviewer", "journal-unreadable"],
+      "description": "Why the decision on record is `changed`, `invalid` or `unverifiable` (#398). `no-operator-key`: whoever reads holds no key to verify it with. `unsigned`, `bad-signature`: nothing shows that a person made it. `other-episode`: it was signed for another episode, or this one under another name. `superseded`: a later one was made. `type-mismatch`: its line says another decision than was made. `stage-changed`: the pipeline's stage is not the one it was made on. `names-nothing`: it names no file. `files-changed`: a file it names is another now, or cannot be read. `reviewer`: the stage asks for the review of another than who gave it. `journal-unreadable`: the unit's journal cannot be read."
+    },
     "StageReview": {
       "type": "object",
       "additionalProperties": false,
@@ -99,7 +121,9 @@
         "at": { "type": "string", "format": "date-time" },
         "origin": { "enum": ["human", "agent", "policy"] },
         "note": { "type": "string" },
-        "reason": { "type": "string", "minLength": 1, "description": "Why it is `changed`, `invalid` or `unverifiable`, a sentence to show." }
+        "reason": { "type": "string", "minLength": 1, "description": "Why it is `changed`, `invalid` or `unverifiable`, a sentence to show." },
+        "reasonCode": { "$ref": "#/$defs/ReviewReasonCode" },
+        "detail": { "type": "string", "minLength": 1, "description": "The engine's own words of why, alone: `reason` without what it is said of. Absent when there is no more to say than the code does." }
       }
     },
     "StageStatusReport": {
@@ -132,6 +156,7 @@
         "state": { "$ref": "#/$defs/StageState" },
         "stateReason": { "type": "string", "minLength": 1, "description": "Why the stage is in its state, a sentence to show; absent when there is nothing to say." },
         "stateReasonCode": { "$ref": "#/$defs/StageReasonCode" },
+        "budgetRefusal": { "$ref": "#/$defs/BudgetRefusal", "description": "With `stateReasonCode: budget`: which refusal of the budget it is." },
         "attended": { "const": true, "description": "The stage declares `autopilot: false`: a person has to take it." },
         "claimKind": { "$ref": "#/$defs/ClaimKind" },
         "reviewOf": { "$ref": "#/$defs/ReviewOf", "description": "What a review of the stage is about now (#215), on a stage in `awaiting_review` whose take's files can all be read; absent otherwise." },
@@ -174,6 +199,7 @@
         "status": { "$ref": "#/$defs/OutcomeStatus" },
         "reason": { "type": "string", "description": "Why, a sentence to show." },
         "reasonCode": { "$ref": "#/$defs/StageReasonCode" },
+        "budgetRefusal": { "$ref": "#/$defs/BudgetRefusal", "description": "With `reasonCode: budget`: which refusal of the budget it is." },
         "claimKind": { "$ref": "#/$defs/ClaimKind" },
         "reviewOf": { "$ref": "#/$defs/ReviewOf", "description": "On a decision refused as `changed`: what a review of the stage is about now." },
         "outputs": { "type": "array", "items": { "type": "string" } },

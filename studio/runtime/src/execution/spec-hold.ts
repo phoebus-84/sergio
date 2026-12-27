@@ -15,7 +15,7 @@ import { hashArtifacts, reviewOfTake, type GateReview } from "@studio/contracts/
 import { deriveExecutionState } from "@studio/contracts/src/execution-state.mjs";
 import type { JournalEvent } from "@studio/contracts/src/journal.mjs";
 import { episodePath, EPISODE_SPEC_PATH } from "@studio/contracts/src/layout.mjs";
-import { decidedAtMs, journalLines, sentBack, SPEC_SENT_BACK, SPEC_STAGE } from "@studio/contracts/src/spec-hold.mjs";
+import { decidedAtMs, journalLines, sentBack, SPEC_SENT_BACK, SPEC_STAGE, type ApprovalLapsed } from "@studio/contracts/src/spec-hold.mjs";
 import { deriveTakes } from "@studio/contracts/src/takes.mjs";
 import { pipelineOf } from "../pipeline/declared.js";
 import { createDefaultLoader } from "../pipeline/fs-loader.js";
@@ -46,6 +46,8 @@ export interface SpecHold {
   /** The unit's stages held; none when its pipeline has none of them, or cannot be read. */
   stages: string[];
   tools: string[];
+  /** Why an approval a person gave since does not count (#398). Absent when none was given. */
+  lapsed?: ApprovalLapsed;
   /** What is held, why, and what frees it: a sentence to show. */
   message: string;
 }
@@ -120,7 +122,7 @@ export async function specHold(input: SpecHoldInput): Promise<SpecHold | null> {
   const unit = unitOf(ref);
   const found = sentBack(events, { unit, key });
   if (!found) return null;
-  const { rejection, message } = found;
+  const { rejection, lapsed, message } = found;
   const stages = input.stages === undefined ? await stagesOf(input) : input.stages;
   let reviewOf: string | undefined;
   try {
@@ -131,6 +133,6 @@ export async function specHold(input: SpecHoldInput): Promise<SpecHold | null> {
     code: SPEC_SENT_BACK, unit, stage: SPEC_STAGE, origin: "human",
     at: decidedAtMs(rejection) === null ? new Date(0).toISOString() : rejection.at,
     ...(rejection.note ? { note: rejection.note } : {}), ...(reviewOf ? { reviewOf } : {}),
-    stages: stages ? builtFrom(stages) : [], tools: [...SPEC_HELD_TOOLS], message,
+    stages: stages ? builtFrom(stages) : [], tools: [...SPEC_HELD_TOOLS], ...(lapsed ? { lapsed } : {}), message,
   };
 }

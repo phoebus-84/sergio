@@ -220,7 +220,7 @@ async function buildApproved(
   const role = machine.roles.remotion ?? {};
   const provider = machine.provision!.provider;
   const { envelope, ledgerDir } = await resolveLibraryBudget(libraryRoot, (t) => loadYaml(t));
-  const ceiling = await rentedCeiling([{ envelope, ledgerDir, share: 1 }], leastCap(estimate), approvedUsd);
+  const ceiling = await rentedCeiling(libraryRoot, [{ envelope, ledgerDir, share: 1 }], leastCap(estimate), approvedUsd);
   const limitSeconds = rentedTimeLimit(estimate, ceiling.usd);
   const rent = await rentDeps();
   const head = await localGit(DEFAULT_REPO_ROOT)(["rev-parse", "--short", "HEAD"]);
@@ -234,6 +234,7 @@ async function buildApproved(
   log(`building the Remotion image on ${name}: about ${Math.round(estimate.seconds)} s, $${estimate.usd.toFixed(3)} at its cap of $${estimate.pricePerHour}/h; ` +
     `$${ceiling.usd.toFixed(3)} reserved (approved $${approvedUsd}${ceiling.budgetBound ? ", within the library's budget" : ""}), the builder stopped after ${limitSeconds} s if not done`);
   const outcome = await withSpend<Built>(ledgerDir, {
+    root: libraryRoot,
     episode: LIBRARY_LEDGER_REF, actor: runActor(), correlationId: runStep(), capability: RENTED_MACHINE_CAPABILITY, provider, profile: name,
     purpose: `the Remotion image built on ${name}`, estimate: { currency: "USD", micros: toMicros(ceiling.usd) }, priced: true, envelope,
     detail: {

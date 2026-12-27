@@ -67,6 +67,7 @@ beforeEach(async () => {
   vi.stubEnv("AVG_LIBRARY_ROOT", root);
   vi.stubEnv("SERGIO_ENV_FILE", join(root, "none"));
   vi.stubEnv("AVG_GATEWAY_URL", "http://gateway.test");
+  vi.stubEnv("AVG_TTS_WORKER_URL", "http://worker.test");
   vi.stubEnv("AVG_GATEWAY_TOKEN", "made-up-gateway");
   for (const name of PROVIDER_KEY_NAMES) vi.stubEnv(name, `made-up-${name}`);
   vi.stubGlobal("fetch", async (url: string | URL | Request) => {
@@ -130,7 +131,7 @@ it("the tools that read ask nobody, run nothing and need no program: health alon
     expect(READ_ONLY_TOOLS.includes(name), `${name} is one that only reads`).toBe(true);
     left.length = 0;
     await call(tools.get(name)!);
-    expect([...new Set(left)], name).toEqual(name === "pva_health" ? ["asked gateway.test", "asked 127.0.0.1:5197"] : []);
+    expect([...new Set(left)], name).toEqual(name === "pva_health" ? ["asked gateway.test", "asked worker.test"] : []);
   }
 }, 60_000);
 

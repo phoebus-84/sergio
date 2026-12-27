@@ -9,11 +9,11 @@
 //
 // Standard output is the path alone; what is said on the way goes to standard error.
 
-import {BROWSER_DIR_ENV, browserPlaces, whereBrowserIs, whyNotInto} from './places.mjs';
+import {BROWSER_DIR_ENV, NO_BROWSER_EXITS, browserPlaces, whereBrowserIs, whyNotInto} from './places.mjs';
 
-const stop = (words) => {
+const stop = (words, exit = 1) => {
   console.error(words);
-  process.exit(1);
+  process.exit(exit);
 };
 
 // What is made and fetched here is the person's to write, and nobody else's,
@@ -26,7 +26,7 @@ try {
   // One already there first, wherever it is; else the first place that can be written.
   place = whereBrowserIs(mode, home);
 } catch (error) {
-  stop(error.message);
+  stop(error.message, NO_BROWSER_EXITS['not-writable']);
 }
 const cannot = [];
 for (const folder of place ? [] : places) {
@@ -37,12 +37,12 @@ for (const folder of place ? [] : places) {
   }
   cannot.push(`${folder} (${why})`);
 }
-if (!place) stop(`There is no headless Chrome to draw with yet, and none can be kept in ${cannot.join(' or ')}. Set ${BROWSER_DIR_ENV}, in the environment Sergio is started with, to a folder that can be written, by its whole path`);
+if (!place) stop(`There is no headless Chrome to draw with yet, and none can be kept in ${cannot.join(' or ')}. Set ${BROWSER_DIR_ENV}, in the environment Sergio is started with, to a folder that can be written, by its whole path`, NO_BROWSER_EXITS['not-writable']);
 process.chdir(place);
 const print = console.log;
 console.log = console.error;
 const {ensureBrowser} = await import('@remotion/renderer');
-const notFetched = (error) => stop(`The headless Chrome videos are drawn with could not be fetched into ${place}: ${error.message}`);
+const notFetched = (error) => stop(`The headless Chrome videos are drawn with could not be fetched into ${place}: ${error.message}`, NO_BROWSER_EXITS['not-fetched']);
 // An address that is not found is thrown past the call.
 process.on('uncaughtException', notFetched);
 let found;

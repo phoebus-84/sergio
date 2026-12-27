@@ -256,7 +256,8 @@ function latestVerifiedHumanDecision(events, stageId, key, episode) {
  *   6. the approval's `binding.planHash` must equal `opts.planHash` (when the
  *      caller supplies one), or the stage definition changed under it;
  *   7. every artifact it names must still hash the same.
- * Only then is it `approved`.
+ * Only then is it `approved`. One that does not hold says which check it failed
+ * by a `code` beside its `reason` (#398).
  *
  * `events` is the parsed journal — see parseJournal in ./journal.mjs.
  */
@@ -267,7 +268,7 @@ export async function deriveGateState(events, stageId, episodeDir, opts = {}) {
   const origin = latest.data?.origin ?? (latest.actor === "human" ? "human" : "agent");
   const mismatch = typeMismatch(latest);
   if (latest.type === "approval-requested") {
-    if (mismatch) return { state: "invalidated", reason: mismatch };
+    if (mismatch) return { state: "invalidated", code: "type-mismatch", reason: mismatch };
     return { state: "requested", at: latest.at, origin };
   }
 
@@ -276,13 +277,13 @@ export async function deriveGateState(events, stageId, episodeDir, opts = {}) {
   // easier to trust than two.
   if (origin === "human") {
     if (!opts.key) {
-      return { state: "unverifiable", reason: "this reader holds no operator key, so a human decision cannot be verified" };
+      return { state: "unverifiable", code: "no-operator-key", reason: "this reader holds no operator key, so a human decision cannot be verified" };
     }
     if (typeof latest.data?.signature !== "string") {
-      return { state: "invalidated", reason: "the human decision is unsigned, so nothing shows a person made it" };
+      return { state: "invalidated", code: "unsigned", reason: "the human decision is unsigned, so nothing shows a person made it" };
     }
     if (!verifyReceipt(latest.data, opts.key)) {
-      return { state: "invalidated", reason: "the human decision's signature does not verify" };
+      return { state: "invalidated", code: "bad-signature", reason: "the human decision's signature does not verify" };
     }
     // The episode is signed (avg-qr4.3 final review). Two episodes of a
     // series share stage definitions, and re-used assets hash identically,
@@ -291,6 +292,7 @@ export async function deriveGateState(events, stageId, episodeDir, opts = {}) {
       const named = latest.data?.episode;
       return {
         state: "invalidated",
+        code: "other-episode",
         reason: named
           ? `the human decision was made for episode "${named}", not "${opts.episode}"`
           : `the human decision names no episode, so nothing shows it was made for "${opts.episode}"`,
@@ -298,31 +300,31 @@ export async function deriveGateState(events, stageId, episodeDir, opts = {}) {
     }
     const newest = latestVerifiedHumanDecision(events, stageId, opts.key, opts.episode);
     if (newest && !(decidedAt(latest) >= newest.ms)) {
-      return { state: "invalidated", reason: `superseded by a later decision recorded at ${newest.at}` };
+      return { state: "invalidated", code: "superseded", reason: `superseded by a later decision recorded at ${newest.at}` };
     }
   }
-  if (mismatch) return { state: "invalidated", reason: mismatch };
+  if (mismatch) return { state: "invalidated", code: "type-mismatch", reason: mismatch };
   if (latest.type === "approval-rejected") {
     return { state: "rejected", at: latest.at, origin, note: latest.data?.note };
   }
 
   const binding = bindingOf(latest.data);
   if (opts.planHash !== undefined && binding.planHash !== opts.planHash) {
-    return { state: "invalidated", reason: "the stage definition changed since it was approved" };
+    return { state: "invalidated", code: "stage-changed", reason: "the stage definition changed since it was approved" };
   }
   const recorded = [...(binding.inputs ?? []), ...(binding.outputs ?? [])];
   if (recorded.length === 0) {
-    return { state: "invalidated", reason: "the approval named no artifacts, so there is nothing it could have reviewed" };
+    return { state: "invalidated", code: "names-nothing", reason: "the approval named no artifacts, so there is nothing it could have reviewed" };
   }
   for (const { path: relative, sha256 } of recorded) {
     let current;
     try {
       [current] = await hashArtifacts(episodeDir, [relative]);
     } catch (err) {
-      return { state: "invalidated", reason: err.message };
+      return { state: "invalidated", code: "files-changed", reason: err.message };
     }
     if (current.sha256 !== sha256) {
-      return { state: "invalidated", reason: `"${relative}" changed since it was approved` };
+      return { state: "invalidated", code: "files-changed", reason: `"${relative}" changed since it was approved` };
     }
   }
   return { state: "approved", at: latest.at, origin };
