@@ -1,10 +1,10 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
 import { CACHE_MARK_PATH, isCacheMarked, markCache } from "@studio/contracts/src/cache-mark.mjs";
-import { moveFolder, putCopy, putFile } from "@studio/contracts/src/guarded-write.mjs";
+import { moveFolder, putCopy, putFile, putMade } from "@studio/contracts/src/guarded-write.mjs";
 import { validateEpisodeSections } from "@studio/contracts/src/episode-sections.mjs";
 import { validateProductionAnswer } from "@studio/contracts/src/production-answers.mjs";
 import { decideSpec, specEpisode } from "@studio/episode/testing";
@@ -161,7 +161,20 @@ it("no tool puts a file where a render keeps its folders", async () => {
     await expect(putInUnit(root, dir(), [{ path: join(dir(), place), content: "x" }], { by: { origin: "agent" }, rescue: false }), place).rejects.toThrow(/engine/);
     await expect(askedThrough({ by: "agent", entry: "a tool" }, () => atTheDoors(root, () => putFile(join(dir(), place), "x"))), place).rejects.toMatchObject({ code: "ENGINE_RECORD", details: { record: "render-cache" } });
   }
-  await askedThrough({ by: "agent", entry: "a tool" }, () => atTheDoors(root, () => putFile(join(dir(), ".cache", "remotion", "notes.txt"), "x")));
+  // Nor by a file or a folder made beside, or moved, that brings one.
+  const agent = <T,>(work: () => T) => askedThrough({ by: "agent", entry: "a tool" }, () => atTheDoors(root, work));
+  const refused = { code: "ENGINE_RECORD", details: { record: "render-cache" } };
+  for (const name of ["remotion", "remotion-sections"]) {
+    mkdirSync(join(dir(), "bag"), { recursive: true });
+    writeFileSync(join(dir(), "bag", name), "x");
+    writeFileSync(join(dir(), "made.txt"), "x");
+    await expect(agent(() => moveFolder(join(dir(), "bag"), join(dir(), ".cache"), [name])), name).rejects.toMatchObject(refused);
+    await expect(agent(() => putMade(join(dir(), "bag"), join(dir(), ".cache"))), name).rejects.toMatchObject(refused);
+    await expect(agent(() => putMade(join(dir(), "made.txt"), join(dir(), ".cache", name), { fresh: true })), name).rejects.toMatchObject(refused);
+    expect(existsSync(join(dir(), ".cache"))).toBe(false);
+    rmSync(join(dir(), "bag"), { recursive: true });
+  }
+  await agent(() => putFile(join(dir(), ".cache", "remotion", "notes.txt"), "x"));
   expect(readFileSync(join(dir(), ".cache", "remotion", "notes.txt"), "utf-8")).toBe("x");
 });
 

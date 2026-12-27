@@ -117,8 +117,8 @@ that render still is what the shot would give. A section had neither.
    once it is drawn: when one became a link meanwhile, what was drawn is not put in
    place, and the refusal names it. No route moves a link to one of them, or on
    the way to one, whatever it leads to. The agent does not make a unit that has
-   one, by whatever moves, nor put a file where the folders are; a person may do
-   both, and a unit so kept is not rendered until the link, or the file, is gone.
+   one, by whatever moves, nor put a file where the folders are, by itself or in a
+   folder it moves there; a person may do both, and a unit so kept is not rendered until the link, or the file, is gone.
    A link is taken away on the disk: the application does not take away every one.
    **What was there before these folders were kept is not believed.** The first
    render, layout sheet or section made in an episode's folder by an engine that

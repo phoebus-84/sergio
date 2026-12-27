@@ -840,6 +840,23 @@ export function isInCacheWay(library, real) {
   return [...library.names.values()].some((name) => name.record === "render-cache" && name.linked && disk.key(path.dirname(name.real)) === disk.key(real));
 }
 
+/**
+ * The places below a folder at `real` where a file would be in that way
+ * (`isInCacheWay`): of a folder that is `.cache`, those of the caches; and
+ * those a cache's link leads to that are in it. What a folder brings there is
+ * told by asking it for these names alone, however much it holds.
+ */
+export function cacheWaysIn(library, real) {
+  const { disk } = library;
+  const [top] = CACHES[0];
+  const ways = guardedName(path.basename(real)) === top ? CACHES.map(([, name]) => [name]) : [];
+  for (const name of library.names.values()) {
+    const way = path.dirname(name.real);
+    if (name.record === "render-cache" && name.linked && disk.key(way) !== disk.key(real) && disk.holds(real, way)) ways.push(path.relative(real, way).split(path.sep));
+  }
+  return ways;
+}
+
 /** Whether what is made at `place` is nothing to anything guarded in the library as `library` has it: no guarded name, no settings, and nothing that makes a level or a person's file of what is not one. `{ quiet: place }` is a settings file made with its unit, which sets nothing: it counts only where a link has it read. */
 export const isUntouchedBy = (library, place) => {
   const at = place.quiet ?? place;

@@ -86,4 +86,6 @@ export declare function keptThroughLinks(library: GuardedLibrary, project: strin
 /** The guarded names that a move or a delete changes, before and after it. With `strict`, as the agent is judged: also a level that comes with a guarded thing in it (`came`, and what it is), and a project whose kind changes (`mark`). */
 /** Whether a file at `real` would be where what is kept of a unit's renders has its folders. */
 export declare function isInCacheWay(library: GuardedLibrary, real: string): boolean;
+/** The places below a folder at `real` where a file would be so, each by its names below it. */
+export declare function cacheWaysIn(library: GuardedLibrary, real: string): string[][];
 export declare function changedNames(before: GuardedLibrary, after: GuardedLibrary, options?: { strict?: boolean; /** Refuse also that a unit come to have a link on the way to what is kept of its renders. */ linkless?: boolean }): Promise<{ before: GuardedName | undefined; after: GuardedName | undefined; left?: string; came?: string; mark?: string; record?: Guarded }[]>;

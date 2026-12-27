@@ -547,6 +547,63 @@ describe("the engine's records, refused to the file routes (#264)", () => {
     expect((await fetch(`${base}${prefix}/files?path=.cache/remotion`, { method: "DELETE", headers: auth("operator") })).status).toBe(200);
   });
 
+  it("nor does a folder the agent moves bring one there, at an episode, a film, a scene and a shot; what is no such file comes with it", async () => {
+    const units = [["episode", EPISODE, LEVELS.episode.prefix], ["film", ["tide"], "/api/channels/tide/series/_/episodes/_"], ["scene", ["tide", "scenes", "010"], "/api/channels/tide/series/010/episodes/_"], ["shot", ["tide", "scenes", "010", "shots", "a"], "/api/channels/tide/series/010/episodes/a"]] as const;
+    const move = async (who: "agent" | "operator", prefix: string, from: string, to: string) => {
+      const res = await fetch(`${base}${prefix}/move`, { method: "POST", headers: json(who), body: JSON.stringify({ from, to }) });
+      return [res.status, (await res.json()).details];
+    };
+    try {
+      await fs.mkdir(at("tide", "scenes", "010", "shots", "a"), { recursive: true });
+      await fs.writeFile(at("tide", "film.yaml"), "title: Tide\n");
+      for (const [level, parts, prefix] of units) {
+        const unit = at(...parts);
+        const fresh = async (files: string[]) => {
+          for (const name of ["bag", "bag2", ".cache", ".cut", "kept"]) await fs.rm(join(unit, name), { recursive: true, force: true });
+          await fs.mkdir(join(unit, "bag"), { recursive: true });
+          for (const name of files) {
+            await fs.mkdir(join(unit, name, ".."), { recursive: true });
+            await fs.writeFile(join(unit, name), "mine");
+          }
+        };
+        for (const name of ["remotion", "remotion-sections", "Remotion", "remotion."]) {
+          await fresh([`bag/${name}`, "bag/notes.txt"]);
+          expect(await move("agent", prefix, "bag", ".cache"), `${level}: ${name}`).toEqual([403, expect.objectContaining({ record: "render-cache", path: `.cache/${name}` })]);
+          expect((await fs.readdir(join(unit, "bag"))).sort()).toEqual([name, "notes.txt"].sort());
+          await expect(fs.lstat(join(unit, ".cache"))).rejects.toThrow();
+        }
+        // A person has a use for the name; and a folder that has none of them is anyone's.
+        expect((await move("operator", prefix, "bag", ".cache"))[0]).toBe(200);
+        await fresh(["bag/notes.txt", "bag/remotion/notes.txt"]);
+        expect((await move("agent", prefix, "bag", ".cache"))[0]).toBe(200);
+        // One that is not of this unit yet is no other thing.
+        await fresh(["bag/remotion"]);
+        expect((await move("agent", prefix, "bag", "bag2/.cache"))[0]).toBe(403);
+        for (const name of ["sections", "history"]) {
+          await fresh([`bag/${name}`]);
+          expect((await move("agent", prefix, "bag", ".cut"))[0], `${level}: .cut/${name}`).toBe(403);
+        }
+      }
+    } finally {
+      await fs.rm(at("tide"), { recursive: true, force: true });
+    }
+  });
+
+  it("the agent puts no file where a link of a unit's cache leads, by itself or in a folder", async () => {
+    const { prefix } = LEVELS.episode;
+    const unit = at(...EPISODE);
+    await fs.mkdir(join(unit, ".cache"), { recursive: true });
+    await fs.symlink(join(unit, "kept", "rem"), join(unit, ".cache", "remotion"));
+    const post = (who: "agent" | "operator", method: string, url: string, body: object) => fetch(`${base}${prefix}${url}`, { method, headers: json(who), body: JSON.stringify(body) });
+    const [written, moved] = [await post("agent", "PUT", "/files", { path: "kept/rem", content: "x" }), await post("agent", "POST", "/move", { from: "notes.md", to: "kept/rem" })];
+    await fs.mkdir(join(unit, "bag"));
+    await fs.writeFile(join(unit, "bag", "rem"), "x");
+    const brought = await post("agent", "POST", "/move", { from: "bag", to: "kept" });
+    for (const res of [written, moved, brought]) expect([res.status, (await res.json()).details?.record]).toEqual([403, "render-cache"]);
+    await expect(fs.lstat(join(unit, "kept"))).rejects.toThrow();
+    expect((await post("agent", "PUT", "/files", { path: "kept-too/rem", content: "x" })).status).toBe(200);
+  });
+
   it("lets an episode with what its renders keep be moved, and go, whole", async () => {
     await fs.mkdir(at(...EPISODE, ".cache", "remotion", "segments"), { recursive: true });
     await fs.writeFile(at(...EPISODE, ".cache", "remotion", "segments", "a.mp4"), "drawn");

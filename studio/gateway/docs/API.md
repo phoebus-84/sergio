@@ -1020,7 +1020,7 @@ made from), in the `segments`, `video`, `audio`, `loudness` or `stills`
 of its `.cache/remotion` or its `.cache/remotion-sections` (`render-cache`: what its renders are made from without being drawn again,
 ADR-0117; no link is moved to one of them, or on the way to one, and the agent makes no
 unit that has one, nor a file at `.cache`, `.cache/remotion` or
-`.cache/remotion-sections`; the room it takes is had back by taking the folder away on the disk),
+`.cache/remotion-sections`, by itself or in a folder it moves; the room it takes is had back by taking the folder away on the disk),
 and anything in a project's `.cache/media` (`media-copies`: what is measured of
 its files, and their proxies, ADR-0111; a person drops either with
 `POST {unit}/space/free`, and a project's `.cache` that holds any is removed by
