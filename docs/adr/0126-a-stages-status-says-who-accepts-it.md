@@ -37,8 +37,10 @@ stage's state, read from what the engine ends the stage by.**
   gate itself judges an approval by (`REVIEW_SATISFIED_BY`). `none` is `nobody`,
   `human` is `person`, `skill` and `human-or-skill` are `agent`. A review that no
   approval satisfies (`auto`) is `unknown`: naming anyone would be a promise the
-  gate does not keep. Such a stage is done and then waits for its review for ever,
-  a person's approval included, and holds every stage after it.
+  gate does not keep. Such a stage's work is done and the stage never completes,
+  whoever approves it, and it holds every stage after it. No shipped pipeline asks
+  for `auto`; that the engine takes such a pipeline at all is left to a change of
+  its own.
 - **A stage that follows an episode's files**: from what reads the files, and not
   from the manifest, whose gates are of claims that nobody makes there. `check` is
   the validator the series' template names (`<id>@<version>`), `files` when it names
@@ -56,6 +58,11 @@ stage's state, read from what the engine ends the stage by.**
 - The field is required. `StageStatusReport` is a closed record, so a client moves to
   the contracts that have the field together with the engine that sends it. Nothing
   on disk changes: journals and pipelines are read as they were.
+- **It says who can accept a stage, not that a person's rejection holds.** Where the
+  answer is `agent`, the agent can approve again what a person has just rejected,
+  and the stage completes: a stage of `skill` review, or a sheet under
+  `sheet.approval: auto`. Only where it is `person` does a rejection stand until a
+  person approves.
 - It changes nobody's permission, and is no refusal: a claim is still told by
   `state` and `stateReasonCode`.
 - Every completion is also held to the outputs its manifest declares. That is

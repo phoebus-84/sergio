@@ -1381,8 +1381,8 @@ sentence `stateReason`, a stage carries:
   enough, and a person's counts too), `files` (the stage follows the episode's
   files: nobody is asked, and the files being there and matching complete it) or
   `unknown` (the series' template cannot be read, or the pipeline asks for a
-  review no approval satisfies, `auto`: the stage then waits for its review for
-  ever, whoever approves it, and holds those after it); `{ by: "rule", rule }` is
+  review no approval satisfies, `auto`: the stage then never completes, whoever
+  approves it, and holds those after it; no shipped pipeline asks for it); `{ by: "rule", rule }` is
   a check the engine runs, by its name, which no approval stands for. On a film's units and an
   episode without a spec it is what the pipeline asks. On an episode that
   follows its files (`source: "files"`) `check` is the series rules its template
@@ -1390,6 +1390,9 @@ sentence `stateReason`, a stage carries:
   `sheet.approval: auto`, `render` the rule `render-audit`, and the others
   `files`; its `spec` becomes what the pipeline asks once somebody asks for its
   review or decides on it. A spec a person sent back is a person's.
+  It says who can accept a stage, not that a person's rejection holds: where it is
+  `agent`, the agent can approve again what a person has just rejected, and the
+  stage completes.
 
 A failed stage keeps the state `failed`, and carries the code a claim by the
 caller would be refused with: to the agent, `attendance` for an attended
