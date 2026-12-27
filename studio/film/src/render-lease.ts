@@ -22,7 +22,7 @@
 // it back.
 // ---------------------------------------------------------------------------
 
-import { closeSync, lstatSync, lutimesSync, mkdirSync, openSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, lstatSync, lutimesSync, mkdirSync, openSync, rmSync, unlinkSync, writeSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { join } from "node:path";
@@ -95,7 +95,8 @@ function held(file: string): Held | null {
   let touched: number;
   try {
     const stat = lstatSync(file);
-    if (stat.isSymbolicLink()) return null;
+    // A lease is a file: what else is there is nobody's.
+    if (!stat.isFile()) return null;
     touched = stat.mtimeMs;
     lease = JSON.parse(readRegularFileSync(file).toString("utf-8"));
   } catch (error) {
@@ -168,7 +169,7 @@ export async function withRenderLease<T>(root: string, ref: UnitRef, quality: "f
     }
     // Left behind by a crash. Of the renders that find it so, one wins the next `wx`.
     try {
-      unlinkSync(file);
+      rmSync(file, { recursive: true, force: true });
     } catch { /* another took it over first */ }
     if (!take()) {
       const winner = held(file);

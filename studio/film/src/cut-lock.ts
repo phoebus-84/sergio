@@ -28,7 +28,7 @@
 // Per-machine, like the runtime's lock.
 // ---------------------------------------------------------------------------
 
-import { constants, copyFileSync, linkSync, lstatSync, mkdirSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, linkSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
@@ -106,11 +106,12 @@ function take(file: string, token: string): boolean {
   }
 }
 
-/** Remove a lock nobody holds. Whoever removes it, exactly one of the waiting writers takes the next. */
+/** Remove a lock nobody holds. Whoever removes it, exactly one of the waiting writers takes the next. A folder there with something in it is somebody's: it is put beside, whole. */
 function reclaim(file: string, label: string): void {
   try {
-    if (lstatSync(file).isDirectory()) rmdirSync(file);
-    else unlinkSync(file);
+    if (!lstatSync(file).isDirectory()) unlinkSync(file);
+    else if (readdirSync(file).length === 0) rmdirSync(file);
+    else renameSync(file, `${file}.left-${randomUUID().slice(0, 8)}`);
   } catch (error) {
     if (codeOf(error) === "ENOENT") return; // another writer removed it first
     throw new FilmError(`the cut of ${label} was not written: ${basename(file)}, in its ${basename(dirname(file))} folder, stands where its writers' lock goes and could not be taken away. Remove it`, "cut-busy");

@@ -3,9 +3,9 @@
 
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FilmError, createFilm, createScene, createShot, cutPath, editCut, holdingCut, onceCutIsFree, readCut, shotUnit, whenCutIsFree, withCutLock } from "../src/index.js";
 
@@ -104,10 +104,12 @@ describe("a cut written by several processes", () => {
     });
     expect(said.mock.calls.flat().filter((line) => /cut\.json\.lock, is taken as left behind/.test(line))).toHaveLength(3);
     said.mockRestore();
-    // A folder that holds something is nobody's here to empty: refused at once, in words.
+    // A folder that holds something is somebody's: it is put beside, whole, and stops nobody.
     mkdirSync(join(lock, "mine"), { recursive: true });
-    expect(() => editCut(root, ref, [{ op: "set-marker", marker: { id: "left", at: 9 } }])).toThrow(/cut\.json\.lock, in its artifacts folder, .* could not be taken away\. Remove it/);
-    rmSync(lock, { recursive: true });
+    expect(editCut(root, ref, [{ op: "set-marker", marker: { id: "left", at: 9 } }], { waitMs: 0 }).cut.revision).toBe(revision + 5);
+    const aside = readdirSync(dirname(lock)).filter((name) => name.startsWith("cut.json.lock"));
+    expect(aside.map((name) => readdirSync(join(dirname(lock), name)))).toEqual([["mine"]]);
+    rmSync(join(dirname(lock), aside[0]!), { recursive: true });
   });
 
   it("waits, where others are answered meanwhile, without holding them, and does the work once: when it is free, or not at all", async () => {
