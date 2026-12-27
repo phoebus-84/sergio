@@ -185,10 +185,11 @@ export function seriesRulesOf(episodeDir: string): string | null | undefined {
     const dir = resolve(episodeDir);
     const pin = JSON.parse(readRegularFileSync(join(dir, EPISODE_SPEC_PATH)).toString("utf-8"))?.template;
     const manifest = JSON.parse(readRegularFileSync(join(releaseDirOf(dirname(dirname(dir)), pin), SERIES_TEMPLATE_MANIFEST)).toString("utf-8"));
-    if (!manifest || typeof manifest !== "object") return undefined;
+    if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) return undefined;
     const rules = manifest.validator;
     if (rules === undefined || rules === null) return null;
-    return typeof rules.id === "string" && typeof rules.version === "string" ? `${rules.id}@${rules.version}` : undefined;
+    const named = (name: unknown) => typeof name === "string" && name !== "";
+    return named(rules.id) && named(rules.version) ? `${rules.id}@${rules.version}` : undefined;
   } catch {
     return undefined;
   }

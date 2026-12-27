@@ -243,6 +243,11 @@ describe("seriesStageAcceptance", () => {
     expect(states().sheet).toBe("awaiting_review");
     recordSheetReading(dir(), { episodeRef: REF }, { problems: [] });
     expect(states().sheet).toBe("completed");
+    // A person's rejection is answered by the agent's next reading: who can accept it, not whose word is last.
+    approveSheet(dir(), REF, KEY, "rejected", "the title covers the face");
+    expect([states().sheet, said().sheet]).toEqual(["failed", { by: "agent" }]);
+    recordSheetReading(dir(), { episodeRef: REF }, { problems: [] });
+    expect(states().sheet).toBe("completed");
     settings("sheet:\n  approval: review\n");
     expect([states().sheet, said().sheet]).toEqual(["awaiting_review", { by: "person" }]);
   });
@@ -254,9 +259,10 @@ describe("seriesStageAcceptance", () => {
     expect(`${validator.id}@${validator.version}`).toBe(RULES.rule);
     writeFileSync(manifest, JSON.stringify(without));
     expect(said().check).toEqual(files);
-    for (const text of ["{ half", "null", JSON.stringify({ ...without, validator: { id: 1 } })]) {
+    const naming = (rules: unknown) => JSON.stringify({ ...without, validator: rules });
+    for (const text of ["{ half", "null", "[]", "3", naming({ id: 1 }), naming({ id: "", version: "" }), naming({ id: "", version: "1.0.0" }), naming({ id: "rules", version: "" }), naming("")]) {
       writeFileSync(manifest, text);
-      expect(said().check).toEqual({ by: "unknown" });
+      expect(said().check, text).toEqual({ by: "unknown" });
     }
     rmSync(manifest);
     expect(said().check).toEqual({ by: "unknown" });
