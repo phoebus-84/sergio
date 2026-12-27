@@ -131,8 +131,9 @@ say by itself that a person put it there.
     looked at first, and refused before anything is written, with what to do, when: its `.git`
     is a file or a link; anything git would open in it is a link, a pipe or a device; its
     commits, its branches or a part of its objects are kept in another repository or elsewhere,
-    by whatever file or setting of its own; its HEAD is neither a commit nor a branch; git
-    itself refuses it, whose it is or a setting it does not know; or another repository is in
+    by whatever file or setting of its own; its HEAD is neither a commit nor a branch; its ids are of
+    another kind than its settings say; git itself refuses it, whose it is or a setting it does
+    not know; or another repository is in
     a folder of the channel. The whole of `.git` is walked but `hooks`, `lfs`, `annex` and
     `modules`, which nothing here opens, by the names and kinds its folders list. In `.cache`
     and `node_modules`, a machine's own, nothing is looked at nor committed. Another folder
@@ -164,7 +165,7 @@ that the person is asked to trust, and what those say of the harness, of its log
 the servers it starts is between the person and it. The engine does not read them. It is
 also no sandbox: what the agent's own process holds, it holds (ADR-0073).
 
-Seven limits:
+Ten limits:
 
 - **What the agent is handed, and what it is not.** The gateway looks at the folder, then
   starts the agent. What it hands the agent explicitly, as it has it or as unset, no file of
@@ -191,6 +192,13 @@ Seven limits:
 - **A library shared by two machines.** Whether a run that left its folder in `.git` has ended
   is known by its process on this machine. Two machines that run `vpr channel init` in one
   channel at one time can, rarely, both go on; git's own locks still hold each file it writes.
+- **What git leaves when it is itself stopped.** A run takes away what an earlier one, of this
+  machine, left in `.git`, but not a pack git had half written (`objects/pack/tmp_pack_*`, up to
+  32 MB): its name does not say whose it is. `git prune` takes it away.
+- **Upkeep that prunes at once.** While a person's `git gc --prune=now` runs beside it, git can
+  lose an object of a commit being made, as it can of one made by hand.
+- **Two media files whose names differ only in how an accent is written.** The lock names one of
+  them, and with one staged the other is not named as left out of the commit.
 
 `sergio init` and `doctor` name a `bunfig.toml`, or a `.env` that names what it may not, in
 the studio folder. They warn, and hold nothing.
