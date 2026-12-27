@@ -2,7 +2,7 @@
 // E2E Pi scenarios and release checks
 // ---------------------------------------------------------------------------
 
-import { describe, it, expect } from "vitest";
+import { beforeAll, describe, it, expect } from "vitest";
 import { resolveConfig } from "../src/config.js";
 import { discoverSkills } from "../src/skills.js";
 import { gatherContext } from "../src/context.js";
@@ -10,6 +10,8 @@ import { trustGuard, sanitizeSlug, guardPath, guardDestructive, guardOutput } fr
 import { servicesAreNobody } from "./fixtures/nobody.js";
 
 servicesAreNobody();
+// Loaded here, not in the first test, whose time it would take.
+beforeAll(async () => { await import("../extensions/index.js"); }, 60_000);
 
 // ── E2E scenarios ───────────────────────────────────────────────────────────
 

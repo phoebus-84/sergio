@@ -10,7 +10,7 @@
 // Machine names are made up.
 // ---------------------------------------------------------------------------
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -32,6 +32,9 @@ import { closeGone, listRented, stopLease } from "../src/rented-admin.js";
 import { registerRigShotTools } from "../src/rig-shot-tools.js";
 import { registerStageShotTools } from "../src/stage-shot-tools.js";
 import { BIPED, rigGlb } from "./fixtures/rig-glb.js";
+
+// Loaded here, not in the first test, whose time it would take.
+beforeAll(async () => { await import("../src/face-tools.js"); }, 60_000);
 
 let root: string;
 let clock: number;
