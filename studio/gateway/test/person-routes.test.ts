@@ -340,6 +340,14 @@ const QUIET: Record<string, Quiet> = {
     first: async (s) => { for (const content of ["1", "2"]) await s.ask("person", "PUT", `${CHANNELS}/files`, { path: "script.md", content }); s.put(s.episode, ".cache/previews/frame-000001-r1.jpg", "x"); },
     ask: (s) => s.ask("person", "POST", `${CHANNELS}/space/free`, { dryRun: false, previews: true }),
   },
+  "POST /api/channels/:channel/series/:series/space/free": {
+    first: async (s) => { for (const content of ["1", "2"]) await s.ask("person", "PUT", "/api/channels/lessons/series/physics/files", { path: "series.md", content }); },
+    ask: (s) => s.ask("person", "POST", "/api/channels/lessons/series/physics/space/free", { dryRun: false }),
+  },
+  "POST /api/channels/:channel/space/free": {
+    first: async (s) => { for (const content of ["1", "2"]) await s.ask("person", "PUT", "/api/channels/lessons/files", { path: "channel.md", content }); },
+    ask: (s) => s.ask("person", "POST", "/api/channels/lessons/space/free", { dryRun: false }),
+  },
   "POST /api/channels": { ask: (s) => s.ask("person", "POST", "/api/channels", { slug: "another", title: "Another" }) },
   "POST /api/channels/:channel/series": { first: (s) => writeFileSync(join(s.root, "lessons", "channel.json"), "{}"), ask: (s) => s.ask("person", "POST", "/api/channels/lessons/series", { slug: "biology", title: "Biology" }) },
   "POST /api/channels/:channel/series/:series/episodes": { ask: (s) => s.ask("person", "POST", "/api/channels/lessons/series/physics/episodes", { title: "Waves" }) },
@@ -468,9 +476,15 @@ describe("a tool a person runs", () => {
   it("has its files said once, as the person's, or not at all; and the agent's meanwhile are the agent's", { timeout: 60_000 }, async () => {
     const s = await studio({ agent: quietAgent, toolsExtension: FAKE_TOOLS });
     const found = await during(s, EPISODE, async () => {
-      await s.ask("person", "POST", `${CHANNELS}/tool-runs`, { tool: "pva_synthesize_nonverbal_audio", params: { soundId: "writes" } });
+      const run = await s.ask("person", "POST", `${CHANNELS}/tool-runs`, { tool: "pva_synthesize_nonverbal_audio", params: { soundId: "writes" } }) as { id: string; state: string };
       s.put(s.episode, "beside.md", "the agent's");
-      await pause(300);
+      // Until the run says it ended: how long it takes to load and to write is the machine's.
+      let { state } = run;
+      while (state === "running") {
+        await pause(20);
+        ({ state } = await s.ask("person", "GET", `${CHANNELS}/tool-runs/${run.id}`) as { state: string });
+      }
+      expect(state).toBe("completed");
     });
     expect(found).toEqual({ changed: ["beside.md", "placed.md", "reported.md"], agents: ["beside.md"], unknown: [] });
     const placed = parseJournal(readFileSync(join(s.episode, JOURNAL_RELATIVE_PATH), "utf-8"), { type: "file-changed" }).filter(({ data }) => (data as { path: string }).path === "placed.md");

@@ -144,20 +144,48 @@ export interface SeriesJournalQuery {
   "type"?: string;
   /** Only the events of this step. With `type`, both hold. */
   correlationId?: string;
+  /** True: only the lines of the series' own files, and none of its episodes'. */
+  own?: boolean;
+}
+
+export interface ChannelJournalQuery {
+  limit?: Limit;
+  /** The page of the events after this one in the answer's order, newest first: what `earlier` named (`<id>@<unit>#<offset>`), or an id (the events whose id is lower). */
+  before?: Cursor;
+  /** Only the events of this kind. */
+  "type"?: string;
+  /** Only the events of this step. With `type`, both hold. */
+  correlationId?: string;
+  /** True: only the lines of the channel's own files, and none of its series' nor of their episodes'. */
+  own?: boolean;
 }
 
 export interface SeriesJournal {
   channel: Name;
   series: Name;
-  /** Each event with its episode (`unit`) and what puts it back (`undo`), as a film's journal has them. */
+  /** Each event with whose it is, an episode or the series itself (`<channel>/<series>/_`, `level` `series`), and what puts it back (`undo`), as a film's journal has them. */
   entries: FilmJournalEntry[];
   /** This page's oldest entry when there are older ones: ask `before` with it. Lines added since are newer, and move no page. Null when the page holds the oldest. */
   earlier: Cursor | null;
-  /** The episodes whose journal could not be read, and why: their events are in no page. */
+  /** The episodes, or the series itself, whose journal could not be read, and why: their events are in no page. */
   unread: UnreadJournal[];
-  /** The episodes whose journal holds lines that are not an event this version reads, and how many. */
+  /** The episodes, or the series itself, whose journal holds lines that are not an event this version reads, and how many. */
   malformed: UnitLines[];
-  /** The episodes with steps a process was stopped in before they were made whole (ADR-0106), as a film's journal says its units'. */
+  /** The episodes, or the series itself, with steps a process was stopped in before they were made whole (ADR-0106), as a film's journal says its units'. */
+  unfinished: UnitUnfinished[];
+}
+
+export interface ChannelJournal {
+  channel: Name;
+  /** Each event with whose it is, an episode, a series itself (`<channel>/<series>/_`, `level` `series`) or the channel itself (`<channel>/_/_`, `level` `channel`), and what puts it back (`undo`), as a film's journal has them. */
+  entries: FilmJournalEntry[];
+  /** This page's oldest entry when there are older ones: ask `before` with it. Lines added since are newer, and move no page. Null when the page holds the oldest. */
+  earlier: Cursor | null;
+  /** The episodes, the series, or the channel itself, whose journal could not be read, and why: their events are in no page. */
+  unread: UnreadJournal[];
+  /** The episodes, the series, or the channel itself, whose journal holds lines that are not an event this version reads, and how many. */
+  malformed: UnitLines[];
+  /** The episodes, the series, or the channel itself, with steps a process was stopped in before they were made whole (ADR-0106), as a film's journal says its units'. */
   unfinished: UnitUnfinished[];
 }
 

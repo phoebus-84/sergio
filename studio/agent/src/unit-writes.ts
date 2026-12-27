@@ -43,7 +43,7 @@ export async function putInUnit(libraryRoot: string, dir: string, files: readonl
   } catch (error) {
     throw rescue ? await keptElsewhere(dir, files, by, error) : error;
   }
-  return placeOutputs(dir, held, by, { remove, rescue });
+  return placeOutputs(dir, held, { library: libraryRoot, ...by }, { remove, rescue });
 }
 
 /** Keep one of several results a tool made, each file held inside the unit, and put none in place (ADR-0106). */
@@ -53,7 +53,7 @@ export async function keepInUnit(libraryRoot: string, dir: string, files: readon
   } catch (error) {
     throw await keptElsewhere(dir, files, by, error);
   }
-  return keepOutputs(dir, files, by);
+  return keepOutputs(dir, files, { library: libraryRoot, ...by });
 }
 
 export { putKept, type KeptOutput };

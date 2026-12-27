@@ -36,8 +36,11 @@ export declare class LinkUntold extends Error {
   readonly after?: { count: number; others: number; journaled: boolean; removing?: string };
 }
 
+/** What a reference may name: a `unit` alone, or a `level` itself (a channel's or a series' own files, `<channel>/_/_` and `<channel>/<series>/_`, with all below it); either when it is not said. */
+export type SpaceOf = "unit" | "level";
+
 /** What a unit and every unit below it take, and whether each can be made again; null when the unit is not in the library. Reads only. */
-export declare function unitSpace(root: string, ref: UnitRef): Promise<UnitSpace | null>;
+export declare function unitSpace(root: string, ref: UnitRef, options?: { as?: SpaceOf }): Promise<UnitSpace | null>;
 /** The same of a channel's source, which is no unit. */
 export declare function sourceSpace(root: string, channel: string, source: string): Promise<UnitSpace>;
 
@@ -49,6 +52,8 @@ export declare function sourceSpace(root: string, channel: string, source: strin
  * record that may point at a version cannot be read.
  */
 export declare function freeSpace(root: string, ref: UnitRef, request: SpaceFreeRequest, by?: {
+  /** What `ref` may name. */
+  as?: SpaceOf;
   /** Who asks: only `human` drops. */
   origin?: Origin;
   /** The step the line is part of. */

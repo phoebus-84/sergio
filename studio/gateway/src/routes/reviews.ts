@@ -118,8 +118,14 @@ function leadsOut(filePath: string): boolean {
 
 const refuseLinked = (reply: FastifyReply) => refuse(reply, 409, "outside", "the episode's reviews lead out of it through a symbolic link: nothing is written there");
 
-/** The event of what a request wrote: the agent's when it came with the gateway's token, whatever its body says. */
-const eventOf = (request: Pick<FastifyRequest, "principal">, event: GatewayEvent): GatewayEvent => (request.principal === "operator" ? event : asAgents(event));
+/**
+ * Whose the words of a request are: a person's with the operator's key, the
+ * agent's with the gateway's token. What the body says of it is not read.
+ */
+const authorOf = (request: Pick<FastifyRequest, "principal">): ReviewMessage["author"] => (request.principal === "operator" ? "operator" : "pi");
+
+/** The event of what a request wrote, marked as the agent's when it is: a thread, which does not say it, and a reply alike. */
+const eventOf = (request: Pick<FastifyRequest, "principal">, event: GatewayEvent): GatewayEvent => (authorOf(request) === "pi" ? asAgents(event) : event);
 
 function makeId(): string {
   return `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -258,7 +264,7 @@ export function registerReviewRoutes(
     if (body && body.trim()) {
       messages.push({
         id: makeId(),
-        author: "operator",
+        author: authorOf(request),
         body,
         timestamp: now,
         status: "open",
@@ -277,7 +283,7 @@ export function registerReviewRoutes(
     const filePath = threadFilePath(root, channel!, series!, episode!, threadId);
     await workStarts(request);
     if (leadsOut(filePath)) return refuseLinked(reply);
-    await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2)));
+    await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2), { own: "review-thread" }));
 
     if (bus) {
       bus.publish(eventOf(request, createEvent(
@@ -310,20 +316,21 @@ export function registerReviewRoutes(
       body: {
         type: "object",
         properties: {
-          author: { type: "string", enum: ["operator", "pi"] },
+          author: { description: "Ignored: a message is of whoever's credential sent it." },
           body: { type: "string" },
           status: { type: "string", enum: ["open", "resolved", "wont-fix", "acknowledged"] },
           agentStatus: { type: "string", enum: ["thinking", "executing", "waiting", "done"] },
         },
-        required: ["author", "body"],
+        required: ["body"],
       },
     },
   }, async (request: FastifyRequest<{
     Params: { channel: string; series: string; episode: string; threadId: string };
-    Body: { author: "operator" | "pi"; body: string; status?: string; agentStatus?: string };
+    Body: { body: string; status?: string; agentStatus?: string };
   }>, reply: FastifyReply) => {
     const { channel, series, episode, threadId } = request.params;
-    const { author, body, status, agentStatus } = request.body;
+    const { body, status, agentStatus } = request.body;
+    const author = authorOf(request);
 
     const filePath = threadFilePath(root, channel!, series!, episode!, threadId!);
 
@@ -353,7 +360,7 @@ export function registerReviewRoutes(
     thread.messages.push(message);
     thread.updatedAt = new Date().toISOString();
     if (leadsOut(filePath)) return refuseLinked(reply);
-    await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2)));
+    await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2), { own: "review-thread" }));
 
     if (bus) {
       bus.publish(eventOf(request, createEvent(
@@ -372,7 +379,7 @@ export function registerReviewRoutes(
 
   app.patch("/api/channels/:channel/series/:series/episodes/:episode/reviews/:threadId/messages/:messageId", {
     schema: {
-      description: "Update a message status or body.",
+      description: "Update where a message stands, or its words, which only its author changes.",
       tags: ["reviews"],
       params: {
         type: "object",
@@ -418,13 +425,21 @@ export function registerReviewRoutes(
       return refuse(reply, 404, ErrorCode.MESSAGE_NOT_FOUND, `No message ${messageId} in the review thread ${threadId}.`, { threadId, messageId });
     }
 
+    // Refused whole, before anything is changed: a message's words stay its author's.
+    const { author } = thread.messages[msgIdx]!;
+    if (request.body.body && author !== authorOf(request)) {
+      return refuse(reply, 403, ErrorCode.NOT_THE_AUTHOR,
+        `The message ${messageId} is ${author === "operator" ? "a person's" : "the agent's"}, and only its author changes its words: answer it with a message of your own. Nothing was changed.`,
+        { threadId, messageId });
+    }
+
     if (request.body.status) thread.messages[msgIdx]!.status = request.body.status as ReviewMessage["status"];
     if (request.body.agentStatus) thread.messages[msgIdx]!.agentStatus = request.body.agentStatus as ReviewMessage["agentStatus"];
     if (request.body.body) thread.messages[msgIdx]!.body = request.body.body;
     thread.updatedAt = new Date().toISOString();
 
     if (leadsOut(filePath)) return refuseLinked(reply);
-    await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2)));
+    await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2), { own: "review-thread" }));
 
     if (bus) {
       bus.publish(createEvent(
@@ -476,7 +491,7 @@ export function registerReviewRoutes(
     }
     thread.updatedAt = new Date().toISOString();
     if (leadsOut(filePath)) return refuseLinked(reply);
-    await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2)));
+    await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2), { own: "review-thread" }));
 
     if (bus) {
       bus.publish(createEvent("review", "thread-resolved", { threadId }, `${channel}/${series}/${episode}`));

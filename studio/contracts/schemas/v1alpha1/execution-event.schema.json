@@ -58,6 +58,10 @@
           "type": "boolean",
           "description": "False when the candidate was kept but did not become the stage's take, because the operator's selected take is locked. Absent means selected."
         },
+        "left": {
+          "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 },
+          "description": "Files that were left as they were (from contracts 0.42.0): a person's, or records of the engine's, in a folder the outputs name or in a take recorded before a completion was held to it, which are no part of a take; and a render that a golden reference names, of the take before, which is not taken away for another. Absent when there is none."
+        },
         "durationMs": { "type": "integer", "minimum": 0 }
       }
     },
@@ -96,6 +100,10 @@
           "type": ["integer", "null"],
           "minimum": 1,
           "description": "The attempt that was selected when this was decided, or null for none. Informational: the compare-and-swap happened under the stage lock."
+        },
+        "left": {
+          "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 },
+          "description": "Files that were left as they were (from contracts 0.42.0): a person's, or records of the engine's, in a folder the outputs name or in a take recorded before a completion was held to it, which are no part of a take; and a render that a golden reference names, of the take before, which is not taken away for another. Absent when there is none."
         },
         "signature": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
       }

@@ -17,6 +17,8 @@ import { readGlb, writeGlb } from "../src/glb.js";
 import { examineRig } from "../src/rig-exam.js";
 import { readReleasedForm, registerReleaseTools } from "../src/release-tools.js";
 import { STOOD_NODE, figureBox } from "../src/stand.js";
+import { undoStep } from "@studio/contracts/src/generation-results.mjs";
+import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
 import { BIPED, rigGlb, type FixtureRig } from "./fixtures/rig-glb.js";
 
 const REF = { channel: "sample-channel", series: "sample-series", episode: "ep" };
@@ -157,6 +159,18 @@ describe("pva_release_model", () => {
     // It can be cast as it is: the role pins the release.
     castRole(root, { channel: REF.channel, series: REF.series }, { role: "host", character: "guide" });
     expect(resolveCast(root, { channel: REF.channel, series: REF.series }, { verify: true })[0]).toMatchObject({ state: "ready", reason: 'The Guide as "rig" v1' });
+  });
+
+  it("is one step of the character's level, undone whole", async () => {
+    await release();
+    const lines = parseJournal(readFileSync(join(root, REF.channel, JOURNAL_RELATIVE_PATH), "utf-8")) as unknown as { correlationId: string; data: { path: string } }[];
+    const paths = lines.map(({ data }) => data.path).sort();
+    expect(paths).toEqual(["characters/guide/character.yaml", ...listed(join(character(), "forms", "rig", "v1")).map((name) => `characters/guide/forms/rig/v1/${name}`)].sort());
+    expect(new Set(lines.map(({ correlationId }) => correlationId)).size).toBe(1);
+    const undone = await undoStep({ root, unit: { channel: REF.channel, series: "_", episode: "_" }, levelDir: join(root, REF.channel), origin: "human", asked: true }, lines[0]!.correlationId);
+    expect(undone.outcome).toBe("undone");
+    expect(listed(character()).filter((name) => name.startsWith("forms/"))).toEqual([]);
+    expect(readFileSync(join(character(), "character.yaml"), "utf-8")).not.toContain("rig");
   });
 
   it("takes the next release id, leaves the first as it was, and says what the form can do now", async () => {

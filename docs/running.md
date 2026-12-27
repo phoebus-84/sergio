@@ -1546,8 +1546,8 @@ operator's key is one turn, of the Pi that works on that unit and no other.
 What starts none:
 
 - A comment sent without the operator's key, as from the web studio before you
-  enter it, counts as Sergio's own: it does not wake the Pi the gateway
-  started. Enter the key.
+  enter it, counts as Sergio's own: it does not wake the agent the
+  gateway started. Enter the key.
 - A comment made while Pi is not connected to the gateway is kept, and Pi is
   not told of it later: it sees how many threads are open when it next gathers
   the unit's state. Send it a message, or answer in the thread.
@@ -1555,10 +1555,10 @@ What starts none:
 The Pi the gateway starts works on the library the gateway serves, given to it
 as a full path in `AVG_LIBRARY_ROOT`.
 
-A Pi you start yourself hears every unit, and its own words too: one that
-writes in a unit's threads wakes itself, again and again, until you stop it.
+A Pi you start yourself hears every unit, and the threads it opens too: one
+that opens a thread each time it is woken goes on until you stop it.
 Beside the gateway's Pi on the same unit, one comment is at least two turns,
-one in each, and more when either writes in the threads. All are paid. Keep
+one in each, and more when either opens a thread. All are paid. Keep
 one of the two.
 
 What the agent does is published on the agent's event channel (`pi`):

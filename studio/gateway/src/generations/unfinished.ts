@@ -6,20 +6,25 @@
 import type { UnfinishedStep, UnitUnfinished } from "@studio/contracts/bindings/ts/journal-answers.ts";
 import { EngineFolderRefused } from "@studio/contracts/src/engine-folder.mjs";
 import { unfinishedSteps } from "@studio/contracts/src/step-record.mjs";
-import { unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
-
-const segment = encodeURIComponent;
+import { unitKeyOf, type UnitRef } from "../agent/session-record.js";
+import { LevelJournalRefused, levelJournal } from "@studio/contracts/src/level-journal.mjs";
+import { addressOf, historyFolder, isOwnLevel, levelNamed } from "../journal/levels.js";
 
 /** None in a unit that is not there. */
 export async function unfinishedOf(root: string, ref: UnitRef): Promise<UnfinishedStep[]> {
-  const dir = unitFolder(root, ref);
+  const dir = historyFolder(root, ref);
   if (dir === null) return [];
+  // What stands in the place of a level's own journal is not gone into: who reads the journal says so.
+  if (isOwnLevel(levelNamed(root, ref)) && !(await levelJournal(dir).then(() => true, (error: unknown) => {
+    if (error instanceof LevelJournalRefused) return false;
+    throw error;
+  }))) return [];
   const steps = await unfinishedSteps(root, dir).catch((error: unknown) => {
     // Its folder leads out of the unit: nothing of the engine's is there, and what would write there refuses it.
     if (error instanceof EngineFolderRefused) return [];
     throw error;
   });
-  const asks = (what: "finish" | "drop", step: string) => ({ method: "POST" as const, path: `/api/channels/${segment(ref.channel)}/series/${segment(ref.series)}/episodes/${segment(ref.episode)}/generations/${what}`, body: { step } });
+  const asks = (what: "finish" | "drop", step: string) => ({ method: "POST" as const, path: `${addressOf(root, ref)}/generations/${what}`, body: { step } });
   return steps.map(({ finishable, ...step }) => ({ ...step, finish: finishable ? asks("finish", step.step) : null, drop: finishable ? null : asks("drop", step.step) }));
 }
 

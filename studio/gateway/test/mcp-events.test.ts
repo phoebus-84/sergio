@@ -145,21 +145,21 @@ describe.each([["the inbox", {}], ["a channel", { AVG_CLAUDE_CHANNEL: "1" }]])("
     expect(told(server)).toEqual(none);
   }, LONG);
 
-  it("started by a person, hears all that is said on every unit, with whichever credential", async () => {
+  it("started by a person, hears every unit: all a person says, and of what the gateway's token writes the threads and not the replies", async () => {
     await start();
     const studio = join(top, "studio");
     mkdirSync(studio);
     const given = { ...env(), AVG_GATEWAY_URL: `${base}/ws`, AVG_GATEWAY_TOKEN: TOKEN, AVG_LIBRARY_ROOT: library };
     const server = await serve(pvaServer(resolveRepoRoot()), given, studio, join(studio, ".claude", "pva"));
     expect(server.link()).toBe("gateway: connected");
-    // The web studio writes with the gateway's token until the operator's key is entered.
+    // With the gateway's token, a reply is the agent's (ADR-0080) and calls nobody; the event of a thread does not say whose it is.
     await happensOn(A);
     await happensOn(B, TOKEN);
     const of = (unit: string) => [`New review thread on "of-${unit}"`, "New operator comment", `Stage "of-${unit}" completed`];
     const { inbox, channel } = told(server);
     const reviews = "AVG_CLAUDE_CHANNEL" in asked ? channel : inbox.filter((line) => !line.startsWith("Stage"));
-    expect(inbox.length + channel.length).toBe(6);
-    expect(reviews.map((line) => line.replace(/^New review activity just arrived: |( in review thread)?\. Please.*$/g, ""))).toEqual([...of(A).slice(0, 2), ...of(B).slice(0, 2)]);
+    expect(inbox.length + channel.length).toBe(5);
+    expect(reviews.map((line) => line.replace(/^New review activity just arrived: |( in review thread)?\. Please.*$/g, ""))).toEqual([...of(A).slice(0, 2), of(B)[0]]);
     expect(inbox.filter((line) => line.startsWith("Stage"))).toEqual([of(A)[2], of(B)[2]]);
   }, LONG);
 });

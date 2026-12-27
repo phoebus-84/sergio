@@ -12,7 +12,7 @@
     "UnitKey": {
       "type": "string",
       "pattern": "^(?:(?!\\.\\.?(?:/|$))[^/\\\\\\u0000]+/){2}(?!\\.\\.?$)[^/\\\\\\u0000]+$",
-      "description": "A unit by its key, `channel/series/episode`: an episode of a channel, or `film/scene/shot` for a film's units with `_` naming the level itself (`film/_/_` the film, `film/scene/_` a scene). The key the event stream names a unit by (`episodeSlug`)."
+      "description": "A unit by its key, `channel/series/episode`: an episode of a channel, or `film/scene/shot` for a film's units with `_` naming the level itself (`film/_/_` the film, `film/scene/_` a scene), and for the own files of a channel (`channel/_/_`) and of a series (`channel/series/_`), whose history alone is named so. The key the event stream names a unit by (`episodeSlug`)."
     },
     "UnitLevel": {
       "type": "string",
