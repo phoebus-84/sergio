@@ -241,5 +241,7 @@ describe("what stays the agent's", () => {
 
   it("choosing, undoing, finishing and dropping a step of the unit is a person's, whatever is in it", async () => {
     for (const step of ["choose", "undo", "finish", "drop"]) expect((await ask("agent", "POST", `${EPISODE}/generations/${step}`, {})).status).toBe(403);
+    // And of the series and the channel above, which have histories too (ADR-0118).
+    for (const level of [SERIES, CHANNEL]) for (const step of ["undo", "finish", "drop"]) expect((await ask("agent", "POST", `${level}/generations/${step}`, {})).body.error, `${level} ${step}`).toBe("OPERATOR_REQUIRED");
   });
 });
