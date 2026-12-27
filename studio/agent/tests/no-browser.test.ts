@@ -57,4 +57,5 @@ it("the layout sheet's refusal is the same to the agent and to a person's run, a
   // Where it was looked for is said on the process's own output, for who keeps the machine.
   expect(console.warn).toHaveBeenCalledWith(expect.stringContaining(shut));
   expect(journal()).toBe("");
-});
+  // It starts the tools in a process of their own and gets a real drawing ready, twice: as in apart.test.ts, more than the five seconds a test has by default.
+}, 60_000);
