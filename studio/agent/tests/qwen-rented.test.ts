@@ -268,8 +268,9 @@ describe("many lines of Qwen speech on one rented machine", () => {
     const refused = await speak({ provider: "qwen", machine: "cloud-gpu", approvedUsd: 5, lines });
     expect(refused.error).toBe(true);
     expect(refused.text).toMatch(/the batch was not started: line 1 \(short\): assets\/audio\/short\.wav lasts 2\.0 s: a voice is cloned from a recording of 3 to 30 s; line 2 \(long\): assets\/audio\/long\.wav lasts 240\.0 s: a voice/);
-    expect(refused.text).toMatch(/line 3 \(none\): .*none\.wav/);
+    expect(refused.text).toMatch(/line 3 \(none\): assets\/audio\/none\.wav cannot be measured, so nothing is rented for it: /);
     expect(refused.text).toMatch(/line 4 \(words\): referenceText is 2001 characters long; at most 2000; line 5 \(said\): text is 5001 characters long; at most 5000; line 6 \(own\): text is 5001 characters long; at most 5000/);
+    expect(refused.text).not.toContain(root);
     // Nobody was asked for a machine, and nothing is held or owed.
     expect(rp.requests).toEqual([]);
     expect(scripts).toEqual([]);

@@ -28,9 +28,9 @@ import { createHash } from "node:crypto";
 import { createWriteStream, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { finished } from "node:stream/promises";
+import { audioDuration } from "@av/audio-edit";
 import type { RentedEstimate, RentedOutcome, RentedService, RentedWork } from "@av/integration";
 import { fingerprint, readEstimates } from "@av/machines";
-import { measure } from "./avatar-tools.js";
 import { checkVoiceConsent } from "./comfyui-speech.js";
 import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 import { oweFiles } from "./paid-work.js";
@@ -147,9 +147,11 @@ function holdText(what: string, text: string, { max }: Range): void {
 
 /** A cloned voice's recording, measured before a machine is paid to read it. */
 async function holdRecording(path: string, file: string, { min = 0, max = Number.POSITIVE_INFINITY }: Range): Promise<void> {
-  const { durationSeconds } = await measure(file);
-  if (durationSeconds === undefined) throw new Error(`${path} has no length that can be measured: is it a recording?`);
-  if (durationSeconds < min || durationSeconds > max) throw new Error(`${path} lasts ${durationSeconds.toFixed(1)} s: a voice is cloned from a recording of ${min} to ${max} s`);
+  const seconds = await audioDuration(file).catch((e: Error) => {
+    // The last thing FFprobe said, of the file as it was asked for.
+    throw new Error(`${path} cannot be measured, so nothing is rented for it: ${e.message.trim().split("\n").pop()!.replaceAll(file, path)}`);
+  });
+  if (seconds < min || seconds > max) throw new Error(`${path} lasts ${seconds.toFixed(1)} s: a voice is cloned from a recording of ${min} to ${max} s`);
 }
 
 /** Every line checked, all problems at once; the clones' references read, measured, and their consent bound. */
