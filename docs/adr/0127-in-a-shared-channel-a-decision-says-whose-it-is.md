@@ -57,8 +57,10 @@ stages they approved wait again, takes they chose are not held, and no program s
    **Proven** is one of: this copy's own operator key verifies it; somebody the list
    trusts signed it for this list; its maker, trusted, vouched for it. A date proves
    nothing. A program that holds no key cannot tell a receipt of this copy's person
-   from another. So a take chosen with one alone is held by the agent's tools too, where
-   none that is proven is; it lets nothing go on.
+   from another. So it never names another take as chosen than a program with the key
+   does: a receipt alone holds the take that stands, and where it would change which
+   take that is the program names none and makes nothing over it, until a person
+   chooses again by a decision that anybody can check.
 6. **Leaving.** The owner marks a person `left` and signs which of their decisions
    were in the owner's copy and proven then. Those alone let anything go on, whatever
    date another carries; what they rejected still counts. `revoked`, for a key lost
@@ -139,10 +141,14 @@ stages they approved wait again, takes they chose are not held, and no program s
   by a run that was stopped, becomes the operator key when `replace-key` is asked
   again, and a `.replaced-…` is carried over from. Whoever can write there can
   usually read the key.
-- A shell is held by none of this. By one, a list and the library's own copy of what
-  was accepted can be written so that the agent's tools trust somebody: the gateway
-  and `vpr`, which go by what is beside the key, do not. And a channel renamed, with its
+- A shell is held by none of this. With one, the agent's tools can be made to trust
+  somebody they should not: a stranger, or a person who was revoked. The gateway and
+  `vpr` go by what is beside the key and do not, and the first of their readings of any
+  channel of that library writes its copy of what was accepted right again; until then
+  the tools go on. And a channel renamed, with its
   list taken away before anything read it under the new name, is read as not shared.
+- A person with more than 10,000 decisions in one channel cannot replace their key,
+  also when it was taken by somebody.
 - Names that look alike and are not the same letters are two names to the list: a person
   who adds somebody compares their key.
 - `vpr` tells a person from the agent as `vpr approve` does: it stops an agent that the

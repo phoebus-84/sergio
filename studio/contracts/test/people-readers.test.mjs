@@ -105,14 +105,71 @@ it("a chosen take in a shared channel holds when it is of whoever decides there,
   };
   assert.deepEqual(take(chosen(at.ada, 1)), [1, true, "Ada", 0]);
   for (const who of [at.dan, at.eve, at.nobody, at.theirs]) {
-    // One with a receipt alone may be this copy's person's: who holds no key cannot tell, and what holds counts.
-    assert.deepEqual(take(chosen(who, 1)), who === at.theirs ? [1, true, undefined, 0] : [2, false, undefined, 1]);
+    // One with a receipt alone is told apart below.
+    if (who === at.theirs) continue;
+    assert.deepEqual(take(chosen(who, 1)), [2, false, undefined, 1]);
     assert.deepEqual(take(chosen(at.ada, 1), chosen(who, 2)), [1, true, "Ada", 1]);
   }
-  // It gives way to one that is proven.
-  assert.deepEqual(take(chosen(at.theirs, 1), chosen(at.ada, 2)), [2, true, "Ada", 0]);
   assert.deepEqual(take(chosen(at.ada, 1, { episode: "boats/reef/two" })), [2, false, undefined, 1]);
   assert.deepEqual(take(chosen(at.ada, 1), chosen(at.bea, 2)), [2, true, "Bea", 0]);
+});
+
+describe("a take chosen by a receipt alone, to a reader that holds no key", () => {
+  /** A copy whose person chose by receipts, and somebody else's receipts beside them. */
+  const copy = (t) => {
+    const at = shared(t);
+    const keys = mkdtempSync(path.join(tmpdir(), "readers-keys-"));
+    t.after(() => rmSync(keys, { recursive: true, force: true }));
+    const [me, she] = [newKey(keys), newKey()];
+    accept(at.root, me, [["boats", at.list]]);
+    const done = (n, more = {}) => ({ type: "stage-completed", actor: "runtime", at: day(1), data: { stageId: "script", leaseId: `l${n}`, attemptNumber: n, outputs: ["a.md"], digests: outputs, ...more } });
+    const chosen = (sign, n, more = {}) => ({ type: "take-selected", actor: "runtime", at: day(1), data: sign(buildTakeSelection({ stageId: "script", origin: "human", actor: "runtime", attemptNumber: n, leaseId: `l${n}`, outputs, episode: UNIT, at: day(1), ...more })) });
+    const read = (key, lines) => deriveTakes(lines, ["script"], { people: peopleOf(at.root, "boats", { key, warn: () => {} }), episode: UNIT }).get("script");
+    return { ...at, me, done, chosen, mine: (record) => signReceipt(record, me), hers: (record) => signReceipt(record, she), read };
+  };
+
+  it("holds the take that stands, and one that would change which it is has no take named, whatever the order", (t) => {
+    const at = copy(t);
+    const [one, two] = [at.done(1), at.done(2)];
+    const named = (key, ...lines) => { const { selected, undecided } = at.read(key, lines); return [selected?.attemptNumber ?? null, selected?.locked ?? false, undecided]; };
+    assert.deepEqual(named(null, one, at.chosen(at.mine, 1), at.done(2, { selected: false })), [1, true, undefined]);
+    for (const [lines, held] of [
+      [[one, at.chosen(at.mine, 1), at.done(2, { selected: false }), at.chosen(at.hers, 2)], 1],
+      [[one, two, at.chosen(at.hers, 1), at.chosen(at.mine, 2)], 2],
+      [[one, two, at.chosen(at.mine, 1), at.chosen(at.mine, 2), at.chosen(at.hers, 1)], 2],
+    ]) {
+      assert.deepEqual(named(at.me, ...lines).slice(0, 2), [held, true]);
+      const { selected, undecided, refused } = at.read(null, lines);
+      assert.deepEqual([selected, undecided.toSorted()], [null, [1, 2]]);
+      assert.match(refused.at(-1).reason, /cannot tell whose/);
+      // Whoever decides there says which, by a decision that anybody can check.
+      assert.deepEqual(named(null, ...lines, at.chosen(at.ada, 1)), [1, true, undefined]);
+    }
+    // One of another unit, or that chooses nothing, is no person's of this one to anybody.
+    for (const wrong of [at.chosen(at.mine, 1, { episode: "boats/reef/two" }), { ...at.chosen(at.mine, 1), data: { ...at.chosen(at.mine, 1).data, decision: "x" } }]) assert.deepEqual(named(null, one, two, wrong), [2, false, undefined]);
+  });
+
+  it("is never another than the one the reader with the key names, in any history", (t) => {
+    const at = copy(t);
+    let seed = 7;
+    const next = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
+    let named = 0;
+    for (let i = 0; i < 3000; i += 1) {
+      const lines = [at.done(1)];
+      let n = 1;
+      for (let j = next(7); j >= 0; j -= 1) {
+        const which = 1 + next(n);
+        lines.push([() => at.done(n += 1), () => at.done(n += 1, { selected: false }), () => at.chosen(at.mine, which), () => at.chosen(at.hers, which), () => at.chosen(at.ada, which), () => at.chosen(at.eve, which),
+          () => at.chosen((record) => ({ ...record, origin: "agent" }), which)][next(7)]());
+      }
+      const [without, held] = [at.read(null, lines).selected, at.read(at.me, lines).selected];
+      if (without === null) continue;
+      named += 1;
+      assert.equal(without.attemptNumber, held.attemptNumber, JSON.stringify(lines.map(({ type, data }) => [type, data.attemptNumber ?? data.binding.attemptNumber, data.selected])));
+      if (held.locked) assert.ok(without.locked);
+    }
+    assert.ok(named > 500, String(named));
+  });
 });
 
 describe("a spec sent back in a shared channel", () => {

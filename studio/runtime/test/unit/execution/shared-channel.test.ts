@@ -14,6 +14,7 @@ import { leaseDecision } from "@studio/contracts/src/by-key.mjs";
 import { JOURNAL_RELATIVE_PATH, appendJournalEvent, parseJournal, type JournalEvent } from "@studio/contracts/src/journal.mjs";
 import { validateProductionAnswer } from "@studio/contracts/src/production-answers.mjs";
 import { decisionBody } from "@studio/contracts/src/people.mjs";
+import { signReceipt } from "@studio/contracts/src/receipt.mjs";
 import { personKeyOf, signAs } from "@studio/contracts/src/person-key.mjs";
 import { accept, decidedBy, listBy, newKey, putList } from "../../../../contracts/test/lib/shared-channel.mjs";
 import { ExecutionService } from "../../../src/execution/service.js";
@@ -120,11 +121,11 @@ describe("a decision made on another copy", () => {
       const takes = value(await s.of(key).takes(REF, PIPELINE));
       const sound = takes.stages.find((one) => one.stageId === "sound")!;
       expect(validateProductionAnswer("StageTakesReport", sound)).toEqual([]);
-      return [sound.selected!.attemptNumber, sound.selected!.locked, sound.selected!.who?.name, sound.refused.length];
+      return [sound.selected?.attemptNumber, sound.selected?.locked, sound.selected?.who?.name, sound.refused.length];
     };
-    // Nothing shows it to Bea's studio to be of anybody there. A tool holds no key, and cannot tell: it holds the take.
+    // Nothing shows it to Bea's studio to be of anybody there. A tool holds no key, and cannot tell: it names none.
     expect(await taken(s.bea)).toEqual([2, false, undefined, 1]);
-    expect(await taken(null)).toEqual([1, true, undefined, 0]);
+    expect(await taken(null)).toEqual([undefined, undefined, undefined, 1]);
     s.rewrite(signedBy(s.eve, s.list));
     for (const key of [s.bea, null]) expect(await taken(key)).toEqual([2, false, undefined, 1]);
     s.rewrite(signedBy(s.ada, s.list));
@@ -144,6 +145,41 @@ describe("a decision made on another copy", () => {
     expect(done.reason).toContain("the operator's take, attempt 1, stays selected");
     expect(readFileSync(join(s.dir, "artifacts/sound.md"), "utf-8")).toBe("take 1");
     for (const key of [s.bea, null]) expect(value(await s.of(key).takes(REF, PIPELINE)).stages.find((one) => one.stageId === "sound")!.selected).toMatchObject({ attemptNumber: 1, locked: true });
+  });
+
+  it("another's receipt beside it puts nothing of theirs in the episode: the agent's tools make nothing over it, until a person says which", async () => {
+    const s = studio();
+    const mine = s.of(s.bea);
+    const sound = () => readFileSync(join(s.dir, "artifacts/sound.md"), "utf-8");
+    await s.make(mine, "sound", "take 1");
+    await mine.select(REF, PIPELINE, "sound", { attemptNumber: 1, principal: "operator" });
+    await s.make(mine, "sound", "take 2", true);
+    // A claim taken before the other copy's lines came.
+    const open = value(await mine.claim(REF, PIPELINE, { stage: "sound", rerun: true }));
+    const [chosen] = s.lines().filter(({ type }) => type === "take-selected");
+    const [, second] = s.lines().filter(({ type }) => type === "stage-completed").map(({ data }) => data as { leaseId: string; digests: object[] });
+    const { signature: _signature, ...record } = chosen!.data as Record<string, unknown>;
+    await appendJournalEvent(s.dir, { type: "take-selected", actor: "runtime", episode: REF, data: signReceipt({ ...record, binding: { attemptNumber: 2, leaseId: second!.leaseId, outputs: second!.digests } } as never, s.ada) as never });
+    s.share();
+    const agent = s.of(null);
+    const holds = async () => {
+      const [kept] = [value(await s.of(s.bea).takes(REF, PIPELINE)).stages.find((one) => one.stageId === "sound")!];
+      expect(kept.selected).toMatchObject({ attemptNumber: 1, locked: true });
+    };
+    // What the agent made meanwhile is kept, and put in the place of none.
+    writeFileSync(join(s.dir, "artifacts/sound.md"), "take 3");
+    const done = value(await agent.complete(REF, PIPELINE, "sound", { leaseId: open.leaseId!, outputs: ["artifacts/sound.md"] }));
+    expect(done).toMatchObject({ status: "completed", reason: expect.stringMatching(/kept as a candidate.+cannot tell whose/) });
+    expect(s.lines().filter(({ type }) => type === "stage-completed").at(-1)!.data).toMatchObject({ attemptNumber: 3, selected: false });
+    expect(sound()).toBe("take 3");
+    await holds();
+    for (const dryRun of [true, false]) expect(value(await agent.claim(REF, PIPELINE, { stage: "sound", rerun: true, dryRun }))).toMatchObject({ status: "blocked", reasonCode: "operator", reason: expect.stringMatching(/cannot tell whose/) });
+    expect(value(await agent.select(REF, PIPELINE, "sound", { attemptNumber: 2, principal: "agent" }))).toMatchObject({ status: "blocked", reason: expect.stringMatching(/cannot tell whose/) });
+    expect(sound()).toBe("take 3");
+    // The person's own studio puts it right, and goes on.
+    expect(value(await mine.select(REF, PIPELINE, "sound", { attemptNumber: 1, principal: "operator" })).status).toBe("selected");
+    expect(sound()).toBe("take 1");
+    expect(value(await mine.claim(REF, PIPELINE, { stage: "sound", rerun: true, dryRun: true })).status).toBe("would-run");
   });
 
   it("an approval that does not count ends no staleness, and one that does ends it", async () => {

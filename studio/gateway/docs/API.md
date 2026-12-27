@@ -1715,6 +1715,11 @@ call themselves (ADR-0127). In `people.schema.json`, held with `validatePeople`.
   --old-key-file <file>` carries over what the key before shows, or a person decides
   again. The gateway says the same in its log.
 - The same `PUT` with the gateway's token is refused `403 OPERATOR_REQUIRED`.
+- A program that holds no operator key never names another chosen take than one that
+  does: where a take was chosen by a receipt it cannot check, and that would change
+  which take is the stage's, it names none (`selected: null`, with why in `refused`)
+  and a claim of the stage is `blocked`, `reasonCode: "operator"`, until a person
+  chooses again. The gateway holds the key, and answers which.
 - In a channel that several people decide in, a stage's `review`, a take's `selected`
   and a waiting stage's `rejection` have `who`: `{ standing, permits, by?, name? }`. No
   channel can be shared yet.

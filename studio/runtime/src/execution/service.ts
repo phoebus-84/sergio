@@ -24,7 +24,7 @@ import type { StageAttempt, StageInstance } from "@studio/contracts/src/executio
 import { buildGateReview, deriveGateState, governingReview, hashArtifacts, reviewOfTake, REVIEW_EVENT_FOR, REVIEW_OF_PATTERN } from "@studio/contracts/src/gate-review.mjs";
 import { peopleOf, type People } from "@studio/contracts/src/people.mjs";
 import { signReceipt, planHashOf } from "@studio/contracts/src/receipt.mjs";
-import { deriveTakes, buildTakeSelection } from "@studio/contracts/src/takes.mjs";
+import { UNDECIDED, deriveTakes, buildTakeSelection } from "@studio/contracts/src/takes.mjs";
 import { realPlaceWithin } from "@studio/contracts/src/path-guard.mjs";
 import type { ArtifactHash, GateReview } from "@studio/contracts/src/gate-review.mjs";
 import { expandOutputs, preserveCandidate, verifyCandidate, materialize, removeDisplaced, notAStages, leftAsTheyWere, pathsOf, driftOf, quickDriftOf, currentFilesOf, type Left } from "./takes.js";
@@ -751,7 +751,12 @@ export class ExecutionService {
         state = stateReason ? "blocked" : "runnable";
       }
 
-      const take = takes.get(stage.definition.id)!.selected;
+      const { selected: take, undecided } = takes.get(stage.definition.id)!;
+      if (undecided && state === "runnable") {
+        state = "blocked";
+        stateReason = UNDECIDED;
+        stateReasonCode = "operator";
+      }
       // What a decision about it would be about (#215), for a stage a person
       // or the agent decides on: every file of its take as it is now, as
       // `review()` hashes them, so what the status names is what a decision
@@ -1248,6 +1253,10 @@ export class ExecutionService {
         });
       }
     }
+
+    // Which take is the stage's is a person's to say first: what is made now could not be put beside it.
+    const { undecided } = deriveTakes(events.value, [stageId], { people: this.people(ref), episode: episodeSlug(ref) }).get(stageId)!;
+    if (undecided) return blocked(`${UNDECIDED}. Nothing was claimed`, "operator");
 
     // ── Finished work ─────────────────────────────────────────────────────
     // A completed stage — one that waits for its review is one — is run
@@ -1895,9 +1904,9 @@ export class ExecutionService {
     // the top of this call: this attempt holds `stage:${stageId}` for its
     // whole lease, and `select()` takes the same lock, so no selection can
     // have landed since.
-    const current = deriveTakes(events.value, resolved.value.stages.map((s) => s.definition.id), {
+    const { selected: current, undecided } = deriveTakes(events.value, resolved.value.stages.map((s) => s.definition.id), {
       people: this.people(ref), episode: episodeSlug(ref),
-    }).get(stageId)!.selected;
+    }).get(stageId)!;
     const lockedTake = current?.locked && current.outputs ? current : null;
     // What the take displaced had, and is not a stage's to take away: a take recorded before this was so.
     const going = !lockedTake && current?.outputs ? current.paths.filter((file) => !digests.some((d) => d.path === file)) : [];
@@ -1909,7 +1918,7 @@ export class ExecutionService {
     if (!held()) return lapsed(open);
     const completed = await appendJournalEvent(episodeDir, {
       type: "stage-completed", actor: "runtime", episode: ref,
-      data: { stageId, leaseId, attemptNumber, outputs: relative, digests, ...(lockedTake ? { selected: false } : {}), ...(left.length > 0 ? { left: pathsOf(left) } : {}) },
+      data: { stageId, leaseId, attemptNumber, outputs: relative, digests, ...(lockedTake || undecided ? { selected: false } : {}), ...(left.length > 0 ? { left: pathsOf(left) } : {}) },
     });
     // The `stage-leased` append is checked and rolled back; this one is
     // checked and surfaced. Both are dropped writes; only the first can be
@@ -1923,7 +1932,7 @@ export class ExecutionService {
     // awaiting_review because that is what the caller needs.
     const needsReview = stage.definition.gates.review !== "none";
 
-    if (lockedTake) {
+    if (lockedTake || undecided) {
       return ok(await this.keepBesideLockedTake(
         episodeDir, ref, stage, sm, instance, lockedTake, digests,
         { stageId, outputs: relative, attemptNumber, leaseId, startedAt },
@@ -2339,19 +2348,22 @@ export class ExecutionService {
    * nothing can read the canonical paths in between and nothing can select
    * in between. No review request is written: the take did not change, and a
    * request would bury the decision that stands on it.
+   *
+   * With no locked take, a person chose one and this program cannot tell which
+   * (takes.mjs `undecided`): none is put in place.
    */
   private async keepBesideLockedTake(
     episodeDir: string, ref: EpisodeRef, stage: ResolvedStage, sm: StageStateMachine,
-    instance: EngineStageInstance, lockedTake: { attemptNumber: number; outputs: ArtifactHash[] | null },
+    instance: EngineStageInstance, lockedTake: { attemptNumber: number; outputs: ArtifactHash[] | null } | null,
     digests: ArtifactHash[],
     done: { stageId: string; outputs: string[]; attemptNumber: number; leaseId: string; startedAt: number },
   ): Promise<StageOutcome> {
     const { stageId } = done;
     const notes = [
       `"${stageId}" attempt ${done.attemptNumber} was kept as a candidate; ` +
-      `the operator's take, attempt ${lockedTake.attemptNumber}, stays selected`,
+      (lockedTake ? `the operator's take, attempt ${lockedTake.attemptNumber}, stays selected` : `${UNDECIDED}. Until then the files there are this attempt's`),
     ];
-    try {
+    if (lockedTake) try {
       const bad = await verifyCandidate(episodeDir, stageId, lockedTake.attemptNumber, lockedTake.outputs!);
       if (bad) {
         notes.push(`its files could not be put back: ${bad}`);
@@ -2462,6 +2474,7 @@ export class ExecutionService {
             `or it completed before candidates were kept`,
           );
         }
+        if (takes.undecided && origin !== "human") return blocked(UNDECIDED);
         const same = currentNumber === candidate.attemptNumber;
         if (current?.locked && origin !== "human" && !same) {
           return blocked(`the operator selected attempt ${currentNumber} of "${stageId}"; only the operator can change it`);
