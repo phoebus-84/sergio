@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initChannelRepo } from "../../src/channel-repo.js";
@@ -205,6 +205,90 @@ describe("the commit it makes", () => {
     expect(names()).toEqual(FIRST);
     expect(git(channel(), "status", "--porcelain")).toBe("");
     expect(made.uncommitted).toEqual([]);
+  });
+
+  /** The engine's git, killed with the engine as it starts for the `n`th time: what is on the disk then is what a killed run leaves. */
+  function killedAt(n: number): boolean {
+    const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf-8" }).trim();
+    const shim = join(root, "bin", "git");
+    rmSync(join(root, "count"), { force: true });
+    put(shim, `#!/bin/sh\nn=$(cat '${root}/count' 2>/dev/null || echo 0); n=$((n + 1)); echo $n > '${root}/count'\n[ $n -eq ${n} ] && kill -9 $PPID\nexec '${real}' "$@"\n`);
+    chmodSync(shim, 0o755);
+    const run = spawnSync(process.execPath, ["--import", "tsx", "-e", `import("${join(import.meta.dirname, "../../src/channel-repo.ts")}").then((m) => m.initChannelRepo(${JSON.stringify(channel())}, { commit: true, author: ${JSON.stringify(AUTHOR)} }))`],
+      { cwd: join(import.meta.dirname, "../.."), encoding: "utf-8", env: { ...process.env, PATH: `${join(root, "bin")}:${process.env.PATH}` } });
+    if (run.status !== null && run.status !== 0) throw new Error(run.stderr);
+    return run.signal === "SIGKILL";
+  }
+
+  it.each([["made just now", false], ["there already", true]])("is whole in the run after one that was killed, wherever it was, in a repository %s", (_, there) => {
+    put(join(channel(), "notes.md"), "notes");
+    const kept = join(root, "kept");
+    if (there) repository();
+    cpSync(channel(), kept, { recursive: true });
+    let killed = 0;
+    for (let n = 1; ; n++) {
+      rmSync(channel(), { recursive: true });
+      cpSync(kept, channel(), { recursive: true });
+      if (!killedAt(n)) break;
+      killed = n;
+      const made = initChannelRepo(channel(), { commit: true, author: AUTHOR });
+      expect(made.uncommitted, `killed at git ${n}`).toEqual([]);
+      expect(names().filter((name) => name !== "assets/sea.png"), `killed at git ${n}`).toEqual(FIRST);
+      expect(git(channel(), "status", "--porcelain").trim(), `killed at git ${n}`).toBe(there ? "M channel.json" : "");
+      expect(readdirSync(join(channel(), ".git")).filter((name) => /sergio|no-files|lock/.test(name)), `killed at git ${n}`).toEqual([]);
+    }
+    expect(killed).toBeGreaterThan(10);
+  }, 600_000);
+
+  it.each([["there already", true], ["with no commit yet", false]])("is not made while another git holds the index, in a repository %s: nothing moves, and it says so", (_, there) => {
+    if (there) repository(); else { git(channel(), "init", "-q"); git(channel(), "add", "channel.json"); }
+    const at = () => [git(channel(), "for-each-ref"), git(channel(), "ls-files", "--stage"), readdirSync(join(channel(), ".git")).sort()];
+    writeFileSync(join(channel(), ".git", "index.lock"), "");
+    const before = at();
+    expect(() => initChannelRepo(channel(), { commit: true, author: AUTHOR })).toThrow(/index\.lock is there: another git is at work.*Nothing was committed/);
+    expect(at()).toEqual(before);
+    rmSync(join(channel(), ".git", "index.lock"));
+    expect(initChannelRepo(channel(), { commit: true, author: AUTHOR }).uncommitted).toEqual([]);
+  });
+
+  /** The engine's git, with something done just before the one that is asked `command`. */
+  function beforeGit(command: string, script: string): void {
+    const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf-8" }).trim();
+    const shim = join(root, "bin", "git");
+    put(shim, `#!/bin/sh\ngit='${real}'\ncase " $* " in *" ${command} "*) ${script} ;; esac\nexec "$git" "$@"\n`);
+    chmodSync(shim, 0o755);
+    vi.stubEnv("PATH", `${join(root, "bin")}:${process.env.PATH}`);
+  }
+
+  it("is not put over a commit made meanwhile: that one stays, and the index is as it was", () => {
+    repository();
+    put(join(channel(), "draft.md"), "a draft");
+    git(channel(), "add", "draft.md");
+    const staged = git(channel(), "ls-files", "--stage");
+    beforeGit("update-ref", `"$git" -C '${channel()}' -c user.name=Bea -c user.email=bea@example.invalid commit-tree -m meanwhile -p HEAD 'HEAD^{tree}' > '${root}/meanwhile'; "$git" -C '${channel()}' update-ref HEAD "$(cat '${root}/meanwhile')"`);
+    expect(() => initChannelRepo(channel(), { commit: true, author: AUTHOR })).toThrow(/^git update-ref did not do it/);
+    vi.unstubAllEnvs();
+    expect(git(channel(), "log", "-1", "--format=%s").trim()).toBe("meanwhile");
+    expect(git(channel(), "ls-files", "--stage")).toBe(staged);
+    expect(readdirSync(join(channel(), ".git")).filter((name) => /sergio|lock/.test(name))).toEqual([]);
+  });
+
+  it("with nothing new to commit, the index has what the last commit does", () => {
+    repository();
+    initChannelRepo(channel(), { commit: true, author: AUTHOR });
+    git(channel(), "read-tree", "HEAD~1");
+    expect(git(channel(), "status", "--porcelain")).toContain("D  media.lock.jsonl");
+    expect(initChannelRepo(channel(), { commit: true, author: AUTHOR }).commit).toBeNull();
+    expect(git(channel(), "status", "--porcelain").trim()).toBe("M channel.json");
+  });
+
+  it("takes away what a run that ended left in .git, and not what one at work has there", () => {
+    repository();
+    const ended = spawnSync(process.execPath, ["-e", ""]).pid;
+    const [gone, alive] = [`sergio-${ended}-aaaaaa`, `sergio-${process.ppid}-bbbbbb`];
+    for (const name of [gone, alive]) put(join(channel(), ".git", name, "next"), "");
+    initChannelRepo(channel(), { commit: true, author: AUTHOR });
+    expect(readdirSync(join(channel(), ".git")).filter((name) => name.startsWith("sergio"))).toEqual([alive]);
   });
 
   it("and what it does not hold of the engine's own files is said, in every run", () => {

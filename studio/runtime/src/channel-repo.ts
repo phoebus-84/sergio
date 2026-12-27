@@ -301,7 +301,7 @@ export function initChannelRepo(
     // one that was kept, but that no commit has and that is word for word the engine's, is of a run that did not end
     const before = git.committed(OWN.map(([path]) => path));
     const mine = OWN.filter(([path, content]) => created.includes(path) || (!before.has(path) && ownText(channelDir, path) === content)).map(([path]) => path);
-    commit = git.commit(`The ${name} channel as a repository: its media named in ${MEDIA_LOCK}`, [...mine, MEDIA_LOCK], { author: options.author, leaving: notIgnored });
+    commit = git.commit(`The ${name} channel as a repository: its media named in ${MEDIA_LOCK}`, [...mine, MEDIA_LOCK], { author: options.author, leaving: notIgnored, own: [...OWN.map(([path]) => path), MEDIA_LOCK] });
   }
   const committed = git.committed([...OWN.map(([path]) => path), MEDIA_LOCK]);
   const lock = git.ask(["hash-object", "--no-filters", "--stdin"], { input: ownText(channelDir, MEDIA_LOCK) ?? "" }).trim();

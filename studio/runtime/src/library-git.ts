@@ -16,7 +16,7 @@
 // ---------------------------------------------------------------------------
 
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmdirSync, rmSync, statSync, utimesSync, type Stats } from "node:fs";
+import { copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, type Stats } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 
 /** Settings are given to git by the environment from this version on. */
@@ -175,6 +175,20 @@ function nested(channel: string, dir: string): string | null {
 
 /** A program, or a file. */
 const modeOf = (stat: Stats) => ((stat.mode & 0o100) !== 0 ? "100755" : "100644");
+/** The folder a run works in, inside .git, by the process it is of. */
+const WORK = /^sergio-(\d+)-\w+$/;
+/** What a disk with no hard links says. */
+const NO_HARD_LINKS = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV"]);
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
 /** How many files one git is handed. */
 const AT_ONCE = 100;
 
@@ -192,9 +206,10 @@ export interface LibraryGit {
    * every other file it does not ignore, but those of `leaving` (their paths in
    * NFC). Each file is as it is, byte for byte: a
    * link as a link, a program as a program. Its short id, or null when all is
-   * committed already.
+   * committed already: then an index with none of `own`, the engine's files that
+   * the last commit has, is given them, as one left behind by it.
    */
-  commit(message: string, files: readonly string[], { author, leaving }?: { author?: { name: string; email: string }; leaving?: readonly string[] }): string | null;
+  commit(message: string, files: readonly string[], { author, leaving }?: { author?: { name: string; email: string }; leaving?: readonly string[]; own?: readonly string[] }): string | null;
 }
 
 /** git in the repository `channelDir` is, or is to be. Throws where the engine does not run it, or git does not: nothing is written yet. */
@@ -256,25 +271,61 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
   }
 
   /**
-   * The person's index has the files too, beside what else they staged. git
-   * writing an index looks again at each file changed about when the index was,
-   * through its filter: here it is told of a folder where there are none. The
-   * index keeps its time, by which git looks at those files again when the
-   * person asks it something, and sees what they changed.
+   * The person's index with the files too, beside what else they staged, made
+   * at `next`. git writing an index looks again at each file changed about when
+   * the index was, through its filter: here it is told of a folder where there
+   * are none. The index keeps its time, by which git looks at those files again
+   * when the person asks it something, and sees what they changed.
    */
-  function alsoStaged(lines: Buffer): void {
-    const before = existsSync(index) ? Math.floor(statSync(index).mtimeMs / 1000) : null;
-    nowhere((over) => git(["update-index", "-z", "--add", "--index-info"], { input: lines, over }));
-    if (before !== null) utimesSync(index, before, before);
+  function alsoStaged(next: string, lines: Buffer, over: string): void {
+    copyIndex(next);
+    git(["update-index", "-z", "--add", "--index-info"], { input: lines, over, more: { GIT_INDEX_FILE: next } });
+    keepTime(next);
   }
 
-  /** Do `work` with a folder that has no files. */
-  function nowhere<T>(work: (over: string) => T): T {
-    const empty = mkdtempSync(join(dir, ".git", "no-files-"));
+  function copyIndex(to: string): void {
+    if (!existsSync(index)) return;
+    copyFileSync(index, to);
+    keepTime(to);
+  }
+
+  function keepTime(file: string): void {
+    const was = statSync(index, { throwIfNoEntry: false });
+    if (was) utimesSync(file, Math.floor(was.mtimeMs / 1000), Math.floor(was.mtimeMs / 1000));
+  }
+
+  /**
+   * Take git's own lock of the person's index, so that no git writes one while
+   * the commit is made; `work` is the folder of this run, where the lock has a
+   * second name, by which a later run knows whose it was. Answers what lets go.
+   */
+  function hold(work: string): () => void {
+    const [lock, mine] = [`${index}.lock`, join(work, "lock")];
+    writeFileSync(mine, "", { flag: "wx" });
     try {
-      return work(empty);
-    } finally {
-      rmdirSync(empty);
+      try {
+        linkSync(mine, lock);
+      } catch (error) {
+        if (!NO_HARD_LINKS.has((error as NodeJS.ErrnoException).code ?? "")) throw error;
+        writeFileSync(lock, "", { flag: "wx" });
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      throw new Error(`${lock} is there: another git is at work in this channel, or one ended before it took its lock away. Nothing was committed. When no git is at work there, take that file away, and run this again`);
+    }
+    return () => rmSync(lock, { force: true });
+  }
+
+  /** Take away what a run that was killed left: its folder, and its lock. */
+  function clearLeft(): void {
+    for (const name of readdirSync(join(dir, ".git"))) {
+      const pid = Number(WORK.exec(name)?.[1] ?? 0);
+      // all of a run is done at once: one of this process has ended
+      if (!pid || (pid !== process.pid && isAlive(pid))) continue;
+      const work = join(dir, ".git", name);
+      const [mine, lock] = [join(work, "lock"), `${index}.lock`].map((file) => lstatSync(file, { bigint: true, throwIfNoEntry: false }));
+      if (mine && lock && mine.dev === lock.dev && mine.ino === lock.ino) rmSync(`${index}.lock`, { force: true });
+      rmSync(work, { recursive: true, force: true });
     }
   }
 
@@ -285,31 +336,51 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
       const [what = "", ...path] = row.toString("utf-8").split("\t");
       return [path.join("\t"), what.split(" ")[2] ?? ""];
     })),
-    commit(message, files, { author, leaving = [] } = {}) {
-      const head = last();
-      const left = new Set(leaving);
-      const lines = kept(head ? files.map((file) => Buffer.from(file, "utf-8")) : [...others().filter((path) => !left.has(path.toString("utf-8").normalize("NFC"))), ...listed(git(["ls-files", "-z", "--cached", "--", ...files]).stdout)]);
-      // The commit's own index: the last commit's files, or what is staged for the first, and these.
-      const own = join(dir, ".git", `index-of-sergio-${process.pid}`);
-      const more = { GIT_INDEX_FILE: own };
+    commit(message, files, { author, leaving = [], own: engines = [] } = {}) {
+      clearLeft();
+      const work = mkdtempSync(join(dir, ".git", `sergio-${process.pid}-`));
+      const [own, next, was, over] = ["index", "next", "was", "nothing"].map((name) => join(work, name)) as [string, string, string, string];
+      let letGo = () => {};
       try {
-        let on = head ?? "--empty";
-        if (!head && existsSync(index)) {
-          copyFileSync(index, own);
-          on = nowhere((over) => line(["write-tree"], { more, over }));
-        }
-        git(["read-tree", on], { more });
+        mkdirSync(over);
+        letGo = hold(work);
+        const head = last();
+        const left = new Set(leaving);
+        const lines = kept(head ? files.map((file) => Buffer.from(file, "utf-8")) : [...others().filter((path) => !left.has(path.toString("utf-8").normalize("NFC"))), ...listed(git(["ls-files", "-z", "--cached", "--", ...files]).stdout)]);
+        // The commit's own index: the last commit's files, or what is staged for the first, and these.
+        const more = { GIT_INDEX_FILE: own };
+        if (!head) copyIndex(own);
+        git(["read-tree", head ?? (existsSync(own) ? line(["write-tree"], { more, over }) : "--empty")], { more });
         git(["update-index", "-z", "--add", "--index-info"], { input: lines, more });
         const tree = line(["write-tree"], { more });
-        if (head && tree === line(["rev-parse", `${head}^{tree}`])) return null;
+        alsoStaged(next, lines, over);
+        const staged = (file: string) => git(["ls-files", "-z", "--stage"], { more: { GIT_INDEX_FILE: file } }).stdout;
+        const isStaged = staged(index).equals(staged(next));
+        if (head && tree === line(["rev-parse", `${head}^{tree}`])) {
+          // With an index left behind, the person's next commit would take them out.
+          if (engines.length > 0 && git(["ls-files", "-z", "--cached", "--", ...engines]).stdout.length === 0) {
+            alsoStaged(next, git(["ls-tree", "-z", "HEAD", "--", ...engines]).stdout, over);
+          }
+          if (!isStaged) renameSync(next, index);
+          return null;
+        }
         const identity: Settings = author ? [["user.name", author.name], ["user.email", author.email]] : [];
         const made = line(["commit-tree", tree, ...(head ? ["-p", head] : []), "-m", message], {}, identity);
-        // Only on the commit it was made on.
-        git(["update-ref", "-m", `commit: ${message}`, "HEAD", made, head ?? "0".repeat(made.length)], {}, identity);
-        alsoStaged(lines);
+        // The index first: a run that ends in between leaves the files staged, never a commit that the index would undo.
+        copyIndex(was);
+        renameSync(next, index);
+        try {
+          // Only on the commit it was made on.
+          git(["update-ref", "-m", `commit: ${message}`, "HEAD", made, head ?? "0".repeat(made.length)], {}, identity);
+        } catch (error) {
+          if (existsSync(was)) renameSync(was, index);
+          else rmSync(index, { force: true });
+          throw error;
+        }
         return line(["rev-parse", "--short", made]);
       } finally {
-        for (const file of [own, `${own}.lock`]) rmSync(file, { force: true });
+        letGo();
+        rmSync(work, { recursive: true, force: true });
       }
     },
   };
