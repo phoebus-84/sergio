@@ -30,7 +30,7 @@ import {
 import { rentedMachine, withRentedMachine, type Lease, type RentedSession, type WithRentedOptions } from "./lease.js";
 import { type AwsCall, type AwsProvision, awsRun } from "./providers/aws.js";
 import { RUNPOD_IMAGE_PLACE } from "./providers/runpod.js";
-import { realSleep, runCommand, said, type CommandRunner, type Provision, type ProvisionerDeps } from "./provision.js";
+import { realSleep, runCommand, said, saysMore, type CommandRunner, type Provision, type ProvisionerDeps } from "./provision.js";
 import { shellPath, type ExecInput, type ExecResult } from "./ssh.js";
 
 /** What a recipe's steps get: the builder (or a machine just booted from the image), reached over SSH. */
@@ -209,7 +209,7 @@ export function awsImageMaker(deps: ProvisionerDeps = {}): ImageMaker {
     } catch {
       throw notSaid();
     }
-    if (!isObject(answer) || !Array.isArray(answer.Images) || answer.NextToken || !answer.Images.every((i) => isObject(i))) throw notSaid();
+    if (!isObject(answer) || !Array.isArray(answer.Images) || answer.NextToken || saysMore(answer) || !answer.Images.every((i) => isObject(i))) throw notSaid();
     return (answer as Described).Images![0];
   };
   /** Deletes a snapshot: one still in use right after its image went is asked again for a minute; one not found is gone. */

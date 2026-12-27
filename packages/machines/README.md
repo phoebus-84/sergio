@@ -146,8 +146,8 @@ A lease records the account its machine was made in (RunPod: a fingerprint of
 the key and the name of its variable; AWS: the account and the profile, never
 a secret), and a stop goes through that account: under another one, a machine
 the provider does not show is refused (`wrong-account`), not taken as gone. A
-lease that names no account (AWS's could not be read at its start, or an older
-version wrote it) has its machine believed gone only when the account asked
+lease that names no account (AWS's could not be read at its start, which the
+start then logs, or an older version wrote it), or on AWS no region, has its machine believed gone only when the account asked
 took its delete: otherwise that account not having it is `stop-unverified`,
 and the lease is closed by the person who saw the machine gone (`closeIt`).
 
@@ -232,16 +232,22 @@ const done = await withRentedMachine(machines, "cloud-gpu", async ({ exec, desti
   `av-machine=<machine>` on AWS), each marked `leased` or not. A provider that
   cannot be asked, or that does not answer with a whole list, is a line in
   `problems`, not an exception, and its machines are in `unasked`: what runs
-  there is not known. Each lease says so too (`seen`): `listed`, `absent` from
-  a whole list that would have it, or `not-known`.
+  there is not known. Each lease says so too (`seen`), looked for by its id,
+  whatever its machine is named or tagged now: `listed`; `absent`, from a whole
+  list of the very account, address and region its lease names, once it is two
+  minutes old (a provider may not list yet what it just made); or `not-known`,
+  with why (`unseen`).
 
 An answer says that a machine is gone only when it is the answer the provider
 documents, whole. RunPod's list must have its `pods`, each with an id, and its
 `pagination`, and is read to its last page; a pod is gone when it is
-`TERMINATED`, or when it answers 404 and that list does not have it. AWS is
+`TERMINATED`, or when it answers 404 and that list does not have it. An API
+that answers without `pagination` (RunPod's first one) makes every list not
+known. AWS is
 asked for the instance by its id: it is gone when it is `terminated`, or when
 `describe-instances` itself answers `InvalidInstanceID.NotFound` (one to a
-terminate is not enough, as EC2 documents). Anything else (an error body, a
+terminate is not enough, as EC2 documents). Anything else (an error body, an
+error or a message beside a list or a state, a
 proxy's page, an empty or cut answer, a rate limit, no answer in time) is
 `stop-unverified` or `provider-failed`: the lease stays.
 
@@ -519,7 +525,6 @@ run the other machine in-process (`test/helpers.ts` runs it in a local `sh`, so
 | `over-price` | Everything that had room costs more than `maxPerHour`. |
 | `provider-failed` | The provider refused or failed otherwise; the reason is in the message. |
 | `stop-unverified` | The machine was deleted but the provider still lists it, or does not say whether it is there; its lease stays. |
-| `answer-unreadable` | `rentedExists`: the provider answered about that very machine, and not in a way that can be read. Take it to be still there. |
 | `lease-left` | A start or a run failed and the machine could not be shown deleted; the message names its lease. |
 | `interrupted` | A signal stopped the run (the work's abort reason). |
 | `time-limit` | The run went past `maxSeconds` (the work's abort reason, and the error); or `maxSeconds` is not a number of seconds above 0 and at most a day. |

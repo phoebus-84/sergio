@@ -4,7 +4,7 @@
 // answers are made up, over the fakes of cloud-fakes.ts: no provider is asked.
 
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -28,6 +28,9 @@ const NO_LIST: Record<string, HttpAnswer> = {
   "a page of a proxy's": { status: 200, body: "<html>sign in</html>" },
   "an empty body": { status: 200, body: "" },
   "null": { status: 200, body: "null" },
+  "a message beside an empty list": { status: 200, body: '{"message":"try later","pods":[],"pagination":{"nextCursor":null,"hasNextPage":false}}' },
+  "a detail beside an empty list": { status: 200, body: '{"detail":"try later","pods":[],"pagination":{"nextCursor":null,"hasNextPage":false}}' },
+  "errors beside an empty list": { status: 200, body: '{"errors":["try later"],"pods":[],"pagination":{"nextCursor":null,"hasNextPage":false}}' },
   "a list that is null": { status: 200, body: '{"pods":null,"pagination":{"nextCursor":null,"hasNextPage":false}}' },
   "a list under another name": { status: 200, body: '{"items":[],"pagination":{"nextCursor":null,"hasNextPage":false}}' },
   "a body cut short": { status: 200, body: '{"pods":[' },
@@ -52,7 +55,12 @@ const NO_POD: Record<string, HttpAnswer> = {
   "an ended state of no pod": { status: 200, body: '{"status":"TERMINATED"}' },
   "a page of a proxy's": { status: 200, body: "<html>sign in</html>" },
   "an empty body": { status: 200, body: "" },
-  "the pod in a state nobody documents": { status: 200, body: '{"id":"pod1","status":"DELETED"}' },
+  "its first API's word for a state": { status: 200, body: '{"id":"pod1","desiredStatus":"TERMINATED"}' },
+  "an error beside the pod's end": { status: 200, body: '{"id":"pod1","error":"internal error","status":"TERMINATED"}' },
+  "a message beside the pod's end": { status: 200, body: '{"id":"pod1","message":"try later","status":"TERMINATED"}' },
+  "the pod under a name of its own": { status: 200, body: '{"pod":{"id":"pod1","status":"TERMINATED"}}' },
+  "a status that is not text": { status: 200, body: '{"id":"pod1","status":true}' },
+  "another word for not found": { status: 410, body: '{"error":"gone"}' },
   "another success": { status: 204, body: "" },
   "a rate limit": { status: 429, body: '{"error":"too many requests"}' },
   "a server's error": { status: 500, body: '{"status":"TERMINATED"}' },
@@ -73,6 +81,8 @@ const NO_INSTANCES: Record<string, CommandResult> = Object.fromEntries(Object.en
   "an empty output": "",
   "an object that is no list": "{}",
   "an error body": '{"Error":{"Code":"InternalError"}}',
+  "a message beside an empty list": '{"message":"try later","Reservations":[]}',
+  "errors beside an empty list": '{"Errors":[{"Code":"InternalError"}],"Reservations":[]}',
   "null": "null",
   "a list that is null": '{"Reservations":null}',
   "a page of a proxy's": "<html>sign in</html>",
@@ -158,20 +168,65 @@ for (const [name, answer] of Object.entries(NO_POD)) {
     const t = setup();
     const { lease } = await startRented(MACHINES, "cloud-gpu", t.options());
     const broken = t.options({ fetch: answering(t.rp.fetch, (url, method) => method === "GET" && url.endsWith(`/${lease.id}`), answer) });
-    // what is said of it in a way that cannot be read is the pod still there, never gone
-    const exists = await rentedExists(MACHINES, lease, broken).catch((e: Error & { code?: string }) => e);
-    const isTold = typeof answer === "object" && answer.status === 200;
-    if (name.startsWith("the pod in a state")) assert.equal(exists, true);
-    else assert.ok(exists instanceof Error && (isTold ? (exists as { code?: string }).code === "answer-unreadable" : unknown(exists)), String(exists));
+    // the whole list has it: it is there
+    assert.equal(await rentedExists(MACHINES, lease, broken), true);
     await assert.rejects(stopRented(MACHINES, lease, broken), unknown);
+    // the list has it no more, which is not enough while the pod itself does not answer; nor is a list that is none
+    assert.equal(t.rp.pods.get(lease.id)!.deleted, true);
+    await assert.rejects(rentedExists(MACHINES, lease, broken), { code: "stop-unverified" });
+    await assert.rejects(rentedExists(MACHINES, lease, t.options({ fetch: answering(broken.deps.fetch, isList, { status: 200, body: "{}" }) })), { code: "stop-unverified" });
     assert.ok(existsSync(lease.file));
-    if (exists === true) return;
     // with another key of the environment's, it does not show the account to be the lease's: nothing is deleted
     t.rp.pods.get(lease.id)!.deleted = false;
     t.rp.accounts.set("rp_OTHER", "user_two");
     const before = t.rp.requests.length;
     await assert.rejects(stopRented(MACHINES, lease, t.options({ ...broken.deps, env: { Runpod_Api_Key: "rp_OTHER" } })));
     assert.ok(!t.rp.requests.slice(before).some((r) => r.method === "DELETE"));
+    assert.ok(existsSync(lease.file));
+  });
+}
+
+for (const status of ["EXITED", "ERROR", "terminated", "Terminated", "DELETED", "PAUSED"]) {
+  test(`runpod: a pod that is ${status} is not gone: it is there, and may bill its disk`, async () => {
+    const t = setup();
+    const { lease } = await startRented(MACHINES, "cloud-gpu", t.options());
+    t.later();
+    const pod = `{"id":"${lease.id}","name":"av-cloud-gpu","status":"${status}"}`;
+    const one = answering(t.rp.fetch, (url, method) => method === "GET" && url.endsWith(`/${lease.id}`), { status: 200, body: pod });
+    const all = t.options({ fetch: answering(one, isList, { status: 200, body: `{"pods":[${pod}],"pagination":{"nextCursor":null,"hasNextPage":false}}` }) });
+    assert.equal(await rentedExists(MACHINES, lease, all), true);
+    assert.deepEqual((await leftovers(MACHINES, all)).leases.map((l) => l.seen), ["listed"]);
+    await assert.rejects(stopRented(MACHINES, lease, all), /still answers \(200\)/);
+    // and where the pod answers 404 and the list has it so
+    const listed = t.options({ fetch: answering(all.deps.fetch, (url) => url.endsWith(`/${lease.id}`), { status: 404, body: "" }) });
+    assert.equal(await rentedExists(MACHINES, lease, listed), true);
+    await assert.rejects(stopRented(MACHINES, lease, listed), /still lists it/);
+    assert.ok(existsSync(lease.file));
+  });
+}
+
+test("runpod: the list that confirms a 404 is asked with the lease's own key", async () => {
+  const t = setup();
+  t.rp.accounts.set("rp_OTHER", "user_two");
+  const { lease } = await startRented(MACHINES, "cloud-gpu", t.options({ env: { RUNPOD_API_KEY: RUNPOD_KEY } } as never));
+  const at404 = answering(t.rp.fetch, (url) => url.endsWith(`/${lease.id}`), { status: 404, body: "" });
+  const both = t.options({ env: { Runpod_Api_Key: "rp_OTHER", RUNPOD_API_KEY: RUNPOD_KEY }, fetch: at404 } as never);
+  assert.equal(await rentedExists(MACHINES, lease, both), true);
+  await assert.rejects(stopRented(MACHINES, lease, both), /still lists it/);
+});
+
+for (const state of ["shutting-down", "stopping", "stopped", "Terminated"]) {
+  test(`aws: an instance that is ${state} is not gone`, async () => {
+    const t = setup();
+    const { lease } = await startRented(MACHINES, "cloud-cpu", t.options());
+    const run: typeof t.ec2.run = async (program, args, o) => {
+      const answer = await t.ec2.run(program, args, o);
+      t.ec2.instances.get(lease.id)!.state = state;
+      return answer;
+    };
+    await t.ec2.run("aws", ["ec2", "wait", "instance-running", "--instance-ids", lease.id, "--region", "eu-north-1"]);
+    await assert.rejects(stopRented(MACHINES, lease, t.options({ run })), new RegExp(`is ${state}, not terminated`));
+    assert.equal(await rentedExists(MACHINES, lease, t.options({ run })), true);
     assert.ok(existsSync(lease.file));
   });
 }
@@ -280,6 +335,7 @@ test("leftovers says of each lease whether it is listed, absent from a whole lis
   await startRented(MACHINES, "cloud-cpu", t.options());
   const seen = async (machines = MACHINES, options = t.options()) => Object.fromEntries((await leftovers(machines, options)).leases.map((l) => [l.machine, l.seen]));
   assert.deepEqual(await seen(), { "cloud-gpu": "listed", "cloud-cpu": "listed" });
+  t.later();
   t.rp.pods.get(gpu.id)!.deleted = true;
   t.ec2.instances.clear();
   assert.deepEqual(await seen(), { "cloud-gpu": "absent", "cloud-cpu": "absent" });
@@ -302,4 +358,65 @@ test("leftovers says of each lease whether it is listed, absent from a whole lis
   // two machines of one listing: both are of a provider that gave none
   const twins = { ...MACHINES, machines: [MACHINES.machines[1]!, { ...MACHINES.machines[1]!, name: "cloud-two" }] };
   assert.deepEqual((await leftovers(twins, t.options(t.describing({ code: 0, stdout: "", stderr: "" })))).unasked, ["cloud-cpu", "cloud-two"]);
+});
+
+test("leftovers says why a machine that is in no list is not known to be gone: another account, another name, too young", async () => {
+  const t = setup();
+  t.rp.accounts.set("rp_OTHER", "user_two");
+  t.ec2.profiles.set("a", t.ec2.account).set("b", "999999999999");
+  const profile = (name: string) => ({ ...MACHINES, machines: MACHINES.machines.map((m) => (m.name === "cloud-cpu" ? { ...m, provision: { ...m.provision!, profile: name } } : m)) });
+  const gpu = (await startRented(MACHINES, "cloud-gpu", t.options({ env: { RUNPOD_API_KEY: RUNPOD_KEY } } as never))).lease;
+  const cpu = (await startRented(profile("a"), "cloud-cpu", t.options())).lease;
+  const both = t.options({ env: { Runpod_Api_Key: "rp_OTHER", RUNPOD_API_KEY: RUNPOD_KEY } } as never);
+  const said = async (machines = profile("b"), options = both) =>
+    Object.fromEntries((await leftovers(machines, options)).leases.map((l) => [l.machine, l.unseen ?? l.seen]));
+  t.later();
+  // two keys in the environment, and the list is asked with the other; the file's profile is another than the lease's
+  const other = "listed with another account than its lease's";
+  assert.deepEqual(await said(), { "cloud-gpu": other, "cloud-cpu": other });
+  // renamed, or its tag taken away: found by its id
+  t.rp.pods.get(gpu.id)!.name = "renamed";
+  const untagged: typeof t.ec2.run = async (program, args, o) => {
+    const answer = await t.ec2.run(program, args, o);
+    return args[1] === "describe-instances" ? { ...answer, stdout: answer.stdout.replaceAll("av-machine", "renamed") } : answer;
+  };
+  const mine = { ...t.options({ run: untagged }) };
+  assert.deepEqual(await said(profile("a"), mine), { "cloud-gpu": "listed", "cloud-cpu": "listed" });
+  const { instances } = await leftovers(profile("a"), mine);
+  assert.deepEqual(instances.map((i) => [i.id, i.leased, i.machine]), [[gpu.id, true, undefined], [cpu.id, true, undefined]]);
+  // one of neither name nor lease is not ours to say
+  assert.deepEqual(await awsProvisioner(mine.deps).list({ ...CPU, profile: "a" }), []);
+  assert.deepEqual(await runpodProvisioner(mine.deps).list(GPU), []);
+});
+
+test("leftovers does not take a machine for gone that is too young to be listed, or that says no start, account, region or address", async () => {
+  const t = setup();
+  const gpu = (await startRented(MACHINES, "cloud-gpu", t.options())).lease;
+  const cpu = (await startRented(MACHINES, "cloud-cpu", t.options())).lease;
+  t.rp.pods.clear();
+  t.ec2.instances.clear();
+  const at = async (seconds: number) => {
+    const options = { ...t.options(), now: () => Date.parse(cpu.started) + seconds * 1000 };
+    return (await leftovers(MACHINES, options)).leases.map((l) => l.unseen ?? l.seen);
+  };
+  const young = "it is too young to be listed";
+  assert.deepEqual([await at(20), await at(119), await at(120)], [[young, young], [young, young], ["absent", "absent"]]);
+  assert.deepEqual(await at(-5), ["its lease does not say when it was started", "its lease does not say when it was started"]);
+  const { file: _file, ...body } = cpu;
+  for (const [without, why] of [["region", "its lease does not say the region it was made in"], ["account", "its lease does not say the account it was made in"], ["started", "its lease does not say when it was started"]] as const) {
+    writeFileSync(cpu.file, JSON.stringify({ ...body, [without]: undefined }));
+    assert.equal((await at(86_400))[0], why);
+  }
+  const { file: _gpuFile, ...pod } = gpu;
+  writeFileSync(gpu.file, JSON.stringify({ ...pod, endpoint: undefined }));
+  assert.equal((await at(86_400))[1], "the list is of another address than its lease's");
+});
+
+test("aws: a start whose answer cannot be read names what the instance it may have made is found by", async () => {
+  const t = setup();
+  for (const stdout of ["", "<html>", "{}", '{"Instances":[]}']) {
+    const run: typeof t.ec2.run = async (program, args, o) => (args[1] === "run-instances" ? { code: 0, stdout, stderr: "" } : t.ec2.run(program, args, o));
+    await assert.rejects(awsProvisioner(t.options({ run }).deps).start(CPU, { machine: "cloud-cpu", publicKey: "k" }), (e: Error & { madeNothing?: boolean }) =>
+      /did not say the instance it started .*client token [0-9a-f-]{36} .*av-machine tag/.test(e.message) && e.madeNothing === false);
+  }
 });

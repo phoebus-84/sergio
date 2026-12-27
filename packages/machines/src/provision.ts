@@ -142,16 +142,16 @@ export interface Provisioner {
    * Whether it still exists, asked as `stop` asks and deleting nothing: false
    * only where `stop` would believe it gone. Throws where that cannot be told
    * (another address, another account, no answer, one that is not what the
-   * provider documents); with `answer-unreadable` where something answers for
-   * that very machine and it cannot be read: a caller takes it as still there.
+   * provider documents), and true only where a whole answer says that it is.
    */
   exists?(instance: StopTarget, spec: Provision): Promise<boolean>;
   /**
    * The instances this package started (by tag or name) that still exist:
    * every one, or it throws. An answer that is not the whole list its provider
-   * documents is never "none".
+   * documents is never "none". `ids` are listed too where they are there,
+   * whatever they are named or tagged now.
    */
-  list(spec: Provision): Promise<RentedInstance[]>;
+  list(spec: Provision, ids?: readonly string[]): Promise<RentedInstance[]>;
   /** The API base `list` asks for this block, as `Created.endpoint` says it, when the provider has one. */
   endpoint?(spec: Provision): string;
   /** Today's prices for the block's types, where the provider can say without starting anything. */
@@ -234,6 +234,16 @@ export const MAX_LEASE_SECONDS = 24 * 3600;
  * left to (the process died, the network went).
  */
 export const BACKSTOP_MARGIN_SECONDS = 15 * 60;
+
+/**
+ * A provider may not know yet an instance it just made (EC2 documents it): its
+ * absence counts only for one older than this, or that went unseen this long.
+ */
+export const NOT_FOUND_GRACE_MS = 120_000;
+
+/** Whether an answer has an error or a message beside what it says: it is then not the whole answer its provider documents, and nothing of it is believed. */
+export const saysMore = (answer: Record<string, unknown>): boolean =>
+  Object.entries(answer).some(([key, value]) => Boolean(value) && /^(errors?|details?|messages?)$/i.test(key));
 
 /** The prefix of every instance name this package gives, so a provider's list can tell ours apart. */
 export const NAME_PREFIX = "av-";

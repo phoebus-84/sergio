@@ -480,7 +480,7 @@ test("aws: an answer that is not a list of images does not say that one is gone"
   const block = { provider: "aws", maxPerHour: 1 };
   const calls: string[] = [];
   const maker = (stdout: string) => awsImageMaker({ sleep: noSleep, run: async (_program, args) => (calls.push(args[1]!), { code: 0, stdout: args[1] === "describe-images" ? stdout : "", stderr: "" }) });
-  for (const stdout of ["", "{}", "null", "<html>", '{"Images":null}', '{"Images":[', '{"Images":[],"NextToken":"more"}', '{"Images":["ami"]}']) {
+  for (const stdout of ["", "{}", "null", "<html>", '{"Images":null}', '{"Images":[', '{"Images":[],"NextToken":"more"}', '{"Images":[],"message":"try later"}', '{"Images":["ami"]}']) {
     await assert.rejects(maker(stdout).remove(block, image), /AWS did not say whether image ami-0img000001 exists/);
   }
   assert.ok(!calls.includes("delete-snapshot"));

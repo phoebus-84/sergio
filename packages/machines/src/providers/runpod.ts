@@ -14,7 +14,7 @@ import { asMachineError, leftRunning, MachineError } from "../errors.js";
 import { environment, flag, isObject, matching, oneOf, positiveInteger, secureUrl, text, texts } from "../fields.js";
 import { asksForRecordedImage, type ChosenImage } from "../images.js";
 import {
-  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, closeIt, instanceName, NAME_PREFIX, realSleep, REQUEST_TIMEOUT_MS, said,
+  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, closeIt, instanceName, NAME_PREFIX, realSleep, REQUEST_TIMEOUT_MS, said, saysMore,
   type Created, type CredentialDestination, type HttpClient, type ProviderDefinition, type Provision, type Provisioner, type ProvisionerDeps, type RentedInstance, type Started, type StopTarget,
 } from "../provision.js";
 
@@ -221,8 +221,8 @@ const stateOf = (pod: Pod | null | undefined) => pod?.status ?? pod?.desiredStat
 /** Gone: deleted for good, in the one word RunPod documents for it. An EXITED pod still exists (and bills its disk) until it is deleted. */
 const ended = (pod: Pod) => pod.status === "TERMINATED";
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
-/** The pod an answer about `id` is of; undefined when it is not one, which says nothing of whether that pod is there. */
-const podIn = (json: unknown, id: string): Pod | undefined => (isObject(json) && json.id === id ? (json as Pod) : undefined);
+/** The pod an answer about `id` is of, with its state; undefined when it is not one, which says nothing of whether that pod is there. */
+const podIn = (json: unknown, id: string): Pod | undefined => (isObject(json) && json.id === id && isText(json.status) && !saysMore(json) ? (json as Pod) : undefined);
 type ListedPod = Pod & { id: string };
 /**
  * One page of the account's pods, or why the answer is not one: `pods` and
@@ -234,7 +234,7 @@ function pageOf(json: unknown): { pods: ListedPod[]; next?: string } | string {
   if (!isObject(json) || !Array.isArray(json.pods)) return "its answer is not a list of pods";
   const pods: unknown[] = json.pods;
   if (!pods.every((pod): pod is ListedPod => isObject(pod) && isText(pod.id))) return "its list has a pod without an id";
-  if (json.error || json.errors || json.detail) return "its answer has an error beside its list";
+  if (saysMore(json)) return "its answer has an error or a message beside its list";
   const { pagination } = json;
   if (!isObject(pagination) || typeof pagination.hasNextPage !== "boolean") return "its list does not say whether it is whole";
   if (isText(pagination.nextCursor)) return { pods, next: pagination.nextCursor };
@@ -408,7 +408,11 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
 
   const exists = async (instance: StopTarget, block: Provision): Promise<boolean> => {
     const { base, path, using } = await reach(instance, block);
-    const pod = await api(base, "GET", path, { using });
+    // a refusal of ours or of the key's ends it; an answer that never came is as one that says nothing of the pod
+    const pod = await api(base, "GET", path, { using }).catch((e: unknown) => {
+      if (e instanceof MachineError && !(e instanceof RequestTimedOut)) throw e;
+      return { status: 0, json: null as unknown, detail: message(e) };
+    });
     if (pod.status === 404) {
       if (await stillListed(base, instance.id, using)) return true;
       sayAccount(instance);
@@ -416,8 +420,8 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
     }
     const found = pod.status === 200 ? podIn(pod.json, instance.id) : undefined;
     if (found) return !ended(found);
-    // something answers for it: whoever asks takes it for a pod that is still there
-    if (pod.status === 200) throw new MachineError("answer-unreadable", `RunPod answered about pod ${instance.id} in a way that cannot be read: it is taken to be still there; check it in RunPod`);
+    // no answer about it: the list may have it all the same, and its absence there is not enough
+    if (await stillListed(base, instance.id, using).catch(() => false)) return true;
     throw notSaid(instance.id, pod);
   };
 
@@ -574,16 +578,16 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
     async account(_block, using) {
       return runpodKeyFingerprint(credential(env, using).key);
     },
-    async list(block): Promise<RentedInstance[]> {
+    async list(block, ids = []): Promise<RentedInstance[]> {
       const spec = block as RunPodProvision;
       const listed = await allPods(baseOf(spec));
       if (!("pods" in listed)) throw new MachineError("provider-failed", `RunPod did not list the pods (${listed.status}${listed.detail ? `: ${listed.detail}` : ""})`);
       if (!listed.pods.every((p) => isText(p.name))) throw new MachineError("provider-failed", "RunPod's list has a pod without a name: which are ours is not known");
       return listed.pods
-        .filter((p) => p.name!.startsWith(NAME_PREFIX) && !ended(p))
+        .filter((p) => (p.name!.startsWith(NAME_PREFIX) || ids.includes(p.id)) && !ended(p))
         .map((p) => ({
           id: p.id,
-          machine: p.name!.slice(NAME_PREFIX.length),
+          ...(p.name!.startsWith(NAME_PREFIX) ? { machine: p.name!.slice(NAME_PREFIX.length) } : {}),
           state: stateOf(p) ?? "unknown",
           ...(p.gpu?.id ? { type: p.gpu.id } : {}),
           ...(p.dataCenterId ? { region: p.dataCenterId } : {}),

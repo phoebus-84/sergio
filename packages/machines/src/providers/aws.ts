@@ -19,7 +19,7 @@ import { asMachineError, leftRunning, MachineError } from "../errors.js";
 import { argument, either, isObject, matching, oneOf, positive, positiveInteger, text, texts, type Check } from "../fields.js";
 import { asksForRecordedImage, type ChosenImage } from "../images.js";
 import {
-  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, instanceName, MACHINE_TAG, realSleep, REQUEST_TIMEOUT_MS, runCommand, said,
+  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, instanceName, MACHINE_TAG, NOT_FOUND_GRACE_MS, realSleep, REQUEST_TIMEOUT_MS, runCommand, said, saysMore,
   closeIt, type CommandResult, type CommandRunner, type Created, type PriceQuote, type ProviderDefinition, type Provision, type Provisioner, type ProvisionerDeps, type RentedInstance, type Started, type StartOptions,
   type StopTarget,
 } from "../provision.js";
@@ -74,7 +74,6 @@ const NOT_FOUND = /InvalidInstanceID\.NotFound/;
  * NotFound is believed only for an instance older than this, or after
  * answering NotFound for this long.
  */
-const NOT_FOUND_GRACE_MS = 120_000;
 const NOT_FOUND_POLL_MS = 10_000;
 /** Times a run-instances whose answer was lost is asked (with its client token). */
 const LAUNCH_TRIES = 3;
@@ -127,6 +126,7 @@ function instancesIn(stdout: string): DescribedInstance[] | string {
     return stdout.trim() ? "its answer is not JSON" : "its answer is empty";
   }
   if (!isObject(answer) || !Array.isArray(answer.Reservations)) return "its answer is not a list of instances";
+  if (saysMore(answer)) return "its answer has an error or a message beside its list";
   if (answer.NextToken) return "its list goes on, and the rest was not read";
   const found: unknown[] = [];
   for (const reservation of answer.Reservations as unknown[]) {
@@ -378,9 +378,10 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
       unseen++;
       const young = !(clock() - started >= NOT_FOUND_GRACE_MS); // unknown age counts as young
       if (!young || unseen * NOT_FOUND_POLL_MS >= NOT_FOUND_GRACE_MS) {
-        // a lease that names no account: only where this one took its terminate is it known to be this one's
-        if (instance.account === undefined && !isSeen) {
-          throw new MachineError("stop-unverified", `the lease of AWS instance ${instance.id} does not say the account it was made in, and the one asked now does not have it, which says nothing about whether it still runs: ` +
+        // a lease that names no account, or no region: only where this one took its terminate is it known to be there that it was made
+        const unnamed = [...(instance.account === undefined ? ["account"] : []), ...(instance.region === undefined ? ["region"] : [])].join(" and the ");
+        if (unnamed && !isSeen) {
+          throw new MachineError("stop-unverified", `the lease of AWS instance ${instance.id} does not say the ${unnamed} it was made in, and the one asked now does not have it, which says nothing about whether it still runs: ` +
             `look for it in the EC2 console, then ${closeIt(instance)}`);
         }
         return true;
@@ -541,7 +542,8 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
                 return undefined; // an answer nobody can read: said below
               }
             })();
-            if (!instance?.InstanceId) throw new MachineError("provider-failed", `aws ec2 run-instances did not say the instance it started for ${where}`);
+            if (!instance?.InstanceId) throw new MachineError("provider-failed", `aws ec2 run-instances did not say the instance it started for ${where}: ` +
+              `one it may have made carries the client token ${token} (describe-instances --filters Name=client-token,Values=${token}), and the ${MACHINE_TAG} tag leftovers lists`);
             const id = instance.InstanceId;
             const landed = instance.Placement?.AvailabilityZone ?? zone;
             let cost = price;
@@ -589,16 +591,18 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
       const spec: AwsProvision = profile === undefined ? (block as AwsProvision) : { ...rest, profile };
       return callerAccount(spec, regionsOf(spec)[0]!);
     },
-    async list(block: Provision): Promise<RentedInstance[]> {
+    async list(block: Provision, ids: readonly string[] = []): Promise<RentedInstance[]> {
       const spec = block as AwsProvision;
       const found: RentedInstance[] = [];
       for (const region of regionsOf(spec)) {
-        const result = await aws(spec, region, ["ec2", "describe-instances", ["--filters", `Name=tag-key,Values=${MACHINE_TAG}`, `Name=instance-state-name,Values=${STATES_ALIVE}`]]);
+        const result = await aws(spec, region, ["ec2", "describe-instances", ["--filters", `Name=instance-state-name,Values=${STATES_ALIVE}`]]);
         if (result.code !== 0) throw new MachineError("provider-failed", `aws ec2 describe-instances failed in ${region}: ${said(result.stderr)}`);
         const listed = instancesIn(result.stdout);
         if (typeof listed === "string") throw new MachineError("provider-failed", `AWS did not list the instances in ${region} (${listed})`);
         for (const i of listed) {
-          const machine = i.Tags?.find((t) => t.Key === MACHINE_TAG)?.Value;
+          const tag = i.Tags?.find((t) => t.Key === MACHINE_TAG);
+          if (!tag && !ids.includes(i.InstanceId)) continue;
+          const machine = tag?.Value;
           found.push({ id: i.InstanceId, region, state: typeof i.State?.Name === "string" ? i.State.Name : "unknown", ...(machine ? { machine } : {}), ...(i.InstanceType ? { type: i.InstanceType } : {}) });
         }
       }

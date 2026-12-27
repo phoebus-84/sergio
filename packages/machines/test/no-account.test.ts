@@ -37,6 +37,23 @@ for (const name of ["cloud-gpu", "cloud-cpu"]) {
   });
 }
 
+test("cloud-cpu: a lease that does not say its region is not gone because the file's first region does not have its instance", async () => {
+  const ec2 = fakeAws();
+  ec2.spot.set("c8a.24xlarge", { "eu-north-1a": 0.5 });
+  let clock = Date.parse("2026-11-29T10:00:00Z");
+  const options = { stateDir: path.join(mkdtempSync(path.join(tmpdir(), "account-")), "leases"), publicKey: "k", now: () => clock, deps: { run: ec2.run, env: {}, sleep: noSleep, now: () => clock } };
+  const { region: _region, ...lease } = (await startRented(MACHINES, "cloud-cpu", options)).lease;
+  clock += 86_400_000;
+  const elsewhere: typeof ec2.run = async (program, args, o) => (args[0] === "sts" ? ec2.run(program, args, o) : { code: 254, stdout: "", stderr: "An error occurred (InvalidInstanceID.NotFound)" });
+  const there = { ...options, deps: { ...options.deps, run: elsewhere } };
+  await assert.rejects(rentedExists(MACHINES, lease as Lease, there), /does not say the region it was made in/);
+  await assert.rejects(stopRented(MACHINES, lease as Lease, there), /does not say the region it was made in/);
+  assert.ok(existsSync(lease.file));
+  // it is in that region: stopped there, and gone
+  await stopRented(MACHINES, lease as Lease, options);
+  assert.ok(!existsSync(lease.file));
+});
+
 test("cloud-gpu: a pod that answers 404 and is still listed is there, whatever its lease says of its account", async () => {
   const rp = fakeRunPod();
   rp.stock.set("GPU-A", { cost: 0.5, dc: "EU-RO-1" });
