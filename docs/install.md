@@ -290,8 +290,8 @@ Two of those checks exist to stop specific past failures returning:
 
 ## When the Bun version moves
 
-An update of Sergio can name a newer Bun: the person key needs a newer Bun
-than 1.2.0, so the repository now names 1.5.0.
+An update of Sergio can name a newer Bun. The person key needs a newer Bun, so
+the repository now names Bun 1.5.0.
 
 - **You use the packaged engine:** nothing to do. It carries its own Node and
   needs no Bun.
