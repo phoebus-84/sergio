@@ -121,6 +121,7 @@ record describes code that has since changed.
 | [0115](./0115-what-a-person-pays-is-set-by-nothing-the-agent-can-write) | What a person pays is set by nothing the agent can write | Proposed; accepted when the change that implements it is merged. |
 | [0117](./0117-a-section-of-an-episode-is-rendered-to-a-file-of-its-own) | A section of an episode is rendered to a file of its own | Proposed; accepted when the change that implements it is merged. |
 | [0118](./0118-a-series-and-a-channel-have-a-history-of-their-own-files) | A series and a channel have a history of their own files | Proposed; accepted when the change that implements it is merged. |
+| [0119](./0119-a-series-says-how-it-is-made-and-an-episode-corrects-it) | A series says how it is made, and an episode corrects it for itself | Proposed; accepted when the change that implements it is merged. |
 | [0121](./0121-a-person-is-a-public-key) | A person is a public key, made from their operator key | Proposed; accepted when the change that implements it is merged. |
 | [0128](./0128-a-tool-of-a-model-at-fal-is-its-profile-and-falwork) | A tool of a model at fal is its profile and `falWork` | Proposed; accepted when the change that implements it is merged. |
 

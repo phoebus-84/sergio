@@ -21,6 +21,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import createExtension from "../extensions/index.js";
 import type { PvaVersionResult, PvaDiagnostics } from "../extensions/index.js";
 import { INTEGRATIONS } from "../src/integrations.generated.js";
+import { servicesAreNobody } from "./fixtures/nobody.js";
+
+servicesAreNobody();
 
 // ---------------------------------------------------------------------------
 // Minimal mock of ExtensionAPI + ExtensionContext
@@ -134,7 +137,7 @@ describe("extensions/index.ts — tool registration", () => {
     // The tools written here, by hand; an integration's come from its description (ADR-0074).
     const integrationTools = INTEGRATIONS.flatMap((integration) => integration.tools.map((tool) => tool.name));
     expect(integrationTools).toContain("pva_render_graphics");
-    expect(mockPi.tools.length).toBe(134 + integrationTools.length);
+    expect(mockPi.tools.length).toBe(136 + integrationTools.length);
     const names = mockPi.tools.map((t) => t.name).sort();
     expect(names).toEqual([...integrationTools, ...[
       "pva_align_take",
@@ -149,6 +152,7 @@ describe("extensions/index.ts — tool registration", () => {
       "pva_capability_status",
       "pva_cast",
       "pva_channels",
+      "pva_approach",
       "pva_characters",
       "pva_check_cut",
       "pva_check_episode",
@@ -253,6 +257,7 @@ describe("extensions/index.ts — tool registration", () => {
       "pva_search_local_media",
       "pva_search_media",
       "pva_series",
+      "pva_set_approach",
       "pva_set_style",
       "pva_snapshot",
       "pva_sources",

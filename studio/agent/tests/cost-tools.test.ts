@@ -23,9 +23,10 @@ import { costOf, FREE_TOOLS, PRICED_TOOLS, UNKNOWN_COST_TOOLS } from "../src/cos
 import { falCall } from "../src/spend.js";
 import { INTEGRATIONS } from "../src/integrations.generated.js";
 import { BIPED, rigGlb } from "./fixtures/rig-glb.js";
+import { walkerGlb } from "./fixtures/walker.js";
 
 const REF = { channel: "sample", series: "stories", episode: "one" };
-const KEYS = ["AVG_LIBRARY_ROOT", "FAL_KEY", "ELEVENLABS_API_KEY", "AVG_MACHINES"];
+const KEYS = ["AVG_LIBRARY_ROOT", "FAL_KEY", "ELEVENLABS_API_KEY", "AVG_MACHINES", "BLENDER_BIN"];
 
 interface Tool { name: string; execute: (...args: unknown[]) => Promise<{ content: { text: string }[]; details: Record<string, any> }> }
 
@@ -41,6 +42,8 @@ beforeAll(() => {
   const ffmpeg = (...args: string[]) => execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", ...args]);
   ffmpeg("sine=frequency=220:duration=7.3", "-ar", "8000", "-ac", "1", join(media, "line.wav"));
   ffmpeg("color=c=gray:s=640x640", "-frames:v", "1", join(media, "face.png"));
+  // A motion is paid for only where a Blender can put it on a two-legged rig: here, one that says its version.
+  writeFileSync(join(media, "blender"), "#!/bin/sh\necho 'Blender 4.5.1'\n", { mode: 0o755 });
 });
 afterAll(() => rmSync(media, { recursive: true, force: true }));
 
@@ -52,12 +55,14 @@ beforeEach(() => {
   process.env.AVG_LIBRARY_ROOT = root;
   process.env.FAL_KEY = "a-key-for-tests";
   process.env.ELEVENLABS_API_KEY = "a-key-for-tests";
+  process.env.BLENDER_BIN = join(media, "blender");
   mkdirSync(join(dir, "journal"), { recursive: true });
   mkdirSync(join(dir, "assets", "models"), { recursive: true });
   const face = readFileSync(join(media, "face.png"));
   writeFileSync(join(dir, "assets", "face.png"), face);
   writeFileSync(join(dir, "assets", "line.wav"), readFileSync(join(media, "line.wav")));
   writeFileSync(join(dir, "assets", "models", "body.glb"), rigGlb(BIPED));
+  writeFileSync(join(dir, "assets", "models", "walker.glb"), walkerGlb());
   writeFileSync(join(dir, "consent.json"), JSON.stringify({
     confirmed: true, source: "synthetic", statement: "A face made for this test, of nobody", license_or_terms: "test only",
     recorded_at: "2026-01-01T00:00:00Z", image_sha256: createHash("sha256").update(face).digest("hex"),
@@ -94,7 +99,7 @@ const PAID: [string, string, Record<string, unknown>][] = [
   ["cloud speech", "pva_synthesize_speech", { sceneId: "s1", text: "Once upon a time, there was a price.", provider: "elevenlabs", voiceId: "v" }],
   ["a 3D model", "pva_generate_model", { modelId: "m", imagePath: "assets/face.png", texture: "detailed", quad: true }],
   ["a rig", "pva_rig_model", { rigId: "r", modelPath: "assets/models/body.glb", engine: "meshy" }],
-  ["a motion", "pva_generate_motion", { rigPath: "assets/models/body.glb", name: "wave", prompt: "A person waves" }],
+  ["a motion", "pva_generate_motion", { rigPath: "assets/models/walker.glb", name: "wave", prompt: "A person waves" }],
 ];
 
 describe("the estimate is what the tool reserves", () => {
