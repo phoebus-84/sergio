@@ -1,8 +1,8 @@
 // A record's YAML is read in time that grows with its text, and as `parse` reads it.
 
 import { expect, it, vi } from "vitest";
-import { parse } from "yaml";
-import { MergesTooMany, parseLinear } from "../src/linear-yaml.js";
+import { isMap, isSeq, parse, parseDocument } from "yaml";
+import { MergesTooMany, nodesBuilt, parseLinear } from "../src/linear-yaml.js";
 import { writtenLength } from "../src/written-length.js";
 
 const outcome = (read: (text: string) => unknown, text: string): unknown => {
@@ -84,6 +84,23 @@ it.each<[string, string, (i: number) => string]>([
   expect(outcome(parseLinear, few)).toEqual(outcome((source) => parse(source, { logLevel: "error" }), few));
   expect(outcome(parseLinear, few)).toHaveProperty("read");
   expect(() => parseLinear(merged(head, line))).toThrow(MergesTooMany);
+});
+
+it("a list is gone through as often, however many times it is named in a merge", () => {
+  const steps = [2, 200].map((times) => {
+    const doc = parseDocument(`%YAML 1.1\n---\na: &a {k: 1}\nl: &l [${"*a, ".repeat(50)}]\n${Array.from({ length: times }, (_, i) => `b${i}: {<<: *l}\n`).join("")}`);
+    const list = isMap(doc.contents) ? doc.contents.get("l", true) : null;
+    if (!isSeq(list)) throw new Error("the list is not there");
+    // Each look at one of its fifty is counted.
+    let looks = 0;
+    list.items = new Proxy(list.items, { get: (items, key, self) => { if (typeof key === "string" && /^\d+$/.test(key)) looks += 1; return Reflect.get(items, key, self); } });
+      const built = nodesBuilt(doc);
+    return { looks, built };
+  });
+  expect(steps[0]!.looks).toBeGreaterThanOrEqual(50);
+  expect(steps[1]!.looks).toBe(steps[0]!.looks);
+  // And what each merge copies is counted all the same: fifty times a mapping of three nodes.
+  expect(steps[1]!.built - steps[0]!.built).toBeGreaterThanOrEqual(198 * 150);
 });
 
 it("what only looks like a merge is none, however often it is there", () => {

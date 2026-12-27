@@ -9,9 +9,9 @@
 // texts holds the two side by side (tests/linear-yaml.test.ts).
 //
 // One thing is not: a text can merge a mapping into many others, by the bare key
-// `<<` of YAML 1.1 or by the tag of a merge in any YAML, and the parser copies it, and all that is in it, into each as it builds what it
-// read. What it would build is counted first, and over BUILT_MOST it is not
-// built (MergesTooMany).
+// `<<` of YAML 1.1 or by the tag of a merge in any YAML, and the parser copies
+// it, and all that is in it, into each as it builds what it read. What it would
+// build is counted first, and over BUILT_MOST it is not built (MergesTooMany).
 // ---------------------------------------------------------------------------
 
 import { LineCounter, YAMLParseError, isAlias, isCollection, isMap, isPair, isScalar, isSeq, parse, parseDocument, type Document } from "yaml";
@@ -50,7 +50,7 @@ const MERGE = "tag:yaml.org,2002:merge";
 const merges = (doc: Document): boolean => doc.schema?.tags.some((tag) => tag.tag === MERGE) === true;
 
 /** How many nodes the parser builds of a document: each once, however often an alias names it, but what a merge copies each time. */
-function nodesBuilt(doc: Document): number {
+export function nodesBuilt(doc: Document): number {
   // The parser's own rule: a key that its tag made a merge, whatever its word; and the bare word where the tag is a default one.
   const byWord = doc.schema?.tags.some((tag) => tag.tag === MERGE && tag.default) === true;
   const isMerge = (key: unknown): boolean => isScalar(key) && ("addToJSMap" in key || (byWord && (key.type === undefined || key.type === "PLAIN") && key.value === "<<"));
@@ -94,6 +94,7 @@ function nodesBuilt(doc: Document): number {
   };
   return of(doc.contents);
 }
+
 /** Where the first key said twice in its mapping is, and how many comparisons the parser would make over all of them. */
 function repeatedKey(doc: Document): { first: number | null; comparisons: number } {
   let first: number | null = null;
