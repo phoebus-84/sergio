@@ -450,7 +450,7 @@ function turnOf(entries: Record<string, unknown>[], message: string): RequestSta
 }
 
 /** Whether what a request was answered leaves its key taken. */
-function keeps(key: Taken, status: number): boolean {
+function keeps(key: Taken, { status }: Answer): boolean {
   return key.began || status < 400 || (key.begins && status >= 500 && status !== 503);
 }
 
@@ -638,7 +638,7 @@ export function registerRequestKeys(app: FastifyInstance, { root }: { root: stri
       body: typeof payload === "string" ? payload : Buffer.isBuffer(payload) ? payload.toString("utf-8") : "",
     });
     await key.noted;
-    const keeping = keeps(key, status);
+    const keeping = keeps(key, answerOf(sent));
     // That it was let go is said once it is written, and not before: until then a late request could start its work.
     let state: RequestKeyState = keeping ? "kept" : "not-taken";
     let payload = keeping ? withState(reply, sent, state) : sent;

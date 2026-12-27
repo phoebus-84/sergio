@@ -379,7 +379,7 @@ describe("a connection that drops with no answer: the same request with the same
 });
 
 describe("what a key let go takes from the others", () => {
-  it("none of the level's latest thousand, and it goes after thirty days as they do", { timeout: 60_000 }, async () => {
+  it("none of the level's latest thousand, each still there after more refusals than that; and it goes after thirty days as they do", { timeout: 60_000 }, async () => {
     const unit = join(library, "kitchen/series/basics/episodes/ep-many");
     const folder = join(unit, ".requests");
     mkdirSync(folder, { recursive: true });
@@ -388,18 +388,22 @@ describe("what a key let go takes from the others", () => {
     const now = Date.now() / 1000;
     const old = now - 31 * 24 * 60 * 60;
     const put = (n: number, freed: number | null, at: number) => { writeFileSync(join(folder, name(n)), record(freed)); utimesSync(join(folder, name(n)), at, at); };
-    put(0, null, old); // holds paid work, the oldest of all
-    put(1, 409, old + 1); // let go as long ago
-    for (let n = 2; n < 1202; n++) put(n, 409, now - 60 * 60);
+    // A thousand hold paid work, all old, and one was let go as long ago; then 1200 refusals of today.
+    for (let n = 0; n < 1000; n++) put(n, null, old + n);
+    put(1000, 409, old + 1000);
+    for (let n = 1001; n < 2201; n++) put(n, 409, now - 60 * 60);
     // The last looked at is what a gateway killed in a write left: once that has gone, the look is over.
     const left = join(folder, `.${name(5000)}.1.1.sergio-write`);
     writeFileSync(left, "{}");
     utimesSync(left, old, old);
     expect((await post(`${EPISODE.replace("ep-one", "ep-many")}/music/render`, { path: "a", cycles: 1 }, { key: newRequestKey() })).status).toBe(200);
     await vi.waitFor(() => expect(existsSync(left)).toBe(false), { timeout: 30_000 });
-    expect(existsSync(join(folder, name(0)))).toBe(true);
-    expect(existsSync(join(folder, name(1)))).toBe(false);
-    expect(keysAt(unit)).toHaveLength(1 + 1200 + 1);
+    // The key just taken is the latest of the thousand: the oldest that held something is past both bounds, and the other 999 are there.
+    const there = new Set(keysAt(unit));
+    expect(there.has(name(0))).toBe(false);
+    expect(Array.from({ length: 999 }, (_, n) => name(n + 1)).filter((each) => !there.has(each))).toEqual([]);
+    expect(there.has(name(1000))).toBe(false);
+    expect(there.size).toBe(999 + 1200 + 1);
   });
 
   it("nor of the room their answers have together", { timeout: 60_000 }, async () => {
