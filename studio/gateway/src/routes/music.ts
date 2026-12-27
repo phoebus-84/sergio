@@ -106,7 +106,8 @@ export function registerMusicRoutes(app: FastifyInstance, options: MusicRoutesOp
     rendering.add(dir);
     try {
       await workStarts(request);
-      return await renderMusic(dir, render, { by: byOf(request) });
+      // A folder of a channel's or a series' own says by itself no library it is in: its files are the level's.
+      return await renderMusic(dir, render, { by: level === "episode" ? byOf(request) : { ...byOf(request), library: root } });
     } catch (error) {
       return sendError(reply, error, root);
     } finally {

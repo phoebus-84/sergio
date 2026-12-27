@@ -1,4 +1,4 @@
-# ADR-NNNN: A person is a public key, made from their operator key
+# ADR-0121: A person is a public key, made from their operator key
 
 ## Status
 
@@ -42,10 +42,9 @@ decisions apart, and to check them without holding each other's key.
    which passes. That a key set by hand is random is not known: only that it is not
    short, nor of a few characters repeated. A public key or a signature lets anybody
    try guesses at the key behind it, and a short one, thought up by somebody, can be
-   guessed. A
-   person with such a key lets the gateway make one: it does when it starts and the
-   key's file is not there. The gateway goes on working with a key set by hand, and
-   signs and checks decisions with it as before.
+   guessed. A person with such a key lets the gateway make one: it does when it starts
+   and the key's file is not there. The gateway goes on working with a key set by hand,
+   and signs and checks decisions with it as before.
 6. **Neither the derivation nor the signed form can change** without changing every
    person's id, or losing every signature. Another form is another version, beside
    this one. Fixed values hold both, under Node and under bun

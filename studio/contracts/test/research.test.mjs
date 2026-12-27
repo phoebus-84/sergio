@@ -278,14 +278,15 @@ test("a folder of work says its project, a channel's source and a series among t
   assert.equal(projectOf(fs.mkdtempSync(path.join(at.root, "loose-"))), null);
 });
 
-test("a record written for a series or a channel keeps what it replaces, under the library's own locks", async (t) => {
+test("a record written for a series or a channel is in its history, under the library's own locks", async (t) => {
   const at = library(t);
   for (const dir of [at.series, at.channel]) {
     await placeOutputs(dir, [{ path: sourceRecordPath("a"), content: "one" }], { origin: "human" });
     const [placed] = await placeOutputs(dir, [{ path: sourceRecordPath("a"), content: "two" }], { origin: "human" });
     assert.ok(placed.previous);
     assert.ok(fs.existsSync(path.join(dir, ".revisions")));
-    assert.ok(!fs.existsSync(path.join(dir, "journal")));
+    const lines = fs.readFileSync(path.join(dir, "journal/events.jsonl"), "utf-8").trim().split("\n").map((line) => JSON.parse(line).data);
+    assert.deepEqual(lines.map(({ path: file, previous, origin }) => [file, previous, origin]), [[sourceRecordPath("a"), null, "human"], [sourceRecordPath("a"), placed.previous.id, "human"]]);
     assert.ok(!fs.existsSync(path.join(dir, ".locks")));
   }
 });

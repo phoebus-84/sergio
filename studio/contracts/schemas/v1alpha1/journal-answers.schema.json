@@ -56,8 +56,13 @@
         "earlier": { "oneOf": [{ "$ref": "#/$defs/Cursor" }, { "type": "null" }], "description": "This page's oldest event when the journal holds older ones (of `type`), as `<id>#<offset>`: ask `before` with it for the page before. Null when the page starts at the journal's start, and for a page with no event." },
         "malformed": { "type": "integer", "minimum": 0, "description": "How many lines of the whole journal are not an event this version reads (not JSON, or not held by journal-event.schema.json): left out of every page, and counted here." },
         "unfinished": { "type": "array", "items": { "$ref": "#/$defs/UnfinishedStep" }, "description": "The steps of the unit a process was stopped in before they were made whole (ADR-0106), oldest first, whatever the page: no line, or not every line, says them. Empty when there is none." },
-        "elsewhere": { "type": "array", "items": { "$ref": "#/$defs/StepElsewhere" }, "description": "With `correlationId`, and only then: the other journals of the film, or of the channel, that hold events of the step, and how many (a shot's run pays on its film's ledger; a film's render writes in each unit it goes through). Whatever `type` was asked. Empty when this journal has all of it there; a step can go on in another film or channel, which this does not say." }
+        "elsewhere": { "type": "array", "items": { "$ref": "#/$defs/StepElsewhere" }, "description": "With `correlationId`, and only then: the other journals of the film, or of the channel's episodes, that hold events of the step, and how many (a shot's run pays on its film's ledger; a film's render writes in each unit it goes through). Whatever `type` was asked. Empty when this journal has all of it there; a step can go on in another film or channel, or in a channel's or a series' own files, which this does not say." }
       }
+    },
+    "JournalLevel": {
+      "type": "string",
+      "enum": ["episode", "film", "scene", "shot", "channel", "series"],
+      "description": "What the journal is of: a unit, or the own files of a channel (`<channel>/_/_`) or of a series (`<channel>/<series>/_`), which are no units."
     },
     "NoLongerKept": {
       "type": "object",
@@ -121,7 +126,7 @@
       "description": "Another journal that holds events of the step asked: read them there with the same `correlationId`.",
       "properties": {
         "unit": { "$ref": "agent-session.schema.json#/$defs/UnitKey" },
-        "level": { "$ref": "agent-session.schema.json#/$defs/UnitLevel" },
+        "level": { "$ref": "#/$defs/JournalLevel" },
         "events": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }], "description": "How many; null when that journal cannot be read, and may hold some." }
       }
     },
@@ -160,7 +165,7 @@
       "properties": {
         "kind": { "const": "restore" },
         "method": { "const": "POST" },
-        "path": { "type": "string", "pattern": "^/api/channels/[^/]+/series/[^/]+/episodes/[^/]+/revisions/restore$" },
+        "path": { "type": "string", "pattern": "^/api/channels/[^/]+(?:/series/[^/]+(?:/episodes/[^/]+)?)?/revisions/restore$" },
         "body": {
           "type": "object",
           "additionalProperties": false,
@@ -181,7 +186,7 @@
       "properties": {
         "kind": { "const": "delete" },
         "method": { "const": "DELETE" },
-        "path": { "type": "string", "pattern": "^/api/channels/[^/]+/series/[^/]+/episodes/[^/]+/files\\?path=[^&]+&expectedRevision=[0-9a-f]{16}$" },
+        "path": { "type": "string", "pattern": "^/api/channels/[^/]+(?:/series/[^/]+(?:/episodes/[^/]+)?)?/files\\?path=[^&]+&expectedRevision=[0-9a-f]{16}$" },
         "body": { "type": "null" }
       }
     },
@@ -254,7 +259,7 @@
       "required": ["unit", "level", "event", "undo", "noLongerKept", "cutStep"],
       "properties": {
         "unit": { "$ref": "agent-session.schema.json#/$defs/UnitKey" },
-        "level": { "$ref": "agent-session.schema.json#/$defs/UnitLevel" },
+        "level": { "$ref": "#/$defs/JournalLevel" },
         "event": { "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/JournalEvent" },
         "undo": { "oneOf": [{ "$ref": "#/$defs/Undo" }, { "type": "null" }], "description": "What puts back what this entry changed. A step is every entry whose event has one `correlationId`, and is undone as one by asking the `undo` of each, newest first, all under one new `X-Correlation-Id`: the entries that makes are one step too, undone the same way (redo). Each is guarded by itself and they are not atomic: one refused (409) leaves the others as they are, and a step can go on in the page before (`earlier`). Null when the engine keeps nothing to put back: a step of a cut that is not its last (`cutStep` says why), a manifest, a stage's run, a file made, moved or not kept, one no longer kept (`noLongerKept`), space freed." },
         "noLongerKept": { "oneOf": [{ "$ref": "#/$defs/NoLongerKept" }, { "type": "null" }], "description": "The earlier content the undo would have put back, when that is no longer kept (ADR-0094): `undo` is null then. Null for every other entry." },
