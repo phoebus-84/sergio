@@ -250,7 +250,11 @@ describe("rendering a film safely", () => {
     }
   });
 
-  it.skipIf(!hasFfmpeg)("goes on when the folder of an earlier version's pieces cannot be taken away, and its report says so and why", async () => {
+  it.skipIf(!hasFfmpeg).each([
+    ["", "EPERM", ".cut/pieces could not be removed, EPERM"],
+    // The system's own word for a file it may not remove: it says nothing of why.
+    ["/a.mp4", "ENOTDIR", ".cut/pieces/a.mp4 could not be removed"],
+  ])("goes on when the folder of an earlier version's pieces cannot be taken away, and its report says so and why (%s %s)", async (below, code, why) => {
     const earlier = join(unitDir(root, sea), ".cut", "pieces");
     mkdirSync(earlier, { recursive: true });
     const { rm: real } = fsp;
@@ -258,13 +262,13 @@ describe("rendering a film safely", () => {
     fsp.rm = (async (at: string, ...rest: []) => {
       if (at !== earlier) return real(at, ...rest);
       asked.push(at);
-      throw Object.assign(new Error(`EPERM: ${at}`), { code: "EPERM" });
+      throw Object.assign(new Error(`${code}: ${at}`), { code, path: `${at}${below}` });
     }) as typeof fsp.rm;
     syncBuiltinESMExports();
     try {
       const render = await renderUnit(root, sea, { force: true });
       expect([render.current, asked]).toEqual([true, [earlier]]);
-      const said = expect.objectContaining({ code: "earlier-pieces-left", severity: "warning", message: expect.stringMatching(/^the folder of an earlier version's pieces, \.cut\/pieces, could not be taken away \(EPERM\)/) });
+      const said = expect.objectContaining({ code: "earlier-pieces-left", severity: "warning", message: `the folder of an earlier version's pieces, .cut/pieces, could not be taken away (${why}): nothing is read from it, and it can be removed on the disk` });
       expect(render.warnings).toContainEqual(said);
       expect(JSON.parse(readFileSync(join(root, render.reportPath), "utf-8")).result.warnings).toContainEqual(said);
     } finally {

@@ -569,7 +569,10 @@ async function dropEarlierPieces(dir: string): Promise<CutProblem | null> {
     await rm(join(dir, ...EARLIER_PIECES_DIR.split("/")), { recursive: true, force: true });
     return null;
   } catch (error) {
-    const why = (error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.name : "an error");
+    // What the removal stopped at, and the system's word for it: but ENOTDIR, which it says of any file it may not remove.
+    const { code, path } = error as NodeJS.ErrnoException;
+    const at = path ? relative(dir, path).split(sep).join("/") : EARLIER_PIECES_DIR;
+    const why = `${at} could not be removed${code && code !== "ENOTDIR" ? `, ${code}` : ""}`;
     return { code: "earlier-pieces-left", path: "$", severity: "warning", message: `the folder of an earlier version's pieces, ${EARLIER_PIECES_DIR}, could not be taken away (${why}): nothing is read from it, and it can be removed on the disk` };
   }
 }

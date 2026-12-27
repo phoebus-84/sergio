@@ -284,12 +284,13 @@ const cutsOf = (scope) => ofUnits("cutHistory", scope, CUTS);
 /**
  * Which of an episode's sections' files its cut cites, by their paths: what is
  * told before they are freed, and of those that were (ADR-0117, ADR-0116).
- * `citedByCut` null, which is not known, where a cut that is there cannot be read.
+ * `citedByCut` null, which is not known, where an episode's cut that is there
+ * cannot be read, whatever files there are. A film has no sections: none is cited.
  */
-async function citedOf(files) {
+async function citedOf({ level, units }, files) {
   const cited = [];
   let known = true;
-  for (const dir of new Set(files.map((one) => one.dir))) {
+  for (const { dir } of level === "episode" ? units : []) {
     const isCited = await citedInCut(dir);
     if (isCited === null) known = false;
     else for (const one of files) if (one.dir === dir && (await isCited(one.path))) cited.push(one.path);
@@ -394,7 +395,7 @@ async function measure(root, scope) {
     proxies: { of: scope.key.split("/")[0], ...measured(proxies.files), halfMade, again: AGAIN.proxies },
     mediaMeasures: { of: scope.key.split("/")[0], ...measured(measures.files), halfMade: await halfMadeOf("mediaMeasures", scope), again: AGAIN.mediaMeasures },
     cutHistory: { ...measured(cuts.files), again: AGAIN.cutHistory },
-    sections: { ...measured(sections.files), ...(await citedOf(sections.files)), again: AGAIN.sections },
+    sections: { ...measured(sections.files), ...(await citedOf(scope, sections.files)), again: AGAIN.sections },
     turnRecords: { ...measured(turns), oldest: turns.length > 0 ? iso(Math.min(...turns.map((one) => one.at))) : null, again: AGAIN.turnRecords },
     recovered: { ...recovered, again: AGAIN.recovered },
   };
@@ -647,7 +648,7 @@ async function dropInto(result, { root, scope, rule, at, cutoff, parseYaml, remo
     result.sections = { files: 0, bytes: 0, citedByCut: 0, cited: [] };
     const going = [];
     // Before any goes: what a link on the way of a clip's path leads to is told while it is there.
-    const { citedByCut, cited } = await citedOf(sections.files);
+    const { citedByCut, cited } = await citedOf(scope, sections.files);
     result.strays.push(...sections.strays);
     const busy = new Map();
     for (const one of sections.files) {

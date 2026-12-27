@@ -227,5 +227,15 @@ describe("sections.changed", () => {
       await over();
       expect(reads.times, `${file}, once it is over`).toBe(n + 1);
     }
+    // The cut's are those three where they are, and no other whose name ends as theirs: one elsewhere is no file of the cut's nor of the sections', and starts nothing.
+    reads.times = 0;
+    const names = ["cut.json", "cut-record.json", "cut.json.lock"];
+    for (const name of names) for (const at of ["", "notes/", "drafts/artifacts/", "my-"]) changed(of(`${at}${name}`));
+    expect(reads.times).toBe(0);
+    for (const [n, file] of names.flatMap((name) => [`artifacts/my-${name}`, `assets/artifacts/${name}`]).entries()) {
+      changed(of(file));
+      expect(reads.times, file).toBe(n + 1);
+      await over();
+    }
   });
 });

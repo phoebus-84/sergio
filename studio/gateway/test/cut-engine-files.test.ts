@@ -502,6 +502,12 @@ describe.each(UNITS)("what the renders of a cut are made from, of $what", (unit)
       if (n === 1 && who === "person") expect(await forced()).toEqual(red);
     }
     expect(await forced()).toEqual(red);
+    // The folders above are refused for the pieces, by their name, and it is said how their room is had back; with none there, for the light copies.
+    const above = (at: string) => s.ask("person", "DELETE", `${level}/files?path=${at}&recursive=true`);
+    for (const at of [".cache", ".cache/media"]) {
+      const { body } = await above(at);
+      expect([body.details, body.message], at).toEqual([{ path: PIECES, record: "render-cache" }, expect.stringMatching(/^\.cache\/media\/cut-pieces is in the folder of the pieces .* take the folder away on the disk, outside the application/)]);
+    }
     // Onto what is there, a move is refused as it is for any file.
     expect(answered.filter((line) => !/POST move \{"from":"blue\.mp4".*: 409/.test(line))).toEqual([]);
     expect(readdirSync(join(s.dir, PIECES)).sort()).toEqual(pieces.sort());

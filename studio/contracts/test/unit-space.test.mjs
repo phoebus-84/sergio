@@ -227,6 +227,11 @@ test("the files of sections that the episode's cut cites are named, before any g
   held("SpaceFreed", freed);
   assert.deepEqual([freed.sections.files, freed.sections.citedByCut, freed.sections.cited], [4, 3, cited]);
   assert.deepEqual((await at.lines(EPISODE)).at(-1).data.sections, { files: 4, bytes: 16 });
+  // With no file of a section left: none is cited, and of a cut that cannot be read it is not known still.
+  const none = async () => [(await unitSpace(at.root, EPISODE)).sections, (await at.plan(EPISODE, { sections: true })).sections].map(({ files, citedByCut, cited }) => [files, citedByCut, cited]);
+  assert.deepEqual(await none(), [[0, 0, []], [0, 0, []]]);
+  await at.put(EPISODE, "artifacts/cut.json", "{");
+  assert.deepEqual(await none(), [[0, null, []], [0, null, []]]);
 });
 
 test("a file at a section's name whose bytes no record names is a person's: it is named, never counted, and never goes", async (t) => {
