@@ -36,7 +36,7 @@ curl -fsSL https://raw.githubusercontent.com/phoebus-84/sergio/main/install.sh |
 
 To read it first, download it (`… -o install.sh`), read it, then
 `sh install.sh`. It needs `git` and [mise](https://mise.jdx.dev) (or Node 22+,
-Bun 1.2 and, for local speech, Python 3.12), and it:
+Bun 1.5 and, for local speech, Python 3.12), and it:
 
 1. clones Sergio into `~/sergio` at the **newest release** (`--dir=`,
    `--ref=vX.Y.Z` for another release);
@@ -116,7 +116,7 @@ a person working on Sergio needs.
 | Tool | Needed for | Notes |
 |---|---|---|
 | Node ≥ 22 | everything | |
-| Bun | dependency installation | the workspace lockfile is a `bun.lock` |
+| Bun | dependency installation | the workspace lockfile is a `bun.lock`; the release `package.json` names, which `mise install` brings ([when it moves](#when-the-bun-version-moves)) |
 | FFmpeg + ffprobe | `video.compose`, `media.probe`, `graphics.animate` | `brew install ffmpeg`; see [which FFmpeg](#which-ffmpeg) |
 | Headless Chrome | `video.compose` (Remotion renders in it) | nothing to install: the first render downloads `chrome-headless-shell` into the engine (`packages/remotion-composer/node_modules/.remotion`; `~/.cache/sergio/browser` where the engine cannot be written, or the folder `SERGIO_BROWSER_DIR` names), and `npm run browser --workspace @av/remotion-composer` does so beforehand; a browser in a studio or library folder is not used. `bun run doctor` says whether it is there |
 | A Chrome for music | `pva_music_render`, `pva_music_check` (Strudel is rendered in it, ADR-0053) | nothing to install once a video has been rendered, or the engine's Chrome downloaded as above: that one is used. Before that, any Chrome or Chromium on the machine, or the one `STRUDEL_CHROME_PATH` names; `bun run doctor` shows which under `music` |
@@ -314,6 +314,27 @@ Two of those checks exist to stop specific past failures returning:
   failed at import on any other machine. Use `workspace:*`.
 - **`check:boundaries`** — `packages/*` may not depend on `studio/*`. A package
   that imports the studio's contracts is not a reusable tool any more.
+
+## When the Bun version moves
+
+An update of Sergio can name a newer Bun. The person key needs a newer Bun, so
+the repository now names Bun 1.5.0.
+
+- **You use the packaged engine:** nothing to do. It carries its own Node and
+  needs no Bun.
+- **You installed with `install.sh`:** `sergio update` brings it where Bun comes
+  from mise. Without mise, put that release on your machine yourself:
+  `curl -fsSL https://bun.sh/install | bash -s "bun-v1.5.0"` (`bun upgrade`
+  brings the newest one instead, which Sergio's checks may not have run on).
+- **You work on the code:** run `mise install` in the checkout, or the same line
+  as above without mise. `bun --version` says which you have.
+- **You have a render engine** (a machine that renders for another over SSH):
+  run its `packages/render-worker/setup.sh` again. Until then it still renders,
+  and each render warns that its Bun is not the one `engine.env` pins.
+- **You rent machines from a prepared image:** the image was made with the
+  earlier Bun, so each start updates the engine first, 3 to 4 minutes more,
+  until `sergio machines build-image` makes a new one
+  ([prepared images](running.md#rented-machines-and-default-executors)).
 
 ## Troubleshooting
 
