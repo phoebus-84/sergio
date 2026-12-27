@@ -143,8 +143,10 @@ not a plugin API.
 ## Adding a model
 
 [Adding a model](how-to/add-a-model.md) is the whole of it, step by step, for each way a
-model comes in: at fal, a ComfyUI workflow, a checkpoint of the local voice, a voice model of
-ElevenLabs. It is two or three files. A model is declared as a profile in its provider's
+model comes in: a picture, a clip, music, a voice or a 3D model at fal, a ComfyUI workflow, a checkpoint
+of the local voice, a voice model of ElevenLabs, a model of the ChatGPT plan, a task of World Labs Atlas; and
+what the package of a new provider has. It is two or three files, and up to nine where the model has a tool
+of its own. A model is declared as a profile in its provider's
 package, in one shape ([ADR-0091](adr/0091-a-model-is-a-profile.md)), and named nowhere else.
 
 No model goes in without a reason to try it, and none is proven in a stage until a person has

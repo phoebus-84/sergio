@@ -30,7 +30,7 @@ const only = (text, pattern) => all(text, pattern)[0];
 
 /** What a step does to a file, by the sentence that says it: each a way to change the file's text. */
 const CHANGES = [
-  ["In `([^`]+)`, above the line `(.+)`, add:", ([file, line, block]) => ({ file, change: (text) => at(text, line, `${block}\n\n${line}`) })],
+  ["In `([^`]+)`, above the line `+(.+?)`+, add:", ([file, line, block]) => ({ file, change: (text) => at(text, line, `${block}\n\n${line}`) })],
   ["In `([^`]+)`, below the line `(.+)`, add:", ([file, line, block]) => ({ file, change: (text) => at(text, line, `${line}\n${block}`) })],
   ["Make `([^`]+)`:", ([file, block]) => ({ file, made: true, change: () => `${block}\n` })],
   ["In `([^`]+)`, in the entry whose `size` is `(.+)` and `profile` is `(.+)`, write:", ([file, size, profile, block]) => ({
@@ -50,13 +50,28 @@ function at(text, line, put) {
 }
 
 function waysOf(text) {
-  return text.split(/^## /m).slice(1).filter((section) => section.includes("**Step 1.")).map((section) => ({
-    title: section.split("\n")[0],
-    steps: section.split(/^(?=\*\*Step \d)/m).slice(1).map((step) => {
+  const sections = text.split(/^## /m).slice(1).filter((section) => section.includes("**Step 1."));
+  const titleOf = (section) => section.split("\n")[0];
+  const stepsOf = (section) => section.split(/^(?=\*\*Step \d)/m).slice(1);
+  /** A section's steps as they are written; where it takes the others from another way, those too, with its own names in place of that way's. */
+  const written = (section) => {
+    const own = stepsOf(section).map((step) => ({ step }));
+    const [from, names] = only(section, "The other steps are those of \\[(.+?)\\]\\(#.+?\\), with (.+)\\.\\n") ?? [];
+    if (!from) return own;
+    const base = sections.find((one) => titleOf(one) === from);
+    assert.ok(base, `${titleOf(section)} takes its steps from a way there is: ${from}`);
+    const instead = all(names, "`(.+?)` for `(.+?)`");
+    const number = ({ step }) => Number(/^\*\*Step (\d+)/.exec(step)[1]);
+    return stepsOf(base).map((step) => ({ step: instead.reduce((words, [put, was]) => words.replaceAll(was, put), step), inherited: true }))
+      .map((step) => own.find((one) => number(one) === number(step)) ?? step);
+  };
+  return sections.map((section) => ({
+    title: titleOf(section),
+    steps: written(section).map(({ step, inherited = false }) => {
       const found = CHANGES.map(([sentence, make]) => { const m = only(step, sentence + BLOCK); return m && make(m); }).filter(Boolean);
       assert.equal(found.length, 1, `a step says one thing to do, in a sentence this test reads:\n${step.slice(0, 200)}`);
       return {
-        ...found[0], title: only(step, "\\*\\*(Step \\d+\\. .+?)\\*\\*")[0],
+        ...found[0], inherited, title: only(step, "\\*\\*(Step \\d+\\. .+?)\\*\\*")[0],
         lines: found[0].command ? 0 : only(step, ":" + BLOCK)[0].split("\n").length,
         leftOut: only(step, "Left out, `(.+)` says:" + BLOCK),
         without: only(step, "Without its `(\\w+)`, `(.+)` says:" + BLOCK),
@@ -80,7 +95,7 @@ const UNREAD = /^(?:packages|studio|integrations)\/[^/]+\/(?:docs|previews)\/|^(
 let made = 0;
 function copy() {
   const to = join(copies, String(made++));
-  const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "package.json", "docs/how-to", "packages", "studio", "integrations", "tools", "bin"], { cwd: ROOT, encoding: "utf-8", maxBuffer: 1 << 28 }).split("\0").filter((path) => path && !UNREAD.test(path));
+  const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "package.json", "docs/how-to", "docs/running.md", "packages", "studio", "integrations", "tools", "bin"], { cwd: ROOT, encoding: "utf-8", maxBuffer: 1 << 28 }).split("\0").filter((path) => path && !UNREAD.test(path));
   const built = ["packages", "studio"].flatMap((top) => readdirSync(join(ROOT, top)).map((one) => join(top, one, "dist"))).filter((dir) => dir !== join("studio", "web", "dist") && existsSync(join(ROOT, dir)));
   for (const path of [...files, ...built]) if (existsSync(join(ROOT, path))) cpSync(join(ROOT, path), join(to, path), { recursive: true, verbatimSymlinks: true });
   const linked = (dir) => {
@@ -97,6 +112,14 @@ function copy() {
   linked("node_modules");
   for (const top of ["packages", "studio", "integrations"]) for (const one of readdirSync(join(ROOT, top))) linked(join(top, one, "node_modules"));
   return to;
+}
+
+/** What `bun install` does for a new integration, and all that is needed of it here: its link. The install itself would ask the network, and write in this checkout's packages. */
+function install(dir) {
+  for (const one of readdirSync(join(dir, "integrations"))) {
+    const at = join(dir, "node_modules", "@integration", one);
+    if (!existsSync(at) && existsSync(join(dir, "integrations", one, "package.json"))) link(join(dir, "integrations", one), at);
+  }
 }
 
 /** A command as a person runs it from the copy's root: what it said, without colours, and whether it failed. */
@@ -133,10 +156,14 @@ async function steps(dir, way, { but, without }) {
   const context = { replaced: catalogue && JSON.parse(readFileSync(join(dir, catalogue.file), "utf-8")).find((one) => one.size === "0.6B" && one.profile === "custom_voice").repository };
   for (const [i, step] of way.steps.entries()) {
     if (i === but) continue;
+    if (step.command === "bun install") {
+      install(dir);
+      continue;
+    }
     if (step.command) {
       const ran = await run(dir, step.command);
-      // A part left out of a step before is what a build may be the one to say.
-      if (without === undefined) assert.ok(!ran.failed, `${step.command}:\n${ran.said}`);
+      // What a step before left out is what a build, or the list of tools, may be the one to say.
+      if (without === undefined && but === undefined) assert.ok(!ran.failed, `${step.command}:\n${ran.said}`);
       continue;
     }
     const path = join(dir, step.file);
@@ -160,15 +187,15 @@ async function steps(dir, way, { but, without }) {
 
 /** The tests that would hold a list of the models by hand: those of the packages the steps write in, and the agent's of what it lists. */
 const own = ({ steps }) => [
-  ...new Set(steps.flatMap(({ file }) => /^packages\/(?!voice)[^/]+/.exec(file ?? "")?.[0] ?? []).map((dir) => `cd ${dir} && npx vitest run`)),
+  ...new Set(steps.flatMap(({ file }) => /^packages\/(?!voice)[^/]+/.exec(file ?? "")?.[0] ?? []).map((dir) => `npm test --workspace ${dir}`)),
   "cd studio/agent && npx vitest run tests/model-profiles.test.ts tests/comfyui-workflows.test.ts",
 ];
 
 // ── What is held ───────────────────────────────────────────────────────────
 
 describe(PAGE, { concurrency: Math.max(1, Math.min(4, availableParallelism() - 1)) }, () => {
-  it("has the four ways in, each with its steps, and what each says when it is left out", () => {
-    assert.equal(ways.length, 4);
+  it("has each way in, with a model tried by it (fixtures/a-model-added.mjs), each with its steps, and what each says when it is left out", () => {
+    assert.deepEqual(ways.map(({ title }) => title), all(readFileSync(join(import.meta.dirname, "fixtures", "a-model-added.mjs"), "utf-8"), "\n  \"(.+?)\": \\{\n").map(([title]) => title));
     for (const { title, steps } of ways) for (const step of steps) assert.ok(step.leftOut, `${title}, ${step.title}: what is said when it is left out`);
     assert.equal(mistakes.length, 3);
   });
@@ -202,6 +229,8 @@ describe(PAGE, { concurrency: Math.max(1, Math.min(4, availableParallelism() - 1
       });
     });
     for (const [i, step] of way.steps.entries()) {
+      // Left out in the way it is written in.
+      if (step.inherited) continue;
       it(`${way.title}: without ${step.title} the check says so`, async () => {
         const [command, quoted] = step.leftOut;
         await follow(way, { but: i }, async (dir) => quotes(await run(dir, command), quoted, command));
