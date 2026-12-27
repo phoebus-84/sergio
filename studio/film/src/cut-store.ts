@@ -90,8 +90,20 @@ function cutIn(text: string): Pick<StoredCut, "cut" | "problems"> {
     return { cut: null, problems: [{ code: "json", path: "$", message: `${CUT_TIMELINE_PATH} is not JSON: ${error instanceof Error ? error.message : String(error)}`, severity: "error" }] };
   }
   const problems = validateCutTimeline(doc);
-  const usable = doc !== null && typeof doc === "object" && !Array.isArray(doc) && Array.isArray((doc as CutTimeline).tracks);
-  return { cut: usable ? (doc as CutTimeline) : null, problems };
+  return { cut: isLaid(doc) ? doc : null, problems };
+}
+
+const isMapping = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
+
+/** Whether a document has what makes a cut one to go through, whatever else is wrong with it: tracks, each with clips. */
+function isLaid(doc: unknown): doc is CutTimeline {
+  return isMapping(doc) && Array.isArray(doc.tracks) && doc.tracks.every((track) => isMapping(track) && Array.isArray(track.clips) && track.clips.every(isMapping));
+}
+
+/** Refuse to write what is no cut. */
+function refuseInvalid(ref: UnitRef, problems: CutProblem[]): void {
+  const errors = problems.filter((p) => p.severity === "error");
+  if (errors.length > 0) throw new FilmError(`the cut of ${unitLabel(ref)} was not written: ${errors.map((p) => `${p.path} ${p.message}`).slice(0, 5).join("; ")}`, "invalid-cut", problems);
 }
 
 /**
@@ -241,6 +253,7 @@ function storeCut(
   const stored = readCut(root, ref);
   if (stored.exists && stored.hash === null) throw new FilmError(`the cut of ${unitLabel(ref)} was not written: ${stored.problems[0]!.message}. Take away what is in its place first`, "invalid-cut", stored.problems);
   refuseHeld(ref, stored, by);
+  if (!isLaid(cut)) refuseInvalid(ref, validateCutTimeline(cut));
   // One that cannot be read says nothing of what was locked: the record does, and it is held to that.
   const unread = stored.exists && !stored.cut && stored.outside?.mode === "guarded" ? readCutRecord(root, ref) : null;
   if (by === "agent") refuseLockedToAgent(unread && !unread.takenAway ? unread.cut : stored.cut, cut);
@@ -257,10 +270,7 @@ function storeCut(
   }
   const next: CutTimeline = { ...cut, unit: { channel: ref.channel, series: ref.series, episode: ref.episode }, revision: current + 1 };
   const problems = validateCutTimeline(next);
-  if (hasCutErrors(problems)) {
-    const errors = problems.filter((p) => p.severity === "error");
-    throw new FilmError(`the cut of ${unitLabel(ref)} was not written: ${errors.map((p) => `${p.path} ${p.message}`).slice(0, 5).join("; ")}`, "invalid-cut", problems);
-  }
+  refuseInvalid(ref, problems);
   stillHeld();
   const text = serialize(next);
   const path = cutPath(root, ref);
@@ -493,7 +503,7 @@ export function applyCutOps(cut: CutTimeline, ops: readonly CutOp[], editor: Edi
     }
   };
 
-  ops.forEach((operation, index) => {
+  const apply = (operation: CutOp, index: number): void => {
     switch (operation.op) {
       case "add-track": {
         if (next.tracks.some((track) => track.id === operation.track.id)) refuse(index, `track "${operation.track.id}" already exists`);
@@ -632,7 +642,18 @@ export function applyCutOps(cut: CutTimeline, ops: readonly CutOp[], editor: Edi
       default:
         refuse(index, "is not an operation on a cut");
     }
+  };
+  ops.forEach((operation, index) => {
+    if (!isMapping(operation)) throw new FilmError(`operation ${index + 1} is not an operation on a cut`, "bad-edit");
+    try {
+      apply(operation, index);
+    } catch (error) {
+      // A track, a clip or a set that is not one has none of what is looked for in it.
+      if (error instanceof TypeError) refuse(index, "what it is given is not what it takes");
+      throw error;
+    }
   });
+  if (!isLaid(next)) throw new FilmError("the operations leave no cut: a track has clips, and each is a mapping", "bad-edit", validateCutTimeline(next));
   // Each operation is refused above with what it did; this is the rule they
   // stand for, the one a whole cut is held to as well.
   if (editor === "agent") refuseLockedToAgent(cut, next);

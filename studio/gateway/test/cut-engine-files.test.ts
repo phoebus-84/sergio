@@ -390,4 +390,33 @@ describe.each(UNITS)("what stands in the way of a cut, of $what, is said in word
     expect(s.events.filter(({ type }) => type.startsWith("render."))).toEqual([]);
   });
 
+  it("a file that is no cut, whatever its shape: read as one that cannot be used, and refused as one to write", async () => {
+    const s = await studio(unit);
+    const clipless = { id: "v1", kind: "video" };
+    const shapes: unknown[] = [
+      { tracks: [{ clips: 5 }] }, { tracks: [null] }, { tracks: [7] }, { tracks: [[]] }, { tracks: [clipless] }, { tracks: [{ ...clipless, clips: [null] }] }, { tracks: [{ ...clipless, clips: [3] }] },
+      { tracks: [{ ...clipless, clips: {} }] }, { tracks: [{ ...clipless, clips: [{}] }] }, { tracks: [{ ...clipless, clips: [{ id: "a", source: null }] }] }, { tracks: [{ ...clipless, clips: [{ id: "a", source: { path: 4 }, at: "x", duration: null, effects: 5 }] }] },
+      { tracks: [{ ...clipless, clips: [], effects: 5, duck: 5 }], markers: 5, master: 5, format: 5 }, { tracks: [], master: { video: 5 } }, { tracks: 5 }, 5, [],
+    ];
+    // With a record, and what a person locked in it, as with none.
+    for (const recorded of [false, true]) for (const shape of shapes) {
+      if (recorded && !existsSync(join(s.dir, "artifacts/cut-record.json"))) {
+        rmSync(join(s.dir, "artifacts/cut.json"));
+        expect((await s.ask("person", "PUT", cut, { expectedRevision: 0, ops: [clip("held", { locked: true })] })).status).toBe(200);
+      }
+      const said = JSON.stringify(shape);
+      s.put("artifacts/cut.json", said);
+      const got = await s.ask("person", "GET", cut);
+      expect([got.status, got.body.status?.state], `${said} ${JSON.stringify(got.body)}`).toEqual([200, "invalid-cut"]);
+      expect(validateFilmCut("CutAnswer", got.body), said).toEqual([]);
+      expect((await s.ask("agent", "GET", `${cut}/check`)).status, said).toBe(200);
+      expect((await s.ask("person", "POST", `${cut}/render`, {})).status, said).toBe(409);
+      for (const who of ["agent", "person"] as const) for (const body of [put, { expectedRevision: 0, cut: shape }, { expectedRevision: 0, ops: [{ op: "add-track", track: shape }] }]) {
+        const refused = await s.ask(who, "PUT", cut, body);
+        expect([refused.status >= 400 && refused.status < 500, typeof refused.body.error], `${who} ${said} ${JSON.stringify(body)} ${JSON.stringify(refused.body)}`).toEqual([true, "string"]);
+      }
+      expect(s.file("artifacts/cut.json")).toBe(said);
+    }
+  });
+
 });
