@@ -17,7 +17,7 @@ import { slugFromTitle } from "@studio/contracts/src/unit-title.mjs";
 import { isName } from "../agent/session-record.js";
 import { builtinPipelinesPath } from "../runtime/client.js";
 import {
-  UNIT_LIMITS, UnitCreationError, makeUnit, pathTaken, pipelineText, refuseOutside, refuseTaken, slug, text, withoutPlaces,
+  UNIT_LIMITS, UnitCreationError, approachMade, makeUnit, pathTaken, pipelineText, refuseOutside, refuseTaken, slug, text, withoutPlaces,
   type BeforeWrite, type NameHolder,
 } from "./create-units.js";
 import { listedEpisode, listedProject, listedSeries } from "./listed.js";
@@ -29,9 +29,10 @@ export interface EpisodeInput {
   description?: unknown;
   request?: unknown;
   pipeline?: unknown;
+  approach?: unknown;
 }
 
-const FIELDS = new Set(["title", "slug", "description", "request", "pipeline"]);
+const FIELDS = new Set(["title", "slug", "description", "request", "pipeline", "approach"]);
 
 /** An episode made, and how to take back what this call wrote. */
 export interface MadeEpisode {
@@ -87,6 +88,7 @@ async function make(root: string, channel: string, series: string, input: Episod
   const name = slug("The episode's name", made, "slug");
   const description = text("The episode's description", "description", input.description, limits.description, false);
   const request = text("The episode's request", "request", input.request, limits.request, false);
+  const approach = approachMade(input.approach);
 
   listedSeriesOf(root, channel, series);
   const pipeline = await pipelineText(input.pipeline, root, channel);
@@ -99,7 +101,7 @@ async function make(root: string, channel: string, series: string, input: Episod
   const container = episodesContainerPath(root, channel, series);
   await refuseUnknownPipeline(root, { channel, series, episode: name }, pipeline);
 
-  const { files, folders } = newEpisodeLayout({ channel, series, slug: name, title, description, request, pipeline });
+  const { files, folders } = newEpisodeLayout({ channel, series, slug: name, title, description, request, pipeline, approach });
   if (existsSync(container)) await refuseOutside(root, container);
   await beforeWrite?.(unit);
   // A series with no `episodes/` yet (git keeps no empty folder) gets it; it is taken back with the episode only when empty.

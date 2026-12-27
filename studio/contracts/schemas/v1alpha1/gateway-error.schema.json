@@ -28,11 +28,11 @@
         },
         "details": {
           "type": "object",
-          "description": "What there is to say beside the message, by the error: a document's `problems` (each with its path), the `path` asked, the revisions of a conflict, a limit, the unit being rendered (`rendering`). Never a secret, never a path of the machine."
+          "description": "What there is to say beside the message, by the error: a document's `problems` (each with its path), the `path` asked, the revisions of a conflict, a limit, the unit being rendered (`rendering`). On a route that takes a request's key, `requestKey` when the request sent one: what became of the key (KeyedRefusal, ADR-0124). Never a secret, never a path of the machine."
         },
         "retryable": {
           "type": "boolean",
-          "description": "Said only when the gateway knows it: true when the same request, sent again unchanged, may succeed later (the gateway, the runtime or the agent was not ready, a request came too fast, a render holds the film). Absent otherwise: a client changes the request, or the library, before it asks again."
+          "description": "Said only when the gateway knows it: true when the same request, sent again unchanged, may succeed later (the gateway, the runtime or the agent was not ready, a request came too fast, a render holds the film); with a new key where `details.requestKey` is `freed`. Absent otherwise: a client changes the request, or the library, before it asks again."
         }
       }
     },
@@ -41,12 +41,30 @@
       "minLength": 16,
       "maxLength": 128,
       "pattern": "^[A-Za-z0-9._:-]+$",
-      "description": "What a client sends in the header `Idempotency-Key` of a request that starts paid or long work, or makes a unit (ADR-0103, ADR-0125; the routes that take it are REQUEST_KEY_ROUTES in src/request-key.mjs): made once for one piece of work, as a UUID is, and sent again only with the same request. A second request with it is answered as the first was, status and body, with the header `Idempotency-Replayed: true`, and starts nothing; one that comes while the first is at work waits for its answer. Its answer is kept up to a size, and it is kept with the unit's files, across a restart: for 30 days, and after that while it is among the unit's latest 1000. A refusal that started nothing (a 4xx, a 503, a 500 that came before the work) leaves the key free: the same request may be sent again with it. **To make a unit** (UNIT_MAKING_ROUTES) can be asked again safely with its key: it is made once, and a key is one making's in the whole library, whatever its parent. Its refusal is kept and given again as its `201` is, but one that is `retryable`: after a refusal, make a new key. A `500` that left nothing of the unit leaves the key free, and the same request makes it; a `500` `made-unfinished` says that the unit is there, and is kept. A request without one is not told from another."
+      "description": "What a client sends in the header `Idempotency-Key` of a request that starts paid or long work, or makes a unit (ADR-0103, ADR-0125; the routes that take it are REQUEST_KEY_ROUTES in src/request-key.mjs): made once for one piece of work, as a UUID is, and sent again only with the same request. A second request with it is answered as the first was, status and body, with the header `Idempotency-Replayed: true`, and starts nothing; one that comes while the first is at work waits for its answer. Its answer is kept up to a size, and it is kept with the unit's files, across a restart: for 30 days, and after that while it is among the unit's latest 1000. A refusal that started nothing (a 4xx, a 503, a 500 that came before the work) lets the key go: nothing is started with it from then on, as long as it is kept, and the same request is sent again with a new one (ADR-0124). **To make a unit** (UNIT_MAKING_ROUTES) can be asked again safely with its key: it is made once, and a key is one making's in the whole library, whatever its parent. A refusal lets the key go, and so does a `500` that left nothing of the unit (`write-failed`); a `500` `made-unfinished` says that the unit is there, and keeps it. An error answered to a request with a key says which of these holds (RequestKeyState). A request without one is not told from another."
     },
     "RequestKeyErrorCode": {
       "type": "string",
-      "enum": ["REQUEST_KEY_MALFORMED", "REQUEST_KEY_REUSED", "REQUEST_KEY_AT_WORK", "REQUEST_KEY_UNANSWERED", "REQUEST_KEY_ANSWER_NOT_KEPT"],
-      "description": "How a route that takes a request's key refuses it, having started nothing. 400 REQUEST_KEY_MALFORMED: not a RequestKey. 422 REQUEST_KEY_REUSED: the key was sent before with another request (another route, unit or body), whose answer is not this one's: make a key for each piece of work. 409 REQUEST_KEY_AT_WORK, `retryable`, with `Retry-After`: the request with this key is at work in another gateway on this library, which is alive: wait, and send the same request with the same key again. 409 REQUEST_KEY_UNANSWERED: a request with this key was taken by a gateway that is gone, or whose answer could not be written, and its answer is not known; `details.work` says whether its work can have begun and `details.started` what is known of it. The gateway never starts it again by itself, and a new key where the work can have begun has it done again, and may pay for it twice; where it was to make a unit, `details.started` says whether the unit is there, and a new key makes no second one (`name-taken`). 409 REQUEST_KEY_ANSWER_NOT_KEPT: the work was done and answered, `details.status`, and the answer was too large to keep or has made room for later ones: `details.read` is where to read what it made. No refusal says the key."
+      "enum": ["REQUEST_KEY_MALFORMED", "REQUEST_KEY_REUSED", "REQUEST_KEY_AT_WORK", "REQUEST_KEY_UNANSWERED", "REQUEST_KEY_ANSWER_NOT_KEPT", "REQUEST_KEY_LET_GO"],
+      "description": "How a route that takes a request's key refuses it, having started nothing. 400 REQUEST_KEY_MALFORMED: not a RequestKey. 422 REQUEST_KEY_REUSED: the key was sent before with another request (another route, unit or body), whose answer is not this one's: make a key for each piece of work. 409 REQUEST_KEY_AT_WORK, `retryable`, with `Retry-After`: the request with this key is at work in another gateway on this library, which is alive: wait, and send the same request with the same key again. 409 REQUEST_KEY_UNANSWERED: a request with this key was taken by a gateway that is gone, or whose answer could not be written, and its answer is not known; `details.work` says whether its work can have begun and `details.started` what is known of it. The gateway never starts it again by itself, and a new key where the work can have begun has it done again, and may pay for it twice; where it was to make a unit, `details.started` says whether the unit is there, and a new key makes no second one (`name-taken`). 409 REQUEST_KEY_ANSWER_NOT_KEPT: the work was done and answered, `details.status`, and the answer was too large to keep or has made room for later ones: `details.read` is where to read what it made. 409 REQUEST_KEY_LET_GO: a request with this key was refused before anything was started, `details.status`, and the key was let go: nothing was started with it, nor will be, and a new key is safe (ADR-0124). No refusal says the key."
+    },
+    "RequestKeyState": {
+      "type": "string",
+      "enum": ["kept", "freed", "not-taken"],
+      "description": "What became of a request's key, on an error (ADR-0124). `kept`: the key is held, for 30 days and after that while it is among its level's latest 1000; the same request sent again with it starts nothing, and gets the same answer, or that of the request which holds it, or REQUEST_KEY_ANSWER_NOT_KEPT where that was too large to keep or made room for later ones. The work may have begun, and a new key may have it done, and paid for, a second time. `freed`: nothing was done under this key that was paid for or is left, and for 30 days nothing will be, even by a request with it that arrives late: a new key is safe, and is the only way to ask again: one new key for each piece of work, however many answers the old one gets, so a client that has sent it already sends no other when a late answer says `freed` too. Two things are outside it: a request that arrives after those 30 days, and, in a REQUEST_KEY_UNANSWERED, a gateway thought gone since it was silent for five minutes (on another machine, or suspended) that goes on with its work after all. `not-taken`: the refusal came before the key was looked at, or what became of it could not be written; it says nothing of another request with the same key, so mend what was refused and send it again with the same key. An error without it, as an earlier gateway's or the 503 a gateway gives while it closes, and a value a client does not know, are read as `kept`."
+    },
+    "KeyedRefusal": {
+      "type": "object",
+      "allOf": [{ "$ref": "#/$defs/GatewayError" }],
+      "required": ["details"],
+      "description": "Any error answered to a request that sent a key, on a route that takes one (REQUEST_KEY_ROUTES), whatever refused it, but for the 503 of a gateway that is closing, which is not in the one shape: `details.requestKey` says whether the key is still held (ADR-0124). The one error of these routes in another shape, agent-session's NotHandedOver, says it as `requestKey` beside its other fields.",
+      "properties": {
+        "details": {
+          "type": "object",
+          "required": ["requestKey"],
+          "properties": { "requestKey": { "$ref": "#/$defs/RequestKeyState" } }
+        }
+      }
     },
     "RequestKeyRefusal": {
       "type": "object",
@@ -58,6 +76,7 @@
           "type": "object",
           "properties": {
             "header": { "const": "Idempotency-Key" },
+            "requestKey": { "$ref": "#/$defs/RequestKeyState" },
             "takenAt": { "type": "string", "description": "When the first request with the key came, as a date-time; absent when what was kept of it cannot be read." },
             "started": {
               "type": "array",
@@ -69,7 +88,7 @@
               "enum": ["not-begun", "not-known"],
               "description": "With REQUEST_KEY_UNANSWERED: `not-begun` when the gateway knows that the work never began, so that a new key starts it for the first time; `not-known` when it can have begun, and may have paid."
             },
-            "status": { "type": "integer", "minimum": 200, "maximum": 599, "description": "With REQUEST_KEY_ANSWER_NOT_KEPT: the status the first request was answered with." },
+            "status": { "type": "integer", "minimum": 200, "maximum": 599, "description": "With REQUEST_KEY_ANSWER_NOT_KEPT and REQUEST_KEY_LET_GO: the status the first request was answered with." },
             "read": { "type": "string", "minLength": 1, "description": "With REQUEST_KEY_ANSWER_NOT_KEPT: the path to GET that says what the request made." }
           }
         }

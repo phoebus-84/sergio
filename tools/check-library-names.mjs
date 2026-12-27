@@ -9,8 +9,15 @@
 // at check time, and looks for them in the application's tracked files.
 //
 // With no library here (CI, a fresh clone) it has nothing to compare and
-// passes. On the operator's machine, run it by hand before a push (#89 puts it
-// back in `npm run check` once the library's names are out).
+// passes. `npm run check` runs it.
+//
+// Of the library it reads the names of its folders (channels, series,
+// episodes, sources, templates) and the titles in their channel.md, series.md,
+// series.json and episode.yaml, and .app-names-allowed: no other file. It
+// writes nothing and sends nothing; a name it finds in the application is
+// printed here. The library is the one --library or AVG_LIBRARY_ROOT names,
+// else `library/` in this checkout: point either at an empty folder to compare
+// with none.
 //
 //   node tools/check-library-names.mjs [--library <dir>] [--all]
 //
@@ -187,7 +194,7 @@ function main() {
   for (const h of hits) console.error(`  ${h.path}:${h.line}  ${h.kind} "${h.name}"`);
   console.error(
     "\nMove a channel's or a series' rule into its own skill in the library, and use a neutral example in the" +
-    `\napplication. A name that is an ordinary word can be listed in ${allowFile}.`,
+    `\napplication. A name that is an ordinary word can be listed in the library's .app-names-allowed.`,
   );
   process.exit(1);
 }

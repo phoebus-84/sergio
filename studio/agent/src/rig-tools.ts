@@ -29,9 +29,7 @@ import { tmpdir } from "node:os";
 import { basename, extname, join, resolve } from "node:path";
 import { fbxToGlb } from "@av/blender/model-file";
 import {
-  createFalClient,
-  FalHttpError,
-  FalValidationError,
+  createFalClient, madeNothing,
   HYPER3D_CLIPS_ENDPOINT,
   HYPER3D_RIG,
   hyper3dRigging,
@@ -387,7 +385,7 @@ export function registerRigTools(pi: ExtensionAPI): void {
               return { value: rigged, cost: providerCost(rigged.cost), providerRequestId: rigged.providerRequestId };
             } catch (e) {
               // Refused before submit, or by fal with a 4xx: nothing rigged. Anything else may have been billed and stays reserved.
-              if (e instanceof FalValidationError || (e instanceof FalHttpError && e.status >= 400 && e.status < 500 && e.status !== 429)) spend.refused();
+              if (madeNothing(e)) spend.refused();
               throw e;
             }
           },

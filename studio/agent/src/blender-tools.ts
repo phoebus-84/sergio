@@ -14,6 +14,7 @@ import { resolveConfig } from "./config.js";
 import { guardEpisodePath, PATH_LINK_ESCAPE } from "./trust-guards.js";
 import { blenderApprovalAnswer, blenderKey, MACHINE_PARAM, placeBlender, placeLines, renderFrames, runBlenderBatch, type BlenderJobSpec } from "./blender-place.js";
 import { APPROVED_USD_PARAM } from "./rented.js";
+import { guardWorkspacePath, WORKSPACE_PARAMS, workspaceOf, type WorkspaceParams } from "./workspace-target.js";
 import { jsonText, putInUnit, stagedFiles, withStaging, type Output } from "./unit-writes.js";
 
 const identity = {
@@ -87,6 +88,16 @@ export async function blenderCapabilityStatus(): Promise<Record<string, { availa
     }
   }
   return result;
+}
+/** A new folder for a download, in an episode or in a channel's source; an error saying what to give when the names are of neither. */
+async function downloadDir(params: WorkspaceParams): Promise<string> {
+  const { libraryRoot } = await resolveConfig();
+  const unit = workspaceOf(libraryRoot, params);
+  const made = `assets/blender/downloads/${randomUUID()}`;
+  if (unit.kind === "episode") return blenderEpisodePath(libraryRoot, unit, made);
+  const guard = await guardWorkspacePath(libraryRoot, unit, made);
+  if (!guard.allowed) throw new Error(guard.reason);
+  return guard.resolved!;
 }
 async function attempt(ref: Episode, scene: string) {
   if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(scene)) throw new Error("Invalid sceneId");
@@ -259,8 +270,8 @@ export function registerBlenderTools(pi: ExtensionAPI): void {
   });
   pi.registerTool({
     name: "pva_poly_haven", label: "Poly Haven assets",
-    description: "Search CC0 Poly Haven assets, list explicit file/resolution keys, or download one selected file with checksum/provenance and byte budget. Models may need separate dependencies; does not install add-ons or run downloaded code. Output is limited to 100 file entries.",
-    parameters: Type.Object({ ...identity,
+    description: "Search CC0 Poly Haven assets, list explicit file/resolution keys, or download one selected file with checksum/provenance and byte budget. Models may need separate dependencies; does not install add-ons or run downloaded code. Output is limited to 100 file entries. A download goes in an episode (series and episode) or in a channel's source (source).",
+    parameters: Type.Object({ ...WORKSPACE_PARAMS,
       action: StringEnum(["search", "files", "download"] as const),
       assetType: Type.Optional(StringEnum(["hdris", "textures", "models"] as const)),
       query: Type.Optional(Type.String()), assetId: Type.Optional(Type.String()),
@@ -280,7 +291,7 @@ export function registerBlenderTools(pi: ExtensionAPI): void {
         return { content: text({ files: files.slice(0, 100), total: files.length }), details: {} };
       }
       if (!params.fileKey) throw new Error("fileKey required; list files first");
-      const { outputDir } = await attempt(params, "downloads");
+      const outputDir = await downloadDir(params);
       await mkdir(dirname(outputDir), { recursive: true });
       const { assetId, fileKey } = params;
       const result = await reportMaking(outputDir, () => downloadAsset(assetId, fileKey, outputDir, { maxBytes: params.maxBytes, signal: networkSignal }), {

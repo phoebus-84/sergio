@@ -10,7 +10,7 @@ import type { WorkspaceService, NotInLibrary } from "../workspace/service.js";
 import { ErrorCode, GatewayError, type ErrorCodeType } from "../errors/index.js";
 import { EPISODE_SKELETON, type ExecutionError, type Result, type StageOutcome } from "@studio/runtime";
 import type { RerunMode } from "@studio/runtime";
-import { EVERY_STAGE, workLeftNothing, workStarted, workStarts } from "../requests/keys.js";
+import { EVERY_STAGE, workBegins } from "../requests/keys.js";
 import { makeExecutionService, DEFAULT_PIPELINE } from "../runtime/service.js";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -312,7 +312,7 @@ export function registerProductionRoutes(
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
 
     const service = serviceFor(request);
-    if (!dryRun) await workStarted(request, { what: "stage", id: stageId });
+    if (!dryRun) await workBegins(request, { what: "stage", id: stageId });
     const outcome = await service.run(ref, pipeline, {
       stage: stageId, dryRun: dryRun ?? false, principal: request.principal ?? "agent", rerun: rerun ?? false,
     });
@@ -535,7 +535,7 @@ export function registerProductionRoutes(
         : { ok: false, dryRun: true, error: outcome.error };
     }
 
-    await workStarted(request, { what: "stage", id: EVERY_STAGE });
+    await workBegins(request, { what: "stage", id: EVERY_STAGE });
     // The loop the gateway used to own is now just a caller's choice: keep
     // going while stages complete, stop at the first one that does not.
     const startedAt = Date.now();
@@ -935,12 +935,9 @@ export function registerProductionRoutes(
     // Another process makes it: what it makes is asked for here, before (contracts doors.mjs).
     const dir = episodePath(options.libraryRoot, ref.channel, ref.series, ref.episode);
     if (!existsSync(dir)) await inOneGo(options.libraryRoot, () => EPISODE_SKELETON.forEach((file) => placeAsked(join(dir, file), file.startsWith("journal/") ? { own: "journal" } : {})));
-    // One that is there is found, and nothing of it is changed: after a failure the same request is safe to ask again (ADR-0125).
-    await workStarts(request, { what: "unit", id: `${ref.channel}/${ref.series}/${ref.episode}` });
-    const result = await runtime.init(ref, pipeline).catch((error: unknown) => {
-      workLeftNothing(request);
-      throw error;
-    });
+    // Made file by file: what it refuses, or fails at, may be there in part (ADR-0125).
+    await workBegins(request, { what: "unit", id: `${ref.channel}/${ref.series}/${ref.episode}` });
+    const result = await runtime.init(ref, pipeline);
     if (!result.ok) throw runtimeRefusal(result, options.libraryRoot);
     return { ok: true, data: result.data };
   });

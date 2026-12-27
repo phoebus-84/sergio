@@ -28,8 +28,7 @@ const UNIT = `${SERIES}/episodes/:episode`;
 
 /**
  * The routes that make a unit. A key is one making's, wherever it is asked for:
- * the same key with another name, parent or kind is refused; and a refusal is
- * given again as the unit is, but one that is `retryable` (ADR-0125).
+ * the same key with another name, parent or kind is refused (ADR-0125).
  */
 export const UNIT_MAKING_ROUTES = Object.freeze([
   "POST /api/channels",

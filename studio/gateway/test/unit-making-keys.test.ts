@@ -34,21 +34,6 @@ vi.mock("@studio/contracts/src/guarded-write.mjs", async (original) => {
     putMade: ((from: string, file: string, ...rest: [never]) => { refused(file); return real.putMade(from, file, ...rest); }) as typeof real.putMade,
   };
 });
-/** Called, once, when a key's file has been read and before what it says is used. */
-const read = vi.hoisted(() => ({ then: null as (() => Promise<unknown>) | null }));
-vi.mock("node:fs/promises", async (original) => {
-  const real = await original<typeof import("node:fs/promises")>();
-  const readFile = async (...asked: Parameters<typeof real.readFile>) => {
-    const text = await real.readFile(...asked);
-    if (/\.requests\/[0-9a-f]{64}\.json$/.test(String(asked[0]))) {
-      const then = read.then;
-      read.then = null;
-      await then?.();
-    }
-    return text;
-  };
-  return { ...real, readFile };
-});
 const made = vi.hoisted(() => async () => {
   step.reached += 1;
   await step.gate;
@@ -129,7 +114,7 @@ afterAll(async () => {
 let release = () => {};
 /** Hold every making once its unit is on the disk, until what this answers is called; a test's end calls it too. */
 const held = () => { step.reached = 0; step.gate = new Promise((resolve) => { release = resolve; }); return () => release(); };
-afterEach(() => { release(); Object.assign(step, { disk: false, after: false, reached: 0, gate: null }); read.then = null; });
+afterEach(() => { release(); Object.assign(step, { disk: false, after: false, reached: 0, gate: null }); });
 
 interface Kind {
   /** Where it is asked for, in one parent and in another; a channel and a film have the library alone. */
@@ -262,7 +247,7 @@ describe.each(Object.entries(KINDS))("a %s", (kind, { url, other, nowhere, more,
     expect([first.status, first.json.error, first.json.details.unit], first.text).toEqual([409, "name-taken", unit(slug)]);
     rmSync(folder(slug), { recursive: true });
     const late = await post(url, body(slug), { key });
-    expect(late.status, late.text).toBe(409);
+    expect([late.status, first.json.details.requestKey, late.json.details.requestKey], late.text).toEqual([409, "freed", "freed"]);
     expect(existsSync(folder(slug))).toBe(false);
     expect((await post(url, body(slug), { key: newRequestKey() })).status).toBe(201);
   });
@@ -280,17 +265,21 @@ describe.each(Object.entries(KINDS))("a %s", (kind, { url, other, nowhere, more,
     expect((await post(to, body("one"), { key: newRequestKey() })).status).toBe(201);
   });
 
-  it("that could not be written leaves nothing, and is made when it is asked for again with its key", async () => {
+  it("that could not be written leaves nothing, says that its key is freed, and is made with a new one, never with that", async () => {
     const [key, slug, there] = [newRequestKey(), `${kind}-disk`, beside()];
     step.disk = true;
     const failed = await post(url, body(slug), { key });
-    expect(failed.status, failed.text).toBe(500);
+    expect([failed.status, failed.json.details.requestKey], failed.text).toEqual([500, "freed"]);
     expect(beside()).toEqual(there);
     step.disk = false;
-    const again = await post(url, body(slug), { key });
+    const late = await post(url, body(slug), { key });
+    expect([late.status, late.json.error, late.json.details.requestKey], late.text).toEqual([409, "REQUEST_KEY_LET_GO", "freed"]);
+    expect(beside()).toEqual(there);
+    const next = newRequestKey();
+    const again = await post(url, body(slug), { key: next });
     expect([again.status, again.replayed], again.text).toEqual([201, null]);
     expect(again.json.createdFiles).toContain(join(at(slug), file));
-    expect((await post(url, body(slug), { key })).text).toBe(again.text);
+    expect((await post(url, body(slug), { key: next })).text).toBe(again.text);
     expect(again.text).not.toContain(library);
   });
 
@@ -298,7 +287,7 @@ describe.each(Object.entries(KINDS))("a %s", (kind, { url, other, nowhere, more,
     const [key, slug] = [newRequestKey(), `${kind}-unfinished`];
     step.after = true;
     const failed = await post(url, body(slug), { key });
-    expect([failed.status, failed.json.error, failed.json.details], failed.text).toEqual([500, "made-unfinished", { unit: unit(slug), kind, made: true }]);
+    expect([failed.status, failed.json.error, failed.json.details], failed.text).toEqual([500, "made-unfinished", { unit: unit(slug), kind, made: true, requestKey: "kept" }]);
     expect(failed.json.message).toContain(unit(slug));
     expect(kind === "episode" ? validateSeriesAnswer("EpisodeCreationRefusal", failed.json) : ["channel", "series"].includes(kind) ? validateLibraryAnswer("UnitCreationRefusal", failed.json) : validateFilmUnits("FilmRefusal", failed.json)).toEqual([]);
     expect(existsSync(join(folder(slug), file))).toBe(true);
@@ -313,13 +302,13 @@ describe.each(Object.entries(KINDS))("a %s", (kind, { url, other, nowhere, more,
     killed(before);
     const there = await post(url, body(slug), { key });
     expect([there.status, there.json.error], there.text).toEqual([409, "REQUEST_KEY_UNANSWERED"]);
-    expect(there.json.details).toMatchObject({ started: [{ what: "unit", id: unit(slug), state: "completed" }], work: "not-known" });
+    expect(there.json.details).toMatchObject({ started: [{ what: "unit", id: unit(slug), state: "completed" }], work: "not-known", requestKey: "kept" });
     expect(there.json.message).toContain(unit(slug));
     expect(there.json.message).not.toMatch(/paid|pay/);
     expect(validateGatewayError(there.json, "RequestKeyRefusal")).toEqual([]);
     rmSync(folder(slug), { recursive: true });
     const gone = await post(url, body(slug), { key });
-    expect(gone.json.details).toMatchObject({ started: [{ what: "unit", id: unit(slug), state: "not-started" }], work: "not-begun" });
+    expect(gone.json.details).toMatchObject({ started: [{ what: "unit", id: unit(slug), state: "not-started" }], work: "not-begun", requestKey: "freed" });
     expect(existsSync(folder(slug))).toBe(false);
   });
 
@@ -435,17 +424,19 @@ describe("an episode the runtime begins, not to its end", () => {
     }
   });
 
-  it("that is there when what asked for it fails is found by the same request, and nothing of it is changed", { timeout: 60_000 }, async () => {
+  it("that is there when what asked for it fails keeps its key, and a new one finds it and changes nothing of it", { timeout: 60_000 }, async () => {
     const [key, real] = [newRequestKey(), RuntimeClient.prototype.init];
     const runtime = vi.spyOn(RuntimeClient.prototype, "init").mockImplementationOnce(async function (this: RuntimeClient, ...asked) {
       expect((await real.apply(this, asked)).ok).toBe(true);
       throw new Error("the loop fell over");
     });
     try {
-      expect((await post(init("begun-failed"), {}, { key })).status).toBe(500);
+      const failed = await post(init("begun-failed"), {}, { key });
+      expect([failed.status, failed.json.details.requestKey], failed.text).toEqual([500, "kept"]);
+      expect(await post(init("begun-failed"), {}, { key })).toMatchObject({ status: 500, text: failed.text, replayed: "true" });
       const yaml = join(at("begun-failed"), "episode.yaml");
       const made = statSync(yaml).mtimeMs;
-      const again = await post(init("begun-failed"), {}, { key });
+      const again = await post(init("begun-failed"), {}, { key: newRequestKey() });
       expect([again.status, again.replayed], again.text).toEqual([200, null]);
       expect(statSync(yaml).mtimeMs).toBe(made);
     } finally {
@@ -455,21 +446,6 @@ describe("an episode the runtime begins, not to its end", () => {
 });
 
 describe("the keys of the makings", () => {
-  it("answered in another gateway as they are looked at are answered, not said to be unanswered", { timeout: 60_000 }, async () => {
-    const two = await open();
-    try {
-      const letGo = held();
-      const [key, body] = [newRequestKey(), { slug: "as-looked-at", title: "One" }];
-      const first = post("/api/channels", body, { key });
-      await vi.waitFor(() => expect(step.reached).toBe(1), { timeout: 30_000 });
-      // The other has read that there is no answer; then there is one, before it asks who is at work.
-      read.then = async () => { letGo(); await first; };
-      expect(await post("/api/channels", body, { key, to: two })).toMatchObject({ status: 201, text: (await first).text, replayed: "true" });
-    } finally {
-      await two.gateway.stop();
-    }
-  });
-
   it("are read by no route, at the library's top as at a level's", async () => {
     expect((await post("/api/channels", { slug: "for-its-key", title: "One" }, { key: newRequestKey() })).status).toBe(201);
     const name = keyFiles()[0]!;

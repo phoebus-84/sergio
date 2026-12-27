@@ -5,13 +5,18 @@
 // nothing leaves the machine. Machine names here are made up.
 // ---------------------------------------------------------------------------
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventEmitter } from "node:events";
 import { TunnelPool, type Exec, type SpawnTunnel } from "@av/machines";
 import { machinesCapabilities, machinesReport, setMachineDeps } from "../src/machines.js";
+import { servicesAreNobody } from "./fixtures/nobody.js";
+
+servicesAreNobody();
+// Loaded here, not in the first test, whose time it would take.
+beforeAll(async () => { await import("../src/capability-tools.js"); }, 60_000);
 
 let root: string;
 let calls: { destination: string; command: string }[];

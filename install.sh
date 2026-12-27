@@ -70,7 +70,7 @@ else
   MISE=0
   node_major="$(node --version 2>/dev/null | sed -n 's/^v\([0-9]*\).*/\1/p')"
   if [ -z "$node_major" ] || [ "$node_major" -lt 22 ] || ! command -v bun >/dev/null 2>&1; then
-    die "Sergio's runtimes come from mise (https://mise.jdx.dev): curl https://mise.run | sh, open a new shell, and run this again. Without mise: Node 22 or newer, Bun 1.2, and Python 3.12 for local speech."
+    die "Sergio's runtimes come from mise (https://mise.jdx.dev): curl https://mise.run | sh, open a new shell, and run this again. Without mise: Node 22 or newer, Bun 1.5, and Python 3.12 for local speech."
   fi
   warn "no mise: using the Node and Bun on PATH; local speech needs Python 3.12."
 fi

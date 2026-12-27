@@ -42,6 +42,7 @@ import { registerLongExtendTools } from "../src/long-extend-tools.js";
 import { registerFilmTools } from "../src/film-tools.js";
 import { registerMeaningTools } from "../src/meaning-tools.js";
 import { registerCharacterTools } from "../src/character-tools.js";
+import { registerApproachTools } from "../src/approach-tools.js";
 import { registerStyleTools } from "../src/style-tools.js";
 import { registerModelTools } from "../src/model-tools.js";
 import { registerModelProfileTools } from "../src/model-profile-tools.js";
@@ -384,6 +385,7 @@ export default function (api: ExtensionAPI): void {
   registerFilmTools(studio);
   registerMeaningTools(studio);
   registerCharacterTools(studio);
+  registerApproachTools(studio);
   registerStyleTools(studio);
   registerModelTools(studio);
   registerModelProfileTools(studio);

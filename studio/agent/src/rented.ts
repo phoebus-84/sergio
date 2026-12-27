@@ -74,6 +74,7 @@ import { inFlight, RENTED_LEAVE_WAIT_MS, RENTED_SETTLE_WAIT_MS, rentedClosing, t
 import { goneCommand, ledgerRelative, leaseSpends, nothingMade, readUnsettled, stopCommand, thisProcess, type LeaseSpend } from "./rented-ledger.js";
 import { LEASES_RELATIVE, readLibraryLeases, UNREAD_WAY_OUT } from "./rented-records.js";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { heard } from "./coded-refusal.js";
 import { withStagingTaken } from "./paid-work.js";
 import { runActor, runStep } from "./run-context.js";
 
@@ -196,7 +197,7 @@ export async function runRented<T>(run: RentedRun<T>): Promise<RentedOutcome<T>>
   // A place to work in each unit it is for, proven, before a machine is started or anything reserved (paid-work.ts).
   const units = run.split?.filter((s) => s.weight > 0).map((s) => s.unit) ?? (run.unit ? [run.unit] : []);
   const dirs = units.map((unit) => episodePath(run.libraryRoot, unit.channel, unit.series, unit.episode));
-  return withStagingTaken(dirs, () => inFlight(run.machine, (entry) => runApproved(run, run.approvedUsd!, entry)));
+  return withStagingTaken(dirs, () => heard(() => inFlight(run.machine, (entry) => runApproved(run, run.approvedUsd!, entry))));
 }
 
 async function runApproved<T>(run: RentedRun<T>, approvedUsd: number, entry: InFlightRun): Promise<RentedOutcome<T>> {
@@ -216,7 +217,7 @@ async function runApproved<T>(run: RentedRun<T>, approvedUsd: number, entry: InF
   const shared = payers.length > 1;
   const unitName = shared ? payers.map((p) => p.unitName).join(", ") : payers[0]!.unitName;
   // The run's ceiling: the approved cap, within what the budget has left. Reserved, and its time limit at the machine's cap.
-  const ceiling = await rentedCeiling(payers, leastCap(run.estimate), approvedUsd);
+  const ceiling = await rentedCeiling(run.libraryRoot, payers, leastCap(run.estimate), approvedUsd);
   const limitSeconds = rentedTimeLimit(run.estimate, ceiling.usd);
   run.onLog?.(`estimate: ${estimateLine(run.estimate, run.unitName)}${shared ? `; shared by ${payers.length} units by ${run.unitName ?? "units"}` : ""}`);
   const ceilingSaid = formatMoney(toMicros(ceiling.usd), "USD");
@@ -251,6 +252,7 @@ async function runApproved<T>(run: RentedRun<T>, approvedUsd: number, entry: InF
     if (i === payers.length) return perform(spends);
     const p = payers[i]!;
     return withSpend<Whole>(p.ledgerDir, {
+      root: run.libraryRoot,
       episode: p.ref, actor: runActor(), correlationId: runStep(), capability: RENTED_MACHINE_CAPABILITY, provider, profile: run.machine,
       purpose: `${run.job} ×${run.units} ${run.unitName ?? "units"} on ${run.machine}${shared ? ` (${Math.round(p.share * 100)}% of a batch of ${payers.length})` : ""}`,
       estimate: { currency: "USD", micros: toMicros(ceiling.usd * p.share) }, priced: true, envelope: p.envelope,

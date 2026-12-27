@@ -7,7 +7,9 @@ Proposed; accepted when the change that implements it (#333) is merged. Builds o
 session), [ADR-0085](0085-the-gateway-runs-the-agents-tools-for-the-operator.md) (a tool run),
 [ADR-0088](0088-what-a-tool-makes-is-in-the-history-like-an-edit.md) (the engine's own folders)
 and [ADR-0097](0097-a-unit-is-addressed-by-names-held-in-one-place.md) (a unit's names). Amends
-[ADR-0079](0079-the-gateway-refuses-in-one-shape.md) in one point, said below. Extended by
+[ADR-0079](0079-the-gateway-refuses-in-one-shape.md) in one point, said below. Amended on 2026-12-27 by
+[ADR-0124](0124-an-error-says-whether-its-requests-key-is-still-held.md): a key whose request started
+nothing is refused from then on, and is not free to be sent again (decision 6). Extended by
 [ADR-0125](0125-making-a-unit-takes-a-request-key.md): what makes a unit takes a key too.
 
 ## Context
@@ -72,10 +74,13 @@ stage's `execute` or a tool's run, and are covered there.
      are written before the work, show that it never began: a new key is safe then. Only a record that
      is not there, or that is read whole, shows it: one that cannot be read, or has a line cut short,
      proves nothing. Everywhere else it is `not-known`, and the message says that a new key may pay for the work twice.
-6. **What started nothing frees its key**: a `4xx`, a `503`, and a `500` that came before anything
+6. **What started nothing lets its key go**: a `4xx`, a `503`, and a `500` that came before anything
    was noted as about to start, as a review's thread that cannot be read. The engine knows it there,
-   and a key that repeated the failure after its cause was mended would help nobody. `retryable`
-   holds with the same key for the same reason. After the note a `500` keeps the key: it may have
+   and a key that repeated the failure after its cause was mended would help nobody. The request is
+   asked again **with a new key**, `retryable` or not, and the old one is answered
+   `409 REQUEST_KEY_LET_GO`. This said until 2026-12-27 that the same key would start the work later: a
+   client told of the failure could not then use a new key safely, since the first request, arriving
+   late, would start the work beside it (ADR-0124). After the note a `500` keeps the key: it may have
    come after a provider was paid. So does a `4xx` where some of the work is done (`workStarted`): a
    stage's run, footage of several files.
 7. **The keys are kept in the level's folder, `.requests/`**, a file a key, beside what they
@@ -107,7 +112,7 @@ stage's `execute` or a tool's run, and are covered there.
 ### What bounds the store
 
 **A key is kept for thirty days whatever their number, and past that while it is among its level's
-latest thousand.** The oldest go first. A repeat a network makes comes within seconds, and one a
+latest thousand** (one let go is not counted there, ADR-0124)**.** The oldest go first. A repeat a network makes comes within seconds, and one a
 client makes on purpose within days. So a conversation, which is not cut, outlives the keys of its
 older messages: a key sent again after that starts its work again. A count alone could let go of a
 key an hour old in a busy unit, so neither bound acts without the other: within thirty days what

@@ -4,6 +4,8 @@
 //   POST …/series/:series/episodes                       an episode, made once
 //   GET  …/series/:series/episodes/:episode/manifest     its own record
 //   PUT  …/series/:series/episodes/:episode/manifest     changed part by part
+//   GET  …/series/:series/manifest                       the series' own record
+//   PUT  …/series/:series/manifest                       how it is meant to be made
 //   GET  …/series/:series/waiting                        what waits for a person
 //   GET  …/series/:series/journal                        what happened, in the
 //                                                        series itself too
@@ -11,26 +13,30 @@
 //
 // Only a channel's series and its episodes: a film's scenes and shots, which
 // the unit routes spell the same way, have the film's own routes and are
-// refused here. Bodies, queries, answers and refusals are
+// refused here. A channel has no such record of how it is made: its own
+// …/manifest says so (`bad-unit`). Bodies, queries, answers and refusals are
 // series-answers.schema.json's.
 // ---------------------------------------------------------------------------
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { EpisodeManifestError, changeEpisodeManifest, readEpisodeManifest } from "@studio/episode";
+import {
+  EpisodeManifestError, SeriesManifestError, changeEpisodeManifest, changeSeriesManifest, readEpisodeManifest, readSeriesManifest,
+} from "@studio/episode";
 import { syncStylePin } from "@studio/style";
 import { DoorRefused } from "@studio/contracts/src/doors.mjs";
 import { FilesBusyError } from "@studio/contracts/src/file-locks.mjs";
-import { SELF, projectKind } from "@studio/contracts/src/layout.mjs";
+import { SELF, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { JOURNAL_PAGE_LIMIT } from "@studio/contracts/src/journal-answers.mjs";
+import { FewProblems, inWords } from "@studio/contracts/src/problems-said.mjs";
 import { validateSeriesAnswer, type SeriesDefinition } from "@studio/contracts/src/series-answers.mjs";
 import type {
-  ChannelJournal, ChannelJournalQuery, EpisodeCreated, EpisodeManifestAnswer, EpisodeManifestChange, SeriesJournal, SeriesJournalQuery, SeriesWaiting, SeriesWaitingQuery,
+  ChannelJournal, ChannelJournalQuery, EpisodeCreated, EpisodeManifestAnswer, EpisodeManifestChange, SeriesJournal, SeriesJournalQuery, SeriesManifestAnswer, SeriesManifestChange, SeriesWaiting, SeriesWaitingQuery,
 } from "@studio/contracts/bindings/ts/series-answers.ts";
 import type { StyleNotApplied } from "../contracts/types.js";
 import { ErrorCode, refuse, refuseCarried, withoutLibraryPlace } from "../errors/index.js";
 import { EventBus, createEvent } from "../events/bus.js";
 import { unitKeyOf, type UnitRef } from "../agent/session-record.js";
-import { journalEdit, originOf, stepOf } from "../journal/edits.js";
+import { historyOf, journalEdit, originOf, stepOf } from "../journal/edits.js";
 import { JournalReader } from "../journal/reader.js";
 import { makeExecutionService } from "../runtime/service.js";
 import { seriesWaiting } from "../runtime/series-waiting.js";
@@ -41,6 +47,7 @@ import { isWhole, madeUnpinned } from "../workspace/made-style.js";
 import { FileSystemWorkspaceService, missingIn } from "../workspace/filesystem-service.js";
 import { listedEpisodes } from "../workspace/listed.js";
 import { mergedJournal, problems, queryOf } from "./journal.js";
+import { refuseChange } from "./workspace-files.js";
 
 export interface SeriesRouteOptions {
   /** The library the gateway serves. */
@@ -60,6 +67,13 @@ type EpisodeParams = SeriesParams & { episode: string };
 const STATUS_OF: Record<string, number> = { "bad-slug": 400, "bad-input": 400, "name-taken": 409, "outside-library": 403, "write-failed": 500 };
 const NOT_THERE: Record<string, string> = { "no-channel": ErrorCode.CHANNEL_NOT_FOUND, "no-series": ErrorCode.SERIES_NOT_FOUND };
 
+/** What is wrong with a body, the first few and how many more. */
+function fewOf(found: Array<{ path: string; message: string }>): FewProblems<{ path: string; message: string }> {
+  const few = new FewProblems<{ path: string; message: string }>();
+  for (const { path, message } of found) few.push({ path, message });
+  return few;
+}
+
 function sendError(reply: FastifyReply, error: unknown, root: string): FastifyReply {
   if (error instanceof UnitCreationError) {
     const missing = NOT_THERE[error.code];
@@ -67,7 +81,8 @@ function sendError(reply: FastifyReply, error: unknown, root: string): FastifyRe
     return refuseCarried(reply, STATUS_OF[error.code] ?? 500, root, error, error.details);
   }
   if (error instanceof MadeUnfinished) return refuseCarried(reply, 500, root, error, error.details);
-  if (error instanceof EpisodeManifestError) return refuseCarried(reply, error.code === "revision-conflict" ? 409 : 422, root, error, error.details);
+  if (error instanceof SeriesManifestError && error.refusal) return refuseChange(reply, error.refusal);
+  if (error instanceof EpisodeManifestError || error instanceof SeriesManifestError) return refuseCarried(reply, error.code === "revision-conflict" ? 409 : 422, root, error, error.details);
   throw error;
 }
 
@@ -80,7 +95,7 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
 
   app.post<{ Params: SeriesParams }>(`${SERIES}/episodes`, {
     schema: {
-      description: "Make an episode of a series with a `title`; `slug` (made from the title when left out), `description`, `request` (the words it is asked for with) and `pipeline` (the text of its own pipeline.yaml) optional. Never overwrites: a name taken is 409 name-taken; a series that is not there, or a film, 404. EpisodeCreation and 201 EpisodeCreated in series-answers.schema.json.",
+      description: "Make an episode of a series with a `title`; `slug` (made from the title when left out), `description`, `request` (the words it is asked for with), `pipeline` (the text of its own pipeline.yaml) and `approach` (its own parts of how it is made; the rest is its series', ADR-0082) optional. Never overwrites: a name taken is 409 name-taken; a series that is not there, or a film, 404. EpisodeCreation and 201 EpisodeCreated in series-answers.schema.json.",
       tags: ["library"],
     } as never,
   }, async (request, reply) => {
@@ -90,7 +105,7 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
     try {
       const made = await createEpisode(root, channel, series, body as EpisodeInput, unitStarts(request));
       const ref: UnitRef = { channel, series, episode: made.slug };
-      return await onceMade("episode", unitKeyOf(ref), async () => {
+      const answered = await onceMade("episode", unitKeyOf(ref), async () => {
         // An episode made under a style reads it from the start, as the agent's does (ADR-0054).
         let unnoted: { styleNotApplied?: StyleNotApplied } = {};
         try {
@@ -100,7 +115,7 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
           const left = error instanceof FilesBusyError ? [] : await made.undo();
           if (!isWhole(root, made.createdFiles)) {
             const kept = left.length > 0 ? { left } : {};
-            if (error instanceof DoorRefused) return refuse(reply, 403, error.code, withoutLibraryPlace(error.message, root), { ...error.details, ...kept });
+            if (error instanceof DoorRefused) return () => refuse(reply, 403, error.code, withoutLibraryPlace(error.message, root), { ...error.details, ...kept });
             request.log.error({ err: error }, "the style pin of a new episode could not be written");
             throw new UnitCreationError(
               `the style of its series could not be pinned for ${unitKeyOf(ref)}: ${left.length > 0 ? `what this call wrote was taken back, but ${left.join(", ")} stayed` : "nothing of it was kept"}`,
@@ -114,8 +129,9 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
           kind: "episode", channel, series, episode: await listing.episodeSummary(root, channel, series, made.slug), createdFiles: made.createdFiles, ...unnoted,
         };
         bus?.publish(createEvent("workspace", "unit-created", { kind: "episode", channel, series, episode: made.slug, unit: unitKeyOf(ref) }));
-        return reply.status(201).send(answer);
+        return () => reply.status(201).send(answer);
       });
+      return answered();
     } catch (error) {
       notMade(request, error);
       return sendError(reply, error, root);
@@ -141,7 +157,7 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
 
   app.get<{ Params: EpisodeParams }>(`${SERIES}/episodes/:episode/manifest`, {
     schema: {
-      description: "An episode's own record, whole: what it is called and what it is about, from episode.json, with its episode.yaml, what is wrong with either (a missing one is said, not refused) and the state they are in (`hash`). EpisodeManifestAnswer in series-answers.schema.json. A film's unit has its manifest at /api/films/….",
+      description: "An episode's own record, whole: what it is called and what it is about, from episode.json, with its episode.yaml, how it is meant to be made (`approach`: its own part, else its series', each with where it comes from), what is wrong with either (a missing one is said, not refused) and the state they are in (`hash`). EpisodeManifestAnswer in series-answers.schema.json. A film's unit has its manifest at /api/films/….",
       tags: ["library"],
     } as never,
   }, async (request, reply) => {
@@ -156,7 +172,7 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
 
   app.put<{ Params: EpisodeParams }>(`${SERIES}/episodes/:episode/manifest`, {
     schema: {
-      description: "Change what an episode is called or what it is about, part by part and in every file that says so: EpisodeManifestChange in series-answers.schema.json, { set: { title?, description? }, expectedHash? }. With expectedHash, only when the record is still in the state read, else 409 revision-conflict and nothing written. Journaled as manifest-changed; as a film's manifest, its earlier content is not kept.",
+      description: "Change what an episode is called or what it is about, part by part and in every file that says so, or how it is meant to be made: EpisodeManifestChange in series-answers.schema.json, { set: { title?, description?, approach? }, expectedHash? }. `approach` is merged part by part, and inside its picture and sound field by field, as a film's scene's is: null takes a part back, and it is its series' again. With expectedHash, only when the record is still in the state read, else 409 revision-conflict and nothing written. Journaled as manifest-changed; as a film's manifest, its earlier content is not kept.",
       tags: ["library"],
     } as never,
   }, async (request, reply) => {
@@ -166,10 +182,11 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
       const body = request.body ?? {};
       const found = validateSeriesAnswer("EpisodeManifestChange", body);
       if (found.length > 0) {
-        return refuse(reply, 400, "bad-input", `the change's body is not one it takes: ${found.map((p) => `${p.path} ${p.message}`).join("; ")}`, problems(found));
+        const few = fewOf(found);
+        return refuse(reply, 400, "bad-input", `the change's body is not one it takes: ${inWords(few.problems, few.left)}`, { problems: few.problems, ...(few.left > 0 ? { problemsLeft: few.left } : {}) });
       }
       const { set = {}, expectedHash } = body as EpisodeManifestChange;
-      const trimmed = Object.fromEntries(Object.entries(set).map(([key, value]) => [key, value.trim()])) as typeof set;
+      const trimmed = Object.fromEntries(Object.entries(set).map(([key, value]) => [key, key === "approach" ? value : (value as string).trim()])) as typeof set;
       if (trimmed.title === "") return refuse(reply, 400, "bad-input", "The episode's title must not be empty", { field: "title" });
       const { answer, keys, written } = await changeEpisodeManifest(root, ref, trimmed, { expectedHash });
       if (keys.length > 0) {
@@ -184,6 +201,59 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
       return sendError(reply, error, root);
     }
   });
+
+  // ── A series' own record ────────────────────────────────────────────────
+
+  app.get<{ Params: SeriesParams }>(`${SERIES}/manifest`, {
+    schema: {
+      description: "A series' own record, series.json whole, with how its episodes are meant to be made (`approach`, ADR-0082), what is wrong with it (a missing file is said, not refused) and the state it is in (`hash`). SeriesManifestAnswer in series-answers.schema.json.",
+      tags: ["library"],
+    } as never,
+  }, async (request, reply) => {
+    if (!(await isThere(request.params, reply))) return reply;
+    return (await readSeriesManifest(root, request.params)) satisfies SeriesManifestAnswer;
+  });
+
+  app.put<{ Params: SeriesParams }>(`${SERIES}/manifest`, {
+    schema: {
+      description: "Change how a series' episodes are meant to be made: SeriesManifestChange in series-answers.schema.json, { set: { approach }, expectedHash? }. `approach` is merged part by part, and inside its picture and sound field by field: what is given replaces what it names, null removes it, what is not named stays. With expectedHash, only when series.json is still in the state read, else 409 revision-conflict and nothing written. What it replaces is kept, and the change is a line of the series' own journal, file-changed of series.json, with its undo, as of any file of a series.",
+      tags: ["library"],
+    } as never,
+  }, async (request, reply) => {
+    try {
+      if (!(await isThere(request.params, reply))) return reply;
+      const body = request.body ?? {};
+      const found = validateSeriesAnswer("SeriesManifestChange", body);
+      if (found.length > 0) {
+        const few = fewOf(found);
+        return refuse(reply, 400, "bad-input", `the change's body is not one it takes: ${inWords(few.problems, few.left)}. Of a series, how it is meant to be made is changed here (\`approach\`), and nothing else`, { problems: few.problems, ...(few.left > 0 ? { problemsLeft: few.left } : {}) });
+      }
+      const { set = {}, expectedHash } = body as SeriesManifestChange;
+      const { channel, series } = request.params;
+      // Not asked before, as a file route's write is: the history asks whether it may be the agent's.
+      const history = { ...historyOf(root, seriesPath(root, channel, series), null, request), asked: false };
+      return (await changeSeriesManifest(history, { channel, series }, set, { expectedHash })).answer satisfies SeriesManifestAnswer;
+    } catch (error) {
+      return sendError(reply, error, root);
+    }
+  });
+
+  /** A channel says what it publishes, not how its series are made: refused as a level is asked for what it has not. */
+  const channelHasNone = async (request: FastifyRequest<{ Params: { channel: string } }>, reply: FastifyReply) => {
+    const { channel } = request.params;
+    if (!(await isThere({ channel }, reply))) return reply;
+    return refuse(reply, 400, "bad-unit", `${channel} is a channel: it has no approach, each of its series says its own`, { level: "channel", unit: channel });
+  };
+  for (const method of ["GET", "PUT"] as const) {
+    app.route<{ Params: { channel: string } }>({
+      method, url: `${CHANNEL}/manifest`,
+      schema: {
+        description: "Refused, always: a channel has no approach (ADR-0082), each of its series says its own at …/series/:series/manifest. 400 `bad-unit`; 404 for a channel that is not there, or a film. SeriesManifestRefusal in series-answers.schema.json.",
+        tags: ["library"],
+      } as never,
+      handler: channelHasNone,
+    });
+  }
 
   // ── What a series says of its episodes, in one call each ────────────────
 

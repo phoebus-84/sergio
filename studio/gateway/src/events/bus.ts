@@ -51,8 +51,22 @@ export interface EventSubscriber {
   isAlive(): boolean;
   /** Optional channel filter. */
   channels?: EventChannel[];
-  /** Optional episode filter. */
-  episodeSlug?: string;
+  /**
+   * The one unit whose events it is sent, whole (`channel/series/episode`,
+   * `film/scene/shot`), with those that name none; every unit's when omitted.
+   */
+  unit?: string;
+  /** Whether what the agent wrote itself (`asAgents`) is kept from it: an agent woken by its own words has no end. */
+  notByAgent?: boolean;
+}
+
+/**
+ * The unit an event is of, whole, or undefined when it names none. The
+ * envelope's `episodeSlug` can be the unit's last part alone (a stage's, where
+ * every film's is `_`): `data.unit` says it whole when it is there (#208).
+ */
+export function unitOfEvent(event: GatewayEvent): string | undefined {
+  return typeof event.data.unit === "string" ? event.data.unit : event.episodeSlug;
 }
 
 // ── Event bus ───────────────────────────────────────────────────────────────
@@ -83,8 +97,11 @@ export class EventBus {
       // Channel filter
       if (sub.channels && !sub.channels.includes(event.channel)) continue;
 
-      // Episode filter
-      if (sub.episodeSlug && event.episodeSlug && sub.episodeSlug !== event.episodeSlug) continue;
+      // Unit filter
+      const unit = unitOfEvent(event);
+      if (sub.unit && unit && sub.unit !== unit) continue;
+
+      if (sub.notByAgent && isAgents(event)) continue;
 
       try {
         sub.send(event);
@@ -310,6 +327,9 @@ export class EventStreamManager {
         }
 
         const sub = createWSSubscriber(socket);
+        // In the address, not in a message: known before the first event is sent.
+        sub.unit = url.searchParams.get("unit") ?? undefined;
+        sub.notByAgent = url.searchParams.get("notByAgent") === "true";
         this.bus.subscribe(sub);
 
         sub.send({
@@ -329,7 +349,9 @@ export class EventStreamManager {
             if (msg.type === "ping") {
               socket.send(JSON.stringify({ type: "pong" }) + "\n");
             }
-            if (msg.type === "subscribe" && msg.channels) {
+            // What is no list of names is passed over: held to, it would fail
+            // whoever next says something, a person's comment among them.
+            if (msg.type === "subscribe" && Array.isArray(msg.channels) && msg.channels.every((name: unknown) => typeof name === "string")) {
               sub.channels = msg.channels as EventChannel[];
             }
           } catch { /* ignore */ }

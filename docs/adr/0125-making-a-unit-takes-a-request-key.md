@@ -4,7 +4,8 @@
 
 Proposed; accepted when the change that implements it is merged. Extends
 [ADR-0103](0103-a-request-that-starts-paid-work-is-made-once.md) (a request's key) to the routes
-that make a unit, which it had left out, and amends its point 6 for them. Ends the inconsistency
+that make a unit, which it had left out, with what
+[ADR-0124](0124-an-error-says-whether-its-requests-key-is-still-held.md) says of a key let go. Ends the inconsistency
 [ADR-0083](0083-a-route-makes-a-unit-once-a-tool-ensures-one.md) left for a film. Builds on
 [ADR-0098](0098-a-series-and-its-episodes-from-the-application.md) (a unit is built whole and given
 its name in one rename), [ADR-0079](0079-the-gateway-refuses-in-one-shape.md) (its refusals) and
@@ -36,23 +37,24 @@ the third left a film with two.
    where it was sent: the same key sent for another series would have been another key, and made a
    second unit. Here one key is one making's in the whole library, so another name, another parent or
    another kind is refused; and there is a place for it when the parent is not there.
-3. **After a refusal its key makes nothing**, but for one that is `retryable`, or a `503`. ADR-0103 frees
-   the key of what started nothing, so that a request can be sent again once its cause is mended.
-   For a making that is a harm: the first request can come after its repeat. The repeat was refused,
-   the person was told so and went on; the name was freed meanwhile; then the first arrives, and
-   makes a unit nobody waits for. So the refusal is kept, and given again. A client that asks again on purpose after a refusal makes a new key.
+3. **After a refusal its key makes nothing.** The first request can come after its repeat: the repeat was
+   refused, the person was told so and went on; the name was freed meanwhile; then the first arrives,
+   and would make a unit nobody waits for. ADR-0124 closes this for every route: the key is let go,
+   marked, and a request that comes with it is `409 REQUEST_KEY_LET_GO`. The makings add nothing to it.
+   After a refusal a client makes a new key.
 4. **A film, a scene and a shot are made as the others are**: whole, in a hidden folder given its name
    in one rename, or not at all; and refused, `409 name-taken` with `details.takenBy` and
    `details.unit`, wherever something has the name, whatever the unit there lacks. **To fill in what a
    unit lacks is not to make it.** What each is made of is still decided once, in `@studio/film`. A
    scene that joins a sequence is taken back when its film cannot be told of it.
 5. **What a failure left is known, and said.**
-   - *Before the unit has its name*, nothing of it is there. The key is freed, and the same request
-     with the same key makes the unit. Nothing is finished file by file: a unit half made is a state
-     that does not exist, so nothing has to tell it from one that a person emptied.
+   - *Before the unit has its name*, nothing of it is there. The key is let go (`freed`), and a new one
+     makes the unit. Nothing is finished file by file: a unit half made is a state that does not exist,
+     so nothing has to tell it from one that a person emptied. Where something else wrote into a folder
+     of it meanwhile, that folder stays, and `details.left` names it.
    - *After it*, the unit is there, whole, and something beside it failed. That is `500
      made-unfinished`, with `details.unit`, `details.kind` and `details.made: true`: it says to open
-     the unit, and is given again. It is a refusal that names the unit rather than a second try at the
+     the unit, and is given again, its key `kept`. It is a refusal that names the unit rather than a second try at the
      rest, because a person may be at work in it by then.
    - *A gateway killed at it* had noted the unit beside the key before making it (`workStarts`). A
      repeat is `409 REQUEST_KEY_UNANSWERED`, and `details.started` has `{ what: "unit", id, state }`:
@@ -63,7 +65,10 @@ the third left a film with two.
    episode file by file, not whole. After a gateway killed at it, `details.started` has `{ what: "unit",
    id: "channel/series/episode", state }`: `not-started` when no folder has the episode's name, where a
    new key is safe, and `not-known` when one has, since it may lack a file; never `completed`. A new key
-   then finds the episode, or is refused by the runtime where the folder is not yet an episode's.
+   then finds the episode, or is refused by the runtime where the folder is not yet an episode's. For the
+   same reason any error once the runtime was asked leaves the key `kept` (`workBegins`): what it
+   refused, or ran out of time at, may be there in part. The same key gives that error again, and a new
+   one asks the runtime anew.
 7. **The agent's tools and the commands have no key.** `pva_create_film`, `pva_create_channel` and the
    like, and `vpr init`, write in their own process through their own code, and ensure a unit: a second
    call finds the first's. They share with the routes what a film's unit or an episode is made of, not
@@ -76,10 +81,6 @@ while the first is at work the other answers `409 REQUEST_KEY_AT_WORK`, `retryab
 answered, the other gives that answer. The limit is ADR-0103's too: on another machine an owner is
 thought gone five minutes after its last beat. Two requests *without* a key, or with two, are held by
 the rename alone: one has the name, the other is refused.
-
-One defect of ADR-0103's check was found here and mended for every route: a gateway that read a key's
-file just before another wrote the answer in it, and asked just after whether that one was at work,
-said `REQUEST_KEY_UNANSWERED` of a request that had been answered. It reads the file again first.
 
 ## Consequences
 
@@ -96,8 +97,6 @@ said `REQUEST_KEY_UNANSWERED` of a request that had been answered. It reads the 
   before it is made; it was made, and then refused.
 - A unit made and then renamed or deleted is not known to its key: a repeat gets the first answer, of
   a unit that has moved on. After a kill, one renamed is said not to be there.
-- The runtime may still be at work on an `init` answered `503 RUNTIME_TIMEOUT`, which frees its key.
-  Asked again it finds what the first made.
 - The library's top has a `.requests/`, the engine's own: no listing shows it, no route and no tool
   reads it, as a level's.
 

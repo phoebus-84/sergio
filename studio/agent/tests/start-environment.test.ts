@@ -20,6 +20,7 @@ import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ENV_FILES } from "@av/start-environment";
 import { ownRuntime } from "@av/start-environment/runtime";
+import { DEFAULT_GATEWAY_URL } from "../src/config.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FIXTURE = join(here, "fixtures", "ask-everyone.ts");
@@ -156,7 +157,7 @@ describe.each(["bun", "node"] as const)("%s", (runtime) => {
 });
 
 it("the calls these tests make reach no gateway but the test's: without an address the engine's default is named, and not asked", async () => {
-  const got = await ask("node", null, { AVG_GATEWAY_URL: undefined }, ".env", ["127.0.0.1:5198"]);
+  const got = await ask("node", null, { AVG_GATEWAY_URL: undefined }, ".env", [new URL(DEFAULT_GATEWAY_URL).host]);
   expect(got.said.gateway).toBe("not asked: on this machine, and not the test's");
 }, LONG);
 

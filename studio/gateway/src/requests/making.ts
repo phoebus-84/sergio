@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------------------
 // A unit is made whole or not at all, so its key can be told which: the unit
 // about to be made, before it is (`unitStarts`); then that nothing is left of
-// it, when its making failed (`notMade`), and the same request makes it. What
+// it, when its making failed (`notMade`), and the key is let go (ADR-0124). What
 // fails once the unit is there (`onceMade`) is said as such, with its name, and
 // is given again: no request with that key makes it twice.
 // ---------------------------------------------------------------------------

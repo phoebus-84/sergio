@@ -15,7 +15,7 @@ test("the lock is flock on the machine, its folder made, ~ left to the shell", (
   assert.equal(lockCommand("~/ai/generation.lock", 900), "mkdir -p ~/ai && exec flock -x -w 900 ~/ai/generation.lock sh -c 'echo locked; exec cat >/dev/null'");
 });
 
-test("a held lock makes the next one wait, and releasing lets it through", { skip }, async () => {
+test("a held lock makes the next one wait, and releasing lets it through", { skip }, async (t) => {
   const exec = localShell();
   const file = lockPath();
   const first = await holdLock(exec, "gpu-box", file);
@@ -23,6 +23,11 @@ test("a held lock makes the next one wait, and releasing lets it through", { ski
   const waiting = holdLock(exec, "gpu-box", file).then((l) => {
     second = true;
     return l;
+  });
+  // whatever fails below: a session left holding would keep this process alive
+  t.after(async () => {
+    await first.release();
+    await (await waiting).release();
   });
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(second, false, "the second waits while the first holds it");
@@ -32,12 +37,12 @@ test("a held lock makes the next one wait, and releasing lets it through", { ski
   await next.release();
 });
 
-test("a lock held past the wait fails with lock-failed", { skip }, async () => {
+test("a lock held past the wait fails with lock-failed", { skip }, async (t) => {
   const exec = localShell();
   const file = lockPath();
   const held = await holdLock(exec, "gpu-box", file);
+  t.after(() => held.release());
   await assert.rejects(holdLock(exec, "gpu-box", file, { waitSeconds: 0 }), (e: Error & { code?: string }) => e.code === "lock-failed" && /stayed held by another job for 0 s/.test(e.message));
-  await held.release();
 });
 
 test("an unreachable machine cannot be locked", async () => {

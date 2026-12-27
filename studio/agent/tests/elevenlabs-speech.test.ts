@@ -10,7 +10,7 @@
 // @av/elevenlabs' profile; the voice id is a made-up one.
 // ---------------------------------------------------------------------------
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,6 +21,9 @@ import { parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journ
 import { validateWordTiming } from "@studio/contracts/src/word-timing.mjs";
 import { elevenLabsStatus } from "../src/capability-status.js";
 import { elevenLabsSpeechTerms } from "../src/elevenlabs-speech.js";
+
+// Loaded here, not in the first test, whose time it would take.
+beforeAll(async () => { await import("../src/capability-tools.js"); }, 60_000);
 
 const REF = { channel: "sample-channel", series: "sample-series", episode: "ep" };
 const VOICE = "fakeVoiceId0001";

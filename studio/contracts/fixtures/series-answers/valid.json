@@ -51,14 +51,49 @@
         "series": "tides",
         "slug": "first-light",
         "title": "First light",
-        "description": "The harbour wakes."
+        "description": "The harbour wakes.",
+        "approach": {
+          "sound": {
+            "music": "none"
+          }
+        }
       },
       "identity": {
         "slug": "first-light",
         "title": "First light",
         "createdAt": "2026-12-10T10:00:00.000Z"
       },
+      "approach": {
+        "picture": {
+          "value": {
+            "sources": [
+              "stock",
+              "graphics"
+            ],
+            "mostly": "stock"
+          },
+          "from": "series"
+        },
+        "sound": {
+          "voice": {
+            "value": "cloned",
+            "from": "series"
+          },
+          "music": {
+            "value": "none",
+            "from": "episode"
+          },
+          "effects": null,
+          "ambience": null
+        },
+        "direction": {
+          "value": "Short sentences, long pictures.",
+          "from": "series"
+        }
+      },
+      "approachUnread": [],
       "problems": [],
+      "problemsLeft": 0,
       "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     },
     {
@@ -72,6 +107,12 @@
       "description": null,
       "manifest": null,
       "identity": null,
+      "approach": {
+        "picture": null,
+        "sound": null,
+        "direction": null
+      },
+      "approachUnread": [],
       "problems": [
         {
           "file": "episode.json",
@@ -89,6 +130,153 @@
           "message": "there is no .workspace/metadata.json"
         }
       ],
+      "problemsLeft": 0,
+      "hash": null
+    },
+    {
+      "unit": {
+        "channel": "harbour",
+        "series": "tides",
+        "episode": "first-light"
+      },
+      "level": "episode",
+      "title": "First light",
+      "description": "The harbour wakes.",
+      "manifest": {
+        "version": 1,
+        "channel": "harbour",
+        "series": "tides",
+        "slug": "first-light",
+        "title": "First light",
+        "description": "The harbour wakes.",
+        "approach": {
+          "sound": {
+            "music": "none"
+          }
+        }
+      },
+      "identity": {
+        "slug": "first-light",
+        "title": "First light",
+        "createdAt": "2026-12-10T10:00:00.000Z"
+      },
+      "approach": {
+        "picture": null,
+        "sound": {
+          "voice": null,
+          "music": {
+            "value": "none",
+            "from": "episode"
+          },
+          "effects": null,
+          "ambience": null
+        },
+        "direction": null
+      },
+      "approachUnread": [
+        "series"
+      ],
+      "problems": [
+        {
+          "file": "series.json",
+          "code": "unreadable",
+          "message": "series.json: it does not parse"
+        },
+        {
+          "file": "episode.json",
+          "code": "invalid",
+          "path": "$.approach.picture.mostly",
+          "message": "episode.json: $.approach.picture.mostly must be one of footage, stock"
+        }
+      ],
+      "problemsLeft": 119995,
+      "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
+  "SeriesManifestAnswer": [
+    {
+      "unit": {
+        "channel": "harbour",
+        "series": "tides"
+      },
+      "level": "series",
+      "title": "Tides",
+      "description": "What the sea does.",
+      "manifest": {
+        "version": 1,
+        "channel": "harbour",
+        "slug": "tides",
+        "title": "Tides",
+        "description": "What the sea does.",
+        "approach": {
+          "picture": {
+            "sources": [
+              "stock",
+              "graphics"
+            ],
+            "mostly": "stock"
+          },
+          "sound": {
+            "voice": "cloned"
+          },
+          "direction": "Short sentences, long pictures."
+        }
+      },
+      "approach": {
+        "picture": {
+          "value": {
+            "sources": [
+              "stock",
+              "graphics"
+            ],
+            "mostly": "stock"
+          },
+          "from": "series"
+        },
+        "sound": {
+          "voice": {
+            "value": "cloned",
+            "from": "series"
+          },
+          "music": null,
+          "effects": null,
+          "ambience": null
+        },
+        "direction": {
+          "value": "Short sentences, long pictures.",
+          "from": "series"
+        }
+      },
+      "approachUnread": [],
+      "problems": [],
+      "problemsLeft": 0,
+      "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "unit": {
+        "channel": "harbour",
+        "series": "tides"
+      },
+      "level": "series",
+      "title": null,
+      "description": null,
+      "manifest": null,
+      "approach": {
+        "picture": null,
+        "sound": null,
+        "direction": null
+      },
+      "approachUnread": [
+        "series"
+      ],
+      "problems": [
+        {
+          "file": "series.json",
+          "code": "unreadable",
+          "message": "series.json: it is not a regular file"
+        }
+      ],
+      "problemsLeft": 0,
       "hash": null
     }
   ],
@@ -367,6 +555,14 @@
       "description": "",
       "request": "# Request\n\nThe harbour at dawn.",
       "pipeline": "pipeline: series-production\n"
+    },
+    {
+      "title": "Neap",
+      "approach": {
+        "sound": {
+          "music": "none"
+        }
+      }
     }
   ],
   "EpisodeManifestChange": [
@@ -379,6 +575,43 @@
     {
       "set": {
         "description": ""
+      }
+    },
+    {
+      "expectedHash": null
+    },
+    {
+      "set": {
+        "approach": {
+          "sound": {
+            "music": null
+          },
+          "direction": "Quiet."
+        }
+      }
+    },
+    {
+      "set": {
+        "approach": null
+      }
+    }
+  ],
+  "SeriesManifestChange": [
+    {
+      "set": {
+        "approach": {
+          "picture": {
+            "sources": [
+              "stock"
+            ]
+          }
+        }
+      },
+      "expectedHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "set": {
+        "approach": null
       }
     },
     {
@@ -456,6 +689,48 @@
       "details": {
         "expectedHash": null,
         "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "error": "bad-manifest",
+      "message": "the approach does not hold",
+      "correlationId": "8f14e45f-ceea-467f-9575-2f6c1b0a9d11",
+      "details": {
+        "problems": [
+          {
+            "code": "mostly-not-a-source",
+            "path": "$.approach.picture.mostly",
+            "message": "\"stock\" is not one of the sources named: footage"
+          }
+        ]
+      }
+    },
+    {
+      "error": "operator",
+      "message": "episode.json is where a person's settings are read",
+      "correlationId": "8f14e45f-ceea-467f-9575-2f6c1b0a9d11",
+      "details": {
+        "path": "harbour/series/tides/episodes/first-light/episode.json"
+      }
+    }
+  ],
+  "SeriesManifestRefusal": [
+    {
+      "error": "bad-unit",
+      "message": "harbour is a channel: it has no approach, each of its series says its own",
+      "correlationId": "8f14e45f-ceea-467f-9575-2f6c1b0a9d11",
+      "details": {
+        "level": "channel",
+        "unit": "harbour"
+      }
+    },
+    {
+      "error": "revision-conflict",
+      "message": "series.json changed since it was read",
+      "correlationId": "8f14e45f-ceea-467f-9575-2f6c1b0a9d11",
+      "details": {
+        "expectedHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "hash": null
       }
     }
   ],

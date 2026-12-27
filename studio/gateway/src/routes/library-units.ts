@@ -106,7 +106,7 @@ export function registerLibraryCreationRoutes(app: FastifyInstance, options: Lib
 
   app.post("/api/channels/:channel/series", {
     schema: {
-      description: "Make a series in a channel the listing shows, with a name (`slug`) and a `title`; `description`, `pipeline` (the text of a pipeline.yaml) and `style` optional. Never overwrites: a name taken is 409 name-taken; a channel that is not there, or a film, 404 CHANNEL_NOT_FOUND. Answers 201 SeriesCreated in library-answers.schema.json.",
+      description: "Make a series in a channel the listing shows, with a name (`slug`) and a `title`; `description`, `pipeline` (the text of a pipeline.yaml), `style` and `approach` (how its episodes are meant to be made: film.schema.json's Approach, ADR-0082) optional. Never overwrites: a name taken is 409 name-taken; a channel that is not there, or a film, 404 CHANNEL_NOT_FOUND. Answers 201 SeriesCreated in library-answers.schema.json.",
       tags: ["library"],
     } as any,
   }, async (request, reply) => {

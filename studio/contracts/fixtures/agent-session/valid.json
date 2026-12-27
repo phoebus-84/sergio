@@ -63,6 +63,12 @@
       "entry": { "id": "01M9FPAF800000000000000000", "at": "2026-12-10T10:00:00.000Z", "kind": "person", "text": "Make the opening shorter.", "references": [] },
       "handedOver": false,
       "failure": { "id": "01M9FPAGPW0000000000000001", "at": "2026-12-10T10:00:01.500Z", "kind": "turn-end", "outcome": "failed", "answers": "01M9FPAF800000000000000000", "error": "Claude did not take the message: no credentials" }
+    },
+    {
+      "entry": { "id": "01M9FPAF800000000000000000", "at": "2026-12-10T10:00:00.000Z", "kind": "person", "text": "Make the opening shorter.", "references": [] },
+      "handedOver": false,
+      "failure": { "id": "01M9FPAGPW0000000000000001", "at": "2026-12-10T10:00:01.500Z", "kind": "turn-end", "outcome": "failed", "answers": "01M9FPAF800000000000000000", "error": "Claude did not take the message: no credentials" },
+      "requestKey": "kept"
     }
   ],
   "AgentStopAnswer": [
