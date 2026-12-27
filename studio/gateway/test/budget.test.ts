@@ -1,9 +1,10 @@
-import { describe, it, expect, beforeEach, afterAll } from "vitest";
+import { describe, it, expect, beforeEach, afterAll, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { resolve, join } from "node:path";
 import Fastify from "fastify";
 import { buildBudgetReport, registerBudgetRoutes } from "../src/routes/budget.js";
 import { reserveSpend, settleSpend } from "@studio/contracts/src/budget.mjs";
+import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
 
 const TMP = resolve(".test-tmp/budget");
 const REF = { channel: "acme", series: "s1", episode: "ep-01" };
@@ -204,6 +205,46 @@ describe("budget", () => {
       await server.close();
       expect(res.statusCode).toBe(403);
       expect((await buildBudgetReport(TMP, REF)).reservedMicros).toBe(250_000);
+    });
+
+    const LEVELS = [["episode", "acme/series/s1/episodes/ep-01/settings.yaml"], ["series", "acme/series/s1/settings.yaml"], ["channel", "acme/settings.yaml"]] as const;
+    it.each(LEVELS)("the %s's settings that cannot be read are one code, with the file, from the budget and from a release", async (level, file) => {
+      const id = await reserve(250_000);
+      await fs.writeFile(join(TMP, file), "budget: 5\n");
+      const before = await fs.readFile(join(episodeDir, "journal/events.jsonl"), "utf-8");
+      const server = await app("operator");
+      const asked = await server.inject({ method: "GET", url: url(id).replace(/\/reservations.*/, "") });
+      const release = await server.inject({ method: "POST", url: url(id), payload: {} });
+      await server.close();
+      for (const res of [asked, release]) {
+        expect([res.statusCode, validateGatewayError(res.json())]).toEqual([500, []]);
+        expect(res.json()).toMatchObject({ error: "BUDGET_UNREADABLE", details: { level, file }, message: expect.stringContaining(file) });
+        expect(res.json().retryable).toBeUndefined();
+        expect(res.body).not.toContain(TMP);
+      }
+      expect(await fs.readFile(join(episodeDir, "journal/events.jsonl"), "utf-8")).toBe(before);
+    });
+
+    it("a ledger that cannot be read is the same code, and one that is busy another, which may be asked again", async () => {
+      const id = await reserve(250_000);
+      const journal = join(episodeDir, "journal/events.jsonl");
+      const held = await fs.readFile(journal, "utf-8");
+      const server = await app("operator");
+      const release = async () => (await server.inject({ method: "POST", url: url(id), payload: {} }));
+      await fs.appendFile(journal, "{\n");
+      const broken = await release();
+      expect([broken.statusCode, broken.json().error, broken.json().details, broken.json().retryable]).toEqual([500, "BUDGET_UNREADABLE", { level: "episode", file: "acme/series/s1/episodes/ep-01/journal/events.jsonl" }, undefined]);
+      await fs.writeFile(journal, held);
+      const lock = join(episodeDir, ".locks", `${Buffer.from("budget").toString("base64url")}.lock`);
+      await fs.mkdir(join(episodeDir, ".locks"), { recursive: true });
+      await fs.writeFile(lock, JSON.stringify({ token: "another", resource: "budget", expiresAt: new Date(Date.now() + 600_000).toISOString() }));
+      // Its wait passes at once: each look at the clock is a second later.
+      let now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 1000));
+      const busy = await release().finally(() => clock.mockRestore());
+      await server.close();
+      expect([busy.statusCode, busy.json().error, busy.json().retryable, busy.json().details]).toEqual([503, "BUDGET_UNAVAILABLE", true, undefined]);
+      expect(await fs.readFile(journal, "utf-8")).toBe(held);
     });
 
     it("refuses a reservation that is already closed", async () => {

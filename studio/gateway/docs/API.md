@@ -675,8 +675,8 @@ of their episodes ([ADR-0118](../../../docs/adr/0118-a-series-and-a-channel-have
 in a journal and a store like a unit's. In a line, an entry and an event the
 channel itself is `<channel>/_/_` and the series itself `<channel>/<series>/_`.
 Neither is a unit: the unit's address with those names is refused `400` as
-before, and their journal takes `file-changed`, `step-undone`, `step-dropped` and
-`space-freed` lines, never a spend's, a run's or a stage's.
+before, and their journal takes `file-changed`, `step-undone`, `step-dropped`,
+`step-finished` and `space-freed` lines, never a spend's, a run's or a stage's.
 
 | Route | |
 |---|---|
@@ -1380,7 +1380,8 @@ sentence `stateReason`, a stage carries:
   has not completed), `attendance` (a person has to take it), `review` (a
   review is outstanding, on a stage it depends on or on its own work, or the
   review gate could not be asked), `budget` (no budget guard, or the guard
-  refuses), `stale` (what it was built on changed after it ran),
+  refuses: `budgetRefusal` then has the ledger's own code, `BUDGET_EXHAUSTED`, or
+  `BUDGET_UNREADABLE` with the `level` and the `file` a person has to mend), `stale` (what it was built on changed after it ran),
   `retry-limit` (a failed stage that may not be retried), `spec-sent-back` (it
   is built from a spec a person sent back, ADR-0107). Absent when
   nothing holds it, and when the stages follow a series episode's files
@@ -1448,7 +1449,7 @@ A spec-driven episode's stages follow its files (`source: "files"`) and no claim
 completes them, so its status says where that review stands in the stage's
 `review`: `state` (`unreviewed`, `requested`, `approved`, `rejected`, `changed`,
 `invalid`, `unverifiable`), the last `decision` with its `at`, `origin` and
-`note`, a `reason`, `reviewOf`, what to send back with a decision, and `files`,
+`note`, a `reason` with its `reasonCode` and the engine's own words alone in `detail`, `reviewOf`, what to send back with a decision, and `files`,
 each with its revision as the file routes answer it: a client shows the spec at
 that revision and sends that `reviewOf`. The status is asked again when the two
 differ. A spec nobody was asked about is `completed` when its file is; one that
@@ -1458,14 +1459,16 @@ was sent back, asked about, or changed since it was decided on is
 A spec changed after a decision writes no line in the journal: it is said as
 `review.invalidated` (`unit`, `stageId`, `code`, `changed` or `invalid`,
 `decision?`, `at?`, `reason`). A decision on a spec with placeholders left, or
-that does not load, is `blocked` with the reason.
+that does not load, is `blocked` with the reason and `reasonCode: "unfinished"`; one
+on a stage that a run holds for a moment is `blocked`, `stage-held`: it may be sent again.
 
 **A spec sent back holds the building of its episode**
 ([ADR-0107](../../../docs/adr/0107-a-spec-sent-back-holds-the-building-of-its-episode.md)) until a
 person approves it: an edit of the spec, a request for its review, the agent's approval, another
 pipeline or another name for the episode does not free it. While it holds, the status' `data` and its
 `spec` stage have `hold` (`SpecHold` of the contracts): `code` `spec-sent-back`, `unit`, `stage`,
-`origin` (`human`), `at`, `note?`, `reviewOf?`, the `stages` and the `tools` held, and `message`, a
+`origin` (`human`), `at`, `note?`, `reviewOf?`, the `stages` and the `tools` held, `lapsed?`, why an approval given since does not
+count (`{ why: "unverified" }`, or `{ why: "renamed", as }`: the spec's `episodeRef` has then to name the episode as it is now before it can be approved), and `message`, a
 sentence to show. A client offers no build then, and says why.
 
 - `POST …/stages/spec/approve`, with the operator's key and the hold's `reviewOf`, frees it. It is taken
@@ -1583,6 +1586,12 @@ it: it is a record. The bodies are closed: a field they do not have is `400
 bad-input`. A note (`PATCH`), an episode's or a film's, takes `tags`, `notes`, `licence`,
 `origin`, `scene` and `shot`, never what the ingest found. On a film's own unit (`_/_`) it is the film's log; a scene's or a shot's
 is `400 bad-unit`.
+
+A file that is no media does not stop the others, on an episode and on a film alike: the answer is `201` with
+`refused`, each such file by its place in `files` and its name, with `error` `unreadable-media` and why. When none came
+in it is `422 unreadable-media`, the same list in `details.refused`. Any other refusal (a file that is not there, `404 missing-file`) ends the request where it is met and is the
+whole answer: files of no media met before it are not said, and those that came in stay in. With no FFprobe on the gateway's machine no file can be told, and the
+answer is `503 FFMPEG_UNAVAILABLE`.
 
 ### A unit's review threads (authenticated)
 
@@ -2159,7 +2168,8 @@ journal, the records and the kept versions, so it is the same after a restart.
 
 - **A generation**: `run`, `asset`, `kind`, `tool`, `by` (`human` or `agent`),
   `at`, `endedAt`, `state` (`running`, `completed`, `failed`, `cancelled`, or
-  `unknown`: it began, and whoever ran it is gone with no word), `error`,
+  `unknown`: it began, whoever ran it is gone with no word, and no line of the journal says
+  that the asset was put in place whole), `afterStop`, `error`,
   `prompt` (`text`; `path` and `textRevision`, the file and the version of it
   that is that text; `revision`, when this run wrote it; `keptId` when the file holds another
   now), `params`, `seed`,
@@ -2179,7 +2189,8 @@ journal, the records and the kept versions, so it is the same after a restart.
   `record` beside it, said the same way. It has its number in the run, `result`, its `seed`, what was
   `reserved` and `settled` for it, and `choosable`: whether it can be put in place.
 - **After the gateway stopped with no time to end a run**, that run reads `running` until its name's lease is over (30 s at
-  most), then `unknown`. Meanwhile `{unit}/tool-runs` does not have it, a new run of the asset is taken (`202`), and
+  most), then `unknown`; or `completed`, where the journal says that the asset's file was put in place with its record, or that the step was finished, and nothing of the run is `unfinished`: `afterStop` then says by whom (`by`, null when no line does) and how many results had been `asked`, `endedAt` when, and
+  `settled` stays null while what was put aside is open. It is not a lost one to make again; that the file was taken away by hand since is told by its result's `inPlace`, not by `state`. Meanwhile `{unit}/tool-runs` does not have it, a new run of the asset is taken (`202`), and
   choosing a result of the asset is refused, `409 TOOL_RUNNING`, `retryable`.
 - **Several results of one run** (`count` of `pva_generate_image`) are one generation: `results`
   has each that was made, the first in place unless another was chosen, and `notMade` each that was not, with why.
@@ -2207,7 +2218,7 @@ journal, the records and the kept versions, so it is the same after a restart.
 
 The last three are also at a series' address and a channel's, for a step of its own files.
 Each is one step of the history (ADR-0106): every file or none, each change with its line in the
-journal under the `step` answered, and a line that says what it was, `result-chosen` or `step-undone`; a step dropped has one too, `step-dropped`.
+journal under the `step` answered, and a line that says what it was, `result-chosen` or `step-undone`; a step dropped has one too, `step-dropped`, and one finished after a stop, `step-finished`, with who finished it.
 
 - **Choosing** puts a result in place with its record. `result` is its number in the run, 1 when it is not
   said; `expectedRevision` the asset's `revision` as the listing said it, null for no file. What it takes the

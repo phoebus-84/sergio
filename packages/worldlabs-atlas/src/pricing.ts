@@ -27,18 +27,10 @@ export const CREDITS_PER_USD = 1000;
  * `atlasGenerate.perView` is this package's guess at how a render is
  * metered, per target camera: the rate card may say otherwise.
  */
-export type PriceKey =
-  | "images2PosedRGBD"
-  | "posedImages2Splats.draft"
-  | "posedImages2Splats.refined"
-  | "splats2Mesh"
-  | "atlasGenerate.perView"
-  | "atlasChisel"
-  | "atlasTextToImage";
-
-export const PRICE_KEYS: readonly PriceKey[] = [
+export const PRICE_KEYS = [
   "images2PosedRGBD", "posedImages2Splats.draft", "posedImages2Splats.refined", "splats2Mesh", "atlasGenerate.perView", "atlasChisel", "atlasTextToImage",
-];
+] as const;
+export type PriceKey = (typeof PRICE_KEYS)[number];
 
 /** "Refined (the default): 5,000 credits ($5). Draft, with refine: false: 500 credits ($0.50)." (Posed images to splats, 2026-11-25) */
 export const PUBLISHED_CREDITS: Readonly<Partial<Record<PriceKey, number>>> = {

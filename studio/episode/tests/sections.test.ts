@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { NoBrowserError } from "@av/remotion-composer";
 import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
 import { putFile, putMade, takeAway } from "@studio/contracts/src/guarded-write.mjs";
 import { validateEpisodeSections } from "@studio/contracts/src/episode-sections.mjs";
@@ -448,6 +449,12 @@ describe("a render that does not end well", () => {
     expect(failed[0]!.message).toMatch(/the episode changed while it was drawn: the picture or clip assets\/images\/saucer\.png is not the file/);
     expect(kept()).toEqual(before);
     expect((await one("cat")).state).toBe("stale");
+  });
+
+  it("that has no browser to be drawn with says it by the code, and what to do", async () => {
+    const open = async () => { throw new NoBrowserError("not-fetched", `could not be fetched into ${dir()}`); };
+    const { failed } = await render({ sections: ["cat"], force: true, open });
+    expect(failed).toEqual([{ id: "cat", message: expect.stringMatching(/^the headless Chrome .+ connect the machine to the internet/), refusal: { code: "no-browser", why: "not-fetched" } }]);
   });
 
   it("stopped as the file is given its name, its record is there already, and the old file keeps its own", async () => {

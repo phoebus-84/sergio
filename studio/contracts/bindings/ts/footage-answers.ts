@@ -112,6 +112,17 @@ export interface FootageIngest {
   proxy?: boolean;
 }
 
+export interface FootageRefused {
+  /** Its place in the `files` asked, from 0: two may have one name. */
+  index: number;
+  /** Its name, without the folder it is in. */
+  file: string;
+  /** It is no media that can be read: a text under a clip's name, a file cut short. */
+  error: "unreadable-media";
+  /** Why, a sentence to show. */
+  message: string;
+}
+
 export interface FootageIngested {
   results: {
     clip: FootageClip;
@@ -122,6 +133,8 @@ export interface FootageIngested {
     made?: string[];
     missing?: string[];
   }[];
+  /** Absent when every file came in. */
+  refused?: FootageRefused[];
 }
 
 export interface FootageNote {
