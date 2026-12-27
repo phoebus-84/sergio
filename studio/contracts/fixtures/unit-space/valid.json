@@ -84,6 +84,15 @@
           "how": "Without them no edit of the cut can be undone"
         }
       },
+      "sections": {
+        "files": 0,
+        "bytes": 0,
+        "citedByCut": null,
+        "again": {
+          "possible": true,
+          "how": "A section is made again by rendering it: no money, and the time its render takes on this machine"
+        }
+      },
       "turnRecords": {
         "files": 1,
         "bytes": 1000,
@@ -123,7 +132,7 @@
     {
       "unit": "lessons/sources/harbour",
       "level": "source",
-      "bytes": 0,
+      "bytes": 5242880,
       "keptVersions": {
         "count": 0,
         "bytes": 0,
@@ -185,6 +194,15 @@
           "how": "Without them no edit of the cut can be undone"
         }
       },
+      "sections": {
+        "files": 6,
+        "bytes": 5242880,
+        "citedByCut": null,
+        "again": {
+          "possible": true,
+          "how": "A section is made again by rendering it: no money, and the time its render takes on this machine"
+        }
+      },
       "turnRecords": {
         "files": 0,
         "bytes": 0,
@@ -228,7 +246,8 @@
         "previews": false,
         "mediaIndex": false,
         "proxies": false,
-        "mediaMeasures": false
+        "mediaMeasures": false,
+        "sections": false
       },
       "bytes": 3000,
       "keptVersions": {
@@ -267,6 +286,7 @@
       "mediaIndex": null,
       "proxies": null,
       "mediaMeasures": null,
+      "sections": null,
       "note": "No undo brings it back",
       "strays": [
         {
@@ -287,7 +307,8 @@
         "previews": true,
         "mediaIndex": true,
         "proxies": true,
-        "mediaMeasures": false
+        "mediaMeasures": false,
+        "sections": false
       },
       "bytes": 3500,
       "keptVersions": {
@@ -362,6 +383,7 @@
         }
       },
       "mediaMeasures": null,
+      "sections": null,
       "note": "No undo brings it back",
       "run": "space_01KCAW2Q000000000000000001",
       "stopped": false,
@@ -381,6 +403,10 @@
       "previews": true,
       "mediaIndex": true,
       "proxies": true
+    },
+    {
+      "dryRun": true,
+      "sections": true
     }
   ],
   "SpaceRefusal": [

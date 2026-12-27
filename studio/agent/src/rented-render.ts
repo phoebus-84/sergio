@@ -41,7 +41,7 @@ import {
   DEFAULT_REPO_ROOT, LOCAL as LOCAL_HOST, localGit, prepareRentedEngine, remotionRecipe, rentedTarget, sharedRenderer,
   type PreparedEngine, type SharedRendererOptions, type SharedRenderResult,
 } from "@av/render-worker";
-import { decideEditTimeline, EDIT_TIMELINE_PATH, renderEpisode, requireSheetReview, type EpisodeRender, type EpisodeRenderOptions } from "@studio/episode";
+import { decideEditTimeline, EDIT_TIMELINE_PATH, renderCacheOf, renderEpisode, requireSheetReview, type EpisodeRender, type EpisodeRenderOptions } from "@studio/episode";
 import type { SpecHold } from "@studio/runtime/spec-hold";
 import { heldBySpec } from "./spec-hold.js";
 import { studioEnvironment } from "./config.js";
@@ -113,6 +113,7 @@ export function preflightEpisodes(jobs: EpisodeJob[], options: { profile?: strin
         continue;
       }
       requireSheetReview(job.dir, build, decision, null, "review");
+      renderCacheOf(job.dir); // a link there is refused by the render: said before a machine is paid for
       const { durationInFrames, fps } = decision.timeline;
       ready.push({ ...job, seconds: Math.max(1, Math.ceil(durationInFrames / fps)) });
     } catch (e) {

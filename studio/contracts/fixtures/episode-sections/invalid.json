@@ -1,0 +1,7 @@
+[
+  {"name": "a section that does not say why", "definition": "EpisodeSections", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/sections/2/reasons"}]},
+  {"name": "a state there is not", "definition": "EpisodeSections", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/sections/1/state", "value": "fresh"}]},
+  {"name": "a file that is not in the folder of the sections", "definition": "EpisodeSections", "base": 0, "code": "pattern", "patch": [{"op": "replace", "path": "/sections/1/file/path", "value": "output/current.mp4"}]},
+  {"name": "a section of no frames", "definition": "EpisodeSections", "base": 0, "code": "minimum", "patch": [{"op": "replace", "path": "/sections/1/duration", "value": 0}]},
+  {"name": "a section with a field there is not", "definition": "EpisodeSections", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/sections/0/place", "value": 1}]}
+]
