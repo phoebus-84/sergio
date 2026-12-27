@@ -61,6 +61,8 @@ export const ErrorCode = {
   // A review thread, or a message of it, that the episode does not hold.
   THREAD_NOT_FOUND: "THREAD_NOT_FOUND",
   MESSAGE_NOT_FOUND: "MESSAGE_NOT_FOUND",
+  /** Other words for a message of a thread, sent with another credential than its author's (ADR-0080). */
+  NOT_THE_AUTHOR: "NOT_THE_AUTHOR",
 
   // A request Fastify or one of its plugins refused with a status of its own
   FORBIDDEN: "FORBIDDEN",
