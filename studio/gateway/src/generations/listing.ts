@@ -39,7 +39,7 @@ import { resultsOfRun } from "@studio/contracts/src/generation-results.mjs";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { stepsLock } from "@studio/contracts/src/step-record.mjs";
 import { unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
-import { JournalUnreadable, stepOfEvent, type JournalEvent, type JournalIndex, type JournalReader } from "../journal/reader.js";
+import { JournalReplaced, JournalUnreadable, begunAgain, stepOfEvent, type JournalEvent, type JournalIndex, type JournalReader } from "../journal/reader.js";
 import { planTexts, type PlanText } from "./plan-texts.js";
 import { isSpend, ledgersOf, linesOfSteps, type Line } from "./spends.js";
 import { unfinishedOf } from "./unfinished.js";
@@ -63,6 +63,9 @@ export interface ListingQuery {
 
 /** `before` names a place the journal does not hold. */
 export class NoSuchPlace extends Error {}
+
+/** The unit's folder is gone. */
+export class NoSuchUnit extends Error {}
 
 const STARTED = "tool-run-started";
 /** The kinds of line a run is met by. */
@@ -411,21 +414,33 @@ class Run {
 
 const CURSOR = /^(evt_[0-9A-HJKMNP-TV-Z]{26})#([0-9]+)\+([0-9]+)$/;
 
-/** A page of a unit's generations. Throws JournalUnreadable when the unit's journal cannot be read, NoSuchPlace when it does not hold `before`. */
-export async function listGenerations(options: ListingOptions, ref: UnitRef, { asset, kind, limit, before }: ListingQuery): Promise<Generations> {
+/**
+ * A page of a unit's generations, begun again once when a journal it is read
+ * from was replaced meanwhile. Throws JournalUnreadable when the unit's
+ * journal cannot be read, NoSuchPlace when it does not hold `before`,
+ * NoSuchUnit when the unit is no longer there.
+ */
+export function listGenerations(options: ListingOptions, ref: UnitRef, query: ListingQuery): Promise<Generations> {
+  return begunAgain((last) => listOnce(options, ref, query, last));
+}
+
+async function listOnce(options: ListingOptions, ref: UnitRef, { asset, kind, limit, before }: ListingQuery, last: boolean): Promise<Generations> {
   const { root, reader } = options;
-  const dir = unitFolder(root, ref)!;
+  const dir = unitFolder(root, ref);
+  if (dir === null) throw new NoSuchUnit();
+  const above = ledgersOf(root, ref).filter(({ unit }) => unitKeyOf(unit) !== unitKeyOf(ref));
   const files = new UnitFiles(root, dir, (file) => options.hashOf(file), (await stepsLock(dir)) !== null);
   const answer: Generations = { unit: unitKeyOf(ref), generations: [], assets: [], earlier: null, malformed: 0, unread: [], unfinished: await unfinishedOf(root, ref) };
   const index = await reader.current(join(dir, JOURNAL_RELATIVE_PATH));
+  if (!index && unitFolder(root, ref) === null) throw new NoSuchUnit();
   answer.malformed = index?.malformed ?? 0;
   const ledgers: JournalIndex[] = [];
-  for (const unit of ledgersOf(root, ref).slice(1)) {
+  for (const { unit, file } of above) {
     try {
-      const ledger = await reader.current(join(unitFolder(root, unit)!, JOURNAL_RELATIVE_PATH));
+      const ledger = await reader.current(file);
       if (ledger) ledgers.push(ledger);
     } catch (error) {
-      if (!(error instanceof JournalUnreadable)) throw error;
+      if (!(error instanceof JournalUnreadable) || (error instanceof JournalReplaced && !last)) throw error;
       answer.unread.push(unitKeyOf(unit));
     }
   }
@@ -438,10 +453,12 @@ export async function listGenerations(options: ListingOptions, ref: UnitRef, { a
   let looked = 0;
   let weighed = 0;
 
-  /** A run's lines as its journal is now. */
-  const linesNow = async (name: string): Promise<Line[] | null> => {
+  /** A run's lines as its journal is now. One that no longer holds the line the run was met by is another journal, and the page is not told from both. */
+  const linesNow = async ({ run, line: met }: Met): Promise<Line[]> => {
     const now = await reader.current(join(dir, JOURNAL_RELATIVE_PATH));
-    return now ? (await linesOfSteps(reader, now, [name])).get(name)! : null;
+    const lines = now ? (await linesOfSteps(reader, now, [run])).get(run)! : [];
+    if (!lines.some(({ offset, event }) => offset === met.offset && event.id === met.event.id)) throw new JournalReplaced("it changed while it was read");
+    return lines;
   };
 
   /** The runs these are, whole, onto the page; true once it is full, `earlier` then saying where to go on. */
@@ -454,7 +471,7 @@ export async function listGenerations(options: ListingOptions, ref: UnitRef, { a
       const over = (of: readonly Line[]) => of.some(({ event }) => event.type === "tool-run");
       const held = !over(lines) && (live !== null || await isNameHeld(root, runName(name)));
       // Nobody is at work on it, and the journal as it was read has no end of it: it may have ended since.
-      if (!held && !over(lines) && line.event.type === STARTED) lines = await linesNow(name) ?? lines;
+      if (!held && !over(lines) && line.event.type === STARTED) lines = await linesNow({ run: name, line });
       // An older run met below its newest line was on a page before.
       if (line.event.type !== STARTED && lines.some((one) => one.offset > line.offset && MET_BY.has(one.event.type))) continue;
       const run = new Run(name, lines.map(({ event }) => event), live, held);

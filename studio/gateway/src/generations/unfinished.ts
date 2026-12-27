@@ -10,8 +10,11 @@ import { unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js"
 
 const segment = encodeURIComponent;
 
+/** None in a unit that is not there. */
 export async function unfinishedOf(root: string, ref: UnitRef): Promise<UnfinishedStep[]> {
-  const steps = await unfinishedSteps(root, unitFolder(root, ref)!).catch((error: unknown) => {
+  const dir = unitFolder(root, ref);
+  if (dir === null) return [];
+  const steps = await unfinishedSteps(root, dir).catch((error: unknown) => {
     // Its folder leads out of the unit: nothing of the engine's is there, and what would write there refuses it.
     if (error instanceof EngineFolderRefused) return [];
     throw error;
@@ -24,7 +27,7 @@ export async function unfinishedOf(root: string, ref: UnitRef): Promise<Unfinish
 export async function unfinishedAmong(root: string, units: readonly UnitRef[]): Promise<UnitUnfinished[]> {
   const found: UnitUnfinished[] = [];
   for (const ref of units) {
-    const [first, ...rest] = unitFolder(root, ref) ? await unfinishedOf(root, ref) : [];
+    const [first, ...rest] = await unfinishedOf(root, ref);
     if (first) found.push({ unit: unitKeyOf(ref), steps: [first, ...rest] });
   }
   return found;
