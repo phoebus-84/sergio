@@ -20,6 +20,36 @@ function scratch(t) {
   return dir;
 }
 
+// ── The same checks under npm and under Bun ─────────────────────────────────
+
+// Bun runs the `npm run` inside a script as `bun run`, and Bun 1.2.0's knows
+// no --workspace: `npm run check --workspace x` ran the root's check again.
+test("no script names a workspace in npm's way alone", () => {
+  for (const dir of [".", ...listWorkspaces(ROOT)]) {
+    for (const [name, script] of Object.entries(JSON.parse(read(dir, "package.json")).scripts ?? {})) {
+      assert.doesNotMatch(script, /\bnpm\b[^&|;]*\s(--workspaces?|-ws?)(=|\s|$)/, `${dir}: "${name}" runs in a workspace by its folder (cd <folder> && npm run …)`);
+    }
+  }
+});
+
+const hasBun = spawnSync("bun", ["--version"]).status === 0;
+for (const runner of ["npm", "bun"]) {
+  test(`${runner} run check:contracts runs the contracts' check once, and the root's never`, { skip: runner === "bun" && !hasBun ? "needs bun" : false }, (t) => {
+    const dir = scratch(t);
+    const log = join(dir, "log");
+    const says = (word) => `node say.cjs ${word}`;
+    const say = `require("node:fs").appendFileSync(${JSON.stringify(log)}, process.argv[2] + "\\n");\n`;
+    const contracts = join(dir, "studio", "contracts");
+    mkdirSync(contracts, { recursive: true });
+    for (const folder of [dir, contracts]) writeFileSync(join(folder, "say.cjs"), say);
+    writeFileSync(join(contracts, "package.json"), JSON.stringify({ name: "@studio/contracts", scripts: { check: "npm run one && npm test", one: says("contracts-check"), test: says("contracts-test") } }));
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "scratch", workspaces: ["studio/contracts"], scripts: { check: says("root-check"), test: says("root-test"), "check:contracts": root.scripts["check:contracts"] } }));
+    const run = spawnSync(runner, ["run", "check:contracts"], { cwd: dir, encoding: "utf-8", shell: process.platform === "win32" });
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    assert.deepEqual(readFileSync(log, "utf-8").trim().split("\n"), ["contracts-check", "contracts-test"]);
+  });
+}
+
 // ── One Bun ─────────────────────────────────────────────────────────────────
 
 // With whatever Bun is newest that day, the checks run one Bun and every

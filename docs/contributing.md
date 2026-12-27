@@ -6,8 +6,13 @@ does my code go?", which is the question most changes hinge on.
 Before pushing:
 
 ```bash
-bun run check   # paths + boundaries + typecheck + tests
+bun run check   # paths, boundaries, integrations, contracts, pipelines, docs, types and tests
 ```
+
+`npm run check` does the same. A script of a `package.json` runs in another workspace by its
+folder (`cd studio/contracts && npm run check`), never with npm's `--workspace`: Bun runs the
+`npm run` inside a script as `bun run`, which does not know it. By hand, `npm run <script>
+--workspace <name>` or `bun run --filter <name> <script>`.
 
 ## Adding a reusable package
 
@@ -103,7 +108,7 @@ Use this end-to-end checklist (Blender is the scene-provider example):
 1. Define the provider-neutral input/output semantics. Reuse a capability only
    when its semantics match; source creation, rendering and editing are different.
 2. Add new names to both `studio/contracts/src/vocabulary.mjs` and
-   `schemas/v1alpha1/vocabulary.schema.json`; run `bun run bindings:generate
+   `schemas/v1alpha1/vocabulary.schema.json`; run `npm run bindings:generate
    --workspace @studio/contracts`. Extend `fixtures/vocabulary/valid/bindings.json`
    and add schema fixtures/conformance tests. `bun run check:contracts` verifies
    vocabulary, fixtures and generated bindings (also run by root `check`).
