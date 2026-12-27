@@ -87,11 +87,24 @@ another, or in one started since; a key judged by what was read before its gatew
 went; a mark or a note that cannot be written, the disk full or the folder gone; a pipe, a folder, a
 link or a torn file in a key's place, which starts nothing and is never `freed`.
 
-Open: a gateway that is silent for five minutes, on another machine or suspended, is thought gone, and
-goes on with its work if it wakes (ADR-0103). A key found not begun then says `freed`, and a new one
-has the work done beside it. The time is by each machine's clock and the library's disk, so clocks
-that differ by minutes shorten or lengthen it. On one machine a process that has ended is known by its id,
-and no time is waited for.
+Closed too, as far as clocks agree: a gateway that was silent for five minutes, suspended or cut off
+from the library, while it held a key whose work had not begun. Another may have thought it gone and
+called the key `freed`, so it does not begin when it wakes: it answers `503`, `retryable`, `freed`. It
+looks at its own last beat that reached the disk, once the note is written, and remembers a silence
+that a later beat would hide.
+
+Open:
+
+- **A silence that begins between the note and the unit's own record**, for a message and for a
+  stage's run: the key says that the work was to begin, the record that is written before it says
+  nothing yet, and another gateway that finds this one silent for five minutes says `not-begun`,
+  `freed`. The one that wakes there goes on. The window is the moment between two writes. For any other
+  work the key is `kept` from its note on, so a silence before the provider's call pays for nothing twice.
+- **Clocks.** The five minutes are by each machine's clock. One set back while its gateway is silent, or
+  two that differ by minutes, let a gateway begin that another thought gone.
+- On one machine a process that has ended is known by its id, and no time is waited for, but where
+  that id was given to another process since: the five minutes count there, and the key is answered as
+  one at work until they are over.
 
 ## Consequences
 

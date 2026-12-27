@@ -33,7 +33,7 @@ const points = vi.hoisted(() => ({
   music: { made: 0 },
 }));
 /** What a test does at the disk where the keys are: after a key's file was read, with what it said still to be used, and before one is written. */
-const disk = vi.hoisted(() => ({ read: null as ((file: string) => unknown) | null, write: null as ((file: string) => void) | null }));
+const disk = vi.hoisted(() => ({ read: null as ((file: string) => unknown) | null, write: null as ((file: string) => void) | null, beat: null as (() => void) | null }));
 vi.mock("node:fs/promises", async (original) => {
   const real = await original<typeof import("node:fs/promises")>();
   const keys = (file: unknown): file is string => typeof file === "string" && file.includes("/.requests/");
@@ -47,6 +47,10 @@ vi.mock("node:fs/promises", async (original) => {
     writeFile: async (...given: Parameters<typeof real.writeFile>) => {
       if (keys(given[0])) disk.write?.(given[0]);
       return real.writeFile(...given);
+    },
+    utimes: async (...given: Parameters<typeof real.utimes>) => {
+      if (keys(given[0])) disk.beat?.();
+      return real.utimes(...given);
     },
   };
 });
@@ -132,7 +136,7 @@ function hold(point: Point): () => void {
   point.gate = new Promise((resolve) => { release = resolve; });
   return () => { point.gate = null; release(); };
 }
-afterEach(() => { release(); for (const point of [points.before, points.after]) Object.assign(point, { gate: null, fails: null }); Object.assign(disk, { read: null, write: null }); });
+afterEach(() => { release(); for (const point of [points.before, points.after]) Object.assign(point, { gate: null, fails: null }); Object.assign(disk, { read: null, write: null, beat: null }); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 const FAULT = () => new Error("the disk went away");
 const refused = (code: "CONFLICT" | "GATEWAY_NOT_READY") => () => new GatewayError({ code: ErrorCode[code], message: "Not now." });
@@ -443,6 +447,101 @@ describe("a key whose gateway is gone", () => {
     expect([answer.status, answer.json.error, answer.json.retryable, answer.said]).toEqual([409, "REQUEST_KEY_AT_WORK", true, "kept"]);
     expect(reads).toBeLessThan(20);
     expect(made()).toBe(before);
+  });
+});
+
+describe("a gateway that was silent for as long as it takes to be thought gone", () => {
+  const SILENT = 5 * 60 * 1000;
+  /** Hold the clock: it goes on only when it is told to. */
+  const clock = () => {
+    const from = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"], now: from });
+    return (ms: number) => { vi.setSystemTime(Date.now() + ms); };
+  };
+  /** A request held once its key is taken, and the beats of its key, to be made when a test says. */
+  const taken = async (url: string, body: unknown, key: string) => {
+    const intervals = vi.spyOn(globalThis, "setInterval");
+    const [letGo, came] = [hold(points.before), points.before.came];
+    const answer = post(url, body, { key });
+    await vi.waitFor(() => expect(points.before.came).toBe(came + 1), { timeout: 30_000 });
+    const beats = intervals.mock.calls.filter(([beat, every]) => every === 10_000 && String(beat).includes("beatOf")).map(([beat]) => beat as () => unknown);
+    expect(beats).toHaveLength(1);
+    return { letGo, answer, beat: async () => { await beats[0]!(); } };
+  };
+  const refusedToBegin = (answer: Awaited<ReturnType<typeof post>>, status = 503) =>
+    expect([answer.status, answer.json.error, answer.json.retryable, answer.said], answer.text).toEqual(status === 503 ? [503, "GATEWAY_NOT_READY", true, "freed"] : [500, "INTERNAL", undefined, "freed"]);
+
+  for (const { url, body } of CASES) {
+    it(`${url}: does not begin the work of a key it had taken`, { timeout: 60_000 }, async () => {
+      const [at, key] = [await addressOf(url), newRequestKey()];
+      const pass = clock();
+      const { letGo, answer } = await taken(at, body, key);
+      const after = points.after.came;
+      pass(SILENT);
+      letGo();
+      refusedToBegin(await answer, url.endsWith("/:threadId/messages") ? 500 : 503);
+      expect(points.after.came).toBe(after);
+      expect((await post(at, body, { key })).json.error).toBe("REQUEST_KEY_LET_GO");
+    });
+  }
+
+  const [url, body] = [`${EPISODE}/music/render`, BODIES["music/render"]];
+
+  it("another gateway says the key is freed, a new key does the work, and the first one, awake, does none", { timeout: 60_000 }, async () => {
+    const two = await open();
+    try {
+      const [key, made, had] = [newRequestKey(), points.music.made, new Set(keysAt(folderOf(url)))];
+      const pass = clock();
+      const { letGo, answer } = await taken(url, body, key);
+      const file = join(folderOf(url), ".requests", keysAt(folderOf(url)).find((name) => !had.has(name))!);
+      const record = JSON.parse(readFileSync(file, "utf-8"));
+      writeFileSync(file, JSON.stringify({ ...record, by: { ...record.by, host: "elsewhere", id: "elsewhere" } })); // two gateways of one process know each other
+      pass(SILENT + 60_000);
+      expect((await post(url, body, { key, to: two })).json).toMatchObject({ error: "REQUEST_KEY_UNANSWERED", details: { work: "not-begun", requestKey: "freed" } });
+      points.before.gate = null; // the first stays where it is
+      expect((await post(url, body, { key: newRequestKey(), to: two })).status).toBe(200);
+      letGo();
+      refusedToBegin(await answer);
+      expect(points.music.made).toBe(made + 1);
+    } finally {
+      await two.gateway.stop();
+    }
+  });
+
+  it("a beat made as it wakes, before the request goes on, hides nothing", async () => {
+    const [key, made, pass] = [newRequestKey(), points.music.made, clock()];
+    const { letGo, answer, beat } = await taken(url, body, key);
+    pass(SILENT);
+    await beat();
+    letGo();
+    refusedToBegin(await answer);
+    expect(points.music.made).toBe(made);
+  });
+
+  it("a beat that did not reach the disk is none", async () => {
+    const [key, made, pass] = [newRequestKey(), points.music.made, clock()];
+    const { letGo, answer, beat } = await taken(url, body, key);
+    disk.beat = () => { throw Object.assign(new Error("the disk does not answer"), { code: "EIO" }); };
+    for (let minute = 0; minute < 5; minute++) { pass(60_000); await beat(); }
+    letGo();
+    refusedToBegin(await answer);
+    expect(points.music.made).toBe(made);
+  });
+
+  it("silent while the note was written: another may have looked before it was there, and the work does not begin", async () => {
+    const [key, made, pass] = [newRequestKey(), points.music.made, clock()];
+    disk.write = () => { disk.write = null; pass(SILENT); };
+    refusedToBegin(await post(url, body, { key }));
+    expect(points.music.made).toBe(made);
+  });
+
+  it("one whose beats reached the disk begins, however long its request waited", async () => {
+    const [key, made, pass] = [newRequestKey(), points.music.made, clock()];
+    const { letGo, answer, beat } = await taken(url, body, key);
+    for (let minute = 0; minute < 10; minute++) { pass(60_000); await beat(); }
+    letGo();
+    expect((await answer).status).toBe(200);
+    expect(points.music.made).toBe(made + 1);
   });
 });
 

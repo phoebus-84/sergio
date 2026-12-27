@@ -52,7 +52,7 @@ import { AGENT_SESSION_PATH, SELF, UnitNameError, workspacePath } from "@studio/
 import { REPLAYED_HEADER, REQUEST_KEY_HEADER, REQUEST_KEY_ROUTES, isRequestKey } from "@studio/contracts/src/request-key.mjs";
 import { isWriteTemporary, temporaryFor } from "@studio/contracts/src/write-temporary.mjs";
 import type { RequestKeyErrorCode, RequestKeyRefusal, RequestKeyState, RequestStarted } from "@studio/contracts/bindings/ts/gateway-error.ts";
-import { ErrorCode, refuse as refuseInOneShape } from "../errors/index.js";
+import { ErrorCode, GatewayError, refuse as refuseInOneShape } from "../errors/index.js";
 
 const CHANNEL = "/api/channels/:channel";
 const SERIES = `${CHANNEL}/series/:series`;
@@ -196,6 +196,26 @@ interface Taken extends Kept {
   /** What was asked to be noted so far, in order. */
   noted: Promise<void>;
   beat: NodeJS.Timeout;
+  /** The time its file last had from here, by a beat or a note that reached the disk. */
+  beatAt: number;
+  /** It was once silent for GONE_MS: another gateway may have thought this one gone, whatever beats came since. */
+  silent: boolean;
+}
+
+/** Whether another gateway may have thought this one gone while it held a key: remembered, since the first beat of one that wakes hides it. */
+const wasSilent = (key: Taken): boolean => (key.silent ||= Date.now() - key.beatAt >= GONE_MS);
+
+/** Say, by the time of its file, that a key is at work still. One that does not reach the disk is none. */
+async function beatOf(key: Taken): Promise<void> {
+  const at = Date.now();
+  wasSilent(key);
+  try {
+    await utimes(key.file, new Date(at), new Date(at));
+  } catch {
+    return;
+  }
+  wasSilent(key); // it may have been long under way
+  key.beatAt = Math.max(key.beatAt, at);
 }
 
 /** The key each request at work here took. */
@@ -214,7 +234,10 @@ const states = new WeakMap<object, RequestKeyState>();
  * that a new key is safe, so a route that has work done calls `workStarted`,
  * and one whose work can be done in part before it refuses, `workBegins`.
  * Work that cannot be noted is not started: this throws, and the route with it,
- * and the key is as one whose work never began.
+ * and the key is as one whose work never began. So is the work of a gateway that
+ * was silent for as long as makes another think it gone: that one has said that a
+ * new key is safe. It is asked once the note is there: whoever looks after that
+ * finds the work begun.
  */
 export async function workStarts(request: FastifyRequest, started?: Started): Promise<void> {
   const key = taken.get(request);
@@ -223,7 +246,13 @@ export async function workStarts(request: FastifyRequest, started?: Started): Pr
   key.begins = true;
   if (started) key.started.push(started);
   const noted = key.noted.then(async () => {
+    const at = Date.now();
     if (!(await write(key))) throw new Error("the folder of the requests' keys is gone: what the request was to start could not be noted, and was not started");
+    // Work that was begun in time is gone on with: its key says so since.
+    if (!before.begins && wasSilent(key)) {
+      throw new GatewayError({ code: ErrorCode.GATEWAY_NOT_READY, message: "The gateway was suspended, or cut off from the library, while it held this request: another may have answered for it meanwhile. Nothing was started: send the request again." });
+    }
+    key.beatAt = Math.max(key.beatAt, at);
   });
   key.noted = noted.catch(() => { Object.assign(key, before); });
   await noted;
@@ -608,9 +637,9 @@ export function registerRequestKeys(app: FastifyInstance, { root }: { root: stri
       const kept: Kept = { request: asked, route, takenAt: new Date().toISOString(), by: me, begins: false, started: [], answer: null, done: null, freed: null };
       try {
         if (await take(level, name, kept)) {
-          const beat = setInterval(() => { const now = new Date(); utimes(file, now, now).catch(() => undefined); }, BEAT_MS);
-          beat.unref();
-          taken.set(request, { ...kept, level, file, end, began: false, noted: Promise.resolve(), beat });
+          const key: Taken = { ...kept, level, file, end, began: false, noted: Promise.resolve(), beat: setInterval(() => beatOf(key), BEAT_MS), beatAt: Date.parse(kept.takenAt), silent: false };
+          key.beat.unref();
+          taken.set(request, key);
           const count = looked.get(level) ?? 0;
           looked.set(level, (count + 1) % LOOK_EVERY);
           if (count === 0) removeOld(level).catch((error: unknown) => { request.log.warn({ err: error }, "old keys of requests could not be removed"); });
