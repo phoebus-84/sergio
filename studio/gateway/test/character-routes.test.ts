@@ -10,6 +10,7 @@ import { appendFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { RecordNotRead, castRole, createCharacter, releaseForm, resolveCast, updateCharacter, type Owner, type Production, type RecordAsked, type RecordOptions, type RecordRead } from "@studio/cast";
+import { revisionOf } from "@studio/contracts/src/file-history.mjs";
 import { validateCharacterAnswer, type CharacterAnswer } from "@studio/contracts/src/character-answers.mjs";
 import type { CastMember, CastRead, CharacterList, CharacterRelease, PlaceList, SeenCharacter } from "@studio/contracts/bindings/ts/character-answers.ts";
 import { loadConfig } from "../src/config/index.js";
@@ -256,7 +257,7 @@ describe("a cast", () => {
   it("says who plays what, where the character was found and what is pinned", async () => {
     const { role } = await castRole(root, PRODUCTION, { role: "guide", character: "fox", name: "The guide", standing: "lead", note: "calm" });
     const answer = await cast(AT.series);
-    expect(answer).toMatchObject({ at: { level: "series", channel: "lessons", series: "physics" }, path: "cast.yaml", exists: true, problems: [], limits: [] });
+    expect(answer).toMatchObject({ at: { level: "series", channel: "lessons", series: "physics" }, path: "cast.yaml", exists: true, revision: revisionOf(readFileSync(join(root, "lessons/series/physics/cast.yaml"))), problems: [], limits: [] });
     expect(answer.roles).toEqual([{
       role: "guide", name: "The guide", standing: "lead", voice: "low", note: "calm", character: "fox", pinned: { form: "rig", release: "v1", treeSha256: role.treeSha256 },
       state: "ready", reason: 'Fox as "rig" v1', found: { id: "fox", name: "Fox", at: { level: "channel", channel: "lessons" }, path: "characters/fox" },

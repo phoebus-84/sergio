@@ -353,6 +353,12 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
+**Not numbered yet** (ADR-0129) has a person cast: `CastRoleChange`, `CastRoleRemoval`, `CastRoleChanged` and
+`CastRefusal` (`character-answers.schema.json`), of `PUT` and `DELETE {level}/cast/:role`. **What breaks for a client**, the
+schemas being closed: `CastRead` has one more required field, `revision`, so a validator of an earlier version refuses every
+answer of `GET {level}/cast`. In `src/`: `CHARACTER_REQUESTS` and `CHARACTER_REFUSALS`; the guarded name `cast`, a production's
+`cast.yaml`, which the agent changes by a writer that says `own: "cast"` alone.
+
 **0.44.0** (ADR-0120) has what a client reads of characters, casts and places
 (`character-answers.schema.json`), and only adds. Among a unit's generations an asset made of an `.spz` or a `.blend` is
 `model3d`, where it was `unknown`. A `character.yaml` or a `cast.yaml` that is

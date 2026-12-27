@@ -1064,7 +1064,7 @@ nothing is written; where it could not be written after, what was there is back,
 record was not where it could not be put back. A `200` or a `201` says that both are written.
 
 The agent's credential is refused `403 operator` (`FileRefusal`) what is a person's: a film unit's
-`artifacts/cut-record.json`, a reference picture's record, a unit's review thread
+`artifacts/cut-record.json`, a reference picture's record, a series' or a film's `cast.yaml`, a unit's review thread
 (`reviews/<id>.json`), a `settings.yaml` that would change `agent.mode`, by any path that leads there; `film.yaml` made or removed in a project that is there; a
 unit that holds a cut's record, or something guarded kept through a link, moved to a place of
 another kind; and a folder moved to where a unit is read with one of these, or a record of the
@@ -1882,11 +1882,13 @@ candidates are within it whatever the archives, and several hundred of most: ask
 | Route | Answer |
 |---|---|
 | `GET {level}/characters` | `200 CharacterList`: `{ at, characters, problems, limits }` |
-| `GET {level}/cast` | `200 CastRead`: `{ at, path, exists, roles, problems, limits }` |
+| `GET {level}/cast` | `200 CastRead`: `{ at, path, exists, revision, roles, problems, limits }` |
+| `PUT {level}/cast/:role` | `200 CastRoleChanged`: `{ at, path, revision, role }`; the operator's key |
+| `DELETE {level}/cast/:role?expectedRevision=…` | `200 CastRoleChanged`, its `role` null; the operator's key |
 | `GET /api/films/:film/places` | `200 PlaceList`: `{ at, places, problems, limits }` |
 
 `{level}` is `/api/channels/:channel` (a channel or a film) or that with `/series/:series` (a
-series, or a film's scene). Read only, by a person's credential and the agent's alike (ADR-0120);
+series, or a film's scene). Read by a person's credential and the agent's alike (ADR-0120), and changed by a person's (ADR-0129);
 in `character-answers.schema.json`, held with `validateCharacterAnswer`.
 
 **Characters**: the level's own, then those of the level above that none of its own hides: a series
@@ -1900,7 +1902,18 @@ its folder holds: the `entry` to open, a `preview` picture, `clips`, `sheets`, `
 **A cast**: each role with what it pins and its `state`: `ready`, `behind`, `on-paper`, `unpinned`
 or `broken` as `pva_cast` says them, with the released files read again and compared; or
 `not-checked`, when that could not be told, with why in `reason`: it is not to be shown as ready.
-`exists: false` is a series or a film that has cast nobody.
+`exists: false` is a series or a film that has cast nobody. `revision` is the state `cast.yaml` was
+read at, null when there is none or it could not be opened.
+
+**A role, cast by a person** (`CastRoleChange`): `{ character, form?, release?, name?, standing?, voice?,
+note?, expectedRevision }`. The role is made, or cast again where it is in the cast. `character` is an id
+as the level sees it, never `owner/id`. Left out, `form` is the character's default and `release` the
+form's current one; a release named is pinned whether it is later or earlier, which is how a role goes to
+v2 and back. A name, a standing, a voice or a note left out stays as it was, and an empty name, voice or
+note is taken away. `expectedRevision` is the `revision` read, null for no `cast.yaml`; the answer has
+the next one. The other roles are not touched. What is replaced is kept: `{level}/revisions?path=cast.yaml`
+lists it, `{level}/revisions/restore` puts it back, and the change is a line of the level's journal. The agent casts with its tool,
+`pva_cast`, and its credential is refused here and, for `cast.yaml`, by the file routes.
 
 **Places**: a film's, each with its text (`locations/<name>.md`) and its `sets`, each with its
 pictures, posed files, splats, meshes, views with their stills and plate, licence, and the steps
@@ -1927,7 +1940,12 @@ reached is in `limits`: `{ what, most, left, at, path }`, how many were left out
 known, and the first place where. There is no paging.
 
 Refused: `404 CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND` or `SCENE_NOT_FOUND`; `404 no-cast` for the
-cast of a channel; `404 not-a-film` for the places of one.
+cast of a channel; `404 not-a-film` for the places of one. A change of a role (`CastRefusal`), with nothing
+written: `400 BAD_REQUEST` and `bad-slug`; `403 OPERATOR_REQUIRED`; `404 no-role` for one to take out that is not
+there; `409 CONFLICT` when the cast moved on, with `details.currentRevision`, and `FILE_BUSY`; `422
+no-character`, `no-form`, `form-needed` (several forms and no default) and `no-release`; `422 invalid-cast` for a
+`cast.yaml` that is not one; `422 not-read` for a `cast.yaml`, a character or a level's folder that is a link, or a record
+that could not be read, with why in `details.problem`.
 
 ### What a level's research holds (authenticated)
 
@@ -2300,7 +2318,7 @@ Uploads are multipart and capped on their own.
 | `REQUEST_KEY_AT_WORK` | 409 | An `Idempotency-Key` whose request is at work in another gateway on the library; `retryable`, with `Retry-After` |
 | `REQUEST_KEY_UNANSWERED` | 409 | An `Idempotency-Key` whose gateway is gone and whose answer is not known, with `details.takenAt`, `details.started` and `details.work`; nothing was started again |
 | `REQUEST_KEY_ANSWER_NOT_KEPT` | 409 | An `Idempotency-Key` whose work was done and whose answer is not kept, with `details.status` and `details.read` |
-| `operator` | 403 | The agent's credential asked, of any route that writes in the library, a change of what is a person's (a cut's record, a reference picture's, the settings that choose `agent.mode`, what makes a film, a unit that holds one of these), by whatever path or link leads there, with `details.path`; `message` says what to do; nothing changed. A film's routes answer it also for keeping a cut |
+| `operator` | 403 | The agent's credential asked, of any route that writes in the library, a change of what is a person's (a cut's record, a reference picture's, a `cast.yaml`, the settings that choose `agent.mode`, what makes a film, a unit that holds one of these), by whatever path or link leads there, with `details.path`; `message` says what to do; nothing changed. A film's routes answer it also for keeping a cut |
 | `ENGINE_RECORD` | 403 | Any route that writes in the library asked, by whatever path or link leads there, to change a record only the engine writes (a unit's journal, its session record, a signed review or reference, a reference's snapshot or the render it names, a `.revisions` store, a `.making`, a `.requests`, a `.cut/history`, a project's `.cache/media`), or to read or list a `.requests`, which no route does (ADR-0103), with `details.path` and `details.record`; nothing changed |
 | `FORBIDDEN` | 403 | A path the library mount will not serve (e.g. one with `..`); a library address whose signature does not open it, with `details.reason` (`SIGNATURE_INVALID`, `SIGNATURE_EXPIRED`, `SIGNATURE_TOO_LONG`); any request under a `Host` the gateway is not configured for, `details.reason: "UNKNOWN_HOST"` |
 | `PAYLOAD_TOO_LARGE` | 413 | A body over the route's limit, with that limit in bytes in `details.limit`; or an upload over the multipart caps, with the plugin's message and no `details.limit`; or a text read through `file/*` over the most it sends whole, with `details.size` and `details.limit` |

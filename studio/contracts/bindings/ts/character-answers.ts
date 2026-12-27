@@ -6,6 +6,7 @@
 
 import type { Level } from "./research.js";
 import type { Can, Maker, Licence, Tree } from "./character.js";
+import type { GatewayError } from "./gateway-error.js";
 
 export interface ReadProblem {
   /** `link`: a symbolic link, which is named and not followed. `not-regular`: neither a file nor a folder, or a folder where a file should be, or the other way about. `missing`: named by a record and not there. `too-large`: over the size that is parsed. `unreadable`: neither YAML nor JSON, or the system, or the engine, could not read it. `invalid`: read, and not what it should be. `name`: a name or a path that is not held. `too-costly`: a record that takes more time or memory to read than one is given. `not-read`: past a ceiling of the reading, or its turn did not come in time. */
@@ -212,12 +213,69 @@ export interface CastRead {
   path: string;
   /** Whether there is one: without it nobody is cast. */
   exists: boolean;
+  /** The state cast.yaml was read at: what a change of it names in `expectedRevision`. Null when there is none, and when it could not be read, which `problems` says. */
+  revision: CastRevision | null;
   roles: CastMember[];
   /** What could not be read of it. */
   problems: ReadProblem[];
   /** The ceilings the reading reached: what is beyond them is not here. Empty when all was read. */
   limits: ReadLimit[];
 }
+
+export type CastRevision = string;
+
+export interface CastRoleChange {
+  /** The character by its id, as the level sees it: its own, or that of the level above. Another owner's is not named here. */
+  character: string;
+  /** The form it wears. The character's default when left out. */
+  form?: string;
+  /** The release to pin, a later one or an earlier. The form's current one when left out. */
+  release?: string;
+  /** The part's name on screen; empty for none. */
+  name?: string;
+  /** How much of a part it is. */
+  standing?: "lead" | "regular" | "guest" | "cameo" | "extra";
+  /** A voice profile for this part; empty for the character's own. */
+  voice?: string;
+  /** Empty for none. */
+  note?: string;
+  /** The `revision` that GET {level}/cast answered; null where there is no cast.yaml. In another state the change is refused 409 `CONFLICT`, with the revision there is in `details.currentRevision`, and nothing is written. */
+  expectedRevision: CastRevision | null;
+}
+
+export interface CastRoleRemoval {
+  /** The `revision` that GET {level}/cast answered, held as a change's is. */
+  expectedRevision: CastRevision;
+}
+
+export interface CastRoleChanged {
+  /** The level whose folder the paths here are relative to: `GET {that level}/file/<path>` serves each. */
+  at: Level;
+  /** cast.yaml's. */
+  path: string;
+  /** The state cast.yaml is in now, for the next change. */
+  revision: CastRevision;
+  /** The role as GET {level}/cast says it; null once it is taken out. */
+  role: CastMember | null;
+}
+
+export type CastRefusal = GatewayError & {
+  error?: "BAD_REQUEST" | "bad-slug" | "UNAUTHORIZED" | "OPERATOR_REQUIRED" | "ENGINE_RECORD" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND" | "SCENE_NOT_FOUND" | "no-cast" | "no-role" | "CONFLICT" | "FILE_BUSY" | "no-character" | "no-form" | "form-needed" | "no-release" | "invalid-cast" | "not-read";
+  details?: {
+    /** With `CONFLICT`: the state cast.yaml is in; null when there is none. */
+    currentRevision?: CastRevision | null;
+    /** With `CONFLICT`: the one asked. */
+    expectedRevision?: CastRevision | null;
+    /** With `not-read`: what was not read, and why. */
+    problem?: ReadProblem;
+    /** With `BAD_REQUEST` and `invalid-cast`: where what was given, or the cast, does not hold. */
+    problems?: {
+    code?: string;
+    path: string;
+    message: string;
+  }[];
+  };
+};
 
 export interface PlaceSplat {
   quality: string;
