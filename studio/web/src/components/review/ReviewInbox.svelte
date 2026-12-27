@@ -105,13 +105,14 @@
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ author: "operator", body: replyText }),
+          body: JSON.stringify({ body: replyText }),
         }
       ) as any;
 
       const newMsg = {
         id: data.message?.id ?? `msg-${Date.now()}`,
-        author: "operator" as const,
+        // Whose it is the gateway says, by the credential: the agent's, without the operator's key.
+        author: (data.message?.author ?? "operator") as "operator" | "pi",
         text: replyText,
         createdAt: new Date().toISOString(),
         agentStatus: undefined as any,
