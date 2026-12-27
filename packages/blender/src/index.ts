@@ -62,8 +62,12 @@ export function blenderVersionSupport(versionOutput: string): { supported: boole
   );
   return { supported, detail: supported ? version![0] : "Requires Blender 4.2–4.x or 5.2.x LTS; set BLENDER_BIN" };
 }
-export function probe(blenderPath = blenderExecutable()): { available: boolean; detail: string } {
-  const p = spawnSync(blenderPath, ["--version"], { encoding: "utf8", timeout: 10_000 });
+/** Asks a Blender its version, for at most `timeoutMs`: the process waits meanwhile, so one that does not answer is killed, whatever it does with a softer signal. */
+export function probe(blenderPath = blenderExecutable(), timeoutMs = 10_000): { available: boolean; detail: string } {
+  const p = spawnSync(blenderPath, ["--version"], { encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL" });
+  if ((p.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") {
+    return { available: false, detail: `${blenderPath} hung: it did not say its version in ${timeoutMs / 1000} s, and was stopped` };
+  }
   const version = blenderVersionSupport(p.stdout ?? "");
   return {
     available: !p.error && p.status === 0 && version.supported,

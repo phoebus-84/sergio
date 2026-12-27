@@ -18,6 +18,7 @@
 
 import { GatewayError } from "../errors/index.js";
 import { MAX_PI_LINE_BYTES, PiRpcClient } from "../rpc/client.js";
+import { holdStartFolder } from "./start-folder.js";
 import { boundWords, unreadWords } from "./lines.js";
 import { OneAtATime } from "./one-at-a-time.js";
 import type { AgentGateway, PiExit, PiUiRequest, RpcState, RpcEvent } from "../rpc/client.js";
@@ -195,6 +196,8 @@ export class PiProcessManager implements AgentSessionManager {
   private readonly chooser: AgentChooser;
   /** Why the last session did not start, until one does. */
   private startFailure: string | null = null;
+  /** The folder it was refused in before it was started, for what is there. */
+  private refusedIn: string | null = null;
   private libraryRoot: string;
   private bus: EventBus;
   private idleTimeoutMs: number;
@@ -296,9 +299,21 @@ export class PiProcessManager implements AgentSessionManager {
     if (!last) return { status: "unknown", detail: "Choosing which Pi to start: each one found is asked its version." };
     const { chosen, unavailable } = last;
     if (!chosen) return { status: "down", detail: unavailable ?? "No Pi can be driven." };
+    if (this.refusedIn !== null) this.askFolderAgain(this.refusedIn);
     if (this.startFailure) return { status: "down", detail: `The last Pi session did not start: ${this.startFailure}` };
     const n = this.activeSessions;
     return { status: "ready", detail: `Pi ${chosen.version ?? "(version unknown)"} (${chosen.name}): ${n} live session${n === 1 ? "" : "s"}` };
+  }
+
+  /** What refused the last start may be gone, or be another file by now. */
+  private askFolderAgain(folder: string): void {
+    try {
+      holdStartFolder("Pi", folder);
+      this.startFailure = null;
+      this.refusedIn = null;
+    } catch (error) {
+      this.startFailure = error instanceof Error ? error.message : String(error);
+    }
   }
 
   /** Start the idle eviction scanner. */
@@ -467,15 +482,18 @@ export class PiProcessManager implements AgentSessionManager {
       const reason = err instanceof Error ? err.message : String(err);
       const said = client.lastStderr;
       await client.shutdown().catch(() => {});
+      this.refusedIn = null;
       // refused before it was started, in the gateway's own words
       if (err instanceof GatewayError) {
         this.startFailure = reason;
+        this.refusedIn = sessionDir;
         throw err;
       }
       this.startFailure = `Pi did not start: ${reason}${said && !reason.includes(said) ? `; Pi said last on stderr: ${said}` : ""}`;
       throw new Error(this.startFailure);
     }
     this.startFailure = null;
+    this.refusedIn = null;
 
     this.sessions.set(episodeSlug, instance);
 

@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {renderMedia, selectComposition} from './browser.js';
 import {stageAssets, sha256, type StagedAssets} from './assets.js';
-import {ComposerError} from './errors.js';
+import {ComposerError, failedAs} from './errors.js';
 import {normalizeLoudness, type LoudnessResult, type LoudnessTarget} from './loudness.js';
 import {isAudioItem, type EditTimeline, type VisualItem} from './schema.js';
 import {validateTimeline} from './validate.js';
@@ -127,7 +127,7 @@ async function prepareComposition(options: Omit<RenderTimelineOptions, 'outputPa
       serveUrl = await timed('bundle', () => bundleInto({entryPoint, withKits: Boolean(options.kits?.length)}, staged.publicDir, path.join(work, 'bundle')));
       composition = await timed('select composition', () => selectOnce(serveUrl, entryPoint, inputProps));
     } catch (e) {
-      throw new ComposerError('render-failed', `Remotion could not render the timeline: ${e instanceof Error ? e.message : String(e)}`);
+      throw failedAs('render-failed', 'Remotion could not render the timeline', e);
     }
     return {timeline, staged, library, work, inputProps, soundItems, hasAudio, serveUrl, composition, close};
   } catch (e) {
@@ -204,7 +204,7 @@ export async function renderTimeline(options: RenderTimelineOptions): Promise<Re
         onProgress: ({progress}) => options.onProgress?.(progress),
       });
     } catch (e) {
-      throw new ComposerError('render-failed', `Remotion could not render the timeline: ${e instanceof Error ? e.message : String(e)}`);
+      throw failedAs('render-failed', 'Remotion could not render the timeline', e);
     }
 
     if (hasAudio && !loudness) {
@@ -276,7 +276,7 @@ export async function openSegmentDrawer(options: Omit<DrawSegmentsOptions, 'segm
           ...(chunk.audio ? {loudness: options.loudness ?? prepared.timeline.profile.loudness} : {}),
         });
       } catch (e) {
-        throw new ComposerError('render-failed', `Remotion could not draw the segments: ${e instanceof Error ? e.message : String(e)}`);
+        throw failedAs('render-failed', 'Remotion could not draw the segments', e);
       }
       const segments = await Promise.all([...new Set(chunk.segments)].sort((a, b) => a - b).map(async (index) => {
         const file = path.join(dir, `segment-${index}.mp4`);

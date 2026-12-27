@@ -22,7 +22,7 @@ rule that splits `packages/` from `studio/`, and each workspace's README for its
 - `packages/codex-image/` (`@av/codex-image`): Image generation and editing through an OpenAI ChatGPT/Codex subscription, or the Images API — `image.generate`, `image.edit`
 - `packages/comfyui/` (`@av/comfyui`): A ComfyUI server's HTTP API (queue, wait, upload, download) and workflows kept as API-format templates with named placeholders
 - `packages/comfyui-speech/` (`@av/comfyui-speech`): Speech from the Qwen3-TTS nodes of a ComfyUI server: preset speakers, cloned and saved voices, and cleaning a reference before cloning it
-- `packages/elevenlabs/` (`@av/elevenlabs`): ElevenLabs API client: forced alignment (avg-8hs.2), with the studio's rate and retry rules
+- `packages/elevenlabs/` (`@av/elevenlabs`): ElevenLabs over its API: a text said by a voice of the account, with when each word is said, and the words of a recording timed
 - `packages/face/` (`@av/face`): A face that speaks, as data: visemes from words aligned to a voice (Italian by rule, English from CMUdict, other languages from the voice's energy), how open the mouth is, expressions, gaze and blinks over time, sampled into one frame of drawing parameters per video frame for any form to draw, and how well a drawn mouth followed the voice
 - `packages/fal-media/` (`@av/fal-media`): Tracked image, video, 3D model, rigging and motion jobs against fal.ai, with provenance and cost — `image.generate`, `image.edit`, `video.generate`, `model.generate`, `rig.create`, `motion.generate`
 - `packages/graphics/` (`@av/graphics`): Deterministic SVG/PNG rendering of code frames, diagrams, callouts and titles — `graphics.render`

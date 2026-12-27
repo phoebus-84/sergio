@@ -281,7 +281,11 @@ export function registerLibraryMount(app: FastifyInstance, options: LibraryMount
     // A kept version is called by its id: what it is, its file's name says.
     const kept = keptVersionOf(segments)?.at(-1);
     if (kept !== undefined) reply.header("content-type", contentTypeFor(kept) ?? "application/octet-stream");
-    return reply.sendFile(address, file.realRoot, { maxAge: 0, dotfiles: isOwn(segments) ? "allow" : "deny", ...(kept === undefined ? {} : { contentType: false }) });
+    // A 3D file's type is said as the file routes say it: the library that sends the file does not know most of them.
+    const solid = kept === undefined ? contentTypeFor(file.relative) : null;
+    const known = solid !== null && /^(?:model\/|application\/x-blender$)/.test(solid);
+    if (known) reply.header("content-type", solid);
+    return reply.sendFile(address, file.realRoot, { maxAge: 0, dotfiles: isOwn(segments) ? "allow" : "deny", ...(kept === undefined && !known ? {} : { contentType: false }) });
   };
 
   app.get("/library/*", {

@@ -20,7 +20,7 @@ import { createHash, randomInt } from "node:crypto";
 import { existsSync } from "node:fs";
 import { extname, join } from "node:path";
 import { Type, type Static } from "typebox";
-import { createFalClient, FalHttpError, FalValidationError, requirePrice, wan22TurboImageToVideo } from "@av/fal-media";
+import { createFalClient, madeNothing, requirePrice, wan22TurboImageToVideo } from "@av/fal-media";
 import { defineIntegration, type PriceRequest, type UnitToolCall } from "@av/integration";
 
 export const WAN_PROFILE_ID = wan22TurboImageToVideo.profileId;
@@ -247,7 +247,7 @@ export default defineIntegration({
               } catch (e) {
                 // Refused before submit, or by fal with a 4xx: nothing generated.
                 // Anything else may have been billed and stays reserved.
-                if (e instanceof FalValidationError || (e instanceof FalHttpError && e.status >= 400 && e.status < 500 && e.status !== 429)) {
+                if (madeNothing(e)) {
                   spend.refused();
                 }
                 throw e;

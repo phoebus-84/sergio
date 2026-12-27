@@ -10,6 +10,8 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {ownRuntime} from '@av/start-environment/runtime';
 import * as remotion from '@remotion/renderer';
+import {NO_BROWSER_EXITS} from '../browser/places.mjs';
+import {NoBrowserError} from './errors.js';
 
 export type ChromeMode = 'headless-shell' | 'chrome-for-testing';
 
@@ -42,17 +44,28 @@ function ensure(mode: ChromeMode, home: string): Promise<string> {
     child.on('error', reject);
     child.on('close', (code) => {
       const found = out.trim();
+      const why = (Object.keys(NO_BROWSER_EXITS) as (keyof typeof NO_BROWSER_EXITS)[]).find((one) => NO_BROWSER_EXITS[one] === code);
       if (code === 0 && path.isAbsolute(found)) resolve(found);
+      else if (why) reject(new NoBrowserError(why, err.trim()));
       else reject(new Error(err.trim() || `the program that finds the headless Chrome videos are drawn with ended (${code})`));
     });
   });
 }
 
+/** What Remotion says of a browser that is there and does not start: BrowserRunner.js, whichever of its functions opened it. */
+const NOT_STARTED = /Failed to launch the browser process|while trying to connect to the browser/;
+
+/** Have Remotion do what opens a browser: one that does not start is said as such, apart from what fails in it. */
+const opening = <T>(work: Promise<T>): Promise<T> => work.catch((error: unknown) => {
+  const said = error instanceof Error ? error.message : String(error);
+  throw NOT_STARTED.test(said) ? new NoBrowserError('does-not-start', said) : error;
+});
+
 const given = async <T extends {chromeMode?: ChromeMode; browserExecutable?: unknown}>(options: T): Promise<T> =>
   ({...options, browserExecutable: await engineBrowser(options.chromeMode)});
 
 export const openBrowser = async (browser: 'chrome', options: NonNullable<Parameters<typeof remotion.openBrowser>[1]> = {}) =>
-  remotion.openBrowser(browser, await given(options));
-export const selectComposition = async (options: Parameters<typeof remotion.selectComposition>[0]) => remotion.selectComposition(await given(options));
-export const renderStill = async (options: Parameters<typeof remotion.renderStill>[0]) => remotion.renderStill(await given(options));
-export const renderMedia = async (options: Parameters<typeof remotion.renderMedia>[0]) => remotion.renderMedia(await given(options));
+  opening(remotion.openBrowser(browser, await given(options)));
+export const selectComposition = async (options: Parameters<typeof remotion.selectComposition>[0]) => opening(remotion.selectComposition(await given(options)));
+export const renderStill = async (options: Parameters<typeof remotion.renderStill>[0]) => opening(remotion.renderStill(await given(options)));
+export const renderMedia = async (options: Parameters<typeof remotion.renderMedia>[0]) => opening(remotion.renderMedia(await given(options)));

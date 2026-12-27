@@ -36,9 +36,7 @@ import { createHash, randomInt } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import {
-  createFalClient,
-  FalHttpError,
-  FalValidationError,
+  createFalClient, madeNothing,
   H3_MAX_LIP_SYNC,
   minimaxH3MaxLipSync,
   type H3MaxLipSyncResolution,
@@ -385,7 +383,7 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
             } catch (e) {
               // Refused before submit, or by fal with a 4xx: nothing generated.
               // Anything else may have been billed and stays reserved.
-              if (e instanceof FalValidationError || (e instanceof FalHttpError && e.status >= 400 && e.status < 500 && e.status !== 429)) {
+              if (madeNothing(e)) {
                 spend.refused();
               }
               throw e;

@@ -6,8 +6,18 @@ does my code go?", which is the question most changes hinge on.
 Before pushing:
 
 ```bash
-bun run check   # paths + boundaries + typecheck + tests
+bun run check   # paths, boundaries, integrations, contracts, pipelines, docs, types and tests
 ```
+
+`npm run check` does the same. A script of a `package.json` runs in another workspace by its
+folder (`cd studio/contracts && npm run check`), never with npm's `--workspace`: Bun runs the
+`npm run` inside a script as `bun run`, which does not know it. By hand, `npm run <script>
+--workspace <name>` or `bun run --filter <name> <script>`.
+
+`bun.lock` is the only lock ([ADR-0031](adr/0031-bun-is-the-javascript-package-manager.md)).
+After any change to a `package.json`, a workspace's version among them, run
+`bun install` and commit it with the change: `bun install --frozen-lockfile`
+does not see a version that is behind, and `npm run test:tools` does.
 
 ## Adding a reusable package
 
@@ -55,7 +65,8 @@ declares) is one folder; the files that register it are generated
    one way a file gets in the unit (what it replaces is kept, and the history
    says it: give a file and its record together), and `files.making(work)`, a
    hidden folder for what a program writes itself, whose files are then `put`
-   as `temporary` ([ADR-0088](adr/0088-what-a-tool-makes-is-in-the-history-like-an-edit.md)). Throw on failure. A tool also says
+   as `temporary`, and `files.alone(relative, work)`, which refuses a second
+   call at once for the same file: take it before paying for one ([ADR-0088](adr/0088-what-a-tool-makes-is-in-the-history-like-an-edit.md)). Throw on failure. A tool also says
    its `price(params)`: the request it hands to `money.paid`, without the
    purpose, or null when it pays nothing. `execute` takes it from there, and
    `pva_estimate_cost` answers with it before a person spends; without one the
@@ -103,7 +114,7 @@ Use this end-to-end checklist (Blender is the scene-provider example):
 1. Define the provider-neutral input/output semantics. Reuse a capability only
    when its semantics match; source creation, rendering and editing are different.
 2. Add new names to both `studio/contracts/src/vocabulary.mjs` and
-   `schemas/v1alpha1/vocabulary.schema.json`; run `bun run bindings:generate
+   `schemas/v1alpha1/vocabulary.schema.json`; run `npm run bindings:generate
    --workspace @studio/contracts`. Extend `fixtures/vocabulary/valid/bindings.json`
    and add schema fixtures/conformance tests. `bun run check:contracts` verifies
    vocabulary, fixtures and generated bindings (also run by root `check`).
@@ -143,8 +154,10 @@ not a plugin API.
 ## Adding a model
 
 [Adding a model](how-to/add-a-model.md) is the whole of it, step by step, for each way a
-model comes in: at fal, a ComfyUI workflow, a checkpoint of the local voice, a voice model of
-ElevenLabs. It is two or three files. A model is declared as a profile in its provider's
+model comes in: a picture, a clip, music, a voice or a 3D model at fal, a ComfyUI workflow, a checkpoint
+of the local voice, a voice model of ElevenLabs, a model of the ChatGPT plan, a task of World Labs Atlas; and
+what the package of a new provider has. It is two or three files, and up to nine where the model has a tool
+of its own. A model is declared as a profile in its provider's
 package, in one shape ([ADR-0091](adr/0091-a-model-is-a-profile.md)), and named nowhere else.
 
 No model goes in without a reason to try it, and none is proven in a stage until a person has
@@ -195,8 +208,12 @@ fixtures, evaluation records and sealed kits are left out unless you pass
 `--all`; a vendored tree (one with a `VENDORED.md`) is never read. A name that
 is an ordinary word goes in `library/.app-names-allowed`.
 
-It is not yet part of `bun run check`: against the operator's library it still
-reports names to move (#88, #89). Run it by hand until #89 puts it back.
+`bun run check` runs it, against the library `AVG_LIBRARY_ROOT` names, or `library/`
+in the checkout; point the variable at an empty folder to compare with none. Of the
+library it reads the names of the folders and the titles in `channel.md`, `series.md`,
+`series.json` and `episode.yaml`, and `.app-names-allowed`: no other file. It writes
+nothing and sends nothing; what it finds is printed in your terminal. If it fails on
+ordinary words (a series called "long"), list them in `.app-names-allowed`.
 
 ## Documentation
 
@@ -319,12 +336,15 @@ under *Documentation*; `chore`,
 `node tools/package-engine.mjs` packs the commit you are on for the system
 you are on, as the workflow does, and checks that it starts; `--render` also
 makes the first render from it, and `--keep` leaves the folder beside the
-archive. It needs git, bun and tar, and a Node from nodejs.org (its licence
+archive. The check also has the package's tools make a character and read it:
+that shows that they load, write one and notice that one of its documents is
+gone, and no more (tools that always answered `missing-document` to the second
+reading would pass). It needs git, bun and tar, and a Node from nodejs.org (its licence
 goes into the package with it). A pull request that changes the tool,
 `.github/workflows/engine-package.yml`, or code that only a package runs
 (`sergio`'s command, how the gateway starts, the Windows key check, the
-lockfile: the workflow's `paths` list them) builds and measures all five
-systems.
+lockfile: the workflow's `paths` list them) builds and measures every
+system in its matrix.
 
 A Windows package carries no links: the workspaces' links in `node_modules`
 are listed in `engine.json`, and `sergio` makes them at its first start

@@ -8,7 +8,7 @@
 // the process is closing, no new run starts.
 // ---------------------------------------------------------------------------
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,6 +23,8 @@ import { setMachineDeps } from "../src/machines.js";
 import { closeRentedOnShutdown, estimateRented, runRented } from "../src/rented.js";
 
 const EXTENSION = new URL("../extensions/index.ts", import.meta.url).href;
+// Loaded here, not in the first test, whose time it would take.
+beforeAll(async () => { await import(EXTENSION); }, 60_000);
 
 let root: string;
 let rp: ReturnType<typeof fakeRunPod>;

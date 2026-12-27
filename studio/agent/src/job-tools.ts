@@ -77,6 +77,7 @@ import { folderNow } from "@studio/contracts/src/folder-now.mjs";
 import { temporaryFor } from "@studio/contracts/src/write-temporary.mjs";
 import { formatMoney, readBudget, resolveBudgetEnvelope, resolveLibraryBudget, toMicros } from "@studio/contracts/src/budget.mjs";
 import { channelPath, episodePath } from "@studio/contracts/src/layout.mjs";
+import { heard } from "./coded-refusal.js";
 import { chooseExecutor, type ExecutorSource } from "./executors.js";
 import { jobReferences } from "./job-references.js";
 import { machineDeps, studioMachines } from "./machines.js";
@@ -407,12 +408,14 @@ export function rentedJobEstimate(libraryRoot: string, machine: Machine, job: Jo
 }
 
 /** Refuses before anything starts when the estimate does not fit the unit's (or the library's) budget. runRented checks again under the ledger's lock. */
-export async function checkBudget(libraryRoot: string, unit: RentedUnit | undefined, usd: number): Promise<void> {
+export const checkBudget = (libraryRoot: string, unit: RentedUnit | undefined, usd: number): Promise<void> => heard(() => budgetFits(libraryRoot, unit, usd));
+
+async function budgetFits(libraryRoot: string, unit: RentedUnit | undefined, usd: number): Promise<void> {
   const { envelope, ledgerDir } = unit
     ? await resolveBudgetEnvelope(libraryRoot, unit, (t) => loadYaml(t))
     : await resolveLibraryBudget(libraryRoot, (t) => loadYaml(t));
   if (!envelope) return;
-  const budget = await readBudget(ledgerDir, { envelope });
+  const budget = await readBudget(ledgerDir, { envelope, root: libraryRoot });
   const micros = toMicros(usd);
   if (budget.committedMicros + micros > envelope.limitMicros) {
     throw new Error(`This run (about ${formatMoney(micros, envelope.currency)}) would take ${unit ? `${unit.channel}/${unit.series}/${unit.episode}` : "the library"} past its ` +

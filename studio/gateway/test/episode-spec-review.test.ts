@@ -235,8 +235,23 @@ describe("a person decides on an episode's spec", () => {
     const s = await studio();
     writeFileSync(join(s.episode, "episode-spec.json"), readFileSync(join(s.episode, "episode-spec.json"), "utf-8").replace(/"revision": \d+/, '"revision": 1, "title": "__FILL__"'));
     const answer = await s.ask("person", "POST", "/stages/spec/approve", { reviewOf: await s.shown() });
-    expect(answer.body.outcome).toMatchObject({ status: "blocked", reason: expect.stringContaining("placeholder") });
+    expect(answer.body.outcome).toMatchObject({ status: "blocked", reasonCode: "unfinished", reason: expect.stringContaining("placeholder") });
+    expect(validateProductionAnswer("OutcomeAnswer", answer.body)).toEqual([]);
     expect(s.reviews()).toEqual([]);
+  });
+
+  it("is refused by another code while a run holds the stage: that one passes with a second try", async () => {
+    const s = await studio();
+    const reviewOf = await s.shown();
+    const locks = join(s.episode, ".locks");
+    mkdirSync(locks, { recursive: true });
+    const lock = join(locks, `${Buffer.from("stage:spec").toString("base64url")}.lock`);
+    writeFileSync(lock, JSON.stringify({ token: "a run's", resource: "stage:spec", expiresAt: new Date(Date.now() + 600_000).toISOString() }));
+    const answer = await s.ask("person", "POST", "/stages/spec/approve", { reviewOf });
+    expect(answer.body.outcome).toMatchObject({ status: "blocked", reasonCode: "stage-held" });
+    expect(validateProductionAnswer("OutcomeAnswer", answer.body)).toEqual([]);
+    rmSync(lock);
+    expect((await s.ask("person", "POST", "/stages/spec/approve", { reviewOf })).body.outcome.status).toBe("approved");
   });
 });
 
@@ -467,11 +482,25 @@ describe("only a person's approval ends a person's rejection (ADR-0107)", () => 
     // Signed with the key there was before this one: the status, which holds the key, tells it.
     const lines = (parseJournal(text) as { type: string; data: Record<string, unknown> }[]).map((one) => (one.type === "approval-granted" ? { ...one, data: signReceipt(one.data as never, "the key before") } : one));
     writeFileSync(file, `${lines.map((one) => JSON.stringify(one)).join("\n")}\n`);
-    expect((await s.stages()).spec!.hold!.message).toMatch(/signature does not verify.*key may have been replaced since.*approve it again/);
+    const { hold, review } = (await s.stages()).spec!;
+    expect(hold!.message).toMatch(/signature does not verify.*key may have been replaced since.*approve it again/);
+    expect(hold!.lapsed).toEqual({ why: "unverified" });
+    // Why the review does not hold is a code too, and the engine's words of it stand alone.
+    expect(review).toMatchObject({ state: "invalid", reasonCode: "bad-signature", detail: "the human decision's signature does not verify", reason: expect.stringContaining("the human decision's signature does not verify") });
     writeFileSync(file, text);
     expect((await s.stages()).spec).not.toHaveProperty("hold");
     await send(s, "person", "POST", `${SERIES}/move`, { from: "episodes/morning", to: "episodes/evening" });
-    expect((await held(s, "renamed", "evening")).message).toMatch(/approved since as sample\/poetry\/morning.*another name.*approve it again/);
+    const renamed = await held(s, "renamed", "evening");
+    expect(renamed.message).toMatch(/approved since as sample\/poetry\/morning.*another name.*approve it again.*`episodeRef` in episode-spec\.json has to name sample\/poetry\/evening first/);
+    expect(renamed.lapsed).toEqual({ why: "renamed", as: "sample/poetry/morning" });
+    const status = (await send(s, "person", "GET", `${at("evening")}/status`)).body.data as { stages: { stageId: string; review?: unknown }[] };
+    expect(status.stages.find(({ stageId }) => stageId === "spec")!.review).toMatchObject({ state: "invalid", reasonCode: "other-episode", detail: expect.stringContaining("sample/poetry/morning") });
+    // As the sentence says: refused while the spec names the old episode, and taken once it names this one.
+    const answer = await send(s, "person", "POST", `${at("evening")}/stages/spec/approve`, { reviewOf: renamed.reviewOf });
+    expect(answer.body.outcome).toMatchObject({ status: "blocked", reasonCode: "unfinished" });
+    const spec = join(s.root, REF.channel, "series", REF.series, "episodes/evening/episode-spec.json");
+    writeFileSync(spec, JSON.stringify({ ...JSON.parse(readFileSync(spec, "utf-8")), episodeRef: { ...REF, episode: "evening" } }));
+    await approve(s, (await held(s, "renamed", "evening")).reviewOf, "evening");
   });
 
   it.each(["agent", "person"] as const)("holds under the name the %s gives the episode, and under its own again; a person approves it under the new one", async (who) => {

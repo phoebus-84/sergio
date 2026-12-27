@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, copyFile, chmod, rm, symlink } fro
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
+import { scratchEnv } from "./fixtures/scratch-env.mjs";
 import { checkRequirements, hasBinary, resolveBinary } from "../requirements.mjs";
 import { onTestedFfmpeg, testedFfmpeg } from "../ffmpeg-version.mjs";
 
@@ -43,7 +44,7 @@ test("FFmpeg and FFprobe are looked for by the names the engine starts them by, 
   assert.deepEqual(checkRequirements({ requires: { system: ["ffmpeg", "ffprobe"] } }), [{ kind: "system", name: "ffmpeg" }]);
 });
 /** What doctor and its checks load, for an engine that holds nothing else. */
-const DOCTOR = ["tools/doctor.mjs", "tools/requirements.mjs", "tools/ffmpeg-version.mjs", "packages/media-input/src/programs.mjs"];
+const DOCTOR = ["tools/doctor.mjs", "tools/requirements.mjs", "tools/ffmpeg-version.mjs", "tools/infographic-words.mjs", "packages/media-input/src/programs.mjs"];
 async function doctorIn(root) {
   await mkdir(join(root, "tools"), { recursive: true });
   await mkdir(join(root, "packages", "media-input", "src"), { recursive: true });
@@ -58,7 +59,7 @@ test("doctor says which FFmpeg the engine holds, and of an older one that it is,
   await writeFile(join(root, "compose.config.json"), JSON.stringify({ components: {} }));
   const program = async (name, says) => { const file = join(root, name); await writeFile(file, `#!/bin/sh\necho '${says}'\n`, { mode: 0o755 }); return file; };
   const ask = async (mpeg, probe) => {
-    const env = { ...process.env, HOME: root, FFMPEG_PATH: await program("my-ffmpeg", mpeg), FFPROBE_PATH: await program("my-ffprobe", probe) };
+    const env = { ...scratchEnv(root), FFMPEG_PATH: await program("my-ffmpeg", mpeg), FFPROBE_PATH: await program("my-ffprobe", probe) };
     return spawnSync(process.execPath, [join(root, "tools", "doctor.mjs"), root], { encoding: "utf8", env });
   };
   const tested = testedFfmpeg();
@@ -71,9 +72,9 @@ test("doctor says which FFmpeg the engine holds, and of an older one that it is,
   assert.match(old.stdout, /! ffprobe {4}ffprobe version 8\.0\n +ffprobe 8\.0 is older than the 9[\d.]* the engine is tested with \(packages\/render-worker\/engine\.env\)\n/);
   assert.equal(old.status, now.status);
   assert.doesNotMatch((await ask("ffmpeg version N-118000-gabcdef Copyright", "ffprobe version 10.1")).stdout, /is older/, "a build of no release does not say, and a newer one is not older");
-  const none = spawnSync(process.execPath, [join(root, "tools", "doctor.mjs"), root], { encoding: "utf8", env: { ...process.env, HOME: root, FFMPEG_PATH: "/nowhere/ffmpeg" } });
+  const none = spawnSync(process.execPath, [join(root, "tools", "doctor.mjs"), root], { encoding: "utf8", env: { ...scratchEnv(root), FFMPEG_PATH: "/nowhere/ffmpeg" } });
   assert.match(none.stdout, /! ffmpeg {5}\/nowhere\/ffmpeg not found: .*FFMPEG_PATH/);
-  const relative = spawnSync(process.execPath, [join(root, "tools", "doctor.mjs"), root], { encoding: "utf8", cwd: root, env: { ...process.env, HOME: root, FFMPEG_PATH: "./my-ffmpeg", FFPROBE_PATH: "", FFPROBE_BIN: "./my-ffprobe" } });
+  const relative = spawnSync(process.execPath, [join(root, "tools", "doctor.mjs"), root], { encoding: "utf8", cwd: root, env: { ...scratchEnv(root), FFMPEG_PATH: "./my-ffmpeg", FFPROBE_PATH: "", FFPROBE_BIN: "./my-ffprobe" } });
   assert.match(relative.stdout, /! ffmpeg {5}FFMPEG_PATH is "\.\/my-ffmpeg", a path that begins at/);
   assert.match(relative.stdout, /! ffprobe {4}FFPROBE_BIN is "\.\/my-ffprobe", a path that begins at/);
   assert.equal(relative.status, now.status);
@@ -99,9 +100,9 @@ test("doctor rechecks snapshot readiness without rewriting composition", async t
     capabilities: { "scene.render": { provider: "blender", ready: false, providers: [{ name: "blender", ready: false }] } } };
   await writeFile(join(root, "composed.json"), JSON.stringify(composed));
   await writeFile(join(root, "compose.config.json"), JSON.stringify({ components: { blender: { path: "packages/blender", requires: { system: ["blender"] } } } }));
-  const doctor = spawnSync(process.execPath, [join(root, "tools", "doctor.mjs")], { encoding: "utf8", env: { ...process.env, BLENDER_BIN: binary } });
+  const doctor = spawnSync(process.execPath, [join(root, "tools", "doctor.mjs")], { encoding: "utf8", env: scratchEnv(root, { BLENDER_BIN: binary }) });
   assert.match(doctor.stdout, /✓ scene\.render/);
-  const missing = spawnSync(process.execPath, [join(root, "tools", "doctor.mjs")], { encoding: "utf8", env: { ...process.env, BLENDER_BIN: join(root, "absent") } });
+  const missing = spawnSync(process.execPath, [join(root, "tools", "doctor.mjs")], { encoding: "utf8", env: scratchEnv(root, { BLENDER_BIN: join(root, "absent") }) });
   assert.match(missing.stdout, /! scene\.render/);
   assert.match(missing.stdout, /needs system blender/);
   assert.deepEqual(JSON.parse(await readFile(join(root, "composed.json"), "utf8")), composed);
@@ -116,8 +117,7 @@ test("doctor warns of a file in the studio folder that names what is not a key, 
   await copyFile(new URL("../../packages/start-environment/src/index.mjs", import.meta.url), join(root, "packages/start-environment/src/index.mjs"));
   await writeFile(join(root, "composed.json"), JSON.stringify({ profile: "test", components: [], capabilities: {} }));
   await writeFile(join(root, "compose.config.json"), JSON.stringify({ components: {} }));
-  const env = { ...process.env, HOME: studio };
-  delete env.SERGIO_STUDIO_DIR;
+  const env = scratchEnv(studio);
   const ask = (args, more = {}) => spawnSync(process.execPath, [join(root, "tools", "doctor.mjs"), ...args], { encoding: "utf8", cwd: root, env: { ...env, ...more } });
   await writeFile(join(studio, ".env"), "FAL_KEY=made-up\n");
   const plain = ask([studio]);
@@ -136,4 +136,10 @@ test("doctor warns of a file in the studio folder that names what is not a key, 
   const settings = ask([]);
   assert.ok(settings.stdout.includes(`! ${join(studio, "sergio-studio", "bunfig.toml")} is there`), settings.stdout);
   assert.equal(settings.status, plain.status);
+  // that folder's library is the one whose infographic specs are read
+  await mkdir(join(studio, "sergio-studio", "library", "a"), { recursive: true });
+  await writeFile(join(studio, "sergio-studio", "library", "a", "old.json"), JSON.stringify({ version: 1, palette: {}, scenes: [{ id: "s1", template: "orbit" }] }));
+  const specs = ask([]);
+  assert.ok(specs.stdout.includes(`! ${join("a", "old.json")}: scene "s1" (orbit) says no \`center\``), specs.stdout);
+  assert.equal(specs.status, plain.status);
 });

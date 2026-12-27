@@ -11,6 +11,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
+import { specsWithoutWords } from "./infographic-words.mjs";
 import { checkRequirements, resolveBinary } from "./requirements.mjs";
 import { olderThanTested, versionLine } from "./ffmpeg-version.mjs";
 import { FFMPEG_VARIABLES, FFPROBE_VARIABLES, ffmpegOf, ffprobeOf } from "../packages/media-input/src/programs.mjs";
@@ -148,6 +149,16 @@ const studio = process.argv[2] ?? process.env.SERGIO_STUDIO_DIR ?? join(homedir(
 const { folderWarning } = await import("../packages/start-environment/src/index.mjs").catch(() => ({ folderWarning: () => null })); // an engine that is not whole
 const warning = folderWarning(resolve(studio));
 if (warning) console.log(`\nStudio folder:\n  ! ${warning}`);
+
+// The library's infographic specs that were drawn with words no spec says any more.
+const library = process.env.AVG_LIBRARY_ROOT ?? [join(resolve(studio), "library"), join(ROOT, "library")].find((dir) => existsSync(dir));
+if (library && existsSync(library)) {
+  const { specs, unread } = specsWithoutWords(library);
+  if (specs.length || unread.length) console.log(`\nInfographic specs in ${library}:`);
+  for (const spec of specs) console.log(`  ! ${spec.path}: ${spec.scenes.map((s) => `scene "${s.id}" (${s.template}) says no \`${s.field}\``).join(", ")}`);
+  if (specs.length) console.log("  Rendered again, these scenes lose words they were drawn with up to 0.11.0: packages/infographics/README.md says how to put them in the spec.");
+  for (const path of unread) console.log(`  ! ${path === "." ? "that folder" : path} could not be read: whether it is or holds such a spec is not known`);
+}
 
 console.log("\nCapabilities:");
 for (const [cap, info] of Object.entries(composed.capabilities)) {

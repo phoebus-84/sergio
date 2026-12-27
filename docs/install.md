@@ -303,7 +303,7 @@ The agent's own operating skill (`pva-executive-producer`) ships inside
 ## Verifying
 
 ```bash
-bun run check     # paths + boundaries + typecheck + tests
+bun run check     # paths, boundaries, integrations, contracts, pipelines, docs, types and tests
 ```
 
 Two of those checks exist to stop specific past failures returning:

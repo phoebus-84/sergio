@@ -170,9 +170,10 @@ export function openStretchDrawer(options: DrawOptions): StretchDrawer {
       await mkdir(work, { recursive: true });
       if (within.length > 0) {
         if (options.renderCache !== null) await (taken ??= takeSegments(options.renderCache, options.cacheDir));
+        await mkdir(join(work, "..", "whole"), { recursive: true }); // taken away after a draw that failed
+        // Opened and waited for with nothing awaited between: a drawer that fails at once is this call's failure, not a rejection nobody holds.
         whole ??= open({ ...shared, timeline: picture, segmentFrames: step, concurrency, browsers, dir: join(work, "..", "whole") });
         const segments = within.map((i) => pieces[i]!.from / step);
-        await mkdir(join(work, "..", "whole"), { recursive: true }); // taken away after a draw that failed
         const drawn = await (await whole).draw({ segments, onProgress: (p) => report(-1, p * within.length * step) });
         const at = new Map(drawn.segments.map((segment) => [segment.index, segment.file]));
         for (const [n, i] of within.entries()) await evened(at.get(segments[n]!)!, evenedAs(i));

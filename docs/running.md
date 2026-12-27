@@ -154,6 +154,7 @@ Any result that is still kept is put back in place with its record, by the agent
 - **Pictures and clips:** `pva_generate_image`, `pva_generate_images`
   (several at once, drawn concurrently), `pva_generate_wan_video`,
   `pva_generate_minimax_h3_video`, `pva_generate_flux3_max_video`,
+  `pva_generate_avatar_speech` (a person in a picture says a recording),
   `pva_stitch_video_clips`, `pva_render_graphics`, `pva_render_terminal`,
   `pva_render_vector_animation`, `pva_derive_media`.
 - **An earlier result put back:** `pva_choose_generation`.
@@ -1308,7 +1309,7 @@ committed to this repository.
   same idempotency key.
 - **720p.** Views and plates are references and backgrounds, not a film's
   final picture.
-- **By hand**: `bun run cli --workspace @av/worldlabs-atlas -- health`
+- **By hand**: `npm run cli --workspace @av/worldlabs-atlas -- health`
   (no key, no charge), `prices`, `operations`, `operation <id>`,
   `wait <id>`, `cancel <id>`, `trace <id>`.
 
@@ -2241,7 +2242,11 @@ budget:
   a `settings.yaml`, but not its `budget`
   ([ADR-0115](adr/0115-what-a-person-pays-is-set-by-nothing-the-agent-can-write.md)).
   Settings that cannot be read, or a budget with no whole `limitMicros`, stop
-  every paid call until they are mended.
+  every paid call until they are mended. The refusal's code is
+  `BUDGET_UNREADABLE`, from a route, a stage and a tool alike, and it says whose
+  file it is and which: it may be the series' or the channel's, above an episode
+  whose own is fine. `BUDGET_UNAVAILABLE` is another thing, a ledger that
+  another writer holds for a moment: ask again.
 - **No `budget:` means no cap, not no record.** Every call is still recorded.
 - **A model with no known price** is refused under a budget, because there is
   nothing to check it against; the refusal says why it is not known. Without a budget it is recorded as unpriced.
@@ -2397,7 +2402,7 @@ the same absolute path for every process that needs to be the operator.
 | `FAL_BASE_URL` | `https://fal.run` | Another API root for fal. Read from the environment only, as the two above |
 | `AVG_TTS_WORKER_URL` | local worker | Speech synthesis endpoint. Read from the environment only: a `.env` that names it is refused ([how to move it](#moving-a-setting-out-of-env)) |
 | `AVG_MACHINES` | `library/.render/machines.json` | The machines file ([Your other machines](#your-other-machines)); a file named here must exist |
-| `SERGIO_BROWSER_DIR` | the engine's folder; `~/.cache/sergio/browser` where that cannot be written | Where the Chrome videos are drawn with is kept and downloaded, by its whole path. The one in your cache is used only while the folder is yours alone (0700). Read from the environment only |
+| `SERGIO_BROWSER_DIR` | the engine's folder; `~/.cache/sergio/browser` where that cannot be written | Where the Chrome videos are drawn with is kept and downloaded, by its whole path. The one in your cache is used only while the folder is yours alone (0700). A render, a layout sheet or a section that has none to draw with fails with `no-browser` and says what to do. Read from the environment only |
 | `FFMPEG_PATH`, `FFPROBE_PATH` | `ffmpeg` and `ffprobe` on the PATH | The FFmpeg and the FFprobe the engine starts ([which FFmpeg](install.md#which-ffmpeg), with the older names). Read from the environment only |
 | `STRUDEL_CHROME_PATH` | the engine's Chrome, else Playwright's or the machine's | The Chrome music is rendered with |
 | `AVG_AGENT_BACKEND` | `pi` | Which agent the gateway runs per episode: `pi`, `claude` or `codex` |
@@ -2415,7 +2420,7 @@ untracked `.env`, never in a committed file. A `.env` in the folder you start in
 may name [keys and a few settings](packages/start-environment.md) and nothing
 else; an address, a folder or a program goes in the environment. The tools read
 each of them from there, whichever runtime runs them, and the environment comes
-first. A name is written as it is there: in other letters (`fal_key`) nothing takes it. `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` may be there too, and nothing of
+first. A name is written as it is there: in other letters (`fal_key`) nothing takes it, and `sergio init`, `doctor` and `pva_config` say so. `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` may be there too, and nothing of
 Sergio's takes them: the harness reads its key from the environment. It is plain text:
 no `$`, no backtick and no `\` anywhere in it, in a comment neither ("it costs $5"
 counts), since programs do not read them alike. And it is a plain file of at most

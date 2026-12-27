@@ -205,7 +205,7 @@ lightweight VitePress reference site (`bun run docs:dev`, and
 ```bash
 bun run test              # every module's tests
 bun run typecheck         # every module's typecheck
-bun run check             # paths + boundaries + typecheck + tests
+bun run check             # paths, boundaries, integrations, contracts, pipelines, docs, types and tests
 bun run compose -- --list # available profiles
 bun run doctor            # toolchain, credentials, capability readiness
 bun run resolve:plan -- --help # offline Resolve handoff preflight; live edits use upstream MCP

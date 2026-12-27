@@ -22,6 +22,7 @@ import { fileInput, listOfFiles, refusedAsList, regularFile } from "@av/media-in
 import { PROGRAM_VARIABLES, ffmpegOf, ffprobeOf } from "@av/media-input/programs";
 import { guardEpisodePath, guardPath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { inTurn } from "./in-turn.js";
+import { noBrowserDetails } from "./coded-refusal.js";
 import { runBy, runContext, runStep } from "./run-context.js";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import type { ResultNotMade } from "@studio/contracts/bindings/ts/journal-event.ts";
@@ -51,9 +52,7 @@ import {
 } from "./multitrack-compose.js";
 import { CodexImageClient } from "@av/codex-image";
 import {
-  createFalClient,
-  FalHttpError,
-  FalValidationError,
+  createFalClient, madeNothing,
   minimaxH3ImageToVideo,
   minimaxH3MaxTurboImageToVideo,
   type EndpointProfile,
@@ -68,7 +67,7 @@ import { requireBuildable, sentBackAnswer } from "./spec-hold.js";
 import { approvalAnswer, APPROVED_USD_PARAM, estimateLine } from "./rented.js";
 import { rentedService } from "./rented-service.js";
 import { comfyUiWorkflowsStatus } from "./comfyui-workflows.js";
-import { SpendRefused, toMicros } from "@studio/contracts/src/budget.mjs";
+import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { CODEX_PROVIDER } from "./image-provider.js";
 import { modelFor, notHere, undeclaredLine, unitOf, type ModelBinding } from "./model-choice.js";
 import { falId } from "./model-runs.js";
@@ -1281,7 +1280,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             } catch (e) {
               // Refused by validation before submit, or by fal with a 4xx:
               // nothing generated. Anything else may have been billed.
-              if (e instanceof FalValidationError || (e instanceof FalHttpError && e.status >= 400 && e.status < 500 && e.status !== 429)) {
+              if (madeNothing(e)) {
                 spend.refused();
               }
               throw e;
@@ -2216,7 +2215,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         const problems = (e.problems ?? []).map((p) => `  - ${p.code}${p.path ? ` at ${p.path}` : ""}: ${p.message}`);
         return {
           content: [{ type: "text" as const, text: [`❌ ${e.code ? `${e.code}: ` : ""}${e.message ?? String(err)}`, ...problems].join("\n") }],
-          details: { code: e.code ?? null, problems: e.problems ?? [] } as Record<string, unknown>,
+          details: { code: e.code ?? null, problems: e.problems ?? [], ...noBrowserDetails(err) } as Record<string, unknown>,
           isError: true as unknown as boolean,
         };
       }
@@ -2306,7 +2305,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         const problems = (e.problems ?? []).map((p) => `  - ${p.code}${p.path ? ` at ${p.path}` : ""}: ${p.message}`);
         return {
           content: [{ type: "text" as const, text: [`❌ ${e.code ? `${e.code}: ` : ""}${e.message ?? String(err)}`, ...problems].join("\n") }],
-          details: { code: e.code ?? null, problems: e.problems ?? [] } as Record<string, unknown>,
+          details: { code: e.code ?? null, problems: e.problems ?? [], ...noBrowserDetails(err) } as Record<string, unknown>,
           isError: true as unknown as boolean,
         };
       }
@@ -2463,7 +2462,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         return { content: [{ type: "text" as const, text: lines.join("\n") }], details: result as unknown as Record<string, unknown> };
       } catch (err) {
         let e = err as { message?: string; code?: string; name?: string };
-        const code = e instanceof SpendRefused ? "budget" : e.code;
+        const code = e.code;
         // Nobody aligns in its place unasked: who else could is said.
         if (code === "no-key" && binding) e = { message: `${e.message}. ${notHere(LIBRARY_ROOT, { binding, profile: null }, `${ELEVENLABS_KEY_NAME} is not set`, unit).message}` };
         return {
