@@ -138,7 +138,7 @@ describe("whether the gateway serves this library (#118)", () => {
   it("a gateway that does not answer is said unreachable, with what to do, and its library is not judged", async () => {
     healthAnswer = () => { throw new TypeError("fetch failed"); };
     const { health } = await checkServiceHealth(config);
-    expect(health["gateway"]).toMatchObject({ available: false, message: expect.stringMatching(/^Unreachable at http:\/\/127\.0\.0\.1:5198: start the gateway/) });
+    expect(health["gateway"]).toMatchObject({ available: false, message: expect.stringMatching(/^Unreachable at http:\/\/gateway\.test: start the gateway/) });
     expect(health["library-visibility"]).toBeUndefined();
   });
 
@@ -158,7 +158,7 @@ describe("whether the gateway serves this library (#118)", () => {
 
   it("an address that carries a secret is said without it", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("fetch failed"); }));
-    for (const address of ["http://127.0.0.1:5198/?token=a-secret", "http://127.0.0.1:5198#a-secret", "http://ana:a-secret@127.0.0.1:5198/?token=a-secret&x=y@z"]) {
+    for (const address of [`${GATEWAY}/?token=a-secret`, `${GATEWAY}#a-secret`, `${GATEWAY.replace("//", "//ana:a-secret@")}/?token=a-secret&x=y@z`]) {
       config.gatewayUrl = address;
       expect(JSON.stringify(await checkServiceHealth(config)), address).not.toMatch(/a-secret|ana/);
     }
