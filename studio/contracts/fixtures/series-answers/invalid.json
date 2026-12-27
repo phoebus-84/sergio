@@ -177,5 +177,82 @@
         "value": "README.md"
       }
     ]
+  },
+  {
+    "definition": "EpisodeManifestAnswer",
+    "name": "an episode that does not say where its series could not be read",
+    "base": 0,
+    "patch": [
+      {
+        "op": "remove",
+        "path": "/approachUnread"
+      }
+    ],
+    "code": "required"
+  },
+  {
+    "definition": "EpisodeManifestAnswer",
+    "name": "an approach from a level that is none",
+    "base": 0,
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/approach/direction/from",
+        "value": "channel"
+      }
+    ],
+    "code": "enum"
+  },
+  {
+    "definition": "EpisodeCreation",
+    "name": "an episode made with a voice that is none",
+    "base": 2,
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/approach/sound/music",
+        "value": "radio"
+      }
+    ],
+    "code": "enum"
+  },
+  {
+    "definition": "SeriesManifestAnswer",
+    "name": "a series answered as an episode",
+    "base": 0,
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/level",
+        "value": "episode"
+      }
+    ],
+    "code": "const"
+  },
+  {
+    "definition": "SeriesManifestChange",
+    "name": "a series' title is not changed here",
+    "base": 0,
+    "patch": [
+      {
+        "op": "add",
+        "path": "/set/title",
+        "value": "Ebb"
+      }
+    ],
+    "code": "additionalProperties"
+  },
+  {
+    "definition": "SeriesManifestRefusal",
+    "name": "a refusal that is not one of a series' record",
+    "base": 0,
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/error",
+        "value": "no-approach"
+      }
+    ],
+    "code": "enum"
   }
 ]

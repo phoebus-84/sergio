@@ -75,9 +75,9 @@ export const MUSIC_SOURCES = SOUND_SOURCES;
 export const EFFECTS_SOURCES = SOUND_SOURCES;
 /** Where its ambience comes from: the place's continuous sound, a track of its own. */
 export const AMBIENCE_SOURCES = SOUND_SOURCES;
-/** The fields of a sound approach, each a choice of its own: a scene's field, else the film's. */
+/** The fields of a sound approach, each a choice of its own: a scene's field, else the film's; an episode's, else its series'. */
 export const SOUND_FIELDS = Object.freeze(Object.keys(schema.$defs.SoundApproach.properties));
-/** The parts of an approach, each read on its own: a scene's, else the film's. */
+/** The parts of an approach, each read on its own: a scene's, else the film's; an episode's, else its series'. */
 export const APPROACH_PARTS = Object.freeze(Object.keys(schema.$defs.Approach.properties));
 
 /** The problems of an approach beyond its shape: the source used most is one of the sources named. */
@@ -118,28 +118,97 @@ function soundFieldOf(manifest, field) {
   return value !== undefined && check(schema, schema.$defs.SoundApproach.properties[field], value).length === 0 ? value : undefined;
 }
 
-/** The scene's own value, else the film's, with where it comes from; null when neither gives one. */
-function inForce(own, inherited) {
-  if (own !== undefined) return { value: own, from: "scene" };
-  return inherited !== undefined ? { value: inherited, from: "film" } : null;
+/**
+ * How a unit is meant to be made, by what its own manifest says over what the
+ * level above says, each part with the level it comes from: the one rule, for
+ * a scene in its film and for an episode in its series.
+ */
+function readOver(above, own, from) {
+  const inForce = (mine, inherited) => {
+    if (mine !== undefined) return { value: mine, from: from.own };
+    return inherited !== undefined ? { value: inherited, from: from.above } : null;
+  };
+  const sound = Object.fromEntries(SOUND_FIELDS.map((field) => [field, inForce(soundFieldOf(own, field), soundFieldOf(above, field))]));
+  return {
+    picture: inForce(partOf(own, "picture"), partOf(above, "picture")),
+    sound: Object.values(sound).some((field) => field !== null) ? sound : null,
+    direction: inForce(partOf(own, "direction"), partOf(above, "direction")),
+  };
 }
 
 /**
- * How a unit is meant to be made, part by part: the scene's own part, else
- * the film's, with where each comes from; null for a part neither gives. The
- * sound is read field by field (voice, music, effects, ambience are separate
- * choices), and is null only when no field is given anywhere. A shot reads
- * its scene's. What its manifest gives that does not hold (the manifest's
- * problems say where), or says nothing, is read as not given. Pure: the
- * browser reads it from the manifests it holds.
+ * How a film's unit is meant to be made, part by part: the scene's own part,
+ * else the film's, with where each comes from; null for a part neither gives.
+ * The sound is read field by field (voice, music, effects, ambience are
+ * separate choices), and is null only when no field is given anywhere. A shot
+ * reads its scene's. What its manifest gives that does not hold (the
+ * manifest's problems say where), or says nothing, is read as not given.
+ * Pure: the browser reads it from the manifests it holds.
  */
 export function approachInForce(film, scene) {
-  const sound = Object.fromEntries(SOUND_FIELDS.map((field) => [field, inForce(soundFieldOf(scene, field), soundFieldOf(film, field))]));
-  return {
-    picture: inForce(partOf(scene, "picture"), partOf(film, "picture")),
-    sound: Object.values(sound).some((field) => field !== null) ? sound : null,
-    direction: inForce(partOf(scene, "direction"), partOf(film, "direction")),
-  };
+  return readOver(film, scene, { above: "film", own: "scene" });
+}
+
+/**
+ * The same for an episode, whose own part comes before its series', from
+ * their series.json and episode.json; for a series, with no episode. Null is
+ * "neither says": whether a file could not be read is the reader's to say.
+ */
+export function episodeApproachInForce(series, episode) {
+  return readOver(series, episode, { above: "series", own: "episode" });
+}
+
+/** Problems of an approach alone, as `{code, path, message}`, where it is said (`path`); none when it is an Approach. */
+export function validateApproach(approach, path = "$.approach") {
+  const problems = check(schema, schema.$defs.Approach, approach, path);
+  return problems.length > 0 ? problems : approachProblems(approach, path);
+}
+
+/** The parts of an approach whose fields are each a choice of their own: changed field by field. */
+const PARTS_BY_FIELD = new Set(["picture", "sound"]);
+
+/** A part's fields as written: a field null (or undefined) left out, and nothing when no field is left. */
+function writtenFields(value) {
+  const fields = Object.entries(value).filter(([, field]) => field !== undefined && field !== null);
+  return fields.length > 0 ? Object.fromEntries(fields) : undefined;
+}
+
+/**
+ * An approach as it is written (#300): its direction trimmed, a field of
+ * the picture or the sound that is null left out, a part that says nothing
+ * (an empty mapping, a blank direction) left out, and no block at all when
+ * no part is left. Anything that is not a mapping is given back as it is,
+ * for the manifest's contract to refuse where it is.
+ */
+export function writtenApproach(approach) {
+  if (!isMapping(approach)) return approach;
+  const parts = Object.entries(approach).flatMap(([part, value]) => {
+    if (value === undefined || value === null) return [];
+    if (typeof value === "string") return value.trim() ? [[part, value.trim()]] : [];
+    if (isMapping(value)) {
+      const fields = PARTS_BY_FIELD.has(part) ? writtenFields(value) : Object.keys(value).length > 0 ? value : undefined;
+      return fields ? [[part, fields]] : [];
+    }
+    return [[part, value]];
+  });
+  return parts.length > 0 ? Object.fromEntries(parts) : undefined;
+}
+
+/**
+ * An approach changed (#300): part by part, and inside the picture and the
+ * sound field by field. A part or a field given replaces it (`sources` given
+ * replaces the sources), null removes it, one not named stays; a part left
+ * with no field goes, and so does a block left with no part.
+ */
+export function changedApproach(current, change) {
+  if (!isMapping(change)) return change;
+  const merged = { ...(isMapping(current) ? current : {}) };
+  for (const [part, value] of Object.entries(change)) {
+    merged[part] = PARTS_BY_FIELD.has(part) && isMapping(value) && isMapping(merged[part])
+      ? { ...merged[part], ...value }
+      : value;
+  }
+  return writtenApproach(merged);
 }
 
 const KINDS = Object.freeze({ Film: "film", Scene: "scene", Shot: "shot" });

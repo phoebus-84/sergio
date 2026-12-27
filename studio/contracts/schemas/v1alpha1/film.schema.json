@@ -78,7 +78,7 @@
     "SoundApproach": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Where the sound is meant to come from, by kind. Each field is a choice of its own: a scene's field, else the film's.",
+      "description": "Where the sound is meant to come from, by kind. Each field is a choice of its own: a scene's field, else the film's; an episode's, else its series'.",
       "properties": {
         "voice": {
           "$ref": "#/$defs/VoiceSource",
@@ -101,7 +101,7 @@
     "Approach": {
       "type": "object",
       "additionalProperties": false,
-      "description": "How a film, or one scene of it, is meant to be made, for the most part (#300, ADR-0082): every part optional, a scene's part read before the film's. A preference, not a rule: a shot's own `source` and `sound` say what it is.",
+      "description": "How a film, or one scene of it, a series, or one episode of it, is meant to be made, for the most part (#300, ADR-0082): every part optional, a scene's part read before the film's and an episode's before its series'. A preference, not a rule: a shot's own `source` and `sound` say what it is.",
       "properties": {
         "picture": { "$ref": "#/$defs/PictureApproach" },
         "sound": { "$ref": "#/$defs/SoundApproach" },

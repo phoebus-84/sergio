@@ -64,7 +64,7 @@ ADR-0090).
 | `generations.schema.json` | How a unit's assets were made, each time, by a person and by the agent (`GET {unit}/generations`): the prompt and its version, what was spent, the results and where each is now, and how the route refuses (ADR-0105); `validateGenerations`, `GENERATIONS_ROUTES` and `GENERATIONS_PAGE_LIMIT` in `src/generations.mjs`; how an asset is named and where its prompt is, in `src/generation-assets.mjs` |
 | `unit-space.schema.json` | What a unit takes on disk beside its files, a film with its scenes and shots (`GET {unit}/space`), what frees some of it (`POST {unit}/space/free`), what went or would go, and how both refuse (ADR-0094); `validateUnitSpace`, `UNIT_SPACE_ROUTES`, `UNIT_SPACE_BODIES` and `UNIT_SPACE_TOOLS` in `src/unit-space-answers.mjs` |
 | `journal-answers.schema.json` | What the gateway answers when a client reads a journal: a page of a unit's journal (`GET …/journal`) and a film's, its scenes' and its shots' journals as one list, newest first, each entry with what puts it back where the engine can (`GET /api/films/:film/journal`), and how both refuse (#228, #189); `validateJournalAnswer`, `JOURNAL_ROUTES`, `JOURNAL_PAGE_LIMIT` and `isJournalEvent` in `src/journal-answers.mjs` |
-| `series-answers.schema.json` | What a client sends and reads to make an episode, change its record, and ask a series what waits for a person and what happened (ADR-0098); `src/series-answers.mjs` |
+| `series-answers.schema.json` | What a client sends and reads to make an episode, change its record or its series', with how they are meant to be made (ADR-NNNN), and ask a series what waits for a person and what happened (ADR-0098); `src/series-answers.mjs` |
 
 ## How the gateway refuses
 
@@ -351,6 +351,15 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
+**0.NN.0** (ADR-NNNN) has a series and an episode say how they are meant to be made. **What breaks for a client**, the schemas
+being closed: `EpisodeManifestAnswer` has two more required fields, `approach` and `approachUnread`, and its `problems` may name
+`series.json`, have the code `invalid`, and a `path`; so a validator of an earlier version refuses every answer of `…/episodes/{episode}/manifest`. A
+client that switches on `ApproachOrigin` meets `series` and `episode` there, and never in a film's answers. What is new:
+`SeriesManifestAnswer`, `SeriesManifestChange`, `SeriesManifestRefusal`, of `GET` and `PUT …/series/{series}/manifest`; `approach` in
+`EpisodeCreation`, in `EpisodeManifestChange` and in the body that makes a series. A channel's `/manifest` refuses always, `bad-unit`. A film's answers do not
+change. In `src/`: `episodeApproachInForce`, `validateApproach`, `writtenApproach` and `changedApproach` (`film.mjs`); `maxBytes` of
+`readRegularFileSync` (`read-checked.mjs`).
+
 **0.39.0** (ADR-0115) has what a person pays set by nothing the agent can write. A journal may have a `spend-carried` line
 (`SpendCarried`, `execution-event.schema.json`), what an older production's files said was spent, taken in once; and a
 `spend-reserved` line may have `older: "none"`. An `EngineRecord` may be `rentals`, what the library's `.render` keeps of
@@ -550,6 +559,15 @@ sound field by field (`SoundInForce`), with where each comes from
 (`ApproachInForce` in library-answers.schema.json: the scene's own, else the
 film's); `approachInForce(film, scene)` in `src/film.mjs` reads it the same
 way, for the browser and the engine.
+
+A series and an episode say it by the same shape, in `series.json` and
+`episode.json` (ADR-NNNN): `SeriesManifestAnswer` and `EpisodeManifestAnswer`
+(series-answers.schema.json) hold the same `ApproachInForce`, each part from
+`episode`, else `series`, read by `episodeApproachInForce(series, episode)`;
+and `approachUnread`, the levels whose file is there and could not be read,
+whose silence is not known. `validateApproach`, `writtenApproach` and
+`changedApproach`, there too, hold one, write one and merge a change of one,
+the same for the four levels.
 
 ## A level's files through the gateway
 

@@ -2,9 +2,9 @@
 // The documents' types are generated from the schema into bindings/ts/series-answers.ts.
 
 export type SeriesDefinition =
-  | "EpisodeCreated" | "EpisodeManifestAnswer" | "SeriesWaiting" | "SeriesJournal"
-  | "EpisodeCreation" | "EpisodeManifestChange" | "SeriesWaitingQuery" | "SeriesJournalQuery"
-  | "EpisodeCreationRefusal" | "EpisodeManifestRefusal" | "SeriesRefusal"
+  | "EpisodeCreated" | "EpisodeManifestAnswer" | "SeriesManifestAnswer" | "SeriesWaiting" | "SeriesJournal"
+  | "EpisodeCreation" | "EpisodeManifestChange" | "SeriesManifestChange" | "SeriesWaitingQuery" | "SeriesJournalQuery"
+  | "EpisodeCreationRefusal" | "EpisodeManifestRefusal" | "SeriesManifestRefusal" | "SeriesRefusal"
   | "WaitingStage";
 
 /** Each route's answer, by the definition of series-answers.schema.json that describes it. */

@@ -243,3 +243,26 @@ describe("the browser's schema reader", () => {
     assert.deepEqual(check(required, required, {}).map((p) => p.code), ["required"]);
   });
 });
+
+it("an episode's approach is read over its series' by the rule a scene's is over its film's, and says its own two levels", async () => {
+  const { approachInForce, episodeApproachInForce } = await import("../src/film.mjs");
+  const above = { approach: { picture: { sources: ["footage", "stock"], mostly: "stock" }, sound: { voice: "cloned", music: "code" }, direction: "Slow." } };
+  const own = { approach: { picture: { sources: ["screen"] }, sound: { music: "none" }, direction: "  " } };
+  const read = episodeApproachInForce(above, own);
+  assert.deepEqual(read, {
+    picture: { value: { sources: ["screen"] }, from: "episode" },
+    sound: { voice: { value: "cloned", from: "series" }, music: { value: "none", from: "episode" }, effects: null, ambience: null },
+    direction: { value: "Slow.", from: "series" },
+  });
+  const renamed = JSON.stringify(read).replaceAll('"episode"', '"scene"').replaceAll('"series"', '"film"');
+  assert.deepEqual(approachInForce(above, own), JSON.parse(renamed));
+  assert.deepEqual(episodeApproachInForce(null, null), { picture: null, sound: null, direction: null });
+});
+
+it("an approach alone is held as a film's is, and says where it does not hold", async () => {
+  const { validateApproach } = await import("../src/film.mjs");
+  assert.deepEqual(validateApproach({ sound: { voice: "none" } }), []);
+  assert.deepEqual(validateApproach({ picture: { sources: ["stock"], mostly: "screen" } }).map(({ code, path }) => [code, path]), [["mostly-not-a-source", "$.approach.picture.mostly"]]);
+  assert.deepEqual(validateApproach({ sound: { voice: "loud" } }, "$.own").map(({ code, path }) => [code, path]), [["enum", "$.own.sound.voice"]]);
+  assert.deepEqual(validateApproach(null).map(({ code }) => code), ["type"]);
+});
