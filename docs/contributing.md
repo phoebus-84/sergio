@@ -201,8 +201,11 @@ fixtures, evaluation records and sealed kits are left out unless you pass
 is an ordinary word goes in `library/.app-names-allowed`.
 
 `bun run check` runs it, against the library `AVG_LIBRARY_ROOT` names, or `library/`
-in the checkout. If it fails there on ordinary words (a series called "long"), list
-them in that file.
+in the checkout; point the variable at an empty folder to compare with none. Of the
+library it reads the names of the folders and the titles in `channel.md`, `series.md`,
+`series.json` and `episode.yaml`, and `.app-names-allowed`: no other file. It writes
+nothing and sends nothing; what it finds is printed in your terminal. If it fails on
+ordinary words (a series called "long"), list them in `.app-names-allowed`.
 
 ## Documentation
 

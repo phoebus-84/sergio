@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, copyFile, chmod, rm, symlink } fro
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
+import { scratchEnv } from "./fixtures/scratch-env.mjs";
 import { checkRequirements, hasBinary, resolveBinary } from "../requirements.mjs";
 
 async function fixture(t) {
@@ -44,9 +45,9 @@ test("doctor rechecks snapshot readiness without rewriting composition", async t
     capabilities: { "scene.render": { provider: "blender", ready: false, providers: [{ name: "blender", ready: false }] } } };
   await writeFile(join(root, "composed.json"), JSON.stringify(composed));
   await writeFile(join(root, "compose.config.json"), JSON.stringify({ components: { blender: { path: "packages/blender", requires: { system: ["blender"] } } } }));
-  const doctor = spawnSync(process.execPath, [join(root, "tools", "doctor.mjs")], { encoding: "utf8", env: { ...process.env, BLENDER_BIN: binary } });
+  const doctor = spawnSync(process.execPath, [join(root, "tools", "doctor.mjs")], { encoding: "utf8", env: scratchEnv(root, { BLENDER_BIN: binary }) });
   assert.match(doctor.stdout, /✓ scene\.render/);
-  const missing = spawnSync(process.execPath, [join(root, "tools", "doctor.mjs")], { encoding: "utf8", env: { ...process.env, BLENDER_BIN: join(root, "absent") } });
+  const missing = spawnSync(process.execPath, [join(root, "tools", "doctor.mjs")], { encoding: "utf8", env: scratchEnv(root, { BLENDER_BIN: join(root, "absent") }) });
   assert.match(missing.stdout, /! scene\.render/);
   assert.match(missing.stdout, /needs system blender/);
   assert.deepEqual(JSON.parse(await readFile(join(root, "composed.json"), "utf8")), composed);
@@ -61,8 +62,7 @@ test("doctor warns of a file in the studio folder that names what is not a key, 
   for (const name of ["tools/doctor.mjs", "tools/requirements.mjs", "tools/infographic-words.mjs", "packages/start-environment/src/index.mjs"]) await copyFile(new URL(`../../${name}`, import.meta.url), join(root, name));
   await writeFile(join(root, "composed.json"), JSON.stringify({ profile: "test", components: [], capabilities: {} }));
   await writeFile(join(root, "compose.config.json"), JSON.stringify({ components: {} }));
-  const env = { ...process.env, HOME: studio };
-  delete env.SERGIO_STUDIO_DIR;
+  const env = scratchEnv(studio);
   const ask = (args, more = {}) => spawnSync(process.execPath, [join(root, "tools", "doctor.mjs"), ...args], { encoding: "utf8", cwd: root, env: { ...env, ...more } });
   await writeFile(join(studio, ".env"), "FAL_KEY=made-up\n");
   const plain = ask([studio]);
@@ -84,7 +84,7 @@ test("doctor warns of a file in the studio folder that names what is not a key, 
   // that folder's library is the one whose infographic specs are read
   await mkdir(join(studio, "sergio-studio", "library", "a"), { recursive: true });
   await writeFile(join(studio, "sergio-studio", "library", "a", "old.json"), JSON.stringify({ version: 1, palette: {}, scenes: [{ id: "s1", template: "orbit" }] }));
-  const specs = ask([], { AVG_LIBRARY_ROOT: undefined });
+  const specs = ask([]);
   assert.ok(specs.stdout.includes(`! ${join("a", "old.json")}: scene "s1" (orbit) says no \`center\``), specs.stdout);
   assert.equal(specs.status, plain.status);
 });

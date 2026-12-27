@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { scratchEnv } from "./fixtures/scratch-env.mjs";
 import { libraryNames, findNames, applicationFiles } from "../check-library-names.mjs";
 
 async function library(t) {
@@ -76,7 +77,7 @@ test("the check, as `npm run check` runs it: nothing to compare without a librar
   const root = join(import.meta.dirname, "..", "..");
   const { scripts } = JSON.parse(await readFile(join(root, "package.json"), "utf-8"));
   assert.match(scripts.check, /npm run check:library-names/);
-  const check = (library) => spawnSync(process.execPath, [join(root, "tools", "check-library-names.mjs")], { encoding: "utf-8", env: { ...process.env, AVG_LIBRARY_ROOT: library } });
+  const check = (library) => spawnSync(process.execPath, [join(root, "tools", "check-library-names.mjs")], { encoding: "utf-8", env: scratchEnv(library, { AVG_LIBRARY_ROOT: library }) });
   const dir = await mkdtemp(join(tmpdir(), "library-names-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   assert.equal(check(join(dir, "none")).status, 0);
@@ -88,6 +89,7 @@ test("the check, as `npm run check` runs it: nothing to compare without a librar
   const red = check(dir);
   assert.equal(red.status, 1);
   assert.match(red.stderr, /series "ffmpeg"/);
+  assert.ok(!red.stderr.includes(dir), "where the library is on this machine is not printed");
   await writeFile(join(dir, ".app-names-allowed"), "ffmpeg\n");
   assert.equal(check(dir).status, 0);
 });
