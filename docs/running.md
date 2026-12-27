@@ -2441,7 +2441,12 @@ than one that refuses.
 **A Bash call of the agent prints nothing until it times out** — under Claude
 Code it ran with your shell's aliases, and an `ls` that is really another
 program (`eza`) can wait for input that never comes. `bun run doctor` names such
-an alias of `ls` or `cat` in bash or zsh. Set it only in a terminal
+an alias of `ls` or `cat` in bash or zsh. To read them it starts your shell once, as
+Claude Code does, so whatever your start file does is done once more: it says so
+as it does it, gives the shell your environment and nothing else, shows nothing
+the shell prints, and gives it up after five seconds. `bun run doctor --no-shell`
+starts none and reads the start files as text, which misses an alias set by a
+framework or another file. Set it only in a terminal
 (`[ -t 0 ] && alias ls=…`), then start the agent again.
 
 **A capability fails mid-session** — check `bun run doctor`. The agent is

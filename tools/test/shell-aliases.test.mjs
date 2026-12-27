@@ -7,7 +7,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { aliasedAway, aliasWarnings, programOf } from "../shell-aliases.mjs";
+import { aliasedAway, aliasesWritten, aliasWarnings, programOf } from "../shell-aliases.mjs";
 
 const SHELLS = [["/bin/bash", ".bashrc"], ["/bin/zsh", ".zshrc"], ["/usr/bin/zsh", ".zshrc"]].filter(([shell]) => existsSync(shell));
 
@@ -29,20 +29,33 @@ test("an alias's program is its first word that is one", () => {
 for (const [shell, startFile] of SHELLS) {
   test(`${shell}: names an ls and a cat that are other programs, whatever the start file prints`, (t) => {
     const { env } = home(t, startFile, "echo hello\nalias ls='eza --icons=always'\nalias cat=\"bat --style='plain'\"\n");
-    assert.deepEqual(aliasedAway(shell, { env, timeout: 60_000 }).map(({ name, runs }) => [name, programOf(runs)]), [["ls", "eza"], ["cat", "bat"]]);
+    assert.deepEqual(aliasedAway(shell, { env, timeout: 60_000 }).aliases.map(({ name, runs }) => [name, programOf(runs)]), [["ls", "eza"], ["cat", "bat"]]);
   });
 
   test(`${shell}: says nothing of an ls that is still ls, or of a shell with no alias`, (t) => {
     const coloured = home(t, startFile, "alias ls='ls --color=auto'\n");
-    assert.deepEqual(aliasedAway(shell, { env: coloured.env, timeout: 60_000 }), []);
-    assert.deepEqual(aliasedAway(shell, { env: home(t, startFile, "").env, timeout: 60_000 }), []);
+    assert.deepEqual(aliasedAway(shell, { env: coloured.env, timeout: 60_000 }), { aliases: [] });
+    assert.deepEqual(aliasedAway(shell, { env: home(t, startFile, "").env, timeout: 60_000 }), { aliases: [] });
   });
 }
 
 test("asks no shell whose aliases a harness does not read, and none when there is none", () => {
-  assert.deepEqual(aliasedAway("/usr/bin/fish"), []);
-  assert.deepEqual(aliasedAway(""), []);
-  assert.deepEqual(aliasedAway("/nowhere/bash"), []);
+  assert.deepEqual(aliasedAway("/usr/bin/fish"), { aliases: [] });
+  assert.deepEqual(aliasedAway(""), { aliases: [] });
+  assert.deepEqual(aliasedAway("/nowhere/bash"), { aliases: [], failed: "it did not answer" });
+});
+
+test("a shell that does not end, or prints without end, is given up, and that is said", { skip: !existsSync("/bin/bash") }, (t) => {
+  const hangs = home(t, ".bashrc", "while :; do :; done\n");
+  assert.match(aliasedAway("/bin/bash", { env: hangs.env, timeout: 300 }).failed, /did not end within/);
+  const prints = home(t, ".bashrc", "while :; do echo again; done\n");
+  assert.deepEqual(aliasedAway("/bin/bash", { env: prints.env, timeout: 60_000, maxBuffer: 10_000 }), { aliases: [], failed: "its start file prints too much" });
+});
+
+test("the start files are read as text without a shell, the last alias written holding", (t) => {
+  const { env } = home(t, ".bashrc", "alias ls='ls -l'\n  alias ls=\"eza --icons\" # mine\n# alias cat=bat\n[ -t 0 ] && alias cat=bat\n");
+  assert.deepEqual(aliasesWritten("/bin/bash", { env }), { aliases: [{ name: "ls", runs: "eza --icons" }] });
+  assert.deepEqual(aliasesWritten("/usr/bin/fish", { env }), { aliases: [] });
 });
 
 test("the warning names the alias and what to do", () => {
@@ -52,16 +65,21 @@ test("the warning names the alias and what to do", () => {
 });
 
 test("doctor prints it, and exits as before", { skip: !existsSync("/bin/bash") }, (t) => {
-  const { dir, env } = home(t, ".bashrc", "alias ls='eza'\n");
+  const { dir, env } = home(t, ".bashrc", "echo said by the start file\nif [ -e ~/ran ]; then touch ~/ran-2; fi\ntouch ~/ran\nalias ls='eza'\n");
   mkdirSync(join(dir, "tools"));
   for (const name of ["doctor.mjs", "requirements.mjs", "shell-aliases.mjs"]) copyFileSync(new URL(`../${name}`, import.meta.url), join(dir, "tools", name));
   writeFileSync(join(dir, "composed.json"), JSON.stringify({ profile: "test", components: [], capabilities: {} }));
   writeFileSync(join(dir, "compose.config.json"), JSON.stringify({ components: {} }));
-  const ask = () => spawnSync(process.execPath, [join(dir, "tools", "doctor.mjs")], { encoding: "utf-8", cwd: dir, env: { ...env, SHELL: "/bin/bash" } });
+  const ask = (...args) => spawnSync(process.execPath, [join(dir, "tools", "doctor.mjs"), ...args], { encoding: "utf-8", cwd: dir, env: { ...env, SHELL: "/bin/bash" } });
   const warned = ask();
-  assert.match(warned.stdout, /\nShell:\n {2}! your shell aliases `ls` to `eza`/);
+  assert.match(warned.stdout, /\nShell:\n {2}starting your shell once to read its aliases .*\n {2}! your shell aliases `ls` to `eza`/);
+  assert.doesNotMatch(warned.stdout, /said by the start file/);
+  // Left out: nothing of the person's runs, and the answer says what it may miss.
+  const quiet = ask("--no-shell");
+  assert.match(quiet.stdout, /\nShell:\n {2}your shell was not started: .*may miss some aliases\n {2}! your shell aliases `ls` to `eza`/);
+  assert.equal(existsSync(join(dir, "ran-2")), false);
   writeFileSync(join(dir, ".bashrc"), "");
   const plain = ask();
-  assert.doesNotMatch(plain.stdout, /\nShell:/);
+  assert.doesNotMatch(plain.stdout, /your shell aliases/);
   assert.equal(warned.status, plain.status);
 });
