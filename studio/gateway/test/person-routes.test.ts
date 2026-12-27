@@ -503,10 +503,10 @@ describe("a route that writes and then refuses", () => {
     expect(agents).toEqual([]);
   });
 
-  it("a scene: what was made before its sequence was refused is the person's", async () => {
+  it("a scene whose sequence is refused is not made, and nothing is the agent's", async () => {
     const s = await studio();
     const { changed, agents } = await during(s, FILM, () => s.ask("person", "POST", "/api/films/tide/scenes", { slug: "020-cliff", title: "Cliff", sequence: "Not A Slug" }, 400));
-    expect(changed).toContain("scenes/020-cliff/scene.yaml");
+    expect(changed).toEqual([]);
     expect(agents).toEqual([]);
   });
 

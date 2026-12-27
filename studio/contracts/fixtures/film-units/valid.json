@@ -70,14 +70,14 @@
         "episode": "_"
       },
       "path": "/srv/library/tide",
-      "createdFiles": [],
-      "existingFiles": [
+      "createdFiles": [
         "tide/film.yaml"
       ],
+      "existingFiles": [],
       "style": null,
       "styleNotApplied": {
-        "code": "film-exists",
-        "message": "tide was there already, and is as it was: the style asked for is not applied to it. Apply it, if it is to have it."
+        "code": "FILE_BUSY",
+        "message": "tide is made, without its style: something was moved in the library while this request was served. Its style alone is to be asked for: apply one to it."
       }
     }
   ],

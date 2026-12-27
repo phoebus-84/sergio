@@ -49,7 +49,7 @@
         "code": {
           "type": "string",
           "minLength": 1,
-          "description": "`film-exists` for a film that was there already, to which nothing is applied; the code the style's routes would refuse with (`FILE_BUSY`, `operator`, `ENGINE_RECORD`, `style-exists`, …); `write-failed` for a write the system refused."
+          "description": "The code the style's routes would refuse with (`FILE_BUSY`, `operator`, `ENGINE_RECORD`, `style-exists`, …); `write-failed` for a write the system refused."
         },
         "message": {
           "type": "string",
@@ -69,7 +69,7 @@
         "existingFiles",
         "style"
       ],
-      "description": "POST /api/films, 201: the film, made, or found already there (making never overwrites: a file there is listed in `existingFiles`, not written).",
+      "description": "POST /api/films, 201: the film, made whole by this call. A name taken is 409 `name-taken`, whatever the film there lacks, with `details.takenBy` and `details.unit`: a 201 is never a film that was there (ADR-0125). `existingFiles` is always empty, and stays for clients that read it.",
       "properties": {
         "level": {
           "const": "film"
@@ -120,7 +120,7 @@
         "createdFiles",
         "existingFiles"
       ],
-      "description": "POST /api/films/:film/scenes, 201: the scene, made, or found already there.",
+      "description": "POST /api/films/:film/scenes, 201: the scene, made whole by this call, as a film is (FilmCreated): a name taken is 409 `name-taken`.",
       "properties": {
         "level": {
           "const": "scene"
@@ -160,7 +160,7 @@
         "createdFiles",
         "existingFiles"
       ],
-      "description": "POST /api/films/:film/scenes/:scene/shots, 201: the shot, made, or found already there.",
+      "description": "POST /api/films/:film/scenes/:scene/shots, 201: the shot, made whole by this call, as a film is (FilmCreated): a name taken is 409 `name-taken`.",
       "properties": {
         "level": {
           "const": "shot"
@@ -268,7 +268,7 @@
     "FilmRefusal": {
       "type": "object",
       "allOf": [{ "$ref": "gateway-error.schema.json#/$defs/GatewayError" }],
-      "description": "How a film route refuses when the route itself builds the refusal, in the gateway's error (gateway-error.schema.json, ADR-0079): a code a client switches on, a sentence it shows, and, when the refusal is about a document, what is wrong with it in `details.problems`. The status says the kind: 400 for a request the route does not take (`bad-input`, `bad-slug`, …), 404 for what is not there (`no-unit`, `not-a-film`, …), 403 for what is a person's to do and was asked with the agent's credential (`operator`: keeping a cut changed outside the tools, or writing where a person's file is, by its own path or through a link; `ENGINE_RECORD`: writing where a record only the engine writes is, to any credential, and before `operator` where both hold), 409 for a conflict (`revision-conflict`: a manifest that moved on since the state a change names, with both states in `details`; `outside-change`: a cut held because it was changed outside the tools against a lock; `render-in-progress`, with `retryable`; `FILE_BUSY`, with `retryable`: a file another change holds, or, to the agent's credential, something in the library moved since the request began or a project of it on a disk that does not answer: `message` says which), 422 for a manifest that would not hold (`bad-manifest`). A unit the layout cannot place (a shot named without its scene) is the route's own refusal, `bad-unit`. A request refused before the route runs (a body that does not parse, one too large, no credential) is answered in the same shape with the gateway's own codes (`BAD_REQUEST`, `PAYLOAD_TOO_LARGE`, `UNAUTHORIZED`). The problems and the unit being rendered were beside `error` until #186; they are in `details`.",
+      "description": "How a film route refuses when the route itself builds the refusal, in the gateway's error (gateway-error.schema.json, ADR-0079): a code a client switches on, a sentence it shows, and, when the refusal is about a document, what is wrong with it in `details.problems`. The status says the kind: 400 for a request the route does not take (`bad-input`, `bad-slug`, …), 404 for what is not there (`no-unit`, `not-a-film`, …), 403 for what is a person's to do and was asked with the agent's credential (`operator`: keeping a cut changed outside the tools, or writing where a person's file is, by its own path or through a link; `ENGINE_RECORD`: writing where a record only the engine writes is, to any credential, and before `operator` where both hold), 409 for a conflict (`name-taken`: a film, a scene or a shot asked for where something has its name, with `details.takenBy` and `details.unit`; `revision-conflict`: a manifest that moved on since the state a change names, with both states in `details`; `outside-change`: a cut held because it was changed outside the tools against a lock; `render-in-progress`, with `retryable`; `FILE_BUSY`, with `retryable`: a file another change holds, or, to the agent's credential, something in the library moved since the request began or a project of it on a disk that does not answer: `message` says which), 422 for a manifest that would not hold (`bad-manifest`), 500 for a unit whose making failed (`write-failed`: nothing of it is kept; `made-unfinished`: it is made and is there, `details.unit`, and what comes after failed: asking again makes nothing). A unit the layout cannot place (a shot named without its scene) is the route's own refusal, `bad-unit`. A request refused before the route runs (a body that does not parse, one too large, no credential) is answered in the same shape with the gateway's own codes (`BAD_REQUEST`, `PAYLOAD_TOO_LARGE`, `UNAUTHORIZED`). The problems and the unit being rendered were beside `error` until #186; they are in `details`.",
       "properties": {
         "details": {
           "type": "object",

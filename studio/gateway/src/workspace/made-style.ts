@@ -38,12 +38,6 @@ export function madeWithout(error: unknown, root: string, unit: string, log: Fas
   return { code, message: `${unit} is made, without its style: ${why}. ${code === "style-exists" ? "" : "Its style alone is to be asked for: apply one to it."}`.trim() };
 }
 
-/** Said of a film that was there: what was asked with it is not done to it. */
-export const thereAlready = (film: string): StyleNotApplied => ({
-  code: "film-exists",
-  message: `${film} was there already, and is as it was: the style asked for is not applied to it. Apply it, if it is to have it.`,
-});
-
 /** Said of a unit that is made and reads a style, of which its pin does not say so yet. */
 export function madeUnpinned(error: unknown, root: string, unit: string, log: FastifyBaseLogger): StyleNotApplied {
   const { code, why } = stoppedBy(error, root, log);

@@ -1,6 +1,7 @@
 // ---------------------------------------------------------------------------
 // A channel and a series, made on disk by the gateway's routes (#299), and what
-// makes a unit once, for an episode too (create-episode.ts, ADR-0098)
+// makes a unit once, for an episode (create-episode.ts, ADR-0098) and a film's
+// units (create-film-units.ts, ADR-0125) too
 // ---------------------------------------------------------------------------
 // POST /api/channels and POST /api/channels/:channel/series make a unit once
 // and refuse a name taken (ADR-0083); the agent's pva_create_channel and
@@ -25,7 +26,7 @@ import { lstat, readdir, realpath, rm } from "node:fs/promises";
 import { PathRefused, refuseLinkToNothing } from "@studio/contracts/src/write-place.mjs";
 import * as path from "node:path";
 import {
-  CHANNEL_KNOWLEDGE, EPISODES_CONTAINER, SERIES_CONTAINER, SERIES_KNOWLEDGE, WORKSPACE_DIR,
+  CHANNEL_KNOWLEDGE, EPISODES_CONTAINER, SCENES_CONTAINER, SERIES_CONTAINER, SERIES_KNOWLEDGE, SHOTS_CONTAINER, WORKSPACE_DIR,
   channelPath, episodesContainerPath, seriesContainerPath, seriesPath,
 } from "@studio/contracts/src/layout.mjs";
 import { MovedMeanwhile, inOneGo, isRefusal } from "@studio/contracts/src/doors.mjs";
@@ -39,15 +40,26 @@ import { listedEntry, listedProject, listedSeries } from "./listed.js";
 export type UnitCreationCode = "bad-slug" | "bad-input" | "name-taken" | "no-channel" | "no-series" | "outside-library" | "write-failed";
 
 /** What already holds a name asked for: what the listing shows it as, or `folder` for what it does not show. */
-export type NameHolder = "channel" | "series" | "film" | "episode" | "folder";
+export type NameHolder = "channel" | "series" | "film" | "scene" | "shot" | "episode" | "folder";
 
 /** What a route makes once. */
-export type MadeKind = "channel" | "series" | "episode";
+export type MadeKind = "channel" | "series" | "episode" | "film" | "scene" | "shot";
 
 export class UnitCreationError extends Error {
   constructor(message: string, readonly code: UnitCreationCode, readonly details?: Record<string, unknown>) {
     super(message);
     this.name = "UnitCreationError";
+  }
+}
+
+/** A unit that is made and is there, though what comes after its making failed: asking for it again makes nothing. */
+export class MadeUnfinished extends Error {
+  readonly code = "made-unfinished";
+  readonly details: { unit: string; kind: MadeKind; made: true };
+  constructor(kind: MadeKind, unit: string, cause: unknown) {
+    super(`${unit} is made and is in the library, but its making did not end as it should: open it, and look at it. Asking for it again makes nothing`, { cause });
+    this.name = "MadeUnfinished";
+    this.details = { unit, kind, made: true };
   }
 }
 
@@ -78,11 +90,11 @@ export interface MadeUnit {
 }
 
 /**
- * Called once every check has passed and before anything is written: a
- * caller's own check (the gateway looks for the style asked for) refuses by
- * throwing, and nothing is made.
+ * Called with the unit's names once every check has passed and before anything
+ * is written: a caller's own check (the gateway looks for the style asked for)
+ * refuses by throwing, and nothing is made.
  */
-export type BeforeWrite = () => void | Promise<void>;
+export type BeforeWrite = (unit: string) => void | Promise<void>;
 
 /** The longest title and description each kind takes. */
 export const UNIT_LIMITS = Object.freeze({
@@ -150,7 +162,7 @@ const stayed = (left: string[]): string =>
   left.length > 0 ? `. What this call wrote was taken back, but ${left.join(", ")} stayed: something else wrote into it` : "";
 
 /** What holds the channel's name, if anything does. */
-function projectHolder(root: string, name: string): NameHolder | null {
+export function projectHolder(root: string, name: string): NameHolder | null {
   const listed = listedProject(root, name);
   if (listed) return listed;
   return pathTaken(channelPath(root, name)) ? "folder" : null;
@@ -277,22 +289,26 @@ const TAKEN = new Set(["ENOTEMPTY", "EEXIST", "ENOTDIR", "EISDIR", "EPERM", "EAC
  * under it are asked for before anything is made, and again as it is given its
  * name (putMade); where something was moved meanwhile, what was built goes and
  * the library is looked at again. `inside`, the folder its level keeps such
- * units in, is made with it where there is none, and goes with it.
+ * units in, is made with it where there is none, and goes with it. `beside` is
+ * what is written elsewhere for it once it has its name, in the same go: where
+ * that fails, the unit is taken back.
  */
 export async function makeUnit(
   root: string, dir: string, kind: MadeKind, unit: string, holder: () => NameHolder,
-  files: [string, string][], folders: readonly string[], inside?: string,
+  files: [string, string][], folders: readonly string[], inside?: string, beside?: { file: string; join: () => void },
 ): Promise<Written> {
   const building = temporaryFor(dir);
   const inPlace = (at: string) => path.join(dir, path.relative(building, at));
   /** What stayed of the folder made for it to be in: something else wrote into it. */
   let left: string[] = [];
+  let notJoined: { error: unknown } | null = null;
   try {
-    return await inOneGo(root, () => {
+    const all = await inOneGo(root, () => {
       left = [];
       if (inside !== undefined) refuseLinkToNothing(root, inside);
       placeAsked(dir, { here: true });
       for (const [relative, content] of files) placeAsked(path.join(dir, relative), { own: "journal", content });
+      if (beside) placeAsked(beside.file, { here: true });
       const made = new Written(root);
       const container = new Written(root);
       /** A folder of the unit, and those on the way to it, unless it was made already. */
@@ -332,11 +348,19 @@ export async function makeUnit(
       const written = new Written(root);
       written.files.push(...made.files.map(inPlace));
       written.folders.push(...container.folders, ...made.folders.map(inPlace));
+      try {
+        beside?.join();
+      } catch (error) {
+        notJoined = { error };
+      }
       return written;
     });
+    if (!notJoined) return all;
+    if ((await all.undo()).length > 0) throw new MadeUnfinished(kind, unit, (notJoined as { error: unknown }).error);
+    throw (notJoined as { error: unknown }).error;
   } catch (error) {
     if (error instanceof Taken) refuseTaken(kind, holder(), unit, left);
-    if (isRefusal(error)) throw error;
+    if (isRefusal(error) || error instanceof MadeUnfinished || (notJoined as { error: unknown } | null)?.error === error) throw error;
     if (error instanceof PathRefused) throw new UnitCreationError(error.message, "outside-library");
     const { code = "error", path: at } = error as NodeJS.ErrnoException;
     const where = at && !path.relative(building, at).startsWith("..") ? path.relative(root, inPlace(at)) : unit;
@@ -368,7 +392,11 @@ export async function sweepUnfinished(root: string, now = Date.now()): Promise<n
     return names.filter((name) => listedEntry(name, true));
   };
   for (const project of await sweep(root)) {
-    if (listedProject(root, project) !== "channel") continue;
+    if (listedProject(root, project) === "film") {
+      const scenes = path.join(channelPath(root, project), SCENES_CONTAINER);
+      for (const scene of await sweep(scenes)) await sweep(path.join(scenes, scene, SHOTS_CONTAINER));
+      continue;
+    }
     for (const series of await sweep(seriesContainerPath(root, project))) await sweep(episodesContainerPath(root, project, series));
   }
   return swept;
@@ -409,7 +437,7 @@ async function makeChannel(root: string, input: UnitInput, beforeWrite?: BeforeW
   const holder = projectHolder(root, name);
   if (holder) refuseTaken("channel", holder, name);
   await refuseOutside(root, path.dirname(dir));
-  await beforeWrite?.();
+  await beforeWrite?.(name);
 
   const now = new Date().toISOString();
   const files: [string, string][] = [
@@ -455,7 +483,7 @@ async function makeSeries(root: string, channel: string, input: UnitInput, befor
   await refuseOutside(root, channelPath(root, channel));
   const container = seriesContainerPath(root, channel);
   if (existsSync(container)) await refuseOutside(root, container);
-  await beforeWrite?.();
+  await beforeWrite?.(unit);
 
   if (existsSync(container)) await refuseOutside(root, container);
 
