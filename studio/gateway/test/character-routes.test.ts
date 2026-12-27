@@ -172,7 +172,7 @@ describe("the characters a level sees", () => {
 
   it("one that is broken hides nothing: a casting passes it over, and so does the list", async () => {
     put("lessons/series/physics/characters/fox/character.yaml", "id: [\n");
-    castRole(root, PRODUCTION, { role: "guide", character: "fox" });
+    await castRole(root, PRODUCTION, { role: "guide", character: "fox" });
     const list = await characters(AT.series);
     expect(list.characters.map(({ at, state, hides }) => [at.level, state, hides])).toEqual([["series", "broken", null], ["channel", "usable", null]]);
     expect(list.characters[0]!.problems).toMatchObject([{ code: "invalid", path: "characters/fox/character.yaml" }]);
@@ -236,7 +236,7 @@ describe("the characters a level sees", () => {
   });
 
   it("reads and makes nothing on disk", async () => {
-    castRole(root, PRODUCTION, { role: "guide", character: "fox" });
+    await castRole(root, PRODUCTION, { role: "guide", character: "fox" });
     /** Every name, and every file's bytes and times. */
     const all = () => (readdirSync(root, { recursive: true }) as string[]).sort().map((path) => {
       const at = lstatSync(join(root, path));
@@ -254,7 +254,7 @@ describe("a cast", () => {
   const roles = async (url = AT.series): Promise<CastMember[]> => (await cast(url)).roles;
 
   it("says who plays what, where the character was found and what is pinned", async () => {
-    const { role } = castRole(root, PRODUCTION, { role: "guide", character: "fox", name: "The guide", standing: "lead", note: "calm" });
+    const { role } = await castRole(root, PRODUCTION, { role: "guide", character: "fox", name: "The guide", standing: "lead", note: "calm" });
     const answer = await cast(AT.series);
     expect(answer).toMatchObject({ at: { level: "series", channel: "lessons", series: "physics" }, path: "cast.yaml", exists: true, problems: [], limits: [] });
     expect(answer.roles).toEqual([{
@@ -266,7 +266,7 @@ describe("a cast", () => {
 
   it("none is no cast, not a broken one; a film's is its own", async () => {
     expect(await cast(AT.series)).toMatchObject({ exists: false, roles: [], problems: [] });
-    castRole(root, FILM, { role: "guide", character: "lessons/fox" });
+    await castRole(root, FILM, { role: "guide", character: "lessons/fox" });
     expect(await roles(AT.film)).toMatchObject([{ state: "ready", character: "lessons/fox", found: { at: { level: "channel", channel: "lessons" } } }]);
     expect(await cast(AT.scene)).toMatchObject({ at: { level: "scene" }, exists: false });
   });
@@ -278,7 +278,7 @@ describe("a cast", () => {
     ["a file added", "broken", () => put(`${RIG}/extra.txt`, "x")],
     ["a file renamed", "broken", () => renameSync(join(root, `${RIG}/face/base.png`), join(root, `${RIG}/face/other.png`))],
     ["what a desktop leaves", "ready", () => put(`${RIG}/.DS_Store`, "x")],
-    ["a file beside a folder of its name", "ready", () => { put(`${FOX}/forms/rig/v3/a/x`, "1"); put(`${FOX}/forms/rig/v3/a.txt`, "2"); put(`${FOX}/forms/rig/v3/a-b`, "3"); releaseForm(root, CHANNEL, "fox", { form: "rig", release: "v3" }); castRole(root, PRODUCTION, { role: "guide", character: "fox" }); }],
+    ["a file beside a folder of its name", "ready", async () => { put(`${FOX}/forms/rig/v3/a/x`, "1"); put(`${FOX}/forms/rig/v3/a.txt`, "2"); put(`${FOX}/forms/rig/v3/a-b`, "3"); releaseForm(root, CHANNEL, "fox", { form: "rig", release: "v3" }); await castRole(root, PRODUCTION, { role: "guide", character: "fox" }); }],
     ["the folder gone", "broken", () => rmSync(join(root, RIG), { recursive: true })],
     ["the folder emptied", "broken", () => { rmSync(join(root, RIG), { recursive: true }); mkdirSync(join(root, RIG)); }],
     ["a newer release", "behind", () => releaseRig("v2")],
@@ -286,8 +286,8 @@ describe("a cast", () => {
     ["the character gone", "broken", () => rmSync(join(root, FOX), { recursive: true })],
     ["the record of the release changed", "broken", () => put(`${FOX}/character.yaml`, readFileSync(join(root, `${FOX}/character.yaml`), "utf-8").replace(/tree:\n(\s+)sha256: \w+/, `tree:\n$1sha256: ${"0".repeat(64)}`))],
   ])("%s: %s", async (_name, state, change) => {
-    castRole(root, PRODUCTION, { role: "guide", character: "fox" });
-    change();
+    await castRole(root, PRODUCTION, { role: "guide", character: "fox" });
+    await change();
     const [role] = await roles();
     const [engine] = resolveCast(root, PRODUCTION, { verify: true });
     expect([role!.state, role!.reason]).toEqual([state, engine!.reason]);
@@ -302,7 +302,7 @@ describe("a cast", () => {
 
   it("a role with nothing to pin, and one whose owner is not there", async () => {
     createCharacter(root, SERIES, { id: "owl", name: "Owl" });
-    castRole(root, PRODUCTION, { role: "judge", character: "owl" });
+    await castRole(root, PRODUCTION, { role: "judge", character: "owl" });
     put("lessons/series/physics/cast.yaml", `${readFileSync(join(root, "lessons/series/physics/cast.yaml"), "utf-8")}  - role: guest\n    character: nobody/fox\n  - role: extra\n    character: heron\n`);
     expect((await roles()).map(({ state, reason, found }) => [state, reason, found?.path ?? null])).toEqual([
       ["on-paper", "Owl has no form yet", "characters/owl"], ["broken", "there is no channel or film nobody in the library", null], ["broken", 'there is no character "heron" in lessons/physics or lessons', null],
@@ -310,7 +310,7 @@ describe("a cast", () => {
   });
 
   it("a release several roles pin is hashed once", async () => {
-    for (const role of ["guide", "guest"]) castRole(root, PRODUCTION, { role, character: "fox" });
+    for (const role of ["guide", "guest"]) await castRole(root, PRODUCTION, { role, character: "fox" });
     expect((await roles()).map(({ state }) => state)).toEqual(["ready", "ready"]);
     expect([hashed.length, new Set(hashed).size]).toEqual([11, 11]);
   });
@@ -373,7 +373,7 @@ describe("a film's places", () => {
 
 describe("the whole gateway", () => {
   it("answers a person's credential and the agent's alike, and nobody else, with the files it hashes itself", async () => {
-    castRole(root, PRODUCTION, { role: "guide", character: "fox" });
+    await castRole(root, PRODUCTION, { role: "guide", character: "fox" });
     vi.stubEnv("AVG_LIBRARY_ROOT", undefined);
     vi.stubEnv("AVG_OPERATOR_KEY_FILE", undefined);
     const config = loadConfig();
@@ -422,7 +422,7 @@ describe("a client that leaves while a cast is compared", () => {
   };
 
   it("ends the hashing under way, and no other file of the release is begun", async () => {
-    castRole(root, PRODUCTION, { role: "guide", character: "fox" });
+    await castRole(root, PRODUCTION, { role: "guide", character: "fox" });
     const { calls, begun, url, failed } = await listening();
     const leaving = new AbortController();
     const asked = fetch(url, { signal: leaving.signal }).catch((error: Error) => error.name);
@@ -437,7 +437,7 @@ describe("a client that leaves while a cast is compared", () => {
   });
 
   it("ends nobody else's", async () => {
-    castRole(root, PRODUCTION, { role: "guide", character: "fox" });
+    await castRole(root, PRODUCTION, { role: "guide", character: "fox" });
     const { calls, begun, url } = await listening();
     const asked = fetch(url);
     await begun;
@@ -499,7 +499,7 @@ describe("a record its reader could not take", () => {
     ["memory", "too-costly", "it takes more memory to read than a record is given", []], ["time", "too-costly", "it takes too long to read", []],
   ] as const)("%s: said of the one entry in its own words, and the others are there", async (why, code, words, limits) => {
     createCharacter(root, CHANNEL, { id: "owl", name: "Owl" });
-    castRole(root, PRODUCTION, { role: "guide", character: "fox" });
+    await castRole(root, PRODUCTION, { role: "guide", character: "fox" });
     const asked: RecordOptions[] = [];
     reading.instead = async (record, options) => {
       asked.push(options);
@@ -522,7 +522,7 @@ describe("a record its reader could not take", () => {
   });
 
   it("a person's asks are told from the agent's, by the credential", async () => {
-    castRole(root, PRODUCTION, { role: "guide", character: "fox" });
+    await castRole(root, PRODUCTION, { role: "guide", character: "fox" });
     const asked: (boolean | undefined)[] = [];
     reading.instead = async (_record, { person }) => { asked.push(person); return null; };
     for (const principal of ["operator", "agent"] as const) {
@@ -558,7 +558,7 @@ describe("the reading ends with who asked", () => {
   it.each<[string, (signal: AbortSignal) => Promise<unknown>]>([
     ["characters", (signal) => charactersSeen(root, { channel: "lessons", series: "physics" }, { signal })], ["a cast", (signal) => castRead(root, { channel: "lessons", series: "physics" }, { signal, hashOf: async () => "" })], ["places", (signal) => placesOf(root, "tide", { signal })],
   ])("%s: wherever it is, nothing more is looked at, listed or read", async (_name, read) => {
-    castRole(root, PRODUCTION, { role: "guide", character: "fox" });
+    await castRole(root, PRODUCTION, { role: "guide", character: "fox" });
     const real = HeldReading.prototype.take;
     const looks = vi.spyOn(HeldReading.prototype, "take");
     try {
@@ -608,7 +608,7 @@ describe("between the look and the reading", () => {
     expect(level.names(["characters", "fox"])).toBe(level.names(["characters", "fox"]));
     expect(await level.names(["characters", "nobody"])).toEqual({ found: [], whole: false });
     expect(level.reading.problems).toMatchObject([{ code: "unreadable", path: "characters/nobody", message: "characters/nobody could not be listed" }]);
-    castRole(root, PRODUCTION, { role: "guide", character: "fox" });
+    await castRole(root, PRODUCTION, { role: "guide", character: "fox" });
     const names = HeldLevel.prototype.names;
     const listing = vi.spyOn(HeldLevel.prototype, "names").mockImplementation(function (this: HeldLevel, at) {
       return at.at(-1) === "clips" ? Promise.resolve({ found: [], whole: false }) : names.call(this, at);
@@ -645,14 +645,14 @@ describe("a link is named and not followed", () => {
 
   it("a series' character that is one hides nothing from sight: which of the two is cast is not known", async () => {
     createCharacter(root, SERIES, { id: "fox", name: "Another fox" });
-    castRole(root, PRODUCTION, { role: "guide", character: "fox" });
+    await castRole(root, PRODUCTION, { role: "guide", character: "fox" });
     linkOut("lessons/series/physics/characters/fox");
     expect((await characters(AT.series)).characters.map(({ at, state, hides }) => [at.level, state, hides])).toEqual([["series", "not-read", null], ["channel", "usable", null]]);
     expect((await cast(AT.series)).roles[0]).toMatchObject({ state: "not-checked", found: null, medium: null, reason: expect.stringMatching(/characters\/fox is a symbolic link.*The agent's tools follow the link/) });
   });
 
   it.each([["the release", RIG], ["a file of it", `${RIG}/face/base.png`], ["a folder of it", `${RIG}/face`], ["the form's folder", `${FOX}/forms/rig`]])("a role whose release is not all its own, %s, is not checked, and never ready", async (_name, path) => {
-    castRole(root, PRODUCTION, { role: "guide", character: "fox" });
+    await castRole(root, PRODUCTION, { role: "guide", character: "fox" });
     linkOut(path);
     const [role] = (await cast(AT.series)).roles;
     expect([role!.state, role!.found?.path]).toEqual(["not-checked", "characters/fox"]);
@@ -662,7 +662,7 @@ describe("a link is named and not followed", () => {
   });
 
   it("a cast.yaml", async () => {
-    castRole(root, PRODUCTION, { role: "guide", character: "fox" });
+    await castRole(root, PRODUCTION, { role: "guide", character: "fox" });
     linkOut("lessons/series/physics/cast.yaml");
     const answer = await cast(AT.series);
     expect([answer.roles, codes(answer.problems)]).toEqual([[], [["link", "cast.yaml"]]]);
@@ -706,14 +706,14 @@ describe.skipIf(!PIPES)("a pipe is not waited on", () => {
   });
 
   it("one inside a release is no part of it, as the engine's own check has it", async () => {
-    castRole(root, PRODUCTION, { role: "guide", character: "fox" });
+    await castRole(root, PRODUCTION, { role: "guide", character: "fox" });
     pipe(`${RIG}/clips/pipe.glb`);
     expect(resolveCast(root, PRODUCTION, { verify: true })[0]!.state).toBe("ready");
     expect((await cast(AT.series)).roles[0]!.state).toBe("ready");
   });
 
   it("a cast.yaml, a character of the cast, and what a set says", async () => {
-    castRole(root, PRODUCTION, { role: "guide", character: "fox" });
+    await castRole(root, PRODUCTION, { role: "guide", character: "fox" });
     pipe(`${FOX}/character.yaml`);
     expect((await cast(AT.series)).roles[0]!.state).toBe("not-checked");
     pipe("lessons/series/physics/cast.yaml");
@@ -746,7 +746,7 @@ describe("a name that is not one", () => {
   });
 
   it.each([["out of it", String.raw`"forms\n/../../../kept"`, "broken", "broken"], ["in a hidden folder of it", ".kept/v1", "usable", "not-checked"]])("a release recorded %s is not looked into, in the list or in the cast", async (_name, path, state, role) => {
-    castRole(root, PRODUCTION, { role: "guide", character: "fox" });
+    await castRole(root, PRODUCTION, { role: "guide", character: "fox" });
     for (const to of ["lessons/kept", `${FOX}/.kept/v1`]) cpSync(join(root, RIG), join(root, to), { recursive: true });
     const yaml = readFileSync(join(root, `${FOX}/character.yaml`), "utf-8");
     put(`${FOX}/character.yaml`, yaml.replace("path: forms/rig/v1", `path: ${path}`));
@@ -842,7 +842,7 @@ describe("the reading is bounded, and says where it stopped", () => {
     const answer = await places();
     expect(answer.limits.map(({ what }) => what)).toEqual(["answer"]);
     expect(answer.places[0]!.sets.length).toBeLessThan(31);
-    for (const role of ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p"]) castRole(root, PRODUCTION, { role, character: "fox", note: "x".repeat(500) });
+    for (const role of ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p"]) await castRole(root, PRODUCTION, { role, character: "fox", note: "x".repeat(500) });
     expect((await cast(AT.series)).limits.map(({ what }) => what)).toEqual(["answer"]);
   });
 
@@ -917,7 +917,7 @@ describe("the reading is bounded, and says where it stopped", () => {
   });
 
   it.each<[Partial<Ceilings>, string]>([[{ "hashed-bytes": 20 }, "hashed-bytes"], [{ entries: 3 }, "entries"], [{ files: 12 }, "files"], [{ listed: 3 }, "listed"]])("a release too large to compare is not checked, and never ready: %o", async (ceilings, what) => {
-    castRole(root, PRODUCTION, { role: "guide", character: "fox" });
+    await castRole(root, PRODUCTION, { role: "guide", character: "fox" });
     await start(ceilings);
     const answer = await cast(AT.series);
     expect([answer.roles[0]!.state, answer.limits.map((limit) => limit.what)]).toEqual(["not-checked", [what]]);
@@ -925,7 +925,7 @@ describe("the reading is bounded, and says where it stopped", () => {
   });
 
   it("of roles; and a file that cannot be hashed leaves its role not checked", async () => {
-    for (const role of ["guide", "guest"]) castRole(root, PRODUCTION, { role, character: "fox" });
+    for (const role of ["guide", "guest"]) await castRole(root, PRODUCTION, { role, character: "fox" });
     await start({ roles: 1 });
     expect(await cast(AT.series)).toMatchObject({ roles: [{ role: "guide" }], limits: [{ what: "roles", most: 1, left: 1 }] });
     await app.close();

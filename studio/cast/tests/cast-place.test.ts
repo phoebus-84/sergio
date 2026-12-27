@@ -24,10 +24,10 @@ it("makes no character where a link leads out", () => {
   expect(readdirSync(outside)).toEqual([]);
 });
 
-it("casts nobody through a cast that is a link out", () => {
+it("casts nobody through a cast that is a link out", async () => {
   createCharacter(root, owner, CHARACTER);
   symlinkSync(join(outside, "cast.yaml"), join(root, "jokes/series/sketches/cast.yaml"));
-  expect(() => castRole(root, { channel: "jokes", series: "sketches" }, { role: "sergeant", character: "hale" })).toThrow();
+  await expect(castRole(root, { channel: "jokes", series: "sketches" }, { role: "sergeant", character: "hale" })).rejects.toThrow();
   expect(readdirSync(outside)).toEqual([]);
 });
 

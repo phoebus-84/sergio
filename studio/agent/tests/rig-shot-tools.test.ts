@@ -142,7 +142,7 @@ describe("pva_rig_shot", () => {
     let released: string;
 
     // A rig released as pva_release_model leaves one: its entry, its clips, and form.json to say which is which.
-    beforeEach(() => {
+    beforeEach(async () => {
       createCharacter(root, [REF.channel], { id: "guide", name: "The Guide" });
       released = join(root, REF.channel, "characters", "guide", "forms", "rig", "v1");
       mkdirSync(join(released, "clips"), { recursive: true });
@@ -151,7 +151,7 @@ describe("pva_rig_shot", () => {
       writeFileSync(join(released, "form.json"), JSON.stringify({ version: 1, entry: "rig.glb", clips: [{ name: "walking", file: "clips/walking.glb" }] }));
       updateCharacter(root, [REF.channel], "guide", { form: { id: "rig", medium: "rig-3d", can: { actions: ["walking"] } } });
       releaseForm(root, [REF.channel], "guide", { form: "rig", release: "v1", entry: "rig.glb" });
-      castRole(root, production, { role: "host", character: "guide" });
+      await castRole(root, production, { role: "host", character: "guide" });
     });
 
     const filmRole = (params: Record<string, unknown> = {}) => tool.execute("call", { ...REF, shotId: "host-walks", role: "host", ...params }, undefined, undefined);
@@ -182,7 +182,7 @@ describe("pva_rig_shot", () => {
       await expect(filmRole({ faces: "+x" })).rejects.toThrow("a released rig faces +z: leave `faces` out");
       // A character on paper, and one whose form is not a rig.
       createCharacter(root, [REF.channel], { id: "narrator", name: "The Narrator" });
-      castRole(root, production, { role: "voice", character: "narrator" });
+      await castRole(root, production, { role: "voice", character: "narrator" });
       await expect(filmRole({ role: "voice" })).rejects.toThrow('the role "voice" cannot be filmed: The Narrator has no form yet');
       // What was released was edited afterwards: it is not filmed.
       writeFileSync(join(released, "clips", "walking.glb"), "clip: another walk");

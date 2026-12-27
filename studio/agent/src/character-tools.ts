@@ -15,7 +15,7 @@ import {
   CHARACTER_STATUSES, FORM_MEDIA, FORM_MEDIUM_DESCRIPTIONS, ROLE_STANDINGS, currentReleaseOf, type CharacterManifest,
 } from "@studio/contracts/src/character.mjs";
 import {
-  CastError, castRole, checkAsks, checkCharacter, createCharacter, inCast, inCharacter, listCharacters, ownerLabel, productionLabel, readCharacter, releaseForm,
+  CastError, castRole, checkAsks, checkCharacter, createCharacter, inCharacter, listCharacters, ownerLabel, productionLabel, readCharacter, releaseForm,
   resolveCast, uncastRole, updateCharacter, type Ask, type Owner, type Problem, type Production, type ResolvedRole,
 } from "@studio/cast";
 import { existsSync } from "node:fs";
@@ -316,13 +316,13 @@ export function registerCharacterTools(pi: ExtensionAPI): void {
         const lines: string[] = [];
         if (params.role && params.remove) {
           const { role } = params;
-          await inCast(library, production, () => uncastRole(library, production, role));
+          await uncastRole(library, production, role);
           lines.push(`✅ "${params.role}" is no longer in the cast of ${productionLabel(production)}`);
         } else if (params.role) {
           if (!params.character) throw new CastError(`say who plays "${params.role}": character`, "bad-input");
           const { role: _role, character: _character, channel: _c, series: _s, film: _f, remove: _r, asks: _a, verify: _v, ...rest } = params;
           const asked = { role: params.role, character: params.character, ...rest };
-          const { role } = await inCast(library, production, () => castRole(library, production, asked));
+          const { role } = await castRole(library, production, asked);
           lines.push(`✅ "${role.role}" is ${role.character}${role.form ? ` as "${role.form}"` : ""}${role.release ? `, pinned to ${role.release}` : ", with nothing to pin yet"}`);
         }
         const resolved = resolveCast(library, production, { verify: params.verify === true });

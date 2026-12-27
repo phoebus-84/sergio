@@ -76,7 +76,7 @@ describe("pva_stage_shot", () => {
   let tool: Tool;
   const saved = { library: process.env.AVG_LIBRARY_ROOT, blender: process.env.BLENDER_BIN, ffmpeg: process.env.FFMPEG_BIN };
 
-  beforeEach(() => {
+  beforeEach(async () => {
     root = mkdtempSync(join(tmpdir(), "pva-stage-shot-"));
     dir = join(root, REF.channel, "series", REF.series, "episodes", REF.episode);
     mkdirSync(join(dir, "assets", "models"), { recursive: true });
@@ -95,7 +95,7 @@ describe("pva_stage_shot", () => {
     writeFileSync(join(released, "form.json"), JSON.stringify({ version: 1, entry: "rig.glb", clips: [{ name: "walking", file: "clips/walking.glb" }, { name: "wave", file: "clips/wave.glb" }] }));
     updateCharacter(root, [REF.channel], "guide", { form: { id: "rig", medium: "rig-3d", can: { actions: ["walking", "wave"] } } });
     releaseForm(root, [REF.channel], "guide", { form: "rig", release: "v1", entry: "rig.glb" });
-    castRole(root, { channel: REF.channel, series: REF.series }, { role: "host", character: "guide" });
+    await castRole(root, { channel: REF.channel, series: REF.series }, { role: "host", character: "guide" });
     for (const [name, body] of [["blender.mjs", FAKE_BLENDER], ["ffmpeg.mjs", FAKE_FFMPEG]] as const) {
       writeFileSync(join(root, name), body);
       chmodSync(join(root, name), 0o755);

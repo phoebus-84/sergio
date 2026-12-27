@@ -6,18 +6,28 @@
 // current release, with its tree; from then on the role keeps that release
 // whatever the character gets later, and resolving the cast says of each role
 // whether what it pins is still there and still what it was.
+//
+// What a change of a cast makes of it (`recast`, `withoutRole`) reads no file,
+// so that the gateway hands it what it read in its own way; and one function
+// writes the file (`writeCast`), as history keeps a change of files, whoever asks.
 // ---------------------------------------------------------------------------
 
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { lstat } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { parse } from "yaml";
 import {
   CAST_MANIFEST, CHARACTER_API_VERSION, cannot, currentReleaseOf, defaultFormOf, parseCharacterRef, validateCast,
   type CastManifest, type CastRole, type CharacterForm, type CharacterManifest, type FormCan, type FormRelease, type RoleStanding,
 } from "@studio/contracts/src/character.mjs";
-import { readCharacter, serializeYaml, writeAtomically, type Problem, type StoredCharacter } from "./characters.js";
+import { whoAsks } from "@studio/contracts/src/doors.mjs";
+import { revisionOf, writeFiles, type FileHistory, type FileRefusal } from "@studio/contracts/src/file-history.mjs";
+import { SELF, projectKind } from "@studio/contracts/src/layout.mjs";
+import { newStepId } from "@studio/contracts/src/step-id.mjs";
+import { readCharacter, serializeYaml, type Problem, type StoredCharacter } from "./characters.js";
 import { verifyRelease, type ReleaseState } from "./forms.js";
-import { CastError, assertSlug, castWritePlace, castingOwners, ownerLabel, productionDir, productionLabel, productionOwner, type Owner, type Production } from "./owners.js";
+import { CastError, assertSlug, castingOwners, ownerLabel, productionDir, productionLabel, type Owner, type Production } from "./owners.js";
 
 export const castPath = (root: string, production: Production): string => join(productionDir(root, production), CAST_MANIFEST);
 
@@ -27,11 +37,17 @@ export interface StoredCast {
   problems: Problem[];
 }
 
+/** A cast, and the state its file was read at: null when there is none. */
+export interface CastAsRead extends StoredCast {
+  revision: string | null;
+}
+
 /** A production's cast as it is on disk. A production with no cast.yaml has an empty cast, not a broken one. */
-export function readCast(root: string, production: Production): StoredCast {
+export function readCast(root: string, production: Production): CastAsRead {
   const file = castPath(root, production);
-  if (!existsSync(file)) return { cast: null, exists: false, problems: [] };
-  return castFrom(() => readFileSync(file, "utf-8"));
+  if (!existsSync(file)) return { cast: null, exists: false, problems: [], revision: null };
+  const bytes = readFileSync(file);
+  return { ...castFrom(() => bytes.toString("utf-8")), revision: revisionOf(bytes) };
 }
 
 /** What the text of a cast.yaml says, for whoever read it in its own way; `read`, a reading of YAML that gives what `parse` does. */
@@ -46,8 +62,9 @@ export function castFrom(text: () => string, read: (text: string) => unknown = p
   return { cast: problems.length === 0 ? (doc as CastManifest) : null, exists: true, problems };
 }
 
-function usableCast(root: string, production: Production): CastManifest {
-  const stored = readCast(root, production);
+const usableCast = (root: string, production: Production): CastManifest => usable(production, readCast(root, production));
+
+function usable(production: Production, stored: StoredCast): CastManifest {
   if (stored.exists && !stored.cast) {
     throw new CastError(`the cast of ${productionLabel(production)} cannot be read: ${stored.problems.map((p) => `${p.path} ${p.message}`).slice(0, 4).join("; ")}`, "invalid-cast", stored.problems);
   }
@@ -112,18 +129,20 @@ export interface CastRoleInput {
 }
 
 /**
- * Give a role to a character, or change who holds it. The form's release is
+ * The cast with a role given to a character, or held by another. The form's release is
  * pinned with its tree as recorded, so the production keeps what it was cast
  * with. A form with nothing released is cast unpinned, and resolving says so.
  *
  * What belongs to the part — its name on screen, its standing, its voice, its
  * note — stays when the role is cast again, unless given anew: casting again
  * is how a role takes a newer release, and that must not cost it its standing.
+ *
+ * `stored` is the cast as it was read and `found` the character that `input`
+ * names there: nothing is read here, nor written.
  */
-export function castRole(root: string, production: Production, input: CastRoleInput): { cast: CastManifest; role: CastRole } {
+export function recast(production: Production, stored: StoredCast, input: CastRoleInput, found: FoundCharacter | { missing: string }): { cast: CastManifest; role: CastRole } {
   assertSlug("the role", input.role);
-  const cast = structuredClone(usableCast(root, production));
-  const found = findCharacter(root, production, input.character);
+  const cast = structuredClone(usable(production, stored));
   if ("missing" in found) throw new CastError(`the role "${input.role}" was not cast: ${found.missing}`, "no-character");
 
   let form: CharacterForm | null;
@@ -160,19 +179,101 @@ export function castRole(root: string, production: Production, input: CastRoleIn
   else cast.roles.push(role);
   const problems = validateCast(cast);
   if (problems.length > 0) throw new CastError(`the cast was not written: ${problems.map((p) => `${p.path} ${p.message}`).slice(0, 5).join("; ")}`, "invalid-cast", problems);
-  writeAtomically(castWritePlace(root, productionOwner(production), castPath(root, production)), serializeYaml(cast));
   return { cast, role };
 }
 
-/** Take a role out of a production's cast. */
-export function uncastRole(root: string, production: Production, role: string): CastManifest {
-  const cast = structuredClone(usableCast(root, production));
+/** The cast with a role taken out. Reads nothing, and writes nothing. */
+export function withoutRole(production: Production, stored: StoredCast, role: string): CastManifest {
+  const cast = structuredClone(usable(production, stored));
   const index = cast.roles.findIndex((entry) => entry.role === role);
   if (index < 0) throw new CastError(`${productionLabel(production)} has no role "${role}"`, "no-role");
   cast.roles.splice(index, 1);
-  writeAtomically(castWritePlace(root, productionOwner(production), castPath(root, production)), serializeYaml(cast));
   return cast;
 }
+
+// ── A cast, written ─────────────────────────────────────────────────────────
+
+/** Who a cast is changed for: by default whoever what is being served was asked by, else the agent. */
+export type CastBy = Partial<Pick<FileHistory, "origin" | "writer" | "correlationId" | "warn">>;
+
+/** A cast was not written, and is as it was. `refusal` is the history's; or `link`, for one asked to go through none. */
+export class CastNotWritten extends CastError {
+  constructor(production: Production, readonly refusal: FileRefusal | { outcome: "link"; path: string }) {
+    super(`the cast of ${productionLabel(production)} was not written: ${whyNot(refusal)}`, CODES[refusal.outcome] ?? "not-written");
+    this.name = "CastNotWritten";
+  }
+}
+const CODES: Partial<Record<CastNotWritten["refusal"]["outcome"], string>> = { record: "ENGINE_RECORD", busy: "FILE_BUSY", stale: "stale", outside: "bad-input", link: "link" };
+function whyNot(refusal: CastNotWritten["refusal"]): string {
+  switch (refusal.outcome) {
+    case "stale": return refusal.stale.message;
+    case "outside": return `a symbolic link leads ${CAST_MANIFEST} out of it`;
+    case "link": return `${refusal.path} is a symbolic link`;
+    case "record": return `it is, or leads to, a record only the engine writes (${refusal.hit.record})`;
+    case "busy": return refusal.why ?? "another request or process is changing it: try again";
+    default: return `no file can be at ${CAST_MANIFEST}`;
+  }
+}
+
+/** The unit whose journal says a change of a production's cast: a film's or a scene's own; none for a series, whose history is its level's (ADR-0118). */
+function unitOf(root: string, production: Production): FileHistory["unit"] {
+  if ("film" in production) return { channel: production.film, series: SELF, episode: SELF };
+  return projectKind(root, production.channel) === "film" ? { ...production, episode: SELF } : null;
+}
+
+const isLink = (path: string): Promise<boolean> => lstat(path).then((stat) => stat.isSymbolicLink(), () => false);
+
+/**
+ * Write a production's cast over the one that was read, only while the file is
+ * as `read` says: what it replaces is kept and the change is said in the
+ * history, a film's as a series'. A cast that says the same is left as it is.
+ * `throughLinks` false: refused where cast.yaml, or the production's folder, is
+ * a link. Answers the state the file is in; throws CastNotWritten.
+ */
+export async function writeCast(root: string, production: Production, read: CastAsRead, cast: CastManifest, by: CastBy = {}, { throughLinks = true }: { throughLinks?: boolean } = {}): Promise<string> {
+  if (read.revision !== null && isDeepStrictEqual(read.cast, cast)) return read.revision;
+  const asker = whoAsks();
+  const file = castPath(root, production);
+  const written = await writeFiles({
+    root, unit: unitOf(root, production), levelDir: dirname(file),
+    origin: by.origin ?? asker.origin, writer: by.writer ?? asker.writer ?? "pi", correlationId: by.correlationId ?? asker.step ?? newStepId(), warn: by.warn ?? ((message) => console.warn(message)),
+  }, [{ path: CAST_MANIFEST, content: Buffer.from(serializeYaml(cast)), expected: read.revision }], {
+    allow: throughLinks ? undefined : async () => ((await isLink(dirname(file))) ? "." : (await isLink(file)) ? CAST_MANIFEST : null),
+  });
+  if (written.outcome === "written") return written.files[0]!.revision;
+  if (written.outcome === "refused") throw new CastNotWritten(production, { outcome: "link", path: written.refusal });
+  if (written.outcome === "exists" || written.outcome === "too-large") throw new Error(`a cast was refused for ${written.outcome}, which was not asked`);
+  throw new CastNotWritten(production, written);
+}
+
+/** How many times a change is made again on a cast that moved on: each time, another's change was made. */
+const TRIES = 20;
+
+/** Read the cast, make of it what `change` does, and write it: again, on what there is then, when another changed it between. */
+async function changeCast<T extends { cast: CastManifest }>(root: string, production: Production, change: (stored: StoredCast) => T, by?: CastBy): Promise<T> {
+  for (let left = TRIES; ; left -= 1) {
+    const read = readCast(root, production);
+    const made = change(read);
+    try {
+      await writeCast(root, production, read, made.cast, by);
+      return made;
+    } catch (error) {
+      if (!(error instanceof CastNotWritten) || error.refusal.outcome !== "stale") throw error;
+      if (left <= 1) throw new CastNotWritten(production, { outcome: "busy", path: CAST_MANIFEST });
+    }
+  }
+}
+
+/** Give a role to a character, or change who holds it (`recast`), in the history. */
+export const castRole = (root: string, production: Production, input: CastRoleInput, by?: CastBy): Promise<{ cast: CastManifest; role: CastRole }> =>
+  changeCast(root, production, (stored) => {
+    assertSlug("the role", input.role);
+    return recast(production, stored, input, findCharacter(root, production, input.character));
+  }, by);
+
+/** Take a role out of a production's cast (`withoutRole`), in the history. */
+export const uncastRole = async (root: string, production: Production, role: string, by?: CastBy): Promise<CastManifest> =>
+  (await changeCast(root, production, (stored) => ({ cast: withoutRole(production, stored, role) }), by)).cast;
 
 export type RoleState =
   /** What the role pins is on record and is what it was. */
