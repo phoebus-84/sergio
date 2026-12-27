@@ -27,6 +27,8 @@ async function gateway() {
   const episode = join(root, "lighthouse", "series", "keepers", "episodes", "the-lamp");
   await mkdir(episode, { recursive: true });
   const app = Fastify();
+  // Asked with the operator's key, as the server's own hook would say; review-authors.test.ts asks with either.
+  app.decorateRequest("principal", "operator");
   registerReviewRoutes(app, { root });
   await app.ready();
 

@@ -1,0 +1,23 @@
+{
+  "stageId": "illustrations",
+  "decision": "selected",
+  "origin": "human",
+  "actor": "runtime",
+  "at": "2026-10-01T09:30:00.000Z",
+  "episode": "childrens/fairy-tales/ep001",
+  "binding": {
+    "attemptNumber": 1,
+    "leaseId": "lease_01HZY8K3M4N5P6Q7R8S9T0V1W2",
+    "outputs": [
+      {
+        "path": "artifacts/frames/s1.png",
+        "sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"
+      }
+    ]
+  },
+  "previous": 2,
+  "signature": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d",
+  "left": [
+    "reviews/review-1767225600000-ab12.json"
+  ]
+}
