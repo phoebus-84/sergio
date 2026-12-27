@@ -65,7 +65,8 @@ declares) is one folder; the files that register it are generated
    one way a file gets in the unit (what it replaces is kept, and the history
    says it: give a file and its record together), and `files.making(work)`, a
    hidden folder for what a program writes itself, whose files are then `put`
-   as `temporary` ([ADR-0088](adr/0088-what-a-tool-makes-is-in-the-history-like-an-edit.md)). Throw on failure. A tool also says
+   as `temporary`, and `files.alone(relative, work)`, which refuses a second
+   call at once for the same file: take it before paying for one ([ADR-0088](adr/0088-what-a-tool-makes-is-in-the-history-like-an-edit.md)). Throw on failure. A tool also says
    its `price(params)`: the request it hands to `money.paid`, without the
    purpose, or null when it pays nothing. `execute` takes it from there, and
    `pva_estimate_cost` answers with it before a person spends; without one the
@@ -153,8 +154,10 @@ not a plugin API.
 ## Adding a model
 
 [Adding a model](how-to/add-a-model.md) is the whole of it, step by step, for each way a
-model comes in: at fal, a ComfyUI workflow, a checkpoint of the local voice, a voice model of
-ElevenLabs. It is two or three files. A model is declared as a profile in its provider's
+model comes in: a picture, a clip, music, a voice or a 3D model at fal, a ComfyUI workflow, a checkpoint
+of the local voice, a voice model of ElevenLabs, a model of the ChatGPT plan, a task of World Labs Atlas; and
+what the package of a new provider has. It is two or three files, and up to nine where the model has a tool
+of its own. A model is declared as a profile in its provider's
 package, in one shape ([ADR-0091](adr/0091-a-model-is-a-profile.md)), and named nowhere else.
 
 No model goes in without a reason to try it, and none is proven in a stage until a person has
@@ -244,6 +247,18 @@ from disk, so neither needs registering by hand.
 
 A decision that constrains future work gets an ADR in `docs/adr/`. Number it
 sequentially and say what it supersedes, if anything.
+
+## Moving Bun
+
+`packageManager` in `package.json` names the one Bun, and
+`tools/test/bun-version.test.mjs` fails while another place names a different
+one: `mise.toml`, `packages/render-worker/engine.env`,
+`.github/workflows/engine-package.yml`, `install.sh` and
+[install](install.md). `engine.env` also holds the SHA-256 of two archives,
+`bun-linux-x64-baseline.zip` and `bun-windows-x64-baseline.zip`: take them from
+the release's own `SHASUMS256.txt`, and compare with the archives downloaded.
+Run `bun install` with the new one, commit `bun.lock` if it changes, and say in
+[install](install.md#when-the-bun-version-moves) who has to act.
 
 ## Releases
 

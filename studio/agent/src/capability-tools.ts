@@ -51,9 +51,7 @@ import {
 } from "./multitrack-compose.js";
 import { CodexImageClient } from "@av/codex-image";
 import {
-  createFalClient,
-  FalHttpError,
-  FalValidationError,
+  createFalClient, madeNothing,
   minimaxH3ImageToVideo,
   minimaxH3MaxTurboImageToVideo,
   type EndpointProfile,
@@ -1278,7 +1276,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             } catch (e) {
               // Refused by validation before submit, or by fal with a 4xx:
               // nothing generated. Anything else may have been billed.
-              if (e instanceof FalValidationError || (e instanceof FalHttpError && e.status >= 400 && e.status < 500 && e.status !== 429)) {
+              if (madeNothing(e)) {
                 spend.refused();
               }
               throw e;

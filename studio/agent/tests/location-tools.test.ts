@@ -16,13 +16,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AtlasClient, FAKE_API_ROOT, FakeAtlas, NoopSleeper, WIRE, estimate, type FakeAtlasOptions } from "@av/worldlabs-atlas";
+import { AtlasClient, FAKE_API_ROOT, FakeAtlas, NoopSleeper, PLACE_MODELS, WIRE, estimate, type FakeAtlasOptions } from "@av/worldlabs-atlas";
 import { createHash } from "node:crypto";
 import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
 import { reserveSpend, toMicros } from "@studio/contracts/src/budget.mjs";
 import { parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import {
-  ATLAS_SETTINGS_RELATIVE, LOCATION_MESH_TOOL, LOCATION_SETS_TOOL, LOCATION_SET_TOOL, LOCATION_SPLAT_TOOL, LOCATION_VIEWS_TOOL,
+  ATLAS_SETTINGS_RELATIVE, LOCATION_MESH_TOOL, LOCATION_ROLES, LOCATION_SETS_TOOL, LOCATION_SET_TOOL, LOCATION_SPLAT_TOOL, LOCATION_VIEWS_TOOL,
   licenceOf, locationSetsStatus, pictureSize, readAtlasSettings, registerLocationTools,
 } from "../src/location-tools.js";
 
@@ -308,6 +308,14 @@ describe("a location's set", () => {
     expect(said(result)).toContain("cost not known: see the account's Usage page");
     expect(said(result)).toContain("⚠️ licence: no plan stated in .render/worldlabs-atlas.json — personal, non-commercial use only");
     expect(JSON.parse(readFileSync(join(setDir, "licence.json"), "utf-8"))).toMatchObject({ plan: "unstated", access: "Low-Tier Access", commercialUse: false });
+  });
+
+  it("uses only the models whose requests it sends: another of Atlas's for the same work would be recorded and never asked", () => {
+    const runs = (tool: string) => { const picks = LOCATION_ROLES[tool]!.picks!; return picks.how === "choice" ? (id: string) => picks.runs({ id, provider: "atlas" } as never) : () => "none"; };
+    for (const [tool, id] of [[LOCATION_SET_TOOL, PLACE_MODELS.posed], [LOCATION_SPLAT_TOOL, PLACE_MODELS.draft], [LOCATION_SPLAT_TOOL, PLACE_MODELS.refined], [LOCATION_MESH_TOOL, PLACE_MODELS.mesh], [LOCATION_VIEWS_TOOL, PLACE_MODELS.seen]] as const) {
+      expect(runs(tool)(id), id).toBeNull();
+      expect(runs(tool)("atlas:aNewTask"), tool).toContain("this tool can use only atlas:");
+    }
   });
 
   it("is posed once on the grid it is given, says which pictures that crops, and asks for refined cameras when told to", async () => {

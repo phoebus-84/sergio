@@ -9,11 +9,9 @@ import { createHash, randomInt } from "node:crypto";
 import { existsSync } from "node:fs";
 import { extname, join } from "node:path";
 import {
-  createFalClient,
+  createFalClient, madeNothing,
   flux3MaxImageToVideo,
   flux3MaxTextToVideo,
-  FalHttpError,
-  FalValidationError,
 } from "@av/fal-media";
 import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
@@ -217,7 +215,7 @@ export async function generateFlux3MaxVideo(
             }, signal, { maxWaitMs: MAX_WAIT_MS });
             return { value: generated, cost: providerCost(generated.cost), providerRequestId: generated.providerRequestId };
           } catch (error) {
-            if (error instanceof FalValidationError || (error instanceof FalHttpError && error.status >= 400 && error.status < 500 && error.status !== 429)) {
+            if (madeNothing(error)) {
               spend.refused();
             }
             throw error;

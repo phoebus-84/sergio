@@ -154,6 +154,7 @@ Any result that is still kept is put back in place with its record, by the agent
 - **Pictures and clips:** `pva_generate_image`, `pva_generate_images`
   (several at once, drawn concurrently), `pva_generate_wan_video`,
   `pva_generate_minimax_h3_video`, `pva_generate_flux3_max_video`,
+  `pva_generate_avatar_speech` (a person in a picture says a recording),
   `pva_stitch_video_clips`, `pva_render_graphics`, `pva_render_terminal`,
   `pva_render_vector_animation`, `pva_derive_media`.
 - **An earlier result put back:** `pva_choose_generation`.

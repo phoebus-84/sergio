@@ -98,6 +98,21 @@ jobs:
           if [ "${{ matrix.runtimes }}" = mise ]; then mise exec -- bun run demo:render; else bun run demo:render; fi
           echo "RERENDER_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
 
+      # A program that crashes on Windows can end without a word, and Bun hands
+      # on only the last byte of its exit code: what Windows wrote down says more.
+      - name: The crashes Windows wrote down
+        if: failure() && runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          foreach ($provider in 'Application Error', 'Windows Error Reporting') {
+            $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = $provider } -MaxEvents 20 -ErrorAction SilentlyContinue)
+            "$provider`: $($events.Count)"
+            $events | Format-List TimeCreated, Id, Message | Out-String -Width 300
+          }
+          exit 0
+
       - name: Summary
         if: always()
         run: |
