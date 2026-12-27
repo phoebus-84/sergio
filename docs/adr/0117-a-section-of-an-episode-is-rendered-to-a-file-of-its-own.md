@@ -35,7 +35,9 @@ that render still is what the shot would give. A section had neither.
      between or after the sections are parts too, named `before-<section>` (the
      section that follows) and `after-<section>` (the last one). A timeline with
      no sections is one part, `whole`. Two parts whose names are one name on a
-     disk that folds case are refused, both named.
+     disk that folds case are refused, both named, and so is one whose name is
+     longer than 128 characters: each says so in its own place, and the other
+     parts are answered and rendered.
 2. **The parts laid end to end are the episode, frame for frame.** A part is
    drawn in the episode's own timeline, never in one cut down to it: an item that
    began before the part, or goes on after it, is at the same frame of its own
@@ -103,6 +105,11 @@ that render still is what the shot would give. A section had neither.
    asks. The engine writes them, and the file, through no link; what is at a
    section's name and is no file of its own is neither written nor replaced, and
    the render says so.
+   **The segments are the engine's too** (`segments`): the episode's render, and
+   its sections', are joined from what is in `.cache/remotion/segments/` and
+   `.cache/remotion-sections/segments/`. The composer writes them; no route of
+   files writes, moves or deletes there, and no tool of the agent's. Neither folder is written, nor read, through
+   a link.
 8. **It is drawn on this machine and costs no money.** It takes no host and no
    rented machine, whatever the library prefers for a render, and its tool says so
    where the library names another. A section on a rented machine is another
@@ -113,7 +120,9 @@ that render still is what the shot would give. A section had neither.
    as a person's and its stop. What holds a render of the episode holds this one:
    a spec sent back, the series' rules, the approved layout sheet, the archive
    media's records. It takes the turn the episode's render takes, and holds the
-   episode's sections against every other process. A part that is current is not
+   episode's sections against every other process, for as long as it runs: once
+   it is gone, killed or not, the next render begins, and the answer says that
+   none is being made. A part that is current is not
    made again, so a request made twice makes one render.
 10. **They are read** with `GET {unit}/sections`, and by Sergio with
     `pva_episode_sections`: the parts in order, each with its place, its length,
@@ -126,8 +135,11 @@ that render still is what the shot would give. A section had neither.
     the dry run of a freeing, say how many of them the episode's cut cites
     (`citedByCut`), before anything goes. The records stay, some kilobytes each: by
     them a section is `missing` because its file was freed, and is said to be.
-    Files of sections that are gone go with the others. A file nobody rendered, put
-    in the folder by hand, is left. The files a render replaced are kept versions,
+    Files of sections that are gone go with the others. **Only a file whose bytes a
+    record names goes**: one put there by hand, or written over since it was
+    rendered, is a person's, which no render makes again: it is left, and named
+    among the files the engine did not make, in the dry run too. What is made again
+    is the section as the episode is then: a stale file is not made again as it was. The files a render replaced are kept versions,
     freed by the rule those have (ADR-0094).
 12. **What a cut that cites a section sees when it is rendered again.** The name
     stays and the bytes are others. The file is moved into place whole, so who has
@@ -155,6 +167,13 @@ that render still is what the shot would give. A section had neither.
   and on the sound tracks, and a take moved in the cut would be heard twice.
 
 ## Consequences
+
+- A picture changed while a section is drawn is seen when it is still another at
+  the end, and the file is not put in place. One changed and put back in
+  between is not seen.
+- The segments of an episode are no longer deleted from the application, nor is
+  a folder that holds them. To have their room back the folder is taken away on
+  the disk; they are drawn again.
 
 - Until the engine reads an episode's cut, `citedByCut` is null, which says that
   it is not known; an episode has no cut before that. One function counts them
