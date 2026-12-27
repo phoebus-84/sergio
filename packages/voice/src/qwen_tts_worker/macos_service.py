@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from qwen_tts_worker.programs import FFMPEG_VARIABLES, FFPROBE_VARIABLES
+
 
 LABEL = "org.agenticvideo.qwen-tts-worker"
 
@@ -44,6 +46,8 @@ def install(*, home: Path | None = None, python: Path | None = None, port: int =
             "QTW_TTS_MODE": "live", "QTW_MODELS_DIR": str(paths["models"]),
             "QTW_VOICES_DIR": str(paths["voices"]), "QTW_OUTPUTS_DIR": str(paths["outputs"]),
             "QTW_LOG_FORMAT": "json",
+            # launchd starts it with an environment of its own: the FFmpeg named here is named there.
+            **{name: os.environ[name] for name in (*FFMPEG_VARIABLES, *FFPROBE_VARIABLES) if os.environ.get(name)},
         },
         "StandardOutPath": str(paths["logs"] / "worker.log"),
         "StandardErrorPath": str(paths["logs"] / "worker.error.log"),

@@ -15,6 +15,8 @@ import threading
 from pathlib import Path
 from typing import Any, Callable
 
+from qwen_tts_worker.programs import ffprobe_program
+
 #: The longest audio aligned in one pass, in seconds.
 ALIGN_MAX_SECONDS = 300
 
@@ -48,7 +50,7 @@ def audio_seconds(audio_path: str) -> float:
     if not path.is_absolute() or not path.is_file():
         raise AlignError("bad-audio", f"{audio_path} is not an absolute path to a file")
     probe = subprocess.run(
-        ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "format=duration", "-of", "json", str(path)],
+        [ffprobe_program(), "-v", "error", "-select_streams", "a:0", "-show_entries", "format=duration", "-of", "json", str(path)],
         capture_output=True, text=True,
     )
     try:

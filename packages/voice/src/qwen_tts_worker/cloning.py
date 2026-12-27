@@ -24,6 +24,7 @@ from qwen_tts_worker.model_lifecycle import model_lifecycle
 from qwen_tts_worker.models.catalog import CheckpointSource, get_model_spec, reference_seconds
 from qwen_tts_worker.models.registry import InstallStatus, ModelEntry, ModelProfile, ModelRegistry, ModelSize
 from qwen_tts_worker.models.voices import CloneEnrollmentRequest, SynthesisMode, VoiceProfile
+from qwen_tts_worker.programs import ffmpeg_program
 from qwen_tts_worker.routes.synthesis import _generate_silent_wav, _seed_mlx, validate_live_wav
 from qwen_tts_worker.voice_store import VoiceStore, VoiceStoreError
 
@@ -82,7 +83,7 @@ def enroll_clone(payload: CloneEnrollmentRequest, settings: Settings) -> VoicePr
     try:
         canonical = temporary / "reference.wav"
         result = subprocess.run(
-            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(source),
+            [ffmpeg_program(), "-hide_banner", "-loglevel", "error", "-y", "-i", str(source),
              "-vn", "-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le", str(canonical)],
             capture_output=True, text=True, timeout=120,
         )

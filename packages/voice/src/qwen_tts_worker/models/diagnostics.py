@@ -13,6 +13,8 @@ import subprocess
 from dataclasses import dataclass
 from enum import Enum
 
+from qwen_tts_worker.programs import ffmpeg_program
+
 
 class DepStatus(str, Enum):
     """Status of a single dependency."""
@@ -38,18 +40,19 @@ class DepProbe:
 
 
 def probe_ffmpeg() -> DepProbe:
-    """Check whether FFmpeg is available on PATH and report its version.
+    """Check whether FFmpeg is available, by the name the environment gives it or on PATH, and report its version.
 
     FFmpeg is required for audio transcoding and WAV validation in
     downstream compositing steps.  The probe runs ``ffmpeg -version``
     and parses the first line.
     """
-    path = shutil.which("ffmpeg")
+    program = ffmpeg_program()
+    path = shutil.which(program)
     if path is None:
         return DepProbe(
             name="ffmpeg",
             status=DepStatus.MISSING,
-            detail="ffmpeg not found on PATH. Install FFmpeg for your OS and add its bin directory to PATH",
+            detail=f"{program} not found. Install FFmpeg for your OS and add its bin directory to PATH, or name the program in FFMPEG_PATH",
         )
 
     try:
@@ -78,7 +81,7 @@ def probe_ffmpeg() -> DepProbe:
         return DepProbe(
             name="ffmpeg",
             status=DepStatus.ERROR,
-            detail="ffmpeg --version timed out after 10s",
+            detail="asking its version timed out after 10s",
         )
     except OSError as exc:
         return DepProbe(
