@@ -113,14 +113,15 @@ export interface ComponentHealth {
   status: ReadinessState;
   /** Why, for a person to read. Absent when there is nothing to say (the gateway itself, which answers). */
   detail?: string;
+  /** When the part itself last said what is told of it; null before it did. For the agent: Pi its models, Codex its login (or when either was last looked for and not found), Claude in a turn; GET /api/agent/models asks the first two again once that is old. The runtime and the adapter are asked as the gateway starts, and again behind a read of GET /health that carries a credential, a minute after the last time or later. */
+  askedAt: string | null;
+  /** When this answer was made. */
   lastChecked: string;
 }
 
 export interface HealthAgent {
   backend: AgentBackend;
   label: string;
-  /** When the agent itself last said what the `pi` part says of it (Pi its models, Codex its login, Claude in a turn), or was last looked for and not found; null before that. GET /health asks it nothing: GET /api/agent/models does, once that is old. */
-  askedAt: string | null;
 }
 
 export interface HealthReport {

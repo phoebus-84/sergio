@@ -74,7 +74,7 @@ describe("GET / and GET /health", () => {
 
   it("says how its parts are, as GET /health's schema says, without a token", async () => {
     const health = await answer("GET /health", "/health");
-    expect(health.gateway).toEqual({ status: "ready", lastChecked: expect.any(String) });
+    expect(health.gateway).toEqual({ status: "ready", askedAt: expect.any(String), lastChecked: expect.any(String) });
     for (const part of ["runtime", "pi", "adapter"]) expect(typeof health[part].detail, part).toBe("string");
   });
 });
@@ -84,8 +84,8 @@ describe("the health report a part that fails to answer makes", () => {
     const report = await collectHealth({
       gateway: gatewayHealth,
       runtime: () => { throw new Error("vpr is not there"); },
-      pi: () => ({ status: "unknown", detail: "not wired", lastChecked: new Date().toISOString() }),
-      adapter: async () => ({ status: "degraded", detail: "ffmpeg without loudnorm", lastChecked: new Date().toISOString() }),
+      pi: () => ({ status: "unknown", detail: "not wired", askedAt: null, lastChecked: new Date().toISOString() }),
+      adapter: async () => ({ status: "degraded", detail: "ffmpeg without loudnorm", askedAt: null, lastChecked: new Date().toISOString() }),
     });
     const served = JSON.parse(JSON.stringify(report)) as unknown;
     expect(validateGatewayInfo("HealthReport", served)).toEqual([]);

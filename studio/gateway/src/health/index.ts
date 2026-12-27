@@ -42,6 +42,7 @@ export async function collectHealth(checkers: {
       return {
         status: "down" as const,
         detail: err instanceof Error ? err.message : String(err),
+        askedAt: null,
         lastChecked: new Date().toISOString(),
       };
     }
@@ -73,6 +74,7 @@ export async function collectHealth(checkers: {
 export function gatewayHealth(): ComponentHealth {
   return {
     status: "ready",
+    askedAt: new Date().toISOString(),
     lastChecked: new Date().toISOString(),
   };
 }
@@ -82,6 +84,7 @@ export function unknownHealth(detail?: string): ComponentHealth {
   return {
     status: "unknown",
     detail: detail ?? "Component not yet configured",
+    askedAt: null,
     lastChecked: new Date().toISOString(),
   };
 }

@@ -50,6 +50,8 @@ export interface AgentQuery extends AsyncIterable<SDKMessage> {
   setModel?(model?: string): Promise<void>;
   applyFlagSettings?(settings: { effortLevel?: EffortLevel | null }): Promise<void>;
   supportedModels?(): Promise<ModelInfo[]>;
+  /** Settles once Claude Code runs and has answered its first question, before any message. */
+  initializationResult?(): Promise<unknown>;
 }
 
 export type QueryFn = (params: { prompt: AsyncIterable<SDKUserMessage>; options?: Options }) => AgentQuery;
@@ -298,6 +300,10 @@ class ClaudeSession {
   said: { model: string | null; effort: string | null } = { model: null, effort: null };
   /** Hands to the agent wait for this: a change of model or level being given. */
   private ready: Promise<void> = Promise.resolve();
+  /** Settles once Claude Code runs; rejects with why when it does not start. */
+  started: Promise<void> = Promise.resolve();
+  private running = false;
+  private notStarted: (why: string) => void = () => {};
   private readonly input = new InputQueue();
   private readonly abort = new AbortController();
   private query: AgentQuery | null = null;
@@ -332,7 +338,19 @@ class ClaudeSession {
     this.lastTotal = options.resume ? null : 0;
     this.choiceVersion = this.runChoice.version;
     this.query = queryFn({ prompt: this.input, options: { ...options, abortController: this.abort } });
-    this.consumed = this.consume(this.query);
+    // A Claude Code that cannot run says so only as it is read, so it is
+    // asked its first question before it is said to have started. A query that
+    // takes no question is given one turn of the loop to fail.
+    const query = this.query;
+    const answered = query.initializationResult
+      ? withTimeout(query.initializationResult(), START_TIMEOUT_MS, "it did not answer in time")
+      : new Promise<void>((resolve) => { setImmediate(resolve); });
+    this.started = new Promise<void>((resolve, reject) => {
+      this.notStarted = (why) => reject(new Error(`Claude Code did not start: ${why}`));
+      answered.then(() => resolve(), (err: unknown) => this.notStarted(err instanceof Error ? err.message : String(err)));
+    }).then(() => { this.running = true; });
+    this.started.catch(() => { /* said to whoever asked for the session */ });
+    this.consumed = this.consume(query);
     void this.consumed.finally(onEnd);
   }
 
@@ -469,8 +487,11 @@ class ClaudeSession {
         this.handle(message);
       }
     } catch (err) {
-      if (this.alive) this.emit("agent_error", { error: err instanceof Error ? err.message : String(err) });
+      const why = err instanceof Error ? err.message : String(err);
+      if (!this.running) this.notStarted(why);
+      else if (this.alive) this.emit("agent_error", { error: why });
     } finally {
+      if (!this.running) this.notStarted("it ended at once");
       this.close();
     }
   }
@@ -595,8 +616,8 @@ export class ClaudeSessionManager implements AgentSessionManager {
 
   /** What the last reply said of the account: null before the first one. */
   private account: { refusal: string | null; at: string } | null = null;
-  /** Why the last session did not start, until one does. */
-  private startFailure: string | null = null;
+  /** The last session did not start; until one does. */
+  private startFailed = false;
 
   /** Who leaves a question about the models when the manager stops. */
   private readonly leaving = new Set<() => void>();
@@ -618,16 +639,16 @@ export class ClaudeSessionManager implements AgentSessionManager {
    * a login kept by Claude Code itself (a file, the system's keychain) is not
    * looked for, and is known at the first turn.
    */
-  health(): Omit<ComponentHealth, "lastChecked"> {
+  health(): Pick<ComponentHealth, "status" | "detail"> {
     if (!this.queryFn && !claudeCodeHere()) {
       return { status: "down", detail: "Claude Code is not in this installation of Sergio: run `bun install` in Sergio's folder without leaving out optional packages, or install Sergio again." };
     }
-    if (this.startFailure) return { status: "down", detail: `The last Claude session did not start: ${this.startFailure}` };
+    if (this.startFailed) return { status: "down", detail: "The last Claude session did not start: the unit's session says why." };
     if (this.account?.refusal) return { status: "degraded", detail: `Claude Code was found, but its last turn was refused for the account (${this.account.refusal}): ${LOG_IN}` };
     const n = this.activeSessions;
     const live = `Claude Code: ${n} live session${n === 1 ? "" : "s"}`;
     if (this.account) return { status: "ready", detail: live };
-    const name = LOGIN_NAMES.find((key) => this.env[key]);
+    const name = LOGIN_NAMES.find((key) => !["", "0", "false"].includes((this.env[key] ?? "").trim().toLowerCase()));
     if (name) return { status: "ready", detail: `${live}; ${name} is set (not checked here)` };
     return { status: "unknown", detail: `${live}. Whether it is logged in is known at its first turn. If that is refused, ${LOG_IN}` };
   }
@@ -739,16 +760,18 @@ export class ClaudeSessionManager implements AgentSessionManager {
   }
 
   async session(episodeSlug: string): Promise<SessionHandle> {
+    // Before the look at what is live: nothing waits between it and the session made, so two asks at once make one.
+    const queryFn = await this.query();
     const existing = this.sessions.get(episodeSlug);
     if (existing?.alive) {
       existing.touch();
+      await existing.started; // one being started is not handed out before it has
       return this.handle(existing);
     }
     if (existing) this.sessions.delete(episodeSlug);
 
     if (this.sessions.size >= this.maxProcesses) this.evictOne();
 
-    const queryFn = await this.query();
     const stateDir = mkdtempSync(join(tmpdir(), "pva-claude-"));
     let session!: ClaudeSession;
     session = new ClaudeSession(
@@ -763,29 +786,39 @@ export class ClaudeSessionManager implements AgentSessionManager {
     );
     this.sessions.set(episodeSlug, session);
 
+    // Said gone once, whether it ended by itself or never started.
+    const gone = () => {
+      if (this.sessions.get(episodeSlug) !== session) return;
+      this.sessions.delete(episodeSlug);
+      this.options.bus.publish(createEvent("pi", "session-closed", { backend: "claude", episodeSlug, sessionId: session.identity.sessionId }, episodeSlug));
+    };
     try {
       session.start(queryFn, this.sdkOptions(episodeSlug, stateDir), () => {
         if (session.claudeSessionId) this.resumable.set(episodeSlug, session.claudeSessionId);
-        if (this.sessions.get(episodeSlug) === session) {
-          this.sessions.delete(episodeSlug);
-          this.options.bus.publish(createEvent("pi", "session-closed", { backend: "claude", episodeSlug, sessionId: session.identity.sessionId }, episodeSlug));
-        }
+        gone();
       });
     } catch (err) {
-      this.startFailure = err instanceof Error ? err.message : String(err);
+      this.startFailed = true;
       // A session that never started is not left behind looking alive.
       this.sessions.delete(episodeSlug);
       session.close();
       throw err;
     }
-    this.startFailure = null;
-
     this.options.bus.publish(createEvent("pi", "session-created", {
       backend: "claude",
       episodeSlug,
       sessionId: session.identity.sessionId,
       pid: null,
     }, episodeSlug));
+    try {
+      await session.started;
+    } catch (err) {
+      this.startFailed = true;
+      gone();
+      session.close();
+      throw err;
+    }
+    this.startFailed = false;
     return this.handle(session);
   }
 
@@ -935,6 +968,8 @@ export class ClaudeSessionManager implements AgentSessionManager {
   }
 }
 
+/** How long Claude Code has to start and answer its first question, on a loaded machine too. */
+const START_TIMEOUT_MS = 60_000;
 /** How long Claude Code has to list its models when asked only for that. */
 const MODELS_TIMEOUT_MS = 30_000;
 /**

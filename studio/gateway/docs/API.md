@@ -168,22 +168,26 @@ Reports independent readiness of four components:
   "timestamp": "2024-01-01T00:00:00.000Z",
   "gateway": {
     "status": "ready",
+    "askedAt": "2024-01-01T00:00:00.000Z",
     "lastChecked": "2024-01-01T00:00:00.000Z"
   },
   "runtime": {
-    "status": "unknown",
-    "detail": "Runtime connection not yet wired",
+    "status": "ready",
+    "detail": "vpr 0.11.0",
+    "askedAt": "2024-01-01T00:00:00.000Z",
     "lastChecked": "2024-01-01T00:00:00.000Z"
   },
-  "agent": { "backend": "pi", "label": "Pi", "askedAt": "2024-01-01T00:00:00.000Z" },
+  "agent": { "backend": "pi", "label": "Pi" },
   "pi": {
     "status": "ready",
     "detail": "Pi 0.84.2 (pi on PATH): 0 live sessions",
+    "askedAt": "2024-01-01T00:00:00.000Z",
     "lastChecked": "2024-01-01T00:00:00.000Z"
   },
   "adapter": {
-    "status": "unknown",
-    "detail": "Adapter bridge not yet wired",
+    "status": "ready",
+    "detail": "3 providers: fal: unknown (FAL_KEY set; not checked here: POST /api/keys/fal/check), tts: ready (model=none), ffmpeg: ready (ffmpeg 7.1)",
+    "askedAt": "2024-01-01T00:00:00.000Z",
     "lastChecked": "2024-01-01T00:00:00.000Z"
   }
 }
@@ -193,19 +197,25 @@ Reports independent readiness of four components:
 
 **Overall:** `healthy` when no component is `down`, otherwise `unhealthy`.
 
+**What it asks.** Nothing: a read starts no program and calls nobody, with a
+credential or without. It answers what is kept, and each part says when it last
+said it (`askedAt`, `null` before it did). The runtime (its doctor) and the
+adapter (FFmpeg, the speech worker) are asked when the gateway starts; a read
+that carries the token or the operator key has them asked again, behind its
+answer, when the last asking began a minute ago or more. The agent is asked as
+below.
+
 The `pi` part is the agent's, whichever the gateway runs: `agent` names it
-(`backend`, `label`; `null` when there is none) and says when what is told of it
-was last learnt (`askedAt`, `null` before it was). A login made since is not seen
-here until a request that carries a credential asks again:
-`GET /api/agent/models` does, for each agent that can be asked without a turn
-(Pi, Codex), when the answer is old. The route only reads what the
-gateway knows: it takes no token, so it starts no process and asks no agent
-anything. The part is
-`ready` when the agent can converse as far as is known without one,
-`degraded` when it was found and has nothing to converse with, `down` when none
-can be used or the last session did not start, `unknown` when that is not known
-yet or only a turn would say; `detail` says why and what to do. No
-part's `detail` names a place of the machine: the route needs no token.
+(`backend`, `label`; `null` when there is none). It is `ready` when the agent
+can converse as far as is known without a turn, `degraded` when it was found and
+has nothing to converse with, `down` when none can be used or the last session
+did not start, `unknown` when that is not known yet or only a turn would say;
+`detail` says why and what to do. What a program of the agent's printed is not in
+it: a message's answer, the unit's session and `GET /api/agent/models` have that.
+A login made since is not seen here until a request that carries a credential
+asks again: `GET /api/agent/models` does, for each agent that can be asked
+without a turn (Pi, Codex), when the answer is old. No part's `detail` names a
+place of the machine.
 
 On Pi it says which Pi the gateway starts, its version and the sessions live.
 With no session live it says what that Pi said of its models, and when: with
@@ -1722,7 +1732,13 @@ recorded. Each entry, once written, is published on the event stream's
 no listing of a unit's files offers it, and the `workspace` channel's
 `file-changed` never names it.
 
-The web studio's agent bar sends its message here. `/api/intent`,
+The web studio's agent bar sends its message here. One whose answer was lost is
+sent again as it was first sent, under its first key, whatever the page shows by
+then; the tab keeps it, a reload included, until an answer comes. After
+`409 REQUEST_KEY_UNANSWERED` the bar says that it is not known whether the agent
+has it, and only "Send as a new message" sends its words under another key.
+Another tab knows nothing of it: the same words written there are another
+message. `/api/intent`,
 `/api/ui/pending` and `/api/ui/respond` are mounted by no gateway: they
 answer 404.
 

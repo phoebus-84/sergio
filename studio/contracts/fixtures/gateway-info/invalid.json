@@ -11,7 +11,7 @@
   { "name": "a time that is not one", "definition": "HealthReport", "base": 0, "code": "format", "patch": [{ "op": "replace", "path": "/timestamp", "value": "now" }] },
   { "name": "a report that does not say which agent it speaks of", "definition": "HealthReport", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/agent" }] },
   { "name": "a report of an agent the gateway cannot run", "definition": "HealthReport", "base": 0, "code": "oneOf", "patch": [{ "op": "replace", "path": "/agent/backend", "value": "gpt" }] },
-  { "name": "an agent that does not say when it was asked", "definition": "HealthAgent", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/askedAt" }] },
+  { "name": "a part that does not say how old its answer is", "definition": "ComponentHealth", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/askedAt" }] },
   { "name": "an agent that says more than which it is", "definition": "HealthAgent", "base": 0, "code": "additionalProperties", "patch": [{ "op": "add", "path": "/path", "value": "/opt/claude" }] },
   { "name": "a part never asked", "definition": "ComponentHealth", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/lastChecked" }] },
   { "name": "a key listed with its value", "definition": "ProviderKeys", "base": 0, "code": "additionalProperties", "patch": [{ "op": "add", "path": "/keys/0/value", "value": "fal-0123" }] },

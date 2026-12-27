@@ -172,33 +172,33 @@
     "ComponentHealth": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["status", "lastChecked"],
-      "description": "How one part of the engine is, when it was asked.",
+      "required": ["status", "askedAt", "lastChecked"],
+      "description": "How one part of the engine is, as it last said it. GET /health asks no part anything: what is told is what is kept, and `askedAt` how old it is.",
       "properties": {
         "status": { "$ref": "#/$defs/ReadinessState" },
         "detail": { "type": "string", "description": "Why, for a person to read. Absent when there is nothing to say (the gateway itself, which answers)." },
-        "lastChecked": { "type": "string", "format": "date-time" }
+        "askedAt": {
+          "oneOf": [{ "type": "string", "format": "date-time" }, { "type": "null" }],
+          "description": "When the part itself last said what is told of it; null before it did. For the agent: Pi its models, Codex its login (or when either was last looked for and not found), Claude in a turn; GET /api/agent/models asks the first two again once that is old. The runtime and the adapter are asked as the gateway starts, and again behind a read of GET /health that carries a credential, a minute after the last time or later."
+        },
+        "lastChecked": { "type": "string", "format": "date-time", "description": "When this answer was made." }
       }
     },
     "HealthAgent": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["backend", "label", "askedAt"],
-      "description": "The agent a health report speaks of: which one, its name as people read it, and how old what is said of it is. The model and effort chosen for it are GET /'s, which needs the token.",
+      "required": ["backend", "label"],
+      "description": "The agent a health report speaks of: which one, and its name as people read it. The model and effort chosen for it are GET /'s, which needs the token.",
       "properties": {
         "backend": { "$ref": "#/$defs/AgentBackend" },
-        "label": { "type": "string", "minLength": 1 },
-        "askedAt": {
-          "oneOf": [{ "type": "string", "format": "date-time" }, { "type": "null" }],
-          "description": "When the agent itself last said what the `pi` part says of it (Pi its models, Codex its login, Claude in a turn), or was last looked for and not found; null before that. GET /health asks it nothing: GET /api/agent/models does, once that is old."
-        }
+        "label": { "type": "string", "minLength": 1 }
       }
     },
     "HealthReport": {
       "type": "object",
       "additionalProperties": false,
       "required": ["overall", "timestamp", "gateway", "runtime", "agent", "pi", "adapter"],
-      "description": "GET /health, which needs no token: how the gateway, the runtime, the agent and the providers' adapters are. No `detail` in it names a place of the machine.",
+      "description": "GET /health, which needs no token: how the gateway, the runtime, the agent and the providers' adapters are, as they last said it: it starts no program and asks nobody. No `detail` in it names a place of the machine.",
       "properties": {
         "overall": {
           "type": "string",

@@ -302,19 +302,19 @@ export class PiProcessManager implements AgentSessionManager {
    * asked at the gateway's start, and again by the models route and a
    * session's start once the answer is old (RunChoiceKeeper).
    */
-  health(): Omit<ComponentHealth, "lastChecked"> {
+  health(): Pick<ComponentHealth, "status" | "detail"> {
     const last = this.chooser.held;
     if (!last) return { status: "unknown", detail: "Choosing which Pi to start: each one found is asked its version." };
     const { chosen, unavailable } = last;
     if (!chosen) return { status: "down", detail: unavailable ?? "No Pi can be driven." };
-    if (this.startFailure) return { status: "down", detail: `The last Pi session did not start: ${this.startFailure}` };
+    if (this.startFailure) return { status: "down", detail: "The last Pi session did not start: the unit's session says why." };
     const n = this.activeSessions;
     const which = `Pi ${chosen.version ?? "(version unknown)"} (${chosen.name})`;
     const live = `${which}: ${n} live session${n === 1 ? "" : "s"}`;
     if (n > 0) return { status: "ready", detail: live };
     const said = this.runChoice.last;
     if (!said) return { status: "unknown", detail: `${which}: which models it can run is not known yet.` };
-    if (!said.known) return { status: "unknown", detail: `${which}: which models it can run is not known yet (asked at ${said.askedAt}): ${said.reason}` };
+    if (!said.known) return { status: "unknown", detail: `${which}: which models it can run is not known yet: Pi was asked and did not say. GET /api/agent/models says why.` };
     if (said.models.length === 0) {
       return { status: "degraded", detail: `${which} was found, but it had no model to converse with when asked at ${said.askedAt}: no provider's key is set and Pi is not logged in to one. ` +
         "Run `pi` as the user who runs the gateway and log in with /login, or start the gateway with a provider's key in its environment." };

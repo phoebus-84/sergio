@@ -53,7 +53,7 @@ async function gatewayWith(make: (libraryRoot: string, bus: EventBus, dir: strin
     const report = await (await fetch(`${base}/health`)).json() as any;
     expect(validateGatewayInfo("HealthReport", report)).toEqual([]);
     for (const place of [dir, homedir(), resolveRepoRoot()]) expect(JSON.stringify(report)).not.toContain(place);
-    expect(report.pi.detail).not.toMatch(/(^|[\s(])\/\w+\//);
+    expect(report.pi.detail).not.toMatch(/(^|[\s(])\/(?!api\/)\w+\//);
     return report;
   };
   const known = async () => {
@@ -84,7 +84,7 @@ describe("the agent's part of /health, under Claude", () => {
 
   it("names Claude, and never speaks of Pi or of starting the gateway with Claude", async () => {
     const report = await (await over(claude({}))).health();
-    expect(report.agent).toEqual({ backend: "claude", label: "Claude", askedAt: null });
+    expect(report.agent).toEqual({ backend: "claude", label: "Claude" });
     expect(report.pi).toMatchObject({ status: "unknown", detail: expect.stringMatching(/^Claude Code: 0 live sessions\. Whether it is logged in is known at its first turn\./) });
     expect(report.pi.detail).not.toMatch(/\bPi\b|AVG_AGENT_BACKEND/);
   });
@@ -117,7 +117,7 @@ describe("the agent's part of /health, under Claude", () => {
       queryFn: (params) => { if (broken) throw new Error(`cannot run ${dir}/bin/claude`); return fn(params); },
     }));
     expect((await running.post("/api/pi/start", { episode: UNIT })).status).toBe(500);
-    expect((await running.health()).pi).toMatchObject({ status: "down", detail: expect.stringMatching(/cannot run claude$/) });
+    expect((await running.health()).pi).toMatchObject({ status: "down", detail: "Claude did not start when it was asked to: the gateway's log says why." });
     broken = false;
     // A message starts a session too: the failed start is not said for ever.
     await running.manager.session(UNIT);
@@ -155,7 +155,7 @@ describe("the agent's part of /health, under Pi", () => {
   it("is not ready when the Pi found has no model to converse with, and says what to do", async () => {
     const running = await pi({ models: "[]" });
     const report = await running.known();
-    expect(report.agent).toEqual({ backend: "pi", label: "Pi", askedAt: expect.stringMatching(/^20\S+Z$/) });
+    expect(report.agent).toEqual({ backend: "pi", label: "Pi" });
     expect(report.pi).toMatchObject({ status: "degraded", detail: expect.stringMatching(/^Pi 0\.84\.2 \(pi\) was found, but it had no model to converse with when asked at 20.*\/login/) });
     // Asked of a Pi started only for the question: no session, no prompt.
     const commands = readFileSync(join(running.dir, "commands.jsonl"), "utf-8").trim().split("\n").map((line) => JSON.parse(line).type);
@@ -171,9 +171,9 @@ describe("the agent's part of /health, under Pi", () => {
     await running.known();
     const starts = () => readFileSync(join(running.dir, "argv.jsonl"), "utf-8").trim().split("\n").length;
     expect(starts()).toBe(1);
-    // The person logged in, and long after.
+    // The person logged in. An empty list is old after ten seconds, not after the ten minutes of one with models.
     rmSync(join(running.dir, "models"));
-    const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3_600_000);
+    const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 11_000);
     try {
       for (let i = 0; i < 5; i++) expect((await running.health()).pi.status).toBe("degraded");
       expect(starts()).toBe(1);
@@ -188,9 +188,9 @@ describe("the agent's part of /health, under Pi", () => {
   it("says that its models could not be asked, never that it is ready", async () => {
     const running = await pi({ "fail-start": "no settings in /srv/somebody/pi/settings.json" });
     let { pi: part } = await running.health();
-    while (!part.detail.includes("settings.json")) { await tick(); part = (await running.health()).pi; }
+    while (!part.detail.includes("did not say")) { await tick(); part = (await running.health()).pi; }
     expect(part.status).toBe("unknown");
-    expect(part.detail).toMatch(/which models it can run is not known yet \(asked at 20\S+Z\): .*settings\.json/);
+    expect(part.detail).toMatch(/which models it can run is not known yet: Pi was asked and did not say\. GET \/api\/agent\/models says why/);
     expect(part.detail).not.toContain("somebody");
   });
 });
@@ -200,12 +200,10 @@ describe.each([["the home folder", () => join(homedir(), ".bun", "bin"), "~/.bun
   // Too old to be used, so none is started: the version is the test's own word.
   const old = { versionOf: () => "0.1.0" };
   it.each([
-    ["Claude", (libraryRoot: string, bus: EventBus) => new ClaudeSessionManager({ libraryRoot, bus, repoRoot: "/repo", env: {}, queryFn: () => { throw new Error(`cannot run ${place()}/agent`); } })],
     ["Pi", (libraryRoot: string, bus: EventBus) => new PiProcessManager({ libraryRoot, bus, piCommand: `${place()}/agent`, ...old })],
     ["Codex", (libraryRoot: string, bus: EventBus) => new CodexSessionManager({ libraryRoot, bus, codexCommand: `${place()}/agent`, repoRoot: "/repo", env: {}, ...old })],
   ] as const)("%s is said without the machine's path, in the whole answer", async (label, make) => {
     const running = await gatewayWith(make);
-    if (label === "Claude") expect((await running.post("/api/pi/start", { episode: UNIT })).status).toBe(500);
     const report = await running.known();
     expect(report.agent.label).toBe(label);
     expect(report.pi).toMatchObject({ status: "down", detail: expect.stringContaining(`${said}agent`) });
@@ -229,12 +227,12 @@ describe("under Codex and Claude, as under Pi, reading /health starts nothing", 
     rmSync(join(running.dir, "logged-out"));
     const clock = later();
     try {
-      for (let i = 0; i < 5; i++) expect(await running.health()).toMatchObject({ agent: before.agent, pi: { status: "down" } });
+      for (let i = 0; i < 5; i++) expect(await running.health()).toMatchObject({ pi: { status: "down", askedAt: before.pi.askedAt } });
       expect(starts()).toBe(asked);
       expect((await running.get("/api/agent/models")).status).toBe(200);
       const after = await running.health();
       expect(after.pi.status).toBe("ready");
-      expect(Date.parse(after.agent.askedAt)).toBeGreaterThan(Date.parse(before.agent.askedAt));
+      expect(Date.parse(after.pi.askedAt)).toBeGreaterThan(Date.parse(before.pi.askedAt));
     } finally {
       clock.mockRestore();
     }
@@ -264,6 +262,96 @@ describe("under Codex and Claude, as under Pi, reading /health starts nothing", 
   });
 });
 
+describe("what an agent printed", () => {
+  const PRINTED = "error for ana@example.com (account acct_0123456789): key sk-made-up-0123456789 refused";
+  const nothingOf = (report: unknown) => { for (const word of ["ana@", "acct_", "sk-made", "refused"]) expect(JSON.stringify(report)).not.toContain(word); };
+
+  it("Pi: is not in /health when a session did not start, nor when its models could not be asked; the message's answer has it", async () => {
+    const running = await gatewayWith((libraryRoot, bus, dir) => {
+      const command = join(dir, "pi");
+      writeFileSync(command, `#!/bin/sh\ncase "$*" in *--version*) echo 0.84.2;; *) echo "${PRINTED}" >&2; exit 1;; esac\n`, { mode: 0o755 });
+      return new PiProcessManager({ libraryRoot, bus, piCommand: command, agentExtension: "" });
+    });
+    let report = await running.health();
+    while (!report.pi.detail.includes("did not say")) { await tick(); report = await running.health(); }
+    nothingOf(report);
+    const sent = await running.post("/api/channels/kitchen/series/basics/episodes/ep-one/agent/messages", { text: "Hello." });
+    expect(sent.status).toBe(502);
+    expect(await sent.text()).toContain("ana@example.com");
+    report = await running.health();
+    expect(report.pi).toMatchObject({ status: "down", detail: "The last Pi session did not start: the unit's session says why." });
+    nothingOf(report);
+  });
+
+  it("Codex: is not in /health when it did not say whether it is logged in; the unit's page has it", async () => {
+    const running = await gatewayWith((libraryRoot, bus, dir) => {
+      const command = join(dir, "codex");
+      writeFileSync(command, `#!/bin/sh\ncase "$*" in *--version*) echo codex-cli 0.179.0;; *) echo "${PRINTED}" >&2; exit 1;; esac\n`, { mode: 0o755 });
+      return new CodexSessionManager({ libraryRoot, bus, codexCommand: command, repoRoot: "/repo", env: { PATH: process.env.PATH ?? "", HOME: dir } });
+    });
+    const report = await running.known();
+    expect(report.pi).toMatchObject({ status: "down", detail: expect.stringMatching(/did not say whether it is logged in/) });
+    nothingOf(report);
+    expect(await (await running.get("/api/channels/kitchen/series/basics/episodes/ep-one/agent/session")).text()).toContain("ana@example.com");
+  });
+});
+
+describe("a Claude Code that cannot run", () => {
+  // As the SDK says it: query() returns, and its messages and its first answer fail.
+  const cannot = (withAnswer: boolean): QueryFn => () => {
+    const why = new Error("spawn claude EACCES");
+    return Object.assign((async function* (): AsyncGenerator<SDKMessage> { throw why; })(), {
+      interrupt: async () => undefined,
+      ...(withAnswer ? { initializationResult: () => Promise.reject(why) } : {}),
+    });
+  };
+  it.each([["whose first answer fails", true], ["whose messages fail", false]] as const)("%s: is down, starts nothing and takes no message, until one starts", async (_what, withAnswer) => {
+    let broken = true;
+    const works: QueryFn = ({ prompt }) => Object.assign((async function* (): AsyncGenerator<SDKMessage> { for await (const _ of prompt) { /* said nothing */ } })(), { interrupt: async () => undefined, initializationResult: async () => ({}) });
+    const running = await gatewayWith((libraryRoot, bus) => new ClaudeSessionManager({ libraryRoot, bus, repoRoot: "/repo", env: {}, queryFn: (params) => (broken ? cannot(withAnswer) : works)(params) }));
+    expect((await running.post("/api/pi/start", { episode: UNIT })).status).toBe(500);
+    expect((await running.health()).pi.status).toBe("down");
+    const sent = await running.post("/api/channels/kitchen/series/basics/episodes/ep-one/agent/messages", { text: "Hello." });
+    expect(sent.status).toBe(502);
+    expect(await sent.text()).toContain("Claude Code did not start: spawn claude EACCES");
+    expect(running.manager.activeSessions).toBe(0);
+    expect((await running.health()).pi).toMatchObject({ status: "down", detail: expect.not.stringContaining("EACCES") });
+    broken = false;
+    await running.manager.session(UNIT);
+    expect((await running.health()).pi.status).toBe("unknown");
+  });
+
+  it("is not handed out while it is being started", async () => {
+    let fail!: (error: Error) => void;
+    const running = await gatewayWith((libraryRoot, bus) => new ClaudeSessionManager({ libraryRoot, bus, repoRoot: "/repo", env: {}, queryFn: () => Object.assign((async function* (): AsyncGenerator<SDKMessage> { await new Promise(() => {}); })(), { interrupt: async () => undefined, initializationResult: () => new Promise((_, reject) => { fail = reject; }) }) }));
+    const both = [running.manager.session(UNIT), running.manager.session(UNIT)].map((one) => one.then(() => "handed", (error: Error) => error.message));
+    while (!fail) await tick();
+    fail(new Error("no"));
+    expect(await Promise.all(both)).toEqual(["Claude Code did not start: no", "Claude Code did not start: no"]);
+  });
+});
+
+it("a cloud switch that is off does not say that Claude is logged in", async () => {
+  for (const [value, status] of [["0", "unknown"], ["false", "unknown"], ["", "unknown"], ["1", "ready"]] as const) {
+    const running = await gatewayWith((libraryRoot, bus) => new ClaudeSessionManager({ libraryRoot, bus, repoRoot: "/repo", env: { CLAUDE_CODE_USE_BEDROCK: value }, queryFn: () => { throw new Error("started"); } }));
+    expect((await running.health()).pi.status, value).toBe(status);
+  }
+});
+
+it("one unit's session stopped is not the agent stopped", async () => {
+  const running = await gatewayWith((libraryRoot, bus) => new PiProcessManager({ libraryRoot, bus, piCommand: "/opt/pi", versionOf: () => "0.84.2", askModels: async () => ({ models: [{ id: "a/b", label: "B", isDefault: true, takesEffort: false, efforts: [] }] }) }));
+  await running.known();
+  expect((await running.post("/api/pi/stop", { episode: UNIT })).status).toBe(200);
+  expect((await running.health()).pi.status).toBe("ready");
+  expect((await running.post("/api/pi/stop", {})).status).toBe(200);
+  expect((await running.health()).pi.status).toBe("down");
+});
+
+it("a Pi that is named and is not there is down", async () => {
+  const running = await gatewayWith((libraryRoot, bus, dir) => new PiProcessManager({ libraryRoot, bus, piCommand: join(dir, "nothing"), agentExtension: "" }));
+  expect((await running.known()).pi).toMatchObject({ status: "down", detail: expect.stringMatching(/^The Pi found is nothing \(not there, or not to be run\)/) });
+});
+
 describe("withoutMachinePlaces", () => {
   const places = { libraryRoot: "/home/ana/My films/library", engineRoot: "/home/ana/sergio", home: "/home/ana", env: { AVG_PI_COMMAND: "/mnt/big disk/pi", AVG_CODEX_COMMAND: "codex" } };
   it.each([
@@ -275,6 +363,20 @@ describe("withoutMachinePlaces", () => {
     ["exec '/opt/homebrew/bin/codex' failed; C:\\Users\\ana\\pi.exe too", "exec 'codex' failed; pi.exe too"],
   ])("%s", (text, said) => {
     expect(withoutMachinePlaces(text, places)).toBe(said);
+  });
+  it.each([
+    ["PATH=/home/ana/bin:/usr/local/secret/bin:/opt/x/y", "PATH=~/bin:bin:y"],
+    ["at file:///home/ana/x.mjs:3 and file:///srv/secret/y.mjs", "at ~/x.mjs:3 and y.mjs"],
+    ["@/srv/secret/args.txt and -I/srv/secret/include, -L/home/ana/lib", "@args.txt and -Iinclude, -L~/lib"],
+    ["cannot run /Volumes/My Disk/Secret Things/pi: gone", "cannot run pi: gone"],
+    ["open '/Volumes/My Disk/the pi' failed", "open 'the pi' failed"],
+    ["\\\\server\\share\\ana\\pi.exe and D:\\pi.exe", "pi.exe and pi.exe"],
+    ["/home/analgisa/secret/x and /mnt/home/ana/secret/y", "x and y"],
+    ["in /home/ana.", "in ~."],
+    ["the pair /srv/a/b and see c/d", "the pair d"],
+  ])("%s", (text, said) => {
+    expect(withoutMachinePlaces(text, places)).toBe(said);
+    expect(withoutMachinePlaces(said, places)).toBe(said);
   });
   it.each(["fal: unknown (not checked here: POST /api/keys/fal/check)", "tts at http://127.0.0.1:5197/v1/health", "the image/video keys, 1/2 done", "log in with /login"])("leaves alone: %s", (text) => {
     expect(withoutMachinePlaces(text, places)).toBe(text);

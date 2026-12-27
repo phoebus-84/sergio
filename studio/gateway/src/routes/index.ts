@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Config } from "../config/schema.js";
 import type { WorkspaceService } from "../workspace/service.js";
 import type { RuntimeClient } from "../runtime/client.js";
@@ -13,7 +13,7 @@ import { registerJournalRoutes } from "./journal.js";
 import type { JournalReader } from "../journal/reader.js";
 import { registerSeriesEpisodeRoutes } from "./series-episode.js";
 import type { PiRpcHealth } from "../rpc/health.js";
-import type { AdapterBridge } from "../rpc/adapter-bridge.js";
+import type { KeptHealth } from "../health/kept.js";
 import type { AgentSessionManager } from "../rpc/agent-sessions.js";
 import { withoutMachinePlaces } from "../health/shown.js";
 import { resolveRepoRoot } from "../rpc/claude-manager.js";
@@ -52,8 +52,11 @@ export function registerRoutes(
   operatorKey: string | null,
   workspace: WorkspaceService,
   runtime: RuntimeClient,
+  /** What /health keeps of the parts it does not ask itself. */
+  keptHealth: KeptHealth,
+  /** Whether a request carries a credential of the gateway's, on a route that asks for none. */
+  credentialed: (request: FastifyRequest) => boolean,
   piHealth?: PiRpcHealth,
-  adapterBridge?: AdapterBridge,
   /** Owns Pi processes; created once by the server, not per request. */
   piManager?: AgentSessionManager,
   /** The library's journals, read once for every route that pages them. */
@@ -72,7 +75,7 @@ export function registerRoutes(
             timestamp: { type: "string" },
             gateway: { $ref: "#/$defs/ComponentHealth" },
             runtime: { $ref: "#/$defs/ComponentHealth" },
-            agent: { type: ["object", "null"], properties: { backend: { type: "string" }, label: { type: "string" }, askedAt: { type: ["string", "null"] } } },
+            agent: { type: ["object", "null"], properties: { backend: { type: "string" }, label: { type: "string" } } },
             pi: { $ref: "#/$defs/ComponentHealth" },
             adapter: { $ref: "#/$defs/ComponentHealth" },
           },
@@ -82,6 +85,7 @@ export function registerRoutes(
               properties: {
                 status: { type: "string", enum: ["ready", "degraded", "down", "unknown"] },
                 detail: { type: "string" },
+                askedAt: { type: ["string", "null"] },
                 lastChecked: { type: "string" },
               },
             },
@@ -89,29 +93,17 @@ export function registerRoutes(
         },
       },
     },
-  }, async (_request, _reply) => {
+  }, async (request, _reply) => {
+    // Nothing is asked for this answer; a credential has what is old asked behind it.
+    if (credentialed(request)) keptHealth.askWhenOld();
     return collectHealth({
       gateway: gatewayHealth,
-      runtime: async () => {
-        const h = await runtime.health();
-        // The runtime answering is the runtime being ready. What its doctor
-        // found in the library is said beside it, not instead of it.
-        const findings = h.library
-          ? `; the library has ${h.library.errors} error(s) and ${h.library.warnings} warning(s): run \`vpr doctor\``
-          : "";
-        return {
-          status: h.reachable ? "ready" as const : "down" as const,
-          detail: h.reachable
-            ? `vpr ${h.version ?? "unknown"}${findings}`
-            : (h.error ?? "Runtime not reachable"),
-          lastChecked: new Date().toISOString(),
-        };
-      },
-      pi: () => piHealth?.check() ?? { status: "unknown" as const, detail: "This gateway runs no agent.", lastChecked: new Date().toISOString() },
-      adapter: () => adapterBridge?.check() ?? { status: "unknown" as const, detail: "Adapter bridge not yet wired (vsg-e57.9)", lastChecked: new Date().toISOString() },
+      runtime: () => keptHealth.part("runtime"),
+      pi: () => piHealth?.check() ?? { status: "unknown" as const, detail: "This gateway runs no agent.", askedAt: null, lastChecked: new Date().toISOString() },
+      adapter: () => keptHealth.part("adapter"),
     }, {
-      agent: piManager ? { backend: piManager.backend, label: piManager.label, askedAt: piManager.askedAt ?? null } : null,
-      // No token is asked here: what a part says names no place of this machine (#308).
+      agent: piManager ? { backend: piManager.backend, label: piManager.label } : null,
+      // What a part says names no place of this machine (#308).
       shown: (detail) => withoutMachinePlaces(detail, { libraryRoot, engineRoot: resolveRepoRoot() }),
     });
   });
@@ -195,7 +187,7 @@ export function registerRoutes(
           backend: piManager.backend,
         });
       } catch (err: any) {
-        piHealth.setError(err.message);
+        piHealth.setError(`${piManager.label} did not start when it was asked to: the gateway's log says why.`);
         // Said in the gateway's words: the agent's own may name where the library is (#255).
         request.log.error({ err }, "agent did not start");
         return refuse(reply, 500, "PI_START_FAILED", `${piManager.label} did not start for ${body.episode}: see the gateway's log.`);

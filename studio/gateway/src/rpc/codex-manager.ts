@@ -1056,8 +1056,9 @@ export class CodexSessionManager implements AgentSessionManager {
         await client.connect();
         await client.request("initialize", { clientInfo: clientInfo(), capabilities: { experimentalApi: false, requestAttestation: false, optOutNotificationMethods: DELTAS } });
         client.notify("initialized");
-        this.login = this.loginOf(await client.request("account/read", {}));
+        const login = this.loginOf(await client.request("account/read", {}));
         this.configured = pvaConfigProblems(await client.request("config/read", { cwd: this.options.libraryRoot, includeLayers: false }), this.pvaGiven(env));
+        this.login = login;
       } catch (error) {
         const said = client?.lastStderr;
         const reason = error instanceof Error ? error.message : String(error);
@@ -1118,16 +1119,17 @@ export class CodexSessionManager implements AgentSessionManager {
    * reads what is known: nothing is chosen or asked again for it, since the
    * route takes no token; a unit's page and a message do that.
    */
-  health(): Omit<ComponentHealth, "lastChecked"> {
+  health(): Pick<ComponentHealth, "status" | "detail"> {
     const unavailable = this.held;
     if (!this.chosen) return { status: "unknown", detail: "Choosing which Codex to start: each one found is asked its version." };
     const codex = this.chosen.chosen;
     if (!codex) return { status: "down", detail: unavailable ?? "No Codex can be driven." };
     const which = `Codex ${codex.version ?? "(version unknown)"} (${codex.name})`;
     if (this.login.state === "unknown") return { status: "unknown", detail: `Asking ${which} whether it is logged in.` };
-    if (this.login.state === "out" || this.login.state === "failed") return { status: "down", detail: this.login.words };
+    if (this.login.state === "failed") return { status: "down", detail: `${which} did not say whether it is logged in, so it takes no message: a unit's session says why.` };
+    if (this.login.state === "out") return { status: "down", detail: this.login.words };
     if (this.configured) return { status: "down", detail: this.configured };
-    if (this.startFailure) return { status: "down", detail: `The last Codex session did not start: ${this.startFailure}` };
+    if (this.startFailure) return { status: "down", detail: "The last Codex session did not start: the unit's session says why." };
     const n = this.activeSessions;
     return { status: "ready", detail: `${which}: ${n} live session${n === 1 ? "" : "s"}` };
   }

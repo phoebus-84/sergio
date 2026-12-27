@@ -1467,17 +1467,20 @@ Verify:
 curl -s http://127.0.0.1:5198/health
 ```
 
-Expect `"overall":"healthy"` with `gateway: ready` and `runtime: ready`.
+Expect `"overall":"healthy"` with `gateway: ready` and `runtime: ready`. In the
+first moments `runtime` and `adapter` say "Not asked yet": the gateway asks them as
+it starts, and `/health` says what they last answered.
 
 `pi` is the agent the gateway runs, and `agent` says which: Pi, Claude or
 Codex. For Pi it says which one the gateway starts, its version and how many
 sessions it has live (`Pi 0.84.2 (pi on PATH): 0 live sessions`); `degraded`
 says that it was found but has no model to converse with (no provider's key, no
 login) and what to do, from what Pi said when the gateway started or was last
-asked (`agent.askedAt`); `down` says why none can be used (the gateway needs Pi
+asked (`askedAt`); `down` says why none can be used (the gateway needs Pi
 0.80.4 or later) or why the last session did not start. For Claude it is
 `unknown` until the first turn when the gateway's environment holds no key:
-whether Claude Code is logged in is known only then. Reading `/health` starts nothing and asks nothing: after a login (`pi`, then
+whether Claude Code is logged in is known only then. Reading `/health` starts
+nothing and asks nothing: after a login (`pi`, then
 `/login`; `codex login`) it keeps the old answer, with its time, until a request
 with the token asks again, `GET /api/agent/models`. Asking Pi starts one, offline
 and with no prompt, in your home: it locks Pi's `settings.json`, `auth.json` and
@@ -1547,7 +1550,8 @@ stop is Pi's `abort`. Nobody is there to answer a dialog an extension opens
 says so on the `adapter` channel as `pi-stderr`.
 
 The web studio's agent bar sends its messages through `POST messages`, about
-the unit that is open, and says what the gateway answered; what the agent then
+the unit that is open, and says what the gateway answered (a message that had no
+answer is offered again there, and is not taken twice; only in the tab that sent it); what the agent then
 says is in `GET session`, which the bar does not show. Operator review
 activity starts a turn in a unit's live session on its own: with Claude the
 gateway starts it, with Pi the studio extension does, from the gateway's

@@ -956,7 +956,7 @@ describe("the agent's health", () => {
       expect((await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Hello?" } })).status).toBe(502);
       const said = await health(running);
       expect(said.status).toBe("down");
-      expect(said.detail).toMatch(/^The last Pi session did not start: Pi did not start: .*No models available\./);
+      expect(said.detail).toBe("The last Pi session did not start: the unit's session says why.");
       expect((await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Again." } })).status).toBe(202);
       expect((await health(running)).status).toBe("ready");
     } finally {
@@ -1386,7 +1386,7 @@ describe("a unit's session with Codex, over its app-server", () => {
       codex.failNextStart("cannot read its home");
       await manager.askLogin();
       expect(manager.unavailable).toMatch(/^Codex \(.*, named by AVG_CODEX_COMMAND\) did not say whether it is logged in: .*cannot read its home/);
-      expect(manager.health()).toMatchObject({ status: "down", detail: manager.unavailable });
+      expect(manager.health()).toMatchObject({ status: "down", detail: expect.stringMatching(/did not say whether it is logged in, so it takes no message/) });
       // Asked again when it is read: it answers now.
       for (let i = 0; i < 400 && manager.unavailable !== null; i++) await new Promise((resolve) => setTimeout(resolve, 10));
       expect(manager.unavailable).toBeNull();
@@ -1891,8 +1891,7 @@ describe("a unit's session with Codex, over its app-server", () => {
       expect(sent.status).toBe(502);
       expect(sent.body.failure.error).toMatch(/^Codex did not take the message: Codex did not start: .*Error loading config\.toml: invalid type/);
       expect((await read(running, EPISODE_UNIT)).state).toBe("none");
-      expect((await running.request("/health")).body.pi).toMatchObject({ status: "down", detail: expect.stringMatching(/^The last Codex session did not start: .*Error loading config\.toml: invalid type/) });
-      expect((await running.request("/health")).body.pi.detail).not.toMatch(/did not start: Codex did not start/);
+      expect((await running.request("/health")).body.pi).toMatchObject({ status: "down", detail: "The last Codex session did not start: the unit's session says why." });
       expect((await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Again." } })).status).toBe(202);
       expect((await running.request("/health")).body.pi.status).toBe("ready");
     } finally {

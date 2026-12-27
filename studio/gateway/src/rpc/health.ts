@@ -24,18 +24,21 @@ export class PiRpcHealth {
     this.error = null;
   }
 
-  /** Report health for the gateway /health endpoint. */
+  /** How the agent is, with when it last said so. */
   check(): ComponentHealth {
-    const lastChecked = new Date().toISOString();
-    if (!this.agent) return { status: "unknown", detail: "This gateway runs no agent.", lastChecked };
+    return { ...this.said(), askedAt: this.agent?.askedAt ?? null, lastChecked: new Date().toISOString() };
+  }
+
+  private said(): Pick<ComponentHealth, "status" | "detail"> {
+    if (!this.agent) return { status: "unknown", detail: "This gateway runs no agent." };
 
     // A message starts a session as POST /api/pi/start does: one that is live is not stopped, nor failed.
     if (this.agent.activeSessions > 0) this.error = null;
-    if (this.error) return { status: "down", detail: this.error, lastChecked };
+    if (this.error) return { status: "down", detail: this.error };
 
     const own = this.agent.health?.();
-    if (own) return { ...own, lastChecked };
-    return { status: "unknown", detail: `${this.agent.label} does not say whether it can take a message.`, lastChecked };
+    if (own) return own;
+    return { status: "unknown", detail: `${this.agent.label} does not say whether it can take a message.` };
   }
 
   /** Mark as errored. */

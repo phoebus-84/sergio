@@ -33,14 +33,14 @@ it("Codex: health says down with the words, and asks again once the file is back
   await manager.choosing();
   await manager.askLogin();
   await settled();
-  expect(manager.health()).toEqual({ status: "down", detail: WORDS });
+  expect(manager.health()).toMatchObject({ status: "down", detail: expect.stringMatching(/did not say whether it is logged in/) });
   expect(manager.unavailable).toBe(WORDS);
   expect((await manager.runChoice.models()).reason).toBe(WORDS);
   await expect(manager.session("a/b/c")).rejects.toThrow(WORDS);
   there.is = true;
   await manager.askLogin();
   await manager.askLogin();
-  expect(manager.health().detail).toMatch(/did not say whether it is logged in/);
+  expect(manager.unavailable).toMatch(/did not say whether it is logged in/);
   await manager.stop();
   expect(unhandled).toEqual([]);
 });

@@ -154,9 +154,9 @@ export class RuntimeClient {
    * library, not of the runtime. Reporting that as "down" made every library
    * with one old episode short of a folder look like a broken install.
    */
-  async health(): Promise<{ reachable: boolean; version?: string; error?: string; library?: { errors: number; warnings: number } }> {
+  async health(signal?: AbortSignal): Promise<{ reachable: boolean; version?: string; error?: string; library?: { errors: number; warnings: number } }> {
     try {
-      const result = await this.doctor();
+      const result = await this.doctor(signal);
       if (result.ok && result.data) {
         return { reachable: true, version: (result.data as Record<string, unknown>).version as string };
       }
@@ -198,15 +198,15 @@ export class RuntimeClient {
   }
 
   /** vpr doctor */
-  async doctor(): Promise<RuntimeCommandResult> {
-    return this.exec(["doctor"]);
+  async doctor(signal?: AbortSignal): Promise<RuntimeCommandResult> {
+    return this.exec(["doctor"], { signal });
   }
 
   // ── Execution ─────────────────────────────────────────────────────────────
 
   private exec(
     args: string[],
-    options?: { timeoutMs?: number },
+    options?: { timeoutMs?: number; /** Ends the command when it aborts. */ signal?: AbortSignal },
   ): Promise<RuntimeCommandResult> {
     const startMs = Date.now();
     const timeoutMs = options?.timeoutMs ?? this.defaultTimeoutMs;
@@ -246,6 +246,7 @@ export class RuntimeClient {
             env,
             stdio: ["ignore", "pipe", "pipe"],
             windowsHide: true,
+            ...(options?.signal ? { signal: options.signal } : {}),
           });
         } else {
           const own = ownRuntime([this.cliPath, ...fullArgs]);
@@ -253,6 +254,7 @@ export class RuntimeClient {
             env,
             stdio: ["ignore", "pipe", "pipe"],
             windowsHide: true,
+            ...(options?.signal ? { signal: options.signal } : {}),
           });
         }
       } catch (err) {

@@ -56,10 +56,11 @@ export interface AgentSessionManager {
    * takes no message, `degraded` when it was found and has nothing to
    * converse with, `unknown` while that cannot be said, each with why and
    * what to do. It reads what is known and starts
-   * no process: GET /health takes no token. Optional: health says of an agent without it
+   * no process: GET /health takes no token. What a program of
+   * the agent's printed is not in it: that is said where a credential is asked. Optional: health says of an agent without it
    * that it does not say.
    */
-  health?(): Omit<ComponentHealth, "lastChecked">;
+  health?(): Pick<ComponentHealth, "status" | "detail">;
   /** When what `health` says was last learnt of the agent itself; null before it was. */
   readonly askedAt?: string | null;
   /**
