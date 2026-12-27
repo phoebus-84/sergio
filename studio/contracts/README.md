@@ -353,6 +353,18 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
+**0.46.0** (ADR-0124) has an error say what became of its request's key. `RequestKeyState` is `kept`, `freed` or
+`not-taken`, and `KeyedRefusal` (`gateway-error.schema.json`) an error that says it in `details.requestKey`. A key whose
+request started nothing is refused from then on, `REQUEST_KEY_LET_GO`, with `details.status`. **What breaks for a client**:
+
+- one that sends the same key again after a refusal, a `retryable` one too, is answered `REQUEST_KEY_LET_GO`: where
+  `requestKey` is `freed` it sends a new key. Nothing is started or paid by the repeat;
+- the lists and the schemas being closed, a validator of 0.45.0 or before refuses `REQUEST_KEY_LET_GO`
+  (`RequestKeyErrorCode`, `AgentSessionErrorCode`, `ToolRunErrorCode`), and `requestKey` in a `NotHandedOver` and in the
+  `details` of an `EngineRecordRefusal`.
+
+An error without `requestKey`, as an earlier engine's, is read as `kept`.
+
 **0.45.0** (ADR-0106) gives five answers a code a client can act on, where they had a sentence or none.
 
 - **The budget** (#427). `BUDGET_UNREADABLE` is a file that says what may be spent, or what was, and cannot be read: a person mends
