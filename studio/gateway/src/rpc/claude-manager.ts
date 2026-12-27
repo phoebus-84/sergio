@@ -593,7 +593,7 @@ export class ClaudeSessionManager implements AgentSessionManager {
   private readonly evictionScanMs: number;
 
   /** What the last reply said of the account: null before the first one. */
-  private account: { refusal: string | null } | null = null;
+  private account: { refusal: string | null; at: string } | null = null;
   /** Why the last session did not start, until one does. */
   private startFailure: string | null = null;
 
@@ -629,6 +629,11 @@ export class ClaudeSessionManager implements AgentSessionManager {
     const name = LOGIN_NAMES.find((key) => this.env[key]);
     if (name) return { status: "ready", detail: `${live}; ${name} is set (not checked here)` };
     return { status: "unknown", detail: `${live}. Whether it is logged in is known at its first turn. If that is refused, ${LOG_IN}` };
+  }
+
+  /** When a turn last said something of the account; null before the first. */
+  get askedAt(): string | null {
+    return this.account?.at ?? null;
   }
 
   /** The SDK's query(), imported when first needed. */
@@ -753,7 +758,7 @@ export class ClaudeSessionManager implements AgentSessionManager {
       (line) => this.options.bus.publish(createEvent("adapter", "pi-stderr", { episodeSlug, sessionId: session.identity.sessionId, line }, episodeSlug)),
       this.options.choiceTimeoutMs ?? CHOICE_CALL_TIMEOUT_MS,
       (this.options.turnFiles ?? NO_TURN_FILES).session(episodeSlug),
-      (refusal) => { this.account = { refusal }; },
+      (refusal) => { this.account = { refusal, at: new Date().toISOString() }; },
     );
     this.sessions.set(episodeSlug, session);
 

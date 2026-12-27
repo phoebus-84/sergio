@@ -183,11 +183,15 @@
     "HealthAgent": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["backend", "label"],
-      "description": "The agent a health report speaks of: which one, and its name as people read it. The model and effort chosen for it are GET /'s, which needs the token.",
+      "required": ["backend", "label", "askedAt"],
+      "description": "The agent a health report speaks of: which one, its name as people read it, and how old what is said of it is. The model and effort chosen for it are GET /'s, which needs the token.",
       "properties": {
         "backend": { "$ref": "#/$defs/AgentBackend" },
-        "label": { "type": "string", "minLength": 1 }
+        "label": { "type": "string", "minLength": 1 },
+        "askedAt": {
+          "oneOf": [{ "type": "string", "format": "date-time" }, { "type": "null" }],
+          "description": "When the agent itself last said what the `pi` part says of it (Pi its models, Codex its login, Claude in a turn), or was last looked for and not found; null before that. GET /health asks it nothing: GET /api/agent/models does, once that is old."
+        }
       }
     },
     "HealthReport": {

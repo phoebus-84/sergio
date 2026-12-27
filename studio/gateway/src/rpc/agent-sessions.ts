@@ -60,6 +60,14 @@ export interface AgentSessionManager {
    * that it does not say.
    */
   health?(): Omit<ComponentHealth, "lastChecked">;
+  /** When what `health` says was last learnt of the agent itself; null before it was. */
+  readonly askedAt?: string | null;
+  /**
+   * Asks again an agent that could not take a message when last asked (its
+   * login, its configuration), where the models' list does not ask it: for a
+   * request that carries a credential, never for GET /health.
+   */
+  askAgain?(): Promise<void>;
   /**
    * The model and effort the studio chose for this agent, and what it can
    * run (ADR-0078). Optional: a manager without it is one whose model

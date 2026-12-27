@@ -20,7 +20,7 @@ export interface HealthReport {
   gateway: ComponentHealth;
   runtime: ComponentHealth;
   /** Which agent the `pi` part speaks of; null when the gateway runs none. */
-  agent: { backend: "pi" | "claude" | "codex"; label: string } | null;
+  agent: { backend: "pi" | "claude" | "codex"; label: string; askedAt: string | null } | null;
   pi: ComponentHealth;
   adapter: ComponentHealth;
 }

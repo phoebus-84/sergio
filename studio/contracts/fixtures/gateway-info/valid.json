@@ -43,7 +43,7 @@
       "timestamp": "2026-12-15T10:00:00.000Z",
       "gateway": { "status": "ready", "lastChecked": "2026-12-15T10:00:00.000Z" },
       "runtime": { "status": "ready", "detail": "vpr 0.4.2", "lastChecked": "2026-12-15T10:00:00.000Z" },
-      "agent": { "backend": "pi", "label": "Pi" },
+      "agent": { "backend": "pi", "label": "Pi", "askedAt": "2026-12-15T09:58:00.000Z" },
       "pi": { "status": "degraded", "detail": "Pi 0.84.2 (pi on PATH) was found, but it has no model to converse with", "lastChecked": "2026-12-15T10:00:00.000Z" },
       "adapter": { "status": "degraded", "detail": "3 providers: fal: unknown (FAL_KEY not set), tts: unknown (not reachable), ffmpeg: ready (ffmpeg 6.1)", "lastChecked": "2026-12-15T10:00:00.000Z" }
     },
@@ -98,7 +98,7 @@
     { "backend": "pi", "choice": { "model": "anthropic/claude-opus-5-5", "effort": null }, "defaultModel": null, "takesHold": "next-session", "checked": false, "unchecked": "Pi did not say its models: it did not start." }
   ],
   "HealthAgent": [
-    { "backend": "claude", "label": "Claude" }
+    { "backend": "claude", "label": "Claude", "askedAt": null }
   ],
   "ComponentHealth": [
     { "status": "ready", "lastChecked": "2026-12-15T10:00:00.000Z" },

@@ -175,7 +175,7 @@ Reports independent readiness of four components:
     "detail": "Runtime connection not yet wired",
     "lastChecked": "2024-01-01T00:00:00.000Z"
   },
-  "agent": { "backend": "pi", "label": "Pi" },
+  "agent": { "backend": "pi", "label": "Pi", "askedAt": "2024-01-01T00:00:00.000Z" },
   "pi": {
     "status": "ready",
     "detail": "Pi 0.84.2 (pi on PATH): 0 live sessions",
@@ -194,7 +194,11 @@ Reports independent readiness of four components:
 **Overall:** `healthy` when no component is `down`, otherwise `unhealthy`.
 
 The `pi` part is the agent's, whichever the gateway runs: `agent` names it
-(`backend`, `label`; `null` when there is none). The route only reads what the
+(`backend`, `label`; `null` when there is none) and says when what is told of it
+was last learnt (`askedAt`, `null` before it was). A login made since is not seen
+here until a request that carries a credential asks again:
+`GET /api/agent/models` does, for each agent that can be asked without a turn
+(Pi, Codex), when the answer is old. The route only reads what the
 gateway knows: it takes no token, so it starts no process and asks no agent
 anything. The part is
 `ready` when the agent can converse as far as is known without one,

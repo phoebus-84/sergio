@@ -119,6 +119,8 @@ export interface ComponentHealth {
 export interface HealthAgent {
   backend: AgentBackend;
   label: string;
+  /** When the agent itself last said what the `pi` part says of it (Pi its models, Codex its login, Claude in a turn), or was last looked for and not found; null before that. GET /health asks it nothing: GET /api/agent/models does, once that is old. */
+  askedAt: string | null;
 }
 
 export interface HealthReport {

@@ -72,7 +72,7 @@ export function registerRoutes(
             timestamp: { type: "string" },
             gateway: { $ref: "#/$defs/ComponentHealth" },
             runtime: { $ref: "#/$defs/ComponentHealth" },
-            agent: { type: ["object", "null"], properties: { backend: { type: "string" }, label: { type: "string" } } },
+            agent: { type: ["object", "null"], properties: { backend: { type: "string" }, label: { type: "string" }, askedAt: { type: ["string", "null"] } } },
             pi: { $ref: "#/$defs/ComponentHealth" },
             adapter: { $ref: "#/$defs/ComponentHealth" },
           },
@@ -110,7 +110,7 @@ export function registerRoutes(
       pi: () => piHealth?.check() ?? { status: "unknown" as const, detail: "This gateway runs no agent.", lastChecked: new Date().toISOString() },
       adapter: () => adapterBridge?.check() ?? { status: "unknown" as const, detail: "Adapter bridge not yet wired (vsg-e57.9)", lastChecked: new Date().toISOString() },
     }, {
-      agent: piManager ? { backend: piManager.backend, label: piManager.label } : null,
+      agent: piManager ? { backend: piManager.backend, label: piManager.label, askedAt: piManager.askedAt ?? null } : null,
       // No token is asked here: what a part says names no place of this machine (#308).
       shown: (detail) => withoutMachinePlaces(detail, { libraryRoot, engineRoot: resolveRepoRoot() }),
     });

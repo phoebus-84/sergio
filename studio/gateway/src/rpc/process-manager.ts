@@ -322,6 +322,11 @@ export class PiProcessManager implements AgentSessionManager {
     return { status: "ready", detail: `${live}; ${said.models.length} model${said.models.length === 1 ? "" : "s"} it can run, asked at ${said.askedAt}` };
   }
 
+  /** When Pi last said its models, or, with none to ask, when it was last looked for. */
+  get askedAt(): string | null {
+    return this.runChoice.last?.askedAt ?? this.chooser.heldAt;
+  }
+
   /** Start the idle eviction scanner, choose the Pi, and ask it its models once: a gateway's start is a person's act. */
   start(): void {
     const chosen = this.choosing();

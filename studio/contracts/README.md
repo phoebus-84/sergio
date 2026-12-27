@@ -352,6 +352,12 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
+**0.49.0** (ADR-0063, #308) has `GET /health` say which agent it speaks of. `HealthReport` gains a
+required `agent` (`HealthAgent`: `backend`, `label`, and `askedAt`, when the agent itself last said
+what is told of it, or null; `null` whole when the gateway runs none): a client that validates
+strictly is generated again. `pi` stays, for whichever agent runs, and is `degraded` for one that
+was found and has nothing to converse with.
+
 **0.42.0** (ADR-0080, ADR-0121) has a journal say which files a take left as they were. A `stage-completed` and a `take-selected`
 line may have `left` (`StageCompleted`, `TakeSelected`, `execution-event.schema.json`): a person's files and records of the
 engine's, which are no part of a take, and a render that a golden reference names, which is not taken away for another take.

@@ -1474,10 +1474,15 @@ Codex. For Pi it says which one the gateway starts, its version and how many
 sessions it has live (`Pi 0.84.2 (pi on PATH): 0 live sessions`); `degraded`
 says that it was found but has no model to converse with (no provider's key, no
 login) and what to do, from what Pi said when the gateway started or was last
-asked: reading `/health` starts nothing; `down` says why none can be used (the gateway needs Pi
+asked (`agent.askedAt`); `down` says why none can be used (the gateway needs Pi
 0.80.4 or later) or why the last session did not start. For Claude it is
 `unknown` until the first turn when the gateway's environment holds no key:
-whether Claude Code is logged in is known only then. One entry is *expected* not to be ready
+whether Claude Code is logged in is known only then. Reading `/health` starts nothing and asks nothing: after a login (`pi`, then
+`/login`; `codex login`) it keeps the old answer, with its time, until a request
+with the token asks again, `GET /api/agent/models`. Asking Pi starts one, offline
+and with no prompt, in your home: it locks Pi's `settings.json`, `auth.json` and
+`models-store.json` for the moment it reads them, changes none, and makes an empty
+`auth.json` and `models-store.json` where there is none. One entry is *expected* not to be ready
 yet, and is not your setup being wrong:
 
 - `adapter: degraded` — a provider whose requirement is unmet. `FAL_KEY` unset

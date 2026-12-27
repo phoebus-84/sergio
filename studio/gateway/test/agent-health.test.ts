@@ -84,7 +84,7 @@ describe("the agent's part of /health, under Claude", () => {
 
   it("names Claude, and never speaks of Pi or of starting the gateway with Claude", async () => {
     const report = await (await over(claude({}))).health();
-    expect(report.agent).toEqual({ backend: "claude", label: "Claude" });
+    expect(report.agent).toEqual({ backend: "claude", label: "Claude", askedAt: null });
     expect(report.pi).toMatchObject({ status: "unknown", detail: expect.stringMatching(/^Claude Code: 0 live sessions\. Whether it is logged in is known at its first turn\./) });
     expect(report.pi.detail).not.toMatch(/\bPi\b|AVG_AGENT_BACKEND/);
   });
@@ -155,7 +155,7 @@ describe("the agent's part of /health, under Pi", () => {
   it("is not ready when the Pi found has no model to converse with, and says what to do", async () => {
     const running = await pi({ models: "[]" });
     const report = await running.known();
-    expect(report.agent).toEqual({ backend: "pi", label: "Pi" });
+    expect(report.agent).toEqual({ backend: "pi", label: "Pi", askedAt: expect.stringMatching(/^20\S+Z$/) });
     expect(report.pi).toMatchObject({ status: "degraded", detail: expect.stringMatching(/^Pi 0\.84\.2 \(pi\) was found, but it had no model to converse with when asked at 20.*\/login/) });
     // Asked of a Pi started only for the question: no session, no prompt.
     const commands = readFileSync(join(running.dir, "commands.jsonl"), "utf-8").trim().split("\n").map((line) => JSON.parse(line).type);
@@ -209,6 +209,58 @@ describe.each([["the home folder", () => join(homedir(), ".bun", "bin"), "~/.bun
     const report = await running.known();
     expect(report.agent.label).toBe(label);
     expect(report.pi).toMatchObject({ status: "down", detail: expect.stringContaining(`${said}agent`) });
+  });
+});
+
+describe("under Codex and Claude, as under Pi, reading /health starts nothing", () => {
+  const later = () => vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3_600_000);
+
+  it("Codex: a login made since is told once the models route is asked, and the time says which answer is the newer", async () => {
+    const running = await gatewayWith((libraryRoot, bus, dir) => {
+      const command = join(dir, "codex");
+      writeFileSync(command, `#!/bin/sh\nexec "${process.execPath}" "${join(dirname(fileURLToPath(import.meta.url)), "support", "scripted-codex.mjs")}" "${dir}" "$@"\n`, { mode: 0o755 });
+      writeFileSync(join(dir, "logged-out"), "");
+      return new CodexSessionManager({ libraryRoot, bus, codexCommand: command, repoRoot: "/repo", env: { PATH: process.env.PATH ?? "", HOME: dir } });
+    });
+    const starts = () => readFileSync(join(running.dir, "starts.jsonl"), "utf-8").trim().split("\n").length;
+    const before = await running.known();
+    expect(before.pi).toMatchObject({ status: "down", detail: expect.stringMatching(/^Codex is not logged in/) });
+    const asked = starts();
+    rmSync(join(running.dir, "logged-out"));
+    const clock = later();
+    try {
+      for (let i = 0; i < 5; i++) expect(await running.health()).toMatchObject({ agent: before.agent, pi: { status: "down" } });
+      expect(starts()).toBe(asked);
+      expect((await running.get("/api/agent/models")).status).toBe(200);
+      const after = await running.health();
+      expect(after.pi.status).toBe("ready");
+      expect(Date.parse(after.agent.askedAt)).toBeGreaterThan(Date.parse(before.agent.askedAt));
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it.each(["Pi", "Codex"])("%s: one that was not found is not looked for", async (label) => {
+    let looked = 0;
+    const found = { versionOf: () => { looked += 1; return "0.1.0"; } };
+    const running = await gatewayWith((libraryRoot, bus) => label === "Pi"
+      ? new PiProcessManager({ libraryRoot, bus, piCommand: "/opt/agent", ...found })
+      : new CodexSessionManager({ libraryRoot, bus, codexCommand: "/opt/agent", repoRoot: "/repo", env: {}, ...found }));
+    await running.known();
+    const clock = later();
+    try {
+      for (let i = 0; i < 5; i++) expect((await running.health()).pi.status).toBe("down");
+      expect(looked).toBe(1);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("Claude: no query is started", async () => {
+    let started = 0;
+    const running = await gatewayWith((libraryRoot, bus) => new ClaudeSessionManager({ libraryRoot, bus, repoRoot: "/repo", env: {}, queryFn: () => { started += 1; throw new Error("started"); } }));
+    for (let i = 0; i < 5; i++) await running.health();
+    expect(started).toBe(0);
   });
 });
 

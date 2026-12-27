@@ -940,6 +940,8 @@ export class CodexSessionManager implements AgentSessionManager {
   /** How Codex's configuration changes the pva server, when it does (pvaConfigProblems). */
   private configured: string | null = null;
   private loginAsked = 0;
+  /** When it last said so, or failed to; 0 before. */
+  private loginSaid = 0;
   private asking: Promise<void> | null = null;
   /** Why the last session did not start, until one does (after "did not start: "). */
   private startFailure: string | null = null;
@@ -1063,6 +1065,7 @@ export class CodexSessionManager implements AgentSessionManager {
         // refused before it was started: in the gateway's own words, and it is not about the login
         this.login = { state: "failed", words: client === null || error instanceof GatewayError ? reason : `Codex (${codex.name}${named}) did not say whether it is logged in: ${reason}${said && !reason.includes(said) ? `; it said last on stderr: ${said}` : ""}` };
       } finally {
+        this.loginSaid = Date.now();
         await client?.shutdown().catch(() => {});
         this.asking = null;
       }
@@ -1127,6 +1130,18 @@ export class CodexSessionManager implements AgentSessionManager {
     if (this.startFailure) return { status: "down", detail: `The last Codex session did not start: ${this.startFailure}` };
     const n = this.activeSessions;
     return { status: "ready", detail: `${which}: ${n} live session${n === 1 ? "" : "s"}` };
+  }
+
+  /** When Codex last said whether it is logged in, or, with none to ask, when it was last looked for. */
+  get askedAt(): string | null {
+    return this.loginSaid ? new Date(this.loginSaid).toISOString() : this.chooser.heldAt;
+  }
+
+  /** Reading `unavailable` asks again what is due; this waits for the answer. */
+  async askAgain(): Promise<void> {
+    await this.choosing();
+    void this.unavailable;
+    await this.asking;
   }
 
   start(): void {
@@ -1236,7 +1251,7 @@ export class CodexSessionManager implements AgentSessionManager {
       client.notify("initialized");
       const login = this.loginOf(await client.request("account/read", {}, { timeoutMs: START_TIMEOUT_MS }));
       this.login = login;
-      this.loginAsked = Date.now();
+      this.loginAsked = this.loginSaid = Date.now();
       if (login.state === "out") throw new Error(login.words);
       this.configured = pvaConfigProblems(await client.request("config/read", { cwd: folder, includeLayers: false }, { timeoutMs: START_TIMEOUT_MS }), this.pvaGiven(env));
       if (this.configured) throw new Error(this.configured);

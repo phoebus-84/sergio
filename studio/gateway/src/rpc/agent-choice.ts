@@ -197,6 +197,11 @@ export class AgentChooser {
     return this.settled;
   }
 
+  /** When `held` was settled; null before the first. */
+  get heldAt(): string | null {
+    return this.settled ? new Date(this.settledAt).toISOString() : null;
+  }
+
   /** The choice: the one being made, when one is, else the one kept. */
   choose(): Promise<AgentChoice> {
     this.due();
