@@ -612,6 +612,10 @@ it("says which files the episode's cut cites, there or not; and that it is not k
   const cut = (text: string) => { mkdirSync(at("artifacts"), { recursive: true }); writeFileSync(at("artifacts", "cut.json"), text); };
   cut(JSON.stringify({ tracks: [{ clips: [{ source: { path: "output/sections/cup.mp4" } }, { enabled: false, source: { path: "output/sections/cat.mp4" } }, { source: { path: "output/sections/more.mp4" } }] }] }));
   expect(await said()).toEqual({ opening: false, cup: true, cat: true });
+  // Gone, as one freed is, its clip cites it still: by its path, however that is written.
+  for (const id of ["cup", "cat"]) rmSync(file(id), { force: true });
+  cut(JSON.stringify({ tracks: [{ clips: [{ source: { path: "output/sections/cup.mp4" } }, { source: { path: "./output//sections/cat.mp4" } }, { source: { path: "output/sections/more.mp4" } }] }] }));
+  expect(await said()).toEqual({ opening: false, cup: true, cat: true });
   mkdirSync(at("output", "sections"), { recursive: true });
   for (const id of ["more", "other"]) writeFileSync(at("output", "sections", `${id}.mp4`), "x");
   expect((await readSections(dir(), opts)).leftOver.map(({ path, citedByCut }) => [path, citedByCut])).toEqual([["output/sections/more.mp4", true], ["output/sections/other.mp4", false]]);

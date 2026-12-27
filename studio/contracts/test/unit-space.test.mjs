@@ -196,6 +196,9 @@ test("the files of sections that the episode's cut cites are named, before any g
     const unread = await unitSpace(at.root, EPISODE);
     held("UnitSpace", unread);
     assert.deepEqual([unread.sections.files, unread.sections.citedByCut, unread.sections.cited], [4, null, []], text);
+    const going = await at.plan(EPISODE, { sections: true });
+    held("SpaceFreed", going);
+    assert.deepEqual([going.sections.files, going.sections.citedByCut, going.sections.cited], [4, null, []], text);
   }
   await rm(file);
   await mkdir(file);

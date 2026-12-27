@@ -229,6 +229,24 @@ describe("rendering a film safely", () => {
     expect(render.warnings.map((w) => w.code)).not.toContain("render-superseded");
   });
 
+  it("makes a render's pieces, and lays it out, through no link: it is refused before anything is drawn", async () => {
+    const work = join(unitDir(root, sea), ".cut");
+    const outside = mkdtempSync(join(tmpdir(), "film-pieces-outside-"));
+    try {
+      for (const folder of ["pieces", "scratch"]) {
+        const [own, aside] = [join(work, folder), join(work, `${folder}.aside`)];
+        if (existsSync(own)) renameSync(own, aside);
+        symlinkSync(outside, own);
+        await expect(renderUnit(root, sea, { force: true }), folder).rejects.toMatchObject({ code: "ENGINE_FOLDER" });
+        expect(readdirSync(outside), folder).toEqual([]);
+        rmSync(own);
+        if (existsSync(aside)) renameSync(aside, own);
+      }
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
   it.skipIf(!hasFfmpeg)("keeps the journal's line of a render it could not write, and writes it later", async () => {
     const dir = unitDir(root, sea);
     const journal = join(dir, "journal");
