@@ -56,4 +56,11 @@ The words a scene draws are the spec's. Three fields of a scene name what some t
 | `center`: `{title, subtitle?}` | `orbit`: the card the items turn around | no card |
 | `command`: `{name, args?, usage?, window?, heading?}` | `commands`, and the line under a `timeline`: the program whose commands the items are | the items' labels alone, headed `COMMANDS` |
 
+A `title` scene without an `eyebrow` has none.
+
+Up to Sergio 0.11.0 these words were fixed in the code, the same for every spec. A spec made then
+is drawn as it was once it says them: `bun run doctor` lists the specs of your library that do not,
+with the field each scene lacks. The words are in the video already rendered from the spec, and in
+`git show v0.11.0:packages/infographics/src/InfographicVideo.tsx`.
+
 See `src/schema.ts` for the canonical runtime validation.

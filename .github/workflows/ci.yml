@@ -27,8 +27,9 @@ jobs:
       - run: npm run check:integrations
       - run: npm run docs:check
       # The installer under Linux's sh (dash), the PR title check, the studio launcher, the lines between
-      # workspaces, the list of integrations, and what runs the checks (these workflows too).
-      - run: node --test tools/test/install.test.mjs tools/test/check-pr-title.test.mjs tools/test/claude-studio.test.mjs tools/test/check-boundaries.test.mjs tools/test/gen-integrations.test.mjs tools/test/checks.test.mjs
+      # workspaces, the list of integrations, what runs the checks (these
+      # workflows too), and the two reads of a library: its names, and its infographic specs.
+      - run: node --test tools/test/install.test.mjs tools/test/check-pr-title.test.mjs tools/test/claude-studio.test.mjs tools/test/check-boundaries.test.mjs tools/test/gen-integrations.test.mjs tools/test/checks.test.mjs tools/test/library-names.test.mjs tools/test/infographic-words.test.mjs
       # How a model is added, done as its page says, on copies of this checkout: about a minute on four cores.
       # It runs the agent's own tests there, which make their media with FFmpeg.
       - uses: actions/setup-node@v4

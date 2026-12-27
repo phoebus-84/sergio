@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {describe, it} from 'node:test';
 import {parseInfographicSpec, SceneSchema} from '../src/schema.js';
 import {markupAt} from './frame.js';
@@ -47,4 +48,28 @@ describe('the words of a scene', () => {
     assert.ok(words('timeline', {command}, 10).includes('lantern light'));
     assert.ok(words('timeline', {command}, 150).includes('lantern trim'));
   });
+});
+
+/**
+ * Each template with its words given, beside what the code of 0.11.0 drew when it had those same
+ * words fixed: the markup of these frames, hashed. A change of a template's look changes them; a
+ * change of where its words come from does not.
+ */
+const AS_BEFORE: Record<string, {given: object; markup: string}> = {
+  title: {given: {eyebrow: 'Keeping a light'}, markup: '3e4ea59d0902b5680116d0f8fab66681c660567fd1c7a39857231706f74d24be'},
+  comparison: {given: {columns: ['BEFORE / OIL', 'AFTER / GAS']}, markup: '42f665e04e22cfa466ed63d1317d5a3314d64f21aa18ab10759366634b9255f3'},
+  orbit: {given: {center: {title: 'lantern', subtitle: 'a small sun'}}, markup: '3907897f009aebe70e9a5463b17c91b9abb7abe2553d16b8b7bd5803d5f3e5d3'},
+  commands: {given: {command: {name: 'lantern', args: '-z', usage: 'usage: lantern [-w wick] [-o oil]', window: '~/harbour — lantern', heading: 'WHAT IT DOES'}}, markup: '23ee70e8a59798b0d573d277dade98d47c1cd4fde4cba62238d2cda002d094ff'},
+  timeline: {given: {command: {name: 'lantern'}}, markup: 'f776ae772eaa92588254334c8147363a8df728cf01618fde5704b662c649ff15'},
+};
+const FRAMES = [0, 15, 60, 120, 199];
+
+describe('a spec that says the words is drawn as before, byte for byte', () => {
+  for (const [template, {given, markup}] of Object.entries(AS_BEFORE)) {
+    it(template, () => {
+      const frames = FRAMES.map((frame) => markupAt(specOf(template, given), frame));
+      assert.equal(new Set(frames).size, FRAMES.length, 'the frames differ from one another');
+      assert.equal(createHash('sha256').update(frames.join('\n')).digest('hex'), markup);
+    });
+  }
 });

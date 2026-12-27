@@ -187,7 +187,7 @@ const TitleScene: React.FC<{spec: InfographicSpec; scene: InfographicScene}> = (
   return <>
     <div style={{position: 'absolute', inset: '170px 110px 120px 110px', display: 'grid', gridTemplateColumns: '1.45fr 0.55fr', alignItems: 'center', gap: 80}}>
       <div>
-        {scene.eyebrow ? <div style={{fontFamily: mono, fontSize: 23, color: spec.palette.accent, letterSpacing: 5, marginBottom: 30}}>{scene.eyebrow.toUpperCase()}</div> : null}
+        {scene.eyebrow !== undefined ? <div style={{fontFamily: mono, fontSize: 23, color: spec.palette.accent, letterSpacing: 5, marginBottom: 30}}>{scene.eyebrow.toUpperCase()}</div> : null}
         <div style={{fontSize: 146, lineHeight: 0.84, fontWeight: 900, letterSpacing: -9, transform: `scale(${0.85 + pop * 0.15})`, transformOrigin: 'left center'}}>
           {splitTitle.map((line, i) => (
             <div key={i} style={{color: i === splitTitle.length - 1 ? spec.palette.accent : undefined}}>{line}</div>
