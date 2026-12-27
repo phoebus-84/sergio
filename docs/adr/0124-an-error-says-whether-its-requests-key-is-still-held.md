@@ -3,7 +3,7 @@
 ## Status
 
 Proposed; accepted when the change that implements it (#399) is merged. Extends
-[ADR-0103](0103-a-request-that-starts-paid-work-is-made-once.md) and amends its decision 6: a key
+[ADR-0103](0103-a-request-that-starts-paid-work-is-made-once.md) and amends its decision 6 (2026-12-27): a key
 whose request started nothing is no longer free to be sent again. Keeps to the one shape of
 [ADR-0079](0079-the-gateway-refuses-in-one-shape.md).
 
