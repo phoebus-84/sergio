@@ -97,69 +97,10 @@ jobs:
           if [ "${{ matrix.runtimes }}" = mise ]; then mise exec -- bun run demo:render; else bun run demo:render; fi
           echo "RERENDER_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
 
-      # Diagnostic, to be taken out before this branch is merged: what ended
-      # the first render without a word on Windows. These steps only print.
-      - name: Diagnostic, versions and renders on a cold bundle cache (Windows)
-        if: always() && runner.os == 'Windows'
-        continue-on-error: true
-        timeout-minutes: 12
-        run: |
-          cd "$BASE/sergio" || exit 0
-          cat > "$RUNNER_TEMP/diagnose-renders.cjs" <<'SCRIPT'
-          const { spawnSync } = require('node:child_process');
-          const fs = require('node:fs');
-          const os = require('node:os');
-          const path = require('node:path');
-          const hex = (r) => r.error ? r.error.message : r.status === null ? `ended by ${r.signal}` : `0x${(r.status >>> 0).toString(16)}`;
-          console.log('node', process.version, '| bun', String(spawnSync('bun', ['--version'], { encoding: 'utf8' }).stdout).trim());
-          for (const name of fs.readdirSync('node_modules/@rspack').filter((n) => n === 'core' || n.startsWith('binding'))) {
-            const dir = path.join('node_modules/@rspack', name);
-            const { version } = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
-            console.log(`@rspack/${name}`, version, fs.readdirSync(dir).filter((f) => f.endsWith('.node')).join(' '));
-          }
-          // A cold cache for each try: the bundle is kept under the temporary folder, a new one here,
-          // and webpack keeps its own in node_modules.
-          for (let i = 1; i <= 3; i++) for (const [command, ...args] of [['node', 'tools/first-render.mjs'], ['bun', 'run', 'demo:render']]) {
-            const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'diagnose-'));
-            const temp = path.join(fresh, 'temp');
-            fs.mkdirSync(temp);
-            for (const dir of ['.', 'packages/remotion-composer']) fs.rmSync(path.join(dir, 'node_modules/.cache'), { recursive: true, force: true, maxRetries: 5 });
-            const start = Date.now();
-            const r = spawnSync(command, args, { encoding: 'utf8', timeout: 100000, env: { ...process.env, TEMP: temp, TMP: temp, TMPDIR: temp, AVG_LIBRARY_ROOT: path.join(fresh, 'library') } });
-            const kept = fs.existsSync(path.join(temp, 'av-bundles')) ? fs.readdirSync(path.join(temp, 'av-bundles')).filter((n) => !n.startsWith('.')).length : 0;
-            console.log(`try ${i}, by ${command}: ${hex(r)}${command === 'bun' ? ' (bun hands on one byte)' : ''}, ${((Date.now() - start) / 1000).toFixed(1)} s, bundles kept ${kept}`);
-            console.log(`${r.stdout ?? ''}${r.stderr ?? ''}`.trim().split('\n').slice(-4).map((line) => `    ${line.trim()}`).join('\n'));
-          }
-          SCRIPT
-          if [ "${{ matrix.runtimes }}" = mise ]; then mise exec -- node "$RUNNER_TEMP/diagnose-renders.cjs"; else node "$RUNNER_TEMP/diagnose-renders.cjs"; fi || true
-
-      - name: Diagnostic, the bundler's native part in a worker that ends (Windows)
-        if: always() && runner.os == 'Windows'
-        continue-on-error: true
-        timeout-minutes: 8
-        run: |
-          cd "$BASE/sergio" || exit 0
-          cat > "$RUNNER_TEMP/diagnose-worker.cjs" <<'SCRIPT'
-          const { spawnSync } = require('node:child_process');
-          const code = (first) => `${first ? "require('@rspack/core');" : ''}
-            const { Worker } = require('node:worker_threads');
-            new Worker("require('@rspack/core'); require('node:worker_threads').parentPort.postMessage(1)", { eval: true })
-              .on('exit', () => setTimeout(() => console.log('alive'), 300));`;
-          for (const first of [false, true]) {
-            const ends = {};
-            for (let i = 0; i < 30; i++) {
-              const r = spawnSync(process.execPath, ['-e', code(first)], { encoding: 'utf8', timeout: 30000 });
-              const end = r.status === 0 && r.stdout.includes('alive') ? 'alive' : r.status === null ? `ended by ${r.signal}` : `0x${(r.status >>> 0).toString(16)}`;
-              ends[end] = (ends[end] ?? 0) + 1;
-            }
-            console.log(first ? 'on the main thread first:' : 'in the worker only:', JSON.stringify(ends));
-          }
-          SCRIPT
-          if [ "${{ matrix.runtimes }}" = mise ]; then mise exec -- node "$RUNNER_TEMP/diagnose-worker.cjs"; else node "$RUNNER_TEMP/diagnose-worker.cjs"; fi || true
-
-      # Last, so that it also holds a crash of the two steps before it.
-      - name: Diagnostic, the crashes Windows wrote down
-        if: always() && runner.os == 'Windows'
+      # A program that crashes on Windows can end without a word, and Bun hands
+      # on only the last byte of its exit code: what Windows wrote down says more.
+      - name: The crashes Windows wrote down
+        if: failure() && runner.os == 'Windows'
         continue-on-error: true
         timeout-minutes: 3
         shell: pwsh
