@@ -340,6 +340,14 @@ const QUIET: Record<string, Quiet> = {
     first: async (s) => { for (const content of ["1", "2"]) await s.ask("person", "PUT", `${CHANNELS}/files`, { path: "script.md", content }); s.put(s.episode, ".cache/previews/frame-000001-r1.jpg", "x"); },
     ask: (s) => s.ask("person", "POST", `${CHANNELS}/space/free`, { dryRun: false, previews: true }),
   },
+  "POST /api/channels/:channel/series/:series/space/free": {
+    first: async (s) => { for (const content of ["1", "2"]) await s.ask("person", "PUT", "/api/channels/lessons/series/physics/files", { path: "series.md", content }); },
+    ask: (s) => s.ask("person", "POST", "/api/channels/lessons/series/physics/space/free", { dryRun: false }),
+  },
+  "POST /api/channels/:channel/space/free": {
+    first: async (s) => { for (const content of ["1", "2"]) await s.ask("person", "PUT", "/api/channels/lessons/files", { path: "channel.md", content }); },
+    ask: (s) => s.ask("person", "POST", "/api/channels/lessons/space/free", { dryRun: false }),
+  },
   "POST /api/channels": { ask: (s) => s.ask("person", "POST", "/api/channels", { slug: "another", title: "Another" }) },
   "POST /api/channels/:channel/series": { first: (s) => writeFileSync(join(s.root, "lessons", "channel.json"), "{}"), ask: (s) => s.ask("person", "POST", "/api/channels/lessons/series", { slug: "biology", title: "Biology" }) },
   "POST /api/channels/:channel/series/:series/episodes": { ask: (s) => s.ask("person", "POST", "/api/channels/lessons/series/physics/episodes", { title: "Waves" }) },

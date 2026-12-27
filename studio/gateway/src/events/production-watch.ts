@@ -28,7 +28,7 @@ import { join, sep } from "node:path";
 import { CUT_TIMELINE_PATH } from "@studio/contracts/src/cut-timeline.mjs";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import {
-  EPISODES_CONTAINER, EPISODE_SPEC_PATH, SCENES_CONTAINER, SERIES_CONTAINER, SHOTS_CONTAINER, episodePath, isLevelName, projectKind,
+  EPISODES_CONTAINER, EPISODE_SPEC_PATH, SCENES_CONTAINER, SELF, SERIES_CONTAINER, SHOTS_CONTAINER, episodePath, isLevelName, projectKind,
 } from "@studio/contracts/src/layout.mjs";
 import { PINS_DIR } from "@studio/contracts/src/source-pins.mjs";
 import { cutPath, filmUnit, readCut, revisionOf, sceneUnit, shotUnit, unitKey, type UnitRef } from "@studio/film";
@@ -59,6 +59,24 @@ export function unitAt(root: string, folder: string): UnitRef | null {
   if (projectKind(root, project) === "film") return filmUnitAt(parts);
   if (container !== SERIES_CONTAINER || !series || episodes !== EPISODES_CONTAINER || !episode || rest.length > 0) return null;
   return { channel: project, series, episode };
+}
+
+/** The channel or the series itself that a library-relative folder is, as the journal of its own files names it: `<channel>/_/_`, `<channel>/<series>/_`. Null for any other folder. It is no unit (`unitAt`). */
+export function levelItselfAt(root: string, folder: string): UnitRef | null {
+  const parts = posix(folder).split("/").filter(Boolean);
+  const [channel, container, series, ...rest] = parts;
+  if (!channel || rest.length > 0 || !parts.every(isLevelName) || projectKind(root, channel) === "film") return null;
+  if (container === undefined) return { channel, series: SELF, episode: SELF };
+  return container === SERIES_CONTAINER && series ? { channel, series, episode: SELF } : null;
+}
+
+/** Every channel and series of the library that has a journal of its own files, in name order. */
+export function levelsWithJournal(root: string): UnitRef[] {
+  return folders(root).flatMap((project) => [project, ...folders(join(root, project, SERIES_CONTAINER)).map((series) => join(project, SERIES_CONTAINER, series))])
+    .flatMap((folder) => {
+      const ref = existsSync(join(root, folder, JOURNAL_RELATIVE_PATH)) ? levelItselfAt(root, folder) : null;
+      return ref ? [ref] : [];
+    });
 }
 
 /**

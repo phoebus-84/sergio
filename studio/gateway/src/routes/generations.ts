@@ -19,6 +19,8 @@
 // A step a process was stopped in is said by the listing and by the journal
 // (generations/unfinished.ts), and finished by the third, or dropped by the
 // fourth when it can be finished no more.
+// The last three are asked at a series' and a channel's address too, of a step of
+// the level's own files: never of an episode's.
 // All are a person's here: the agent has its tool.
 // ---------------------------------------------------------------------------
 
@@ -27,16 +29,19 @@ import type { GenerationChoice, GenerationChosen, Generations, GenerationsErrorC
 import { makesAsset } from "@studio/agent/mcp/made-assets.mjs";
 import { chooseResult, dropStep, finishStep, undoStep, whyNot } from "@studio/contracts/src/generation-results.mjs";
 import { GENERATIONS_PAGE_LIMIT, validateGenerations } from "@studio/contracts/src/generations.mjs";
+import { SELF, projectKind } from "@studio/contracts/src/layout.mjs";
 import { isAsset } from "@studio/contracts/src/generation-assets.mjs";
 import { takesAlongside, type TakesChosen } from "@studio/episode";
 import { isName, unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
 import { refuse as refuseInOneShape } from "../errors/index.js";
 import { NoSuchPlace, NoSuchUnit, listGenerations, type ListingOptions } from "../generations/listing.js";
 import { historyOf } from "../journal/edits.js";
+import { historyFolder } from "../journal/levels.js";
 import { JournalUnreadable } from "../journal/reader.js";
 import { problems, queryOf } from "./journal.js";
 
 type UnitParams = { channel: string; series: string; episode: string };
+type LevelParams = { channel: string; series?: string; episode?: string };
 
 const refuse = (reply: FastifyReply, status: number, error: GenerationsErrorCode, message: string, details?: Record<string, unknown>, options?: { retryable?: boolean }) =>
   refuseInOneShape(reply, status, error, message, details, options);
@@ -96,23 +101,33 @@ export function registerGenerationRoutes(app: FastifyInstance, options: ListingO
     }
   });
 
+  /** The series or the channel itself that an address with no episode names, or null with the refusal sent: a film has its unit's. */
+  const levelOf = ({ channel, series = SELF }: LevelParams, reply: FastifyReply): UnitRef | null => {
+    const ref = { channel, series, episode: SELF };
+    if (projectKind(root, channel) !== "film" && historyFolder(root, ref)) return ref;
+    noUnit(ref, reply);
+    return null;
+  };
+
   /** A person's change of the unit, asked with a body held to `definition`; null with the refusal sent. */
-  const asked = <T>(request: FastifyRequest<{ Params: UnitParams }>, reply: FastifyReply, definition: "GenerationChoice" | "StepToUndo" | "StepToFinish" | "StepToDrop", takes: string) => {
+  const asked = <T>(request: FastifyRequest<{ Params: LevelParams }>, reply: FastifyReply, definition: "GenerationChoice" | "StepToUndo" | "StepToFinish" | "StepToDrop", takes: string) => {
     if (request.principal !== "operator") {
       refuse(reply, 403, "OPERATOR_REQUIRED", "Only the operator does this here: send the operator key, not the gateway's token. The agent chooses a result by its tool.");
       return null;
     }
-    const ref = unitOf(request.params, reply);
+    const ref = request.params.episode === undefined ? levelOf(request.params, reply) : unitOf(request.params as UnitParams, reply);
     if (!ref) return null;
     const found = validateGenerations(definition, request.body ?? null);
     if (found.length > 0) {
       refuse(reply, 400, "BAD_REQUEST", `This route takes ${takes}.`, problems(found));
       return null;
     }
-    const dir = unitFolder(root, ref)!;
+    const dir = historyFolder(root, ref)!;
     return { ref, dir, body: request.body as T, history: { ...historyOf(root, dir, ref, request), unit: ref } };
   };
-  const UNIT = "/api/channels/:channel/series/:series/episodes/:episode";
+  const CHANNEL = "/api/channels/:channel";
+  const SERIES = `${CHANNEL}/series/:series`;
+  const UNIT = `${SERIES}/episodes/:episode`;
 
   app.post<{ Params: UnitParams }>(`${UNIT}/generations/choose`, {
     schema: {
@@ -134,7 +149,7 @@ export function registerGenerationRoutes(app: FastifyInstance, options: ListingO
     return { asset, run, result, step: chosen.step, files: chosen.files, takes: chosen.said?.takes ?? [], takesLeft: chosen.said?.left ?? null } satisfies GenerationChosen;
   });
 
-  app.post<{ Params: UnitParams }>(`${UNIT}/generations/undo`, {
+  for (const address of [UNIT, SERIES, CHANNEL]) app.post<{ Params: LevelParams }>(`${address}/generations/undo`, {
     schema: {
       description:
         "Put back every file a step changed, together or not at all, operator only: { step } (StepToUndo in generations.schema.json), a run's id, the `step` of a choice, or that of an undo, which makes the first again. " +
@@ -149,7 +164,7 @@ export function registerGenerationRoutes(app: FastifyInstance, options: ListingO
     return { undone: call.body.step, step: undone.step, files: undone.files } satisfies StepUndone;
   });
 
-  app.post<{ Params: UnitParams }>(`${UNIT}/generations/finish`, {
+  for (const address of [UNIT, SERIES, CHANNEL]) app.post<{ Params: LevelParams }>(`${address}/generations/finish`, {
     schema: {
       description:
         "Finish a step a process was stopped in before it was made whole, operator only: { step } (StepToFinish in generations.schema.json), as `unfinished` of the listing and of the journal names it. " +
@@ -164,7 +179,7 @@ export function registerGenerationRoutes(app: FastifyInstance, options: ListingO
     return { step: finished.step, files: finished.files } satisfies StepFinished;
   });
 
-  app.post<{ Params: UnitParams }>(`${UNIT}/generations/drop`, {
+  for (const address of [UNIT, SERIES, CHANNEL]) app.post<{ Params: LevelParams }>(`${address}/generations/drop`, {
     schema: {
       description:
         "Drop a step a process was stopped in and that can be finished no more, operator only: { step } (StepToDrop in generations.schema.json), as `drop` of `unfinished` says it. " +

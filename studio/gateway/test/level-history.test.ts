@@ -1,0 +1,350 @@
+// The history of a series' and a channel's own files, as a film's has one: a
+// line for each change through every door, whose it is, what puts it back at
+// the level's own address, and what is refused in the place of its journal. A
+// whole gateway over a scratch library; every answer is held to its schema.
+
+import { execFileSync } from "node:child_process";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createFilm } from "@studio/film";
+import { listStyles } from "@studio/style";
+import { validateGatewayEvent } from "@studio/contracts/src/gateway-events.mjs";
+import { validateJournalAnswer } from "@studio/contracts/src/journal-answers.mjs";
+import { appendJournalEvent, parseJournal } from "@studio/contracts/src/journal.mjs";
+import { validateSeriesAnswer } from "@studio/contracts/src/series-answers.mjs";
+import { validateUnitSpace } from "@studio/contracts/src/unit-space-answers.mjs";
+import { validateGenerations } from "@studio/contracts/src/generations.mjs";
+import { loadConfig } from "../src/config/index.js";
+import { resolveOperatorKey, resolveToken } from "../src/auth/index.js";
+import type { GatewayEvent } from "../src/events/bus.js";
+import { createGateway } from "../src/server.js";
+
+const cleanups: Array<() => unknown> = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+function scratch(): string {
+  const dir = mkdtempSync(join(tmpdir(), "gw-level-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+const CHANNEL = "/api/channels/harbour";
+const SERIES = `${CHANNEL}/series/tides`;
+const EPISODE = `${SERIES}/episodes/neap`;
+type Doc = Record<string, any>;
+/** Ids of steps, as a client sends them. */
+const [APPLY, AGAIN, THEIRS, MINE, FORGED, BOTH] = Array.from({ length: 6 }, (_, n) => `run_01KCAW2Q0000000000000000G${n}`) as [string, string, string, string, string, string];
+
+async function studio(before: (root: string) => void = () => {}) {
+  const root = scratch();
+  const keys = scratch();
+  const channel = join(root, "harbour");
+  const series = join(channel, "series", "tides");
+  const episode = join(series, "episodes", "neap");
+  mkdirSync(join(episode, "journal"), { recursive: true });
+  writeFileSync(join(episode, "journal", "events.jsonl"), "");
+  writeFileSync(join(channel, "channel.md"), "# Harbour\n");
+  writeFileSync(join(series, "series.md"), "# Tides\n");
+  before(root);
+  const config = loadConfig();
+  Object.assign(config, { port: 0, host: "127.0.0.1", libraryRoots: [root] });
+  config.token.file = join(keys, "token");
+  config.operatorKey.file = join(keys, "operator-key");
+  config.logging.level = "fatal";
+  const token = resolveToken(config.token);
+  const operator = resolveOperatorKey(config.operatorKey.file);
+  const gateway = await createGateway(config, token);
+  cleanups.push(() => gateway.stop());
+  const events: GatewayEvent[] = [];
+  gateway.events.bus.subscribe({ send: (event) => events.push(event), close: () => {}, isAlive: () => true });
+  const ask = async (method: string, url: string, body?: unknown, { status = 200, by = "person", step }: { status?: number; by?: "person" | "agent"; step?: string } = {}): Promise<Doc> => {
+    const response = await gateway.app.inject({
+      method: method as "GET", url,
+      headers: { authorization: `Bearer ${by === "person" ? operator : token}`, ...(step ? { "x-correlation-id": step } : {}) },
+      ...(body === undefined || body === null ? {} : { payload: body as object }),
+    });
+    expect(response.statusCode, `${method} ${url}: ${response.body}`).toBe(status);
+    // What a style's application answers has always named its folder.
+    if (!url.startsWith("/api/style/")) expect(response.body).not.toContain(root);
+    return response.json() as Doc;
+  };
+  const upload = async (at: string, name: string, bytes: string, by: "person" | "agent" = "person") => {
+    const response = await gateway.app.inject({
+      method: "POST", url: `${at}/upload`,
+      headers: { authorization: `Bearer ${by === "person" ? operator : token}`, "content-type": "multipart/form-data; boundary=x" },
+      payload: `--x\r\ncontent-disposition: form-data; name="files"; filename="${name}"\r\ncontent-type: image/png\r\n\r\n${bytes}\r\n--x--\r\n`,
+    });
+    expect(response.statusCode, response.body).toBe(201);
+  };
+  const journal = async (level: "channel" | "series", query = "own=true"): Promise<Doc> => {
+    const answer = await ask("GET", `${level === "channel" ? CHANNEL : SERIES}/journal?${query}`);
+    expect(validateSeriesAnswer(level === "channel" ? "ChannelJournal" : "SeriesJournal", answer), JSON.stringify(answer)).toEqual([]);
+    return answer;
+  };
+  /** Ask what an entry says puts it back. */
+  const undo = (entry: Doc, options: { status?: number; step?: string } = {}) => ask(entry.undo.method, entry.undo.path, entry.undo.body, options);
+  const lines = (dir: string) => (existsSync(join(dir, "journal", "events.jsonl")) ? parseJournal(readFileSync(join(dir, "journal", "events.jsonl"), "utf-8")) as Doc[] : []);
+  return { root, operator, channel, series, episode, gateway, events, ask, upload, journal, undo, lines };
+}
+
+/** Each level with a file of its own. */
+const LEVELS = [
+  { level: "series" as const, at: SERIES, unit: "harbour/tides/_", file: "series.md", text: "# Tides\n", ref: { channel: "harbour", series: "tides", episode: "_" } },
+  { level: "channel" as const, at: CHANNEL, unit: "harbour/_/_", file: "channel.md", text: "# Harbour\n", ref: { channel: "harbour", series: "_", episode: "_" } },
+];
+
+describe.each(LEVELS)("a $level's own files", ({ level, at, unit, file, text, ref }) => {
+  it("have an empty history until the first change, which starts it", async () => {
+    const s = await studio();
+    expect(await s.journal(level)).toMatchObject({ entries: [], earlier: null, unread: [], malformed: [] });
+    expect(existsSync(join(s[level], "journal"))).toBe(false);
+    await s.ask("PUT", `${at}/files`, { path: file, content: "Said anew.\n" });
+    const { entries } = await s.journal(level);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ unit, level, event: { type: "file-changed", actor: "human", episodeRef: ref, data: { change: "written", path: file, origin: "human" } }, undo: { kind: "restore", path: `${at}/revisions/restore` } });
+  });
+
+  it("are undone and done again at the level's own address", async () => {
+    const s = await studio();
+    await s.ask("PUT", `${at}/files`, { path: file, content: "Said anew.\n" });
+    await s.undo((await s.journal(level)).entries[0]);
+    expect(readFileSync(join(s[level], file), "utf-8")).toBe(text);
+    await s.undo((await s.journal(level)).entries[0]);
+    expect(readFileSync(join(s[level], file), "utf-8")).toBe("Said anew.\n");
+    // The first is not as it left the file any more, once the file moved on.
+    const { entries } = await s.journal(level);
+    await s.ask("PUT", `${at}/files`, { path: file, content: "And again.\n" });
+    await s.undo(entries[0], { status: 409 });
+  });
+
+  it("are journaled through every file route, with who asked", async () => {
+    const s = await studio();
+    await s.ask("POST", `${at}/files`, { path: "notes/a.md", content: "a" }, { status: 201 });
+    await s.ask("PUT", `${at}/file/notes/a.md`, { content: "b" }, { by: "agent" });
+    await s.ask("POST", `${at}/move`, { from: "notes/a.md", to: "notes/b.md" });
+    await s.ask("DELETE", `${at}/files?path=notes/b.md`);
+    await s.upload(at, "p.png", "PNG", "agent");
+    const { entries } = await s.journal(level);
+    expect(entries.map(({ event }: Doc) => [event.data.change, event.data.path, event.data.origin])).toEqual([
+      ["uploaded", "p.png", "agent"], ["deleted", "notes/b.md", "human"], ["moved", "notes/a.md", "human"], ["written", "notes/a.md", "agent"], ["created", "notes/a.md", "human"],
+    ]);
+    // A delete is undone too, and what was put back is taken away again.
+    await s.undo(entries[1]);
+    expect(readFileSync(join(s[level], "notes/b.md"), "utf-8")).toBe("b");
+    await s.undo((await s.journal(level)).entries[0]);
+    expect(existsSync(join(s[level], "notes/b.md"))).toBe(false);
+  });
+
+  it("have a style whose every change is undone", async () => {
+    const s = await studio();
+    const [style] = listStyles(s.root, {}).filter((one) => !one.levels || one.levels.includes(level as never));
+    const base = `/api/style/harbour/${level === "channel" ? "_" : "tides"}`;
+    await s.ask("POST", base, { style: style!.id }, { status: 201, step: APPLY });
+    const applied = (await s.journal(level, "own=true&limit=200")).entries;
+    expect(applied.length).toBeGreaterThan(2);
+    expect(applied.every(({ event }: Doc) => event.correlationId === APPLY && event.data.path.startsWith("style/") && event.data.fromNothing && event.data.origin === "human")).toBe(true);
+    const brief = readFileSync(join(s[level], "style/STYLE.md"), "utf-8");
+    await s.ask("PUT", `${base}/brief`, { text: "Plain.\n" });
+    const [entry] = (await s.journal(level)).entries;
+    expect(entry.event.data).toMatchObject({ change: "written", path: "style/STYLE.md", origin: "human" });
+    await s.undo(entry);
+    expect(readFileSync(join(s[level], "style/STYLE.md"), "utf-8")).toBe(brief);
+    // Another put in its place: undone as one step, the first is back whole.
+    const other = listStyles(s.root, {}).find((one) => one.id !== style!.id && (!one.levels || one.levels.includes(level as never)))!;
+    const whole = () => Object.fromEntries(readdirSync(join(s[level], "style"), { recursive: true, withFileTypes: true }).filter((one) => one.isFile()).map((one) => [join(one.parentPath, one.name), readFileSync(join(one.parentPath, one.name), "base64")]));
+    const first = whole();
+    await s.ask("POST", base, { style: other.id, replace: true }, { status: 201, step: AGAIN });
+    expect(whole()).not.toEqual(first);
+    const undone = await s.ask("POST", `${at}/generations/undo`, { step: AGAIN });
+    expect(validateGenerations("StepUndone", undone)).toEqual([]);
+    expect(whole()).toEqual(first);
+    // And what that made is a step too, which does it again.
+    await s.ask("POST", `${at}/generations/undo`, { step: undone.step });
+    expect(JSON.parse(JSON.stringify(readdirSync(join(s[level], "style"))))).toContain("style.yaml");
+    expect(whole()).not.toEqual(first);
+  });
+
+  it("have kept versions that a person sees and frees, and nobody else", async () => {
+    const s = await studio();
+    for (const n of [1, 2, 3]) await s.ask("PUT", `${at}/files`, { path: file, content: `${n}` });
+    const space = await s.ask("GET", `${at}/space`);
+    expect(validateUnitSpace("UnitSpace", space)).toEqual([]);
+    expect(space).toMatchObject({ unit, level, keptVersions: { count: 3, files: [{ unit, path: file, count: 3 }] } });
+    expect(space.notMeasured.map(({ what }: Doc) => what)).not.toContain("levelFiles");
+    const plan = await s.ask("POST", `${at}/space/free`, { dryRun: true, olderThanDays: 1, keepLast: 1 });
+    expect(validateUnitSpace("SpaceFreed", plan)).toEqual([]);
+    expect(plan).toMatchObject({ unit, level, dryRun: true, bytes: 0 }); // all too recent: nothing goes by itself
+    await s.ask("POST", `${at}/space/free`, { dryRun: false }, { by: "agent", status: 403 });
+    const freed = await s.ask("POST", `${at}/space/free`, { dryRun: false, olderThanDays: 1, keepLast: 1 });
+    expect(freed).toMatchObject({ dryRun: false, bytes: 0 });
+    expect((await s.ask("GET", `${at}/revisions?path=${file}`)).revisions).toHaveLength(3);
+  });
+
+  it("say each line on the stream once, for the level", async () => {
+    const s = await studio((root) => {
+      const dir = level === "channel" ? join(root, "harbour") : join(root, "harbour/series/tides");
+      mkdirSync(join(dir, "journal"), { recursive: true });
+      writeFileSync(join(dir, "journal/events.jsonl"), "");
+    });
+    await s.gateway.start();
+    await s.ask("PUT", `${at}/files`, { path: file, content: "Said anew.\n" });
+    const said = () => s.events.filter((event) => event.type === "journal.appended");
+    await vi.waitFor(() => expect(said()).toHaveLength(1), { timeout: 30_000, interval: 50 });
+    expect(said()[0]).toMatchObject({ channel: "pipeline", episodeSlug: unit, data: { unit, entry: { type: "file-changed", episodeRef: ref } } });
+    expect(validateGatewayEvent(said()[0])).toEqual([]);
+  });
+
+  it("are changed all the same where something else is in the journal's place, which is never opened nor written", async () => {
+    for (const put of [
+      (dir: string) => { mkdirSync(join(dir, "journal")); execFileSync("mkfifo", [join(dir, "journal/events.jsonl")]); },
+      (dir: string) => { mkdirSync(join(dir, "journal")); symlinkSync(join(dir, "..", "elsewhere.jsonl"), join(dir, "journal/events.jsonl")); writeFileSync(join(dir, "..", "elsewhere.jsonl"), ""); },
+      (dir: string) => { mkdirSync(join(dir, "..", "apart")); symlinkSync(join(dir, "..", "apart"), join(dir, "journal")); },
+      (dir: string) => writeFileSync(join(dir, "journal"), "a file"),
+    ]) {
+      const s = await studio();
+      put(s[level]);
+      await s.ask("PUT", `${at}/files`, { path: file, content: "Said anew.\n" });
+      const { entries, unread } = await s.journal(level);
+      expect(entries).toEqual([]);
+      expect(unread).toEqual([{ unit, reason: expect.any(String) }]);
+      for (const other of ["elsewhere.jsonl", "apart/events.jsonl"]) {
+        const beside = join(s[level], "..", other);
+        if (existsSync(beside)) expect(readFileSync(beside, "utf-8")).toBe("");
+      }
+      await s.ask("POST", `${at}/generations/undo`, { step: "x" }, { status: 403 });
+    }
+  });
+
+  it("are written by no door in the engine's own records", async () => {
+    const s = await studio();
+    await s.ask("PUT", `${at}/files`, { path: file, content: "Said anew.\n" });
+    const [kept] = readdirSync(join(s[level], ".revisions", file)).filter((name) => !name.endsWith(".json"));
+    for (const record of ["journal/events.jsonl", `.revisions/${file}/${kept}`, ".locks/x"]) {
+      for (const by of ["person", "agent"] as const) {
+        await s.ask("PUT", `${at}/files`, { path: record, content: "x" }, { by, status: 403 });
+        await s.ask("POST", `${at}/move`, { from: record, to: "taken" }, { by, status: record === ".locks/x" ? 404 : 403 });
+        await s.ask("POST", `${at}/files`, { path: `${record}.d/journal/events.jsonl` }, { by, status: 403 });
+      }
+    }
+    await s.ask("DELETE", `${at}/files?path=journal&recursive=true`, undefined, { status: 403 });
+    expect(s.lines(s[level])).toHaveLength(1);
+  });
+
+  it("take no line of a spend, and are no unit that pays or runs", async () => {
+    const s = await studio();
+    const [, series] = at.split("/series/");
+    for (const route of ["budget", "journal", "generations", "space", "agent/session"]) {
+      const refused = await s.gateway.app.inject({ method: "GET", url: `${CHANNEL}/series/${series ?? "_"}/episodes/_/${route}`, headers: { authorization: `Bearer ${s.operator}` } });
+      expect([400, 404], `${route}: ${refused.body}`).toContain(refused.statusCode);
+    }
+    const { journalChange } = await import("@studio/contracts/src/file-history.mjs");
+    const warned: string[] = [];
+    expect(await journalChange(s.root, ref, { type: "spend-reserved", data: { reserveId: "r", capability: "c", provider: "p", estimate: { amount: 1, currency: "USD" }, origin: "human" } } as never, { warn: (message) => warned.push(message) })).toBe(false);
+    expect(warned).toHaveLength(1);
+    expect(existsSync(join(s[level], "journal"))).toBe(false);
+  });
+});
+
+describe("a series' journal and its episodes'", () => {
+  const write = (s: Awaited<ReturnType<typeof studio>>, at: string, file: string, content: string, step?: string) => s.ask("PUT", `${at}/files`, { path: file, content }, step ? { step } : {});
+
+  it("are one list by default, each line with its unit, and the level's own alone when asked", async () => {
+    const s = await studio();
+    await write(s, EPISODE, "e.md", "1");
+    await write(s, SERIES, "s.md", "1");
+    await write(s, CHANNEL, "c.md", "1");
+    const units = (answer: Doc) => answer.entries.map((entry: Doc) => [entry.unit, entry.level]);
+    expect(units(await s.journal("series", ""))).toEqual([["harbour/tides/_", "series"], ["harbour/tides/neap", "episode"]]);
+    expect(units(await s.journal("series"))).toEqual([["harbour/tides/_", "series"]]);
+    expect(units(await s.journal("channel", ""))).toEqual([["harbour/_/_", "channel"], ["harbour/tides/_", "series"], ["harbour/tides/neap", "episode"]]);
+    expect(units(await s.journal("channel"))).toEqual([["harbour/_/_", "channel"]]);
+    // Paged as a film's is.
+    const first = await s.journal("channel", "limit=2");
+    expect(units(first)).toHaveLength(2);
+    expect(units(await s.journal("channel", `limit=2&before=${encodeURIComponent(first.earlier)}`))).toEqual([["harbour/tides/neap", "episode"]]);
+    await s.ask("GET", `${SERIES}/journal?own=perhaps`, undefined, { status: 400 });
+    await s.ask("GET", "/api/channels/nowhere/journal", undefined, { status: 404 });
+  });
+
+  it("hold each its own lines: a file belongs to the deepest level that holds it, whichever route names it", async () => {
+    const s = await studio();
+    await write(s, CHANNEL, "series/tides/series.md", "By the channel's route.");
+    expect(s.lines(s.channel)).toEqual([]);
+    expect(s.lines(s.series)).toMatchObject([{ data: { path: "series.md" }, episodeRef: { series: "tides", episode: "_" } }]);
+    // An episode's file through a level's route: as before, in no journal.
+    await write(s, SERIES, "episodes/neap/x.md", "1");
+    await write(s, CHANNEL, "series/tides/episodes/neap/x.md", "2");
+    expect([s.lines(s.channel).length, s.lines(s.series).length, s.lines(s.episode).length]).toEqual([0, 1, 0]);
+    // A file that leaves the series for the channel is said where both are.
+    await s.ask("POST", `${CHANNEL}/move`, { from: "series/tides/series.md", to: "kept.md" });
+    expect(s.lines(s.channel)).toMatchObject([{ data: { change: "moved", path: "series/tides/series.md", to: "kept.md" } }]);
+  });
+
+  it("an episode's step is never undone from the series' address", async () => {
+    const s = await studio();
+    await write(s, EPISODE, "e.md", "1", THEIRS);
+    await write(s, SERIES, "s.md", "1", MINE);
+    await s.ask("POST", `${SERIES}/generations/undo`, { step: THEIRS }, { status: 404 });
+    // A line by hand that names an episode's file is offered no undo, and has none.
+    const [line] = s.lines(s.series);
+    appendFileSync(join(s.series, "journal/events.jsonl"), `${JSON.stringify({ ...line, id: `${line!.id.slice(0, -1)}${line!.id.endsWith("0") ? "1" : "0"}`, correlationId: FORGED, data: { ...line!.data, path: "episodes/neap/e.md", revision: "6b86b273ff34fce1" } })}\n`);
+    expect((await s.journal("series", `own=true&correlationId=${FORGED}`)).entries).toMatchObject([{ undo: null }]);
+    await s.ask("POST", `${SERIES}/generations/undo`, { step: FORGED }, { status: 409 });
+    expect(readFileSync(join(s.episode, "e.md"), "utf-8")).toBe("1");
+  });
+
+  it("a series set aside, renamed or deleted keeps its history with it, and one made again under its name starts empty", async () => {
+    const s = await studio();
+    await write(s, SERIES, "s.md", "1");
+    await s.ask("POST", `${CHANNEL}/move`, { from: "series/tides", to: "series/_tides" });
+    expect(s.lines(join(s.channel, "series/_tides"))).toHaveLength(1);
+    mkdirSync(join(s.series, "episodes"), { recursive: true });
+    expect((await s.journal("series")).entries).toEqual([]);
+    await write(s, SERIES, "s.md", "new");
+    expect((await s.journal("series")).entries).toHaveLength(1);
+    await s.ask("DELETE", `${CHANNEL}/files?path=series/tides&recursive=true`);
+    mkdirSync(join(s.series, "episodes"), { recursive: true });
+    expect(await s.journal("series")).toMatchObject({ entries: [], unread: [] });
+    await write(s, SERIES, "s.md", "third");
+    expect(await s.journal("series")).toMatchObject({ entries: [{ event: { data: { path: "s.md" } } }], unread: [] });
+    expect((await s.journal("channel")).entries.map(({ event }: Doc) => [event.data.change, event.data.path])).toEqual([["deleted", "series/tides"], ["moved", "series/tides"]]);
+  });
+
+  it("a run at an episode leaves the episode's answer as it was, whatever it wrote above", async () => {
+    const s = await studio();
+    await write(s, EPISODE, "e.md", "1", BOTH);
+    await write(s, SERIES, "s.md", "1", BOTH);
+    const answer = await s.ask("GET", `${EPISODE}/journal?correlationId=${BOTH}`);
+    expect(validateJournalAnswer("UnitJournal", answer)).toEqual([]);
+    expect(answer).toMatchObject({ events: [{ data: { path: "e.md" } }], elsewhere: [] });
+  });
+
+  it("what is freed at a level is said in the level's journal, and its undo says it is no longer kept", async () => {
+    const s = await studio();
+    for (const n of [1, 2, 3]) await write(s, SERIES, "series.md", `${n}`);
+    const store = join(s.series, ".revisions/series.md");
+    // Kept long ago, as far as a clock can be set: the last change of any kind is the disk's own.
+    for (const name of readdirSync(store)) utimesSync(join(store, name), new Date(0), new Date(0));
+    const { freeSpace } = await import("@studio/contracts/src/unit-space.mjs");
+    const freed = await freeSpace(s.root, { channel: "harbour", series: "tides", episode: "_" }, { dryRun: false, olderThanDays: 1, keepLast: 1 }, { origin: "human", parseYaml: JSON.parse, now: () => Date.now() + 3 * 86_400_000 });
+    expect(freed).toMatchObject({ unit: "harbour/tides/_", journaled: true, keptVersions: { count: 2 } });
+    const { entries } = await s.journal("series");
+    expect(entries[0]).toMatchObject({ undo: null, event: { type: "space-freed", episodeRef: { episode: "_" } } });
+    expect(entries.at(-1)).toMatchObject({ undo: null, noLongerKept: { droppedAt: expect.any(String) } });
+  });
+
+  it("a film has no such address: it has the film's", async () => {
+    const s = await studio((root) => createFilm(root, { slug: "shore", title: "Shore" }) as never);
+    for (const route of ["journal", "space"]) await s.ask("GET", `/api/channels/shore/${route}`, undefined, { status: 404 });
+    await s.ask("POST", "/api/channels/shore/generations/undo", { step: "x" }, { status: 404 });
+  });
+
+  it("an episode's lines are as they were, though the series has its own", async () => {
+    const s = await studio();
+    await appendJournalEvent(s.episode, { type: "file-changed", actor: "human", episode: { channel: "harbour", series: "tides", episode: "neap" }, data: { change: "created", path: "a", kind: "file", previous: null, origin: "human" } });
+    expect((await s.ask("GET", `${EPISODE}/journal`)).events).toHaveLength(1);
+  });
+});
