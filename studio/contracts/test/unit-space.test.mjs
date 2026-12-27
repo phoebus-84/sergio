@@ -186,6 +186,41 @@ test("a file at a section's name whose bytes no record names is a person's: it i
   assert.equal(await readFile(path.join(at.dirOf(EPISODE), "output/sections/cup.mp4"), "utf-8"), "a person's cut of it");
 });
 
+test("a file written over between the count and the drop stays, and the drop's answer names it", async (t) => {
+  const at = await library(t);
+  await rendered(at, "cat", "the cat's");
+  await rendered(at, "cup", "the cup's");
+  const own = (id) => path.join(at.dirOf(EPISODE), `output/sections/${id}.mp4`);
+  const { rm: real } = fsp;
+  t.after(() => { fsp.rm = real; syncBuiltinESMExports(); });
+  // As the first goes, a person puts theirs at the name of the second.
+  fsp.rm = async (file, ...rest) => {
+    if (String(file).endsWith("cat.mp4")) await writeFile(own("cup"), "a person's");
+    return real(file, ...rest);
+  };
+  syncBuiltinESMExports();
+  const freed = await at.free(EPISODE, { sections: true });
+  held("SpaceFreed", freed);
+  assert.deepEqual([freed.sections.files, freed.sections.bytes], [1, 9]);
+  assert.deepEqual(freed.strays, [{ what: "sections", of: "lessons/physics/tides", path: "output/sections/cup.mp4" }]);
+  assert.deepEqual(await readdir(path.dirname(own("cup"))), ["cup.mp4"]);
+  assert.equal(await readFile(own("cup"), "utf-8"), "a person's");
+});
+
+test("a file of a section too large to be read at once is read all the same, and freed as any", async (t) => {
+  const at = await library(t);
+  await rendered(at, "opening", "xxxxxxxx");
+  const { readFile: real } = fsp;
+  t.after(() => { fsp.readFile = real; syncBuiltinESMExports(); });
+  // What Node answers of a file over 2 GiB.
+  fsp.readFile = async (file, ...rest) => {
+    if (String(file).endsWith(".mp4")) throw Object.assign(new RangeError("File size is greater than 2 GiB"), { code: "ERR_FS_FILE_TOO_LARGE" });
+    return real(file, ...rest);
+  };
+  syncBuiltinESMExports();
+  assert.deepEqual([(await unitSpace(at.root, EPISODE)).sections.files, (await at.free(EPISODE, { sections: true })).sections.files], [1, 1]);
+});
+
 test("a folder of sections, or of renders, that is a link is none of the engine's: it is not counted, and nothing in it goes", async (t) => {
   const at = await library(t);
   await rendered(at, "opening", "xxxxxxxx");

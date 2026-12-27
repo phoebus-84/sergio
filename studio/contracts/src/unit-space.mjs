@@ -293,8 +293,16 @@ async function isRendered({ file, bytes }, id, records) {
     if (said?.kind === "SectionRender" && said.section === id && said.file?.bytes === bytes) named.add(said.file.hash);
   }
   if (named.size === 0) return false;
-  return fs.readFile(file).then((read) => named.has(`sha256:${createHash("sha256").update(read).digest("hex")}`), () => false);
+  // A piece at a time: a section of an hour is larger than what is read at once.
+  const hash = createHash("sha256");
+  try {
+    for await (const piece of fs.createReadStream(file, { highWaterMark: 1 << 20 })) hash.update(piece);
+  } catch {
+    return false;
+  }
+  return named.has(`sha256:${hash.digest("hex")}`);
 }
+const strayOf = (unit, file) => ({ what: "sections", of: unit.key, path: path.relative(unit.dir, file).split(path.sep).join("/") });
 /**
  * The files the episodes' sections were rendered to: those whose bytes a
  * record names. Any other there, one written over since it was rendered
@@ -316,7 +324,7 @@ const sectionsOf = async (scope) => {
       const isOne = path.dirname(one.file) === path.join(unit.dir, ...SECTIONS) && one.file.endsWith(".mp4");
       const identity = isOne ? await identityOf(one.file) : null;
       if (identity !== null && await isRendered(one, id, records.files)) all.files.push({ ...one, dir: unit.dir, identity });
-      else all.strays.push({ what: "sections", of: unit.key, path: path.relative(unit.dir, one.file).split(path.sep).join("/") });
+      else all.strays.push(strayOf(unit, one.file));
     }
   }
   return all;
@@ -626,7 +634,11 @@ async function dropInto(result, { root, scope, rule, at, cutoff, parseYaml, remo
       if (busy.get(one.dir)) continue;
       if (id) {
         // Written over since its bytes were read: it is someone's now.
-        if (await identityOf(one.file) !== one.identity) continue;
+        const is = await identityOf(one.file);
+        if (is !== one.identity) {
+          if (is !== null) result.strays.push(strayOf(scope.units.find((unit) => unit.dir === one.dir), one.file));
+          continue;
+        }
         await fs.rm(one.file, { force: true });
       }
       result.sections.files += 1;
