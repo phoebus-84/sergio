@@ -45,10 +45,19 @@ a link, a pipe or 50 MB long, and there may be thousands.
    What cannot be read, or is not of the kind it should be, is said where it is, and fails nothing around
    it.
 7. **YAML is read apart from the process that answers.** Some short texts take their parser seconds. A
-   record goes to a thread of `@studio/cast` (`readRecord`), two at once in the process, with a time after
-   which it is given up: 5 s for one, 10 s for an answer. The thread reads as the tools do: the keys of a
-   mapping are looked up where the parser compares each with all, and a table of texts holds that the same
-   is accepted and refused, in the same words. A record given up is `too-costly`: *not known*, like a link.
+   record goes to a thread of `@studio/cast` (`readRecord`), which reads as the tools do: the keys of a
+   mapping are looked up where the parser compares each with all, and a table of texts holds that the
+   same is accepted and refused, in the same words. Short records of an answer that has had no slow one go
+   to a thread of their own, half a second each; one that takes longer is begun again among the slow ones,
+   two at once, and the answer's next ones go there too. So an ordinary list does not wait behind
+   another's slow records. An answer waits 10 s for its turns, and reads for 10 s, 5 s for one record.
+   A thread that does not begin, or ends, is one record not read.
+
+   **Where this is not what the tools say.** They have no such limits, so for a record past one of them
+   the answer is *not known* where a tool goes on, or calls it broken: a `character.yaml` or a `cast.yaml`
+   over 256 KB, one that takes over 5 s or more memory than a thread has, one whose turn did not come,
+   and one that, with its aliases written out, is over 1 MB. Under Bun, which allows deeper nesting than
+   Node, a deeply nested record can be read here that a tool run by Node refuses.
 8. **The work ends with who asked.** Every look, listing, reading and hash takes the request's signal.
 9. **A path is relative to the level its entry names in `at`**, whose file routes serve it. No answer
    has a path of the machine.
@@ -62,7 +71,7 @@ a link, a pipe or 50 MB long, and there may be thousands.
   question.
 - The first reading of a cast whose releases are large takes as long as hashing them; the later ones do
   not.
-- A record over 64 KB has a thread begun for it, which takes a fraction of a second; a shorter one shares
+- A YAML record over 64 KB has a thread begun for it, which takes a fraction of a second; a shorter one shares
   one that is kept.
 - A character past the ceiling cannot be asked for: there is no paging. 500 a level is far above what a
   library has; a client says that there are more.

@@ -1818,15 +1818,20 @@ pictures, posed files, splats, meshes, views with their stills and plate, licenc
 that are `pending`.
 
 **What is not read is said.** No link is followed below the level's folder, nothing that is no
-regular file is opened, and a record over 512 KB is not parsed: each is a problem
+regular file is opened, and a `form.json` or a `set.json` over 512 KB, a `character.yaml` or a `cast.yaml` over
+256 KB, is not parsed: each is a problem
 `{ code, at, path, message }` on its entry, or beside the list: 20 an entry, 500 an answer. A role
 behind a link is `not-checked`, though the agent's tools follow the link and use what it leads to.
+`too-costly` is a YAML record that took over 5 seconds, or more memory than it is given, to read;
+`not-read` one whose turn did not come while the engine read others'; `too-large` also one that says
+over 1 MB with its aliases written out. The agent's tools have none of these limits: such a record is
+to be shown as not known here, and not as one that cannot be used.
 
 **Ceilings.** An answer has at most 500 characters, 500 places and 200 roles; 50 forms of a
 character, 100 releases of a form, 50 sets of a place, 50 views of a set and 500 stills of a view;
 of a record, 100 clips, 200 pictures, 500 posed files, 50 meshes, 10 splats. It looks at 20,000
 files, lists 10,000 names of a folder and 40,000 in all, reads 4 MiB of records, for 10 seconds
-those in YAML (5 for one), compares 2 GiB of released files, and is itself about 4 MiB. One that was
+those in YAML (5 for one) and waits 10 for their turns, compares 2 GiB of released files, and is itself about 4 MiB. One that was
 reached is in `limits`: `{ what, most, left, at, path }`, how many were left out, when that is
 known, and the first place where. There is no paging.
 

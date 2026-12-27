@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { castRole, createCharacter, releaseForm, resolveCast, updateCharacter, type Owner, type Production } from "@studio/cast";
+import { RecordNotRead, castRole, createCharacter, releaseForm, resolveCast, updateCharacter, type Owner, type Production, type RecordAsked, type RecordOptions, type RecordRead } from "@studio/cast";
 import { validateCharacterAnswer, type CharacterAnswer } from "@studio/contracts/src/character-answers.mjs";
 import type { CastMember, CastRead, CharacterList, CharacterRelease, PlaceList, SeenCharacter } from "@studio/contracts/bindings/ts/character-answers.ts";
 import { loadConfig } from "../src/config/index.js";
@@ -18,8 +18,15 @@ import { createGateway } from "../src/server.js";
 import { registerChannelFileRoutes, registerSeriesFileRoutes } from "../src/routes/editor.js";
 import { registerCharacterRoutes } from "../src/routes/characters.js";
 import { castRead, charactersSeen } from "../src/workspace/characters.js";
-import { HeldLevel, HeldReading, READ_CEILINGS, RECORD_LIMIT, namesOf, type Ceilings } from "../src/workspace/held-reading.js";
+import { HeldLevel, HeldReading, READ_CEILINGS, YAML_LIMIT, namesOf, type Ceilings } from "../src/workspace/held-reading.js";
 import { placesOf } from "../src/workspace/places.js";
+
+/** What a test puts in the place of the reader of YAML; null of it is the reader's own answer. */
+const reading = vi.hoisted(() => ({ instead: null as null | ((asked: RecordAsked, options: RecordOptions) => Promise<RecordRead | null>) }));
+vi.mock("@studio/cast", async (original) => {
+  const real = await original<typeof import("@studio/cast")>();
+  return { ...real, readRecord: async (asked: RecordAsked, options: RecordOptions) => (await reading.instead?.(asked, options)) ?? real.readRecord(asked, options) };
+});
 
 const CHANNEL: Owner = ["lessons"];
 const SERIES: Owner = ["lessons", "physics"];
@@ -123,6 +130,7 @@ beforeEach(async () => {
   await start();
 });
 afterEach(async () => {
+  reading.instead = null;
   await app.close();
   rmSync(box, { recursive: true, force: true });
 });
@@ -437,8 +445,8 @@ describe("a client that leaves while a cast is compared", () => {
   });
 });
 
-/** 300 KB of YAML that its parser reads in minutes: each stray bracket is held against all the others. */
-const ENDLESS = "}".repeat(300_000);
+/** 200 KB of YAML that its parser reads in minutes: each stray bracket is held against all the others. */
+const ENDLESS = "}".repeat(200_000);
 
 describe("a record that takes its reader long", () => {
   it("holds nobody else: others are answered while it is read, a cast's or a character's", async () => {
@@ -473,9 +481,50 @@ describe("a record that takes its reader long", () => {
     expect(list.characters.map(({ id, state }) => [id, state])).toEqual([["deep", "broken"], ["fox", "usable"]]);
   });
 
-  it("50,000 keys are read, as the engine's tools read them", async () => {
-    put("lessons/characters/wide/character.yaml", `apiVersion: studio.video/v1alpha1\nkind: Character\nid: wide\nname: Wide\nmetadata:\n${Array.from({ length: 40_000 }, (_, i) => ` k${i}: 1\n`).join("")}`);
+  it("20,000 keys are read, as the engine's tools read them", async () => {
+    put("lessons/characters/wide/character.yaml", `apiVersion: studio.video/v1alpha1\nkind: Character\nid: wide\nname: Wide\nmetadata:\n${Array.from({ length: 20_000 }, (_, i) => ` k${i}: 1\n`).join("")}`);
     expect(one(await characters(AT.channel), "wide")).toMatchObject({ state: "usable", name: "Wide" });
+  });
+});
+
+describe("a record its reader could not take", () => {
+  it.each([
+    ["failed", "unreadable", "what reads the records did not begin, or ended by itself", []], ["busy", "not-read", "the engine was busy with other records, and its turn did not come in time", [["waiting", 1]]],
+    ["memory", "too-costly", "it takes more memory to read than a record is given", []], ["time", "too-costly", "it takes too long to read", []],
+  ] as const)("%s: said of the one entry in its own words, and the others are there", async (why, code, words, limits) => {
+    createCharacter(root, CHANNEL, { id: "owl", name: "Owl" });
+    castRole(root, PRODUCTION, { role: "guide", character: "fox" });
+    const asked: RecordOptions[] = [];
+    reading.instead = async (record, options) => {
+      asked.push(options);
+      if (record.id === "fox") throw new RecordNotRead(why, { cause: new Error(`at ${box}`) });
+      return null;
+    };
+    const list = await characters(AT.channel);
+    expect(list.characters.map(({ id, state, problems }) => [id, state, problems.map((problem) => [problem.code, problem.message])])).toEqual([["fox", "not-read", [[code, `characters/fox/character.yaml was not read: ${words}`]]], ["owl", "usable", []]]);
+    expect(list.limits.map(({ what, left }) => [what, left])).toEqual(limits);
+    expect((await cast(AT.series)).roles).toMatchObject([{ state: "not-checked", reason: `not checked: characters/fox/character.yaml was not read: ${words}` }]);
+    reading.instead = async (record) => { throw new RecordNotRead(record.kind === "cast" ? why : "failed"); };
+    expect((await cast(AT.series)).problems).toMatchObject([{ code, message: `cast.yaml was not read: ${words}` }]);
+    // No one record has all the time of an answer, nor all its wait more than once.
+    expect(asked.every(({ ms, waitMs }) => ms <= READ_CEILINGS.time / 2 && waitMs <= READ_CEILINGS.waiting)).toBe(true);
+  });
+
+  it("what an answer has waited, and that a record of it was slow, goes with its next one", async () => {
+    createCharacter(root, CHANNEL, { id: "owl", name: "Owl" });
+    const asked: RecordOptions[] = [];
+    reading.instead = async (_record, options) => {
+      asked.push(options);
+      const error = new RecordNotRead("time");
+      Object.assign(error.cost, { took: 1000, waited: 4000, slow: true });
+      throw error;
+    };
+    await characters(AT.channel);
+    expect(asked.map(({ ms, waitMs, slow }) => [ms, waitMs, slow])).toEqual([[5000, 10_000, false], [5000, 6000, true]]);
+    await start({ time: 1500 });
+    asked.length = 0;
+    await characters(AT.channel);
+    expect(asked.map(({ ms }) => ms)).toEqual([1500, 500]);
   });
 });
 
@@ -509,7 +558,7 @@ describe("the reading ends with who asked", () => {
 describe("a record under way", () => {
   it("is given up when who asked goes", async () => {
     const leaving = new AbortController();
-    const read = new HeldReading(READ_CEILINGS, leaving.signal).record({ kind: "cast", id: "", text: ENDLESS });
+    const read = new HeldReading(READ_CEILINGS, leaving.signal).record({ kind: "cast", id: "", text: ENDLESS }, { at: { level: "channel", channel: "lessons" }, path: "cast.yaml" });
     leaving.abort(new Error("gone"));
     await expect(read).rejects.toThrow("gone");
   });
@@ -719,11 +768,11 @@ describe("the reading is bounded, and says where it stopped", () => {
     expect(list.limits).toEqual([{ what: "characters", most: 500, left: 4501, at: { level: "channel", channel: "lessons" }, path: "characters/c0500" }]);
   });
 
-  it("a form.json of 50 MB is not parsed, nor a character.yaml longer than a record", async () => {
+  it("a form.json of 50 MB is not parsed, nor a character.yaml longer than one is read", async () => {
     truncateSync(join(root, `${RIG}/form.json`), 50 * 1024 * 1024);
     const release = await releaseOf();
     expect([release.state, release.record, release.entry?.path, codes(release.problems)]).toEqual(["there", null, "characters/fox/forms/rig/v1/rig.glb", [["too-large", "characters/fox/forms/rig/v1/form.json"]]]);
-    appendFileSync(join(root, `${FOX}/character.yaml`), `#${"x".repeat(RECORD_LIMIT)}\n`);
+    appendFileSync(join(root, `${FOX}/character.yaml`), `#${"x".repeat(YAML_LIMIT)}\n`);
     expect(one(await characters(AT.channel))).toMatchObject({ state: "not-read", problems: [{ code: "too-large" }] });
   });
 
@@ -769,6 +818,14 @@ describe("the reading is bounded, and says where it stopped", () => {
     expect(answer.places[0]!.sets.length).toBeLessThan(31);
     for (const role of ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p"]) castRole(root, PRODUCTION, { role, character: "fox", note: "x".repeat(500) });
     expect((await cast(AT.series)).limits.map(({ what }) => what)).toEqual(["answer"]);
+  });
+
+  it("the length of an answer is that of its bytes, whatever they write", async () => {
+    for (let i = 0; i < 30; i++) createCharacter(root, CHANNEL, { id: `owl-${i}`, name: "\u{1F989}".repeat(50), summary: "\u2603".repeat(400) });
+    await start({ answer: 20_000 });
+    const { rawPayload } = await app.inject(`${AT.channel}/characters`);
+    expect(rawPayload.length).toBeLessThan(28_000);
+    expect(JSON.parse(rawPayload.toString()).limits).toMatchObject([{ what: "answer" }]);
   });
 
   it("whatever the answer is made of, it is no longer than its ceiling but for the texts and the problems of what is in it", async () => {
@@ -833,7 +890,7 @@ describe("the reading is bounded, and says where it stopped", () => {
     expect([answer.places.length, answer.places[0]!.sets.length, answer.places[0]!.sets[0]!.views.length, answer.limits.map(({ what }) => what).sort()]).toEqual([1, 1, 1, ["places", "sets", "views"]]);
   });
 
-  it.each<[Partial<Ceilings>, string]>([[{ "hashed-bytes": 20 }, "hashed-bytes"], [{ entries: 3 }, "entries"], [{ files: 12 }, "files"]])("a release too large to compare is not checked, and never ready: %o", async (ceilings, what) => {
+  it.each<[Partial<Ceilings>, string]>([[{ "hashed-bytes": 20 }, "hashed-bytes"], [{ entries: 3 }, "entries"], [{ files: 12 }, "files"], [{ listed: 3 }, "listed"]])("a release too large to compare is not checked, and never ready: %o", async (ceilings, what) => {
     castRole(root, PRODUCTION, { role: "guide", character: "fox" });
     await start(ceilings);
     const answer = await cast(AT.series);

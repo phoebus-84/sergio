@@ -16,7 +16,7 @@
 import { lstat, opendir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { setImmediate as turn } from "node:timers/promises";
-import { RecordNotRead, inTreeOrder, readRecord, type RecordAsked, type RecordRead } from "@studio/cast";
+import { RECORD_LONGEST, RecordNotRead, inTreeOrder, readRecord, type NotReadWhy, type RecordAsked, type RecordCost, type RecordRead } from "@studio/cast";
 import type { HeldFile, ReadLimit, ReadProblem } from "@studio/contracts/bindings/ts/character-answers.ts";
 import { readCheckedFile } from "@studio/contracts/src/read-checked.mjs";
 import type { Level } from "@studio/contracts/src/research.mjs";
@@ -35,17 +35,20 @@ export const READ_CEILINGS = {
   bytes: 4 * 1024 * 1024,
   /** Milliseconds that reading YAML may take, in the whole answer: a record can be written so that it takes its reader seconds. */
   time: 10_000,
+  /** Milliseconds its YAML may wait for a turn to be read, in the whole answer: the process reads a few records at once, whoever asks. */
+  waiting: 10_000,
   /** Bytes of released files compared with what a cast pins, in the whole answer. */
   "hashed-bytes": 2 * 1024 * 1024 * 1024,
   /** Problems of one entry, and in the whole answer. */
   "entry-problems": 20, problems: 500,
-  /** Characters of the answer itself, as it is sent. */
+  /** Bytes of the answer itself, as it is sent. */
   answer: 4 * 1024 * 1024,
 } satisfies Record<ReadLimit["what"], number>;
 export type Ceilings = Record<ReadLimit["what"], number>;
 
-/** The longest record parsed: a character.yaml, a cast.yaml, a form.json, a set.json. */
+/** The longest record parsed: a form.json or a set.json; and a character.yaml or a cast.yaml, whose reading costs far more. */
 export const RECORD_LIMIT = 512 * 1024;
+export const YAML_LIMIT = RECORD_LONGEST;
 /** The longest one YAML record may take to read, in milliseconds. */
 const RECORD_MS = 5_000;
 /** The longest text of a form.json or a set.json that an answer says. */
@@ -54,6 +57,14 @@ const TEXT_SAID = 4_000;
 const TURN_MS = 15;
 
 type Code = ReadProblem["code"];
+
+/** What is said of a YAML record that was not read. */
+const NOT_READ: Record<NotReadWhy, { code: Code; message: string }> = {
+  time: { code: "too-costly", message: "it takes too long to read" },
+  memory: { code: "too-costly", message: "it takes more memory to read than a record is given" },
+  busy: { code: "not-read", message: "the engine was busy with other records, and its turn did not come in time" },
+  failed: { code: "unreadable", message: "what reads the records did not begin, or ended by itself" },
+};
 
 /** What there is at a path of a level, no link followed. */
 export type Look = { is: "file"; bytes: number } | { is: "folder" } | { is: "missing" } | { is: "link" | "not-regular" | "unreadable" | "not-read"; at: string };
@@ -83,8 +94,10 @@ export function namesOf(path: unknown): string[] | null {
 export class HeldReading {
   readonly limits: ReadLimit[] = [];
   readonly problems: ReadProblem[] = [];
-  private readonly spent = { files: 0, listed: 0, bytes: 0, time: 0, "hashed-bytes": 0, answer: 0, problems: 0 };
+  private readonly spent = { files: 0, listed: 0, bytes: 0, time: 0, waiting: 0, "hashed-bytes": 0, answer: 0, problems: 0 };
   private since = performance.now();
+  /** Whether a record of this answer was slow to read: its next ones do not stand before others' ordinary ones. */
+  private slow = false;
 
   /** `signal` is that of the client that asked: when it has gone, the reading ends with the signal's reason, wherever it is. */
   constructor(readonly ceilings: Ceilings = READ_CEILINGS, readonly signal?: AbortSignal) {}
@@ -109,7 +122,7 @@ export class HeldReading {
 
   /** Whether there is room in the answer for one thing more, as it is sent; it is counted when there is. */
   room(at: { at: Level; path: string }, one: unknown): boolean {
-    return this.take("answer", JSON.stringify(one).length, at);
+    return this.take("answer", Buffer.byteLength(JSON.stringify(one)), at);
   }
 
   /** Give the others of the process their turn, when this answer has had its own: what it finds already looked at makes it wait for nothing. */
@@ -133,22 +146,25 @@ export class HeldReading {
     this.note(this.problems, problem);
   }
 
-  /** What a YAML record says, read apart from this process's other work; or why it was not. */
-  async record(asked: RecordAsked): Promise<RecordRead | "time" | "ended"> {
+  /** What a YAML record says, read apart from this process's other work; or the problem it is, when it was not read. */
+  async record(asked: RecordAsked, at: { at: Level; path: string }): Promise<RecordRead | ReadProblem> {
     const left = this.ceilings.time - this.spent.time;
-    if (left <= 0) return "time";
-    let took = 0;
+    const notRead = (why: NotReadWhy): ReadProblem => ({ ...at, code: NOT_READ[why].code, message: `${at.path} was not read: ${NOT_READ[why].message}` });
+    if (left <= 0) return notRead("time");
+    let cost: RecordCost | undefined;
     try {
-      const read = await readRecord(asked, { ms: Math.min(left, RECORD_MS), signal: this.signal });
-      took = read.took;
+      const read = await readRecord(asked, { ms: Math.min(left, RECORD_MS), waitMs: Math.max(0, this.ceilings.waiting - this.spent.waiting), slow: this.slow, signal: this.signal });
+      cost = read;
       return read;
     } catch (error) {
       if (!(error instanceof RecordNotRead)) throw error;
-      took = error.took;
-      return error.why;
+      cost = error.cost;
+      if (error.why === "busy") this.reached("waiting", at, 1);
+      return notRead(error.why);
     } finally {
-      // Its own reading alone: what others have read meanwhile is not this answer's.
-      this.spent.time += took;
+      this.spent.time += cost?.took ?? 0;
+      this.spent.waiting += cost?.waited ?? 0;
+      this.slow ||= cost?.slow ?? false;
       if (this.spent.time >= this.ceilings.time) this.reached("time");
     }
   }
@@ -256,11 +272,12 @@ export class HeldLevel {
   /** The text of a record, when it is a regular file no longer than one is. */
   async text(names: readonly string[], look: { bytes: number }): Promise<TextRead> {
     const path = names.join("/");
-    if (look.bytes > RECORD_LIMIT) return { problem: "too-large", message: `${path} is ${look.bytes} bytes: a record is read up to ${RECORD_LIMIT}` };
+    const most = path.endsWith(".json") ? RECORD_LIMIT : YAML_LIMIT;
+    if (look.bytes > most) return { problem: "too-large", message: `${path} is ${look.bytes} bytes: a record like it is read up to ${most}` };
     if (!this.reading.take("bytes", look.bytes, { at: this.at, path })) return { problem: "not-read", message: `${path} was not read: the reading reached its ceiling` };
     try {
       // The file that was looked at, opened without waiting and held to the level's folder.
-      return { text: (await readCheckedFile(this.dir, join(this.dir, ...names), { maxBytes: RECORD_LIMIT })).toString("utf-8") };
+      return { text: (await readCheckedFile(this.dir, join(this.dir, ...names), { maxBytes: most })).toString("utf-8") };
     } catch {
       // What the system says names the machine's own path.
       return { problem: "unreadable", message: `${path} could not be read` };

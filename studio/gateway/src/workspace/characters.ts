@@ -56,9 +56,6 @@ const folderOf = (root: string, owner: Owner): string => (owner.length === 2 ? s
 
 // ── A character ─────────────────────────────────────────────────────────────
 
-/** Why a record was given up, in words. */
-const costly = (path: string, time: boolean): string => (time ? `${path} was not read: it takes too long to read` : `${path} was not read: reading it takes more memory than a record is given`);
-
 type Read =
   | { state: "usable"; stored: StoredCharacter; manifest: CharacterManifest }
   | { state: "broken"; stored: StoredCharacter; problem: ReadProblem }
@@ -75,8 +72,9 @@ async function readOne(level: HeldLevel, id: string): Promise<Read | null> {
   if (look.is !== "file") return { state: "not-read", problem: level.problemOf(path, look) };
   const read = await level.text(names, look);
   if ("problem" in read) return { state: "not-read", problem: level.problem(read.problem, path, read.message) };
-  const said = await level.reading.record({ kind: "character", id, text: read.text });
-  if (typeof said === "string" || said.kind !== "character") return { state: "not-read", problem: level.problem("too-costly", path, costly(path, said === "time")) };
+  const said = await level.reading.record({ kind: "character", id, text: read.text }, { at: level.at, path });
+  if (!("kind" in said)) return { state: "not-read", problem: said };
+  if (said.kind !== "character") throw new Error("a character was asked for, and a cast was read");
   const stored: StoredCharacter = { manifest: said.manifest, exists: true, dir: level.place(folder), problems: said.problems };
   if (!stored.manifest || stored.problems.length > 0) {
     return { state: "broken", stored, problem: level.problem("invalid", path, `it cannot be used: ${stored.problems.map((p) => `${p.path} ${p.message}`).slice(0, 3).join("; ")}`) };
@@ -340,11 +338,12 @@ export async function castRead(root: string, asked: CastingLevel, { hashOf, ceil
     reading.beside(level.problem(text.problem, CAST_MANIFEST, text.message));
     return answer;
   }
-  const said = await reading.record({ kind: "cast", id: "", text: text.text });
-  if (typeof said === "string" || said.kind !== "cast") {
-    reading.beside(level.problem("too-costly", CAST_MANIFEST, costly(CAST_MANIFEST, said === "time")));
+  const said = await reading.record({ kind: "cast", id: "", text: text.text }, { at: level.at, path: CAST_MANIFEST });
+  if (!("kind" in said)) {
+    reading.beside(said);
     return answer;
   }
+  if (said.kind !== "cast") throw new Error("a cast was asked for, and a character was read");
   const { cast, problems } = said;
   if (!cast) {
     reading.beside(level.problem("invalid", CAST_MANIFEST, `the cast cannot be read: ${problems.map((p) => `${p.path} ${p.message}`).slice(0, 4).join("; ")}`));
