@@ -122,12 +122,34 @@ say by itself that a person put it there.
     (`studio/runtime/src/library-git.ts`, which a test holds every source to). For each call the
     monitor and the hooks are off, nothing is fetched, and a new repository is made from no
     template. The commit is built of the files' own bytes, in an index of its own, by none of
-    git's commands that filter or sign, so that no filter runs, whenever it is named; and what
-    the person has staged stays staged, and is not in it. Of git's own variables it is handed
-    whose the commit is and where the person's settings are, and no other. A channel whose
-    `.git` is a file or a link, or that holds another repository in a folder of its own, is
-    refused before anything is written, with what to do. One that is in a folder of another
-    repository gets its own, and that other is not read. It needs git 2.31.
+    git's commands that filter or sign, so that no filter runs, whenever it is named: the
+    engine opens each file, following no link, as the one it looked at, and git is handed what
+    is open. Of git's own variables it is handed whose the commit is and where the person's
+    settings are, and no other. Each git is waited for ten minutes at the most. It needs git
+    2.31.
+12. **git is run only in a channel that holds the whole of its repository.** The channel is
+    looked at first, and refused before anything is written, with what to do, when: its `.git`
+    is a file or a link; anything git would open in it is a link, a pipe or a device; its
+    commits are kept in another repository; its HEAD is neither a commit nor a branch; git
+    itself refuses it, whose it is or a setting it does not know; or another repository is in
+    a folder of the channel. The whole of `.git` is walked but `hooks`, `lfs`, `annex` and
+    `modules`, which nothing here opens, by the names and kinds its folders list. In `.cache`
+    and `node_modules`, a machine's own, nothing is looked at nor committed. Another folder
+    that a `.gitignore` leaves out is looked at all the same: what it leaves out is git's to
+    say, and git is not asked before the look. A channel that is in a folder of another
+    repository gets its own, and that other is not read.
+13. **What the engine keeps in a channel's folder is written new, and never through a link**:
+    `.gitignore`, `.gitattributes`, the media lock, and the hashes in `.cache`, by `vpr
+    channel init` and `vpr channel media` alike. Each is made under a name of its own beside
+    its place, and then takes its name. Where one of them, or the folder it is in, is a link
+    or no file, the channel is refused before anything is written.
+14. **The first commit of a channel holds everything, whenever its repository has none**: what
+    the person staged, as they staged it, and every other file git does not ignore, but the
+    media that a `.gitignore` kept from before leaves to git, which are named. A later one
+    holds the engine's own files alone, and what the person has staged stays staged. Every run
+    says which of the engine's files the last commit does not have. The person's index is held
+    by git's own lock while the commit is made, and is written before the branch moves, so
+    that a run that is stopped leaves files staged, and never a commit without them there.
 
 ## What is held, and what is not
 
@@ -141,7 +163,7 @@ that the person is asked to trust, and what those say of the harness, of its log
 the servers it starts is between the person and it. The engine does not read them. It is
 also no sandbox: what the agent's own process holds, it holds (ADR-0073).
 
-Four limits:
+Five limits:
 
 - **What the agent is handed, and what it is not.** The gateway looks at the folder, then
   starts the agent. What it hands the agent explicitly, as it has it or as unset, no file of
@@ -158,7 +180,10 @@ Four limits:
 - **What a person's own git does in a channel.** There git follows the settings of that
   repository, as it does in any other: point 11 is of the git the engine runs.
 - **Hooks named in the settings, which a newer git has.** The engine turns them off by event
-  and by name. It was not run on a git that has them (2.54 does): a test does, where there is one.
+  and by name. A test holds it where git has them (2.54 and later); it was run on 2.55.
+- **A folder changed while it is read, on macOS and Windows.** On Linux a folder of the
+  channel is held open while a file in it is looked at, opened or written. Node has no such
+  way elsewhere: there the folder is looked at before and after.
 
 `sergio init` and `doctor` name a `bunfig.toml`, or a `.env` that names what it may not, in
 the studio folder. They warn, and hold nothing.

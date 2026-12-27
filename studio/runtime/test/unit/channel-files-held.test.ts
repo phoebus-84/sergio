@@ -27,10 +27,12 @@ const outside = () => join(root, "outside");
 
 beforeEach(() => {
   root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "channel-files-held-")));
-  for (const [folder, text] of [[join(channel(), "notes"), "the channel's"], [outside(), PRIVATE]] as const) {
-    fs.mkdirSync(folder, { recursive: true });
-    fs.writeFileSync(join(folder, "one.md"), text);
-    fs.symlinkSync(text, join(folder, "link"));
+  for (const [top, text] of [[join(channel(), "notes"), "the channel's"], [outside(), PRIVATE]] as const) {
+    for (const folder of [top, join(top, "deep")]) {
+      fs.mkdirSync(folder, { recursive: true });
+      fs.writeFileSync(join(folder, "one.md"), text);
+      fs.symlinkSync(text, join(folder, "link"));
+    }
   }
 });
 afterEach(() => {
@@ -99,15 +101,16 @@ describe.skipIf(process.platform !== "linux")("in a folder held open", () => {
     expect(itself).toBeGreaterThan(0);
   });
 
-  it("and so is where a link leads", () => {
-    everywhere(read("notes/link"), SWAPS["its folder"]!, (gave, where) => expect(["the channel's", null], where).toContain(gave));
+  it.each(["notes/link", "notes/deep/link", "notes/deep/one.md"])("and so is where a link leads, and what is deeper: %s", (path) => {
+    everywhere(read(path), SWAPS["its folder"]!, (gave, where) => expect(["the channel's", null], where).toContain(gave));
   });
 
-  it("and the engine's file is written in it", () => {
-    const before = files(outside());
-    everywhere(() => putOwn(channel(), "notes/hashes.json", "{}"), SWAPS["its folder"]!, (_, where) => expect(files(outside()), where).toEqual(before));
-    expect(fs.readFileSync(join(channel(), "notes", "hashes.json"), "utf-8")).toBe("{}");
-    expect(fs.readdirSync(join(channel(), "notes")).sort()).toEqual(["hashes.json", "link", "one.md"]);
+  it.each(["notes", "notes/deep"])("and the engine's file is written in it: %s", (folder) => {
+    const outer = () => [...files(outside()), ...files(join(outside(), "deep"))];
+    const before = outer();
+    everywhere(() => putOwn(channel(), `${folder}/hashes.json`, "{}"), SWAPS["its folder"]!, (_, where) => expect(outer(), where).toEqual(before));
+    expect(fs.readFileSync(join(channel(), folder, "hashes.json"), "utf-8")).toBe("{}");
+    expect(fs.readdirSync(join(channel(), folder)).filter((name) => name !== "deep").sort()).toEqual(["hashes.json", "link", "one.md"]);
   });
 });
 

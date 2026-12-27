@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initChannelRepo } from "../../src/channel-repo.js";
@@ -265,10 +265,12 @@ describe("the commit it makes", () => {
     put(join(channel(), "draft.md"), "a draft");
     git(channel(), "add", "draft.md");
     const staged = git(channel(), "ls-files", "--stage");
+    const time = statSync(join(channel(), ".git", "index")).mtimeMs;
     beforeGit("update-ref", `"$git" -C '${channel()}' -c user.name=Bea -c user.email=bea@example.invalid commit-tree -m meanwhile -p HEAD 'HEAD^{tree}' > '${root}/meanwhile'; "$git" -C '${channel()}' update-ref HEAD "$(cat '${root}/meanwhile')"`);
     expect(() => initChannelRepo(channel(), { commit: true, author: AUTHOR })).toThrow(/^git update-ref did not do it/);
     vi.unstubAllEnvs();
     expect(git(channel(), "log", "-1", "--format=%s").trim()).toBe("meanwhile");
+    expect(statSync(join(channel(), ".git", "index")).mtimeMs).toBeLessThanOrEqual(time);
     expect(git(channel(), "ls-files", "--stage")).toBe(staged);
     expect(readdirSync(join(channel(), ".git")).filter((name) => /sergio|lock/.test(name))).toEqual([]);
   });
@@ -302,6 +304,38 @@ describe("the commit it makes", () => {
     for (const name of [gone, alive]) put(join(channel(), ".git", name, "next"), "");
     initChannelRepo(channel(), { commit: true, author: AUTHOR });
     expect(readdirSync(join(channel(), ".git")).filter((name) => name.startsWith("sergio"))).toEqual([alive]);
+  });
+
+  it("the first holds the engine's files as they are now, also one that was staged before, and none half written", () => {
+    git(channel(), "init", "-q");
+    put(join(channel(), ".gitignore"), "assets/\n.cache/\n");
+    initChannelRepo(channel());
+    git(channel(), "add", "media.lock.jsonl");
+    put(join(channel(), "assets", "sky.png"), "a sky");
+    put(join(channel(), ".media.lock.jsonl.1.2.sergio-write"), "half");
+    expect(initChannelRepo(channel(), { commit: true, author: AUTHOR }).uncommitted).toEqual([]);
+    expect(git(channel(), "show", "HEAD:media.lock.jsonl")).toBe(readFileSync(join(channel(), "media.lock.jsonl"), "utf-8"));
+    expect(names()).toEqual([".gitattributes", ".gitignore", "channel.json", "media.lock.jsonl"]);
+  });
+
+  it("the first runs no filter for what is staged, not for a file changed as it was", () => {
+    git(channel(), "init", "-q");
+    git(channel(), "add", "channel.json");
+    const when = new Date(Math.floor(Date.now() / 1000) * 1000 - 60_000);
+    for (const at of ["channel.json", ".git/index"]) utimesSync(join(channel(), at), when, when);
+    filtered();
+    config("filter.x.clean", program);
+    expect(initChannelRepo(channel(), { commit: true, author: AUTHOR }).commit).not.toBeNull();
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  it("leaves to the person what they changed of a file the last commit has", () => {
+    put(join(channel(), ".gitignore"), "assets/\n");
+    repository();
+    rmSync(join(channel(), ".gitignore"));
+    initChannelRepo(channel()); // written again, by a run that commits nothing
+    initChannelRepo(channel(), { commit: true, author: AUTHOR });
+    expect(git(channel(), "show", "HEAD:.gitignore")).toBe("assets/\n");
   });
 
   it("and what it does not hold of the engine's own files is said, in every run", () => {
@@ -589,7 +623,26 @@ describe("a repository is all in the channel's own .git, or is refused as it was
   });
 });
 
-it("a git of another person's repository stays refused, in git's words", { skip: process.getuid?.() !== 0 }, () => {
+it.each([["2.30.9", true], ["1.99.0", true], ["2.31.0", false], ["3.0.0", false]])("git %s is refused, before anything is written: %s", (version, refused) => {
+  const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf-8" }).trim();
+  put(join(root, "bin", "git"), `#!/bin/sh\ncase " $* " in *" version "*) echo 'git version ${version}' ;; *) exec '${real}' "$@" ;; esac\n`);
+  chmodSync(join(root, "bin", "git"), 0o755);
+  vi.stubEnv("PATH", `${join(root, "bin")}:${process.env.PATH}`);
+  if (refused) {
+    expect(() => initChannelRepo(channel())).toThrow(/^git \d+\.\d+ is older than 2\.31, the first the engine runs in a library: install a newer one/);
+    expect(readdirSync(channel()).sort()).toEqual(["assets", "channel.json"]);
+  } else expect(initChannelRepo(channel()).media.files).toBe(1);
+});
+
+/** git refuses a repository of another owner from 2.35.2 on, and in the versions before that were mended for it. */
+const mindsOwner = () => {
+  const own = join(root, "owned");
+  git(root, "init", "-q", own);
+  execFileSync("chown", ["-R", "65534:65534", own]);
+  return spawnSync("git", ["-C", own, "rev-parse", "--git-dir"], { encoding: "utf-8" }).stderr.includes("dubious ownership");
+};
+it("a git of another person's repository stays refused, in git's words (where this git refuses one)", { skip: process.getuid?.() !== 0 }, (context) => {
+  if (!mindsOwner()) context.skip(`git ${major}.${minor} here refuses no repository of another person's`);
   repository();
   execFileSync("chown", ["-R", "65534:65534", channel()]);
   const before = readdirSync(channel());
