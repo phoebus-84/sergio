@@ -52,13 +52,13 @@ async function studio() {
   cleanups.push(() => gateway.stop());
   const events: GatewayEvent[] = [];
   gateway.events.bus.subscribe({ send: (event) => events.push(event), close: () => {}, isAlive: () => true });
-  const send = async (method: "GET" | "PUT" | "POST", url: string, body?: unknown, by: "person" | "agent" = "person") => {
-    const response = await gateway.app.inject({ method, url, headers: { authorization: `Bearer ${by === "person" ? operator : token}` }, ...(body === undefined ? {} : { payload: body as object }) });
+  const send = async (method: "GET" | "PUT" | "POST", url: string, body?: unknown, by: "person" | "agent" = "person", step?: string) => {
+    const response = await gateway.app.inject({ method, url, headers: { authorization: `Bearer ${by === "person" ? operator : token}`, ...(step ? { "x-correlation-id": step } : {}) }, ...(body === undefined ? {} : { payload: body as object }) });
     return { status: response.statusCode, body: response.json() };
   };
   /** A manifest route's answer or refusal, held to its definition. */
-  const ask = async (method: "GET" | "PUT", level: keyof typeof ROUTE_OF, url: string, body?: unknown, status = 200, by: "person" | "agent" = "person") => {
-    const answer = await send(method, url, body, by);
+  const ask = async (method: "GET" | "PUT", level: keyof typeof ROUTE_OF, url: string, body?: unknown, status = 200, by: "person" | "agent" = "person", step?: string) => {
+    const answer = await send(method, url, body, by, step);
     expect(answer.status, `${method} ${url}: ${JSON.stringify(answer.body)}`).toBe(status);
     // No answer says where the library is on the machine.
     expect(JSON.stringify(answer.body)).not.toContain(root);
@@ -158,6 +158,19 @@ describe("a series' approach changed", () => {
     expect((await s.ask("GET", "episode", `${EPISODE}/manifest`)).approach.sound).toEqual(FROM_SERIES.sound);
     // The episode's own journal has none of it.
     expect(s.history()).toEqual([]);
+  });
+
+  it("is a line of the step its request names, and the line that makes the file has no undo", async () => {
+    const s = await studio();
+    await s.make();
+    rmSync(join(s.series, "series.json"));
+    const steps = ["edit_01KCAW2Q0000000000000000G2", "edit_01KCAW2Q0000000000000000G3"];
+    for (const [i, step] of steps.entries()) await s.ask("PUT", "series", `${SERIES}/manifest`, { set: { approach: { direction: `Take ${i}.` } } }, 200, "person", step);
+    const { entries } = (await s.send("GET", `${SERIES}/journal?own=true`)).body;
+    expect(entries).toMatchObject([
+      { event: { correlationId: steps[1], data: { change: "written", path: "series.json" } }, undo: { method: "POST" } },
+      { event: { correlationId: steps[0], data: { change: "created", path: "series.json" } }, undo: null },
+    ]);
   });
 
   it("is not written through a link to a record only the engine writes, whoever asks", async () => {

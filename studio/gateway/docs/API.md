@@ -533,7 +533,7 @@ film's routes. A name that is no unit's is `400 BAD_REQUEST`, `UNIT_NAME`
 |---|---|
 | `POST …/episodes` | An episode, made once, as a channel and a series are: `EpisodeCreation`, `{ title, slug?, description?, request?, pipeline?, approach? }`. `slug` left out is made from the title; `request` is the words it is asked for with, written in `artifacts/episode-request.md`; `pipeline` is the text of its own `pipeline.yaml`, when it is not to run its series'; `approach`, its own parts of how it is made (below). `201 EpisodeCreated`: `{ kind, channel, series, episode, createdFiles, styleNotApplied? }`, `episode` as the listing gives it, `styleNotApplied` when which style it reads could not be noted, the library being busy. `400 bad-slug` or `bad-input` with `details.field` (a field that is none of these, a title no name can be made of, a pipeline that is not found); `404 CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND`; `409 name-taken` (`takenBy`: `episode` or `folder`); `403 outside-library`; `500 write-failed`. Journaled in the episode as `unit-created`, said as `workspace` `unit-created` |
 | `GET` · `PUT …/episodes/:episode/manifest` | The episode's own record · `EpisodeManifestChange`, `{ set?: { title?, description?, approach? }, expectedHash? }`. Both answer `EpisodeManifestAnswer`: `{ unit, level, title, description, manifest, identity, approach, approachUnread, problems, problemsLeft, hash }`: what the listing calls it by, `episode.json` and `episode.yaml` whole, and in `problems` each file that is `missing`, `unreadable` or `differs` from `episode.json`. A change is written in every file that says the title or the description (`episode.json`, `episode.yaml`, `.workspace/metadata.json`), making those missing that have some of it to say; a title nobody gave stays missing; with `expectedHash`, only when none of the three moved since, else `409 revision-conflict` and nothing written. `422 bad-manifest` for an `episode.json` that does not parse. Journaled as `manifest-changed`, said as `pipeline` `unit.manifest-changed`, when what the episode is called or about changed; like a film's manifest, what was there is not kept, and its entry has no `undo` |
-| `GET` · `PUT …/manifest` | The series' own record, `series.json`, with how its episodes are meant to be made · `SeriesManifestChange`, `{ set?: { approach }, expectedHash? }`, which changes that alone. Both answer `SeriesManifestAnswer`: `{ unit, level, title, description, manifest, approach, approachUnread, problems, problemsLeft, hash }`. With `expectedHash`, only when the file has not moved since, else `409 revision-conflict`; without, a change that finds it moved is made again on what is there. A change is a line of the series' own journal (`GET …/journal?own=true`), `file-changed` of `series.json`, with its `undo`. `409 FILE_BUSY` (retryable); `422 bad-manifest` for a `series.json` that cannot be read, or an approach that would not hold |
+| `GET` · `PUT …/manifest` | The series' own record, `series.json`, with how its episodes are meant to be made · `SeriesManifestChange`, `{ set?: { approach }, expectedHash? }`, which changes that alone. Both answer `SeriesManifestAnswer`: `{ unit, level, title, description, manifest, approach, approachUnread, problems, problemsLeft, hash }`. With `expectedHash`, only when the file has not moved since, else `409 revision-conflict`; without, a change that finds it moved is made again on what is there. A change is a line of the series' own journal (`GET …/journal?own=true`), `file-changed` of `series.json`, with its `undo`, except the line that makes the file (`change` `created`), whose `undo` is null. `409 FILE_BUSY` (retryable); `422 bad-manifest` for a `series.json` that cannot be read, or an approach that would not hold |
 | `GET` · `PUT /api/channels/:channel/manifest` | `400 bad-unit`, always: a channel has no approach, each of its series says its own |
 | `GET …/waiting` | `SeriesWaiting`: `{ channel, series, waiting, next, episodesRead, unread }`: each stage of each episode that waits for a person, by the episodes' names, with `unit`, `ref`, `kind`, `source`, `since`, `stage` (as the status route gives it to the caller, `reviewOf` with it), `request` and `rejection`. `kind`, the same whoever asks: `review`; `attendance` (only a person may take it, stale or not, and no other stage comes first); `holder` (a person has claimed it); `retry-limit`; `budget`. A layout sheet to sign is a `review` with `source: "files"`; so is an episode's spec asked, sent back or changed since (`stage.review`), whose `since` is when it was asked or sent back, null otherwise. `limit` 1 to 200, 50 by default; `after`, what `next` named: a call reads at most 200 episodes, so a short page can have a `next`. `review.requested`, `review.answered`, `review.invalidated` and the stages' events say when to ask again |
 | `GET …/journal` | `SeriesJournal`: `{ channel, series, entries, earlier, unread, malformed, unfinished }`: the journal of the series' own files and its episodes' as one list, newest first by event id, each entry with its `unit` and `level` (`<channel>/<series>/_` and `series` for the series itself), paged and with `undo` as a film's; `limit`, `before`, `type` and `correlationId`; `own=true` for the series' own lines alone |
@@ -1051,8 +1051,8 @@ nothing is written; where it could not be written after, what was there is back,
 record was not where it could not be put back. A `200` or a `201` says that both are written.
 
 The agent's credential is refused `403 operator` (`FileRefusal`) what is a person's: a film unit's
-`artifacts/cut-record.json`, a reference picture's record, a `settings.yaml` that would change
-`agent.mode`, by any path that leads there; `film.yaml` made or removed in a project that is there; a
+`artifacts/cut-record.json`, a reference picture's record, a unit's review thread
+(`reviews/<id>.json`), a `settings.yaml` that would change `agent.mode`, by any path that leads there; `film.yaml` made or removed in a project that is there; a
 unit that holds a cut's record, or something guarded kept through a link, moved to a place of
 another kind; and a folder moved to where a unit is read with one of these, or a record of the
 engine's, in it. The message says what to do instead.
@@ -1585,10 +1585,25 @@ by a client with `validateReviewThread` from
 |---|---|
 | `GET …/episodes/:episode/reviews` | `ReviewThreadList`: `{ threads }`, the unit's threads and those written where threads went before layout 2, each once. A file of `reviews/` that is not a thread is not listed |
 | `GET …/reviews/:threadId` | `ReviewThread`; `404 THREAD_NOT_FOUND` for none by that id, `500 INTERNAL` for a file that is there and is not a thread |
-| `POST …/reviews` | `{ anchor, body? }` · `201` `ReviewThread`, with one `operator` message `open` when there is a body; a unit that is not there is refused 404 (ADR-0079) and nothing is made |
-| `POST …/reviews/:threadId/messages` | `{ author, body, status?, agentStatus? }` · `201` `ReviewMessageAdded`: `{ thread, message }` |
-| `PATCH …/reviews/:threadId/messages/:messageId` | `{ status?, agentStatus?, body? }` · `ReviewThread`; `404 MESSAGE_NOT_FOUND` |
+| `POST …/reviews` | `{ anchor, body? }` · `201` `ReviewThread`, with one message `open` when there is a body; a unit that is not there is refused 404 (ADR-0079) and nothing is made |
+| `POST …/reviews/:threadId/messages` | `{ body, status?, agentStatus? }` · `201` `ReviewMessageAdded`: `{ thread, message }`. An `author` in the body is taken and ignored |
+| `PATCH …/reviews/:threadId/messages/:messageId` | `{ status?, agentStatus?, body? }` · `ReviewThread`; `404 MESSAGE_NOT_FOUND`; `403 NOT_THE_AUTHOR` for a `body` sent with another credential than its author's: nothing of the request is made |
 | `PATCH …/reviews/:threadId/resolve` | `ReviewThread`, every message `resolved` |
+
+A message is of whoever's credential sent it: `operator`, a person, with the
+operator's key; `pi`, the agent, with the gateway's token. A client that has
+only the token writes as the agent, and what it answers does not call the
+agent, nor does a thread it opens. The words of a message are changed with its author's credential alone;
+`status` and `agentStatus`, and resolving a thread, with either. A message
+keeps the author it was stored with. The thread's file is a
+person's to change, move or delete by the file routes (`403 operator` for the
+agent's credential); a unit renamed or deleted whole takes its threads with it.
+No stage makes one, nor any other person's file or record of the engine's: a
+completion that names one among its `outputs` fails with the reason, and one in a
+folder it names is left out of the take. A take chosen or replaced leaves such a
+file as it is, and the outcome's `reason` says which. A render that a golden
+reference names is put back with its take as any file of it, and is not taken away
+for a take that does not have it.
 
 A thread is `{ id, anchor, episodeSlug, messages, createdAt, updatedAt }`:
 `anchor` is a string, `<kind>/<target>` (`render/<file>`, `script/scene-3`,
@@ -2206,6 +2221,7 @@ Uploads are multipart and capped on their own.
 | `SERIES_NOT_FOUND` · `SCENE_NOT_FOUND` | 404 | A series, or a film's scene, that is not there (#200) |
 | `EPISODE_NOT_FOUND` · `SHOT_NOT_FOUND` | 404 | An episode, or a scene's shot, that is not there (#200) |
 | `THREAD_NOT_FOUND` · `MESSAGE_NOT_FOUND` | 404 | A review thread, or a message of one, that is not there, with `details.threadId` (and `details.messageId`) |
+| `NOT_THE_AUTHOR` | 403 | Other words for a message of a review thread, with another credential than its author's, with `details.threadId` and `details.messageId` |
 | `TOO_MANY_REQUESTS` | 429 | Asked too often; `retryable` |
 | `VALIDATION` | 400 | Request body/param validation failure |
 | `BAD_REQUEST` | 400 | Invalid request (e.g. path outside library roots, a body that is not JSON; a film's shot named without its scene, with `details.reason: "SHOT_OUTSIDE_SCENE"`); also any other 4xx a refusal carries, with that status |

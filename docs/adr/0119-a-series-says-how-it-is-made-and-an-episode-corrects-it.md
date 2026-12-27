@@ -57,7 +57,8 @@ episode's stages told it anything of the kind.
   changes the approach alone) goes through the history function as its files do from the file
   routes: under the file's lock against every process, what it replaces kept. It is a line of the series' own
   journal ([ADR-0118](0118-a-series-and-a-channel-have-a-history-of-their-own-files.md)): `file-changed`
-  of `series.json`, with whose credential asked and its undo, as any file of a series. An episode's
+  of `series.json`, with whose credential asked and its undo, except the line
+  that makes the file (`created`), as any file of a series. An episode's
   has no undo, as no change of its record has (ADR-0098). Two changes at once, neither naming a state, both hold:
   the later is made again on what the earlier wrote.
 - **Who may write is as for a film**: a person, and the agent through its tool, which is told to
@@ -87,6 +88,8 @@ episode's stages told it anything of the kind.
 - That is how a record is read. It is written by its path, as every file of the library is, and so
   where that leads at that moment. Holding a write as a read is held belongs to the step on files
   that are not regular ones.
+- The agent's credential can put back an earlier `series.json`, a person's change of the approach
+  included, as it can any file of a level; only the undo of a whole step is a person's alone.
 
 ## Left open
 

@@ -84,6 +84,14 @@ describe("a route writes inside the unit", () => {
     symlinkSync(outside, join(episode(), "reviews"), "dir");
     const thread = await ask("POST", `${EPISODE}/reviews`, { anchor: "script", body: "Look here" });
     expect(thread).toMatchObject({ status: 409, body: { error: "outside" } });
+    // Nor changes one that is there.
+    const theirs = JSON.stringify({ id: "t1", anchor: "script", episodeSlug: "a/b/c", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", messages: [{ id: "m1", author: "pi", body: "Look", timestamp: "2026-01-01T00:00:00.000Z", status: "open" }] });
+    writeFileSync(join(outside, "t1.json"), theirs);
+    for (const [method, path, body] of [["PATCH", "/messages/m1", { status: "resolved" }], ["PATCH", "/resolve", undefined], ["POST", "/messages", { body: "More" }]] as const) {
+      expect(await ask(method, `${EPISODE}/reviews/t1${path}`, body), path).toMatchObject({ status: 409, body: { error: "outside" } });
+    }
+    expect(readFileSync(join(outside, "t1.json"), "utf-8")).toBe(theirs);
+    rmSync(join(outside, "t1.json"));
     symlinkSync(join(outside, "pipeline.yaml"), join(shot(), "pipeline.yaml"));
     expect(await ask("PUT", "/api/films/tide/units/010-shore/010-sky/control", { pipeline: "shot" })).toMatchObject({ status: 409, body: { error: "outside" } });
     expect(readdirSync(outside)).toEqual([]);
