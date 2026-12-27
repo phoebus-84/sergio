@@ -336,6 +336,18 @@ describe("a series' journal and its episodes'", () => {
     expect(entries.at(-1)).toMatchObject({ undo: null, noLongerKept: { droppedAt: expect.any(String) } });
   });
 
+  it("a channel and a series made with a style begin with an empty history", async () => {
+    const s = await studio();
+    const style = listStyles(s.root, {}).find((one) => !one.levels || (one.levels.includes("channel") && one.levels.includes("series")))!;
+    await s.ask("POST", "/api/channels", { slug: "bay", title: "Bay", style: style.id }, { status: 201 });
+    await s.ask("POST", "/api/channels/bay/series", { slug: "fog", title: "Fog", style: style.id }, { status: 201 });
+    expect(existsSync(join(s.root, "bay/series/fog/style/style.yaml"))).toBe(true);
+    expect((await s.ask("GET", "/api/channels/bay/journal")).entries).toEqual([]);
+    // What is asked of a style in a request never says that its level is being made.
+    await s.ask("POST", "/api/style/bay/fog", { style: style.id, replace: true, withItsLevel: true }, { status: 201 });
+    expect((await s.ask("GET", "/api/channels/bay/series/fog/journal")).entries.length).toBeGreaterThan(0);
+  });
+
   it("a film has no such address: it has the film's", async () => {
     const s = await studio((root) => createFilm(root, { slug: "shore", title: "Shore" }) as never);
     for (const route of ["journal", "space"]) await s.ask("GET", `/api/channels/shore/${route}`, undefined, { status: 404 });

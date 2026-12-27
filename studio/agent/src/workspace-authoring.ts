@@ -146,7 +146,8 @@ async function makeWhole(root: string, dir: string, files: readonly [relative: s
       for (const relative of folders) made.push(await writePlace(root, root, path.join(dir, relative)));
       isOne = places[0]![1];
       // What a channel or a series that was there lacked is a change of it; one made here begins with an empty history.
-      const inGo = <T>(work: () => T) => (existsSync(isOne) && !mine ? keptInOneGo(root, dir, ["."], work) : inOneGo(root, work));
+      const isLacking = existsSync(isOne) && !mine && places.some(([, place]) => !existsSync(place));
+      const inGo = <T>(work: () => T) => (isLacking ? keptInOneGo(root, dir, ["."], work) : inOneGo(root, work));
       const there = await inGo(() => {
         refuseLinkToNothing(root, dir);
         const present = existsSync(isOne);

@@ -152,6 +152,13 @@ it("a channel or a series made by its tool, with a style or not, begins with an 
   await run("pva_create_series", { channel: "bay", slug: "fog", title: "Fog", description: "Fog.", style: style!.id });
   expect(existsSync(join(root, "bay/series/fog/style/STYLE.md"))).toBe(true);
   expect([linesOf("bay"), linesOf("bay/series/fog")]).toEqual([[], []]);
+  // Asked again it changes nothing, and what it had lost is put back as a change.
+  const again = () => run("pva_create_series", { channel: "bay", slug: "fog", title: "Fog", description: "Fog." });
+  await again();
+  expect(linesOf("bay/series/fog")).toEqual([]);
+  rmSync(join(root, "bay/series/fog/series.md"));
+  await again();
+  expect(linesOf("bay/series/fog").map(({ data }) => [data.path, data.fromNothing])).toEqual([["series.md", true]]);
 });
 
 it("in a film the same tools write what they wrote, and its journal says no more than it did", async () => {
