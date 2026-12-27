@@ -17,6 +17,7 @@ import { appendJournalEvent, buildJournalEvent, parseJournal } from "@studio/con
 import { validateSeriesAnswer } from "@studio/contracts/src/series-answers.mjs";
 import { validateUnitSpace } from "@studio/contracts/src/unit-space-answers.mjs";
 import { validateGenerations } from "@studio/contracts/src/generations.mjs";
+import { markCache } from "@studio/contracts/src/cache-mark.mjs";
 import { loadConfig } from "../src/config/index.js";
 import { resolveOperatorKey, resolveToken } from "../src/auth/index.js";
 import type { GatewayEvent } from "../src/events/bus.js";
@@ -399,6 +400,8 @@ describe("a series' journal and its episodes'", () => {
     const s = await studio();
     // What a freeing of the series, or of the channel, would take whatever its age: a section's file, with its record.
     const hash = createHash("sha256").update("opening").digest("hex");
+    // In an episode the engine has marked as its own (ADR-0117): the record of another names no file.
+    await markCache(s.root, s.episode);
     const files = { "output/sections/opening.mp4": "opening", [`.cut/sections/opening~${hash.slice(0, 16)}.json`]: JSON.stringify({ apiVersion: "studio.video/v1alpha1", kind: "SectionRender", section: "opening", file: { path: "output/sections/opening.mp4", bytes: 7, hash: `sha256:${hash}` } }) };
     for (const [name, content] of Object.entries(files)) {
       mkdirSync(join(s.episode, name, ".."), { recursive: true });
