@@ -11,6 +11,7 @@ import { CodexSessionManager } from "./rpc/codex-manager.js";
 import { agentGatewayUrl, type AgentGateway } from "./rpc/client.js";
 import { agentBackendFrom, type AgentSessionManager } from "./rpc/agent-sessions.js";
 import { registerRequestKeys } from "./requests/keys.js";
+import { registerOneAnswer } from "./requests/one-answer.js";
 import { registerPersonWrites } from "./journal/person-writes.js";
 import { TurnKeeper, type TurnFiles } from "./rpc/turn-files.js";
 import { WorkspaceWatcher } from "./events/watcher.js";
@@ -177,6 +178,8 @@ export async function createGateway(
     for (const method of [route.method].flat()) routes.push({ method, url: route.url, ...(body ? { body } : {}) });
   });
 
+  // One answer to a request, its connection there or not: before any other hook of an answer (ADR-0124).
+  registerOneAnswer(app);
   // Every refusal says the id its request sent, or the one made for it,
   // whatever built it (ADR-0079).
   app.addHook("onSend", async (request, reply, payload) => withRequestCorrelation(request, reply, payload));
