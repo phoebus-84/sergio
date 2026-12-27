@@ -62,7 +62,8 @@ empty. A folder something else wrote into stays, and the refusal names it.
   `existingFiles` for a film that is there, which is the tools' rule on a
   route. A route that makes a film should refuse a taken name as these two
   do. That is left to a follow-up, because it changes an answer clients read
-  today.
+  today. (Done by [ADR-0125](0125-making-a-unit-takes-a-request-key.md), for a
+  scene and a shot too.)
 - Also left to a follow-up:
   - The tools apply a style after making a unit, and do not check it first.
     When it fails, they do not take the unit back.

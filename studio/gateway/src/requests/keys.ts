@@ -1,5 +1,6 @@
 // ---------------------------------------------------------------------------
-// A request that starts paid or long work is made once (ADR-0103, #333)
+// A request that starts paid or long work, or makes a unit, is made once
+// (ADR-0103, #333; ADR-0125)
 // ---------------------------------------------------------------------------
 // A request can reach the gateway twice and be sent once: a browser's network
 // stack sends it again when a connection is cut before any of the answer came,
@@ -21,13 +22,17 @@
 //    While that one lives, another on the library says to wait. Once it is gone
 //    the key stays taken: a repeat is told what is known of the work, and that a
 //    new key may pay twice.
-//  - What started nothing gives the key back.
+//  - What started nothing gives the key back. But a refusal to make a unit is
+//    kept, as the unit's answer is: its first request can come late, and makes
+//    nothing that its repeat was told is not made.
 //
 // The keys are in the folder of the level whose work they started, `.requests`,
 // one of the engine's own (contracts engine-folder.mjs: a link there is
 // refused), a file a key, named by its hash: so looking one up costs the same
 // among any number, and they go where the unit goes and when it goes. Those
-// older than 30 days are let go, but for the level's latest 1000. The key
+// older than 30 days are let go, but for the level's latest 1000. Those of the
+// makings of units are at the library's top, whatever they were to be made in:
+// one key is one making's, and what it is to be in may not be there. The key
 // itself is written nowhere, logged nowhere and said in no answer: a client
 // may have made it of something it should not.
 // ---------------------------------------------------------------------------
@@ -42,7 +47,7 @@ import { EngineFolderRefused, engineFolder, makeEngineFolder } from "@studio/con
 import { REQUESTS_DIR } from "@studio/contracts/src/engine-records.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
 import { AGENT_SESSION_PATH, SELF, UnitNameError, workspacePath } from "@studio/contracts/src/layout.mjs";
-import { REPLAYED_HEADER, REQUEST_KEY_HEADER, REQUEST_KEY_ROUTES, isRequestKey } from "@studio/contracts/src/request-key.mjs";
+import { REPLAYED_HEADER, REQUEST_KEY_HEADER, REQUEST_KEY_ROUTES, UNIT_MAKING_ROUTES, isRequestKey } from "@studio/contracts/src/request-key.mjs";
 import { isWriteTemporary, temporaryFor } from "@studio/contracts/src/write-temporary.mjs";
 import type { RequestKeyErrorCode, RequestKeyRefusal, RequestStarted } from "@studio/contracts/bindings/ts/gateway-error.ts";
 import { ErrorCode, refuse as refuseInOneShape } from "../errors/index.js";
@@ -53,7 +58,6 @@ const UNIT = `${SERIES}/episodes/:episode`;
 const FILM_UNIT = "/api/films/:film/units/:scene/:shot";
 const FILE = "changes the level's files at once and spends nothing; what it replaces is kept, and a name taken is refused";
 const DECISION = "writes a decision, which the state it is about holds: the same one again changes nothing that runs";
-const MADE_ONCE = "makes a unit once (ADR-0083): a repeat is refused, its name taken";
 const EVALUATES = "evaluates a piece in moments and writes nothing";
 const STYLE = "writes a style's files at once and spends nothing";
 
@@ -62,13 +66,6 @@ const atEach = (tail: string, why: string) => Object.fromEntries([UNIT, SERIES, 
 
 /** The other routes that are posted to, and why a repeat of each starts no second piece of paid or long work. */
 export const LEFT_OUT: Readonly<Record<string, string>> = {
-  "POST /api/channels": MADE_ONCE,
-  [`POST ${CHANNEL}/series`]: MADE_ONCE,
-  [`POST ${SERIES}/episodes`]: MADE_ONCE,
-  "POST /api/films": MADE_ONCE,
-  "POST /api/films/:film/scenes": MADE_ONCE,
-  "POST /api/films/:film/scenes/:scene/shots": MADE_ONCE,
-  [`POST ${UNIT}/init`]: "makes an episode, and leaves one that is there as it is",
   ...Object.fromEntries([CHANNEL, SERIES, UNIT].flatMap((level) => [
     ...["files", "upload", "move", "revisions/restore"].map((tail) => [`POST ${level}/${tail}`, FILE]),
     [`POST ${level}/music/check`, EVALUATES],
@@ -104,6 +101,10 @@ export const LEFT_OUT: Readonly<Record<string, string>> = {
   "POST /api/library/signatures": "signs addresses, and writes nothing",
 };
 
+/** The routes that make a unit. */
+const MAKES = new Set(UNIT_MAKING_ROUTES);
+const INIT = `POST ${UNIT}/init`;
+
 /** The stage of a run of the whole pipeline: whichever it comes to. */
 export const EVERY_STAGE = "*";
 
@@ -132,7 +133,8 @@ const ASK_AGAIN_SECONDS = 5;
 
 /** What a request had started, or was about to, by its route: a record that a repeat can be told of. */
 export interface Started {
-  what: "message" | "run" | "stage" | "footage";
+  what: "message" | "run" | "stage" | "footage" | "unit";
+  /** Of a unit, its names with `/` between. */
   id: string;
 }
 
@@ -215,6 +217,18 @@ export async function workStarted(request: FastifyRequest, started?: Started): P
   if (!key) return;
   key.began = true;
   await workStarts(request, started);
+}
+
+/**
+ * Say that nothing is left of what was noted as about to start: a failure (500)
+ * after this frees the key, and the same request starts it anew. Only where
+ * that is certain, as of a unit that is made whole or not at all.
+ */
+export function workLeftNothing(request: FastifyRequest): void {
+  const key = taken.get(request);
+  if (!key) return;
+  key.begins = false;
+  key.started = [];
 }
 
 const hash = (...parts: string[]): string => {
@@ -373,12 +387,14 @@ async function recordOfUnit(file: string): Promise<{ lines: Record<string, unkno
 }
 
 /** What the unit's records say became of what a request had started. */
-async function whatBecameOf(level: string, { started, takenAt }: Kept): Promise<RequestStarted[]> {
+async function whatBecameOf(level: string, { route, started, takenAt }: Kept): Promise<RequestStarted[]> {
   // Runs and stages are a unit's, and its journal says what became of them. A channel's or a series' request starts neither: theirs is not read.
   const journal = started.some(({ what }) => what === "run" || what === "stage") ? await recordOfUnit(join(level, JOURNAL_RELATIVE_PATH)) : { lines: [], whole: true };
   const became: RequestStarted[] = [];
   for (const { what, id } of started) {
     if (what === "footage") became.push({ what, id, state: "completed" });
+    // Whole or not at all, but for an episode the runtime makes file by file.
+    if (what === "unit") became.push({ what, id, state: await isUnitThere(level, id).then((there) => (!there ? "not-started" : route === INIT ? "not-known" : "completed"), () => "not-known" as const) });
     if (what === "run") {
       const line = journal.lines.find((event) => event.type === "tool-run" && (event.data as { correlationId?: unknown }).correlationId === id);
       became.push({ what, id, state: line ? (line.data as { outcome: "completed" }).outcome : "not-known" });
@@ -405,6 +421,17 @@ async function whatBecameOf(level: string, { started, takenAt }: Kept): Promise<
   return became;
 }
 
+/** Whether a unit is in the library, by its names with `/` between. */
+async function isUnitThere(root: string, id: string): Promise<boolean> {
+  const [channel, series, episode] = id.split("/");
+  try {
+    return (await stat(workspacePath(root, { channel, series, episode }))).isDirectory();
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return false;
+    throw error;
+  }
+}
+
 /** How the turn a person's message began ended, by the session's record: the first turn open is the one an end ends (ADR-0064). */
 function turnOf(entries: Record<string, unknown>[], message: string): RequestStarted["state"] {
   const open: unknown[] = [];
@@ -419,13 +446,27 @@ function turnOf(entries: Record<string, unknown>[], message: string): RequestSta
 }
 
 /** Whether what a request was answered leaves its key taken. */
-function keeps(key: Taken, status: number): boolean {
+function keeps(key: Taken, { status, body }: Answer): boolean {
+  if (MAKES.has(key.route) && status >= 400 && status < 500) return !isRetryable(body);
   return key.began || status < 400 || (key.begins && status >= 500 && status !== 503);
 }
 
+/** Whether a refusal says that the same request may succeed later. */
+function isRetryable(body: string): boolean {
+  try {
+    return (JSON.parse(body) as { retryable?: unknown } | null)?.retryable === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Where a unit asked for is read: the listing it is in, its film's tree, or the episode begun. */
+const madeAt = (path: string): string => path.replace(/^(\/api\/films\/[^/]+)\/scenes(\/.*)?$/, "$1/tree").replace(/\/init$/, "/manifest");
+
 /** Where a client reads what a route's work made, for an answer that is not kept: from the address it was asked at. */
-function readAt(request: FastifyRequest, { started }: Kept): string {
+function readAt(request: FastifyRequest, { route, started }: Kept): string {
   const path = request.url.split("?", 1)[0]!;
+  if (MAKES.has(route)) return madeAt(path);
   const run = started.find(({ what }) => what === "run");
   if (run) return `${path}/${run.id}`;
   if (path.endsWith("/agent/messages")) return path.replace(/messages$/, "session");
@@ -479,8 +520,9 @@ export function registerRequestKeys(app: FastifyInstance, { root }: { root: stri
     return reply.send(body);
   };
 
-  /** The folder of the level a request is of, when it is there: one that is not is its route's to refuse. */
-  const levelOf = async (request: FastifyRequest): Promise<string | null> => {
+  /** The folder of the level a request is of, when it is there: one that is not is its route's to refuse. The library's own for one that makes a unit. */
+  const levelOf = async (request: FastifyRequest, route: string): Promise<string | null> => {
+    if (MAKES.has(route)) return root;
     const { film, scene, shot, channel, series, episode } = request.params as Record<string, string | undefined>;
     try {
       const at = workspacePath(root, film === undefined ? { channel, series, episode } : { channel: film, series: scene ?? SELF, episode: shot ?? SELF });
@@ -498,7 +540,7 @@ export function registerRequestKeys(app: FastifyInstance, { root }: { root: stri
     if (!isRequestKey(key)) {
       return refuse(reply, 400, "REQUEST_KEY_MALFORMED", `The ${REQUEST_KEY_HEADER} is not one this gateway takes: 16 to 128 letters, digits, \`.\`, \`_\`, \`:\` and \`-\`, made once for one piece of work, as a UUID is. Nothing was started.`);
     }
-    const level = await levelOf(request);
+    const level = await levelOf(request, route);
     if (level === null) return;
 
     let asked: string;
@@ -555,9 +597,11 @@ export function registerRequestKeys(app: FastifyInstance, { root }: { root: stri
         }
         const started = before ? await whatBecameOf(level, before) : [];
         // Known only where the work is noted before it starts: a record says so, or there is none that it was about to.
+        const unit = started.find(({ what }) => what === "unit");
         const work = before && (!before.begins || (started.length > 0 && started.every(({ state }) => state === "not-started"))) ? "not-begun" : "not-known";
         return refuse(reply, 409, "REQUEST_KEY_UNANSWERED", `A request with this ${REQUEST_KEY_HEADER} was taken${before ? ` at ${before.takenAt}` : ""}, and its answer is not known: the gateway that took it is gone, or could not write it. Nothing was started now, nor will be with this key. ${work === "not-begun"
           ? "Its work had not begun: send a new key to have it done."
+          : unit ? `${unit.id} is ${unit.state === "completed" ? "in the library, made by this request or by another: open it. Nothing more is to be asked for" : "in the library, or was being made: look at it first. A new key makes no second one"}.`
           : "Whether its work was done is not known, and it may have been paid for: look first at what the unit has, and at `details.started`. A new key has the work done again, and may pay for it twice."}`, { ...since, ...(before ? { started } : {}), work });
       } catch (error) {
         end(null);
@@ -580,7 +624,7 @@ export function registerRequestKeys(app: FastifyInstance, { root }: { root: stri
     };
     await key.noted;
     try {
-      if (keeps(key, answer.status)) {
+      if (keeps(key, answer)) {
         const whole = { ...key, answer };
         const text = recordOf(Buffer.byteLength(answer.body) <= MOST_ANSWER ? whole : { ...key, done: answer.status });
         await replace(key.level, key.file, text);

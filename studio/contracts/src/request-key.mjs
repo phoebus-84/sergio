@@ -1,5 +1,6 @@
 // ---------------------------------------------------------------------------
-// The key of a request that starts paid or long work (ADR-0103)
+// The key of a request that starts paid or long work, or makes a unit
+// (ADR-0103, ADR-0125)
 // ---------------------------------------------------------------------------
 // A client makes one key for one piece of work and sends it in a header with
 // the request that starts it. The gateway keeps it with the answer it gave: a
@@ -25,8 +26,24 @@ const CHANNEL = "/api/channels/:channel";
 const SERIES = `${CHANNEL}/series/:series`;
 const UNIT = `${SERIES}/episodes/:episode`;
 
-/** The routes that take a key: each where a repeat is a second piece of paid or long work. */
+/**
+ * The routes that make a unit. A key is one making's, wherever it is asked for:
+ * the same key with another name, parent or kind is refused; and a refusal is
+ * given again as the unit is, but one that is `retryable` (ADR-0125).
+ */
+export const UNIT_MAKING_ROUTES = Object.freeze([
+  "POST /api/channels",
+  `POST ${CHANNEL}/series`,
+  `POST ${SERIES}/episodes`,
+  `POST ${UNIT}/init`,
+  "POST /api/films",
+  "POST /api/films/:film/scenes",
+  "POST /api/films/:film/scenes/:scene/shots",
+]);
+
+/** The routes that take a key: each where a repeat is a second piece of paid or long work, or a second unit. */
 export const REQUEST_KEY_ROUTES = Object.freeze([
+  ...UNIT_MAKING_ROUTES,
   `POST ${UNIT}/agent/messages`,
   `POST ${UNIT}/reviews`,
   `POST ${UNIT}/reviews/:threadId/messages`,

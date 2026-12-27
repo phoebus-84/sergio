@@ -35,7 +35,8 @@ import { JournalReader } from "../journal/reader.js";
 import { makeExecutionService } from "../runtime/service.js";
 import { seriesWaiting } from "../runtime/series-waiting.js";
 import { createEpisode, type EpisodeInput } from "../workspace/create-episode.js";
-import { UnitCreationError } from "../workspace/create-units.js";
+import { notMade, onceMade, unitStarts } from "../requests/making.js";
+import { MadeUnfinished, UnitCreationError } from "../workspace/create-units.js";
 import { isWhole, madeUnpinned } from "../workspace/made-style.js";
 import { FileSystemWorkspaceService, missingIn } from "../workspace/filesystem-service.js";
 import { listedEpisodes } from "../workspace/listed.js";
@@ -65,6 +66,7 @@ function sendError(reply: FastifyReply, error: unknown, root: string): FastifyRe
     if (missing) return refuse(reply, 404, missing, error.message, error.details);
     return refuseCarried(reply, STATUS_OF[error.code] ?? 500, root, error, error.details);
   }
+  if (error instanceof MadeUnfinished) return refuseCarried(reply, 500, root, error, error.details);
   if (error instanceof EpisodeManifestError) return refuseCarried(reply, error.code === "revision-conflict" ? 409 : 422, root, error, error.details);
   throw error;
 }
@@ -86,33 +88,36 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
     const body = request.body ?? {};
     if (typeof body !== "object" || Array.isArray(body)) return refuse(reply, 400, "bad-input", "an episode is made with a body that has a title", { field: "title" });
     try {
-      const made = await createEpisode(root, channel, series, body as EpisodeInput);
+      const made = await createEpisode(root, channel, series, body as EpisodeInput, unitStarts(request));
       const ref: UnitRef = { channel, series, episode: made.slug };
-      // An episode made under a style reads it from the start, as the agent's does (ADR-0054).
-      let unnoted: { styleNotApplied?: StyleNotApplied } = {};
-      try {
-        await syncStylePin(root, ref);
-      } catch (error) {
-        // A library that is busy leaves it made. A style that does not hold, or a place that is not the asker's, does not.
-        const left = error instanceof FilesBusyError ? [] : await made.undo();
-        if (!isWhole(root, made.createdFiles)) {
-          const kept = left.length > 0 ? { left } : {};
-          if (error instanceof DoorRefused) return refuse(reply, 403, error.code, withoutLibraryPlace(error.message, root), { ...error.details, ...kept });
-          request.log.error({ err: error }, "the style pin of a new episode could not be written");
-          throw new UnitCreationError(
-            `the style of its series could not be pinned for ${unitKeyOf(ref)}: ${left.length > 0 ? `what this call wrote was taken back, but ${left.join(", ")} stayed` : "nothing of it was kept"}`,
-            "write-failed", { unit: unitKeyOf(ref), ...kept },
-          );
+      return await onceMade("episode", unitKeyOf(ref), async () => {
+        // An episode made under a style reads it from the start, as the agent's does (ADR-0054).
+        let unnoted: { styleNotApplied?: StyleNotApplied } = {};
+        try {
+          await syncStylePin(root, ref);
+        } catch (error) {
+          // A library that is busy leaves it made. A style that does not hold, or a place that is not the asker's, does not.
+          const left = error instanceof FilesBusyError ? [] : await made.undo();
+          if (!isWhole(root, made.createdFiles)) {
+            const kept = left.length > 0 ? { left } : {};
+            if (error instanceof DoorRefused) return refuse(reply, 403, error.code, withoutLibraryPlace(error.message, root), { ...error.details, ...kept });
+            request.log.error({ err: error }, "the style pin of a new episode could not be written");
+            throw new UnitCreationError(
+              `the style of its series could not be pinned for ${unitKeyOf(ref)}: ${left.length > 0 ? `what this call wrote was taken back, but ${left.join(", ")} stayed` : "nothing of it was kept"}`,
+              "write-failed", { unit: unitKeyOf(ref), ...kept },
+            );
+          }
+          unnoted = { styleNotApplied: madeUnpinned(error, root, unitKeyOf(ref), request.log) };
         }
-        unnoted = { styleNotApplied: madeUnpinned(error, root, unitKeyOf(ref), request.log) };
-      }
-      await journalEdit(root, ref, { type: "unit-created", data: { kind: "episode", title: made.title, origin: originOf(request) } }, request.log, stepOf(request));
-      const answer: EpisodeCreated = {
-        kind: "episode", channel, series, episode: await listing.episodeSummary(root, channel, series, made.slug), createdFiles: made.createdFiles, ...unnoted,
-      };
-      bus?.publish(createEvent("workspace", "unit-created", { kind: "episode", channel, series, episode: made.slug, unit: unitKeyOf(ref) }));
-      return reply.status(201).send(answer);
+        await journalEdit(root, ref, { type: "unit-created", data: { kind: "episode", title: made.title, origin: originOf(request) } }, request.log, stepOf(request));
+        const answer: EpisodeCreated = {
+          kind: "episode", channel, series, episode: await listing.episodeSummary(root, channel, series, made.slug), createdFiles: made.createdFiles, ...unnoted,
+        };
+        bus?.publish(createEvent("workspace", "unit-created", { kind: "episode", channel, series, episode: made.slug, unit: unitKeyOf(ref) }));
+        return reply.status(201).send(answer);
+      });
     } catch (error) {
+      notMade(request, error);
       return sendError(reply, error, root);
     }
   });

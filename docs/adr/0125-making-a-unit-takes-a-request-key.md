@@ -1,0 +1,100 @@
+# ADR-0125: Making a unit takes a request's key, and is made once
+
+## Status
+
+Proposed; accepted when the change that implements it is merged. Extends
+[ADR-0103](0103-a-request-that-starts-paid-work-is-made-once.md) (a request's key) to the routes
+that make a unit, which it had left out, and amends its point 6 for them. Ends the inconsistency
+[ADR-0083](0083-a-route-makes-a-unit-once-a-tool-ensures-one.md) left for a film. Builds on
+[ADR-0098](0098-a-series-and-its-episodes-from-the-application.md) (a unit is built whole and given
+its name in one rename), [ADR-0079](0079-the-gateway-refuses-in-one-shape.md) (its refusals) and
+[ADR-0097](0097-a-unit-is-addressed-by-names-held-in-one-place.md) (a unit's names).
+
+## Context
+
+ADR-0103 left the makings of units without a key: "ADR-0083 makes it once". That is true of what is
+on the disk, and not of what a client knows. A client whose answer was lost, or was a `500`, asked
+again and was told `name-taken`: by its own unit, or by somebody else's? So an application said "not
+created" of a unit that was there, made two after a `500`, and did not see one that came after its
+form was closed. All it could do was look at the library afterwards and guess.
+
+A film, a scene and a shot were not made once either. Their routes ensured them, as the agent's
+tools do: a film that was there, with a file missing, was answered `201` with that one file in
+`createdFiles`, as if this call had made it. And they were made file by file: a disk that refused
+the third left a film with two.
+
+## Decision
+
+1. **The seven routes that make a unit take ADR-0103's key**: a channel, a series, an episode, a
+   film, a scene, a shot, and the episode the runtime begins (`…/episodes/:episode/init`). The
+   contracts name them, `UNIT_MAKING_ROUTES`, and they are among `REQUEST_KEY_ROUTES`.
+
+   *The same rule*: the header, a key's shape, whose it is, the wait for a first request at work, the
+   answer given again to the letter with `Idempotency-Replayed: true`, `422 REQUEST_KEY_REUSED` for
+   another request, what bounds the store. *New* is what follows.
+2. **Their keys are at the library's top, `.requests/`**, not in a level's. ADR-0103 looks a key up
+   where it was sent: the same key sent for another series would have been another key, and made a
+   second unit. Here one key is one making's in the whole library, so another name, another parent or
+   another kind is refused; and there is a place for it when the parent is not there.
+3. **A refusal is kept too, and given again**, but one that is `retryable`, or a `503`. ADR-0103 frees
+   the key of what started nothing, so that a request can be sent again once its cause is mended.
+   For a making that is a harm: the first request can come after its repeat. The repeat was refused,
+   the person was told so and went on; the name was freed meanwhile; then the first arrives, and
+   makes a unit nobody waits for. A client that asks again on purpose after a refusal makes a new key.
+4. **A film, a scene and a shot are made as the others are**: whole, in a hidden folder given its name
+   in one rename, or not at all; and refused, `409 name-taken` with `details.takenBy` and
+   `details.unit`, wherever something has the name, whatever the unit there lacks. **To fill in what a
+   unit lacks is not to make it.** What each is made of is still decided once, in `@studio/film`. A
+   scene that joins a sequence is taken back when its film cannot be told of it.
+5. **What a failure left is known, and said.**
+   - *Before the unit has its name*, nothing of it is there. The key is freed, and the same request
+     with the same key makes the unit. Nothing is finished file by file: a unit half made is a state
+     that does not exist, so nothing has to tell it from one that a person emptied.
+   - *After it*, the unit is there, whole, and something beside it failed. That is `500
+     made-unfinished`, with `details.unit`, `details.kind` and `details.made: true`: it says to open
+     the unit, and is given again. It is a refusal that names the unit rather than a second try at the
+     rest, because a person may be at work in it by then.
+   - *A gateway killed at it* had noted the unit beside the key before making it (`workStarts`). A
+     repeat is `409 REQUEST_KEY_UNANSWERED`, and `details.started` has `{ what: "unit", id, state }`:
+     `completed` when the unit is in the library, made by this request or by another, `not-started`
+     when it is not, where a new key is safe (`details.work: "not-begun"`).
+6. **`init` keeps ensuring.** The runtime finds an episode that is there and changes nothing of it. It
+   answers `200 { ok, data }` and never the `201` of a unit made, so a client can tell. It does not
+   build the episode whole, so one that is there after a kill is `not-known`.
+7. **The agent's tools and the commands have no key.** `pva_create_film`, `pva_create_channel` and the
+   like, and `vpr init`, write in their own process through their own code, and ensure a unit: a second
+   call finds the first's. They share with the routes what a film's unit or an episode is made of, not
+   how it is written. A key means nothing there.
+
+### Two gateways on one library
+
+The store is on the library's disk, so a key taken in one holds in the other, as ADR-0103 has it:
+while the first is at work the other answers `409 REQUEST_KEY_AT_WORK`, `retryable`; once it has
+answered, the other gives that answer. The limit is ADR-0103's too: on another machine an owner is
+thought gone five minutes after its last beat. Two requests *without* a key, or with two, are held by
+the rename alone: one has the name, the other is refused.
+
+## Consequences
+
+- A client sends one key for each press of "New", keeps it until it has an answer, and asks again with
+  it as often as it needs. After any answer, a refusal too, the next press has a new key: an edited
+  form sent with the old one is `422 REQUEST_KEY_REUSED`.
+- **A client that posted a film, a scene or a shot to find it, or to mend it, is refused.** The agent's
+  tools still do both. No route mends a unit's missing scaffold.
+- `existingFiles` in the films' answers is always empty, and stays for clients that read it.
+  `styleNotApplied.code` is no longer `film-exists`.
+- A scene asked for with a sequence that is no name, or a title of it that is too long, is refused
+  before it is made; it was made, and then refused.
+- A unit made and then renamed or deleted is not known to its key: a repeat gets the first answer, of
+  a unit that has moved on. After a kill, one renamed is said not to be there.
+- The runtime may still be at work on an `init` answered `503 RUNTIME_TIMEOUT`, which frees its key.
+  Asked again it finds what the first made.
+- The library's top has a `.requests/`, the engine's own: no listing shows it, no route and no tool
+  reads it, as a level's.
+
+### What is left out
+
+- **Moving, renaming and deleting a unit**, by the routes of a level's files. A repeat finds the name
+  taken or the unit gone, and changes nothing; but a client whose answer was lost cannot tell its own
+  change from another's, which is the same lack.
+- What a character, a style or a cut's document is made by.

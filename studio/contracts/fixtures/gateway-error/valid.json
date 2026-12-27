@@ -18,6 +18,7 @@
   ],
   "RequestStarted": [
     { "what": "stage", "id": "script", "attempt": "lease-1", "state": "completed" },
-    { "what": "run", "id": "run_01KCAW2Q0000000000000000G1", "state": "not-known" }
+    { "what": "run", "id": "run_01KCAW2Q0000000000000000G1", "state": "not-known" },
+    { "what": "unit", "id": "harbour/tides/first-light", "state": "completed" }
   ]
 }

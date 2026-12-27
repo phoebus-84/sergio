@@ -36,10 +36,14 @@ export interface EpisodeCreated {
 }
 
 export type EpisodeCreationRefusal = GatewayError & {
-  error?: "BAD_REQUEST" | "bad-slug" | "bad-input" | "name-taken" | "outside-library" | "write-failed" | "operator" | "ENGINE_RECORD" | "FILE_BUSY" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND";
+  error?: "BAD_REQUEST" | "bad-slug" | "bad-input" | "name-taken" | "outside-library" | "write-failed" | "made-unfinished" | "operator" | "ENGINE_RECORD" | "FILE_BUSY" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND";
   details?: {
     /** With `bad-slug` and `bad-input`: what of the request is refused. */
     field?: string;
+    /** With `made-unfinished`: what `unit` is. */
+    kind?: "episode";
+    /** With `made-unfinished`: `unit` is in the library. */
+    made?: true;
     /** With `name-taken`: an episode the listing shows, or `folder` for anything else at its place. */
     takenBy?: "episode" | "folder";
     level?: "channel" | "series";

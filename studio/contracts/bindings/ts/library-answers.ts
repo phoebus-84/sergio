@@ -347,6 +347,10 @@ export type UnitCreationRefusal = GatewayError & {
     /** With `name-taken`: what the library's listing shows at the name; `folder` for what it does not show (a file, a link, a reserved folder). */
     takenBy?: "channel" | "series" | "film" | "folder";
     level?: "channel";
+    /** With `made-unfinished`: what `unit` is. */
+    kind?: "channel" | "series";
+    /** With `made-unfinished`: `unit` is in the library. */
+    made?: true;
     /** The name refused, or the channel that is not there: `channel` or `channel/series`. */
     unit?: string;
     /** What stayed of the unit, by its place in the library, whenever the call took back what it wrote and could not remove the whole of it because something else wrote into it: after another writer made the same unit (`name-taken`), a write the system refused (`write-failed`), or a style that could not be applied. Absent when nothing stayed. */

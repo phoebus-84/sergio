@@ -23,7 +23,8 @@ import { StyleError, findStyle, type StyleSummary } from "@studio/style";
 import type { ChannelCreated, SeriesCreated } from "../contracts/types.js";
 import { refuse, refuseCarried, withoutLibraryPlace } from "../errors/index.js";
 import { EventBus, createEvent } from "../events/bus.js";
-import { UnitCreationError, createChannel, createSeries, type UnitInput } from "../workspace/create-units.js";
+import { notMade, onceMade, unitStarts } from "../requests/making.js";
+import { MadeUnfinished, UnitCreationError, createChannel, createSeries, type UnitInput } from "../workspace/create-units.js";
 import { TakenBack, applyToMade } from "../workspace/made-style.js";
 
 interface LibraryCreationOptions {
@@ -45,6 +46,7 @@ function sendError(reply: FastifyReply, error: unknown, root: string, details: R
     if (error.code === "no-channel") return refuse(reply, 404, "CHANNEL_NOT_FOUND", error.message, error.details);
     return refuseCarried(reply, STATUS_OF[error.code] ?? 500, root, error, { ...error.details, ...details });
   }
+  if (error instanceof MadeUnfinished) return refuseCarried(reply, 500, root, error, error.details);
   if (error instanceof StyleError) return refuseCarried(reply, STYLE_STATUS[error.code] ?? 422, root, error, details);
   if (error instanceof DoorRefused) return refuse(reply, 403, error.code, withoutLibraryPlace(error.message, root), { ...error.details, ...details });
   throw error;
@@ -86,14 +88,18 @@ export function registerLibraryCreationRoutes(app: FastifyInstance, options: Lib
       const body = (request.body ?? {}) as UnitBody;
       // The name, the title and the pipeline are refused before a style is looked for.
       let chosen: StyleSummary | null = null;
-      const made = await createChannel(root, body, () => {
+      const made = await createChannel(root, body, (unit) => {
         chosen = chosenStyle(root, body.style, body.slug as string, "channel");
+        return unitStarts(request)(unit);
       });
-      const worn = await applyToMade(root, { project: made.slug }, { dir: made.dir, unit: made.slug, made }, chosen, request.log);
-      const answer: ChannelCreated = { kind: "channel", slug: made.slug, title: made.title, createdFiles: made.createdFiles, ...worn };
-      said("channel", made.slug, null);
+      const answer = await onceMade("channel", made.slug, async (): Promise<ChannelCreated> => {
+        const worn = await applyToMade(root, { project: made.slug }, { dir: made.dir, unit: made.slug, made }, chosen, request.log);
+        said("channel", made.slug, null);
+        return { kind: "channel", slug: made.slug, title: made.title, createdFiles: made.createdFiles, ...worn };
+      });
       return reply.status(201).send(answer);
     } catch (error) {
+      notMade(request, error);
       return refuseMaking(reply, error, root);
     }
   });
@@ -108,14 +114,19 @@ export function registerLibraryCreationRoutes(app: FastifyInstance, options: Lib
       const { channel } = request.params as { channel: string };
       const body = (request.body ?? {}) as UnitBody;
       let chosen: StyleSummary | null = null;
-      const made = await createSeries(root, channel, body, () => {
+      const made = await createSeries(root, channel, body, (unit) => {
         chosen = chosenStyle(root, body.style, channel, "series");
+        return unitStarts(request)(unit);
       });
-      const worn = await applyToMade(root, { project: channel, series: made.slug }, { dir: made.dir, unit: `${channel}/${made.slug}`, made }, chosen, request.log);
-      const answer: SeriesCreated = { kind: "series", channel, slug: made.slug, title: made.title, createdFiles: made.createdFiles, ...worn };
-      said("series", channel, made.slug);
+      const unit = `${channel}/${made.slug}`;
+      const answer = await onceMade("series", unit, async (): Promise<SeriesCreated> => {
+        const worn = await applyToMade(root, { project: channel, series: made.slug }, { dir: made.dir, unit, made }, chosen, request.log);
+        said("series", channel, made.slug);
+        return { kind: "series", channel, slug: made.slug, title: made.title, createdFiles: made.createdFiles, ...worn };
+      });
       return reply.status(201).send(answer);
     } catch (error) {
+      notMade(request, error);
       return refuseMaking(reply, error, root);
     }
   });

@@ -44,8 +44,8 @@ sends its own name.
 A request can be sent once and reach the gateway twice: a browser's network
 stack sends it again when its connection is cut before any of the answer came,
 and so may a proxy or a client's library. On the routes where a second is a
-second piece of paid or long work, a client makes a key for one piece of work
-and sends it with the request (ADR-0103):
+second piece of paid or long work, or a second unit, a client makes a key for
+one piece of work and sends it with the request (ADR-0103, ADR-0125):
 
 ```
 Idempotency-Key: 2f0f3c1e-8a4b-4f0e-9d62-6f1f6f3f2b11
@@ -63,6 +63,8 @@ Idempotency-Key: 2f0f3c1e-8a4b-4f0e-9d62-6f1f6f3f2b11
 | `POST /api/films/:film/units/:scene/:shot/cut/render` | a render, preview or final |
 | `POST {level}/music/render` | a piece's render |
 | `POST /api/films/:film/footage`, `POST {unit}/footage` | files brought in: copied, probed, their proxies made |
+| `POST /api/channels`, `POST /api/channels/:channel/series`, `POST …/series/:series/episodes`, `POST {unit}/init` | a channel, a series, an episode, made |
+| `POST /api/films`, `POST /api/films/:film/scenes`, `POST /api/films/:film/scenes/:scene/shots` | a film, a scene, a shot, made |
 
 - **The key** is 16 to 128 letters, digits, `.`, `_`, `:` and `-`
   (`RequestKey` of `gateway-error.schema.json`; `newRequestKey()` of
@@ -95,7 +97,7 @@ Idempotency-Key: 2f0f3c1e-8a4b-4f0e-9d62-6f1f6f3f2b11
     write its answer. `details.started` lists what it was to start, as far as
     the unit's records know: `{ what, id, attempt?, state }`, `what` a `message`
     (its entry in the session), a `run`, a `stage` (with its `attempt`) or
-    `footage`, and `state` `not-started`, `completed`, `failed`, `cancelled`,
+    `footage`, or a `unit`, and `state` `not-started`, `completed`, `failed`, `cancelled`,
     `released`, or `not-known` for one in flight when the gateway stopped.
     `details.work` is `not-begun` when the work is known never to have begun: a
     new key is safe. It is `not-known` otherwise: a client looks at the unit
@@ -106,6 +108,25 @@ Idempotency-Key: 2f0f3c1e-8a4b-4f0e-9d62-6f1f6f3f2b11
     `GET` that says what it made. A tool's run is held until the gateway
     restarts: once it answers `404 RUN_NOT_FOUND`, the unit's journal has the
     run's line, `GET {unit}/journal?correlationId=<run>`.
+- **Making a unit can be asked again safely with its key** (`UNIT_MAKING_ROUTES`
+  of `request-key.mjs`, ADR-0125). A client makes a key for each press of "New",
+  and sends the same request with it until it has an answer: the unit is made
+  once, however often and however late the request comes. What is its own:
+  - a key is one making's in the whole library: with another name, title, parent
+    or kind it is `422 REQUEST_KEY_REUSED`;
+  - a refusal is kept as the `201` is, and given again (`409 name-taken` though
+    the name is free by then, `404` though the channel is there), but one that is
+    `retryable`, or a `503`. After a refusal, make a new key;
+  - a `500` that left nothing of the unit (`write-failed`) frees the key: the
+    same request makes it;
+  - `500 made-unfinished`, with `details: { unit, kind, made: true }`, is a unit
+    that is made and is there, whole, and something after it that failed. Open
+    it. It is given again to its key, and nothing makes it twice;
+  - after a gateway that was killed, `409 REQUEST_KEY_UNANSWERED` has in
+    `details.started` `{ what: "unit", id, state }`, `id` its names with `/`
+    between: `completed` when it is in the library, made by this request or by
+    another, and `not-started` when it is not, with `details.work: "not-begun"`:
+    a new key makes it. An episode begun by `init` that is there is `not-known`.
 - **A cut's render** replays its `202` though the gateway that rendered has
   stopped: when `rendering` is null in the film's tree and the cut's `status`
   names no newer render, it is gone, and a new key starts it again.
@@ -516,8 +537,8 @@ series are no units: their journal says the changes of their own files alone
 
 | Route | Answer |
 |---|---|
-| `POST /api/channels` | `201 ChannelCreated`: `{ kind, slug, title, createdFiles, style, styleNotApplied? }`, the files by their place in the library; `400 bad-slug` or `bad-input` with `details.field` (`slug`, `title` up to 120 characters, `description` up to 2000, `pipeline`); `409 name-taken` with `details.takenBy` (`channel`, `film`, or `folder` for what the listing does not show) and `details.unit`; `404 no-style`, `409 ambiguous-style`, `422` for a style that cannot be applied to a channel; `500 write-failed` for a write the system refused |
-| `POST /api/channels/:channel/series` | `201 SeriesCreated`: `{ kind, channel, slug, title, createdFiles, style, styleNotApplied? }`; `404 CHANNEL_NOT_FOUND` (`details.level`, `details.unit`) for a channel the listing does not show, or a film; `400` as above (a series' `description` up to 4000); `409 name-taken` (`takenBy: "series"`, `unit: "channel/series"`); a style refused as above |
+| `POST /api/channels` | `201 ChannelCreated`: `{ kind, slug, title, createdFiles, style, styleNotApplied? }`, the files by their place in the library; `400 bad-slug` or `bad-input` with `details.field` (`slug`, `title` up to 120 characters, `description` up to 2000, `pipeline`); `409 name-taken` with `details.takenBy` (`channel`, `film`, or `folder` for what the listing does not show) and `details.unit`; `404 no-style`, `409 ambiguous-style`, `422` for a style that cannot be applied to a channel; `500 write-failed` for a write the system refused, nothing kept; `500 made-unfinished` for a unit that is there though what comes after failed. Takes an `Idempotency-Key` |
+| `POST /api/channels/:channel/series` | `201 SeriesCreated`: `{ kind, channel, slug, title, createdFiles, style, styleNotApplied? }`; `404 CHANNEL_NOT_FOUND` (`details.level`, `details.unit`) for a channel the listing does not show, or a film; `400` as above (a series' `description` up to 4000); `409 name-taken` (`takenBy: "series"`, `unit: "channel/series"`); a style, and `500`, as above. Takes an `Idempotency-Key` |
 
 ### A series and its episodes (authenticated)
 
@@ -531,7 +552,7 @@ film's routes. A name that is no unit's is `400 BAD_REQUEST`, `UNIT_NAME`
 
 | Route | Answer |
 |---|---|
-| `POST …/episodes` | An episode, made once, as a channel and a series are: `EpisodeCreation`, `{ title, slug?, description?, request?, pipeline? }`. `slug` left out is made from the title; `request` is the words it is asked for with, written in `artifacts/episode-request.md`; `pipeline` is the text of its own `pipeline.yaml`, when it is not to run its series'. `201 EpisodeCreated`: `{ kind, channel, series, episode, createdFiles, styleNotApplied? }`, `episode` as the listing gives it, `styleNotApplied` when which style it reads could not be noted, the library being busy. `400 bad-slug` or `bad-input` with `details.field` (a field that is none of these, a title no name can be made of, a pipeline that is not found); `404 CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND`; `409 name-taken` (`takenBy`: `episode` or `folder`); `403 outside-library`; `500 write-failed`. Journaled in the episode as `unit-created`, said as `workspace` `unit-created` |
+| `POST …/episodes` | An episode, made once, as a channel and a series are: `EpisodeCreation`, `{ title, slug?, description?, request?, pipeline? }`. `slug` left out is made from the title; `request` is the words it is asked for with, written in `artifacts/episode-request.md`; `pipeline` is the text of its own `pipeline.yaml`, when it is not to run its series'. `201 EpisodeCreated`: `{ kind, channel, series, episode, createdFiles, styleNotApplied? }`, `episode` as the listing gives it, `styleNotApplied` when which style it reads could not be noted, the library being busy. `400 bad-slug` or `bad-input` with `details.field` (a field that is none of these, a title no name can be made of, a pipeline that is not found); `404 CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND`; `409 name-taken` (`takenBy`: `episode` or `folder`); `403 outside-library`; `500 write-failed`, `500 made-unfinished` as a channel's. Takes an `Idempotency-Key`. Journaled in the episode as `unit-created`, said as `workspace` `unit-created` |
 | `GET` · `PUT …/episodes/:episode/manifest` | The episode's own record · `EpisodeManifestChange`, `{ set?: { title?, description? }, expectedHash? }`. Both answer `EpisodeManifestAnswer`: `{ unit, level, title, description, manifest, identity, problems, hash }`: what the listing calls it by, `episode.json` and `episode.yaml` whole, and in `problems` each file that is `missing`, `unreadable` or `differs` from `episode.json`. A change is written in every file that says the title or the description (`episode.json`, `episode.yaml`, `.workspace/metadata.json`), making those missing that have some of it to say; a title nobody gave stays missing; with `expectedHash`, only when none of the three moved since, else `409 revision-conflict` and nothing written. `422 bad-manifest` for an `episode.json` that does not parse. Journaled as `manifest-changed`, said as `pipeline` `unit.manifest-changed`, when what the episode is called or about changed; like a film's manifest, what was there is not kept, and its entry has no `undo` |
 | `GET …/waiting` | `SeriesWaiting`: `{ channel, series, waiting, next, episodesRead, unread }`: each stage of each episode that waits for a person, by the episodes' names, with `unit`, `ref`, `kind`, `source`, `since`, `stage` (as the status route gives it to the caller, `reviewOf` with it), `request` and `rejection`. `kind`, the same whoever asks: `review`; `attendance` (only a person may take it, stale or not, and no other stage comes first); `holder` (a person has claimed it); `retry-limit`; `budget`. A layout sheet to sign is a `review` with `source: "files"`; so is an episode's spec asked, sent back or changed since (`stage.review`), whose `since` is when it was asked or sent back, null otherwise. `limit` 1 to 200, 50 by default; `after`, what `next` named: a call reads at most 200 episodes, so a short page can have a `next`. `review.requested`, `review.answered`, `review.invalidated` and the stages' events say when to ask again |
 | `GET …/journal` | `SeriesJournal`: `{ channel, series, entries, earlier, unread, malformed, unfinished }`: the journal of the series' own files and its episodes' as one list, newest first by event id, each entry with its `unit` and `level` (`<channel>/<series>/_` and `series` for the series itself), paged and with `undo` as a film's; `limit`, `before`, `type` and `correlationId`; `own=true` for the series' own lines alone |
@@ -683,12 +704,13 @@ Making a film, a scene or a shot answers `201` with `FilmCreated`,
 `SceneCreated` or `ShotCreated` of `film-units.schema.json` (#196): `{ level,
 ref, path, createdFiles, existingFiles }`, and for a film `style`, the style
 applied or `null`. `styleNotApplied`, `{ code, message }`, is there when the unit is made and
-something of its style is not: for a film, the style asked for was not applied (also `film-exists`: the film was
-there already, and nothing is applied to it), or was, and its pin does not say so yet; for a scene or a shot, its pin does
+something of its style is not: for a film, the style asked for was not applied, or was, and its pin does not say so yet; for a scene or a shot, its pin does
 not say yet which style it reads. `message` is a sentence for a person, with what to do. `ref` names the unit as every route does; `path` is its
 folder as a full path on the machine the gateway runs on; the two lists are
-paths inside the library. Making never overwrites: asked again, a unit is
-answered `201` with what it found in `existingFiles`. A client holds these
+paths inside the library, `existingFiles` always empty. A unit is made whole or not at all, and once: where something has
+its name it is `409 name-taken`, whatever the unit there lacks, with `details.takenBy` (`film`, `channel`,
+`scene`, `shot`, or `folder` for what is none) and `details.unit`; until ADR-0125 it was a `201` that filled in what
+was missing. `500 write-failed` keeps nothing; `500 made-unfinished` names a unit that is there (above). A client holds these
 answers with `validateFilmUnits` from `@studio/contracts/src/film-units.mjs`.
 What a film route refuses is the gateway's one error (below), `FilmRefusal`
 of the same schema: `error` the code (`bad-input`, `bad-unit` for a shot
@@ -1278,7 +1300,9 @@ refused `404` with the first missing level's code (`CHANNEL_NOT_FOUND`,
 `SHOT_NOT_FOUND`), writing nothing: both made the folders of any names they
 were asked (#200). A runtime that ran and refused is `422 RUNTIME_REFUSED`;
 one that could not be reached `503 RUNTIME_UNREACHABLE` or
-`RUNTIME_TIMEOUT`. Init answers `{ ok: true, data }`.
+`RUNTIME_TIMEOUT`. Init answers `200 { ok: true, data }`, for an episode it
+begins and for one that is there, which it leaves as it is; it takes an
+`Idempotency-Key`.
 
 A unit's stages are read and moved under
 `/api/channels/:channel/series/:series/episodes/:episode` (a film's unit with

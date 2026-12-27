@@ -421,6 +421,16 @@
   ],
   "EpisodeCreationRefusal": [
     {
+      "error": "made-unfinished",
+      "message": "harbour/tides/first-light is made and is in the library, but its making did not end as it should",
+      "correlationId": "8f14e45f-ceea-467f-9575-2f6c1b0a9d11",
+      "details": {
+        "unit": "harbour/tides/first-light",
+        "kind": "episode",
+        "made": true
+      }
+    },
+    {
       "error": "name-taken",
       "message": "harbour/tides/first-light is already an episode",
       "correlationId": "8f14e45f-ceea-467f-9575-2f6c1b0a9d11",

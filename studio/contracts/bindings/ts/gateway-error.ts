@@ -40,12 +40,12 @@ export type RequestKeyRefusal = GatewayError & {
 };
 
 export interface RequestStarted {
-  /** `message`: the person's entry of the unit's session with the agent. `run`: a tool's run, whose line the unit's journal has once it ended. `stage`: an attempt at a stage, by the unit's journal. `footage`: a clip that is in the unit's footage log. */
-  what: "message" | "run" | "stage" | "footage";
-  /** The entry's id, the run's, the stage's or the clip's. */
+  /** `unit`: a channel, a series, an episode, a film, a scene or a shot that was to be made. `message`: the person's entry of the unit's session with the agent. `run`: a tool's run, whose line the unit's journal has once it ended. `stage`: an attempt at a stage, by the unit's journal. `footage`: a clip that is in the unit's footage log. */
+  what: "message" | "run" | "stage" | "footage" | "unit";
+  /** The entry's id, the run's, the stage's or the clip's; of a unit, its names with `/` between (`channel/series/episode`, `film/scene/shot`). */
   id: string;
   /** A stage's attempt: the id of its lease. */
   attempt?: string;
-  /** How it ended, by the records: a message's is its turn's. `not-started` when it was about to be and the records, which are written first, have nothing of it. `not-known` when they do not say: it was in flight when the gateway stopped. */
+  /** How it ended, by the records: a message's is its turn's. `not-started` when it was about to be and the records, which are written first, have nothing of it. `not-known` when they do not say: it was in flight when the gateway stopped. Of a unit: `completed` when it is in the library, made by this request or by another, `not-started` when it is not, and `not-known` for an episode of `POST …/init` that is there and may lack a file. */
   state: "not-started" | "completed" | "failed" | "cancelled" | "released" | "not-known";
 }
