@@ -194,9 +194,22 @@ describe("a window as an FFmpeg run", () => {
 describe("a bed ducked under many phrases", () => {
   const phrases = (count: number) => Array.from({ length: count }, (_, k): [number, number] => [0.1 + k * 0.1, 0.14 + k * 0.1]);
 
-  it("writes up to fifty as they were, so that no kept piece is rendered again, and divides more in time", () => {
-    expect(duckExpression(phrases(50), -10, 0.01, 0.01).match(/max\(/g)).toHaveLength(49);
-    expect(duckExpression(phrases(51), -10, 0.01, 0.01)).not.toContain("max(");
+  it("writes up to fifty to the letter as they were, so that no kept piece is rendered again", () => {
+    // As it was written before many phrases were divided in time.
+    const number = (value: number) => String(Math.round(value * 1e6) / 1e6);
+    const nested = (spans: [number, number][]) => `-10*${spans
+      .map(([start, end]) => `min(clip((t-${number(start - 0.01)})/0.01\\,0\\,1)\\,clip((${number(end + 0.01)}-t)/0.01\\,0\\,1))`)
+      .reduce((all, x) => `max(${all}\\,${x})`)}`;
+    for (const count of [1, 2, 5, 50]) expect(duckExpression(phrases(count), -10, 0.01, 0.01), `${count}`).toBe(nested(phrases(count)));
+  });
+
+  it("nests a thousand no deeper than FFmpeg reads", () => {
+    const depth = (expr: string) => {
+      let now = 0;
+      return Math.max(...[...expr].map((c) => (c === "(" ? ++now : c === ")" ? now-- : now)));
+    };
+    expect(depth(duckExpression(phrases(1000), -10, 0.01, 0.01))).toBeLessThan(20);
+    for (const count of [50, 51, 99, 100, 101]) expect(depth(duckExpression(phrases(count), -10, 0.01, 0.01)), `${count}`).toBeLessThan(60);
   });
 
   it.skipIf(!hasFfmpeg)("is a level FFmpeg can read, for as many as there are: a thousand", () => {
