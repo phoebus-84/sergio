@@ -2,15 +2,16 @@
 // rerun replaces or removes it, it is kept in the unit's file history, said by
 // name and id, and put back as any earlier content is.
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { FilesBusyError } from "@studio/contracts/src/file-locks.mjs";
-import { LibraryGone } from "@studio/contracts/src/doors.mjs";
-import { restoreFile } from "@studio/contracts/src/file-history.mjs";
+import { LibraryGone, askedThrough, atTheDoors, looks } from "@studio/contracts/src/doors.mjs";
+import { restoreFile, writeFiles } from "@studio/contracts/src/file-history.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
 import { isJournalEvent } from "@studio/contracts/src/journal-answers.mjs";
+import { movesBeside } from "../../../../contracts/scripts/lib/moves-beside.mjs";
 import { ExecutionService } from "../../../src/execution/service.js";
 import { JournalReviewGate } from "../../../src/execution/journal-review-gate.js";
 import { digestFile, whoseInPlace, whyNotInPlace } from "../../../src/execution/takes.js";
@@ -20,6 +21,12 @@ import { reviewChainPipeline } from "./helpers/review-chain.js";
 const KEY = "operator-key-for-tests";
 const roots: string[] = [];
 afterEach(() => roots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true })));
+
+// Before the first look at a library: what answers them is kept for all. `when` is told of each question a look asks.
+let beside = "";
+const moves = movesBeside(() => beside);
+afterAll(() => moves.end());
+afterEach(() => { moves.left = 0; moves.when = () => true; });
 
 type Who = "operator" | "agent";
 interface Ref { channel: string; series: string; episode: string }
@@ -45,6 +52,9 @@ async function studio(ref: Ref, unit: string) {
     if (!claimed.ok) throw new Error(JSON.stringify(claimed));
     return claimed.value;
   };
+  const giveBack = async (leaseId: string) => {
+    expect(await svc.complete(ref, "review-chain", "upstream", { leaseId, released: true, principal: "agent" })).toMatchObject({ ok: true });
+  };
   const complete = async (principal: Who, leaseId: string, files: Record<string, string>) => {
     for (const [path, text] of Object.entries(files)) write(path, text);
     const done = await svc.complete(ref, "review-chain", "upstream", { leaseId, outputs: Object.keys(files), principal });
@@ -66,7 +76,10 @@ async function studio(ref: Ref, unit: string) {
   };
   /** Have nothing kept: a file is where the folder of what is kept would be. */
   const keepNothing = () => { rmSync(join(dir, ".revisions"), { recursive: true, force: true }); writeFileSync(join(dir, ".revisions"), "in the way"); };
-  return { root, dir, write, says, claim, complete, attempt, select, lines, back, keepNothing };
+  /** Every content the file has in its history, or holds. */
+  const everHeld = (path: string) => [says(path), ...(existsSync(join(dir, ".revisions", path)) ? readdirSync(join(dir, ".revisions", path)) : [])
+    .filter((name) => !name.endsWith(".json")).map((name) => readFileSync(join(dir, ".revisions", path, name), "utf-8"))];
+  return { everHeld, giveBack, root, dir, write, says, claim, complete, attempt, select, lines, back, keepNothing };
 }
 
 describe.each(UNITS)("a file of a take of %s that a person changed since", (_what, ref, unit) => {
@@ -148,6 +161,122 @@ describe.each(UNITS)("a file of a take of %s that a person changed since", (_wha
     // Nothing is held: once it can be kept, the stage is claimed.
     rmSync(join(s.dir, ".revisions"));
     expect((await s.claim("agent")).status).toBe("claimed");
+  });
+
+  it("is named by a selection that failed halfway, once it is replaced", async () => {
+    const s = await studio(ref, unit);
+    await s.attempt({ "a.md": "a 1", "b.md": "b 1" });
+    await s.attempt({ "a.md": "a 2", "b.md": "b 2" });
+    s.write("a.md", "a person's words");
+    beside = s.root;
+    const most = looks.most;
+    try {
+      looks.most = 2;
+      // Others move things without end once the first file is in place.
+      moves.when = () => s.says("a.md") === "a 1";
+      moves.left = Infinity;
+      const refused = await askedThrough({ by: "agent", entry: "a test" }, () => atTheDoors(s.root, () => s.select(1, "agent")));
+      expect([refused.status, s.says("a.md"), s.says("b.md")]).toEqual(["blocked", "a 1", "b 2"]);
+      const [line] = s.lines();
+      expect(refused.reason).toContain(`a.md had been changed since its take was made: what it held is kept in its history, as ${line!.previous}`);
+      expect(await s.back("a.md", line!.previous)).toBe("a person's words");
+    } finally {
+      looks.most = most;
+    }
+  });
+
+  it("is kept as it is when it is replaced, saved again since the selection first looked", async () => {
+    const s = await studio(ref, unit);
+    await s.attempt({ "a.md": "a 1", "b.md": "b 1" });
+    await s.attempt({ "a.md": "a 2", "b.md": "b 2" });
+    s.write("b.md", "first words");
+    beside = s.root;
+    let saved = false;
+    // The new files are beside their places, and none is in its own yet.
+    moves.when = () => {
+      if (!saved && readdirSync(s.dir).some((name) => name.endsWith(".tmp"))) {
+        saved = true;
+        s.write("b.md", "second words");
+      }
+      return false;
+    };
+    moves.left = 1;
+    const chosen = await s.select(1);
+    expect([saved, chosen.status, s.says("b.md")]).toEqual([true, "selected", "b 1"]);
+    const [line] = s.lines();
+    expect(chosen.reason).toContain(line!.previous);
+    expect(s.everHeld("b.md")).toEqual(expect.arrayContaining(["first words", "second words"]));
+    expect(await s.back("b.md", line!.previous)).toBe("second words");
+  });
+
+  it("cannot be saved between being kept and being replaced: a save waits for the file, or is told it is busy", async () => {
+    const s = await studio(ref, unit);
+    await s.attempt({ "a.md": "a 1", "b.md": "b 1" });
+    await s.attempt({ "a.md": "a 2", "b.md": "b 2" });
+    beside = s.root;
+    const saves: Promise<{ outcome: string }>[] = [];
+    const history = { root: s.root, unit: ref, levelDir: s.dir, origin: "human" as const };
+    // The first file is in place, and the second is kept and about to be.
+    moves.when = () => {
+      if (saves.length === 0 && s.says("a.md") === "a 1") {
+        saves.push(writeFiles({ ...history, waitMs: 0 }, [{ path: "b.md", content: Buffer.from("told busy") }]), writeFiles(history, [{ path: "b.md", content: Buffer.from("waited") }]));
+      }
+      return false;
+    };
+    moves.left = 1;
+    expect((await s.select(1)).status).toBe("selected");
+    expect((await Promise.all(saves)).map(({ outcome }) => outcome)).toEqual(["busy", "written"]);
+    // The save that waited is of the file as the selection left it.
+    expect([s.says("b.md"), s.everHeld("b.md").includes("b 1")]).toEqual(["waited", true]);
+  });
+
+  it("is never lost, saved as the routes save it at any point of a selection", async () => {
+    const s = await studio(ref, unit);
+    await s.attempt({ "a.md": "a 1", "b.md": "b 1" });
+    await s.attempt({ "a.md": "a 2", "b.md": "b 2" });
+    beside = s.root;
+    const lost: number[] = [];
+    let n = 0;
+    // A save begun at the n-th question the selection's looks ask, for each n until there are no more.
+    for (let asked = Infinity; asked > n;) {
+      n += 1;
+      asked = 0;
+      let save: Promise<unknown> | null = null;
+      const words = `words ${n}`;
+      moves.left = 1;
+      moves.when = () => {
+        asked += 1;
+        if (asked === n) save = writeFiles({ root: s.root, unit: ref, levelDir: s.dir, origin: "human" }, [{ path: "b.md", content: Buffer.from(words) }]);
+        return false;
+      };
+      expect((await s.select((n % 2) + 1)).status).toBe("selected");
+      moves.left = 0;
+      if (save === null) break;
+      expect(await save).toMatchObject({ outcome: "written" });
+      if (!s.everHeld("b.md").includes(words)) lost.push(n);
+    }
+    expect(n).toBeGreaterThan(5);
+    expect(lost).toEqual([]);
+  });
+
+  it("is said once in the journal for one copy, however often the stage is claimed and given back", async () => {
+    const s = await studio(ref, unit);
+    await s.attempt({ "script.md": "take 1" });
+    s.write("script.md", "a person's words");
+    let leaseId = "";
+    for (let n = 0; n < 4; n += 1) {
+      const claimed = await s.claim("agent");
+      expect(claimed.reason).toContain("script.md had been changed");
+      leaseId = claimed.leaseId!;
+      if (n < 3) await s.giveBack(leaseId);
+    }
+    // The one that performs it says what was kept by the first.
+    const done = await s.complete("agent", leaseId, { "script.md": "take 2" });
+    const lines = s.lines();
+    expect(lines.map(({ change, path }) => [change, path])).toEqual([["kept", "script.md"]]);
+    expect(done.reason).toContain(lines[0]!.previous);
+    // And the next says nothing of it.
+    expect(await s.attempt({ "script.md": "take 3" })).not.toHaveProperty("reason");
   });
 
   it("that could not be removed is said by the completion, which stands", async () => {

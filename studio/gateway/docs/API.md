@@ -1624,7 +1624,18 @@ unit's file history as the file routes keep what they replace: the journal says 
 (`file-changed`, with the id in `previous`; `kept` at a claim, when the file is not
 changed yet), and the outcome's `reason` names the file and the id, which `POST
 …/revisions/restore` takes. Where it cannot be kept the file is not touched, and
-the answer says so.
+the answer says so. Three things this does not do:
+
+- **An edit made while a stage is performed is lost** when the performer writes
+  that file: nothing of the engine's is there then. The completion answers
+  `completed`, with no reason, and nothing was kept.
+- What a performer wrote before it claimed the stage reads as an edit: the claim
+  keeps it and names it. The completion does not, when the attempt has it.
+- So does what a failed attempt left. Each next claim keeps it whole, and says it
+  "had been changed since its take was made", though nobody edited it: two files
+  and two failed attempts are four copies. A render is copied in full each time
+  where the disk cannot share a copy's blocks. The stage's retry limit bounds it,
+  and a person frees the space as that of any kept version.
 
 A thread is `{ id, anchor, episodeSlug, messages, createdAt, updatedAt }`:
 `anchor` is a string, `<kind>/<target>` (`render/<file>`, `script/scene-3`,

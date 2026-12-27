@@ -164,8 +164,7 @@ describe.each(UNITS.slice(0, 2))("a selection that could not be finished, in %s"
     expect(s.says(long)).toBe("take 1");
   });
 
-  // A folder that cannot be written is one to anybody but the machine's administrator, who can write all.
-  it.skipIf(process.getuid?.() === 0)("for a folder that cannot be written names it and changes nothing", async () => {
+  it.skipIf(process.getuid?.() === 0)("for a folder that cannot be written names it and changes nothing (skipped as root, who can write any)", async () => {
     const s = await studio(ref, unit);
     await s.attempt({ "a.md": "a 1", "shut/b.md": "b 1" });
     await s.attempt({ "a.md": "a 2", "shut/b.md": "b 2" });

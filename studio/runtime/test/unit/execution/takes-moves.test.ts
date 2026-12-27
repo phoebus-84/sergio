@@ -24,7 +24,7 @@ const make = () => {
 };
 
 const BY = {
-  ref: { channel: "chan", series: "s", episode: "e" }, origin: "agent" as const,
+  ref: { channel: "chan", series: "s", episode: "e" }, origin: "agent" as const, kept: [],
   known: [["artifacts/old.md", "displaced"], ["artifacts/brief.md", "before"]].map(([path, says]) => [{ path: path!, sha256: createHash("sha256").update(says!).digest("hex") }]),
 };
 

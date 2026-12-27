@@ -176,6 +176,8 @@ export interface Replacing {
   ref: EpisodeRef;
   origin: "human" | "agent";
   known: readonly (readonly ArtifactHash[])[];
+  /** Told of each file replaced or removed whose content was kept first, as it is done: also of those before one that fails. */
+  kept: KeptEdit[];
 }
 
 /** What a file held that is in no take, somebody having changed it since: kept in the unit's history, by the id a restore takes. */
@@ -238,7 +240,18 @@ class Edits {
   }
 
   /** The journal's line of a change that replaced what was kept: as the file routes say one. */
-  async say(edit: KeptEdit, change: { change: "written" | "kept"; revision: string } | { change: "deleted" }): Promise<void> {
+  async sayKept(edit: KeptEdit): Promise<void> {
+    await this.say(edit, { change: "kept", revision: revisionIn(edit) });
+  }
+
+  /** `edit` was kept, and what held it is replaced now, or gone. */
+  async replaced(edit: KeptEdit | null, change: { change: "written"; revision: string } | { change: "deleted" }): Promise<void> {
+    if (!edit) return;
+    if (!this.by.kept.some(({ path: file, id }) => file === edit.path && id === edit.id)) this.by.kept.push(edit);
+    await this.say(edit, change);
+  }
+
+  private async say(edit: KeptEdit, change: { change: "written" | "kept"; revision: string } | { change: "deleted" }): Promise<void> {
     await say(this.history, { ...change, path: edit.path.split(path.sep).join("/"), kind: "file", previous: edit.id });
   }
 }
@@ -246,10 +259,13 @@ class Edits {
 /**
  * Keep what somebody changed of a take's files, before its stage is performed
  * again: the performer writes over them, and nothing of the engine's is there
- * then. Answers what was kept; `sayKept` says it in the journal.
+ * then. Answers what was kept; `sayKept` says it in the journal, but for
+ * those of `said`, which it says already: a claim given back kept them.
  */
-export async function keepEdits(episodeDir: string, outputs: ArtifactHash[], by: Replacing): Promise<{ kept: KeptEdit[]; sayKept: () => Promise<void> }> {
-  const edits = new Edits(episodeDir, by);
+export async function keepEdits(
+  episodeDir: string, outputs: ArtifactHash[], by: Omit<Replacing, "kept">, said: readonly KeptEdit[],
+): Promise<{ kept: KeptEdit[]; sayKept: () => Promise<void> }> {
+  const edits = new Edits(episodeDir, { ...by, kept: [] });
   const persons = pathsOf(await notAStages(episodeDir, outputs.map((o) => o.path)));
   const kept: KeptEdit[] = [];
   for (const { path: relative } of outputs) {
@@ -257,7 +273,7 @@ export async function keepEdits(episodeDir: string, outputs: ArtifactHash[], by:
     const edit = await edits.around(relative, "", () => undefined);
     if (edit) kept.push(edit);
   }
-  return { kept, sayKept: async () => { for (const edit of kept) await edits.say(edit, { change: "kept", revision: revisionIn(edit) }); } };
+  return { kept, sayKept: async () => { for (const edit of kept) if (!said.some(({ path: file, id }) => file === edit.path && id === edit.id)) await edits.sayKept(edit); } };
 }
 
 /** The revision of a kept content, which its id ends with. */
@@ -290,7 +306,7 @@ export const revisionIn = ({ id }: KeptEdit): string => id.slice(-16);
  */
 export async function materialize(
   episodeDir: string, stageId: string, attemptNumber: number, outputs: ArtifactHash[], displaced: string[], by: Replacing,
-): Promise<{ left: Left[]; kept: KeptEdit[] }> {
+): Promise<Left[]> {
   const root = whereUnitIs(episodeDir).root;
   const edits = new Edits(episodeDir, by);
   const left = await notAStages(episodeDir, outputs.map((o) => o.path));
@@ -304,7 +320,6 @@ export async function materialize(
   for (const { path: relative, sha256 } of put) await edits.around(relative, sha256, () => undefined);
   for (const relative of remove) await edits.around(relative, null, () => undefined);
 
-  const kept: KeptEdit[] = [];
   const ready: { relative: string; sha256: string; destination: string; temporary: string }[] = [];
   const made: string[] = [];
   let isWhole = false;
@@ -323,9 +338,7 @@ export async function materialize(
         insideToWrite(episodeDir, relative);
         return inOneGo(root, () => putMade(temporary, destination));
       });
-      if (!edit) continue;
-      kept.push(edit);
-      await edits.say(edit, { change: "written", revision: sha256.slice(0, 16) });
+      await edits.replaced(edit, { change: "written", revision: sha256.slice(0, 16) });
     }
     isWhole = true;
   } finally {
@@ -333,9 +346,9 @@ export async function materialize(
     // The folders made for them that hold nothing.
     if (!isWhole) for (const folder of made.reverse()) await rmdir(folder).catch(() => undefined);
   }
-  const removed = await removeEach(episodeDir, remove, edits);
-  if (removed.stuck.length > 0) throw removed.stuck[0]!.error;
-  return { left: [...left, ...stays], kept: [...kept, ...removed.kept] };
+  const [stuck] = await removeEach(episodeDir, remove, edits);
+  if (stuck) throw stuck.error;
+  return [...left, ...stays];
 }
 
 /** Make a folder and those it is in; which were made, the outermost first. */
@@ -380,22 +393,19 @@ export interface Stuck {
 }
 
 /** Remove each of `files`, what somebody changed of it kept first; one that cannot be stays, and is answered. */
-async function removeEach(episodeDir: string, files: string[], edits: Edits): Promise<{ kept: KeptEdit[]; stuck: Stuck[] }> {
+async function removeEach(episodeDir: string, files: string[], edits: Edits): Promise<Stuck[]> {
   const root = whereUnitIs(episodeDir).root;
-  const kept: KeptEdit[] = [];
   const stuck: Stuck[] = [];
   for (const relative of files) {
     try {
       const file = insideToWrite(episodeDir, relative);
       const edit = await edits.around(relative, null, () => inOneGo(root, () => takeAway(file)));
-      if (!edit) continue;
-      kept.push(edit);
-      await edits.say(edit, { change: "deleted" });
+      await edits.replaced(edit, { change: "deleted" });
     } catch (error) {
       stuck.push({ path: relative, error });
     }
   }
-  return { kept, stuck };
+  return stuck;
 }
 
 /**
@@ -408,10 +418,10 @@ async function removeEach(episodeDir: string, files: string[], edits: Edits): Pr
  * what somebody changed since is kept in the unit's history. What is
  * not a stage's stays, and is answered; so is each that could not be removed.
  */
-export async function removeDisplaced(episodeDir: string, incoming: string[], displaced: string[], by: Replacing): Promise<{ left: Left[]; kept: KeptEdit[]; stuck: Stuck[] }> {
+export async function removeDisplaced(episodeDir: string, incoming: string[], displaced: string[], by: Replacing): Promise<{ left: Left[]; stuck: Stuck[] }> {
   const going = onlyIn(displaced, incoming);
   const left = await notAStages(episodeDir, going, { golden: true });
-  return { left, ...await removeEach(episodeDir, going.filter((file) => !pathsOf(left).includes(file)), new Edits(episodeDir, by)) };
+  return { left, stuck: await removeEach(episodeDir, going.filter((file) => !pathsOf(left).includes(file)), new Edits(episodeDir, by)) };
 }
 
 /** Why something of a take could not be done, as a person reads it: a path as the unit has it, and nothing of what else was changed, which is not known here. */

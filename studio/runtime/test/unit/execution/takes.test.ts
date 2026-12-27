@@ -394,7 +394,7 @@ describe("a take put in place", () => {
       const kept = join(dir, candidatePath("brief", 1, "away/new.md"));
       await mkdir(join(kept, ".."), { recursive: true });
       await writeFile(kept, "mine");
-      const by = { ref: REF, origin: "agent", known: [] } as const;
+      const by = { ref: REF, origin: "agent" as const, known: [], kept: [] };
       await expect(materialize(dir, "brief", 1, [{ path: "away/new.md", sha256: "x" }], [], by)).rejects.toThrow(/symbolic link/);
       expect(String((await removeDisplaced(dir, [], ["away/old.md"], by)).stuck[0]?.error)).toMatch(/symbolic link/);
       expect(await readdir(outside)).toEqual(["old.md"]);

@@ -26,7 +26,7 @@ import { signReceipt, planHashOf, verifyReceipt } from "@studio/contracts/src/re
 import { deriveTakes, buildTakeSelection } from "@studio/contracts/src/takes.mjs";
 import { realPlaceWithin } from "@studio/contracts/src/path-guard.mjs";
 import type { ArtifactHash, GateReview } from "@studio/contracts/src/gate-review.mjs";
-import { expandOutputs, preserveCandidate, verifyCandidate, materialize, removeDisplaced, notAStages, leftAsTheyWere, pathsOf, driftOf, quickDriftOf, currentFilesOf, whoseInPlace, whyNotInPlace, whyNot, keepEdits, saidKept, revisionIn, type KeptEdit, type Left, type Stuck } from "./takes.js";
+import { expandOutputs, preserveCandidate, verifyCandidate, materialize, removeDisplaced, notAStages, leftAsTheyWere, pathsOf, driftOf, quickDriftOf, currentFilesOf, whoseInPlace, whyNotInPlace, whyNot, keepEdits, saidKept, revisionIn, type KeptEdit, type Left, type Replacing, type Stuck } from "./takes.js";
 import { resolvePipeline } from "../pipeline/resolver.js";
 import { createDefaultLoader } from "../pipeline/fs-loader.js";
 import type { ResolvedPipeline, ResolvedStage } from "../pipeline/types.js";
@@ -285,15 +285,20 @@ async function reviewOfNow(
   return reviewOfTake(take.attemptNumber, files);
 }
 
-/** What a claim kept of what somebody had changed of its stage's files: its lines follow the claim's own. */
-function keptByClaim(events: readonly JournalEvent[], leaseId: string): KeptEdit[] {
-  const from = events.findIndex((event) => event.type === "stage-started" && (event.data as { leaseId?: string }).leaseId === leaseId);
-  const kept: KeptEdit[] = [];
-  for (const event of from === -1 ? [] : events.slice(from + 1)) {
-    const data = event.data as { change?: string; path?: string; previous?: string | null };
-    if (event.type === "file-changed" && data.change === "kept" && event.correlationId === undefined && data.path && data.previous) kept.push({ path: data.path, id: data.previous });
+/**
+ * What claims of a stage kept of what somebody had changed of its files
+ * `paths`, since it last completed or a take of it was chosen: by the claim that
+ * is completed, or by one given back or failed before it, which said it.
+ */
+function keptByClaims(events: readonly JournalEvent[], stageId: string, paths: readonly string[]): KeptEdit[] {
+  const kept = new Map<string, KeptEdit>();
+  for (const event of events) {
+    const { stageId: of, change, path: file, previous } = event.data as { stageId?: string; change?: string; path?: string; previous?: string | null };
+    if ((event.type === "stage-completed" || event.type === "take-selected") && of === stageId) kept.clear();
+    if (event.type !== "file-changed" || change !== "kept" || event.correlationId !== undefined || !file || !previous || !paths.includes(file)) continue;
+    kept.set(`${previous} ${file}`, { path: file, id: previous });
   }
-  return kept;
+  return [...kept.values()];
 }
 
 export class ExecutionService {
@@ -1399,7 +1404,7 @@ export class ExecutionService {
     let edits: Awaited<ReturnType<typeof keepEdits>> | null = null;
     try {
       const current = deriveTakes(events.value, stageIds, { key: this.options.operatorKey ?? null, episode: episodeSlug(ref) }).get(stageId)!.selected;
-      if (current?.outputs) edits = await keepEdits(episodeDir, current.outputs, { ref, origin: principal === "operator" ? "human" : "agent", known: [current.outputs] });
+      if (current?.outputs) edits = await keepEdits(episodeDir, current.outputs, { ref, origin: principal === "operator" ? "human" : "agent", known: [current.outputs] }, keptByClaims(events.value, stageId, current.paths));
     } catch (e) {
       await sm.releaseAll();
       return blocked(`"${stageId}" was not started: ${whyNot(episodeDir, e)}`);
@@ -1907,7 +1912,7 @@ export class ExecutionService {
     const left = [...valid.left, ...await notAStages(episodeDir, going, { golden: true })];
     // What the claim kept of what somebody had changed, and the completion keeps still.
     // Not what this attempt made before it was claimed: its take has that.
-    const kept = keptByClaim(events.value, leaseId).filter((edit) => !digests.some((d) => d.path === edit.path && d.sha256.startsWith(revisionIn(edit))));
+    const kept = keptByClaims(events.value, stageId, current?.paths ?? []).filter((edit) => !digests.some((d) => d.path === edit.path && d.sha256.startsWith(revisionIn(edit))));
     const by = { ref, origin: principal === "operator" ? "human" as const : "agent" as const };
 
     // The journal is written before the lease is released. If this process
@@ -1944,8 +1949,7 @@ export class ExecutionService {
     let stuck: Stuck[] = [];
     if (current?.outputs) {
       try {
-        const removed = await removeDisplaced(episodeDir, digests.map((d) => d.path), current.paths, { ...by, known: [current.outputs] });
-        kept.push(...removed.kept.filter((edit) => !kept.some((one) => one.id === edit.id && one.path === edit.path)));
+        const removed = await removeDisplaced(episodeDir, digests.map((d) => d.path), current.paths, { ...by, known: [current.outputs], kept });
         stuck = removed.stuck;
       } catch (error) {
         stuck = going.map((file) => ({ path: file, error }));
@@ -2372,10 +2376,9 @@ export class ExecutionService {
       if (bad) {
         notes.push(`its files could not be put back: ${bad}`, await whereItStands());
       } else {
-        const back = await materialize(episodeDir, stageId, lockedTake.attemptNumber, lockedTake.outputs!, digests.map((d) => d.path),
-          { ref, origin: done.origin, known: [lockedTake.outputs!, digests] });
-        kept.push(...back.kept.filter((edit) => !kept.some((one) => one.id === edit.id && one.path === edit.path)));
-        if (back.left.length > 0) notes.push(leftAsTheyWere(back.left));
+        const left = await materialize(episodeDir, stageId, lockedTake.attemptNumber, lockedTake.outputs!, digests.map((d) => d.path),
+          { ref, origin: done.origin, known: [lockedTake.outputs!, digests], kept });
+        if (left.length > 0) notes.push(leftAsTheyWere(left));
       }
     } catch (e) {
       notes.push(`its files could not be put back: ${whyNotInPlace(episodeDir, e)}`, await whereItStands());
@@ -2497,17 +2500,16 @@ export class ExecutionService {
         // Whose files are there, and which take the record still has: nothing was written in it.
         const whereItStands = async () =>
           `Now ${await this.whoseInPlace(episodeDir, { attemptNumber: candidate.attemptNumber, outputs: chosen }, current)}; the selected take is still ${describe(currentNumber)}`;
-        const by = { ref, origin, known: [chosen, ...(current?.outputs ? [current.outputs] : [])] } as const;
+        const kept: KeptEdit[] = [];
+        const by: Replacing = { ref, origin, known: [chosen, ...(current?.outputs ? [current.outputs] : [])], kept };
         let left: Left[];
-        let kept: KeptEdit[];
         try {
-          const done = await materialize(episodeDir, stageId, candidate.attemptNumber, chosen, displaced, by);
-          left = [...foreign, ...done.left.filter((file) => !pathsOf(foreign).includes(file.path))];
-          kept = done.kept;
+          const others = await materialize(episodeDir, stageId, candidate.attemptNumber, chosen, displaced, by);
+          left = [...foreign, ...others.filter((file) => !pathsOf(foreign).includes(file.path))];
         } catch (e) {
           return blocked(
             `attempt ${candidate.attemptNumber} of "${stageId}" could not be put in place: ` +
-            `${whyNotInPlace(episodeDir, e)}. ${await whereItStands()}`,
+            `${whyNotInPlace(episodeDir, e)}${kept.length > 0 ? `; ${saidKept(kept)}` : ""}. ${await whereItStands()}`,
           );
         }
         const paths = chosen.map((o) => o.path);
