@@ -1,9 +1,9 @@
 // Type declarations for whose decisions count (ADR-0127).
 // The documents' types are generated from the schema into bindings/ts/people.ts.
-import type { Decider, PeopleList } from "../bindings/ts/people.js";
+import type { Decider, PeopleList } from "../bindings/ts/people.ts";
 
 /** Whose a decision is, as a client is told it. */
-export type { Decider };
+export type { Decider, PeopleList };
 export declare const PEOPLE_DIR: ".people";
 export declare const SIGNED_AS: Readonly<{ PeopleList: "people-list"; VouchedDecisions: "vouched-decisions"; LeftDecisions: "left-decisions" }>;
 export type PeopleDefinition = "PeopleList" | "VouchedDecisions" | "LeftDecisions" | "AcceptedLists";

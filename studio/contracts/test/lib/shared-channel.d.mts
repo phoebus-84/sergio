@@ -1,5 +1,5 @@
 // Types of the shared channel made by hand, for the tests of the other workspaces.
-import type { PeopleList } from "../../bindings/ts/people.js";
+import type { PeopleList } from "@studio/contracts/src/people.mjs"; // by its package, so that no build takes the bindings for sources of its own
 
 export declare function newKey(dir?: string): string;
 export declare function signed<T extends { kind: string }>(doc: T, key: string): T & { signature: string };
