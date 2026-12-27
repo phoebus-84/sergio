@@ -365,6 +365,10 @@ reader at an earlier version refuses.
 - **The browser videos are drawn with** (#433). Where there is none, a render, a layout sheet and a section fail with `no-browser`, the
   code music has for its own, and one sentence that says what to do. A tool's answer, and so a person's run of it, has `details: { code, why }`, `why` being
   `not-fetched`, `not-writable` or `does-not-start`. It is a `StageReasonCode` too, on the outcome of a stage that failed for it.
+- **A generation finished after a stop** (#430). The journal has a new kind of line, `step-finished` (`StepFinishedData`): a step a process
+  was stopped in was made whole, and by whom. A `Generation` whose process stopped before it said its end, and whose asset is there whole,
+  reads `completed` with its `endedAt`, and `afterStop: { by, asked }`; it read `unknown`, with no end, for ever. An older journal reads right too: `by` is
+  then null, and the end is its files' last line. One whose asset is not there whole stays `unknown`.
 
 **0.41.0** (ADR-0118) has a history of a series' and of a channel's own files, as a film's have one. `GET
 {series}/journal` answers the series' own lines with its episodes', and `own` in its query the series' own alone;

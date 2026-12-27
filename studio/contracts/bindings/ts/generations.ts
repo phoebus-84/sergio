@@ -95,8 +95,15 @@ export interface Generation {
   by: Origin;
   /** When it began: of one that only its lines tell, the first of them. */
   at: string;
-  /** Null while it runs, and when nothing says it. */
+  /** Null while it runs, and when nothing says it. Of one stopped before it said its end (`afterStop`), when what it was putting in place was finished. */
   endedAt: string | null;
+  /** On a `completed` one whose process stopped before it said how it ended: what it was putting in place is there, finished since, or whole when it stopped (#430). Not a lost one, to be made again. Absent of any other. What of its cost was never learned stays so: `settled` is null while what was put aside is open. */
+  afterStop?: {
+    /** Who finished it; null when no line says so: it was finished by an engine that did not say it, or nothing was left to finish. */
+    by: Origin | null;
+    /** How many results the run was asked for: with fewer in `results`, the others were not made, and `notMade` does not know why. Null when nothing says it. */
+    asked: number | null;
+  };
   state: GenerationState;
   /** Why it did not complete: this asset's own reason when it has one, else the run's. Of a rented run that was not started, what is to be approved. */
   error: string | null;

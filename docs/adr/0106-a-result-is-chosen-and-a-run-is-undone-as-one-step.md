@@ -61,7 +61,7 @@ place is told by the file's bytes, as before.
   nothing written since is lost. The refusal says which file, and what changed it (`changedBy`: the step, who and when),
   or that the unit's history does not say it. It is the same of a choice, and of a step to finish.
 - **Two lines say what a step is**, after those of its files: `result-chosen` and `step-undone`. A third, `step-dropped`, says
-  that one left undone was given up, and by whom.
+  that one left undone was given up, and by whom. A fourth, `step-finished`, says that one was made whole after a stop, and by whom (#430).
 - **A run may make several results** where its tool can: `pva_generate_image` takes `count`, up to
   four. Each is a draw of its own, with its reservation, its record and its seed, and fails alone. `GET /api/tools`
   says it of each tool (`several`), null for one that makes one.

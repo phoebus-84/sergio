@@ -645,8 +645,8 @@ of their episodes ([ADR-0118](../../../docs/adr/0118-a-series-and-a-channel-have
 in a journal and a store like a unit's. In a line, an entry and an event the
 channel itself is `<channel>/_/_` and the series itself `<channel>/<series>/_`.
 Neither is a unit: the unit's address with those names is refused `400` as
-before, and their journal takes `file-changed`, `step-undone`, `step-dropped` and
-`space-freed` lines, never a spend's, a run's or a stage's.
+before, and their journal takes `file-changed`, `step-undone`, `step-dropped`,
+`step-finished` and `space-freed` lines, never a spend's, a run's or a stage's.
 
 | Route | |
 |---|---|
@@ -2062,7 +2062,8 @@ journal, the records and the kept versions, so it is the same after a restart.
 
 - **A generation**: `run`, `asset`, `kind`, `tool`, `by` (`human` or `agent`),
   `at`, `endedAt`, `state` (`running`, `completed`, `failed`, `cancelled`, or
-  `unknown`: it began, and whoever ran it is gone with no word), `error`,
+  `unknown`: it began, whoever ran it is gone with no word, and the asset is not
+  there whole), `afterStop`, `error`,
   `prompt` (`text`; `path` and `textRevision`, the file and the version of it
   that is that text; `revision`, when this run wrote it; `keptId` when the file holds another
   now), `params`, `seed`,
@@ -2082,7 +2083,9 @@ journal, the records and the kept versions, so it is the same after a restart.
   `record` beside it, said the same way. It has its number in the run, `result`, its `seed`, what was
   `reserved` and `settled` for it, and `choosable`: whether it can be put in place.
 - **After the gateway stopped with no time to end a run**, that run reads `running` until its name's lease is over (30 s at
-  most), then `unknown`. Meanwhile `{unit}/tool-runs` does not have it, a new run of the asset is taken (`202`), and
+  most), then `unknown`; or `completed`, where the asset is there whole and nothing of the run is `unfinished`, as it is once
+  its step was finished: `afterStop` then says by whom (`by`, null when no line does) and how many results had been `asked`, `endedAt` when, and
+  `settled` stays null while what was put aside is open. It is not a lost one to make again. Meanwhile `{unit}/tool-runs` does not have it, a new run of the asset is taken (`202`), and
   choosing a result of the asset is refused, `409 TOOL_RUNNING`, `retryable`.
 - **Several results of one run** (`count` of `pva_generate_image`) are one generation: `results`
   has each that was made, the first in place unless another was chosen, and `notMade` each that was not, with why.
@@ -2110,7 +2113,7 @@ journal, the records and the kept versions, so it is the same after a restart.
 
 The last three are also at a series' address and a channel's, for a step of its own files.
 Each is one step of the history (ADR-0106): every file or none, each change with its line in the
-journal under the `step` answered, and a line that says what it was, `result-chosen` or `step-undone`; a step dropped has one too, `step-dropped`.
+journal under the `step` answered, and a line that says what it was, `result-chosen` or `step-undone`; a step dropped has one too, `step-dropped`, and one finished after a stop, `step-finished`, with who finished it.
 
 - **Choosing** puts a result in place with its record. `result` is its number in the run, 1 when it is not
   said; `expectedRevision` the asset's `revision` as the listing said it, null for no file. What it takes the
