@@ -12,7 +12,7 @@
 import { parentPort } from "node:worker_threads";
 import { castFrom } from "./casting.js";
 import { characterFrom, type Problem } from "./characters.js";
-import { parseLinear } from "./linear-yaml.js";
+import { MergesTooMany, parseLinear } from "./linear-yaml.js";
 import { PROBLEMS_SAID, WRITTEN_MOST, type RecordAsked, type RecordSaid } from "./record-reader.js";
 import { writtenLength } from "./written-length.js";
 
@@ -29,6 +29,7 @@ function read({ kind, id, text }: RecordAsked): RecordSaid {
     written = writtenLength(doc, "metadata");
   } catch (error) {
     parsed = () => { throw error; };
+    if (error instanceof MergesTooMany) written = Infinity;
   }
   if (written > WRITTEN_MOST) return kind === "cast" ? { kind, cast: null, problems: [], written } : { kind, manifest: null, problems: [], written };
   if (kind === "cast") {
@@ -44,14 +45,15 @@ function read({ kind, id, text }: RecordAsked): RecordSaid {
 }
 
 parentPort?.on("message", (asked: RecordAsked) => {
-  let answer: RecordSaid;
+  const began = performance.now();
+  let said: RecordSaid;
   try {
-    answer = read(asked);
+    said = read(asked);
   } catch (error) {
     const problems = [{ code: "yaml", path: "$", message: cut(error instanceof Error ? error.message : String(error)) }];
-    answer = asked.kind === "cast" ? { kind: "cast", cast: null, problems, written: 0 } : { kind: "character", manifest: null, problems, written: 0 };
+    said = asked.kind === "cast" ? { kind: "cast", cast: null, problems, written: 0 } : { kind: "character", manifest: null, problems, written: 0 };
   }
-  parentPort!.postMessage(answer);
+  parentPort!.postMessage({ said, took: performance.now() - began });
 });
-// What it needs is loaded: the time of a record begins now.
+// What it needs is loaded: a record is waited for from now.
 parentPort?.postMessage("ready");

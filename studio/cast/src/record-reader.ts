@@ -3,21 +3,24 @@
 // ---------------------------------------------------------------------------
 // A short YAML text can cost its parser seconds: some shapes of it are read in
 // time that grows with their square. A process that answers others meanwhile
-// has them read by threads, in three lines, each first come first served:
+// has them read by threads, in lines, each first come first served:
 //
-// - the quick one, one thread: a record of a few KB, of an asker who has had no
-//   slow one. This is what almost every record is;
+// - the quick ones, one thread each: a record of a few KB, of an asker who has
+//   had no slow one. This is what almost every record is. A person's asks have
+//   one, and the agent's another;
 // - the middle one, two threads: the others. A record is given what one of its
 //   length that is not made to be slow takes several times over;
-// - the last one, one thread: what was slow in the others, begun again with the
+// - the last one, one thread: what the middle one gave up, begun again with the
 //   time asked for.
 //
-// A text that was slow is remembered by its hash and goes to the last line at
-// once; one that was found broken, or could not be read in all its time, is
-// answered from that memory and not read again. So whatever is asked over and
-// over, ordinary records find their lines free. A wait has an end of its own. A
-// thread that does not begin, or ends, is one record not read: the next has a
-// new one.
+// In the middle and the last, a person's asks and the agent's are served in turn.
+//
+// What a text cost is remembered by its hash. One that took more than an
+// ordinary one goes to the middle line the next time, one that the middle gave
+// up to the last; and what came of it is kept, when it is short, and given
+// again without reading. One that could not be read in all its time is not tried
+// again for a while. A wait has an end of its own. A thread that does not
+// begin, or ends, is one record not read: the next has a new one.
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
@@ -39,6 +42,8 @@ export interface RecordOptions {
   ms: number;
   /** The longest it may wait for its turn. */
   waitMs: number;
+  /** Whether a person asks, and not the agent, or nobody knows who. */
+  person?: boolean;
   /** Whether a record of the same asker was slow. */
   slow?: boolean;
   signal?: AbortSignal | undefined;
@@ -52,24 +57,34 @@ export const WRITTEN_MOST = 1024 * 1024;
 /** The longest time one record is given: what is not read in it is remembered as such. */
 export const RECORD_MS = 5_000;
 
-/** The quick line's records are no longer than this, and have this time; one over SLOW_MS is a slow one to its asker. */
+/** The quick lines' records are no longer than this. */
 const SMALL = 16 * 1024;
-const QUICK_MS = 500;
-const SLOW_MS = 250;
-/** The time the middle line gives: an ordinary record takes 3 ms a KB on a machine that is not busy. */
-const middleMs = (length: number): number => 500 + 4 * (length / 1024);
+/**
+ * Milliseconds. An ordinary record of up to 16 KB takes 1 to 15, and 33 at most
+ * where twice as many programs as there are processors work: one over `slow` cost
+ * more than that, and `quick` is all it has in its line. An ordinary one of
+ * 256 KB takes 0.1 s, and 0.24 s there.
+ */
+export const TIMES = {
+  slow: 50, quick: 100, middle: (length: number): number => 500 + 4 * (length / 1024),
+  /** How long a thread is waited for to begin. */
+  ready: 10_000,
+  /** How long a text that could not be read is taken to be so: the machine may have been busy. */
+  again: 60_000,
+};
 /** A text longer than this leaves its thread holding what it took to read: the thread ends with it. */
 const HEAVY = 64 * 1024;
 
-/** How many slow texts are remembered, the latest; each is a hash, and the few words of its problems. */
+/** How many texts that cost are remembered, the latest; and the longest record of which what came is kept, in characters written out: 16 MB in all at most. */
 export const REMEMBERED = 500;
-/** How long a text that could not be read is taken to be so: the machine may have been busy. */
-const FORGOTTEN_MS = 60_000;
+const KEPT_MOST = 16 * 1024;
 
 /**
  * What a thread is held to. Its memory is more than any text of LONGEST takes in
- * the seconds one is given: the dearest shapes known take under 400 MB, measured
- * with no limit in force. Its stack is the main thread's, so that a text
+ * the seconds one is given, as far as was measured with no limit in force: 34
+ * shapes, among them aliases and merges, and 400 MB for the dearest, which was
+ * still reading when its time was over. One that takes more, on a faster machine
+ * or of a shape not thought of, ends its thread, and is one record not read. Its stack is the main thread's, so that a text
  * nested too deep for the tools' reading is too deep here: Node keeps 192 KB of
  * what is given aside, and gives its main thread 984 KB.
  */
@@ -79,6 +94,8 @@ export const LIMITS = { maxOldGenerationSizeMb: 512, maxYoungGenerationSizeMb: 1
 export type NotReadWhy = "time" | "memory" | "busy" | "failed";
 
 export class RecordNotRead extends Error {
+  /** For one that is not tried again at once: in how many milliseconds it will be. */
+  retryMs: number | null = null;
   /** What it took of its asker all the same. */
   cost: RecordCost = { took: 0, waited: 0, slow: false };
 
@@ -88,23 +105,29 @@ export class RecordNotRead extends Error {
   }
 }
 
+type Who = "person" | "other";
+
 /** A line of records, and the threads that read them. */
 class Line {
   private readonly idle: Worker[] = [];
-  private readonly waiting: (() => void)[] = [];
+  /** Who waits: a person's asks, and the others'. */
+  private readonly waiting = { person: [] as (() => void)[], other: [] as (() => void)[] };
+  private lastWasPersons = false;
   private busy = 0;
 
   constructor(private readonly atOnce: number) {}
 
   /** Wait for a turn; it is given back by `leave`. */
-  async enter(waitMs: number, signal: AbortSignal | undefined): Promise<void> {
+  async enter(who: Who, waitMs: number, signal: AbortSignal | undefined): Promise<void> {
     signal?.throwIfAborted();
     if (this.busy < this.atOnce) {
       this.busy += 1;
+      this.lastWasPersons = who === "person";
       return;
     }
     // Whoever is given a turn takes the place of the one that left.
     await new Promise<void>((resolve, reject) => {
+      const line = this.waiting[who];
       const end = (then: () => void) => {
         clearTimeout(timer);
         signal?.removeEventListener("abort", gone);
@@ -112,20 +135,25 @@ class Line {
       };
       const turn = () => end(resolve);
       const out = (reason: unknown) => {
-        this.waiting.splice(this.waiting.indexOf(turn), 1);
+        line.splice(line.indexOf(turn), 1);
         end(() => reject(reason));
       };
       const gone = () => out(signal!.reason);
       const timer = setTimeout(() => out(new RecordNotRead("busy")), waitMs);
-      this.waiting.push(turn);
+      line.push(turn);
       signal?.addEventListener("abort", gone, { once: true });
     });
   }
 
+  /** The turn of the first who waits among those who did not have the last one, or else of the others. */
   leave(): void {
-    const next = this.waiting.shift();
-    if (next) next();
-    else this.busy -= 1;
+    const { person, other } = this.waiting;
+    const persons = person.length > 0 && (!this.lastWasPersons || other.length === 0);
+    const next = (persons ? person : other).shift();
+    if (next) {
+      this.lastWasPersons = persons;
+      next();
+    } else this.busy -= 1;
   }
 
   /** Read a record in a turn that was given. */
@@ -162,12 +190,12 @@ class Line {
   }
 }
 
-const quick = new Line(1);
+const quick = { person: new Line(1), other: new Line(1) };
 const middle = new Line(2);
 const last = new Line(1);
 
-/** What is known of a text that was slow: no more than that, or what came of it. */
-type Known = { said?: RecordSaid; why?: "time" | "memory"; until?: number };
+/** What is known of a text that cost: the line it is for, and what came of it, when that is kept. */
+interface Known { line: "middle" | "last"; said?: RecordSaid; why?: "time" | "memory"; until?: number }
 const known = new Map<string, Known>();
 
 const keyOf = ({ kind, id, text }: RecordAsked): string => createHash("sha256").update(JSON.stringify([kind, id])).update(text).digest("base64");
@@ -181,7 +209,7 @@ function remember(key: string, what: Known): void {
 function recall(key: string): Known | undefined {
   const found = known.get(key);
   if (!found) return undefined;
-  const now = found.until !== undefined && found.until <= performance.now() ? {} : found;
+  const now: Known = found.until !== undefined && found.until <= performance.now() ? { line: "last" } : found;
   remember(key, now);
   return now;
 }
@@ -190,18 +218,20 @@ function recall(key: string): Known | undefined {
 export const remembered = (): number => known.size;
 
 /** Read a record. Throws RecordNotRead, or the signal's reason. */
-export async function readRecord(asked: RecordAsked, { ms, waitMs, slow = false, signal }: RecordOptions): Promise<RecordRead> {
+export async function readRecord(asked: RecordAsked, { ms, waitMs, person = false, slow = false, signal }: RecordOptions): Promise<RecordRead> {
   signal?.throwIfAborted();
+  const who: Who = person ? "person" : "other";
   const cost: RecordCost = { took: 0, waited: 0, slow };
   const key = keyOf(asked);
   const before = recall(key);
-  if (before?.said) return { ...before.said, ...cost };
-  if (before?.why) throw Object.assign(new RecordNotRead(before.why), { cost });
+  // Its own, that whoever is given it may change.
+  if (before?.said) return { ...structuredClone(before.said), ...cost };
+  if (before?.why) throw Object.assign(new RecordNotRead(before.why), { cost, retryMs: before.until! - performance.now() });
 
-  const inLine = async (line: Line, most: number): Promise<RecordSaid> => {
+  const inLine = async (line: Line, named: Known["line"], most: number): Promise<RecordRead> => {
     const began = performance.now();
     try {
-      await line.enter(Math.max(0, waitMs - cost.waited), signal);
+      await line.enter(who, Math.max(0, waitMs - cost.waited), signal);
     } finally {
       cost.waited += performance.now() - began;
     }
@@ -209,8 +239,11 @@ export async function readRecord(asked: RecordAsked, { ms, waitMs, slow = false,
     try {
       const { said, took } = await line.read(asked, most, signal);
       cost.took += took;
-      if (took > SLOW_MS && asked.text.length <= SMALL) cost.slow = true;
-      return said;
+      if (took > TIMES.slow) {
+        if (asked.text.length <= SMALL) cost.slow = true;
+        remember(key, { line: named, ...(said.written <= KEPT_MOST || (said.kind === "cast" ? said.cast : said.manifest) === null ? { said: structuredClone(said) } : {}) });
+      }
+      return { ...said, ...cost };
     } catch (error) {
       cost.took += Math.min(most, performance.now() - from);
       throw error;
@@ -218,28 +251,36 @@ export async function readRecord(asked: RecordAsked, { ms, waitMs, slow = false,
       line.leave();
     }
   };
+  /** Read it in a line that may give it up, when more time was asked for; null then. */
+  const tried = async (line: Line, next: Known["line"], most: number): Promise<RecordRead | null> => {
+    try {
+      return await inLine(line, next === "last" ? "middle" : next, Math.min(ms, most));
+    } catch (error) {
+      if (!(error instanceof RecordNotRead) || error.why !== "time" || ms <= most) throw error;
+      cost.slow = true;
+      remember(key, { line: next });
+      return null;
+    }
+  };
 
   try {
-    if (!before) {
-      const isSmall = asked.text.length <= SMALL && !slow;
-      const most = isSmall ? QUICK_MS : middleMs(asked.text.length);
-      try {
-        return { ...await inLine(isSmall ? quick : middle, Math.min(ms, most)), ...cost };
-      } catch (error) {
-        if (!(error instanceof RecordNotRead) || error.why !== "time" || ms <= most) throw error;
-        cost.slow = true;
-        remember(key, {});
-      }
+    let line = before?.line ?? (asked.text.length <= SMALL && !slow ? "quick" : "middle");
+    if (line === "quick") {
+      const read = await tried(quick[who], "middle", TIMES.quick);
+      if (read) return read;
+      line = "middle";
     }
-    const said = await inLine(last, ms);
-    // What is broken stays so, whoever asks again.
-    if ((said.kind === "cast" ? said.cast : said.manifest) === null) remember(key, { said });
-    return { ...said, ...cost };
+    if (line === "middle") {
+      const read = await tried(middle, "last", TIMES.middle(asked.text.length));
+      if (read) return read;
+    }
+    return await inLine(last, "last", ms);
   } catch (error) {
     if (!(error instanceof RecordNotRead)) throw error;
     if (error.why === "memory" || (error.why === "time" && ms >= RECORD_MS)) {
       cost.slow = true;
-      remember(key, { why: error.why, until: performance.now() + FORGOTTEN_MS });
+      error.retryMs = TIMES.again;
+      remember(key, { line: "last", why: error.why, until: performance.now() + TIMES.again });
     }
     throw Object.assign(error, { cost });
   }
@@ -251,29 +292,29 @@ const begun = new WeakSet<Worker>();
 function ask(worker: Worker, asked: RecordAsked, ms: number, signal: AbortSignal | undefined): Promise<{ said: RecordSaid; took: number }> {
   return new Promise((resolve, reject) => {
     let timer: NodeJS.Timeout | undefined;
-    let began = performance.now();
     const done = (then: () => void) => {
       clearTimeout(timer);
       worker.off("message", heard).off("error", failed).off("exit", ended);
       signal?.removeEventListener("abort", gone);
       then();
     };
-    // The time is that of the reading: a thread's beginning is not counted.
+    // The time is that of the reading: a thread's beginning is not counted, and has an end of its own.
     const start = () => {
-      began = performance.now();
+      clearTimeout(timer);
       timer = setTimeout(() => done(() => reject(new RecordNotRead("time"))), ms);
     };
-    const heard = (said: RecordSaid | "ready") => {
-      if (said !== "ready") return done(() => resolve({ said, took: performance.now() - began }));
+    const heard = (read: { said: RecordSaid; took: number } | "ready") => {
+      if (read !== "ready") return done(() => resolve(read));
       begun.add(worker);
       start();
     };
-    const failed = (error: NodeJS.ErrnoException) => done(() => reject(new RecordNotRead(error.code === "ERR_WORKER_OUT_OF_MEMORY" ? "memory" : "failed", { cause: error })));
     const ended = () => done(() => reject(new RecordNotRead("failed")));
+    const failed = (error: NodeJS.ErrnoException) => done(() => reject(new RecordNotRead(error.code === "ERR_WORKER_OUT_OF_MEMORY" ? "memory" : "failed", { cause: error })));
     const gone = () => done(() => reject(signal!.reason));
     worker.on("message", heard).on("error", failed).on("exit", ended);
     signal?.addEventListener("abort", gone, { once: true });
     if (begun.has(worker)) start();
+    else timer = setTimeout(ended, TIMES.ready);
     worker.postMessage(asked);
   });
 }

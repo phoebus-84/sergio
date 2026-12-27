@@ -7,13 +7,13 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { Worker as RealWorker, WorkerOptions } from "node:worker_threads";
 
-const threads = vi.hoisted(() => ({ count: { alive: 0, begun: 0 }, memory: false, refuse: false, file: null as string | null }));
+const threads = vi.hoisted(() => ({ count: { alive: 0, begun: 0 }, memory: false, refuse: false, silent: false, file: null as string | null, cells: null as SharedArrayBuffer | null }));
 vi.mock("node:worker_threads", async (original) => {
   const real = await original<typeof import("node:worker_threads")>();
   class Worker extends (real.Worker as typeof RealWorker) {
     constructor(_file: URL, options: WorkerOptions) {
       if (threads.refuse) throw new Error("no thread begins at /somewhere/on/the/machine");
-      super(new URL(threads.file ?? "../dist/record-thread.js", import.meta.url), options);
+      super(new URL(threads.file ?? "../dist/record-thread.js", import.meta.url), { ...options, workerData: { cells: threads.cells, silent: threads.silent } });
       // Of its own test, whenever it ends.
       const { count } = threads;
       count.begun += 1;
@@ -36,9 +36,11 @@ const read = (text: string, options: Partial<Parameters<Reader["readRecord"]>[1]
 const why = (one: Promise<unknown>) => one.then(() => "read", (error: Error & { why?: string }) => error.why ?? error.message);
 
 beforeEach(async () => {
-  Object.assign(threads, { count: { alive: 0, begun: 0 }, memory: false, refuse: false, file: null });
+  Object.assign(threads, { count: { alive: 0, begun: 0 }, memory: false, refuse: false, silent: false, file: null, cells: new SharedArrayBuffer(4) });
   vi.resetModules();
   reader = await import("../src/record-reader.js");
+  // No line gives a record up but where a test says so: how fast the machine is decides nothing.
+  Object.assign(reader.TIMES, { quick: MS, middle: () => MS, slow: MS });
 });
 const leaving = new Set<AbortController>();
 afterEach(() => { for (const one of leaving) one.abort(new Error("over")); leaving.clear(); });
@@ -65,113 +67,182 @@ it("a thread that was given up, or that read a long record, is ended; one that r
   await vi.waitUntil(() => threads.count.alive === 1, { timeout: MS });
 });
 
-it("however many are asked, two long ones are read at once and one short", async () => {
-  const all = Array.from({ length: 12 }, () => read(`${HEAD}#${"x".repeat(70_000)}\n`)).concat(Array.from({ length: 12 }, () => read(HEAD)));
-  await Promise.all(all);
+it("however many are asked, two long ones are read at once and one short of each who asks", async () => {
+  const long = (i: number) => `${HEAD}#${i}${"x".repeat(70_000)}\n`;
+  await Promise.all(Array.from({ length: 4 }, (_, i) => [read(long(i)), read(`${HEAD}#${i}\n`), read(`${HEAD}#${i}\n`, { person: true })]).flat());
   // One that was ended goes a little after the next has begun.
-  expect(threads.count.begun).toBe(13);
+  expect(threads.count.begun).toBe(6);
   const slow = Array.from({ length: 6 }, endless);
+  await vi.waitUntil(() => threads.count.begun === 8, { timeout: MS });
   await read(HEAD);
-  await vi.waitUntil(() => threads.count.alive === 3, { timeout: MS });
-  expect(threads.count.begun).toBe(15);
+  await vi.waitUntil(() => threads.count.alive === 4, { timeout: MS });
+  expect(threads.count.begun).toBe(8);
   for (const one of leaving) one.abort(new Error("gone"));
   expect(await Promise.all(slow)).toEqual(Array(6).fill("gone"));
 });
 
-/** Threads that do what their text tells: each case by its order, and none by how fast the machine is. */
-const told = () => { threads.file = "./support/told-thread.mjs"; };
-/** Told of, and as long as said. */
-const long = (what: string, length: number) => `${what} ${"x".repeat(length)}`;
-
-it("an ordinary list does not wait behind others' slow records, and neither does a longer one of its own", async () => {
-  told();
-  const slow = Array.from({ length: 6 }, (_, i) => {
-    const one = new AbortController();
-    leaving.add(one);
-    return why(read(long(`never ${i}`, 20_000), { signal: one.signal }));
-  });
-  let ended = 0;
-  for (const one of slow) void one.then(() => { ended += 1; });
-  for (let i = 0; i < 40; i++) expect(await read(`0 fine ${i}`)).toMatchObject({ slow: false });
-  // The middle line gives each of those before it its time and no more.
-  expect(await read(long("0 fine", 80_000))).toMatchObject({ manifest: { name: "Fox" } });
-  expect(ended).toBe(0);
-});
-
-it("a text that was slow is read among the slow ones from then on, whoever asks, and leaves the others their line", async () => {
-  told();
-  const slow = "700 fine";
-  expect(await read(slow)).toMatchObject({ slow: true, manifest: { name: "Fox" } });
-  // The quick line gave it a thread, and ended it; the last one's is kept, and is all it takes now.
-  const { begun } = threads.count;
-  await read(slow);
-  expect(threads.count.begun).toBe(begun);
+/** Threads that do what their text tells: each case by its order, and none by a clock. */
+const told = () => {
+  threads.file = "./support/told-thread.mjs";
+  Object.assign(reader.TIMES, { slow: 50 });
+};
+/** Let the threads that hold give their answers, those they hold and those to come. */
+const go = () => {
+  const cells = new Int32Array(threads.cells!);
+  Atomics.store(cells, 0, 1);
+  Atomics.notify(cells, 0);
+};
+/** Told of, and too long for the quick line. */
+const long = (what: string, more = 20_000) => `${what} ${"x".repeat(more)}`;
+/** What each ends as, in the order they end. */
+const inOrder = (asked: Record<string, () => Promise<unknown>>) => {
   const order: string[] = [];
-  const again = read(slow).then(() => order.push("slow"));
-  await read("0 fine");
-  order.push("ordinary");
-  await again;
-  expect(order).toEqual(["ordinary", "slow"]);
+  return { order, all: Promise.all(Object.entries(asked).map(([name, one]) => one().then(() => { order.push(name); }))) };
+};
+/** How many times the thread that answered had read, that and before. */
+const readBefore = async (one: Promise<unknown>) => ((await one) as { manifest: { read: number } }).manifest.read;
+
+it("an ordinary list is read whatever a slow record holds: one unchanged that two ask over and over costs its line once", async () => {
+  told();
+  // As a text that takes a quarter of a second: read to its end in the quick line, the first time.
+  const slowish = "240 fine";
+  expect(await read(slowish)).toMatchObject({ slow: true, took: 240 });
+  expect(reader.remembered()).toBe(1);
+  threads.refuse = true;
+  // What came of it is given again: no thread reads it, whoever asks.
+  for (let i = 0; i < 20; i++) expect(await read(slowish, { person: i % 2 === 0 })).toMatchObject({ manifest: { name: "Fox", read: 1 }, took: 0, waited: 0, slow: false });
+  threads.refuse = false;
+  for (let i = 0; i < 40; i++) expect(await readBefore(read(`0 fine ${i}`))).toBe(i + 2);
 });
 
-it("one found broken after its time is said so again without being read, and one read in time is not remembered", async () => {
+it("one too long to keep is read again, and not in the quick line: a small one meanwhile is", async () => {
   told();
-  const first = await read("700 broken");
+  await read("240 long");
   const { begun } = threads.count;
-  threads.refuse = true;
-  expect(await read("700 broken")).toEqual({ ...first, took: 0, waited: 0, slow: false });
-  expect(threads.count.begun).toBe(begun);
-  // Of the same words in another character's folder nothing is known.
-  expect(await why(reader.readRecord({ kind: "character", id: "owl", text: "700 broken" }, { ms: MS, waitMs: MS }))).toBe("failed");
-  threads.refuse = false;
-  await read("0 broken");
+  expect(await read("240 long")).toMatchObject({ took: 240, manifest: { read: 1 } });
+  expect(threads.count.begun).toBe(begun + 1);
+  // Its asker changes what it was given, and the next is given it whole.
+  const given = await read("60 fine") as { manifest: { name: string } };
+  given.manifest.name = "Wolf";
+  const again = await read("60 fine") as { manifest: { name: string } };
+  again.manifest.name = "Wolf";
+  expect(await read("60 fine")).toMatchObject({ manifest: { name: "Fox" } });
+});
+
+it("new slow texts at every ask, by three who are not a person: a person's list has a line of its own", async () => {
+  told();
+  const slow = Array.from({ length: 3 }, (_, i) => why(read(`hold fine ${i}`)));
+  for (let i = 0; i < 40; i++) expect(await why(read(`0 fine ${i}`, { person: true }))).toBe("read");
+  go();
+  expect(await Promise.all(slow)).toEqual(["read", "read", "read"]);
+});
+
+it("in the middle line a person's asks and the others' are served in turn, whoever came first", async () => {
+  told();
+  const { order, all } = inOrder({
+    // These two have the threads, and the others wait.
+    a: () => read(long("hold fine a")), b: () => read(long("hold fine b")),
+    c: () => read(long("0 fine c")), d: () => read(long("0 fine d")), e: () => read(long("0 fine e")), f: () => read(long("0 fine f")),
+    person1: () => read(long("0 fine 1"), { person: true }), person2: () => read(long("0 fine 2"), { person: true }),
+  });
+  await vi.waitUntil(() => threads.count.begun === 2, { timeout: MS });
+  go();
+  await all;
+  // Two threads answer side by side: each of the person's came before all but one of those that waited longer.
+  expect(order.indexOf("person1")).toBeLessThan(order.indexOf("e"));
+  expect(order.indexOf("person2")).toBeLessThan(order.indexOf("f"));
+});
+
+it("in the last line too: a person's waits behind one of the others', and they behind one of a person's", async () => {
+  told();
+  // Slow already: the middle line gave each of them up.
+  reader.TIMES.middle = () => 1;
+  const names = ["a", "b", "c", "person1", "person2"];
+  const of = (name: string) => ({ person: name.startsWith("person") });
+  for (const name of names) expect(await why(read(long(`never ${name}`), { ...of(name), ms: 2 }))).toBe("time");
+  const { order, all } = inOrder(Object.fromEntries(names.map((name) => [name, () => why(read(long(`never ${name}`), { ...of(name), ms: 20 }))])));
+  await all;
+  expect(order).toEqual(["a", "person1", "b", "person2", "c"]);
+});
+
+it("one given up by a line is read in the next, a legitimate one whole: only later", async () => {
+  told();
+  Object.assign(reader.TIMES, { quick: 1 });
+  // The quick line's time is over before a thread that holds has answered.
+  const held = read("hold fine");
+  await vi.waitUntil(() => threads.count.begun === 2, { timeout: MS });
+  go();
+  expect(await held).toMatchObject({ manifest: { name: "Fox" }, slow: true });
   expect(reader.remembered()).toBe(1);
 });
 
-it("one not read in all the time there is, or that ended its thread, is not tried again for a while, and then is", async () => {
+it("one found broken is said so again without being read, and in another folder it is another record", async () => {
   told();
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-  try {
-    const one = why(read("never", { ms: reader.RECORD_MS }));
-    while (threads.count.begun < 2) { await new Promise((resolve) => setImmediate(resolve)); await vi.advanceTimersByTimeAsync(100); }
-    await new Promise<void>((resolve) => { const go = () => { void vi.advanceTimersByTimeAsync(100); if (done) resolve(); else setImmediate(go); }; let done = false; void one.then(() => { done = true; }); go(); });
-    expect(await one).toBe("time");
-    const { begun } = threads.count;
-    expect([await why(read("never")), threads.count.begun]).toEqual(["time", begun]);
-    await vi.advanceTimersByTimeAsync(60_001);
-    const leaves = new AbortController();
-    const later = why(read("never", { signal: leaves.signal }));
-    await vi.waitUntil(() => threads.count.begun === begun + 1, { timeout: MS });
-    leaves.abort(new Error("gone"));
-    expect(await later).toBe("gone");
-  } finally {
-    vi.useRealTimers();
-  }
+  const first = await read("240 broken");
+  threads.refuse = true;
+  expect(await read("240 broken")).toEqual({ ...first, took: 0, waited: 0, slow: false });
+  threads.refuse = false;
+  expect(await reader.readRecord({ kind: "character", id: "owl", text: "240 broken" }, { ms: MS, waitMs: MS })).toMatchObject({ took: 240 });
+  await read("0 broken");
+  expect(reader.remembered()).toBe(2);
+});
+
+it("one not read in all the time there is is not tried again for a while, which it says, and then is", async () => {
+  told();
+  Object.assign(reader.TIMES, { middle: () => 1, again: MS });
+  threads.memory = true;
+  const first = await read(long("never")).catch((error: InstanceType<Reader["RecordNotRead"]>) => error) as InstanceType<Reader["RecordNotRead"]>;
+  threads.memory = false;
+  expect([first.why, first.retryMs]).toEqual(["memory", MS]);
+  const { begun } = threads.count;
+  const again = await read(long("never")).catch((error: InstanceType<Reader["RecordNotRead"]>) => error) as InstanceType<Reader["RecordNotRead"]>;
+  expect([again.why, again.retryMs! > 0 && again.retryMs! <= MS, threads.count.begun]).toEqual(["memory", true, begun]);
+  // The while is over at once here.
+  reader.TIMES.again = 0;
+  threads.memory = true;
+  expect(await why(read(long("never 2")))).toBe("memory");
+  threads.memory = false;
+  const leaves = new AbortController();
+  const later = why(read(long("never 2"), { signal: leaves.signal }));
+  const { begun: before } = threads.count;
+  await vi.waitUntil(() => threads.count.begun > before - 1, { timeout: MS });
+  leaves.abort(new Error("gone"));
+  expect(await later).toBe("gone");
 });
 
 it("one that its asker had too little time for is not taken for one that cannot be read", async () => {
   told();
-  expect(await why(read("300 fine", { ms: 50 }))).toBe("time");
-  expect(await why(read("300 fine"))).toBe("read");
+  expect(await why(read("hold fine", { ms: 1 }))).toBe("time");
+  go();
+  expect(await why(read("hold fine"))).toBe("read");
+});
+
+it("a thread that never says that it is ready is not waited for without end", async () => {
+  told();
+  threads.silent = true;
+  reader.TIMES.ready = 1;
+  expect(await why(read("never"))).toBe("failed");
+  threads.silent = false;
+  reader.TIMES.ready = MS;
+  expect(await why(read("0 fine"))).toBe("read");
 });
 
 it("no more than so many texts are remembered, the latest", async () => {
-  threads.memory = true;
+  told();
   const { REMEMBERED } = reader;
-  for (let i = 0; i < REMEMBERED + 3; i++) expect(await why(read(`${HEAD}#${i}\n`))).toBe("memory");
+  for (let i = 0; i < REMEMBERED + 3; i++) await read(`60 fine ${i}`);
   expect(reader.remembered()).toBe(REMEMBERED);
-  threads.memory = false;
-  expect([await why(read(`${HEAD}#0\n`)), await why(read(`${HEAD}#${REMEMBERED}\n`))]).toEqual(["read", "memory"]);
+  expect([(await read(`60 fine ${REMEMBERED}`)).took, (await read("60 fine 0")).took]).toEqual([0, 60]);
 });
 
 it("an asker of a slow one does not take the quick line again, and one whose turn does not come is told so", async () => {
   told();
-  expect(await read("300 fine")).toMatchObject({ slow: true });
-  const [first, second] = [0, 1].map((i) => { const one = new AbortController(); leaving.add(one); return why(read(long(`never ${i}`, 60_000), { signal: one.signal })); });
-  expect(await why(read("0 fine", { slow: true, waitMs: 20 }))).toBe("busy");
-  expect(await why(read("0 fine", { waitMs: 20 }))).toBe("read");
-  for (const one of leaving) one.abort(new Error("gone"));
-  expect(await Promise.all([first, second])).toEqual(["gone", "gone"]);
+  expect(await read("240 fine")).toMatchObject({ slow: true });
+  const [first, second] = [0, 1].map((i) => why(read(long(`hold fine ${i}`))));
+  expect(await why(read("0 fine", { slow: true, waitMs: 1 }))).toBe("busy");
+  expect(await why(read("0 fine", { waitMs: 1 }))).toBe("read");
+  go();
+  expect(await Promise.all([first, second])).toEqual(["read", "read"]);
 });
 
 it("a thread that really runs out of memory is one record not read: the process goes on, and reads the next", () => {
@@ -196,4 +267,11 @@ it("a thread that cannot begin, or whose file is not there, is one record not re
   expect(await Promise.all([why(read(HEAD)), why(read(HEAD)), why(read(ENDLESS))])).toEqual(["failed", "failed", "failed"]);
   threads.file = null;
   expect(await Promise.all([why(read(HEAD)), why(read(HEAD))])).toEqual(["read", "read"]);
+});
+
+it("a text whose merges copy more than a record may hold is not built, and says that it is too long", async () => {
+  const merging = (keys: number, times: number) => `%YAML 1.1\n---\n${HEAD}metadata:\n  a: &a {${Array.from({ length: keys }, (_, i) => `k${i}: 1`).join(", ")}}\n${Array.from({ length: times }, (_, i) => `  b${i}: {<<: *a}\n`).join("")}`;
+  // 220 KB that would be built as 27 million nodes; and 13 KB, 600,000.
+  for (const text of [merging(3000, 9000), merging(700, 400)]) expect(await read(text)).toMatchObject({ manifest: null, problems: [], written: Infinity });
+  expect(await read(merging(20, 5))).toMatchObject({ manifest: { name: "Fox" }, problems: [] });
 });

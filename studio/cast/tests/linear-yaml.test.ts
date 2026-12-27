@@ -2,7 +2,7 @@
 
 import { expect, it, vi } from "vitest";
 import { parse } from "yaml";
-import { parseLinear } from "../src/linear-yaml.js";
+import { MergesTooMany, parseLinear } from "../src/linear-yaml.js";
 import { writtenLength } from "../src/written-length.js";
 
 const outcome = (read: (text: string) => unknown, text: string): unknown => {
@@ -58,4 +58,26 @@ it("a document's length is that of its JSON, each alias written out, and is work
   let doc: unknown = "x";
   for (let i = 0; i < 20; i++) doc = Array(10).fill(doc);
   expect(writtenLength(doc)).toBeGreaterThan(1e20);
+});
+
+it.each<[string, string]>([
+  ["one mapping", "x: &x {a: 1}\ny: {<<: *x, b: 2}\n"], ["a list of them", "x: &x {a: 1}\nw: &w {a: 3, c: 4}\ny: {<<: [*x, *w], b: 2}\n"], ["a list by its name", "x: &x {a: 1}\nl: &l [*x, *x]\ny: {<<: *l}\n"], ["one that merges another", "x: &x {a: 1}\ny: &y {<<: *x, b: 2}\nz: {<<: *y}\n"],
+  ["written in place", "y: {<<: {a: 1}, b: 2}\n"], ["what is no mapping", "x: &x 3\ny: {<<: *x}\n"], ["a name there is not", "y: {<<: *x}\n"], ["a name given again", "x: &x {a: 1}\nw: &x {a: 2}\ny: {<<: *x}\n"], ["the key as a text", 'x: &x {a: 1}\ny: {"<<": *x}\n'],
+])("merges of YAML 1.1, %s: read, or refused in the same words", (_name, text) => {
+  const whole = `%YAML 1.1\n---\n${text}`;
+  expect(outcome(parseLinear, whole)).toEqual(outcome((source) => parse(source, { logLevel: "error" }), whole));
+  expect(outcome(parseLinear, text)).toEqual(outcome((source) => parse(source, { logLevel: "error" }), text));
+});
+
+it("merges are counted by what they copy, those in what is merged too, before anything is built", () => {
+  const chain = (depth: number, tail: string) => `%YAML 1.1\n---\na0: &a0 {${Array.from({ length: 10 }, (_, i) => `k${i}: 1`).join(", ")}}\n${Array.from({ length: depth }, (_, i) => `a${i + 1}: &a${i + 1} {${Array.from({ length: 5 }, (_, j) => `m${j}: {<<: *a${i}}`).join(", ")}}\n`).join("")}${tail}`;
+  expect(() => parseLinear(chain(12, "z: {<<: *a12}\n"))).toThrow(MergesTooMany);
+  expect(parseLinear(chain(2, "z: {<<: *a2}\n"))).toEqual(parse(chain(2, "z: {<<: *a2}\n")));
+  // Named in a list, each time counts.
+  const listed = (times: number) => `%YAML 1.1\n---\na: &a {${Array.from({ length: 1200 }, (_, i) => `k${i}: 1`).join(", ")}}\n${Array.from({ length: times }, (_, i) => `b${i}: {<<: [${"*a, ".repeat(30)}]}\n`).join("")}`;
+  expect(() => parseLinear(listed(20))).toThrow(MergesTooMany);
+  expect(parseLinear(listed(1))).toMatchObject({ b0: { k1199: 1 } });
+  // The same text of YAML 1.2, where nothing is merged, is read.
+  const plain = chain(12, "").replace("%YAML 1.1\n---\n", "");
+  expect(outcome(parseLinear, plain)).toEqual(outcome((source) => parse(source, { logLevel: "error" }), plain));
 });

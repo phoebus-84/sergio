@@ -7,14 +7,30 @@
 // parser's own rule: two scalars of the same value. What is accepted, what is
 // read and what is refused, with its words, are those of `parse`; a table of
 // texts holds the two side by side (tests/linear-yaml.test.ts).
+//
+// One thing is not: a text of YAML 1.1 can merge a mapping into many others, and
+// the parser copies it, and all that is in it, into each as it builds what it
+// read. What it would build is counted first, and over BUILT_MOST it is not
+// built (MergesTooMany).
 // ---------------------------------------------------------------------------
 
-import { LineCounter, YAMLParseError, isCollection, isMap, isPair, isScalar, parse, parseDocument, type Document } from "yaml";
+import { LineCounter, YAMLParseError, isAlias, isCollection, isMap, isPair, isScalar, isSeq, parse, parseDocument, type Document } from "yaml";
 
 /** Comparisons under which the parser's own reading is asked for the words of its refusal. */
 const CHEAP = 5_000_000;
 
-/** What `parse(text)` of the YAML parser gives, or throws. */
+/** The most nodes that are built of a text with its merges: twice as many as the longest text without one can hold. */
+export const BUILT_MOST = 500_000;
+
+/** A text whose merges copy more than is built. */
+export class MergesTooMany extends Error {
+  constructor() {
+    super("its merges copy more than a record may hold");
+    this.name = "MergesTooMany";
+  }
+}
+
+/** What `parse(text)` of the YAML parser gives, or throws; or MergesTooMany. */
 export function parseLinear(text: string): unknown {
   const lineCounter = new LineCounter();
   const doc = parseDocument(text, { uniqueKeys: false, lineCounter });
@@ -25,7 +41,41 @@ export function parseLinear(text: string): unknown {
     throw other && other.pos[0] < first ? other : repeatedAt(text, first, lineCounter);
   }
   if (doc.errors.length > 0) throw doc.errors[0]!;
+  if (merges(doc) && nodesBuilt(doc) > BUILT_MOST) throw new MergesTooMany();
   return doc.toJS();
+}
+
+const MERGE = "tag:yaml.org,2002:merge";
+/** Whether the document is of a YAML that merges: 1.1, which it says itself. */
+const merges = (doc: Document): boolean => doc.schema?.tags.some((tag) => tag.tag === MERGE && tag.default) === true;
+const isMergeKey = (key: unknown): boolean => isScalar(key) && (typeof key.value === "symbol" ? key.value.description === "<<" : key.value === "<<" && (key.type === undefined || key.type === "PLAIN"));
+
+/** How many nodes the parser builds of a document: each once, however often an alias names it, but what a merge copies each time. */
+function nodesBuilt(doc: Document): number {
+  const named = new Map<string, unknown>();
+  const known = new Map<unknown, number>();
+  const meant = (node: unknown): unknown => (isAlias(node) ? named.get(node.source) : node);
+  const copied = (value: unknown): number => {
+    const source = meant(value);
+    return isSeq(source) ? source.items.reduce((sum: number, item) => sum + of(meant(item)), 0) : of(source);
+  };
+  const of = (node: unknown): number => {
+    if (isAlias(node)) return 1;
+    if (!isCollection(node)) {
+      if (isScalar(node) && node.anchor) named.set(node.anchor, node);
+      return 1;
+    }
+    const before = known.get(node);
+    if (before !== undefined) return before;
+    // What is inside itself has no end.
+    known.set(node, Infinity);
+    if (node.anchor) named.set(node.anchor, node);
+    let sum = 1;
+    for (const item of node.items) sum += !isPair(item) ? of(item) : isMergeKey(item.key) ? copied(item.value) : of(item.key) + of(item.value);
+    known.set(node, sum);
+    return sum;
+  };
+  return of(doc.contents);
 }
 
 /** Where the first key said twice in its mapping is, and how many comparisons the parser would make over all of them. */
