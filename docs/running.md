@@ -2338,6 +2338,7 @@ the same absolute path for every process that needs to be the operator.
 | `FAL_BASE_URL` | `https://fal.run` | Another API root for fal. Read from the environment only, as the two above |
 | `AVG_TTS_WORKER_URL` | local worker | Speech synthesis endpoint. Read from the environment only: a `.env` that names it is refused ([how to move it](#moving-a-setting-out-of-env)) |
 | `AVG_MACHINES` | `library/.render/machines.json` | The machines file ([Your other machines](#your-other-machines)); a file named here must exist |
+| `SERGIO_BROWSER_DIR` | the engine's folder; `~/.cache/sergio/browser` where that cannot be written | Where the Chrome videos are drawn with is kept and downloaded, by its whole path. The one in your cache is used only while the folder is yours alone (0700). Read from the environment only |
 | `STRUDEL_CHROME_PATH` | the engine's Chrome, else Playwright's or the machine's | The Chrome music is rendered with |
 | `AVG_AGENT_BACKEND` | `pi` | Which agent the gateway runs per episode: `pi`, `claude` or `codex` |
 | `AVG_CODEX_COMMAND` | the install folders, else PATH | The `codex` the gateway runs for a Codex session |
@@ -2354,7 +2355,7 @@ untracked `.env`, never in a committed file. A `.env` in the folder you start in
 may name [keys and a few settings](packages/start-environment.md) and nothing
 else; an address, a folder or a program goes in the environment. The tools read
 each of them from there, whichever runtime runs them, and the environment comes
-first. `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` may be there too, and nothing of
+first. A name is written as it is there: in other letters (`fal_key`) nothing takes it. `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` may be there too, and nothing of
 Sergio's takes them: the harness reads its key from the environment. It is plain text:
 no `$`, no backtick and no `\` anywhere in it, in a comment neither ("it costs $5"
 counts), since programs do not read them alike. And it is a plain file of at most

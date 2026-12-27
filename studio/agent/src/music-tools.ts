@@ -141,7 +141,7 @@ export function registerMusicTools(pi: ExtensionAPI): void {
 
   pi.registerTool(runsApart({
     why: "the piece is levelled, measured and encoded in one go once Chrome has played it: 14 s for the fifteen minutes a render may last, and each stem again",
-    env: ["STRUDEL_CHROME_PATH", "CHROME_PATH", "PUPPETEER_EXECUTABLE_PATH", "PLAYWRIGHT_BROWSERS_PATH", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"],
+    env: ["SERGIO_BROWSER_DIR", "STRUDEL_CHROME_PATH", "CHROME_PATH", "PUPPETEER_EXECUTABLE_PATH", "PLAYWRIGHT_BROWSERS_PATH", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"],
   }, {
     name: "pva_music_render",
     label: "Render Music",

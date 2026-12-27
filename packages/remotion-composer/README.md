@@ -246,7 +246,8 @@ npm run build --workspace @av/remotion-composer && \
 ```
 
 The first render downloads Remotion's headless Chrome into this package's
-`node_modules/.remotion`, whatever folder it is started in, and every render
+`node_modules/.remotion` (into `~/.cache/sergio/browser` where the package cannot
+be written, or the folder `SERGIO_BROWSER_DIR` names), whatever folder it is started in, and every render
 draws in that one: a browser in the folder a render starts in, or in one above
 it, is not used. `npm run browser --workspace @av/remotion-composer` fetches it
 beforehand and prints where it is.

@@ -15,8 +15,12 @@
 // Something that embeds Sergio (a desktop application) unpacks it, reads
 // engine.json and starts `commands.sergio`; it needs no Node, no Bun and no
 // checkout. Not in it, and found or fetched on the machine as they are today:
-// git, FFmpeg, Blender, the voice's Python, and the browser Remotion downloads
-// into app/node_modules at the first render (so the folder has to be writable).
+// git, FFmpeg, Blender, the voice's Python, and the browser videos are drawn
+// with, downloaded at the first render into app/packages/remotion-composer, or
+// into the person's ~/.cache/sergio/browser when the package cannot be written
+// (packages/remotion-composer/browser/places.mjs; SERGIO_BROWSER_DIR names
+// another folder). On Windows the package has to be writable all the same:
+// `sergio` makes the links there.
 //
 //   node tools/package-engine.mjs [--out=<folder>] [--ref=<commit>]
 //                                 [--no-archive] [--no-verify] [--render] [--keep]

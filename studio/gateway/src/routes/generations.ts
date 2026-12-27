@@ -31,7 +31,7 @@ import { isAsset } from "@studio/contracts/src/generation-assets.mjs";
 import { takesAlongside, type TakesChosen } from "@studio/episode";
 import { isName, unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
 import { refuse as refuseInOneShape } from "../errors/index.js";
-import { NoSuchPlace, listGenerations, type ListingOptions } from "../generations/listing.js";
+import { NoSuchPlace, NoSuchUnit, listGenerations, type ListingOptions } from "../generations/listing.js";
 import { historyOf } from "../journal/edits.js";
 import { JournalUnreadable } from "../journal/reader.js";
 import { problems, queryOf } from "./journal.js";
@@ -60,11 +60,12 @@ function refused(reply: FastifyReply, why: Refusal): FastifyReply {
 
 export function registerGenerationRoutes(app: FastifyInstance, options: ListingOptions): void {
   const { root } = options;
+  const noUnit = (ref: UnitRef, reply: FastifyReply) => refuse(reply, 404, "UNIT_NOT_FOUND", `There is no unit ${unitKeyOf(ref)} in the library.`);
   /** The unit the route names, or null with the refusal sent. */
   const unitOf = ({ channel, series, episode }: UnitParams, reply: FastifyReply): UnitRef | null => {
     const ref = { channel, series, episode };
     if (![channel, series, episode].every(isName)) refuse(reply, 400, "BAD_REQUEST", "A unit is named by three folder names: channel, series, episode.");
-    else if (!unitFolder(root, ref)) refuse(reply, 404, "UNIT_NOT_FOUND", `There is no unit ${unitKeyOf(ref)} in the library.`);
+    else if (!unitFolder(root, ref)) noUnit(ref, reply);
     else return ref;
     return null;
   };
@@ -89,6 +90,7 @@ export function registerGenerationRoutes(app: FastifyInstance, options: ListingO
       return await listGenerations(options, ref, { asset, kind, limit, before }) satisfies Generations;
     } catch (error) {
       if (error instanceof NoSuchPlace) return refuse(reply, 400, "BAD_REQUEST", `The journal of ${unitKeyOf(ref)} does not hold ${before}.`);
+      if (error instanceof NoSuchUnit) return noUnit(ref, reply);
       if (error instanceof JournalUnreadable) return refuse(reply, 500, "JOURNAL_UNREADABLE", `The journal of ${unitKeyOf(ref)} cannot be read: ${error.reason}.`);
       throw error;
     }

@@ -6,7 +6,7 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { keptIn, whereBrowserIs } from "@av/remotion-composer/browser-places";
 import { StrudelError } from "./errors.js";
 
 const ENVIRONMENT = ["STRUDEL_CHROME_PATH", "CHROME_PATH", "PUPPETEER_EXECUTABLE_PATH"];
@@ -43,12 +43,14 @@ function binaryUnder(dir: string): string | null {
   return found.find((path) => /headless/.test(path.slice(dir.length))) ?? found[0] ?? null;
 }
 
-/**
- * Where Remotion's browser is in this engine: this package and the engine's own
- * folder, named from this file. Never a place named from the folder the process
- * starts in: what is in a library is no program of the engine's.
- */
-const OWN = ["..", "../../.."].map((up) => join(fileURLToPath(new URL(".", import.meta.url)), up, "node_modules", ".remotion"));
+/** Where the browser videos are drawn with is, asked of the one place that says it; never a place named from the folder the process starts in. */
+function drawnWith(): string[] {
+  try {
+    return (["headless-shell", "chrome-for-testing"] as const).flatMap((mode) => whereBrowserIs(mode) ?? []).map(keptIn);
+  } catch (error) {
+    throw new StrudelError("no-browser", error instanceof Error ? error.message : String(error));
+  }
+}
 
 /** Playwright's browsers: the newest headless shell, else the newest Chromium. */
 function playwrightBrowser(): string | null {
@@ -102,7 +104,7 @@ export interface ChromeSearch {
 /**
  * The browser to render with, in this order:
  * 1. `chromePath`, then `STRUDEL_CHROME_PATH`, `CHROME_PATH`, `PUPPETEER_EXECUTABLE_PATH`;
- * 2. the headless shell Remotion downloaded (`node_modules/.remotion`): `searchDirs`, then this package's and the engine's;
+ * 2. the one under `searchDirs`, then the one videos are drawn with, where @av/remotion-composer keeps it;
  * 3. Playwright's browsers;
  * 4. a Chrome or Chromium installed on the machine.
  * The folder the process starts in, and those above it, are not looked in.
@@ -118,7 +120,7 @@ export function findChrome(search: ChromeSearch = {}): string {
     if (!isFile(path)) throw new StrudelError("no-browser", `${name} is ${path}, and there is no browser there`);
     return path;
   }
-  for (const dir of [...(search.searchDirs ?? []), ...OWN]) {
+  for (const dir of [...(search.searchDirs ?? []), ...drawnWith()]) {
     const binary = existsSync(dir) ? binaryUnder(dir) : null;
     if (binary) return binary;
   }
