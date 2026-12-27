@@ -37,7 +37,8 @@ that render still is what the shot would give. A section had neither.
      no sections is one part, `whole`. Two parts whose names are one name on a
      disk that folds case are refused, both named, and so is one whose name is
      longer than 128 characters: each says so in its own place, and the other
-     parts are answered and rendered.
+     parts are answered and rendered. A file that is at such a name from before is
+     said, and is not made again until the id is another.
 2. **The parts laid end to end are the episode, frame for frame.** A part is
    drawn in the episode's own timeline, never in one cut down to it: an item that
    began before the part, or goes on after it, is at the same frame of its own
@@ -105,11 +106,14 @@ that render still is what the shot would give. A section had neither.
    asks. The engine writes them, and the file, through no link; what is at a
    section's name and is no file of its own is neither written nor replaced, and
    the render says so.
-   **The segments are the engine's too** (`segments`): the episode's render, and
-   its sections', are joined from what is in `.cache/remotion/segments/` and
-   `.cache/remotion-sections/segments/`. The composer writes them; no route of
-   files writes, moves or deletes there, and no tool of the agent's. Neither folder is written, nor read, through
-   a link.
+   **What is kept of a render is the engine's too** (`render-cache`): all of
+   `.cache/remotion/`, where the episode's render and its layout sheet keep their
+   segments, whole picture, sound and stills, and of `.cache/remotion-sections/`.
+   The composer writes them; no route of files writes, moves or deletes there, and
+   no tool of the agent's. None of these folders is written through a link: a
+   render, a layout sheet or a section whose own is one is refused, and says
+   which, before anything is drawn and before a machine is paid for. A section
+   does not read the render's through one either.
 8. **It is drawn on this machine and costs no money.** It takes no host and no
    rented machine, whatever the library prefers for a render, and its tool says so
    where the library names another. A section on a rented machine is another
@@ -120,10 +124,11 @@ that render still is what the shot would give. A section had neither.
    as a person's and its stop. What holds a render of the episode holds this one:
    a spec sent back, the series' rules, the approved layout sheet, the archive
    media's records. It takes the turn the episode's render takes, and holds the
-   episode's sections against every other process, for as long as it runs: once
-   it is gone, killed or not, the next render begins, and the answer says that
-   none is being made. A part that is current is not
-   made again, so a request made twice makes one render.
+   episode's sections against every other process. One that was killed holds them
+   until its lease runs out, half a minute, and the answer says that long that one
+   is being made; where the system tells that the process is surely gone, as Linux
+   does of its own processes, the next render begins at once. A part that is
+   current is not made again, so a request made twice makes one render.
 10. **They are read** with `GET {unit}/sections`, and by Sergio with
     `pva_episode_sections`: the parts in order, each with its place, its length,
     its state, its reasons and its file, and the files left of sections the episode
@@ -139,8 +144,9 @@ that render still is what the shot would give. A section had neither.
     record names goes**: one put there by hand, or written over since it was
     rendered, is a person's, which no render makes again: it is left, and named
     among the files the engine did not make, in the dry run too. What is made again
-    is the section as the episode is then: a stale file is not made again as it was. The files a render replaced are kept versions,
-    freed by the rule those have (ADR-0094).
+    is the section as the episode is then: a stale file is not made again as it
+    was. The files a render replaced are kept versions, freed by the rule those
+    have (ADR-0094).
 12. **What a cut that cites a section sees when it is rendered again.** The name
     stays and the bytes are others. The file is moved into place whole, so who has
     the old one open reads it to its end, and nobody ever reads a half. The new
@@ -171,10 +177,12 @@ that render still is what the shot would give. A section had neither.
 - A picture changed while a section is drawn is seen when it is still another at
   the end, and the file is not put in place. One changed and put back in
   between is not seen.
-- The segments of an episode are no longer deleted from the application, nor is
-  a folder that holds them. To have their room back the folder is taken away on
-  the disk; they are drawn again.
-
+- What is kept of an episode's renders is no longer deleted from the application,
+  nor is a folder of the episode that holds it; the episode is still moved and
+  deleted whole. To have its room back the folder is taken away on the disk, and
+  what it held is made again.
+- An episode whose `.cache` or `.cache/remotion` was made a link, to keep it on
+  another disk, is not rendered until the link is taken away.
 - Until the engine reads an episode's cut, `citedByCut` is null, which says that
   it is not known; an episode has no cut before that. One function counts them
   (`citedByCut` in the contracts' `unit-space.mjs`), and nothing else changes.
