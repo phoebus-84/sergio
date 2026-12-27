@@ -49,6 +49,15 @@ def test_launch_agent_is_private_loopback_and_reproducible(
     assert oct(destination.stat().st_mode & 0o777) == "0o600"
 
 
+def test_the_service_starts_the_ffmpeg_named_when_it_is_installed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(macos_service.sys, "platform", "darwin")
+    monkeypatch.setenv("FFMPEG_PATH", "/opt/media/ffmpeg")
+    monkeypatch.setenv("FFPROBE_PATH", "")
+    environment = plistlib.loads(macos_service.install(home=tmp_path, python=tmp_path / "python").read_bytes())["EnvironmentVariables"]
+    assert environment["FFMPEG_PATH"] == "/opt/media/ffmpeg"
+    assert "FFPROBE_PATH" not in environment
+
+
 def test_copy_worker_wav_is_atomic_and_rejects_failed_result(tmp_path: Path) -> None:
     source = tmp_path / "source.wav"; source.write_bytes(b"RIFF-test")
     output = tmp_path / "nested" / "final.wav"

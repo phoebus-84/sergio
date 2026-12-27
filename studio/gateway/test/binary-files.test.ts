@@ -71,6 +71,21 @@ describe("serving binary artifacts", () => {
     await fs.writeFile(join(dir, "artifacts", "script.md"), "# Scene 1\n");
   });
 
+  it.each([
+    ["glb", "model/gltf-binary", "model-3d"], ["gltf", "model/gltf+json", "model-3d"], ["obj", "model/obj", "model-3d"], ["mtl", "model/mtl", "model-3d"],
+    ["fbx", "model/x-fbx", "model-3d"], ["ply", "model/x-ply", "model-3d"], ["spz", "model/x-spz", "model-3d"], ["blend", "application/x-blender", "download"],
+  ])("a .%s is served byte for byte with its type, by the file route and the library's mount, and listed with it", async (extension, type, viewer) => {
+    const dir = join(TMP, "acme", "series", "s1", "episodes", "ep-01", "artifacts");
+    await fs.writeFile(join(dir, `body.${extension}`), PNG);
+    for (const url of [`${episode()}/artifacts/body.${extension}`, `${baseUrl}/library/acme/series/s1/episodes/ep-01/artifacts/body.${extension}`]) {
+      const res = await fetch(url, { headers: auth() });
+      expect([res.status, res.headers.get("content-type")], url).toEqual([200, type]);
+      expect(Buffer.from(await res.arrayBuffer()).equals(PNG)).toBe(true);
+    }
+    const listed = await (await fetch(`${baseUrl}/api/channels/acme/series/s1/episodes/ep-01/files?path=artifacts`, { headers: auth() })).json() as { entries: { name: string; contentType: string; presentation: { viewer: string } }[] };
+    expect(listed.entries.find(({ name }) => name === `body.${extension}`)).toMatchObject({ contentType: type, presentation: { viewer } });
+  });
+
   it("returns image bytes unchanged", async () => {
     const res = await fetch(`${episode()}/artifacts/frame.png`, { headers: auth() });
     expect(res.status).toBe(200);

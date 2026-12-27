@@ -13,7 +13,7 @@
   import { film } from "$lib/film-store.svelte.ts";
   import { gatewayUrl } from "$lib/film-api";
   import { bytes, clock } from "$lib/film-format";
-  import type { FootageClip } from "$lib/film-types";
+  import type { FootageClip, NotBroughtIn } from "$lib/film-types";
 
   let query = $state("");
   let kind = $state<"" | FootageClip["kind"]>("");
@@ -64,18 +64,21 @@
   let bringOrigin = $state<FootageClip["origin"]>("camera");
   let link = $state(false);
   let busy = $state(false);
+  let refused = $state<NotBroughtIn[]>([]);
 
   async function bring(event: SubmitEvent) {
     event.preventDefault();
     const files = paths.split("\n").map((line) => line.trim()).filter(Boolean);
     if (files.length === 0) return;
     busy = true;
-    const done = await film.ingest(files, { origin: bringOrigin, link });
+    refused = [];
+    const out = await film.ingest(files, { origin: bringOrigin, link });
     busy = false;
-    if (done) {
-      bringing = false;
-      paths = "";
-    }
+    if (!out) return;
+    // What came in goes from the list; what did not stays, to be put right, with why.
+    refused = out;
+    paths = out.map(({ path }) => path).join("\n");
+    bringing = out.length > 0;
   }
 
   async function copy(text: string) {
@@ -102,6 +105,16 @@
     <form class="fo-bring" onsubmit={bring}>
       <label for="fo-paths">Files on this machine, one full path per line</label>
       <textarea id="fo-paths" rows="3" bind:value={paths} placeholder="/Volumes/CARD_A/CLIPS/A001_C004.mov" spellcheck="false"></textarea>
+      {#if refused.length > 0}
+        <div class="fo-notice fo-error" role="alert">
+          <p>Not brought in: {refused.length === 1 ? "this file is" : "these files are"} no media that can be read. The others came in.</p>
+          <ul>
+            {#each refused as { index, file, message } (index)}
+              <li>File {index + 1}, {file}: {message}</li>
+            {/each}
+          </ul>
+        </div>
+      {/if}
       <div class="fo-bring-row">
         <label>From
           <select bind:value={bringOrigin}>

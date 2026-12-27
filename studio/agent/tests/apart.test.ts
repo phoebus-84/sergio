@@ -374,7 +374,10 @@ describe("its environment", () => {
       expect(name in OPERATOR_TOOLS, name).toBe(true);
       // What reports its writes to the request it serves does so in the gateway's own process.
       expect(name in WRITES_UNJOURNALED, name).toBe(false);
+      // It is given no variable it does not declare: one that starts FFmpeg would look for it on the PATH alone.
+      if (/FFmpeg/.test(how!.why)) expect(await environmentFor(how!, { FFMPEG_PATH: "/opt/ffmpeg", QA_FFPROBE: "/opt/ffprobe" }), name).toMatchObject({ FFMPEG_PATH: "/opt/ffmpeg", QA_FFPROBE: "/opt/ffprobe" });
     }
+    expect(apart.filter(({ apart: how }) => /FFmpeg/.test(how!.why)).map(({ name }) => name).sort()).toEqual(["pva_render_graphics", "pva_stitch_video_clips"]);
   }, 60_000);
 });
 

@@ -81,10 +81,17 @@ export interface BuildGateReviewInput {
  */
 export type GateStateName = "none" | "requested" | "approved" | "rejected" | "invalidated" | "unverifiable";
 
+/** Which check of `deriveGateState` a decision on record failed. */
+export type GateLapseCode =
+  | "no-operator-key" | "unsigned" | "bad-signature" | "other-episode" | "superseded" | "type-mismatch"
+  | "stage-changed" | "names-nothing" | "files-changed";
+
 export interface GateState {
   state: GateStateName;
   /** Why a review is invalid or unverifiable, when it is. */
   reason?: string;
+  /** The same as a code. */
+  code?: GateLapseCode;
   at?: string;
   origin?: ReviewOrigin;
   /** Present when state is "rejected". */

@@ -16,7 +16,7 @@ import { HUNYUAN_MOTION, hunyuanMotion } from "@av/fal-media";
 import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { motionGenerationStatus } from "../src/capability-status.js";
-import { readGlb } from "../src/glb.js";
+import { readGlb, turnToFaceZ, writeGlb } from "../src/glb.js";
 import { registerMotionTools } from "../src/motion-tools.js";
 import { SMPL, about, clipOn, walkerGlb } from "./fixtures/walker.js";
 
@@ -230,6 +230,72 @@ describe("motion for a rig", () => {
         expect(journal()).toEqual([]);
         expect(readdirSync(outside)).toEqual([]);
       } finally { rmSync(outside, { recursive: true, force: true }); }
+    });
+
+    describe.each([
+      ["an episode", REF],
+      ["a film's shot", { channel: "tide", series: "010-shore", episode: "010-sky" }],
+    ] as const)("in %s, before it pays", (_what, unit) => {
+      let models: string;
+      beforeEach(() => {
+        budget(1_000_000);
+        const at = unit === REF ? dir : join(root, "tide", "scenes", unit.series, "shots", unit.episode);
+        models = join(at, "assets", "models");
+        if (unit === REF) return;
+        mkdirSync(models, { recursive: true });
+        writeFileSync(join(root, "tide", "film.yaml"), "title: Tide\n");
+        writeFileSync(join(root, "tide", "settings.yaml"), "budget:\n  currency: USD\n  limitMicros: 1000000\n");
+        writeFileSync(join(models, "guide.glb"), walkerGlb());
+      });
+      /** What the journals of the whole library say was spent, each with where: a shot's money is its film's. */
+      const spends = () => (readdirSync(root, { recursive: true }) as string[]).filter((file) => file.endsWith(JOURNAL_RELATIVE_PATH))
+        .flatMap((file) => parseJournal(readFileSync(join(root, file), "utf-8")).filter(({ type }) => type.startsWith("spend-")).map(({ type }) => [file, type]));
+      const refused = async (says: RegExp, params: Record<string, unknown> = {}) => {
+        await expect(generate({ ...unit, ...params })).rejects.toThrow(says);
+        // The provider was asked nothing at all: neither the motion nor anything else.
+        expect(vi.mocked(fetch).mock.calls).toEqual([]);
+        expect(spends()).toEqual([]);
+      };
+
+      it("a motion that can be made is reserved where these look", async () => {
+        expect((await generate(unit)).isError).toBeUndefined();
+        const at = join(unit === REF ? join(REF.channel, "series", REF.series, "episodes", REF.episode) : "tide", JOURNAL_RELATIVE_PATH);
+        expect(spends()).toEqual([[at, "spend-reserved"], [at, "spend-settled"]]);
+      });
+
+      it("refuses where the Blender that puts the motion on the rig is not there, or is of a version not held", async () => {
+        process.env.BLENDER_BIN = join(root, "no-blender");
+        await refused(/put on the rig by Blender, here, and it cannot be used: .*ENOENT.*nothing was spent.*BLENDER_BIN/);
+        const old = join(root, "old-blender.mjs");
+        writeFileSync(old, "#!/usr/bin/env node\nconsole.log('Blender 3.6.0');\n");
+        chmodSync(old, 0o755);
+        process.env.BLENDER_BIN = old;
+        await refused(/it cannot be used: Requires Blender 4\.2–4\.x or 5\.2\.x LTS.*nothing was spent/);
+      });
+
+      it("refuses a rig that no motion can be put on: not readable, with no skeleton, or not two-legged", async () => {
+        writeFileSync(join(models, "guide.glb"), "not a model");
+        await refused(/no motion can be put on assets\/models\/guide\.glb.*nothing was spent: the rig is not a binary glTF/);
+        const glb = readGlb(walkerGlb())!;
+        writeFileSync(join(models, "guide.glb"), writeGlb({ ...glb.json, skins: [] }, glb.bin));
+        await refused(/nothing was spent: the rig has no skeleton/);
+        writeFileSync(join(models, "guide.glb"), writeGlb({ ...glb.json, nodes: glb.json.nodes!.map((node, index) => ({ ...node, name: `bone ${index}` })) }, glb.bin));
+        await refused(/nothing was spent: the rig's bones could not be read as a two-legged skeleton.*generate the motion on a two-legged rig, and carry it to this one with pva_retarget_clip and its `map`/);
+        // With one leg, or with legs and no hips.
+        for (const lost of [["RightUpLeg", "RightLeg"], ["Hips"]]) {
+          writeFileSync(join(models, "guide.glb"), writeGlb({ ...glb.json, nodes: glb.json.nodes!.map((node) => (lost.includes(node.name ?? "") ? { ...node, name: "Something" } : node)) }, glb.bin));
+          await refused(/nothing was spent: the rig's bones could not be read as a two-legged skeleton/);
+        }
+      });
+
+      it("reads the rig the way it is said to face: its left and right are told by it", async () => {
+        await refused(/two-legged skeleton.*Say which way it faces with `faces` if that is not \+x/, { faces: "+x" });
+        // The same body, turned to face +x in its file.
+        writeFileSync(join(models, "guide.glb"), turnToFaceZ(walkerGlb(), "-x")!);
+        await refused(/two-legged skeleton/);
+        expect((await generate({ ...unit, faces: "+x" })).isError).toBeUndefined();
+        expect(spends().map(([, type]) => type)).toEqual(["spend-reserved", "spend-settled"]);
+      });
     });
 
     it("spends nothing on what it would refuse, or cannot afford", async () => {

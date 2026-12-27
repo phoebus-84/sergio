@@ -221,6 +221,7 @@ describe("ExecutionService.select", () => {
     expect(claimed.ok && claimed.value.status).toBe("claimed");
     const out = await svc.select(REF, "review-chain", "upstream", { attemptNumber: 1, principal: "agent" });
     expect(out.ok && out.value.reason).toMatch(/held by a run/);
+    expect(out.ok && out.value.reasonCode).toBe("stage-held");
   });
 
   it("marks the stage's dependents stale when the take changes", async () => {

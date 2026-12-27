@@ -22,8 +22,8 @@ import { projectKindOf } from "./file-place.mjs";
 import { JOURNAL_RELATIVE_PATH, buildJournalEvent } from "./journal.mjs";
 import { historyPathAs, isLevelItself } from "./layout.mjs";
 
-/** The kinds of line a level's journal takes: a file changed, a step undone or dropped, space freed. */
-export const LEVEL_EVENTS = Object.freeze(["file-changed", "step-undone", "step-dropped", "space-freed"]);
+/** The kinds of line a level's journal takes: a file changed, a step undone, dropped or finished, space freed. */
+export const LEVEL_EVENTS = Object.freeze(["file-changed", "step-undone", "step-dropped", "step-finished", "space-freed"]);
 
 /** What is in the place of a level's journal is no journal of its own: it was neither opened nor written. `reason` names no path. */
 export class LevelJournalRefused extends Error {

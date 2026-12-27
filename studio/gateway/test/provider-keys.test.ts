@@ -89,7 +89,10 @@ describe("GET /health (#238)", () => {
 
   it("says the key is set, not that fal accepts it", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("connect ECONNREFUSED"); }));
-    const health = (await gateway.app.inject({ method: "GET", url: "/health" })).json();
+    // A read with the token has it asked, behind the answer.
+    const read = async () => (await gateway.app.inject({ method: "GET", url: "/health", headers: auth })).json();
+    let health = await read();
+    while (health.adapter.askedAt === null) { await new Promise((resolve) => setTimeout(resolve, 10)); health = await read(); }
     expect(validateGatewayInfo("HealthReport", health)).toEqual([]);
     expect(health.adapter.detail).toContain("fal: unknown (FAL_KEY set; not checked here: POST /api/keys/fal/check)");
     expect(JSON.stringify(health)).not.toContain(FAL_VALUE);
@@ -273,8 +276,9 @@ describe("the list of keys cannot go stale (#238)", () => {
   // web studio's dev server reads it.
   const OWN = new Set(["AVG_GATEWAY_TOKEN", "VITE_GATEWAY_TOKEN"]);
   // Names of the shape that are no variable read: the jobs package's
-  // pattern of a variable's name.
-  const NOT_READ = new Set(["ENV_KEY"]);
+  // pattern of a variable's name, and the YAML parser's code for a key of a
+  // mapping said twice.
+  const NOT_READ = new Set(["ENV_KEY", "DUPLICATE_KEY"]);
   const NAME = /\b([A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)*_(?:KEY|TOKEN|SECRET|CLIENT_ID))\b/gi;
 
   async function sources(dirPath: string): Promise<string[]> {

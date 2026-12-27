@@ -33,6 +33,7 @@
   "license": "Apache-2.0",
   "private": true,
   "dependencies": {
+    "@av/media-input": "workspace:*",
     "@av/start-environment": "workspace:*",
     "@huggingface/tokenizers": "0.3.0"
   }

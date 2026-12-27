@@ -82,7 +82,7 @@ is.**
   With `--render` it also makes the first render, as the installer is measured.
 - **They are attached to a release by hand, for now.** Started with the tag of a
   published release (`vX.Y.Z`), `.github/workflows/engine-package.yml` builds that
-  tag's five packages and `studio-contracts-<version>.tgz` (what `npm pack` makes of
+  tag's packages, one for each system in its matrix, and `studio-contracts-<version>.tgz` (what `npm pack` makes of
   `studio/contracts`), each with a `.sha256`, and uploads them to that release. All
   of them or none: the upload waits for every system and the contracts, and counts
   the set before it attaches anything. Nothing retries by itself: a system that fails
@@ -126,9 +126,9 @@ is.**
   type checker: `tsx`, which `sergio mcp` loads at every start, is declared a
   development dependency, as is Pi, so an install without development dependencies does
   not run. Making the package smaller starts with declaring what running needs. It is
-  installed with the Bun `package.json` names, 1.2.0, which keeps 140 MB of the
-  dependencies in the workspaces' own `node_modules`; the newest Bun (1.4) puts them
-  in one place and made the folder 76 MB smaller. The other systems are within 15 % of
+  installed with the Bun `package.json` names, which was 1.2.0 when this was measured
+  and kept 140 MB of the dependencies in the workspaces' own `node_modules`; Bun 1.4
+  puts them in one place and made the folder 76 MB smaller. The other systems are within 15 % of
   it:
 
   | System | Packed | Unpacked | First render from it |
@@ -171,7 +171,7 @@ is.**
   like the rest.
 - **A release is complete when someone attaches its packages.** The tag and the notes
   are there at once; the packages follow when the workflow is started for the tag and
-  the five systems have built and passed. A person's install is not affected: it takes
+  every system in it has built and passed. A person's install is not affected: it takes
   a checkout of the tag.
 
 ## Not chosen

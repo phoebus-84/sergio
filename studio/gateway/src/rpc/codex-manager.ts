@@ -940,9 +940,13 @@ export class CodexSessionManager implements AgentSessionManager {
   /** How Codex's configuration changes the pva server, when it does (pvaConfigProblems). */
   private configured: string | null = null;
   private loginAsked = 0;
+  /** When it last said so, or failed to; 0 before. */
+  private loginSaid = 0;
   private asking: Promise<void> | null = null;
   /** Why the last session did not start, until one does (after "did not start: "). */
   private startFailure: string | null = null;
+  /** When it was refused before it was started, for what is in a folder or the engine's own file: the same question, which throws while it is so. */
+  private startRefused: (() => void) | null = null;
   private evictionTimer: ReturnType<typeof setInterval> | null = null;
   private reviewSubscriber: EventSubscriber | null = null;
   private readonly idleTimeoutMs: number;
@@ -1054,8 +1058,9 @@ export class CodexSessionManager implements AgentSessionManager {
         await client.connect();
         await client.request("initialize", { clientInfo: clientInfo(), capabilities: { experimentalApi: false, requestAttestation: false, optOutNotificationMethods: DELTAS } });
         client.notify("initialized");
-        this.login = this.loginOf(await client.request("account/read", {}));
+        const login = this.loginOf(await client.request("account/read", {}));
         this.configured = pvaConfigProblems(await client.request("config/read", { cwd: this.options.libraryRoot, includeLayers: false }), this.pvaGiven(env));
+        this.login = login;
       } catch (error) {
         const said = client?.lastStderr;
         const reason = error instanceof Error ? error.message : String(error);
@@ -1063,6 +1068,7 @@ export class CodexSessionManager implements AgentSessionManager {
         // refused before it was started: in the gateway's own words, and it is not about the login
         this.login = { state: "failed", words: client === null || error instanceof GatewayError ? reason : `Codex (${codex.name}${named}) did not say whether it is logged in: ${reason}${said && !reason.includes(said) ? `; it said last on stderr: ${said}` : ""}` };
       } finally {
+        this.loginSaid = Date.now();
         await client?.shutdown().catch(() => {});
         this.asking = null;
       }
@@ -1095,34 +1101,54 @@ export class CodexSessionManager implements AgentSessionManager {
    */
   get unavailable(): string | null {
     void this.chooser.last;
+    const words = this.held;
+    if (words !== null && !this.chosen?.unavailable && Date.now() - this.loginAsked >= (this.options.loginRecheckMs ?? LOGIN_RECHECK_MS)) void this.askLogin();
+    return words;
+  }
+
+  /** What `unavailable` says, from what is known: it asks nothing and starts nothing. */
+  private get held(): string | null {
     if (!this.chosen) return null;
     if (this.chosen.unavailable) return this.chosen.unavailable;
-    const words = this.login.state === "out" || this.login.state === "failed" ? this.login.words : this.configured;
-    if (words !== null) {
-      if (Date.now() - this.loginAsked >= (this.options.loginRecheckMs ?? LOGIN_RECHECK_MS)) void this.askLogin();
-      return words;
-    }
-    return null;
+    return this.login.state === "out" || this.login.state === "failed" ? this.login.words : this.configured;
   }
 
   /**
    * Health, as GET /health says it: unknown while the Codex is first chosen
    * and asked whether it is logged in; down with why none can be used, why it
    * cannot be asked, that it is not logged in, or why the last session did
-   * not start; else which Codex, its version, and the sessions live.
+   * not start; else which Codex, its version, and the sessions live. It only
+   * reads what is known: nothing is chosen or asked again for it, since the
+   * route takes no token; a unit's page and a message do that.
    */
-  health(): Omit<ComponentHealth, "lastChecked"> {
-    const unavailable = this.unavailable;
+  health(): Pick<ComponentHealth, "status" | "detail"> {
+    const unavailable = this.held;
     if (!this.chosen) return { status: "unknown", detail: "Choosing which Codex to start: each one found is asked its version." };
     const codex = this.chosen.chosen;
     if (!codex) return { status: "down", detail: unavailable ?? "No Codex can be driven." };
     const which = `Codex ${codex.version ?? "(version unknown)"} (${codex.name})`;
     if (this.login.state === "unknown") return { status: "unknown", detail: `Asking ${which} whether it is logged in.` };
-    if (this.login.state === "out" || this.login.state === "failed") return { status: "down", detail: this.login.words };
+    if (this.login.state === "failed") return { status: "down", detail: `${which} did not say whether it is logged in, so it takes no message: a unit's session says why.` };
+    if (this.login.state === "out") return { status: "down", detail: this.login.words };
     if (this.configured) return { status: "down", detail: this.configured };
-    if (this.startFailure) return { status: "down", detail: `The last Codex session did not start: ${this.startFailure}` };
+    // What refused the last start may be gone, or be another file by now: asked again, as it costs a look and starts nothing.
+    // Its words are the gateway's own; what Codex printed is not said here.
+    if (this.startRefused) this.holds(this.startRefused);
+    if (this.startFailure) return { status: "down", detail: `The last Codex session did not start: ${this.startRefused ? this.startFailure : "the unit's session says why."}` };
     const n = this.activeSessions;
     return { status: "ready", detail: `${which}: ${n} live session${n === 1 ? "" : "s"}` };
+  }
+
+  /** When Codex last said whether it is logged in, or, with none to ask, when it was last looked for. */
+  get askedAt(): string | null {
+    return this.loginSaid ? new Date(this.loginSaid).toISOString() : this.chooser.heldAt;
+  }
+
+  /** Reading `unavailable` asks again what is due; this waits for the answer. */
+  async askAgain(): Promise<void> {
+    await this.choosing();
+    void this.unavailable;
+    await this.asking;
   }
 
   start(): void {
@@ -1133,7 +1159,8 @@ export class CodexSessionManager implements AgentSessionManager {
     }
     if (!this.reviewSubscriber) {
       // As under Claude, the gateway is the one that hears review activity:
-      // nothing of Codex's listens to the gateway's stream.
+      // nothing of Codex's listens to the gateway's stream (piSpawnEnv says so
+      // to its MCP server, which runs the extension that would).
       let open = true;
       this.reviewSubscriber = {
         channels: ["review"],
@@ -1180,13 +1207,12 @@ export class CodexSessionManager implements AgentSessionManager {
     // for one that does not start: the library, where Codex starts the server of
     // Sergio's tools, and the unit's own, where Codex is started. What holds the
     // server for as long as the session lives is its command (pvaServer).
-    try {
+    const refuse = () => {
       for (const one of [this.options.libraryRoot, folder]) holdStartFolder("Codex", one);
       pvaServer(this.repoRoot); // throws where that command cannot be made
-    } catch (error) {
-      this.startFailure = error instanceof Error ? error.message : String(error);
-      throw error;
-    }
+    };
+    const refused = this.holds(refuse);
+    if (refused) throw refused.error;
     if (existing) await this.shutdownSession(episodeSlug);
     if (this.sessions.size >= this.maxProcesses) await this.evictOne();
 
@@ -1232,7 +1258,7 @@ export class CodexSessionManager implements AgentSessionManager {
       client.notify("initialized");
       const login = this.loginOf(await client.request("account/read", {}, { timeoutMs: START_TIMEOUT_MS }));
       this.login = login;
-      this.loginAsked = Date.now();
+      this.loginAsked = this.loginSaid = Date.now();
       if (login.state === "out") throw new Error(login.words);
       this.configured = pvaConfigProblems(await client.request("config/read", { cwd: folder, includeLayers: false }, { timeoutMs: START_TIMEOUT_MS }), this.pvaGiven(env));
       if (this.configured) throw new Error(this.configured);
@@ -1243,9 +1269,11 @@ export class CodexSessionManager implements AgentSessionManager {
       const said = client.lastStderr;
       await client.shutdown().catch(() => {});
       rmSync(stateDir, { recursive: true, force: true });
+      this.startRefused = null;
       // Refused before it was started, in the gateway's own words.
       if (error instanceof GatewayError) {
         this.startFailure = reason;
+        this.startRefused = refuse;
         throw error;
       }
       // Why, said once: the client's own failure to start already says "Codex did not start".
@@ -1257,6 +1285,20 @@ export class CodexSessionManager implements AgentSessionManager {
     this.sessions.set(episodeSlug, session);
     publish("session-created", { sessionId: session.identity.sessionId, pid: session.identity.pid });
     return this.handle(session);
+  }
+
+  /** Asks what refuses a start: kept, with its words, while it does, and forgotten once it does not. */
+  private holds(refuse: () => void): { error: unknown } | null {
+    try {
+      refuse();
+    } catch (error) {
+      this.startFailure = error instanceof Error ? error.message : String(error);
+      this.startRefused = refuse;
+      return { error };
+    }
+    if (this.startRefused) this.startFailure = null;
+    this.startRefused = null;
+    return null;
   }
 
   /** The unit's thread: the one it had, resumed, or a new one. */

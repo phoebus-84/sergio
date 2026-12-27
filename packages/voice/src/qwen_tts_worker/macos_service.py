@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from qwen_tts_worker.programs import FFMPEG_VARIABLES, FFPROBE_VARIABLES, ProgramError, ffmpeg_program, ffprobe_program
+
 
 LABEL = "org.agenticvideo.qwen-tts-worker"
 
@@ -29,6 +31,10 @@ def service_paths(home: Path | None = None) -> dict[str, Path]:
 
 def install(*, home: Path | None = None, python: Path | None = None, port: int = 8000) -> Path:
     if sys.platform != "darwin": raise ServiceError("LaunchAgent installation is supported only on macOS")
+    try:
+        ffmpeg_program(), ffprobe_program()
+    except ProgramError as exc:
+        raise ServiceError(str(exc)) from exc
     paths = service_paths(home)
     for key in ("support", "models", "voices", "outputs", "logs"):
         paths[key].mkdir(parents=True, exist_ok=True)
@@ -44,6 +50,8 @@ def install(*, home: Path | None = None, python: Path | None = None, port: int =
             "QTW_TTS_MODE": "live", "QTW_MODELS_DIR": str(paths["models"]),
             "QTW_VOICES_DIR": str(paths["voices"]), "QTW_OUTPUTS_DIR": str(paths["outputs"]),
             "QTW_LOG_FORMAT": "json",
+            # launchd starts it with an environment of its own: the FFmpeg named here is named there.
+            **{name: os.environ[name] for name in (*FFMPEG_VARIABLES, *FFPROBE_VARIABLES) if os.environ.get(name)},
         },
         "StandardOutPath": str(paths["logs"] / "worker.log"),
         "StandardErrorPath": str(paths["logs"] / "worker.error.log"),

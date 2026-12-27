@@ -137,7 +137,7 @@ function refuseMeasure(reply: FastifyReply, error: MeasureRefusal, filePath: str
  * A signal that ends when the client has gone before its answer was sent:
  * the measure it waits for is then ended too, unless someone else waits.
  */
-function goneSignal(request: FastifyRequest, reply: FastifyReply): AbortSignal {
+export function goneSignal(request: FastifyRequest, reply: FastifyReply): AbortSignal {
   const controller = new AbortController();
   reply.raw.once("close", () => {
     if (!reply.raw.writableFinished) controller.abort();

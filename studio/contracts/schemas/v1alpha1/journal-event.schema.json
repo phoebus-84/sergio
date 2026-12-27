@@ -51,6 +51,7 @@
         "result-chosen",
         "step-undone",
         "step-dropped",
+        "step-finished",
         "turn-unrecorded",
         "space-freed",
         "pairing-made",
@@ -331,11 +332,21 @@
         "step": { "type": "string", "minLength": 1, "description": "The `correlationId` of the step dropped; the name of its record when that could not be read." }
       }
     },
+    "StepFinishedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["origin", "step"],
+      "description": "`step-finished` (#430): a step a process was stopped in was made whole after, and when. The lines of its files are of whoever began it; this one is of who finished it. Its `correlationId` is the step's own. Of a run that generates, whose process never wrote its `tool-run` line, it is the only end the journal has.",
+      "properties": {
+        "origin": { "$ref": "#/$defs/Origin", "description": "Who finished it." },
+        "step": { "type": "string", "minLength": 1, "description": "The `correlationId` of the step finished, and this line's." }
+      }
+    },
     "ToolRunStartedData": {
       "type": "object",
       "additionalProperties": false,
       "required": ["tool", "origin", "params"],
-      "description": "`tool-run-started` (ADR-0105): a run of a tool that generates an asset began, by a person or by the agent; the event's `correlationId` is the run's id. Its place in the journal is the run's in the listing of the unit's generations, and does not move when it ends. A run with this line and no `tool-run` line is at work, or whoever ran it stopped with no word.",
+      "description": "`tool-run-started` (ADR-0105): a run of a tool that generates an asset began, by a person or by the agent; the event's `correlationId` is the run's id. Its place in the journal is the run's in the listing of the unit's generations, and does not move when it ends. A run with this line and no `tool-run` line is at work, or whoever ran it stopped with no word; what it was putting in place then may have been finished since (`step-finished`).",
       "properties": {
         "tool": { "type": "string", "minLength": 1 },
         "origin": { "$ref": "#/$defs/Origin" },
@@ -419,6 +430,7 @@
         { "if": { "properties": { "type": { "const": "result-chosen" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/ResultChosenData" }, "correlationId": true }, "required": ["correlationId"] } },
         { "if": { "properties": { "type": { "const": "step-undone" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/StepUndoneData" }, "correlationId": true }, "required": ["correlationId"] } },
         { "if": { "properties": { "type": { "const": "step-dropped" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/StepDroppedData" }, "correlationId": true }, "required": ["correlationId"] } },
+        { "if": { "properties": { "type": { "const": "step-finished" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/StepFinishedData" }, "correlationId": true }, "required": ["correlationId"] } },
         { "if": { "properties": { "type": { "const": "turn-unrecorded" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/TurnUnrecordedData" }, "correlationId": true }, "required": ["correlationId"] } },
         { "if": { "properties": { "type": { "const": "space-freed" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/SpaceFreedData" } } } },
         { "if": { "properties": { "type": { "const": "pairing-made" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/PairingMadeData" } } } }
