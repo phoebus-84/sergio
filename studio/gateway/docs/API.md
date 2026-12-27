@@ -661,6 +661,10 @@ the series' changes the series' own files alone. A step asked at a series or a
 channel is one of its own journal, so an episode's is `404 STEP_NOT_FOUND` there.
 A film named so is `404`: it has its own routes.
 
+`sections: true` at a level frees the files of the sections of every episode below
+it, but for those being made. One that a cut cites is not kept, there or at an
+episode: `citedByCut` is null, since the engine does not read an episode's cut yet.
+
 A file belongs to the deepest level that holds it, whichever route or tool names
 it: a series' file written through the channel's routes is in the series'
 journal, by its path there; a file of a channel's source is the channel's; an episode's

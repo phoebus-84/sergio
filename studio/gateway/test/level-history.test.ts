@@ -4,6 +4,7 @@
 // whole gateway over a scratch library; every answer is held to its schema.
 
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -392,6 +393,25 @@ describe("a series' journal and its episodes'", () => {
     }
     expect(await s.journal("channel")).toEqual(before);
     expect(readFileSync(join(s.channel, "channel.md"), "utf-8")).toBe("Its own.\n");
+  });
+
+  it("a unit called `_` is none of a channel: its space is refused by that address, and nothing of the level it could be taken for goes", async () => {
+    const s = await studio();
+    // What a freeing of the series, or of the channel, would take whatever its age: a section's file, with its record.
+    const hash = createHash("sha256").update("opening").digest("hex");
+    const files = { "output/sections/opening.mp4": "opening", [`.cut/sections/opening~${hash.slice(0, 16)}.json`]: JSON.stringify({ apiVersion: "studio.video/v1alpha1", kind: "SectionRender", section: "opening", file: { path: "output/sections/opening.mp4", bytes: 7, hash: `sha256:${hash}` } }) };
+    for (const [name, content] of Object.entries(files)) {
+      mkdirSync(join(s.episode, name, ".."), { recursive: true });
+      writeFileSync(join(s.episode, name), content);
+    }
+    const going = { keptVersions: false, sections: true };
+    for (const at of [CHANNEL, SERIES]) expect((await s.ask("POST", `${at}/space/free`, { dryRun: true, ...going })).sections, at).toMatchObject({ files: 1, bytes: 7 });
+    for (const at of [`${CHANNEL}/series/_/episodes/_`, `${SERIES}/episodes/_`]) {
+      expect((await s.ask("GET", `${at}/space`, undefined, { status: 400 })).error, at).toBe("BAD_REQUEST");
+      for (const dryRun of [true, false]) expect((await s.ask("POST", `${at}/space/free`, { dryRun, ...going }, { status: 400 })).error, `${at}, dry run ${dryRun}`).toBe("BAD_REQUEST");
+      expect(readFileSync(join(s.episode, "output/sections/opening.mp4"), "utf-8"), at).toBe("opening");
+    }
+    for (const dir of [s.channel, s.series, s.episode]) expect(s.lines(dir), dir).toEqual([]);
   });
 
   it("`_` in a style's own addresses is the channel, by design, and never a series: each does the channel's", async () => {
