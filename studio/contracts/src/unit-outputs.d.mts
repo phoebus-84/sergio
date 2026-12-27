@@ -17,6 +17,8 @@ export interface ChangeBy {
   writer?: JournalActor | undefined;
   /** The step: a new one by default. */
   correlationId?: string | undefined;
+  /** The library the folder is in, where it is a folder of a channel's or a series' own and its place alone does not say so. */
+  library?: string | undefined;
   /** Told of a line that could not be written: the console by default. */
   warn?: ((message: string) => void) | undefined;
   /** The run's own id, made by the engine: it names the folder of what could not be put in place. Never an id a client sent. */

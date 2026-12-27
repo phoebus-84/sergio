@@ -9,7 +9,7 @@ import type { GatewayError } from "./gateway-error.js";
 
 export type SpaceKey = UnitKey;
 
-export type SpaceLevel = "episode" | "film" | "scene" | "shot" | "source";
+export type SpaceLevel = "episode" | "film" | "scene" | "shot" | "source" | "channel" | "series";
 
 export interface Again {
   possible: boolean;

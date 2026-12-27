@@ -2,11 +2,11 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.studio.video/v1alpha1/unit-space.schema.json",
   "title": "What a unit takes on disk beside its files, and freeing it",
-  "description": "What the gateway answers about the space the engine's own copies and records take in a unit and every unit below it (`GET {unit}/space`), what a person sends to free some (`POST {unit}/space/free`), what went or would go, and how both refuse (ADR-0094). The agent's tools answer the same documents in `details`. Like the library's answers, these carry no `apiVersion` or `kind`.",
+  "description": "What the gateway answers about the space the engine's own copies and records take in a unit and every unit below it (`GET {unit}/space`; `{unit}` is also a channel's or a series' address), what a person sends to free some (`POST {unit}/space/free`), what went or would go, and how both refuse (ADR-0094). The agent's tools answer the same documents in `details`. Like the library's answers, these carry no `apiVersion` or `kind`.",
   "$defs": {
     "SpaceKey": {
       "$ref": "agent-session.schema.json#/$defs/UnitKey",
-      "description": "The unit asked, by its key; a channel's source, which only the tool measures, is `channel/sources/name`."
+      "description": "The unit asked, by its key; a channel's or a series' own files are `channel/_/_` and `channel/series/_`; a channel's source, which only the tool measures, is `channel/sources/name`."
     },
     "SpaceLevel": {
       "enum": [
@@ -14,9 +14,11 @@
         "film",
         "scene",
         "shot",
-        "source"
+        "source",
+        "channel",
+        "series"
       ],
-      "description": "What was asked about. A film is with its scenes and their shots, a scene with its shots."
+      "description": "What was asked about. A film is with its scenes and their shots, a scene with its shots; a channel is its own files with its series and their episodes, a series its own with its episodes."
     },
     "Again": {
       "type": "object",

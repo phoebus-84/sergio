@@ -1,0 +1,195 @@
+// The history of a channel's and of a series' own files: whose a file is, what
+// its journal takes, and what is written in one go said and undone as a step.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { askedThrough } from "../src/doors.mjs";
+import { journalChange, moveFile, writeFiles } from "../src/file-history.mjs";
+import { ownerOf } from "../src/file-place.mjs";
+import { listRevisions } from "../src/file-revisions.mjs";
+import { undoStep } from "../src/generation-results.mjs";
+import { putFile, putMade, takeAway } from "../src/guarded-write.mjs";
+import { parseJournal } from "../src/journal.mjs";
+import { keptInOneGo } from "../src/kept-in-one-go.mjs";
+import { UnitNameError, episodePath, historyPath } from "../src/layout.mjs";
+import { LEVEL_EVENTS, appendLevelEvent, levelItself, levelJournal } from "../src/level-journal.mjs";
+import { placeOutputs } from "../src/unit-outputs.mjs";
+
+const CHANNEL = { channel: "lessons", series: "_", episode: "_" };
+const SERIES = { channel: "lessons", series: "physics", episode: "_" };
+
+async function library(t) {
+  const root = await mkdtemp(path.join(tmpdir(), "level-history-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const channel = path.join(root, "lessons");
+  const series = path.join(channel, "series", "physics");
+  const episode = path.join(series, "episodes", "tides");
+  const film = path.join(root, "tide");
+  await mkdir(episode, { recursive: true });
+  await mkdir(path.join(film, "scenes", "shore"), { recursive: true });
+  await writeFile(path.join(film, "film.yaml"), "title: Tide\n");
+  const lines = async (dir) => parseJournal(await readFile(path.join(dir, "journal", "events.jsonl"), "utf-8").catch(() => ""), { strict: true });
+  return { root, channel, series, episode, film, lines };
+}
+const history = (at, levelDir, more = {}) => ({ root: at.root, levelDir, unit: null, origin: "human", asked: true, ...more });
+
+test("a level itself is named for its history alone: it is no unit's folder", async (t) => {
+  const at = await library(t);
+  assert.equal(historyPath(at.root, CHANNEL), at.channel);
+  assert.equal(historyPath(at.root, SERIES), at.series);
+  for (const { channel, series, episode } of [CHANNEL, SERIES]) assert.throws(() => episodePath(at.root, channel, series, episode), UnitNameError);
+  assert.equal(await levelItself(at.root, SERIES), at.series);
+  // A film's levels are units, and a series that is not there is nothing.
+  for (const ref of [{ channel: "tide", series: "_", episode: "_" }, { channel: "tide", series: "shore", episode: "_" }, { channel: "lessons", series: "none", episode: "_" }, { channel: "lessons", series: "..", episode: "_" }, { channel: "lessons", series: "physics", episode: "tides" }]) assert.equal(await levelItself(at.root, ref), null);
+});
+
+test("a file is the deepest level's that holds it, whichever folder it is named from", async (t) => {
+  const at = await library(t);
+  const own = async (dir, key) => {
+    const found = await ownerOf(at.root, dir, key);
+    return found && [found.ref.series, found.key];
+  };
+  assert.deepEqual(await own(at.channel, "references/a.png"), ["_", "references/a.png"]);
+  assert.deepEqual(await own(path.join(at.channel, "sources", "storm"), "README.md"), ["_", "sources/storm/README.md"]);
+  assert.deepEqual(await own(at.channel, "series/physics/cast.yaml"), ["physics", "cast.yaml"]);
+  assert.deepEqual(await own(at.channel, "series/physics"), ["_", "series/physics"]);
+  assert.deepEqual(await own(at.series, "episodes/tides"), ["physics", "episodes/tides"]);
+  assert.deepEqual(await own(at.series, "episodes/_old/a.md"), ["physics", "episodes/_old/a.md"]);
+  assert.deepEqual(await own(at.channel, "series/_old/a.md"), ["_", "series/_old/a.md"]);
+  for (const [dir, key] of [[at.series, "episodes/tides/a.md"], [at.channel, "series/physics/episodes/tides/a.md"], [at.episode, "a.md"], [at.film, "a.md"], [path.join(at.film, "sources", "x"), "a.md"], [at.root, "a.md"], [path.join(at.root, "_styles"), "a.md"]]) assert.equal(await own(dir, key), null, key);
+});
+
+test("a level's journal takes the lines of its files, and no unit's", async (t) => {
+  const at = await library(t);
+  const data = { reserveId: "r", capability: "c", provider: "p", estimate: {}, origin: "human", stageId: "s", leaseId: "l", attemptNumber: 1 };
+  for (const type of ["spend-reserved", "spend-settled", "stage-started", "tool-run", "unit-created", "manifest-changed", "cut-changed", "result-chosen", "turn-unrecorded"]) {
+    assert.ok(!LEVEL_EVENTS.includes(type));
+    await assert.rejects(appendLevelEvent(at.root, SERIES, { type, actor: "human", data }), /neither is a unit/);
+    const warned = [];
+    assert.equal(await journalChange(at.root, SERIES, { type, data }, { warn: (message) => warned.push(message) }), false);
+    assert.equal(warned.length, 1);
+  }
+  await assert.rejects(appendLevelEvent(at.root, { channel: "lessons", series: "physics", episode: "tides" }, { type: "file-changed", actor: "human", data: { change: "created", path: "a", kind: "file", previous: null, origin: "human" } }), /no channel or series/);
+  assert.ok(!existsSync(path.join(at.series, "journal")));
+});
+
+test("what is no file in a real folder, in the place of a level's journal, is neither opened nor written; the change stands", async (t) => {
+  for (const [what, put] of [
+    ["a pipe", async (dir) => { await mkdir(path.join(dir, "journal")); execFileSync("mkfifo", [path.join(dir, "journal/events.jsonl")]); }],
+    ["a link", async (dir) => { await mkdir(path.join(dir, "journal")); await symlink("../../elsewhere", path.join(dir, "journal/events.jsonl")); }],
+    ["a device", async (dir) => { await mkdir(path.join(dir, "journal")); await symlink("/dev/full", path.join(dir, "journal/events.jsonl")); }],
+    ["a folder that is a link", async (dir) => { await mkdir(path.join(dir, "apart")); await symlink("apart", path.join(dir, "journal")); }],
+    ["a folder", (dir) => mkdir(path.join(dir, "journal/events.jsonl"), { recursive: true })],
+    ["a file in the folder's place", (dir) => writeFile(path.join(dir, "journal"), "")],
+  ]) {
+    const at = await library(t);
+    await put(at.series);
+    await assert.rejects(levelJournal(at.series), { code: "LEVEL_JOURNAL" }, what);
+    const warned = [];
+    const done = await writeFiles(history(at, at.series, { warn: (message) => warned.push(message) }), [{ path: "a.md", content: Buffer.from("a") }]);
+    assert.equal(done.outcome, "written", what);
+    assert.match(warned.join(), /was not journaled/, what);
+    assert.ok(!existsSync(path.join(at.channel, "elsewhere")) && (!existsSync(path.join(at.series, "apart")) || (await readdir(path.join(at.series, "apart"))).length === 0));
+    assert.deepEqual(await undoStep({ ...history(at, at.series), unit: SERIES }, "step_1"), { outcome: "outside", path: "journal" }, what);
+  }
+});
+
+test("a source's files are its channel's: one journal, and one store of what they held", async (t) => {
+  const at = await library(t);
+  const source = path.join(at.channel, "sources", "storm");
+  await placeOutputs(source, [{ path: "README.md", content: "one" }], { origin: "agent", correlationId: "run_1" });
+  await placeOutputs(source, [{ path: "README.md", content: "two" }], { origin: "human", correlationId: "run_2" });
+  assert.deepEqual((await at.lines(at.channel)).map(({ actor, episodeRef, data }) => [actor, episodeRef, data.path]), [["pi", CHANNEL, "sources/storm/README.md"], ["human", CHANNEL, "sources/storm/README.md"]]);
+  assert.equal((await listRevisions([{ levelDir: at.channel, key: "sources/storm/README.md" }])).length, 1);
+  assert.equal((await undoStep({ ...history(at, at.channel), unit: CHANNEL }, "run_2")).outcome, "undone");
+  assert.equal(readFileSync(path.join(source, "README.md"), "utf-8"), "one");
+});
+
+test("a folder of a level's that says no library is told one, and its files are the level's", async (t) => {
+  const at = await library(t);
+  await mkdir(path.join(at.series, "music", "themes"), { recursive: true });
+  await placeOutputs(path.join(at.series, "music", "themes"), [{ path: "a.wav", content: "a" }], { origin: "human", library: at.root });
+  assert.deepEqual((await at.lines(at.series)).map(({ data }) => data.path), ["music/themes/a.wav"]);
+  // In an episode or a film, it is as it was.
+  for (const dir of [at.episode, at.film]) {
+    await mkdir(path.join(dir, "music", "themes"), { recursive: true });
+    await placeOutputs(path.join(dir, "music", "themes"), [{ path: "a.wav", content: "a" }], { origin: "human", library: at.root });
+    assert.deepEqual(await at.lines(dir), []);
+  }
+});
+
+test("what goes from one level to another is said once, by the level that holds both", async (t) => {
+  const at = await library(t);
+  await mkdir(path.join(at.channel, "series", "other"), { recursive: true });
+  for (const file of ["series/physics/a.md", "series/physics/b.md", "series/physics/episodes/tides/c.md"]) await writeFile(path.join(at.channel, file), "x");
+  await moveFile(history(at, at.channel), { from: "series/physics/a.md", to: "series/other/a.md" });
+  await moveFile(history(at, at.series), { from: "b.md", to: "episodes/tides/b.md" });
+  // An episode's into another's is no level's own: as before, no journal says it.
+  await moveFile(history(at, at.series), { from: "episodes/tides/c.md", to: "episodes/later/c.md" });
+  assert.deepEqual((await at.lines(at.channel)).map(({ data }) => [data.path, data.to]), [["series/physics/a.md", "series/other/a.md"]]);
+  assert.deepEqual((await at.lines(at.series)).map(({ data }) => [data.path, data.to]), [["b.md", "episodes/tides/b.md"]]);
+  assert.deepEqual([await at.lines(at.episode), await at.lines(path.join(at.channel, "series", "other"))], [[], []]);
+});
+
+test("what is written in one go in a level is one step, of who asked, and is undone whole", async (t) => {
+  const at = await library(t);
+  await mkdir(path.join(at.series, "style"));
+  for (const name of ["kept.md", "gone.md", "same.md"]) await writeFile(path.join(at.series, "style", name), name);
+  const work = () => {
+    putFile(path.join(at.series, "style/kept.md"), "anew");
+    putFile(path.join(at.series, "style/same.md"), "same.md");
+    takeAway(path.join(at.series, "style/gone.md"));
+    putFile(path.join(at.series, "style/made.md"), "1");
+    putFile(path.join(at.series, "style/made.md"), "2");
+    return "done";
+  };
+  assert.equal(await askedThrough({ by: "human", entry: "a test", step: "step_1", writer: "gateway" }, () => keptInOneGo(at.root, at.series, ["style"], work)), "done");
+  const said = await at.lines(at.series);
+  assert.deepEqual(said.map(({ actor, correlationId, data }) => [actor, correlationId, data.change, data.path, data.previous !== null]).sort(), [
+    ["human", "step_1", "deleted", "style/gone.md", true], ["human", "step_1", "written", "style/kept.md", true], ["human", "step_1", "written", "style/made.md", false],
+  ]);
+  assert.equal((await undoStep({ ...history(at, at.series), unit: SERIES }, "step_1")).outcome, "undone");
+  assert.deepEqual((await readdir(path.join(at.series, "style"))).sort(), ["gone.md", "kept.md", "same.md"]);
+  assert.equal(readFileSync(path.join(at.series, "style/kept.md"), "utf-8"), "kept.md");
+});
+
+test("a work that fails is said for what it left, and nothing is changed that could not be kept", async (t) => {
+  const at = await library(t);
+  await writeFile(path.join(at.channel, "a.md"), "a");
+  await assert.rejects(askedThrough({ by: "agent", entry: "a test" }, () => keptInOneGo(at.root, at.channel, ["a.md"], () => {
+    putFile(path.join(at.channel, "a.md"), "b");
+    throw new Error("stopped");
+  })), /stopped/);
+  assert.deepEqual((await at.lines(at.channel)).map(({ actor, data }) => [actor, data.origin, data.path]), [["pi", "agent", "a.md"]]);
+  // The store of what files held is a link: the file is left as it is.
+  await mkdir(path.join(at.root, "apart"));
+  await rm(path.join(at.channel, ".revisions"), { recursive: true });
+  await symlink("../apart", path.join(at.channel, ".revisions"));
+  await assert.rejects(askedThrough({ by: "human", entry: "a test" }, () => keptInOneGo(at.root, at.channel, ["a.md"], () => putFile(path.join(at.channel, "a.md"), "c"))), { code: "ENGINE_FOLDER" });
+  assert.equal(readFileSync(path.join(at.channel, "a.md"), "utf-8"), "b");
+  assert.deepEqual(await readdir(path.join(at.root, "apart")), []);
+});
+
+test("a folder put in place says each of its files", async (t) => {
+  const at = await library(t);
+  const aside = path.join(at.series, ".v1.making");
+  await mkdir(path.join(aside, "sheets"), { recursive: true });
+  await writeFile(path.join(aside, "rig.glb"), "rig");
+  await writeFile(path.join(aside, "sheets/poses.png"), "png");
+  await askedThrough({ by: "agent", entry: "a test" }, () => keptInOneGo(at.root, at.series, ["characters/guide"], () => putMade(aside, path.join(at.series, "characters/guide/forms/rig/v1"))));
+  assert.deepEqual((await at.lines(at.series)).map(({ data }) => [data.path, data.fromNothing]).sort(), [["characters/guide/forms/rig/v1/rig.glb", true], ["characters/guide/forms/rig/v1/sheets/poses.png", true]]);
+});
+
+test("the same work in a film, a scene or an episode is as it was: nothing is kept, and nothing said", async (t) => {
+  const at = await library(t);
+  for (const dir of [at.film, path.join(at.film, "scenes", "shore"), at.episode]) {
+    await writeFile(path.join(dir, "a.md"), "a");
+    await askedThrough({ by: "human", entry: "a test" }, () => keptInOneGo(at.root, dir, ["a.md"], () => putFile(path.join(dir, "a.md"), "b")));
+    assert.ok(!existsSync(path.join(dir, ".revisions")) && !existsSync(path.join(dir, "journal")), dir);
+  }
+});
