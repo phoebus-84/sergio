@@ -356,7 +356,7 @@ reader at an earlier version refuses.
 line may have `left` (`StageCompleted`, `TakeSelected`, `execution-event.schema.json`): a person's files and records of the
 engine's, which are no part of a take, and a render that a golden reference names, which is not taken away for another take.
 A line has it only where there were such files: in a folder that a stage named, or in a take recorded before this. **What
-breaks for a client**, the schemas being closed: a validator of 0.41.0 or before refuses a line that has it. A review
+breaks for a client**, the schemas being closed: a validator of an earlier version refuses a line that has it. A review
 message's `author` is by the credential it was sent with, in the spelling it had. `src/person-key.mjs` is new.
 
 **0.41.0** (ADR-0118) has a history of a series' and of a channel's own files, as a film's have one. `GET
