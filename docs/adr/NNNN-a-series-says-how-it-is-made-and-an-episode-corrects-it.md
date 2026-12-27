@@ -48,7 +48,8 @@ episode's stages told it anything of the kind.
 - **What is wrong is said up to a length, and the rest is counted.** An approach can be wrong in as
   many places as its file has bytes. Of each file's approach the first 5 problems are said; of a
   record 16 at most, in 8 KiB at most, each message up to 400 bytes; `problemsLeft` counts the
-  others. So an answer is what the record's files hold and a few kilobytes. A refusal says 5 and
+  others: rules broken, not values, so a source that is not known and is named twice counts for both.
+  A line end or another control character of a key is said as its escape. So an answer is what the record's files hold and a few kilobytes. A refusal says 5 and
   counts the rest too, and the agent is told 3 and the count, in its tool and in the context.
 - **Each is written by its level's own door.** An episode's change is its record's
   (`PUT …/episodes/:episode/manifest`): with the state it was read in, journaled as
@@ -81,7 +82,9 @@ episode's stages told it anything of the kind.
   folder is a level's is what the library's names say when it is asked.
 - Where the system cannot say the place of an open file (macOS, Windows), it is held by the file now
   at that place being the one opened, which is less than Linux gives.
-- That is how a record is read. It is written by its path, as every file of the library is.
+- That is how a record is read. It is written by its path, as every file of the library is, and so
+  where that leads at that moment. Holding a write as a read is held belongs to the step on files
+  that are not regular ones.
 
 ## Left open
 
