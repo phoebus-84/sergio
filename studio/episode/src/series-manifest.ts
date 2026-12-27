@@ -13,13 +13,11 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { join } from "node:path";
 import { changedApproach, episodeApproachInForce, validateApproach, type EpisodeApproachInForce, type ManifestProblem } from "@studio/contracts/src/film.mjs";
 import { revisionOf, writeFiles, type FileHistory, type FileRefusal } from "@studio/contracts/src/file-history.mjs";
 import { seriesPath } from "@studio/contracts/src/layout.mjs";
-import { realPlaceWithin } from "@studio/contracts/src/path-guard.mjs";
 import { unitTitle } from "@studio/contracts/src/unit-title.mjs";
-import { approachFlaws, jsonText, readBytes, readFile, said, type Mapping, type ReadFile } from "./manifest-file.js";
+import { SERIES_LIMIT, approachFlaws, doesNotHold, jsonText, leftOf, readBytes, readFile, said, saidOf, type Flawed, type Mapping, type ReadFile } from "./manifest-file.js";
 
 export interface SeriesRef {
   channel: string;
@@ -46,6 +44,7 @@ export interface SeriesManifestAnswer {
   approach: EpisodeApproachInForce;
   approachUnread: ("episode" | "series")[];
   problems: SeriesManifestProblem[];
+  problemsLeft: number;
   hash: string | null;
 }
 
@@ -63,61 +62,51 @@ export class SeriesManifestError extends Error {
   }
 }
 
-/** Whether series.json is in its series by where it really is. The series itself may be a link its owner made (ADR-0097). */
-export async function seriesFileInside(root: string, ref: SeriesRef): Promise<boolean> {
-  return (await realPlaceWithin(seriesPath(root, ref.channel, ref.series), FILE)).inside;
-}
-
-/** A series' series.json, read at once; `inside` is what `seriesFileInside` said of it. */
-export function readSeriesFile(root: string, ref: SeriesRef, inside: boolean): ReadFile {
-  if (!inside) return { bytes: null, text: null, value: null, why: "it leads out of the series" };
-  return readFile(join(seriesPath(root, ref.channel, ref.series), FILE), "json");
-}
+/** A series' series.json, read at once. The series itself may be a link its owner made (ADR-0097). */
+export const readSeriesFile = (root: string, ref: SeriesRef): ReadFile => readFile(seriesPath(root, ref.channel, ref.series), FILE, "json", SERIES_LIMIT);
 
 /** What a series' series.json is wrong in, as far as an episode takes its approach from it: one that is not there says nothing. */
-export function seriesFileProblems(file: ReadFile): SeriesManifestProblem[] {
-  return file.why === undefined ? approachFlaws(FILE, file) : [{ file: FILE, code: "unreadable", message: `${FILE}: ${file.why}` }];
+export function seriesFileProblems(file: ReadFile): { problems: SeriesManifestProblem[]; left: number } {
+  return file.why === undefined ? approachFlaws(FILE, file) : { problems: [{ file: FILE, code: "unreadable", message: `${FILE}: ${file.why}` }], left: 0 };
 }
 
 const stateOf = ({ bytes }: ReadFile): string | null => (bytes === null ? null : createHash("sha256").update(bytes).digest("hex"));
 
 function answerOf({ channel, series }: SeriesRef, file: ReadFile): SeriesManifestAnswer {
   const { value, why } = file;
+  const missing: SeriesManifestProblem = { file: FILE, code: "missing", message: `there is no ${FILE}` };
+  const { problems, left } = value || why !== undefined ? seriesFileProblems(file) : { problems: [missing], left: 0 };
   return {
     unit: { channel, series }, level: "series",
     title: unitTitle(value), description: said(value?.description), manifest: value,
     approach: episodeApproachInForce(value, null),
     approachUnread: why === undefined ? [] : ["series"],
-    problems: value || why !== undefined ? seriesFileProblems(file) : [{ file: FILE, code: "missing", message: `there is no ${FILE}` }],
+    ...saidOf(problems, left),
     hash: stateOf(file),
   };
 }
 
 /** A series' record as its file holds it, with what is wrong with it. The series' folder is there. */
 export async function readSeriesManifest(root: string, ref: SeriesRef): Promise<SeriesManifestAnswer> {
-  return answerOf(ref, readSeriesFile(root, ref, await seriesFileInside(root, ref)));
+  return answerOf(ref, readSeriesFile(root, ref));
 }
 
 /**
  * A manifest with its approach changed, or as it is when nothing of it is;
  * where it would not hold, its problems. Every other field stays, in its place.
  */
-export function withApproach(manifest: Mapping | null, change: unknown): { next: Mapping; changed: boolean } | { problems: ManifestProblem[] } {
+export function withApproach(manifest: Mapping | null, change: unknown): { next: Mapping; changed: boolean } | Flawed {
   const current = manifest?.approach;
   const written = change === null ? undefined : changedApproach(current, change);
   const next: Mapping = { ...manifest };
   if (written === undefined) delete next.approach;
   else {
-    const problems = validateApproach(written);
-    if (problems.length > 0) return { problems };
+    const flawed = validateApproach(written);
+    if (flawed.problems.length > 0) return flawed;
     next.approach = written;
   }
   return { next, changed: JSON.stringify(current) !== JSON.stringify(written) };
 }
-
-/** How an approach refused is said, the same for a series and an episode. */
-export const doesNotHold = (unit: string, problems: readonly ManifestProblem[]): string =>
-  `${unit}: the change does not hold: ${problems.map((p) => `${p.path} ${p.message}`).join("; ")}`;
 
 /** How many times a change is made again on a file that moved on: each time, another's change was made. */
 const TRIES = 20;
@@ -138,7 +127,7 @@ export async function changeSeriesManifest(
   const { expectedHash } = options;
   const unit = `${ref.channel}/${ref.series}`;
   for (let left = TRIES; ; left -= 1) {
-    const file = readSeriesFile(root, ref, await seriesFileInside(root, ref));
+    const file = readSeriesFile(root, ref);
     const before = answerOf(ref, file);
     if (expectedHash !== undefined && expectedHash !== before.hash) {
       throw new SeriesManifestError(
@@ -148,9 +137,10 @@ export async function changeSeriesManifest(
     if (!("approach" in set)) return { answer: before, written: false };
     if (file.why !== undefined) throw new SeriesManifestError(`${FILE} cannot be changed: ${file.why}`, "bad-manifest", { file: FILE });
     const made = withApproach(file.value ?? { version: 1, channel: ref.channel, slug: ref.series }, set.approach);
-    if ("problems" in made) throw new SeriesManifestError(doesNotHold(unit, made.problems), "bad-manifest", undefined, made.problems);
+    if ("problems" in made) throw new SeriesManifestError(doesNotHold(unit, made), "bad-manifest", leftOf(made), made.problems);
     if (!made.changed) return { answer: before, written: false };
     const content = Buffer.from(jsonText(made.next), "utf-8");
+    if (content.length > SERIES_LIMIT) throw new SeriesManifestError(`${FILE} would be ${content.length} bytes, over the ${SERIES_LIMIT} that are read of one`, "bad-manifest", { file: FILE });
     const result = await writeFiles({ ...history, unit: null, levelDir: seriesPath(root, ref.channel, ref.series) }, [
       { path: FILE, content, ...(file.bytes === null ? { create: true } : { expected: revisionOf(file.bytes) }) },
     ]);

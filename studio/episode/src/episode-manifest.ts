@@ -24,12 +24,11 @@ import { join } from "node:path";
 import { isMap, parseDocument } from "yaml";
 import { episodeApproachInForce, type EpisodeApproachInForce, type ManifestProblem } from "@studio/contracts/src/film.mjs";
 import { WORKSPACE_DIR, episodePath } from "@studio/contracts/src/layout.mjs";
-import { realPlaceWithin } from "@studio/contracts/src/path-guard.mjs";
 import { unitTitle } from "@studio/contracts/src/unit-title.mjs";
 import { putFiles } from "@studio/contracts/src/guarded-write.mjs";
-import { approachFlaws, jsonText, mapping, readFile, said, type Mapping, type ReadFile } from "./manifest-file.js";
+import { approachFlaws, doesNotHold, jsonText, leftOf, mapping, readFile, said, saidOf, type Mapping, type ReadFile } from "./manifest-file.js";
 import { episodeYaml } from "./new-episode.js";
-import { doesNotHold, readSeriesFile, seriesFileInside, seriesFileProblems, withApproach } from "./series-manifest.js";
+import { readSeriesFile, seriesFileProblems, withApproach } from "./series-manifest.js";
 
 export interface EpisodeRef {
   channel: string;
@@ -59,6 +58,7 @@ export interface EpisodeManifestAnswer {
   approach: EpisodeApproachInForce;
   approachUnread: ("episode" | "series")[];
   problems: EpisodeManifestProblem[];
+  problemsLeft: number;
   hash: string | null;
 }
 
@@ -82,7 +82,7 @@ type Files = Record<RecordFile, ReadFile>;
 const placeOf = (dir: string, file: RecordFile): string => join(dir, ...file.split("/"));
 
 /** The three files, read at once. */
-const readFiles = (dir: string): Files => Object.fromEntries(FILES.map((name) => [name, readFile(placeOf(dir, name), name === "episode.yaml" ? "yaml" : "json")])) as Files;
+const readFiles = (dir: string): Files => Object.fromEntries(FILES.map((name) => [name, readFile(dir, name, name === "episode.yaml" ? "yaml" : "json")])) as Files;
 
 /** One digest of what the three hold, each there or not; null when none is. */
 function stateOf(files: Files): string | null {
@@ -115,36 +115,32 @@ function answerOf(ref: EpisodeRef, files: Files, series: ReadFile): EpisodeManif
     if (metadata && unitTitle(metadata) !== title) differs(".workspace/metadata.json", "title");
     if (metadata && said(metadata.description) !== description) differs(".workspace/metadata.json", "description");
   }
-  problems.push(...approachFlaws("episode.json", files["episode.json"]), ...seriesFileProblems(series));
+  const [own, above] = [approachFlaws("episode.json", files["episode.json"]), seriesFileProblems(series)];
   return {
     unit: { ...ref }, level: "episode", title, description, manifest, identity,
     approach: episodeApproachInForce(series.value, manifest),
     approachUnread: [...(files["episode.json"].why === undefined ? [] : ["episode" as const]), ...(series.why === undefined ? [] : ["series" as const])],
-    problems, hash: stateOf(files),
+    ...saidOf([...problems, ...own.problems, ...above.problems], own.left + above.left), hash: stateOf(files),
   };
 }
 
 /**
- * Refuse a file of the record whose real place is outside the episode: neither
- * what it holds is served, nor is it written through. The episode itself may be
- * a link its owner made, to another disk (ADR-0097).
+ * Refuse a file of the record that is outside the episode: neither what it
+ * holds is served, nor is it written through. The episode itself may be a
+ * link its owner made, to another disk (ADR-0097).
  */
-async function refuseOutside(dir: string): Promise<void> {
-  for (const file of FILES) {
-    if (!(await realPlaceWithin(dir, placeOf(dir, file))).inside) {
-      throw new EpisodeManifestError(`${file} leads out of the episode: it is neither read nor written`, "bad-manifest", { file });
-    }
-  }
+function refuseOutside(files: Files): void {
+  const file = FILES.find((name) => files[name].outside);
+  if (file) throw new EpisodeManifestError(`${file} leads out of the episode: it is neither read nor written`, "bad-manifest", { file });
 }
 
 const folderOf = (root: string, ref: EpisodeRef) => episodePath(root, ref.channel, ref.series, ref.episode);
 
 /** An episode's record as its files hold it, with what is wrong with them. The episode's folder is there. */
 export async function readEpisodeManifest(root: string, ref: EpisodeRef): Promise<EpisodeManifestAnswer> {
-  const dir = folderOf(root, ref);
-  await refuseOutside(dir);
-  const inside = await seriesFileInside(root, ref);
-  return answerOf(ref, readFiles(dir), readSeriesFile(root, ref, inside));
+  const files = readFiles(folderOf(root, ref));
+  refuseOutside(files);
+  return answerOf(ref, files, readSeriesFile(root, ref));
 }
 
 /**
@@ -184,7 +180,7 @@ function nextFiles(ref: EpisodeRef, files: Files, asked: EpisodeManifestSet): Ma
 
   const manifest = files["episode.json"].value;
   const made = "approach" in asked ? withApproach(manifest, approach) : { next: { ...manifest }, changed: false };
-  if ("problems" in made) throw new EpisodeManifestError(doesNotHold(`${ref.channel}/${ref.series}/${ref.episode}`, made.problems), "bad-manifest", undefined, made.problems);
+  if ("problems" in made) throw new EpisodeManifestError(doesNotHold(`${ref.channel}/${ref.series}/${ref.episode}`, made), "bad-manifest", leftOf(made), made.problems);
   if (made.changed || (manifest ? differs(manifest) : Object.keys(set).length > 0)) {
     next.set("episode.json", jsonText({ ...(manifest ? {} : { version: 1, channel: ref.channel, series: ref.series, slug: ref.episode }), ...made.next, ...set }));
   }
@@ -222,11 +218,10 @@ export async function changeEpisodeManifest(
   root: string, ref: EpisodeRef, set: EpisodeManifestSet, options: { expectedHash?: string | null | undefined } = {},
 ): Promise<{ answer: EpisodeManifestAnswer; keys: string[]; written: boolean }> {
   const dir = folderOf(root, ref);
-  await refuseOutside(dir);
-  const inside = await seriesFileInside(root, ref);
   // From here to the end nothing else of this process runs: the state compared is the one written over.
   const files = readFiles(dir);
-  const series = readSeriesFile(root, ref, inside);
+  refuseOutside(files);
+  const series = readSeriesFile(root, ref);
   const { expectedHash } = options;
   const before = answerOf(ref, files, series);
   if (expectedHash !== undefined && expectedHash !== before.hash) {

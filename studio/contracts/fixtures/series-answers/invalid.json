@@ -254,5 +254,17 @@
       }
     ],
     "code": "enum"
+  },
+  {
+    "definition": "SeriesManifestAnswer",
+    "name": "problems with no count of those left out",
+    "base": 0,
+    "patch": [
+      {
+        "op": "remove",
+        "path": "/problemsLeft"
+      }
+    ],
+    "code": "required"
   }
 ]

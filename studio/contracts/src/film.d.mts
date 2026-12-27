@@ -183,8 +183,8 @@ export declare const SOUND_FIELDS: readonly SoundField[];
 export declare function approachInForce(film: unknown, scene: unknown): ApproachInForce;
 /** The same of an episode over its series, from their parsed series.json and episode.json; of a series, with no episode. */
 export declare function episodeApproachInForce(series: unknown, episode: unknown): EpisodeApproachInForce;
-/** Problems of an approach alone, where it is said (`$.approach` by default); none when it is an Approach. */
-export declare function validateApproach(approach: unknown, path?: string): ManifestProblem[];
+/** Problems of an approach alone, where it is said (`$.approach` by default), the first few, and how many more there are (`left`); none when it is an Approach. */
+export declare function validateApproach(approach: unknown, path?: string): { problems: ManifestProblem[]; left: number };
 /** An approach as it is written: a direction trimmed, what says nothing left out, undefined when nothing is left. */
 export declare function writtenApproach(approach: unknown): unknown;
 /** An approach changed part by part, its picture and its sound field by field: null removes, what is not named stays. */

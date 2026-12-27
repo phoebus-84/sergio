@@ -353,13 +353,14 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 reader at an earlier version refuses.
 
 **0.NN.0** (ADR-NNNN) has a series and an episode say how they are meant to be made. **What breaks for a client**, the schemas
-being closed: `EpisodeManifestAnswer` has two more required fields, `approach` and `approachUnread`, and its `problems` may name
+being closed: `EpisodeManifestAnswer` has three more required fields, `approach`, `approachUnread` and `problemsLeft`, how many problems its bounded `problems` leaves out, and its `problems` may name
 `series.json`, have the code `invalid`, and a `path`; so a validator of an earlier version refuses every answer of `…/episodes/{episode}/manifest`. A
 client that switches on `ApproachOrigin` meets `series` and `episode` there, and never in a film's answers. What is new:
 `SeriesManifestAnswer`, `SeriesManifestChange`, `SeriesManifestRefusal`, of `GET` and `PUT …/series/{series}/manifest`; `approach` in
-`EpisodeCreation`, in `EpisodeManifestChange` and in the body that makes a series. A channel's `/manifest` refuses always, `bad-unit`. A film's answers do not
+`EpisodeCreation`, in `EpisodeManifestChange` and in the body that makes a series. A channel's `/manifest` refuses always, `bad-unit`. `UnitCreationRefusal`'s `details.field` may be `approach`, and `EpisodeManifestRefusal` may be `operator`, `ENGINE_RECORD` or `FILE_BUSY`, which a validator of an earlier version refuses. A film's answers do not
 change. In `src/`: `episodeApproachInForce`, `validateApproach`, `writtenApproach` and `changedApproach` (`film.mjs`); `maxBytes` of
-`readRegularFileSync` (`read-checked.mjs`).
+`readRegularFileSync`, and `readCheckedFileSync`, which judges a file by what was opened (`read-checked.mjs`); `checkInto` and `holds`
+(`schema-lite.mjs`); how much is said of what is wrong with a document (`problems-said.mjs`).
 
 **0.40.0** (ADR-0117) has the sections of an episode, each rendered to a file of its own. `EpisodeSections`
 (`episode-sections.schema.json`) is what `GET {unit}/sections` answers: each part of the episode with its place, its
@@ -577,7 +578,8 @@ A series and an episode say it by the same shape, in `series.json` and
 (series-answers.schema.json) hold the same `ApproachInForce`, each part from
 `episode`, else `series`, read by `episodeApproachInForce(series, episode)`;
 and `approachUnread`, the levels whose file is there and could not be read,
-whose silence is not known. `validateApproach`, `writtenApproach` and
+whose silence is not known. Their `problems` are the first few, up to 16 and
+8 KiB, and `problemsLeft` counts the others. `validateApproach`, `writtenApproach` and
 `changedApproach`, there too, hold one, write one and merge a change of one,
 the same for the four levels.
 

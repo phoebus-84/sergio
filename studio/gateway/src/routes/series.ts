@@ -25,6 +25,7 @@ import { DoorRefused } from "@studio/contracts/src/doors.mjs";
 import { FilesBusyError } from "@studio/contracts/src/file-locks.mjs";
 import { projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { JOURNAL_PAGE_LIMIT } from "@studio/contracts/src/journal-answers.mjs";
+import { FewProblems, inWords } from "@studio/contracts/src/problems-said.mjs";
 import { validateSeriesAnswer, type SeriesDefinition } from "@studio/contracts/src/series-answers.mjs";
 import type {
   EpisodeCreated, EpisodeManifestAnswer, EpisodeManifestChange, SeriesJournal, SeriesJournalQuery, SeriesManifestAnswer, SeriesManifestChange, SeriesWaiting, SeriesWaitingQuery,
@@ -62,6 +63,13 @@ type EpisodeParams = SeriesParams & { episode: string };
 
 const STATUS_OF: Record<string, number> = { "bad-slug": 400, "bad-input": 400, "name-taken": 409, "outside-library": 403, "write-failed": 500 };
 const NOT_THERE: Record<string, string> = { "no-channel": ErrorCode.CHANNEL_NOT_FOUND, "no-series": ErrorCode.SERIES_NOT_FOUND };
+
+/** What is wrong with a body, the first few and how many more. */
+function fewOf(found: Array<{ path: string; message: string }>): FewProblems<{ path: string; message: string }> {
+  const few = new FewProblems<{ path: string; message: string }>();
+  for (const { path, message } of found) few.push({ path, message });
+  return few;
+}
 
 function sendError(reply: FastifyReply, error: unknown, root: string): FastifyReply {
   if (error instanceof UnitCreationError) {
@@ -166,7 +174,8 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
       const body = request.body ?? {};
       const found = validateSeriesAnswer("EpisodeManifestChange", body);
       if (found.length > 0) {
-        return refuse(reply, 400, "bad-input", `the change's body is not one it takes: ${found.map((p) => `${p.path} ${p.message}`).join("; ")}`, problems(found));
+        const few = fewOf(found);
+        return refuse(reply, 400, "bad-input", `the change's body is not one it takes: ${inWords(few.problems, few.left)}`, { problems: few.problems, ...(few.left > 0 ? { problemsLeft: few.left } : {}) });
       }
       const { set = {}, expectedHash } = body as EpisodeManifestChange;
       const trimmed = Object.fromEntries(Object.entries(set).map(([key, value]) => [key, key === "approach" ? value : (value as string).trim()])) as typeof set;
@@ -208,7 +217,8 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
       const body = request.body ?? {};
       const found = validateSeriesAnswer("SeriesManifestChange", body);
       if (found.length > 0) {
-        return refuse(reply, 400, "bad-input", `the change's body is not one it takes: ${found.map((p) => `${p.path} ${p.message}`).join("; ")}. Of a series, how it is meant to be made is changed here (\`approach\`), and nothing else`, problems(found));
+        const few = fewOf(found);
+        return refuse(reply, 400, "bad-input", `the change's body is not one it takes: ${inWords(few.problems, few.left)}. Of a series, how it is meant to be made is changed here (\`approach\`), and nothing else`, { problems: few.problems, ...(few.left > 0 ? { problemsLeft: few.left } : {}) });
       }
       const { set = {}, expectedHash } = body as SeriesManifestChange;
       const { channel, series } = request.params;

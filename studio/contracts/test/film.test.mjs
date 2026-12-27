@@ -261,8 +261,8 @@ it("an episode's approach is read over its series' by the rule a scene's is over
 
 it("an approach alone is held as a film's is, and says where it does not hold", async () => {
   const { validateApproach } = await import("../src/film.mjs");
-  assert.deepEqual(validateApproach({ sound: { voice: "none" } }), []);
-  assert.deepEqual(validateApproach({ picture: { sources: ["stock"], mostly: "screen" } }).map(({ code, path }) => [code, path]), [["mostly-not-a-source", "$.approach.picture.mostly"]]);
-  assert.deepEqual(validateApproach({ sound: { voice: "loud" } }, "$.own").map(({ code, path }) => [code, path]), [["enum", "$.own.sound.voice"]]);
-  assert.deepEqual(validateApproach(null).map(({ code }) => code), ["type"]);
+  assert.deepEqual(validateApproach({ sound: { voice: "none" } }), { problems: [], left: 0 });
+  assert.deepEqual(validateApproach({ picture: { sources: ["stock"], mostly: "screen" } }).problems.map(({ code, path }) => [code, path]), [["mostly-not-a-source", "$.approach.picture.mostly"]]);
+  assert.deepEqual(validateApproach({ sound: { voice: "loud" } }, "$.own").problems.map(({ code, path }) => [code, path]), [["enum", "$.own.sound.voice"]]);
+  assert.deepEqual(validateApproach(null).problems.map(({ code }) => code), ["type"]);
 });

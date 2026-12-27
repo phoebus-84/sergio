@@ -57,7 +57,7 @@ export type EpisodeManifestHash = string | null;
 
 export interface EpisodeManifestProblem {
   file: "episode.json" | "episode.yaml" | ".workspace/metadata.json" | "series.json";
-  /** `missing`: the file is not there. `unreadable`: it holds no mapping that parses, is no regular file, is too long, or is not UTF-8. `differs`: it calls or describes the episode otherwise than episode.json, by hand or by an older writer; the next change brings what it sets in step. `invalid`: its `approach` does not hold, where `path` says, and that part is read as not given. */
+  /** `missing`: the file is not there. `unreadable`: it holds no mapping that parses, is no regular file, is too long (8 MiB; 256 KiB for series.json), is not UTF-8, is a link that leads to nothing, or, a series.json, leads out of its series. `differs`: it calls or describes the episode otherwise than episode.json, by hand or by an older writer; the next change brings what it sets in step. `invalid`: its `approach` does not hold, where `path` says, and that part is read as not given. */
   code: "missing" | "unreadable" | "differs" | "invalid";
   message: string;
   /** With `invalid`: where in the file, as `$.approach.picture.mostly`. */
@@ -80,6 +80,7 @@ export interface EpisodeManifestAnswer {
   approachUnread: ApproachUnread;
   /** Empty when every file of the record is there, is read, and says the same, and its series' approach can be read. */
   problems: EpisodeManifestProblem[];
+  problemsLeft: ProblemsLeft;
   /** What a change sends back as `expectedHash`. */
   hash: EpisodeManifestHash;
 }
@@ -99,21 +100,24 @@ export interface EpisodeManifestChange {
 }
 
 export type EpisodeManifestRefusal = GatewayError & {
-  error?: "bad-input" | "BAD_REQUEST" | "bad-manifest" | "revision-conflict" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND" | "EPISODE_NOT_FOUND";
+  error?: "bad-input" | "BAD_REQUEST" | "bad-manifest" | "revision-conflict" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND" | "EPISODE_NOT_FOUND" | "operator" | "ENGINE_RECORD" | "FILE_BUSY";
   details?: {
     expectedHash?: EpisodeManifestHash;
     hash?: EpisodeManifestHash;
-    /** With an approach refused, where it does not hold; with `bad-input`, where the body is not one it takes. */
+    /** With an approach refused, where it does not hold; with `bad-input`, where the body is not one it takes. The first 5. */
     problems?: {
     /** Of an approach's: the rule broken. */
     code?: string;
     path: string;
     message: string;
   }[];
+    problemsLeft?: ProblemsLeft;
   };
 };
 
 export type ApproachUnread = ("episode" | "series")[];
+
+export type ProblemsLeft = number;
 
 export type SeriesManifestHash = string | null;
 
@@ -142,6 +146,7 @@ export interface SeriesManifestAnswer {
   approach: ApproachInForce;
   approachUnread: ApproachUnread;
   problems: SeriesManifestProblem[];
+  problemsLeft: ProblemsLeft;
   /** What a change sends back as `expectedHash`. */
   hash: SeriesManifestHash;
 }
@@ -160,13 +165,14 @@ export type SeriesManifestRefusal = GatewayError & {
   details?: {
     expectedHash?: SeriesManifestHash;
     hash?: SeriesManifestHash;
-    /** With an approach refused, where it does not hold; with `bad-input`, where the body is not one it takes. */
+    /** With an approach refused, where it does not hold; with `bad-input`, where the body is not one it takes. The first 5. */
     problems?: {
     /** Of an approach's: the rule broken. */
     code?: string;
     path: string;
     message: string;
   }[];
+    problemsLeft?: ProblemsLeft;
   };
 };
 

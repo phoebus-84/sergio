@@ -17,7 +17,8 @@
 
 import schema from "../schemas/v1alpha1/film.schema.json" with { type: "json" };
 import catalog from "./film-formats.json" with { type: "json" };
-import { check } from "./schema-lite.mjs";
+import { FewProblems } from "./problems-said.mjs";
+import { check, checkInto, holds } from "./schema-lite.mjs";
 
 export const FILM_API_VERSION = "studio.video/v1alpha1";
 
@@ -105,8 +106,8 @@ function partOf(manifest, part) {
   const value = given(manifest, part);
   if (value === undefined) return undefined;
   // A direction that says nothing, blanks written by hand, is not given.
-  if (part === "direction") return check(schema, schema.$defs.Approach.properties.direction, value).length === 0 && value.trim() !== "" ? value : undefined;
-  if (check(schema, schema.$defs.PictureApproach, value).length > 0) return undefined;
+  if (part === "direction") return holds(schema, schema.$defs.Approach.properties.direction, value) && value.trim() !== "" ? value : undefined;
+  if (!holds(schema, schema.$defs.PictureApproach, value)) return undefined;
   if (Object.keys(value).length === 0) return undefined;
   if (approachProblems({ [part]: value }, "$").length > 0) return undefined;
   return value;
@@ -115,7 +116,7 @@ function partOf(manifest, part) {
 /** One field of a sound approach that holds; undefined otherwise. */
 function soundFieldOf(manifest, field) {
   const value = given(manifest, "sound", field);
-  return value !== undefined && check(schema, schema.$defs.SoundApproach.properties[field], value).length === 0 ? value : undefined;
+  return value !== undefined && holds(schema, schema.$defs.SoundApproach.properties[field], value) ? value : undefined;
 }
 
 /**
@@ -158,10 +159,14 @@ export function episodeApproachInForce(series, episode) {
   return readOver(series, episode, { above: "series", own: "episode" });
 }
 
-/** Problems of an approach alone, as `{code, path, message}`, where it is said (`path`); none when it is an Approach. */
+/**
+ * Problems of an approach alone, as `{code, path, message}`, where it is said
+ * (`path`); none when it is an Approach. The first few (problems-said.mjs);
+ * `left`, how many more there are.
+ */
 export function validateApproach(approach, path = "$.approach") {
-  const problems = check(schema, schema.$defs.Approach, approach, path);
-  return problems.length > 0 ? problems : approachProblems(approach, path);
+  const { problems, left } = checkInto(new FewProblems(), schema, schema.$defs.Approach, approach, path);
+  return { problems: problems.length > 0 ? problems : approachProblems(approach, path), left };
 }
 
 /** The parts of an approach whose fields are each a choice of their own: changed field by field. */

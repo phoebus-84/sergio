@@ -115,6 +115,16 @@ describe("a series' approach", () => {
     expect(json().approach).toMatchObject({ sound: { voice: "recorded", music: "own", effects: "none" }, picture: { sources: ["footage"] } });
   });
 
+  it("does not make a series.json longer than is read of one", async () => {
+    const { file, setSeries } = library();
+    const { approach: _, ...rest } = JSON.parse(readFileSync(file, "utf-8"));
+    const full = JSON.stringify({ ...rest, pad: "" }, null, 2).length;
+    writeFileSync(file, JSON.stringify({ ...rest, pad: "x".repeat(256 * 1024 - full - 1) }, null, 2));
+    const before = readFileSync(file);
+    await expect(setSeries({ approach: { direction: "Slow." } })).rejects.toMatchObject({ code: "bad-manifest" });
+    expect(readFileSync(file)).toEqual(before);
+  });
+
   it("is not written while another holds the file: said busy, to be asked again, and nothing changed", async () => {
     const { root, file } = library();
     const before = readFileSync(file);
@@ -179,6 +189,18 @@ describe("an episode's approach", () => {
     expect(existsSync(join(dir, ".workspace", "metadata.json"))).toBe(false);
   });
 
+  it("written null by hand is said, in either file, and read as not given", async () => {
+    const { root, dir } = library();
+    writeFileSync(join(dir, "episode.json"), '{"title":"Spring","description":"High water.","approach":null}');
+    expect(await readEpisodeManifest(root, REF)).toMatchObject({ approach: { direction: from("series", APPROACH.direction) }, problems: [{ file: "episode.json", code: "invalid", path: "$.approach" }], problemsLeft: 0 });
+    expect((await changeEpisodeManifest(root, REF, { approach: { direction: "Mine." } })).answer).toMatchObject({ approach: { direction: from("episode", "Mine.") }, problems: [] });
+  });
+
+  it("changed with the title is said among what changed", async () => {
+    const { root } = library();
+    expect((await changeEpisodeManifest(root, REF, { title: "Neap", approach: { direction: "Mine." } })).keys.sort()).toEqual(["approach", "title"]);
+  });
+
   it("that does not hold is refused where it is, and one written by hand is said and read as not given", async () => {
     const { root, dir } = library();
     const refused = await changeEpisodeManifest(root, REF, { title: "Neap", approach: { picture: { sources: ["stock"], mostly: "screen" } } }).catch((error) => error);
@@ -219,6 +241,8 @@ const HOSTILE: [name: string, put: (file: string, outside: string) => void][] = 
   ["a list", (file) => { writeFileSync(file, "[]"); }],
   ["half a document", (file) => { writeFileSync(file, '{"approach":'); }],
   ["a document nested too deep to be answered", (file) => { writeFileSync(file, `{"x":${"[".repeat(200_000)}${"]".repeat(200_000)}}`); }],
+  ["a text that begins with a byte order mark", (file) => { writeFileSync(file, '\uFEFF{"title":"Mark"}'); }],
+  ["a link to nothing beside it", (file) => { symlinkSync("not-there.json", file); }],
   ["a folder", (file) => { mkdirSync(file); }],
   ["a link to itself", (file) => { symlinkSync(file, file); }],
 ];
@@ -247,6 +271,7 @@ describe("a series.json that cannot be read", () => {
       // And what is there is not written over.
       await expect(setSeries({ approach: { direction: "Over." } })).rejects.toMatchObject({ code: "bad-manifest" });
       expect(await readSeriesManifest(root, SERIES)).toMatchObject({ approachUnread: ["series"] });
+      expect(existsSync(join(file, "..", "not-there.json"))).toBe(false);
     });
   }
 

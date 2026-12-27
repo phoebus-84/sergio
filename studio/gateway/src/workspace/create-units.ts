@@ -32,6 +32,7 @@ import { MovedMeanwhile, inOneGo, isRefusal } from "@studio/contracts/src/doors.
 import { placeAsked, putMade, takeAway, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
 import { temporaryFor, temporaryOf } from "@studio/contracts/src/write-temporary.mjs";
 import { validateApproach, writtenApproach, type Approach } from "@studio/contracts/src/film.mjs";
+import { inWords } from "@studio/contracts/src/problems-said.mjs";
 import { FilmError, assertSlug } from "@studio/film";
 import { PipelineDeclarationError, modelsDeclaredIn, pipelineDeclaredIn } from "@studio/runtime";
 import { listedEntry, listedProject, listedSeries } from "./listed.js";
@@ -144,9 +145,9 @@ export function approachMade(value: unknown): Approach | undefined {
   if (value === undefined || value === null) return undefined;
   const written = writtenApproach(value);
   if (written === undefined) return undefined;
-  const problems = validateApproach(written);
+  const { problems, left } = validateApproach(written);
   if (problems.length === 0) return written as Approach;
-  throw new UnitCreationError(`the approach does not hold: ${problems.map((p) => `${p.path} ${p.message}`).join("; ")}`, "bad-input", { field: "approach", problems });
+  throw new UnitCreationError(`the approach does not hold: ${inWords(problems, left)}`, "bad-input", { field: "approach", problems, ...(left > 0 ? { problemsLeft: left } : {}) });
 }
 
 export function refuseTaken(kind: MadeKind, holder: NameHolder, unit: string, left: string[] = []): never {

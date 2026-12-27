@@ -176,16 +176,18 @@
             "differs",
             "invalid"
           ],
-          "description": "`missing`: the file is not there. `unreadable`: it holds no mapping that parses, is no regular file, is too long, or is not UTF-8. `differs`: it calls or describes the episode otherwise than episode.json, by hand or by an older writer; the next change brings what it sets in step. `invalid`: its `approach` does not hold, where `path` says, and that part is read as not given."
+          "description": "`missing`: the file is not there. `unreadable`: it holds no mapping that parses, is no regular file, is too long (8 MiB; 256 KiB for series.json), is not UTF-8, is a link that leads to nothing, or, a series.json, leads out of its series. `differs`: it calls or describes the episode otherwise than episode.json, by hand or by an older writer; the next change brings what it sets in step. `invalid`: its `approach` does not hold, where `path` says, and that part is read as not given."
         },
         "message": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 400
         },
         "path": {
           "type": "string",
           "minLength": 1,
-          "description": "With `invalid`: where in the file, as `$.approach.picture.mostly`."
+          "description": "With `invalid`: where in the file, as `$.approach.picture.mostly`.",
+          "maxLength": 120
         }
       }
     },
@@ -202,6 +204,7 @@
         "approach",
         "approachUnread",
         "problems",
+        "problemsLeft",
         "hash"
       ],
       "description": "GET and PUT /api/channels/{channel}/series/{series}/episodes/{episode}/manifest: an episode's own record. A file of it that is missing or unreadable is said in `problems`, never refused.",
@@ -252,7 +255,11 @@
           "items": {
             "$ref": "#/$defs/EpisodeManifestProblem"
           },
-          "description": "Empty when every file of the record is there, is read, and says the same, and its series' approach can be read."
+          "description": "Empty when every file of the record is there, is read, and says the same, and its series' approach can be read.",
+          "maxItems": 16
+        },
+        "problemsLeft": {
+          "$ref": "#/$defs/ProblemsLeft"
         },
         "hash": {
           "$ref": "#/$defs/EpisodeManifestHash",
@@ -299,7 +306,7 @@
           "$ref": "gateway-error.schema.json#/$defs/GatewayError"
         }
       ],
-      "description": "How an episode's record refuses: 400 `bad-input` for a body it does not take; 404 for what is not there (a film's unit is `CHANNEL_NOT_FOUND`: its manifest is the film routes'); 409 `revision-conflict`; 422 `bad-manifest` for a change of an episode.json that cannot be read, left as it is, and for an approach that would not hold (`details.problems`).",
+      "description": "How an episode's record refuses: 400 `bad-input` for a body it does not take; 404 for what is not there (a film's unit is `CHANNEL_NOT_FOUND`: its manifest is the film routes'); 409 `revision-conflict`; 422 `bad-manifest` for a change of an episode.json that cannot be read, left as it is, and for an approach that would not hold (`details.problems`); 403 `operator` or `ENGINE_RECORD` for a file of it that leads to one that is not the asker's to write; 409 `FILE_BUSY` (retryable) while the library is.",
       "properties": {
         "error": {
           "enum": [
@@ -309,7 +316,10 @@
             "revision-conflict",
             "CHANNEL_NOT_FOUND",
             "SERIES_NOT_FOUND",
-            "EPISODE_NOT_FOUND"
+            "EPISODE_NOT_FOUND",
+            "operator",
+            "ENGINE_RECORD",
+            "FILE_BUSY"
           ]
         },
         "details": {
@@ -345,7 +355,10 @@
                   }
                 }
               },
-              "description": "With an approach refused, where it does not hold; with `bad-input`, where the body is not one it takes."
+              "description": "With an approach refused, where it does not hold; with `bad-input`, where the body is not one it takes. The first 5."
+            },
+            "problemsLeft": {
+              "$ref": "#/$defs/ProblemsLeft"
             }
           }
         }
@@ -361,6 +374,11 @@
         ]
       },
       "description": "The levels whose file is there and could not be read, so that what they say of the approach is not known: a part that is null may be said there, and one from the series may be corrected there. Empty when all was read."
+    },
+    "ProblemsLeft": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many more problems there are than `problems` says. Of an approach that does not hold, the first 5 are said of each file; of one record, 16 at most, in 8192 bytes at most as JSON, each `message` up to 400 bytes and each `path` up to 120, the rest of them cut with an ellipsis."
     },
     "SeriesManifestHash": {
       "oneOf": [
@@ -397,12 +415,14 @@
         },
         "message": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 400
         },
         "path": {
           "type": "string",
           "minLength": 1,
-          "description": "With `invalid`: where in the file."
+          "description": "With `invalid`: where in the file.",
+          "maxLength": 120
         }
       }
     },
@@ -418,9 +438,10 @@
         "approach",
         "approachUnread",
         "problems",
+        "problemsLeft",
         "hash"
       ],
-      "description": "GET and PUT /api/channels/{channel}/series/{series}/manifest: a series' own record, its series.json, with how its episodes are meant to be made. A channel has none: its /manifest is refused 400 `bad-unit` (SeriesManifestRefusal).",
+      "description": "GET and PUT /api/channels/{channel}/series/{series}/manifest: a series' own record, its series.json, with how its episodes are meant to be made. A channel has none: its /manifest is refused 400 `bad-unit` (SeriesManifestRefusal). A series.json over 256 KiB is not read, and is said `unreadable`: an answer is what the file holds and a few kilobytes.",
       "properties": {
         "unit": {
           "type": "object",
@@ -473,7 +494,11 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/SeriesManifestProblem"
-          }
+          },
+          "maxItems": 16
+        },
+        "problemsLeft": {
+          "$ref": "#/$defs/ProblemsLeft"
         },
         "hash": {
           "$ref": "#/$defs/SeriesManifestHash",
@@ -558,7 +583,10 @@
                   }
                 }
               },
-              "description": "With an approach refused, where it does not hold; with `bad-input`, where the body is not one it takes."
+              "description": "With an approach refused, where it does not hold; with `bad-input`, where the body is not one it takes. The first 5."
+            },
+            "problemsLeft": {
+              "$ref": "#/$defs/ProblemsLeft"
             }
           }
         }

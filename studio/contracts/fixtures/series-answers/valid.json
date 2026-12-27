@@ -93,6 +93,7 @@
       },
       "approachUnread": [],
       "problems": [],
+      "problemsLeft": 0,
       "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     },
     {
@@ -129,6 +130,7 @@
           "message": "there is no .workspace/metadata.json"
         }
       ],
+      "problemsLeft": 0,
       "hash": null
     },
     {
@@ -187,6 +189,7 @@
           "message": "episode.json: $.approach.picture.mostly must be one of footage, stock"
         }
       ],
+      "problemsLeft": 119995,
       "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     }
   ],
@@ -246,6 +249,7 @@
       },
       "approachUnread": [],
       "problems": [],
+      "problemsLeft": 0,
       "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     },
     {
@@ -272,6 +276,7 @@
           "message": "series.json: it is not a regular file"
         }
       ],
+      "problemsLeft": 0,
       "hash": null
     }
   ],
@@ -548,6 +553,14 @@
             "message": "\"stock\" is not one of the sources named: footage"
           }
         ]
+      }
+    },
+    {
+      "error": "operator",
+      "message": "episode.json is where a person's settings are read",
+      "correlationId": "8f14e45f-ceea-467f-9575-2f6c1b0a9d11",
+      "details": {
+        "path": "harbour/series/tides/episodes/first-light/episode.json"
       }
     }
   ],

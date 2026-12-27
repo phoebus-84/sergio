@@ -6,16 +6,22 @@
 // a pipe that nobody writes to, a file of gigabytes, bytes in another
 // encoding. Each is said as why the file holds nothing, and none is waited
 // on, taken whole into memory, or read as if it said something else: what is
-// not read is never taken as a file that says nothing.
+// not read is never taken as a file that says nothing. Nor is a file out of its
+// level read, whatever its name leads to as it is read: what was opened is judged.
 // ---------------------------------------------------------------------------
 
 import { parseDocument } from "yaml";
-import { validateApproach } from "@studio/contracts/src/film.mjs";
-import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
+import { validateApproach, type ManifestProblem } from "@studio/contracts/src/film.mjs";
+import { inWords, recordProblems } from "@studio/contracts/src/problems-said.mjs";
+import { readCheckedFileSync } from "@studio/contracts/src/read-checked.mjs";
+import { join } from "node:path";
 
 export type Mapping = Record<string, unknown>;
 
-/** The longest file of a record that is read, in bytes: as the gateway's texts (ADR-0065). */
+/** The longest series.json that is read, in bytes: a record of a few lines, answered whole. */
+export const SERIES_LIMIT = 256 * 1024;
+
+/** The longest file of an episode's record that is read, in bytes: as the gateway's texts (ADR-0065). */
 export const RECORD_LIMIT = 8 * 1024 * 1024;
 
 export interface ReadFile {
@@ -27,6 +33,8 @@ export interface ReadFile {
   value: Mapping | null;
   /** Why it holds nothing, when it is there. */
   why?: string;
+  /** It leads out of its level: none of it was read. */
+  outside?: true;
 }
 
 export function mapping(value: unknown): Mapping | null {
@@ -69,24 +77,43 @@ export function readBytes(bytes: Buffer, format: "json" | "yaml"): ReadFile {
   }
 }
 
-/** The file at `file`, a place its caller has held inside its level, read at once. */
-export function readFile(file: string, format: "json" | "yaml"): ReadFile {
+/** The file `name` of the level at `dir`, read at once. */
+export function readFile(dir: string, name: string, format: "json" | "yaml", maxBytes = RECORD_LIMIT): ReadFile {
   try {
-    return readBytes(readRegularFileSync(file, { maxBytes: RECORD_LIMIT }), format);
+    return readBytes(readCheckedFileSync(dir, join(dir, ...name.split("/")), { maxBytes }), format);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT") return { bytes: null, text: null, value: null };
+    if (code === "PATH_LINK_ESCAPE") return { ...unread("it leads out of its level"), outside: true };
+    if (code === "LINK_TO_NOTHING") return unread("it is a link that leads to nothing");
     if (code === "NOT_A_REGULAR_FILE") return unread("it is not a regular file");
     if (code === "FILE_TOO_LARGE") return unread((error as Error).message);
     return unread(`it could not be read (${code ?? "error"})`);
   }
 }
 
-/** Where the approach a file gives does not hold, as problems of that file; none when it holds, or gives none. */
-export function approachFlaws<F extends string>(file: F, { value }: ReadFile): { file: F; code: "invalid"; path: string; message: string }[] {
-  if (value?.approach === undefined) return [];
-  return validateApproach(value.approach).map(({ path, message }) => ({ file, code: "invalid", path, message: `${file}: ${path} ${message}` }));
+/** Where the approach a file gives does not hold, as problems of that file, the first few, and how many more; none when it holds, or gives none. */
+export function approachFlaws<F extends string>(file: F, { value }: ReadFile): { problems: { file: F; code: "invalid"; path: string; message: string }[]; left: number } {
+  if (value?.approach === undefined) return { problems: [], left: 0 };
+  const { problems, left } = validateApproach(value.approach);
+  return { problems: problems.map(({ path, message }) => ({ file, code: "invalid", path, message: `${file}: ${path} ${message}` })), left };
 }
+
+/** What a list of problems, and how many more there are, is in an answer: bounded (contracts problems-said.mjs). */
+export function saidOf<P extends { message: string; path?: string }>(all: P[], left: number): { problems: P[]; problemsLeft: number } {
+  const said = recordProblems(all, left);
+  return { problems: said.problems, problemsLeft: said.left };
+}
+
+/** An approach that would not hold: what is wrong with it, the first few, and how many more. */
+export interface Flawed {
+  problems: ManifestProblem[];
+  left: number;
+}
+
+/** How an approach refused is said, the same for a series and an episode; and what its refusal has beside its problems. */
+export const doesNotHold = (unit: string, { problems, left }: Flawed): string => `${unit}: the change does not hold: ${inWords(problems, left)}`;
+export const leftOf = ({ left }: Flawed): { problemsLeft: number } | undefined => (left > 0 ? { problemsLeft: left } : undefined);
 
 export const jsonText = (value: Mapping): string => `${JSON.stringify(value, null, 2)}\n`;
 
