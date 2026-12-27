@@ -18,7 +18,7 @@
 // ---------------------------------------------------------------------------
 
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, join, relative, resolve, sep } from "node:path";
 import {
   checkCut, extractStill, fileIdentitySync, renderCut, renderCutFrame, CutError,
   type Cut, type CutClip as RenderClip, type EffectSpec, type CutProblem as RenderProblem, type RenderCutResult, type RenderProgress, type RenderQuality,
@@ -30,10 +30,12 @@ import { CUT_JOURNAL_DIR } from "@studio/contracts/src/engine-records.mjs";
 import { referenceLook, type ReferenceLook } from "@studio/contracts/src/research.mjs";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { placeAsked, takeAway } from "@studio/contracts/src/guarded-write.mjs";
-import { writePlaceSync } from "@studio/contracts/src/write-place.mjs";
+import { hashFile } from "@studio/contracts/src/source-pins.mjs";
+import { channelPath } from "@studio/contracts/src/layout.mjs";
+import { realPathOfSync, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 import { writeAtomically } from "./authoring.js";
-import { episodeLoudness, projectFile, projectWord, type ProjectFile } from "./episode-cut.js";
+import { episodeLoudness, projectFile, projectWord, pinnedHash, type ProjectFile } from "./episode-cut.js";
 import { leadsOut } from "./footage.js";
 import { acceptOutsideCut, readCut, revisionOf, serialize, sha256 } from "./cut-store.js";
 import { describeDrift, type CutDrift } from "./cut-record.js";
@@ -186,6 +188,40 @@ function keptIn(root: string, unit: UnitRef, pointer: RenderPointer, quality: Re
   return null;
 }
 
+/** Whether a file of the unit really is in a folder the engine keeps for itself, by its name or through a link. */
+function isEngines(dir: string, file: string): boolean {
+  const names = relative(realPathOfSync(dir), realPathOfSync(join(dir, file))).split(sep);
+  return names[0] !== ".." && names.some((name) => name.startsWith("."));
+}
+
+/** What is said of a unit's files, each by its own path: in the unit, else in its project, else in the library, and none of the machine's. */
+const byOwnPaths = (root: string, ref: UnitRef, text: string): string =>
+  [cutUnitDir(root, ref), channelPath(root, ref.channel), root].reduce((said, folder) => said.replaceAll(resolve(folder) + sep, "").replaceAll(folder + sep, ""), text);
+
+/** The hashes of pinned files, by which file each was: one is read again when it is another. */
+const hashes = new Map<string, string>();
+async function hashNow(file: string): Promise<string | null> {
+  const identity = fileIdentitySync(file);
+  if (!identity) return null;
+  const key = JSON.stringify([file, identity]);
+  if (!hashes.has(key)) {
+    if (hashes.size > 1000) hashes.clear();
+    hashes.set(key, await hashFile(file));
+  }
+  return hashes.get(key)!;
+}
+
+/** The files an episode's cut has from its pins that are not as they were pinned: used as they are now, and said. */
+async function changedPins(root: string, ref: UnitRef, cut: CutTimeline): Promise<CutProblem[]> {
+  const found: CutProblem[] = [];
+  for (const [t, track] of cut.tracks.entries()) for (const [c, { source, enabled }] of track.clips.entries()) {
+    const pinned = enabled !== false && typeof source.project === "string" ? pinnedHash(root, ref, source.project) : null;
+    if (pinned === null || (await hashNow(projectFile(root, ref, source.project!).file)) === pinned) continue;
+    found.push({ code: "pin-changed", path: `$.tracks[${t}].clips[${c}].source`, severity: "warning", message: `the ${projectWord(root, ref)}'s ${source.project} is not the file that was pinned: it changed since, or the pin was not made from it. Pin it again, or put the file back` });
+  }
+  return found;
+}
+
 /** What stands for the source of a clip turned off: nothing is read of it, and nothing drawn or heard. */
 const NOTHING: RenderClip["media"] = { color: "#000000" };
 
@@ -207,9 +243,21 @@ export function resolveCut(root: string, ref: UnitRef, timeline: CutTimeline, op
   const add = (code: string, path: string, message: string, severity: CutProblem["severity"] = "error") => problems.push({ code, path, message, severity });
 
   /** A file of the unit, and why it is not. */
-  const unitFile = (file: string): ProjectFile => ({ file: join(dir, file), refused: leadsOut(root, log, dir, file) ? `outside the ${level}: a link, or its path, leads out of it` : null });
-  /** An effect's file: the unit's when it is there, else the project's. */
-  const effectFile = (file: string): ProjectFile => (existsSync(join(dir, file)) ? unitFile(file) : projectFile(root, ref, file));
+  const unitFile = (file: string): ProjectFile => ({
+    file: join(dir, file),
+    refused: leadsOut(root, log, dir, file) ? `outside the ${level}: a link, or its path, leads out of it`
+      : level === "episode" && isEngines(dir, file) ? "in one of the engine's own folders: a clip names the file itself" : null,
+  });
+  /**
+   * An effect's file: the unit's when it is there, else the project's. A path
+   * that is not the unit's to name is told by its words, and by the links on its
+   * way, before whether anything is there is asked.
+   */
+  const effectFile = (file: string): ProjectFile => {
+    if (relative(dir, join(dir, file)).split(sep)[0] === "..") return projectFile(root, ref, file);
+    const own = unitFile(file);
+    return own.refused || existsSync(own.file) ? own : projectFile(root, ref, file);
+  };
 
   const nested = new Map<string, { file: string; audioFile?: string } | null>();
   const nest = (slug: string, path: string): { file: string; audioFile?: string } | null => {
@@ -425,7 +473,7 @@ export async function checkUnitCut(root: string, ref: UnitRef, quality: RenderQu
   const resolved = resolveCut(root, ref, stored.cut, { quality });
   if (hasCutErrors(resolved.problems)) return [...outside, ...stored.problems, ...resolved.problems];
   const deep = await checkCut(resolved.cut);
-  return [...outside, ...stored.problems, ...resolved.problems, ...deep.map((p: RenderProblem) => ({ ...p }))];
+  return [...outside, ...stored.problems, ...resolved.problems, ...(await changedPins(root, ref, stored.cut)), ...deep.map((p: RenderProblem) => ({ ...p, message: byOwnPaths(root, ref, p.message) }))];
 }
 
 export interface RenderUnitOptions {
@@ -563,7 +611,7 @@ async function renderHeld(root: string, ref: UnitRef, options: RenderUnitOptions
         ...(options.onProgress ? { onProgress: (progress) => options.onProgress!({ ...progress, unit: unitLabel(ref) }) } : {}),
       });
     } catch (error) {
-      if (error instanceof CutError) throw new FilmError(`${unitLabel(ref)}: ${error.message}`, error.code, error.problems as CutProblem[]);
+      if (error instanceof CutError) throw new FilmError(`${unitLabel(ref)}: ${byOwnPaths(root, ref, error.message)}`, error.code, (error.problems as CutProblem[]).map((p) => ({ ...p, message: byOwnPaths(root, ref, p.message) })));
       throw error;
     }
 
@@ -801,7 +849,7 @@ export async function renderUnitFrame(
       else await placeOutputs(dir, [{ path: output, temporary: made }], options.by);
     });
   } catch (error) {
-    if (error instanceof CutError) throw new FilmError(`${unitLabel(ref)}: ${error.message}`, error.code, error.problems as CutProblem[]);
+    if (error instanceof CutError) throw new FilmError(`${unitLabel(ref)}: ${byOwnPaths(root, ref, error.message)}`, error.code, (error.problems as CutProblem[]).map((p) => ({ ...p, message: byOwnPaths(root, ref, p.message) })));
     throw error;
   }
   return { path: libraryRelative(root, output), frame: at };

@@ -91,11 +91,13 @@ function below(folder: string, file: string): string[] | null {
   return at === "" || at === ".." || at.startsWith(`..${sep}`) || isAbsolute(at) ? null : at.split(sep);
 }
 
-/** Whether a pin of the episode lists `file` of a channel's source or of another episode, which is a folder of the channel's own. */
-function isPinned(root: string, ref: UnitRef, asked: string[]): boolean {
+const HASH = /^sha256:[0-9a-f]{64}$/;
+
+/** The hash that a pin of the episode lists `file` with, of a channel's source or of another episode, which is a folder of the channel's own; null when none does. */
+function pinnedAs(root: string, ref: UnitRef, asked: string[]): string | null {
   const [first, second, , fourth] = asked;
   // By the containers' own names, to the letter: another spelling is another folder where the disk tells them apart.
-  if (first !== "sources" && (first !== SERIES_CONTAINER || asked[2] !== EPISODES_CONTAINER)) return false;
+  if (first !== "sources" && (first !== SERIES_CONTAINER || asked[2] !== EPISODES_CONTAINER)) return null;
   const rest = asked.slice(first === "sources" ? 2 : 4).join("/");
   const isAsked = (source: { kind?: unknown; name?: unknown; series?: unknown; episode?: unknown } | undefined): boolean =>
     (first === "sources" ? source?.kind === "channel-source" && source.name === second : source?.kind === "episode" && source.series === second && source.episode === fourth);
@@ -104,20 +106,25 @@ function isPinned(root: string, ref: UnitRef, asked: string[]): boolean {
   try {
     names = readdirSync(pins).filter((name) => name.endsWith(".json") && !name.startsWith("."));
   } catch {
-    return false;
+    return null;
   }
-  return names.some((name) => {
+  for (const name of names) {
     try {
-      const pin = JSON.parse(readRegularFileSync(join(pins, name)).toString("utf-8")) as { kind?: unknown; source?: { kind: string; name?: string; series?: string; episode?: string }; files?: object };
-      if (pin.kind !== "SourcePin" || !isAsked(pin.source) || !pin.files || !Object.hasOwn(pin.files, rest) || sourceLink(root, ref.channel, pin.source as never) !== null) return false;
+      const pin = JSON.parse(readRegularFileSync(join(pins, name)).toString("utf-8")) as { kind?: unknown; source?: { kind: string; name?: string; series?: string; episode?: string }; files?: Record<string, { hash?: unknown } | null> };
+      if (pin.kind !== "SourcePin" || !isAsked(pin.source) || !pin.files || !Object.hasOwn(pin.files, rest) || sourceLink(root, ref.channel, pin.source as never) !== null) continue;
+      // What says no hash was made from no file.
+      const hash = pin.files[rest]?.hash;
+      if (typeof hash !== "string" || !HASH.test(hash)) continue;
       const dir = realPathOfSync(sourceDir(root, ref.channel, pin.source as never));
       // Through no link: a pin lists the files of its source alone.
-      return realPathOfSync(join(dir, rest)) === join(dir, rest);
-    } catch {
-      return false;
-    }
-  });
+      if (realPathOfSync(join(dir, rest)) === join(dir, rest)) return hash;
+    } catch { /* no pin that can be read */ }
+  }
+  return null;
 }
+
+/** The hash a file of the project was pinned with, when it is by a pin that an episode is cut from it; null for any other. */
+export const pinnedHash = (root: string, ref: UnitRef, asked: string): string | null => (projectWord(root, ref) === "film" ? null : pinnedAs(root, ref, asked.split("/")));
 
 /**
  * A file of the project (`project` of a clip's source), where it is, and
@@ -138,7 +145,7 @@ export function projectFile(root: string, ref: UnitRef, asked: string): ProjectF
   const others = "not shared with this episode: of another series or episode, and of the channel's sources, a cut uses the files that the episode pins (source/pins), and its own by `path`";
   const [first, second, third] = parts;
   const [outer, inner] = [guardedName(first ?? ""), guardedName(third ?? "")];
-  if (outer === "sources" || (outer === SERIES_CONTAINER && inner === EPISODES_CONTAINER)) return isPinned(root, ref, parts) ? { file, refused: null } : refused(others);
+  if (outer === "sources" || (outer === SERIES_CONTAINER && inner === EPISODES_CONTAINER)) return pinnedAs(root, ref, parts) !== null ? { file, refused: null } : refused(others);
   if (outer === SERIES_CONTAINER && (first !== SERIES_CONTAINER || second !== ref.series || parts.length < 4)) return refused(others);
   const real = realPathOfSync(file);
   // Its series' folder may be a link its owner made (ADR-0097).
