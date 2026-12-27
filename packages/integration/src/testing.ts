@@ -148,6 +148,9 @@ function fakePaths(unit: Unit) {
   return { inside, read: async (relative: string): Promise<Buffer> => readFile(await inside(relative)) };
 }
 
+/** What is being made now, by its place: of one process, where the studio's is of every one of the machine. */
+const making = new Set<string>();
+
 /** The fake unit's files: written at their place, with no history kept. */
 function fakeFiles(paths: ReturnType<typeof fakePaths>, unit: Unit): FileService {
   return {
@@ -159,6 +162,12 @@ function fakeFiles(paths: ReturnType<typeof fakePaths>, unit: Unit): FileService
         if (file.temporary !== undefined) await rename(file.temporary, at);
         else await writeFile(at, file.content!);
       }
+    },
+    async alone(relative, work) {
+      const at = await paths.inside(relative);
+      if (making.has(at)) throw new Error(`${relative} is being made by another call`);
+      making.add(at);
+      try { return await work(); } finally { making.delete(at); }
     },
     async making(work) {
       await mkdir(resolve(unit.dir), { recursive: true });

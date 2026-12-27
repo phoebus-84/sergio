@@ -1,10 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gatherModels } from "../src/model-list.js";
+
+// Loaded here, not in the first test, whose time it would take.
+beforeAll(async () => { await import("../src/capability-tools.js"); }, 60_000);
 
 /** pva_synthesize_speech with an enrolled clone voice (voice: clone:<id>), against a fake worker. */
 

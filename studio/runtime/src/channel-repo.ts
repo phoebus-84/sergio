@@ -15,11 +15,11 @@
 // shows twice until the next `vpr channel media` settles it from the bytes.
 // ---------------------------------------------------------------------------
 
-import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { resolve, dirname, extname, join, relative, sep } from "node:path";
-import { movingIn } from "@studio/contracts/src/move-at-once.mjs";
+import { closeSync, existsSync, lstatSync, readSync, statSync } from "node:fs";
+import { extname, join, relative, sep } from "node:path";
+import { entriesIn, noText, openIn, ownText, placesOf, putOwn } from "./channel-files.js";
+import { libraryGit, LOCAL_FOLDERS } from "./library-git.js";
 
 export const MEDIA_LOCK = "media.lock.jsonl";
 
@@ -33,10 +33,13 @@ export const MEDIA_EXTENSIONS = [
 ];
 
 /** Folders never versioned nor locked: what a machine makes for itself. */
-const LOCAL_DIRS = new Set([".git", ".cache", "node_modules"]);
+const LOCAL_DIRS = new Set<string>([".git", ...LOCAL_FOLDERS]);
 
 /** `*.[pP][nN][gG]`: git's ignore rules are case-sensitive on Linux. */
 const anyCase = (ext: string) => `*${[...ext].map((c) => (/[a-z]/.test(c) ? `[${c}${c.toUpperCase()}]` : c)).join("")}`;
+
+const GITIGNORE_AT = ".gitignore";
+const GITATTRIBUTES_AT = ".gitattributes";
 
 const GITIGNORE = `# A channel's repository (vpr channel init): its text is versioned here; its
 # heavy media are not. ${MEDIA_LOCK} names each of them by hash and size:
@@ -62,6 +65,9 @@ ${MEDIA_LOCK} merge=union
 *.cjs -diff linguist-generated
 `;
 
+/** What the engine writes in a channel for git, where there is none. */
+const OWN = [[GITIGNORE_AT, GITIGNORE], [GITATTRIBUTES_AT, GITATTRIBUTES]] as const;
+
 /** A file by its bytes, or a symlink by where it points (never followed). */
 export type MediaEntry = { hash: string; size: number } | { link: string };
 
@@ -73,15 +79,18 @@ const keyOf = (channelDir: string, file: string) => relative(channelDir, file).s
 const sameEntry = (a: MediaEntry, b: MediaEntry) =>
   "link" in a ? "link" in b && a.link === b.link : "hash" in b && a.hash === b.hash && a.size === b.size;
 
-/** Every heavy media file of the channel, by its key, outside the local folders. Symlinks are not followed. */
+/** Every heavy media file of the channel, by its key, outside the local folders. Symlinks are not followed. Throws, as nothing is written yet, where a name is no text: the lock could not name it. */
 function mediaFiles(channelDir: string): Map<string, string> {
   const out = new Map<string, string>();
   const walk = (dir: string) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const file = join(dir, entry.name);
+    for (const { name, isText, entry } of entriesIn(dir)) {
+      const file = join(dir, name);
+      if (!isText && (entry.isDirectory() || isMedia(name))) {
+        throw noText(relative(channelDir, dir), entry, name);
+      }
       if (entry.isDirectory()) {
-        if (!LOCAL_DIRS.has(entry.name)) walk(file);
-      } else if ((entry.isFile() || entry.isSymbolicLink()) && isMedia(entry.name)) {
+        if (!LOCAL_DIRS.has(name)) walk(file);
+      } else if ((entry.isFile() || entry.isSymbolicLink()) && isMedia(name)) {
         out.set(keyOf(channelDir, file), file);
       }
     }
@@ -90,18 +99,16 @@ function mediaFiles(channelDir: string): Map<string, string> {
   return new Map([...out].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }
 
-/** sha256 of a file read in chunks: a video of any size, never whole in memory. */
-function hashFile(file: string): string {
+/** sha256 of an open file read in chunks: a video of any size, never whole in memory. */
+function hashOf(fd: number): string {
   const hash = createHash("sha256");
   const buffer = Buffer.allocUnsafe(1 << 20);
-  const fd = openSync(file, "r");
-  try {
-    for (let read; (read = readSync(fd, buffer, 0, buffer.length, null)) > 0;) hash.update(buffer.subarray(0, read));
-  } finally {
-    closeSync(fd);
-  }
+  for (let read; (read = readSync(fd, buffer, 0, buffer.length, null)) > 0;) hash.update(buffer.subarray(0, read));
   return `sha256:${hash.digest("hex")}`;
 }
+
+/** Where the hashes of this machine's files are kept, in the channel. */
+const HASHES = ".cache/media-hashes.json";
 
 /**
  * A file's entry, its hash from this machine's cache when its size and mtime
@@ -110,27 +117,34 @@ function hashFile(file: string): string {
  * `verify` hashes every byte again.
  */
 function hasher(channelDir: string, options: { verify?: boolean } = {}) {
-  const cacheFile = join(channelDir, ".cache", "media-hashes.json");
   let cache: Record<string, { size: number; mtimeMs: number; hash: string }> = {};
   if (!options.verify) {
     try {
-      cache = JSON.parse(readFileSync(cacheFile, "utf-8"));
-    } catch { /* none yet */ }
+      cache = JSON.parse(ownText(channelDir, HASHES) ?? "{}");
+    } catch { /* none that can be read: every file is hashed */ }
   }
   const next: typeof cache = {};
   return {
     entry(key: string, file: string): MediaEntry {
-      const link = lstatSync(file);
-      if (link.isSymbolicLink()) return { link: readlinkSync(file) };
+      const seen = lstatSync(file);
+      const { size, mtimeMs } = seen;
       const hit = cache[key];
-      const hash = hit && hit.size === link.size && hit.mtimeMs === link.mtimeMs ? hit.hash : hashFile(file);
-      next[key] = { size: link.size, mtimeMs: link.mtimeMs, hash };
-      return { hash, size: link.size };
+      if (!seen.isSymbolicLink() && hit && hit.size === size && hit.mtimeMs === mtimeMs) {
+        next[key] = hit;
+        return { hash: hit.hash, size };
+      }
+      const opened = openIn(channelDir, relative(channelDir, file).split(sep).join("/"));
+      if ("link" in opened) return { link: opened.link.toString("utf-8") };
+      try {
+        const entry = { hash: hashOf(opened.fd), size: Number(opened.stat.size) };
+        next[key] = { ...entry, mtimeMs };
+        return entry;
+      } finally {
+        closeSync(opened.fd);
+      }
     },
     save() {
-      mkdirSync(join(channelDir, ".cache"), { recursive: true });
-      writeFileSync(`${cacheFile}.tmp`, JSON.stringify(next));
-      renameSync(`${cacheFile}.tmp`, cacheFile);
+      putOwn(channelDir, HASHES, JSON.stringify(next));
     },
   };
 }
@@ -140,10 +154,8 @@ function hasher(channelDir: string, options: { verify?: boolean } = {}) {
  * of two people's lines; identical lines count once. A missing lock is empty.
  */
 export function readMediaLock(channelDir: string): Map<string, MediaEntry[]> {
-  const file = join(channelDir, MEDIA_LOCK);
   const out = new Map<string, MediaEntry[]>();
-  if (!existsSync(file)) return out;
-  for (const [index, line] of readFileSync(file, "utf-8").split("\n").entries()) {
+  for (const [index, line] of (ownText(channelDir, MEDIA_LOCK) ?? "").split("\n").entries()) {
     if (!line.trim()) continue;
     let row: Record<string, unknown>;
     try {
@@ -172,6 +184,7 @@ export function writeMediaLock(
   channelDir: string,
   options: { prune?: boolean; verify?: boolean } = {},
 ): { files: number; bytes: number; absent: number; pruned: number } {
+  placesOf(channelDir, [HASHES, MEDIA_LOCK]);
   const before = readMediaLock(channelDir);
   const hash = hasher(channelDir, options);
   const lines = new Map<string, MediaEntry[]>();
@@ -194,9 +207,7 @@ export function writeMediaLock(
   }
   const rows = [...lines].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .flatMap(([path, entries]) => entries.map((entry) => JSON.stringify({ path, ...entry })));
-  const target = join(channelDir, MEDIA_LOCK);
-  writeFileSync(`${target}.tmp`, [JSON.stringify(HEADER), ...rows, ""].join("\n"));
-  movingIn(target, () => renameSync(`${target}.tmp`, target), dirname(resolve(channelDir)));
+  putOwn(channelDir, MEDIA_LOCK, [JSON.stringify(HEADER), ...rows, ""].join("\n"));
   return { files: lines.size, bytes, absent, pruned };
 }
 
@@ -239,60 +250,81 @@ export interface ChannelRepo {
   media: { files: number; bytes: number; absent: number; pruned: number };
   /** Media on this machine that git would commit: a .gitignore kept from before does not leave them out. */
   notIgnored: string[];
-  /** What the kept .gitattributes lacks for merging by union. */
+  /** What to tell the person: what the kept .gitattributes lacks for merging by union, and the media their .gitignore does not leave out. */
   warnings: string[];
+  /** Of the engine's own files, those the last commit does not have as they are. */
+  uncommitted: string[];
   commit: string | null;
 }
 
 /**
  * Make `channelDir` a git repository: .gitignore and .gitattributes as above
  * (a repository or a file already there is kept as it is), the lock written,
- * and with `commit` a commit — of everything in a repository it just made, of
- * only its own files in one it found — or none when nothing changed.
+ * and with `commit` a commit — the first of a repository holds everything
+ * (but media that a kept .gitignore does not leave out: it says which), a later
+ * one only the engine's own files — or none when nothing changed. git runs
+ * as library-git.ts says: nothing the repository's settings name, nor the
+ * person's own filters and signing.
  */
 export function initChannelRepo(
   channelDir: string,
-  options: { commit?: boolean; author?: { name: string; email: string } } = {},
+  options: { commit?: boolean; author?: { name: string; email: string }; /** Told, in words, how far a long run is. */ telling?: (message: string) => void } = {},
 ): ChannelRepo {
   if (!existsSync(channelDir) || !statSync(channelDir).isDirectory()) throw new Error(`${channelDir} is not a channel folder`);
-  const git = (...args: string[]) => execFileSync("git", ["-C", channelDir, ...args], { encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] });
+  const git = libraryGit(channelDir);
+  placesOf(channelDir, [GITIGNORE_AT, GITATTRIBUTES_AT, HASHES, MEDIA_LOCK]);
+  mediaFiles(channelDir);
   const created: string[] = [];
   const kept: string[] = [];
-  const found = existsSync(join(channelDir, ".git"));
-  if (found) kept.push(".git");
-  else git("init", "-q");
-  for (const [name, content] of [[".gitignore", GITIGNORE], [".gitattributes", GITATTRIBUTES]] as const) {
+  if (existsSync(join(channelDir, ".git"))) kept.push(".git");
+  else git.init();
+  for (const [name, content] of OWN) {
     if (existsSync(join(channelDir, name))) kept.push(name);
     else {
-      writeFileSync(join(channelDir, name), content);
+      putOwn(channelDir, name, content);
       created.push(name);
     }
   }
   const media = writeMediaLock(channelDir);
   created.push(MEDIA_LOCK);
 
-  const files = [...mediaFiles(channelDir).keys()];
-  const ignored = new Set(
-    (spawnSync("git", ["-C", channelDir, "check-ignore", "-z", "--stdin"], { input: files.join("\0"), encoding: "utf-8" }).stdout ?? "")
-      .split("\0").filter(Boolean).map((p) => p.normalize("NFC")),
-  );
-  const notIgnored = files.filter((f) => !ignored.has(f));
+  // git is asked by the names on the disk, whatever way they are spelled
+  const files = [...mediaFiles(channelDir)].map(([key, file]) => ({ key, name: relative(channelDir, file).split(sep).join("/") }));
+  const ignored = git.ignored(files.map(({ name }) => name));
+  const notIgnored = files.map(({ key }) => key).filter((key) => !ignored.has(key));
   const warnings: string[] = [];
-  const merge = (path: string) => git("check-attr", "merge", "--", path).trim().endsWith(": union");
+  const merge = (path: string) => git.ask(["check-attr", "merge", "--", path]).trim().endsWith(": union");
   if (!merge(MEDIA_LOCK)) warnings.push(`.gitattributes does not merge ${MEDIA_LOCK} by union: add "${MEDIA_LOCK} merge=union"`);
   if (!merge("series/x/episodes/y/journal/events.jsonl")) warnings.push('.gitattributes does not merge stage journals by union: add "**/journal/*.jsonl merge=union"');
 
   let commit: string | null = null;
   if (options.commit) {
-    if (found) git("add", "--", ...created);
-    else git("add", "-A");
-    const staged = spawnSync("git", ["-C", channelDir, "diff", "--cached", "--quiet"]).status !== 0;
-    if (staged) {
-      const name = channelDir.split(sep).filter(Boolean).pop();
-      const identity = options.author ? ["-c", `user.name=${options.author.name}`, "-c", `user.email=${options.author.email}`] : [];
-      execFileSync("git", ["-C", channelDir, ...identity, "commit", "-q", "-m", `The ${name} channel as a repository: its media named in ${MEDIA_LOCK}`], { stdio: ["ignore", "pipe", "pipe"] });
-      commit = git("rev-parse", "--short", "HEAD").trim();
-    }
+    const name = channelDir.split(sep).filter(Boolean).pop();
+    // one that was kept, but that no commit has and that is word for word the engine's, is of a run that did not end
+    const before = git.committed();
+    const mine = OWN.filter(([path, content]) => created.includes(path) || (!before.has(path) && ownText(channelDir, path) === content)).map(([path]) => path);
+    commit = git.commit(`The ${name} channel as a repository: its media named in ${MEDIA_LOCK}`, [...mine, MEDIA_LOCK], { author: options.author, telling: options.telling, leaving: notIgnored, own: [...OWN.map(([path]) => path), MEDIA_LOCK] });
   }
-  return { created, kept, media, notIgnored, warnings, commit };
+  const committed = git.committed();
+  const staged = git.staged();
+  const some = (paths: readonly string[]) => ({
+    many: `${paths.length} media file${paths.length > 1 ? "s" : ""}`,
+    names: `${paths.slice(0, 5).join(", ")}${paths.length > 5 ? ` and ${paths.length - 5} more` : ""}`,
+    one: paths.length === 1,
+  });
+  const out = notIgnored.filter((path) => !committed.has(path) && !staged.has(path));
+  if (out.length > 0) {
+    const { many, names, one } = some(out);
+    warnings.push(commit
+      ? `${many} ${one ? "is" : "are"} not in this commit, because heavy media stay out of git and your .gitignore does not leave ${one ? "it" : "them"} out: ${names}. ${MEDIA_LOCK} names ${one ? "it; add it" : "them; add them"} to .gitignore, or a later git add -A takes ${one ? "it" : "them"} in. Until then git clean, run by hand, would delete ${one ? "it" : "them"}`
+      : `your .gitignore leaves ${many} to git: ${names}. Add ${one ? "it" : "them"} to .gitignore before you commit`);
+  }
+  const waiting = files.map(({ key }) => key).filter((path) => staged.has(path) && !committed.has(path));
+  if (commit && waiting.length > 0) {
+    const { many, names, one } = some(waiting);
+    warnings.push(`${many} you staged ${one ? "is" : "are"} not in this commit, which holds Sergio's own files alone: ${names}. ${one ? "It stays" : "They stay"} staged`);
+  }
+  const lock = git.ask(["hash-object", "--no-filters", "--stdin"], { input: ownText(channelDir, MEDIA_LOCK) ?? "" }).trim();
+  const uncommitted = [...OWN.map(([path]) => path).filter((path) => !committed.has(path)), ...(committed.get(MEDIA_LOCK) === lock ? [] : [MEDIA_LOCK])];
+  return { created, kept, media, notIgnored, warnings, uncommitted, commit };
 }

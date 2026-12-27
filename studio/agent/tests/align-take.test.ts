@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
@@ -6,6 +6,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { specEpisode } from "@studio/episode/testing";
+
+// Loaded here, not in the first test, whose time it would take.
+beforeAll(async () => { await import("../src/capability-tools.js"); }, 60_000);
 
 /**
  * pva_align_take (avg-8hs.2): Pi measures a take's word timing. The voice

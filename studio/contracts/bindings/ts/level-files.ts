@@ -4,7 +4,7 @@
  * Auto-generated — do not edit directly.
  */
 
-import type { GatewayError } from "./gateway-error.js";
+import type { GatewayError, RequestKeyState } from "./gateway-error.js";
 
 export type Level = "channel" | "series" | "episode";
 
@@ -214,5 +214,7 @@ export type EngineRecordRefusal = GatewayError & {
     /** The path refused, as the request named it; for a folder, the record in it, as a path of the level. */
     path: string;
     record: EngineRecord;
+    /** On a route that takes a request's key, when the request sent one: what became of it (ADR-0124). */
+    requestKey?: RequestKeyState;
   };
 };

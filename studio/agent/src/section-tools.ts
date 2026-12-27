@@ -17,6 +17,7 @@ import { episodePath, projectKind } from "@studio/contracts/src/layout.mjs";
 import { studioEnvironment } from "./config.js";
 import { inTurn } from "./in-turn.js";
 import { renderProgressBar } from "./render-progress.js";
+import { refusedAs } from "./coded-refusal.js";
 import { runBy } from "./run-context.js";
 import { requireBuildable, sentBackAnswer } from "./spec-hold.js";
 
@@ -124,7 +125,11 @@ export function registerSectionTools(pi: ExtensionAPI): void {
             ...made.failed.map(({ id, message }) => `❌ ${id}: ${message}. What was there before stays`),
             ...elsewhere, ...made.warnings.map((warning) => `⚠️ ${warning}`),
           ];
-          if (made.failed.length > 0) throw new Error(lines.join("\n"));
+          if (made.failed.length > 0) {
+            const failure = new Error(lines.join("\n"));
+            const refusal = made.failed.find((one) => one.refusal)?.refusal;
+            throw refusal ? refusedAs(failure, refusal) : failure;
+          }
           return { content: [{ type: "text" as const, text: lines.join("\n") }], details: { ...made, sections: read } as unknown as Record<string, unknown> };
         }, { ...(signal ? { signal } : {}) });
       } catch (error) {

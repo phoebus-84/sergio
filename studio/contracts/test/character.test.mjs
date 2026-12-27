@@ -65,3 +65,15 @@ test("what a script asks for that a form cannot do", () => {
   });
   assert.deepEqual(cannot({ id: "bare", medium: "voice" }, { actions: ["wave"] }).actions, ["wave"], "a form that lists nothing can do nothing that is asked by name");
 });
+
+test("a path inside the character's folder stays inside it, whatever its names hold", () => {
+  const at = (path) => {
+    const doc = structuredClone(puppet);
+    doc.documents = { ...doc.documents, identity: path };
+    doc.forms[0].releases[0].path = path;
+    return validateCharacter(doc).map((p) => [p.code, p.path]);
+  };
+  const refused = [["pattern", "$.documents.identity"], ["pattern", "$.forms[0].releases[0].path"]];
+  for (const path of ["../x", "a/../x", "a/..", "a\n/../x", "a\r\n/../../x", "a\n/..", "\n/../x", "a\u2028/../x", "/x", "C:/x", "a\\x"]) assert.deepEqual(at(path), refused, JSON.stringify(path));
+  for (const path of ["a", "a/b.md", "a..b/c", "..a/b", "a\nb/c"]) assert.deepEqual(at(path), [], JSON.stringify(path));
+});

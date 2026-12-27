@@ -847,7 +847,8 @@ describe("a message to an agent whose folder decides what it runs (ADR-0114)", (
     expect(answer.body.message).toMatch(SAID);
     expect(answer.body.message).toMatch(/^Codex was not started/);
     writeFileSync(join(root, ".env"), "FAL_KEY=made-up\n");
-    while (await health() !== "ready") await tick();
+    // a page read asks again; /health only says what is known
+    while (await health() !== "ready") { await page(running); await tick(); }
     await say(running, "Hello.");
   }, 30_000);
 
@@ -947,6 +948,27 @@ describe("a message to an agent whose folder decides what it runs (ADR-0114)", (
     expect((await running.request(`${second}/messages`, { method: "POST", body: { text: "Hello." } })).status).toBe(202);
     expect((await page(running)).session).toBeNull();
     expect((await running.request("/health")).body.pi.status).toBe("ready");
+  }, 30_000);
+
+  it.each(STARTED_IN.filter(([agent]) => agent !== "claude"))("%s, in %s: the refusal is asked again when /health is, with no message sent: gone with its file, and in the words of the file that is there", async (agent, _where, folderOf) => {
+    const root = library();
+    const makes = { claude: () => claude(), pi: () => scriptedPi().make, codex: () => scriptedCodex().make };
+    const running = await gatewayOver(root, makes[agent]());
+    const health = async () => (await running.request("/health")).body.pi as { status: string; detail: string };
+    while ((await health()).status !== "ready") await tick();
+    const file = (name: keyof typeof FILES) => join(folderOf(root), name);
+    writeFileSync(file("bunfig.toml"), FILES["bunfig.toml"].text);
+    await notTaken(running, await running.request(`${UNIT}/messages`, { method: "POST", body: { text: "Hello." } }), FILES["bunfig.toml"].says);
+    expect(await health()).toMatchObject({ status: "down", detail: expect.stringMatching(FILES["bunfig.toml"].says) });
+    // another file in its place
+    rmSync(file("bunfig.toml"));
+    writeFileSync(file(".env"), FILES[".env"].text);
+    expect(await health()).toMatchObject({ status: "down", detail: expect.stringMatching(FILES[".env"].says) });
+    rmSync(file(".env"));
+    expect((await health()).status).toBe("ready");
+    // no start was refused since: one that comes now is not one that refused a session
+    writeFileSync(file(".env"), FILES[".env"].text);
+    expect((await health()).status).toBe("ready");
   }, 30_000);
 
   it("a session of Codex's already live goes on when such a file comes, and the next one is not started", async () => {

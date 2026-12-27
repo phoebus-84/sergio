@@ -35,6 +35,7 @@ export const FREE: Readonly<Record<string, Readonly<Record<string, string>>>> = 
   pva_register_take: { "$.settings": "what the take was made with, kept as given" },
   pva_retarget_clip: { "$.map": "names of bones" },
   pva_run_job: { "$.units[].params": "a job's own parameters, checked by its declaration" },
+  pva_set_approach: { "$.approach": "an approach's parts, held to their contract" },
   pva_set_style: { "$.set": "a style's values, by names of its own" },
   pva_synthesize_speech: { "$.voiceSettings": "a voice's settings, sent to its provider" },
   pva_update_unit: { "$.set": "a manifest's fields, `metadata` among them" },

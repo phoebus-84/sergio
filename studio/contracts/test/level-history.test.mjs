@@ -141,7 +141,7 @@ test("a step stopped in a source is its channel's to list and to finish, and unt
   const done = await finishStep({ ...history(at, at.channel), unit: CHANNEL }, "run_killed");
   assert.deepEqual([done.outcome, done.files?.map((file) => file.path).sort()], ["finished", names]);
   assert.deepEqual(["a.md", "b.md"].map((name) => readFileSync(path.join(source, name), "utf-8")), ["a2", "b2"]);
-  assert.deepEqual([(await unfinishedSteps(at.root, at.channel)).length, (await at.lines(at.channel)).filter((line) => line.correlationId === "run_killed").map(({ actor, data }) => [actor, data.path]).sort()], [0, names.map((name) => ["pi", name])]);
+  assert.deepEqual([(await unfinishedSteps(at.root, at.channel)).length, (await at.lines(at.channel)).filter((line) => line.correlationId === "run_killed").map(({ actor, data }) => [actor, data.path ?? data.step])], [0, [...names.map((name) => ["pi", name]), ["human", "run_killed"]]]);
   assert.equal((await undoStep({ ...history(at, at.channel), unit: CHANNEL }, "run_killed")).outcome, "undone");
   assert.deepEqual([readFileSync(path.join(source, "a.md"), "utf-8"), existsSync(path.join(source, "b.md"))], ["a1", false]);
   // Whoever puts them is told of each as it named them.

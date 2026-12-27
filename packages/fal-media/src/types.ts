@@ -154,7 +154,9 @@ export type ProfileOperation =
   | "model-to-rig"
   // A motion from words: no body, only a skeleton that moves, to be carried
   // to whatever rig will play it.
-  | "text-to-motion";
+  | "text-to-motion"
+  // A sound, music or a voice: one audio file.
+  | "text-to-audio";
 
 /** A single parameter definition in an endpoint profile. */
 export interface ParameterField {

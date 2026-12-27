@@ -11,6 +11,7 @@ import { CodexSessionManager } from "./rpc/codex-manager.js";
 import { agentGatewayUrl, type AgentGateway } from "./rpc/client.js";
 import { agentBackendFrom, type AgentSessionManager } from "./rpc/agent-sessions.js";
 import { registerRequestKeys } from "./requests/keys.js";
+import { registerOneAnswer } from "./requests/one-answer.js";
 import { registerPersonWrites } from "./journal/person-writes.js";
 import { TurnKeeper, type TurnFiles } from "./rpc/turn-files.js";
 import { WorkspaceWatcher } from "./events/watcher.js";
@@ -41,6 +42,7 @@ import { registerSectionRoutes } from "./routes/sections.js";
 import { registerSpaceRoutes } from "./routes/space.js";
 import { LOCK_TTL_MS } from "@studio/contracts/src/lock-file.mjs";
 import { sayLeftFreeing } from "@studio/contracts/src/unit-space.mjs";
+import { registerCharacterRoutes } from "./routes/characters.js";
 import { registerArchiveRoutes } from "./routes/archives.js";
 import { Previews, previewsDir } from "./previews/previews.js";
 import { registerModelRoutes } from "./routes/models.js";
@@ -59,6 +61,7 @@ import { configureLogging, gatewayLoggerOptions } from "./logging/index.js";
 import { createAuthMiddleware, createCredentialMatcher } from "./auth/middleware.js";
 import { createLibrarySigner } from "./auth/library-signature.js";
 import { registerLibraryMount } from "./routes/library.js";
+import { KeptHealth } from "./health/kept.js";
 import { registerProviderKeyRoutes, type ProviderKeyOptions } from "./health/provider-keys.js";
 import { configuredHostNames, hostAllowed } from "./auth/host.js";
 import { ErrorCode, GatewayError, refuseMisshapenCorrelation, withRequestCorrelation } from "./errors/index.js";
@@ -178,6 +181,8 @@ export async function createGateway(
     for (const method of [route.method].flat()) routes.push({ method, url: route.url, ...(body ? { body } : {}) });
   });
 
+  // One answer to a request, its connection there or not: before any other hook of an answer (ADR-0124).
+  registerOneAnswer(app);
   // Every refusal says the id its request sent, or the one made for it,
   // whatever built it (ADR-0079).
   app.addHook("onSend", async (request, reply, payload) => withRequestCorrelation(request, reply, payload));
@@ -355,8 +360,8 @@ export async function createGateway(
   });
   const sessionFeed = new SessionFeed(sessionRecord, (message) => app.log.warn(message)).attach(events.bus);
   piManager.start();
-  // An agent that says its own health (Pi: which Pi, or why none can be
-  // used) is asked from the start: its sessions are started by a unit's
+  // The agent says its own health (which one, or why none can be used), and
+  // is asked from the start: its sessions are started by a unit's
   // session routes as much as by POST /api/pi/start.
   piHealth.watch(piManager);
 
@@ -366,6 +371,7 @@ export async function createGateway(
   // to say which keys it has (#238).
   const keysEnvFile = options.keys?.envFile ?? (() => agentEnvFile(process.env, resolveRepoRoot(), libraryRoot));
   const adapterBridge = new AdapterBridge(undefined, undefined, keysEnvFile);
+  const principalOf = createCredentialMatcher(token, operatorKey, config.token.allowDevToken);
 
   // ── Routes ───────────────────────────────────────────────────────────────
   // Pick workspace service: the real filesystem when this gateway was pointed
@@ -397,6 +403,22 @@ export async function createGateway(
       defaultTimeoutMs: 120_000,
     },
   );
+
+  // ── What /health keeps ──────────────────────────────────────────────────
+  const keptHealth = new KeptHealth({
+    adapter: (signal) => adapterBridge.check(signal),
+    runtime: async (signal) => {
+      const h = await runtime.health(signal);
+      // The runtime answering is the runtime being ready. What its doctor
+      // found in the library is said beside it, not instead of it.
+      const findings = h.library
+        ? `; the library has ${h.library.errors} error(s) and ${h.library.warnings} warning(s): run \`vpr doctor\``
+        : "";
+      if (h.reachable) return { status: "ready", detail: `vpr ${h.version ?? "unknown"}${findings}` };
+      if (!signal.aborted) app.log.warn(`The runtime did not answer its doctor: ${h.error ?? "no reason given"}`);
+      return { status: "down", detail: "The runtime did not answer: the gateway's log says why." };
+    },
+  }, (message) => app.log.warn(message));
 
   // ── Start event publisher ─────────────────────────────────────────────
   publisher.start(watcher);
@@ -490,12 +512,12 @@ export async function createGateway(
     root: libraryRoot,
     signer: createLibrarySigner(token),
     previews,
-    principalOf: createCredentialMatcher(token, operatorKey, config.token.allowDevToken),
+    principalOf,
   });
 
   // One reader of the library's journals, for a unit's, a film's and a series'.
   const journals = new JournalReader();
-  registerRoutes(app, config, libraryRoot, operatorKey, ws, runtime, piHealth, adapterBridge, piManager, journals);
+  registerRoutes(app, config, libraryRoot, operatorKey, ws, runtime, keptHealth, (request) => request.headers.authorization !== undefined && principalOf(request.headers.authorization) !== undefined, piHealth, piManager, journals);
   registerProviderKeyRoutes(app, { ...options.keys, envFile: keysEnvFile });
   registerEditorRoutes(app, {
     root: libraryRoot,
@@ -593,6 +615,8 @@ export async function createGateway(
   registerToolRunRoutes(app, { root: libraryRoot, runs: toolRuns });
   // How a unit's assets were made, each time, whoever asked (ADR-0105).
   registerGenerationRoutes(app, { root: libraryRoot, reader: journals, hashOf: (file) => measures.hashOf(file), live: (run) => toolRuns.assetsOf(run) });
+  // The characters a level sees, a production's cast and a film's places (ADR-0120).
+  registerCharacterRoutes(app, { root: libraryRoot, hashOf: (file, signal) => measures.hashOf(file, signal) });
   // What a unit takes on disk, and freeing it (ADR-0094).
   registerSectionRoutes(app, { root: libraryRoot });
   const space = registerSpaceRoutes(app, { root: libraryRoot });
@@ -622,6 +646,7 @@ export async function createGateway(
       });
       app.log.info(`File watcher started on ${libraryRoot}`);
       // The library is looked at before anyone changes it: the first change does not wait for all of it, and what a project keeps elsewhere is known should its disk stop answering (contracts guarded-names.mjs).
+      keptHealth.ask();
       void guardedNames(libraryRoot).catch((error: Error) => app.log.warn(`The library could not be looked at as the gateway began: ${error.message}`));
       // The agents are given the port the gateway bound, which port 0 leaves
       // to the system: they were told port 0 (#203). The managers hold this
@@ -646,6 +671,7 @@ export async function createGateway(
       // First, while the journal and the events are still followed: a run
       // asked to stop writes its line and says its end.
       await toolRuns.stop();
+      await keptHealth.stop();
       await previews.close();
       // So does one that frees space.
       stoppedForGood = true;

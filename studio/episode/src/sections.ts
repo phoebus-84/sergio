@@ -26,7 +26,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { drawingCodeHash, EditTimelineSchema, type EditTimeline } from "@av/remotion-composer";
+import { drawingCodeHash, EditTimelineSchema, NoBrowserError, type EditTimeline } from "@av/remotion-composer";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { citedInCut } from "@studio/contracts/src/cited-by-cut.mjs";
 import { SECTION_RECORDS_DIR, SECTIONS_DIR, SECTIONS_HELD, sectionsHold } from "@studio/contracts/src/engine-records.mjs";
@@ -408,7 +408,8 @@ export interface RenderedSections {
   rendered: { id: string; path: string; bytes: number; frames: number; seconds: number }[];
   /** Current already: not drawn again. */
   kept: string[];
-  failed: { id: string; message: string }[];
+  /** `refusal`: of one that was not drawn for want of what draws it, the code, and what is beside it. */
+  failed: { id: string; message: string; refusal?: { code: string; why: string } }[];
   warnings: string[];
 }
 
@@ -526,7 +527,7 @@ export async function renderSections(dir: string, options: RenderSectionsOptions
             // What cannot be written all the same leaves the attempt as it was begun, which is told as one cut short.
             await Promise.resolve().then(() => note([{ name: attemptName(id), temporary: stage("failed.json", { ...attempt, failed: { at: new Date().toISOString(), message } }) }]))
               .catch((unwritten: unknown) => result.warnings.push(`why ${id} failed could not be written beside it: ${said(unwritten)}`));
-            result.failed.push({ id, message });
+            result.failed.push({ id, message, ...(error instanceof NoBrowserError ? { refusal: { code: error.code, ...error.details } } : {}) });
           }
           before += part.duration;
         }

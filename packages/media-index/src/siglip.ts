@@ -12,6 +12,7 @@ import { execFile } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { ffmpegOf } from "@av/media-input/programs";
 import type { Embedder, EmbedOptions } from "./embedder.js";
 import { MediaIndexError, throwIfAborted } from "./errors.js";
 import { openHalf, type Half, type OpenHalf } from "./siglip-half.js";
@@ -109,7 +110,7 @@ export function siglipEmbedder(options: SiglipOptions = {}): SiglipEmbedder {
   const beside = runtimeDir(dirname(dir));
   if (!options.runtime && !runtimeInstalled(beside)) throw new MediaIndexError("ONNX Runtime, which runs the picture and text model, is not installed on this machine", "model-missing");
   const batch = Math.max(1, options.batch ?? 4);
-  const ffmpegPath = options.ffmpegPath ?? process.env.FFMPEG_PATH ?? "ffmpeg";
+  const ffmpegPath = ffmpegOf({ ffmpeg: options.ffmpegPath });
 
   const work = options.runtime ? inThisProcess(dir, model, options.runtime)
     : modelProcess({ dir, model, runtime: beside }, { idleMs: options.idleMs ?? 5 * 60_000, runMs: options.runMs ?? 2 * 60_000 });

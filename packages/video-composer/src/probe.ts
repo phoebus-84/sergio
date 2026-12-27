@@ -3,6 +3,7 @@
 // ---------------------------------------------------------------------------
 
 import { fileInput } from "@av/media-input";
+import { ffmpegOf, ffprobeOf } from "@av/media-input/programs";
 import { runProcess } from "./process-runner.js";
 
 export interface MediaProbe {
@@ -64,7 +65,7 @@ export async function probeMedia(
   filePath: string,
   fileSize: number,
 ): Promise<MediaProbe> {
-  const result = await runProcess("ffprobe", [
+  const result = await runProcess(ffprobeOf(), [
     "-v", "quiet", "-print_format", "json",
     "-show_format", "-show_streams", ...fileInput(filePath),
   ]);
@@ -171,7 +172,7 @@ export async function normalizeMedia(
   }
 
   args.push("-y", outPath);
-  await runProcess("ffmpeg", args);
+  await runProcess(ffmpegOf(), args);
 
   // Only report changes to fields the medium actually has. Reporting an fps
   // change on a still, or a sample-rate change on something with no audio,

@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { validateEpisodeSections } from "@studio/contracts/src/episode-sections.mjs";
 import { validateProductionAnswer } from "@studio/contracts/src/production-answers.mjs";
 import { decideSpec, specEpisode } from "@studio/episode/testing";
+import { runHostedTool } from "../mcp/host.js";
 import { recordDenials } from "../cli/code-denials.mjs";
 import { blockedEdit } from "../src/producer-guard.js";
 import { registerKeptTools } from "../src/kept-tools.js";
@@ -77,6 +78,13 @@ describe("pva_render_sections", () => {
   it("fails when one failed, and says which were made", async () => {
     answer = { ...answer, failed: [{ id: "end", message: "the browser is gone" }] };
     await expect(run("pva_render_sections")).rejects.toThrow("✅ poem: output/sections/poem.mp4, 324 frames, 2.0 MB, in 12.0 s\n❌ end: the browser is gone. What was there before stays");
+  });
+
+  it("that had no browser to draw with is said by its code, before the words and beside them", async () => {
+    const refusal = { code: "no-browser", why: "not-fetched" };
+    answer = { ...answer, failed: [{ id: "end", message: "there is no browser", refusal }] };
+    const hosted = await runHostedTool({ tools, ctx: {} } as never, "pva_render_sections", REF);
+    expect(hosted).toMatchObject({ isError: true, details: refusal, content: [{ text: expect.stringMatching(/^no-browser: ✅ poem.+\n❌ end: there is no browser/) }] });
   });
 
   it("takes no machine, and draws here whatever the library prefers for a render: nothing of it can be paid", async () => {

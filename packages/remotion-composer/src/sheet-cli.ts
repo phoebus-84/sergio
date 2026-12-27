@@ -53,6 +53,8 @@ try {
 } catch (e) {
   if (e instanceof ComposerError) {
     console.error(`${e.code}: ${e.message}`);
+    // Where it was looked for, and what the system said: for who runs this on their own machine.
+    if (e.cause instanceof Error) console.error(e.cause.message);
     process.exit(2);
   }
   throw e;

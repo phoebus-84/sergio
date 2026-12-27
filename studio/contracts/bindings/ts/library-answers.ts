@@ -348,7 +348,7 @@ export interface SeriesCreated {
 export type UnitCreationRefusal = GatewayError & {
   details?: {
     /** With `bad-slug` and `bad-input`: what of the body is refused. */
-    field?: "slug" | "channel" | "title" | "description" | "pipeline";
+    field?: "slug" | "channel" | "title" | "description" | "pipeline" | "approach";
     /** With `name-taken`: what the library's listing shows at the name; `folder` for what it does not show (a file, a link, a reserved folder). */
     takenBy?: "channel" | "series" | "film" | "folder";
     level?: "channel";
@@ -361,7 +361,7 @@ export type UnitCreationRefusal = GatewayError & {
 
 export type UnitManifest = Record<string, unknown> | null;
 
-export type ApproachOrigin = "film" | "scene";
+export type ApproachOrigin = "film" | "scene" | "series" | "episode";
 
 export interface ApproachInForce {
   picture: {

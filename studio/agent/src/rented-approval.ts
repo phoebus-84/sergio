@@ -223,12 +223,12 @@ interface Payer {
  * estimate and the stop; a budget that cannot take even that refuses the
  * reservation, as before).
  */
-export async function rentedCeiling(payers: readonly Payer[], leastUsd: number, approvedUsd: number): Promise<{ usd: number; budgetBound: boolean }> {
+export async function rentedCeiling(libraryRoot: string, payers: readonly Payer[], leastUsd: number, approvedUsd: number): Promise<{ usd: number; budgetBound: boolean }> {
   let room = Infinity;
   for (const p of payers) {
     // a budget in another currency refuses a USD reservation itself
     if (!p.envelope || p.envelope.currency !== "USD") continue;
-    const budget = await readBudget(p.ledgerDir, { envelope: p.envelope });
+    const budget = await readBudget(p.ledgerDir, { envelope: p.envelope, root: libraryRoot });
     const remaining = Math.max(0, p.envelope.limitMicros - budget.committedMicros) / 1e6;
     room = Math.min(room, p.share > 0 ? remaining / p.share : Infinity);
   }

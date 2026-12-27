@@ -482,7 +482,8 @@
           "required": ["path", "record"],
           "properties": {
             "path": { "type": "string", "minLength": 1, "description": "The path refused, as the request named it; for a folder, the record in it, as a path of the level." },
-            "record": { "$ref": "#/$defs/EngineRecord" }
+            "record": { "$ref": "#/$defs/EngineRecord" },
+            "requestKey": { "$ref": "gateway-error.schema.json#/$defs/RequestKeyState", "description": "On a route that takes a request's key, when the request sent one: what became of it (ADR-0124)." }
           }
         }
       }

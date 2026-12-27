@@ -61,7 +61,7 @@ describe('the Chrome everything is drawn in', {skip: process.platform === 'win32
       const said = JSON.parse(stdout) as Record<string, string>;
       assert.equal(existsSync(planted), false, 'the browser of the folder was started');
       assert.equal(existsSync(engines), true, `the engine's was not started: ${stdout}`);
-      for (const one of ['render', 'cached', 'sheet']) assert.match(said[one]!, /could not (render|draw)/, one);
+      for (const one of ['render', 'cached', 'sheet']) assert.match(said[one]!, /^no-browser does-not-start: the headless Chrome .+ does not start: install [^\n]+ and render again$/, one);
     });
   }
 
@@ -152,6 +152,28 @@ describe('the Chrome everything is drawn in', {skip: process.platform === 'win32
     mkdirSync(person);
     const answers = await Promise.all(Array.from({length: 24}, () => asked(closed, person, preload(offline)))) as {said: string}[];
     assert.deepEqual(answers.filter(({said}) => !/could not be fetched into \S+browser: getaddrinfo ENOTFOUND/.test(said)).map(({said}) => said), []);
+  });
+
+  it('that cannot be had is one code to whatever draws, with why, what to do and no place of the machine', async () => {
+    const nowhere = path.join(root, 'nowhere');
+    mkdirSync(nowhere);
+    const timeline = path.join(root, 'timeline-none.json');
+    const whole = cacheTimeline();
+    writeFileSync(timeline, JSON.stringify({...whole, assets: {}, tracks: whole.tracks.filter((track) => track.id === 'captions')}));
+    const cases: [string, string, RegExp][] = [
+      ['not-fetched', nowhere, /could not be downloaded: connect the machine to the internet and render again, or set SERGIO_BROWSER_DIR/],
+      ['not-writable', closed, /no folder it can be kept in: set SERGIO_BROWSER_DIR/],
+    ];
+    for (const [why, folder, words] of cases) {
+      const {stdout} = await promisify(execFile)(process.execPath, ['--import', pathToFileURL(require.resolve('tsx')).href, path.join(here, 'fixtures-opens-browser.ts'), path.join(here, '..', 'dist'), folder, timeline],
+        {cwd: root, env: {PATH: process.env.PATH, HOME: root, TMPDIR: root, SERGIO_BROWSER_DIR: folder, ...preload(offline)}});
+      const said = JSON.parse(stdout) as Record<string, string>;
+      for (const one of ['render', 'cached', 'sheet']) {
+        assert.ok(said[one]!.startsWith(`no-browser ${why}: `), `${one}: ${said[one]}`);
+        assert.match(said[one]!, words);
+        assert.equal(said[one]!.includes(root), false, said[one]);
+      }
+    }
   });
 
   it('in a folder without the package.json it is found by, is given one, or that is said; one that is a folder is refused', async () => {

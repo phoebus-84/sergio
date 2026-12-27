@@ -3,7 +3,7 @@
 
 import type { PutInPlace } from "./guarded-write.mjs";
 import { type Guarded, type Looks } from "./guarded-names.mjs";
-import type { CutChangedData, FileChangedData, ManifestChangedData, UnitCreatedData, Origin, ResultChosenData, StepDroppedData, StepUndoneData, ToolRunData, ToolRunStartedData } from "../bindings/ts/journal-event.ts";
+import type { CutChangedData, FileChangedData, ManifestChangedData, UnitCreatedData, Origin, ResultChosenData, StepDroppedData, StepFinishedData, StepUndoneData, ToolRunData, ToolRunStartedData } from "../bindings/ts/journal-event.ts";
 import type { RevisionMeta } from "../bindings/ts/level-files.ts";
 import type { EpisodeRef, JournalActor } from "./journal.mjs";
 import type { LibraryLockOptions } from "./file-locks.mjs";
@@ -311,7 +311,9 @@ export declare function journalChange(
     | { type: "result-chosen"; data: ResultChosenData }
     | { type: "step-undone"; data: StepUndoneData }
     /** A step left undone was given up. */
-    | { type: "step-dropped"; data: StepDroppedData },
+    | { type: "step-dropped"; data: StepDroppedData }
+    /** One a process was stopped in was made whole, and by whom. */
+    | { type: "step-finished"; data: StepFinishedData },
   options?: Pick<FileHistory, "writer" | "warn" | "correlationId">,
 ): Promise<boolean>;
 

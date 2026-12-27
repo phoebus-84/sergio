@@ -12,6 +12,7 @@ on:
     paths:
       - install.sh
       - .github/workflows/install-systems.yml
+      - .github/apt-install.sh
   workflow_dispatch:
 
 concurrency:
@@ -29,9 +30,9 @@ jobs:
         # path: Node and Bun already on PATH. mise: the runtimes from mise, as
         # the quick start recommends (on Windows, mise and FFmpeg from winget).
         include:
-          - { name: "Linux x64", os: ubuntu-latest, runtimes: path, ffmpeg: "sudo apt-get update && sudo apt-get install -y ffmpeg" }
-          - { name: "Linux x64, mise", os: ubuntu-latest, runtimes: mise, ffmpeg: "sudo apt-get update && sudo apt-get install -y ffmpeg" }
-          - { name: "Linux arm64", os: ubuntu-24.04-arm, runtimes: path, ffmpeg: "sudo apt-get update && sudo apt-get install -y ffmpeg" }
+          - { name: "Linux x64", os: ubuntu-latest, runtimes: path, ffmpeg: "sh .github/apt-install.sh ffmpeg" }
+          - { name: "Linux x64, mise", os: ubuntu-latest, runtimes: mise, ffmpeg: "sh .github/apt-install.sh ffmpeg" }
+          - { name: "Linux arm64", os: ubuntu-24.04-arm, runtimes: path, ffmpeg: "sh .github/apt-install.sh ffmpeg" }
           - { name: "macOS Apple Silicon", os: macos-latest, runtimes: path, ffmpeg: "brew install ffmpeg" }
           - { name: "macOS Apple Silicon, mise", os: macos-latest, runtimes: mise, ffmpeg: "brew install ffmpeg" }
           - { name: "macOS Intel", os: macos-15-intel, runtimes: path, ffmpeg: "brew install ffmpeg" }
@@ -96,6 +97,21 @@ jobs:
           start=$(date +%s)
           if [ "${{ matrix.runtimes }}" = mise ]; then mise exec -- bun run demo:render; else bun run demo:render; fi
           echo "RERENDER_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+
+      # A program that crashes on Windows can end without a word, and Bun hands
+      # on only the last byte of its exit code: what Windows wrote down says more.
+      - name: The crashes Windows wrote down
+        if: failure() && runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          foreach ($provider in 'Application Error', 'Windows Error Reporting') {
+            $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = $provider } -MaxEvents 20 -ErrorAction SilentlyContinue)
+            "$provider`: $($events.Count)"
+            $events | Format-List TimeCreated, Id, Message | Out-String -Width 300
+          }
+          exit 0
 
       - name: Summary
         if: always()

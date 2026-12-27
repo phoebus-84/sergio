@@ -94,20 +94,23 @@ const shortened = (text) => (text.length > MOST_QUOTED ? `${text.slice(0, MOST_Q
 function messageOf(unit, { rejection, lapsed }) {
   const quoted = typeof rejection.note === "string" ? shortened(rejection.note.trim()) : "";
   const [channel, series, episode] = unit.split("/").map(encodeURIComponent);
+  // Its spec names the episode it is of, and one that names another is not finished: a decision on it is refused.
+  const isRenamed = lapsed?.why === "renamed" || (typeof rejection.episode === "string" && rejection.episode !== unit);
   return `a person sent the spec of ${unit} back${dayOf(rejection)}${quoted ? ` ("${quoted}")` : ""}, so nothing is built from it: ` +
     "its timeline, its layout sheet and its render are held until a person approves it. " +
     (lapsed?.why === "renamed" ? `It was approved since as ${shortened(lapsed.as)}: that approval is of another name, so a person has to approve it again under this one. ` : "") +
     (lapsed?.why === "unverified" ? "There is an approval since whose signature does not verify: the operator's key may have been replaced since it was given, and a person then has to approve it again. " : "") +
     "Rewriting episode-spec.json does not free them, nor does Sergio asking for its review again. " +
+    (isRenamed ? `The episode was given another name since: \`episodeRef\` in episode-spec.json has to name ${unit} first, and until it does a decision on it is refused. ` : "") +
     `To approve it as it is then: \`vpr approve ${unit} ${SPEC_STAGE}\`, or, from an application, ` +
     `\`POST /api/channels/${channel}/series/${series}/episodes/${episode}/stages/${SPEC_STAGE}/approve\` with the operator's key. ` +
     "What was built before stays as it is";
 }
 
-/** The person's rejection that stands and what is said of it, or null: `personsRejection` with its sentence. */
+/** The person's rejection that stands and what is said of it, or null: `personsRejection` with its sentence, and why an approval given since does not count (`lapsed`), which the sentence says too. */
 export function sentBack(events, { unit, key = null }) {
   const found = standing(events, { unit, key });
-  return found && { rejection: found.rejection, message: messageOf(unit, found) };
+  return found && { rejection: found.rejection, ...(found.lapsed ? { lapsed: found.lapsed } : {}), message: messageOf(unit, found) };
 }
 
 /** Refused before anything was written: a person sent the episode's spec back. */

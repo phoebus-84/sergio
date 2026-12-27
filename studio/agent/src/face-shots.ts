@@ -10,6 +10,7 @@
 // ---------------------------------------------------------------------------
 
 import { fileInput, regularFile } from "@av/media-input";
+import { ffmpegOf } from "@av/media-input/programs";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -138,7 +139,6 @@ export const SPEECH_CEILING = 0.98;
  * under SPEECH_CEILING. Lines that do not meet, and peak under it, come out as they went in.
  */
 export async function speechTrack(lines: { audio: string; at: number }[], seconds: number, out: string, signal?: AbortSignal): Promise<void> {
-  const ffmpeg = process.env.FFMPEG_BIN ?? "ffmpeg";
   const inputs = lines.flatMap((line) => fileInput(regularFile(line.audio)));
   const delayed = lines.map((line, i) => `[${i}:a]adelay=${Math.round(line.at * 1000)}:all=1[a${i}]`);
   const mix = lines.length > 1
@@ -146,7 +146,7 @@ export async function speechTrack(lines: { audio: string; at: number }[], second
     : "[a0]apad[out]";
   const args = ["-y", "-loglevel", "error", ...inputs, "-filter_complex", [...delayed, mix].join(";"), "-map", "[out]", "-t", seconds.toFixed(3), "-c:a", "pcm_s16le", out];
   await new Promise<void>((resolve, reject) => {
-    const child = spawn(ffmpeg, args, { stdio: ["ignore", "ignore", "pipe"], ...(signal ? { signal } : {}) });
+    const child = spawn(ffmpegOf(), args, { stdio: ["ignore", "ignore", "pipe"], ...(signal ? { signal } : {}) });
     let said = "";
     child.stderr.on("data", (chunk) => { said += String(chunk); });
     child.on("error", reject);

@@ -3,7 +3,10 @@
  * tool written in studio/agent: Pi would keep one in silence, MCP would not start.
  */
 
-import { expect, it, vi } from "vitest";
+import { beforeAll, expect, it, vi } from "vitest";
+
+// Loaded here, not in the first test, whose time it would take.
+beforeAll(async () => { await import("../extensions/index.js"); }, 60_000);
 
 vi.mock("../src/integrations.generated.js", () => ({
   INTEGRATIONS: [{

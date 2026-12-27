@@ -11,7 +11,7 @@
  * machine consumption.
  */
 
-import type { DoctorReport, RequiredCapabilityReport } from "./types.js";
+import type { DoctorReport, FfmpegInfo, RequiredCapabilityReport } from "./types.js";
 import { discoverFfmpeg } from "./discovery.js";
 import type { Logger } from "./types.js";
 
@@ -87,8 +87,8 @@ export async function runDoctor(
   }
 
   if (!ffmpegInfo) {
-    errors.push("FFmpeg not found on PATH");
-    if (logger) logger.error("FFmpeg not found on PATH");
+    errors.push("FFmpeg not found: install it, or name it in FFMPEG_PATH");
+    if (logger) logger.error("FFmpeg not found: install it, or name it in FFMPEG_PATH");
   }
 
   const codecReport = buildCapabilityReport(
@@ -138,7 +138,7 @@ function buildCapabilityReport(
 
 function logDoctorReport(
   logger: Logger,
-  info: DoctorReport["ffmpeg"],
+  info: FfmpegInfo | null,
   codecReport: RequiredCapabilityReport,
   filterReport: RequiredCapabilityReport,
   errors: string[],

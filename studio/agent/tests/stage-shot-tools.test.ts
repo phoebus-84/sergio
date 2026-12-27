@@ -74,7 +74,7 @@ describe("pva_stage_shot", () => {
   let root: string;
   let dir: string;
   let tool: Tool;
-  const saved = { library: process.env.AVG_LIBRARY_ROOT, blender: process.env.BLENDER_BIN, ffmpeg: process.env.FFMPEG_BIN };
+  const saved = { library: process.env.AVG_LIBRARY_ROOT, blender: process.env.BLENDER_BIN, ffmpeg: process.env.FFMPEG_PATH };
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "pva-stage-shot-"));
@@ -102,7 +102,7 @@ describe("pva_stage_shot", () => {
     }
     process.env.AVG_LIBRARY_ROOT = root;
     process.env.BLENDER_BIN = join(root, "blender.mjs");
-    process.env.FFMPEG_BIN = join(root, "ffmpeg.mjs");
+    process.env.FFMPEG_PATH = join(root, "ffmpeg.mjs");
     const tools: Tool[] = [];
     registerStageShotTools({ registerTool: (one: Tool) => tools.push(one) } as never);
     tool = tools[0]!;
@@ -110,7 +110,7 @@ describe("pva_stage_shot", () => {
 
   afterEach(() => {
     rmSync(root, { recursive: true, force: true });
-    for (const [key, value] of [["AVG_LIBRARY_ROOT", saved.library], ["BLENDER_BIN", saved.blender], ["FFMPEG_BIN", saved.ffmpeg]] as const) {
+    for (const [key, value] of [["AVG_LIBRARY_ROOT", saved.library], ["BLENDER_BIN", saved.blender], ["FFMPEG_PATH", saved.ffmpeg]] as const) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
   });
@@ -289,6 +289,18 @@ describe("pva_stage_shot", () => {
       "   look at it before it is used (pva_inspect_media): what is measured is where each body's chest is, whether a part of a body passes into another of it or through the set, and how near the middle of a hand came to what it reached for. Fingers that do not close on what they hold, a hand in someone else's body, a look that misses the other's face, a light that flatters nobody are seen, not measured",
     ]);
   });
+  it("rents no machine for a shot whose speech FFmpeg could not lay here", async () => {
+    writeTake(dir, { id: "l1" });
+    const face = writeFace(dir, "child", "the child, at rest");
+    // A rented machine, whose operator has not been asked yet: the first thing that would be.
+    mkdirSync(join(root, ".render"), { recursive: true });
+    writeFileSync(join(root, ".render", "machines.json"), JSON.stringify({ machines: { "cloud-gpu": { provision: { provider: "runpod", gpuTypes: ["GPU-A"], image: "runpod/pytorch:1.0.2", diskGb: 30, maxPerHour: 1, graphics: true }, roles: { blender: {} } } } }));
+    process.env.FFMPEG_PATH = join(root, "no-ffmpeg");
+    const staged = (act: Record<string, unknown>) => tool.execute("call", { ...REF, shotId: "said", fps: 24, machine: "cloud-gpu", players: [{ name: "a", rigPath: "assets/models/child.glb", face, does: [act] }] });
+    await expect(staged({ says: "l1" })).rejects.toThrow(/a shot's speech is laid with FFmpeg, and it was not found.*Nothing was reserved or spent/);
+    expect((await staged({ seconds: 1 })).content[0]!.text).toMatch(/Nothing was reserved or started/);
+  });
+
   it("keeps a feeling through a line and after it, and gives each face its own blinks", async () => {
     writeTake(dir, { id: "l1" });
     writeTake(dir, { id: "l2" });
@@ -359,7 +371,7 @@ describe("pva_stage_shot on a .glb of a place", () => {
   let root: string;
   let shotDir: string;
   let tool: Tool;
-  const saved = { library: process.env.AVG_LIBRARY_ROOT, blender: process.env.BLENDER_BIN, ffmpeg: process.env.FFMPEG_BIN };
+  const saved = { library: process.env.AVG_LIBRARY_ROOT, blender: process.env.BLENDER_BIN, ffmpeg: process.env.FFMPEG_PATH };
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "pva-stage-set-"));
@@ -374,7 +386,7 @@ describe("pva_stage_shot on a .glb of a place", () => {
     }
     process.env.AVG_LIBRARY_ROOT = root;
     process.env.BLENDER_BIN = join(root, "blender.mjs");
-    process.env.FFMPEG_BIN = join(root, "ffmpeg.mjs");
+    process.env.FFMPEG_PATH = join(root, "ffmpeg.mjs");
     const tools: Tool[] = [];
     registerStageShotTools({ registerTool: (one: Tool) => tools.push(one) } as never);
     tool = tools[0]!;
@@ -382,7 +394,7 @@ describe("pva_stage_shot on a .glb of a place", () => {
 
   afterEach(() => {
     rmSync(root, { recursive: true, force: true });
-    for (const [key, value] of [["AVG_LIBRARY_ROOT", saved.library], ["BLENDER_BIN", saved.blender], ["FFMPEG_BIN", saved.ffmpeg]] as const) {
+    for (const [key, value] of [["AVG_LIBRARY_ROOT", saved.library], ["BLENDER_BIN", saved.blender], ["FFMPEG_PATH", saved.ffmpeg]] as const) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
   });

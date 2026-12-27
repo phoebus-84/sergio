@@ -33,6 +33,7 @@ on:
     paths:
       - tools/package-engine.mjs
       - .github/workflows/engine-package.yml
+      - .github/apt-install.sh
       - studio/agent/cli/engine.mjs
       - studio/agent/cli/main.mjs
       - studio/agent/cli/update.mjs
@@ -57,12 +58,15 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    # How many systems the matrix below builds: what `publish` waits for.
+    outputs:
+      systems: ${{ strategy.job-total }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: "Linux x64", os: ubuntu-latest, ffmpeg: "sudo apt-get update && sudo apt-get install -y ffmpeg" }
-          - { name: "Linux arm64", os: ubuntu-24.04-arm, ffmpeg: "sudo apt-get update && sudo apt-get install -y ffmpeg" }
+          - { name: "Linux x64", os: ubuntu-latest, ffmpeg: "sh .github/apt-install.sh ffmpeg" }
+          - { name: "Linux arm64", os: ubuntu-24.04-arm, ffmpeg: "sh .github/apt-install.sh ffmpeg" }
           - { name: "macOS Apple Silicon", os: macos-latest, ffmpeg: "brew install ffmpeg" }
           # No macOS Intel for now (#273): Homebrew has no built FFmpeg for
           # that runner and compiles it, which outlasts the job's 45 minutes,
@@ -85,7 +89,7 @@ jobs:
           # The Bun package.json's packageManager names, written out: what a
           # release publishes is installed by one Bun, whatever is newest that
           # day (tools/test/package-engine.test.mjs fails when they differ).
-          bun-version: "1.2.0"
+          bun-version: "1.5.0"
 
       # A release is checked by starting the engine. A pull request also makes
       # the first render, as the install is measured: that needs FFmpeg.
@@ -164,7 +168,12 @@ jobs:
       - name: Check that the set is whole
         env:
           TAG: ${{ inputs.tag }}
+          SYSTEMS: ${{ needs.engine.outputs.systems }}
         run: |
+          if ! [[ "$SYSTEMS" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::How many systems were built is not known ('$SYSTEMS'). Nothing is attached."
+            exit 1
+          fi
           cd assets
           ls -l
           shopt -s nullglob
@@ -174,8 +183,8 @@ jobs:
           contracts=(studio-contracts-*.tgz)
           contract_sums=(studio-contracts-*.tgz.sha256)
           all=(*)
-          if [ "${#engines[@]}" -ne 5 ] || [ "${#engine_sums[@]}" -ne 5 ] || [ "${#contracts[@]}" -ne 1 ] || [ "${#contract_sums[@]}" -ne 1 ] || [ "${#all[@]}" -ne 12 ]; then
-            echo "::error::Expected 5 engine packages of $version and 1 contracts tarball, each with its .sha256. Found ${#engines[@]} packages, ${#engine_sums[@]} of their .sha256, ${#contracts[@]} contracts, ${#contract_sums[@]} of their .sha256 (${#all[@]} files). Nothing is attached."
+          if [ "${#engines[@]}" -ne "$SYSTEMS" ] || [ "${#engine_sums[@]}" -ne "$SYSTEMS" ] || [ "${#contracts[@]}" -ne 1 ] || [ "${#contract_sums[@]}" -ne 1 ] || [ "${#all[@]}" -ne $((2 * SYSTEMS + 2)) ]; then
+            echo "::error::Expected $SYSTEMS engine packages of $version and 1 contracts tarball, each with its .sha256. Found ${#engines[@]} packages, ${#engine_sums[@]} of their .sha256, ${#contracts[@]} contracts, ${#contract_sums[@]} of their .sha256 (${#all[@]} files). Nothing is attached."
             exit 1
           fi
           for file in "${engines[@]}" "${contracts[@]}"; do

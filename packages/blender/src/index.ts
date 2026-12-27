@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile, copyFile, stat, rename } from "node:fs/prom
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { ffmpegOf } from "@av/media-input/programs";
 import { runProcess } from "./process.js";
 
 export interface RenderSettings {
@@ -61,8 +62,12 @@ export function blenderVersionSupport(versionOutput: string): { supported: boole
   );
   return { supported, detail: supported ? version![0] : "Requires Blender 4.2–4.x or 5.2.x LTS; set BLENDER_BIN" };
 }
-export function probe(blenderPath = blenderExecutable()): { available: boolean; detail: string } {
-  const p = spawnSync(blenderPath, ["--version"], { encoding: "utf8", timeout: 10_000 });
+/** Asks a Blender its version, for at most `timeoutMs`: the process waits meanwhile, so one that does not answer is killed, whatever it does with a softer signal. */
+export function probe(blenderPath = blenderExecutable(), timeoutMs = 10_000): { available: boolean; detail: string } {
+  const p = spawnSync(blenderPath, ["--version"], { encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL" });
+  if ((p.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") {
+    return { available: false, detail: `${blenderPath} hung: it did not say its version in ${timeoutMs / 1000} s, and was stopped` };
+  }
   const version = blenderVersionSupport(p.stdout ?? "");
   return {
     available: !p.error && p.status === 0 && version.supported,
@@ -167,7 +172,7 @@ export async function runBlender(request: BlenderRequest, options: BlenderOption
         await nonempty(join(outputDir, "frames", `${String(f).padStart(6, "0")}.png`));
       }
       mediaPath = join(outputDir, "animation.mp4");
-      await runProcess(options.ffmpegPath ?? process.env.FFMPEG_BIN ?? "ffmpeg", [
+      await runProcess(ffmpegOf({ ffmpeg: options.ffmpegPath }), [
         "-hide_banner", "-nostdin", "-n", "-framerate", String(settings.fps),
         "-start_number", String(settings.frameStart), "-i", join(outputDir, "frames", "%06d.png"),
         "-frames:v", String(frameCount), "-an", "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p",

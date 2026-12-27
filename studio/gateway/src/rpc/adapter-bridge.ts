@@ -6,6 +6,9 @@
 // here, #238), Qwen TTS (narration), FFmpeg (composition)
 // ---------------------------------------------------------------------------
 
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { hearPipes } from "../lib/pipes.js";
 import type { ComponentHealth, ReadinessState } from "../health/index.js";
 import { falHealthLine } from "../health/provider-keys.js";
 
@@ -16,14 +19,16 @@ export interface AdapterStatus {
 }
 
 /** Runs ffmpeg with these arguments and returns its stdout; throws when it cannot run. */
-export type FfmpegRunner = (args: string[]) => Promise<string>;
+export type FfmpegRunner = (args: string[], signal?: AbortSignal) => Promise<string>;
 
-const runFfmpeg: FfmpegRunner = async (args) => {
+const runFfmpeg: FfmpegRunner = async (args, signal) => {
   // ffmpeg directly, not through a shell pipeline: `head` and `grep` exist
   // on Windows only when Git's tools are on PATH, and without them a
   // working ffmpeg was reported as not found.
-  const { execFileSync } = await import("node:child_process");
-  return execFileSync("ffmpeg", ["-hide_banner", ...args], { encoding: "utf-8", timeout: 3000, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  // Beside the gateway's work, never holding it.
+  const asked = promisify(execFile)("ffmpeg", ["-hide_banner", ...args], { encoding: "utf-8", timeout: 3000, windowsHide: true, ...(signal ? { signal } : {}) });
+  hearPipes(asked.child);
+  return (await asked).stdout;
 };
 
 /** Filters the composition needs: burnt-in captions and loudness normalisation. */
@@ -43,12 +48,11 @@ export class AdapterBridge {
   }
 
   /** Probe all providers and return consolidated health. */
-  async check(): Promise<ComponentHealth> {
-    const now = new Date().toISOString();
+  async check(signal?: AbortSignal): Promise<Pick<ComponentHealth, "status" | "detail">> {
     const providers = await Promise.all([
       this.checkFal(),
-      this.checkTts(),
-      this.checkFfmpeg(),
+      this.checkTts(signal),
+      this.checkFfmpeg(signal),
     ]);
 
     // The reason travels with the status: "fal: degraded (User is locked. Reason: TOP_UP.)".
@@ -66,7 +70,6 @@ export class AdapterBridge {
     return {
       status,
       detail: `${providers.length} providers: ${details}`,
-      lastChecked: now,
     };
   }
 
@@ -81,10 +84,10 @@ export class AdapterBridge {
   }
 
   /** Check TTS worker health. */
-  private async checkTts(): Promise<AdapterStatus> {
+  private async checkTts(signal?: AbortSignal): Promise<AdapterStatus> {
     try {
       const res = await fetch(`${this.ttsUrl}/health`, {
-        signal: AbortSignal.timeout(3000),
+        signal: AbortSignal.any([AbortSignal.timeout(3000), ...(signal ? [signal] : [])]),
       });
       if (res.ok) {
         const data = await res.json() as Record<string, unknown>;
@@ -98,11 +101,11 @@ export class AdapterBridge {
   }
 
   /** Check FFmpeg availability. */
-  private async checkFfmpeg(): Promise<AdapterStatus> {
+  private async checkFfmpeg(signal?: AbortSignal): Promise<AdapterStatus> {
     let ver: string, filters: string;
     try {
-      ver = (await this.ffmpeg(["-version"])).split(/\r?\n/)[0]!.trim();
-      filters = await this.ffmpeg(["-filters"]);
+      ver = (await this.ffmpeg(["-version"], signal)).split(/\r?\n/)[0]!.trim();
+      filters = await this.ffmpeg(["-filters"], signal);
     } catch {
       return { name: "ffmpeg", status: "down", detail: "ffmpeg not found" };
     }

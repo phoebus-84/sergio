@@ -14,6 +14,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "n
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { checkSeries, compileSpec, type CompileAsset, type CompileInput, type CompileProblem, type EditTimeline, type Finding } from "@studio/series";
 import { EPISODE_SPEC_PATH, SERIES_TEMPLATE_MANIFEST, seriesTemplatePath } from "@studio/contracts/src/layout.mjs";
+import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 import { validateNarrationTakes } from "@studio/contracts/src/narration-takes.mjs";
 import { SERIES_TEMPLATE_FILES, validateEpisodeSpec, validateTemplateBundle } from "@studio/contracts/src/series-templates.mjs";
 import { validateWordTiming } from "@studio/contracts/src/word-timing.mjs";
@@ -145,7 +146,7 @@ export function sharedRootsOf(episodeDir: string): string[] {
     const dir = resolve(episodeDir);
     const seriesDir = dirname(dirname(dir));
     const pin = JSON.parse(readFileSync(join(dir, EPISODE_SPEC_PATH), "utf-8"))?.template;
-    const releaseDir = seriesTemplatePath(dirname(dirname(dirname(seriesDir))), basename(dirname(dirname(seriesDir))), basename(seriesDir), pin?.id, pin?.version);
+    const releaseDir = releaseDirOf(seriesDir, pin);
     const theme = JSON.parse(readFileSync(join(releaseDir, SERIES_TEMPLATE_MANIFEST), "utf-8"))?.theme;
     const roots: string[] = [];
     if (theme) {
@@ -172,6 +173,31 @@ export function sharedRootsOf(episodeDir: string): string[] {
     return [];
   }
 }
+
+/**
+ * The series rules a spec-driven episode's timeline is held to, as
+ * "<id>@<version>" of the validator its template release names: null when it
+ * names none, undefined when the release cannot be read. What `checkEpisode`
+ * says it ran, before there is a spec that compiles.
+ */
+export function seriesRulesOf(episodeDir: string): string | null | undefined {
+  try {
+    const dir = resolve(episodeDir);
+    const pin = JSON.parse(readRegularFileSync(join(dir, EPISODE_SPEC_PATH)).toString("utf-8"))?.template;
+    const manifest = JSON.parse(readRegularFileSync(join(releaseDirOf(dirname(dirname(dir)), pin), SERIES_TEMPLATE_MANIFEST)).toString("utf-8"));
+    if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) return undefined;
+    const rules = manifest.validator;
+    if (rules === undefined || rules === null) return null;
+    const named = (name: unknown) => typeof name === "string" && name !== "";
+    return named(rules.id) && named(rules.version) ? `${rules.id}@${rules.version}` : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Where the template release a spec pins is, in its series' folder; throws when the pin names none. */
+const releaseDirOf = (seriesDir: string, pin: { id?: unknown; version?: unknown } | undefined): string =>
+  seriesTemplatePath(dirname(dirname(dirname(seriesDir))), basename(dirname(dirname(seriesDir))), basename(seriesDir), pin?.id as string, pin?.version as string);
 
 /** Compile the episode's spec with its release's compiler. Writes nothing. */
 export function compileEpisode(
@@ -272,7 +298,7 @@ function load(episodeDir: string, episodeRef: { channel: string; series: string;
   const pin = spec?.template;
   let releaseDir: string;
   try {
-    releaseDir = seriesTemplatePath(dirname(dirname(dirname(seriesDir))), basename(dirname(dirname(seriesDir))), basename(seriesDir), pin?.id, pin?.version);
+    releaseDir = releaseDirOf(seriesDir, pin);
   } catch (error) {
     return stop("bad-spec", `${EPISODE_SPEC_PATH}#$.template`, `the spec does not pin an exact template release: ${(error as Error).message}`);
   }

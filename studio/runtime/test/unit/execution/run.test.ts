@@ -718,6 +718,18 @@ describe("ExecutionService.run", () => {
     expect(status.value.stages.find((s) => s.stageId === "brief")?.state).not.toBe("completed");
   });
 
+  it("says by its code that a stage failed for want of a browser, and not of any other failure", async () => {
+    for (const [error, code] of [[Object.assign(new Error("connect the machine"), { code: "no-browser" }), "no-browser"], [Object.assign(new Error("it broke"), { code: "render-failed" }), undefined]] as const) {
+      const { root } = await episode();
+      const svc = new ExecutionService({
+        libraryRoot: root, builtinPipelines: PIPELINES, budget: permissiveBudget, holder: "test/1",
+        dispatcher: { dispatch: async () => { throw error; } },
+      });
+      const result = await svc.run(REF, "narrated-illustrated-video", { stage: "brief" });
+      expect(result.ok && [result.value.status, result.value.reason, result.value.reasonCode]).toEqual(["failed", error.message, code]);
+    }
+  });
+
   it("reports failure when the stage-failed write does not land", async () => {
     const { root, dir } = await episode();
     const svc = new ExecutionService({
