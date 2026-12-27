@@ -390,11 +390,22 @@
           "apiVersion": "studio.video/v1alpha1",
           "kind": "JournalEvent",
           "id": "evt_01KCAW2Q00000000000000000A",
-          "episodeRef": { "channel": "lighthouse", "series": "010-shore", "episode": "020-close" },
+          "episodeRef": {
+            "channel": "lighthouse",
+            "series": "010-shore",
+            "episode": "020-close"
+          },
           "at": "2026-12-10T10:00:13.900Z",
           "actor": "human",
           "type": "file-changed",
-          "data": { "change": "written", "path": "artifacts/shot-direction.md", "kind": "file", "revision": "0123456789abcdef", "previous": "2026-12-10T09-58-12-301Z__fedcba9876543210", "origin": "human" }
+          "data": {
+            "change": "written",
+            "path": "artifacts/shot-direction.md",
+            "kind": "file",
+            "revision": "0123456789abcdef",
+            "previous": "2026-12-10T09-58-12-301Z__fedcba9876543210",
+            "origin": "human"
+          }
         }
       },
       "episodeSlug": "lighthouse/010-shore/020-close"
@@ -458,6 +469,36 @@
         "change": "undo"
       },
       "episodeSlug": "lighthouse/010-shore/020-close"
+    }
+  ],
+  "SectionsChanged": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800160-160-k3x9qa",
+      "channel": "pipeline",
+      "type": "sections.changed",
+      "timestamp": "2026-12-10T10:02:40.000Z",
+      "data": {
+        "unit": "open-source-atlas/runtime-guides/pipeline-runtime-tour",
+        "sections": [
+          {
+            "id": "opening",
+            "state": "current",
+            "rendering": false
+          },
+          {
+            "id": "closing",
+            "state": "stale",
+            "rendering": true
+          },
+          {
+            "id": "aside",
+            "state": null,
+            "rendering": false
+          }
+        ]
+      },
+      "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour"
     }
   ],
   "UnitManifestChanged": [

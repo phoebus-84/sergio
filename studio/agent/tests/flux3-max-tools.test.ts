@@ -7,7 +7,8 @@
 // ---------------------------------------------------------------------------
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { registerFlux3MaxTools, FLUX3_MAX_TEXT_ENDPOINT_ID, FLUX3_MAX_IMAGE_ENDPOINT_ID } from "../src/flux3-max-tools.js";
@@ -143,6 +144,22 @@ describe("pva_generate_flux3_max_video", () => {
     }
     expect(fetchMock).not.toHaveBeenCalled();
     expect(readdirSync(root).sort()).toEqual([CHANNEL]);
+  });
+
+  it("a clip another process is having made is never ordered again while its hold lasts, though that process is nowhere to be seen here", async () => {
+    budget(1_000_000);
+    // It took the clip's name as this tool does, and is of another table of processes: a container, WSL, or a computer of the same name.
+    const script = `import { withNameHeld } from ${JSON.stringify(new URL("../../contracts/src/file-locks.mjs", import.meta.url).href)};
+      await withNameHeld(${JSON.stringify(root)}, ${JSON.stringify(join(realpathSync(dir), "assets", "video", "flux-3-max", "clip.mp4"))}, () => new Promise(() => { setInterval(() => {}, 1000); process.stdout.write("held"); }), () => new Error("held"));`;
+    const other = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: ["ignore", "pipe", "inherit"] });
+    const gone = new Promise((ended) => other.on("exit", ended));
+    await new Promise((held) => other.stdout.once("data", held));
+    other.kill("SIGKILL");
+    await gone;
+    await expect(generate()).rejects.toThrow();
+    expect(fetchMock.mock.calls.filter(([, init]) => (init as { method?: string } | undefined)?.method === "POST")).toEqual([]);
+    expect(submittedTo).toBeUndefined();
+    expect(journal().filter((event) => event.type.startsWith("spend-"))).toEqual([]);
   });
 
   it("never replaces a clip: a taken name is refused before spending", async () => {

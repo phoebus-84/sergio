@@ -341,7 +341,7 @@ builds is closed; what Pi sends is forwarded open, with Pi's type and data.
 | Channel | Types |
 |---|---|
 | `workspace` | `connected`, `file-changed`, `artifact-written`, `unit-created` (a channel, a series or an episode made through the gateway, #299, ADR-0098), `proxy-ready`, `proxy-failed` (a file's proxy that was asked for, ADR-0111) |
-| `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`, `stage.claim-lapsed`, `stage.take-selected`; `review.requested`, `review.answered`, `review.invalidated`; `journal.appended`; `cut.changed`; `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `tool-run.started`, `tool-run.progress`, `tool-run.completed`, `tool-run.failed` (a tool the operator runs, ADR-0085); `style.renewed`, `pin.changed` |
+| `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`, `stage.claim-lapsed`, `stage.take-selected`; `review.requested`, `review.answered`, `review.invalidated`; `journal.appended`; `cut.changed`; `sections.changed` (sections of an episode that are no longer as they were last said: [below](#the-sections-of-an-episode)); `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `tool-run.started`, `tool-run.progress`, `tool-run.completed`, `tool-run.failed` (a tool the operator runs, ADR-0085); `style.renewed`, `pin.changed` |
 | `review` | `thread-created`, `message-added`, `message-updated`, `thread-resolved` |
 | `pi` | `session-entry`, `session-created`, `session-closed`; `agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`, `agent_end`, `agent_cancelled`, `agent_error`, each with its `backend` (`"pi"`, `"claude"` or `"codex"`); `turn-recording` (`state` `started`, then `ended`: a message to the agent waits, in `phase` `recording` for what its last turn changed to be recorded, in `phase` `preparing` for the unit's files to be noted before it has the words, ADR-0090); with Pi, `state-changed`; with Claude, `session-ready` |
 | `adapter` | `pi-stderr` (a line Pi or Codex wrote on stderr, or what the gateway says of them there: a dialog of an extension's it refused, an extension's notice or error, a request of Codex's that asks a person something (an approval, an elicitation) it refused, Codex's warnings and errors, a line over its 16 MiB bound it did not read) |
@@ -1012,8 +1012,12 @@ turn too), anything in a `.making` (`staging`: what its tools at work are
 making, which no listing shows), anything in a unit's `.cache/turns`
 (`turns`: there while the agent's turn is, ADR-0090; so `.cache` itself is not
 removed then) or `journal/turns` (`turns` too), anything in a unit's
-`.cut/history` (`cut-history`: the cuts an undo puts back, ADR-0112), and
-anything in a project's `.cache/media` (`media-copies`: what is measured of
+`.cut/history` (`cut-history`: the cuts an undo puts back, ADR-0112), anything
+in an episode's `.cut/sections` (`sections`: what each file of its sections was
+made from), in the `segments`, `video`, `audio`, `loudness` or `stills`
+of its `.cache/remotion` or its `.cache/remotion-sections` (`render-cache`: what its renders are made from without being drawn again,
+ADR-0117; the room it takes is had back by taking the folder away on the disk),
+and anything in a project's `.cache/media` (`media-copies`: what is measured of
 its files, and their proxies, ADR-0111; a person drops either with
 `POST {unit}/space/free`, and a project's `.cache` that holds any is removed by
 hand). Reading them stays. A folder that holds one is refused too,
@@ -1810,6 +1814,36 @@ agent's credential every file route refuses it, `403 operator`, alone or in a fo
 Refused: `404 CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND` or the unit's own code,
 `400 BAD_REQUEST` for a shot named without its scene.
 
+### The sections of an episode
+
+[ADR-0117](../../../docs/adr/0117-a-section-of-an-episode-is-rendered-to-a-file-of-its-own.md).
+Each section of an episode's timeline can be rendered alone, to
+`output/sections/<section>.mp4`. Laid end to end they are the episode, frame for
+frame, with no sound.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET {unit}/sections` | — | `200 EpisodeSections` (`episode-sections.schema.json`), to either credential: each part of the episode in order, with its place and length in frames, its `state` (`current`, `stale`, `failed`, `missing`), whether one is being made now (`rendering`), why it is not current (`reasons`, a code and a sentence), and its `file`, whose `path` is what a clip of a cut cites. Frames in no section are the parts `before-<id>` and `after-<id>`; a timeline with no sections is one part, `whole`. `ownSound` names the items whose kit plays a sound, which is in no file. `leftOver`, the files of sections the episode no longer has. While the episode cannot be compiled, `problems` says why and nothing is `current`. `404 UNIT_NOT_FOUND`; `409 NOT_AN_EPISODE` for a film's unit |
+
+A person renders them by running `pva_render_sections` (`{ sections?, force? }`)
+with `POST {unit}/tool-runs`: those named, or every one that is not current. It
+draws on the gateway's machine, at no cost. The file is the
+episode's as any other, in its history: one changed or put back by hand is told
+by its bytes, and is current only when they are what would be drawn. What each
+was made from is recorded in `.cut/sections/`, where no route of files writes
+(`403 ENGINE_RECORD`, `record: "sections"`). A person frees the files, and not the records, with the unit's
+space (`sections: true`): those whose bytes a record names. One put there by
+hand, or written over since, stays, and is among the answer's `strays`. A
+section whose id no file can be named after (longer than 128 characters, or
+another's) has the reason `name`, and is not rendered.
+
+`sections.changed` (`unit`, `sections`: `id`, `state`, `rendering`) says on the
+stream those that are no longer as they were last said, whether a render or a
+changed file did it; `state` is null for a section the episode no longer has.
+Nothing is said of an episode none of whose sections was ever rendered, nor of
+what changes in the series' templates or the channel's kits until a file of the
+episode does: ask the route when the episode is opened.
+
 ### The space a unit takes (authenticated)
 
 What the engine keeps of a unit beside its files, and freeing it by a person's
@@ -1821,8 +1855,8 @@ and their shots, a scene with its shots.
 
 | Route | Body | Answer |
 |---|---|---|
-| `GET {unit}/space` | — | `200 UnitSpace`: the kept versions, file by file and the largest first; the previews; the media index (the channel's or the film's, one for all its units); the proxies of the files (`proxies`, the channel's or the film's too, kept by a file's bytes: ADR-0111; `halfMade`, those being made or left by a gateway that was killed); what is measured of the same files, their posters, sheets and drawings of sound (`mediaMeasures`, with its own `halfMade`); the cuts that the units' cuts replaced (`cutHistory`, ADR-0112: what an undo puts back, never freed); the records of the agent's turns; what tools could not put in place. Each with its bytes and `again`: whether it can be made again, how, and what that costs. `bytes` is their total and not all there is: `notMeasured` says what it leaves out (the pieces of a cut, a channel's own files' versions, other caches), to be shown with it |
-| `POST {unit}/space/free` | `SpaceFreeRequest`: `{ dryRun, olderThanDays?, keepLast?, keptVersions?, previews?, mediaIndex?, proxies?, mediaMeasures? }` | `200 SpaceFreed`. With `dryRun: true`, what the same request would drop, file by file, and nothing changes. With `false`, **operator only**, the drop, which cannot be undone |
+| `GET {unit}/space` | — | `200 UnitSpace`: the kept versions, file by file and the largest first; the previews; the media index (the channel's or the film's, one for all its units); the proxies of the files (`proxies`, the channel's or the film's too, kept by a file's bytes: ADR-0111; `halfMade`, those being made or left by a gateway that was killed); what is measured of the same files, their posters, sheets and drawings of sound (`mediaMeasures`, with its own `halfMade`); the cuts that the units' cuts replaced (`cutHistory`, ADR-0112: what an undo puts back, never freed); the files the episode's sections were rendered to, with their records (`sections`, ADR-0117); the records of the agent's turns; what tools could not put in place. Each with its bytes and `again`: whether it can be made again, how, and what that costs. `bytes` is their total and not all there is: `notMeasured` says what it leaves out (the pieces of a cut, a channel's own files' versions, other caches), to be shown with it |
+| `POST {unit}/space/free` | `SpaceFreeRequest`: `{ dryRun, olderThanDays?, keepLast?, keptVersions?, previews?, mediaIndex?, proxies?, mediaMeasures?, sections? }` | `200 SpaceFreed`. With `dryRun: true`, what the same request would drop, file by file, and nothing changes. With `false`, **operator only**, the drop, which cannot be undone |
 
 Versions replaced more than `olderThanDays` days ago go (30 by default, 1 at least),
 never the last `keepLast` of a file (5, 1 at least), nor one a file holds now or a

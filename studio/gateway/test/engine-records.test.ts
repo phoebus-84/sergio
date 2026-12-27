@@ -130,6 +130,13 @@ describe("the engine's records, refused to the file routes (#264)", () => {
       expect(engineRecordAt([".cut", "history", "3.json"])).toBe("cut-history");
       expect(engineRecordAt(["scenes", "010", ".cut", "history"])).toBe("cut-history");
       expect(engineRecordAt([".cache", "media", "ab", "proxy.mp4"])).toBe("media-copies");
+      expect(engineRecordAt([".cut", "sections", "opening~0123456789abcdef.json"])).toBe("sections");
+      expect(engineRecordAt(["output", "sections", "opening.mp4"])).toBeNull();
+      for (const cache of ["remotion", "remotion-sections"]) {
+        for (const kind of ["segments", "video", "audio", "loudness", "stills"]) expect(engineRecordAt([".cache", cache, kind, "a.mp4"])).toBe("render-cache");
+        expect(engineRecordAt([".cache", cache, "video"])).toBe("render-cache");
+        expect(engineRecordAt([".cache", cache, "a.png"])).toBeNull();
+      }
       expect(engineRecordAt([".cut", "pieces", "3.mp4"])).toBeNull();
       expect(engineRecordAt([".cache", "previews", "3.jpg"])).toBeNull();
       expect(engineRecordAt(["journal", "notes.md"])).toBeNull();
@@ -409,6 +416,75 @@ describe("the engine's records, refused to the file routes (#264)", () => {
     await both("PUT", `${channel}/files`, { path: "store/journal/events.jsonl", content: "" });
     await both("PUT", `${LEVELS.episode.prefix}/files`, { path: "journal/events.jsonl", content: "" });
     untouched();
+  });
+
+  it.each([
+    ...["segments", "video", "audio", "loudness", "stills"].flatMap((kind) => [`.cache/remotion/${kind}`, `.cache/remotion-sections/${kind}`]), ".cut/sections",
+  ])("holds %s: no route of files makes, writes, moves, uploads, restores or deletes there, for an episode as for a film's units", async (folder) => {
+    await fs.mkdir(at("tide", "scenes", "010"), { recursive: true });
+    await fs.writeFile(at("tide", "film.yaml"), "title: Tide\n");
+    await fs.mkdir(at("tide", "scenes", "010", "shots", "a"), { recursive: true });
+    await fs.writeFile(at("tide", "scenes", "010", "scene.yaml"), "title: One\n");
+    await fs.writeFile(at("tide", "scenes", "010", "shots", "a", "shot.yaml"), "title: A\n");
+    try {
+      for (const [prefix, unit] of [[LEVELS.episode.prefix, at(...EPISODE)], ["/api/channels/tide/series/010/episodes/_", at("tide", "scenes", "010")],
+        ["/api/channels/tide/series/010/episodes/a", at("tide", "scenes", "010", "shots", "a")], ["/api/channels/tide/series/_/episodes/_", at("tide")]] as const) {
+        const entry = `${folder}/${"a".repeat(64)}.mp4`;
+        const fresh = `${folder}/${"b".repeat(64)}.mp4`;
+        await fs.mkdir(join(unit, folder), { recursive: true });
+        await fs.writeFile(join(unit, entry), "drawn");
+        await fs.writeFile(join(unit, "mine.mp4"), "mine");
+        for (const path of [entry, fresh]) {
+          await both("PUT", `${prefix}/files`, { path, content: "x" });
+          await both("PUT", `${prefix}/file/${path}`, { content: "x" });
+          await both("POST", `${prefix}/files`, { path, kind: "file", content: "x" });
+          await both("POST", `${prefix}/revisions/restore`, { path, id: "2026-01-01T00-00-00-000Z__0123456789abcdef" });
+        }
+        await both("POST", `${prefix}/move`, { from: "mine.mp4", to: fresh });
+        // Onto what is there, a move is refused for any file.
+        const onto = await fetch(`${base}${prefix}/move`, { method: "POST", headers: json("operator"), body: JSON.stringify({ from: "mine.mp4", to: entry }) });
+        expect(onto.status).toBe(409);
+        await both("POST", `${prefix}/move`, { from: entry, to: "taken.mp4" });
+        await both("DELETE", `${prefix}/files?path=${entry}`);
+        await both("DELETE", `${prefix}/files?path=${folder}&recursive=true`);
+        for (let above = folder; above.includes("/");) {
+          above = above.slice(0, above.lastIndexOf("/"));
+          await both("DELETE", `${prefix}/files?path=${above}&recursive=true`);
+          await both("POST", `${prefix}/move`, { from: above, to: "elsewhere" });
+        }
+        const form = new FormData();
+        form.append("dir", folder);
+        form.append("file", new Blob(["x"]), `${"b".repeat(64)}.mp4`);
+        await refused(await fetch(`${base}${prefix}/upload`, { method: "POST", headers: auth(), body: form }));
+        expect(await fs.readdir(join(unit, folder))).toEqual([`${"a".repeat(64)}.mp4`]);
+        expect(await fs.readFile(join(unit, entry), "utf-8")).toBe("drawn");
+        // Kept through a link, it is held where it is.
+        await fs.rename(join(unit, folder), join(unit, "kept"));
+        await fs.symlink(join(unit, "kept"), join(unit, folder));
+        await both("PUT", `${prefix}/files`, { path: `kept/${"b".repeat(64)}.mp4`, content: "x" });
+        await both("DELETE", `${prefix}/files?path=kept&recursive=true`);
+        if (!folder.startsWith(".cache/")) continue;
+        // And where the folder it is in is the link.
+        await fs.rm(join(unit, folder));
+        await fs.rename(join(unit, "kept"), join(unit, folder));
+        const [cache, kind] = [folder.slice(0, folder.lastIndexOf("/")), folder.slice(folder.lastIndexOf("/") + 1)];
+        await fs.rename(join(unit, cache), join(unit, "cached"));
+        await fs.symlink(join(unit, "cached"), join(unit, cache));
+        await both("PUT", `${prefix}/files`, { path: `cached/${kind}/${"b".repeat(64)}.mp4`, content: "x" });
+      }
+    } finally {
+      await fs.rm(at("tide"), { recursive: true, force: true });
+    }
+  });
+
+  it("lets an episode with what its renders keep be moved, and go, whole", async () => {
+    await fs.mkdir(at(...EPISODE, ".cache", "remotion", "segments"), { recursive: true });
+    await fs.writeFile(at(...EPISODE, ".cache", "remotion", "segments", "a.mp4"), "drawn");
+    const moved = await fetch(`${base}${LEVELS.series.prefix}/move`, { method: "POST", headers: json("operator"), body: JSON.stringify({ from: "episodes/ep-01", to: "episodes/ep-02" }) });
+    expect(moved.status).toBe(200);
+    expect(readFileSync(at(...SERIES, "episodes", "ep-02", ".cache", "remotion", "segments", "a.mp4"), "utf-8")).toBe("drawn");
+    const gone = await fetch(`${base}${LEVELS.series.prefix}/files?path=episodes/ep-02&recursive=true`, { method: "DELETE", headers: { ...auth("operator") } });
+    expect(gone.status).toBe(200);
   });
 
   it("holds the engine's folders kept through a link: a step, a turn, a signed reference, by their own names and by where they are", async () => {

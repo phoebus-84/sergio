@@ -47,19 +47,19 @@ function parseLock(text) {
   try {
     const held = JSON.parse(text);
     if (typeof held?.token === "string") {
-      return { token: held.token, resource: typeof held.resource === "string" ? held.resource : null, until: new Date(held.expiresAt).getTime() };
+      return { token: held.token, resource: typeof held.resource === "string" ? held.resource : null, until: new Date(held.expiresAt).getTime(), ...(typeof held.holder === "string" ? { holder: held.holder } : {}) };
     }
   } catch { /* half written */ }
   return { token: null, resource: null, until: NaN };
 }
 
-const lease = (token, resource, now, ttlMs) => JSON.stringify({ token, expiresAt: new Date(now() + ttlMs).toISOString(), resource });
+const lease = (token, resource, now, ttlMs, holder) => JSON.stringify({ token, expiresAt: new Date(now() + ttlMs).toISOString(), resource, ...(holder === undefined ? {} : { holder }) });
 
-/** Take the lock if it is free: `{ file, token, resource }`, or null when its file is there. */
-export async function takeLock(file, resource, now = Date.now, ttlMs = LOCK_TTL_MS) {
+/** Take the lock if it is free: `{ file, token, resource }`, or null when its file is there. `holder`: the process that takes it, and the table it is in, where who waits is to know that it is gone (file-locks.mjs). */
+export async function takeLock(file, resource, now = Date.now, ttlMs = LOCK_TTL_MS, holder = undefined) {
   const token = randomUUID();
   try {
-    await writeFile(file, lease(token, resource, now, ttlMs), { flag: "wx" });
+    await writeFile(file, lease(token, resource, now, ttlMs, holder), { flag: "wx" });
     return { file, token, resource };
   } catch (error) {
     if (error.code === "EEXIST") return null;
@@ -88,7 +88,7 @@ export async function renewLock(lock, now = Date.now, ttlMs = LOCK_TTL_MS) {
     const held = parseLock(await handle.readFile("utf-8"));
     if (held.token !== lock.token) return false;
     // One write of the same length: a reader never sees it cut short. What it says it is of stays: an open turn's says how far it is.
-    await handle.write(lease(lock.token, held.resource, now, ttlMs), 0);
+    await handle.write(lease(lock.token, held.resource, now, ttlMs, held.holder), 0);
     return true;
   } finally {
     await handle.close();

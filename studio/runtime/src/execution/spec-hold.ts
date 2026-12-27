@@ -27,7 +27,7 @@ export { SPEC_SENT_BACK, SPEC_STAGE };
 /** The first stage built from the spec: it is held, and every stage that depends on it. */
 const TIMELINE_STAGE = "timeline";
 /** The agent's tools that build an episode from its spec, by name: what a client is told is refused. */
-export const SPEC_HELD_TOOLS = Object.freeze(["pva_build_timeline", "pva_layout_sheet", "pva_compose_video", "pva_compose_videos"] as const);
+export const SPEC_HELD_TOOLS = Object.freeze(["pva_build_timeline", "pva_layout_sheet", "pva_compose_video", "pva_compose_videos", "pva_render_sections"] as const);
 
 /** What is held, and what frees it: `SpecHold` of production-answers.schema.json. */
 export interface SpecHold {

@@ -19,6 +19,7 @@ import { SERIES_TEMPLATE_FILES, validateEpisodeSpec, validateTemplateBundle } fr
 import { validateWordTiming } from "@studio/contracts/src/word-timing.mjs";
 import { THEME_FILE, themeReleasePath, validateChannelTheme, type ChannelTheme } from "@studio/contracts/src/channel-themes.mjs";
 import { linkedSource, sourceLink, PINS_DIR, sourceDir, validateSourcePin } from "@studio/contracts/src/source-pins.mjs";
+import { hashOfFile } from "./file-hash.js";
 import { releaseCodeOf } from "./release-code.js";
 import { kitDirOf, readKitRelease } from "./kit-code.js";
 import { isApplicationKit } from "@av/remotion-composer";
@@ -104,21 +105,6 @@ const stop = (code: string, path: string, message: string): never => {
 const at = (file: string, problems: { code: string; message: string; path?: string }[]) =>
   problems.map((p) => ({ code: p.code, message: p.message, path: `${file}#${p.path ?? "$"}` }));
 const sha256 = (bytes: Buffer | string) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
-
-/**
- * A file's hash, kept while its size and modification time stay. A render
- * loads its episode several times (the timeline, its rules, the sheet, the
- * kits), and the media are most of the bytes: read once, not every time.
- */
-const known = new Map<string, { size: number; mtimeMs: number; hash: string }>();
-function hashOfFile(real: string, bytes?: Buffer): string {
-  const { size, mtimeMs } = statSync(real);
-  const seen = known.get(real);
-  if (seen && seen.size === size && seen.mtimeMs === mtimeMs) return seen.hash;
-  const hash = sha256(bytes ?? readFileSync(real));
-  known.set(real, { size, mtimeMs, hash });
-  return hash;
-}
 
 /**
  * Read, check and hash everything the episode's compiler needs. Reads files
