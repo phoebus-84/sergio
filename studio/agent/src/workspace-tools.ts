@@ -18,6 +18,7 @@ import {
   createSeriesWorkspace,
   type WorkspaceCreateResult,
 } from "../src/workspace-authoring.js";
+import { approachParam } from "../src/approach-tools.js";
 import { runBy } from "../src/run-context.js";
 import { styleAfterCreate } from "../src/style-tools.js";
 import { gatewayRefusal } from "./gateway-refusal.js";
@@ -110,6 +111,10 @@ export function registerWorkspaceTools(pi: ExtensionAPI): void {
       style: Type.Optional(Type.String({
         description: "Optional: a style template the person asked for, by id or title (pva_styles). Copied into the series' style/; every episode reads it",
       })),
+      approach: approachParam(
+        "Optional, every part of it: how the person means the series' episodes to be made, for the most part — where the pictures and the sound come from, " +
+        "and their directing notes. A preference the planning follows, not a rule; an episode may say its own parts, or its own sound fields",
+      ),
     }),
     async execute(_toolCallId, params) {
       const config = await resolveConfig();
@@ -140,6 +145,8 @@ export function registerWorkspaceTools(pi: ExtensionAPI): void {
       description: Type.String({ description: "Episode test objective or editorial premise" }),
       episodeRequest: Type.Optional(Type.String({ description: "Optional initial episode-request markdown" })),
       pipelineYaml: Type.Optional(Type.String({ description: "Optional episode-level pipeline selector as YAML" })),
+      approach: approachParam("Optional: the parts of its series' approach this episode makes otherwise. A part not given is the series'; " +
+        "the sound is read field by field, so an episode that gives only its music keeps the series' voice, effects and ambience"),
     }),
     async execute(_toolCallId, params) {
       const config = await resolveConfig();

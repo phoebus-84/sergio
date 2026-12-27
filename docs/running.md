@@ -117,7 +117,10 @@ Any result that is still kept is put back in place with its record, by the agent
 - **Workspace:** `pva_channels`, `pva_series`, `pva_episodes`,
   `pva_episode_detail`, `pva_create_channel`, `pva_create_series`,
   `pva_create_episode`, `pva_create_source`, `pva_sources`,
-  `pva_gather_context`.
+  `pva_gather_context`; `pva_approach`, how an episode, or its series, is
+  meant to be made, and `pva_set_approach`, which changes it: an `episode` or a `series` that is no name is refused,
+  `bad-unit` (`UNIT_NAME` where the name could be a path), and one that is not there, `no-unit`
+  ([ADR-0119](adr/0119-a-series-says-how-it-is-made-and-an-episode-corrects-it.md)).
 - **Research:** `pva_add_research_source`, `pva_research_sources`,
   `pva_citations`, `pva_search_reference_pictures`,
   `pva_save_reference_picture`, `pva_reference_pictures`: what informs a film
@@ -1924,6 +1927,23 @@ the list, to commit with the work. The list never forgets a file only because
 this machine lacks it: `--prune` forgets the files deleted on purpose. An
 optional [media remote](#channel-media-backup-and-restore) backs up and restores
 the named bytes with `channel media push` and `channel media pull`.
+
+`vpr channel init` runs git (2.31 or later) with your name and settings, but
+runs nothing the channel's own repository names: no hook, no filter, no signing.
+Your own filters (git-lfs, line endings) and your signing do not run in its one
+commit either: each file is in it as it is on the disk. Sign or amend it yourself if
+you want them. The first commit of a repository holds everything: what you have
+staged, as you staged it, and every file git does not ignore. Heavy media you have
+not staged stay out of it even where your own `.gitignore` does not name them, and
+the run says which: they stay files git does not know, so a `git clean` of yours
+would delete them. A later one holds only the files Sergio keeps there
+(`.gitignore`, `.gitattributes`, `media.lock.jsonl`), and what you have staged stays
+staged. Each run says which of those files the last commit lacks. A channel is
+refused, before anything is written and with what to do, when its repository is not
+all inside its own `.git` (a link, a file, commits, branches or objects kept
+elsewhere, as after `git clone --shared` or `--reference`), when it holds
+another repository outside `.cache` and `node_modules`, or when one of the files
+Sergio keeps there is a link.
 
 ```bash
 node studio/runtime/dist/src/cli.js channel init my-channel --commit --library "$PWD/library"
