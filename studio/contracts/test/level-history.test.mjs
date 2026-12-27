@@ -4,6 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { closeSync, constants, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import fsp, { mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -445,4 +446,20 @@ test("what freed a level's space and could not be said is said once the journal 
   await rm(journal);
   assert.equal(await sayLeftFreeing(at.root), 0);
   assert.deepEqual((await at.lines(at.series)).map(({ type, data }) => [type, data.run]), [["space-freed", freed.run]]);
+});
+
+test("the files of an episode's sections are counted and freed from its series and its channel, and said in the level's journal", async (t) => {
+  for (const [ref, level] of [[SERIES, "series"], [CHANNEL, "channel"]]) {
+    const at = await library(t);
+    const hash = createHash("sha256").update("opening").digest("hex");
+    for (const folder of ["output/sections", ".cut/sections"]) await mkdir(path.join(at.episode, folder), { recursive: true });
+    await writeFile(path.join(at.episode, "output/sections/opening.mp4"), "opening");
+    await writeFile(path.join(at.episode, `.cut/sections/opening~${hash.slice(0, 16)}.json`), JSON.stringify({ apiVersion: "studio.video/v1alpha1", kind: "SectionRender", section: "opening", file: { path: "output/sections/opening.mp4", bytes: 7, hash: `sha256:${hash}` } }));
+    const space = await unitSpace(at.root, ref, { as: "level" });
+    assert.deepEqual([space.sections.files, space.sections.bytes], [1, 7], level);
+    const freed = await freeSpace(at.root, ref, { dryRun: false, keptVersions: false, sections: true }, { as: "level", origin: "human", correlationId: "step_1", parseYaml });
+    assert.deepEqual([freed.sections.files, freed.journaled, existsSync(path.join(at.episode, "output/sections/opening.mp4"))], [1, true, false], level);
+    assert.deepEqual((await at.lines(at[level])).map(({ type, data }) => [type, data.sections]), [["space-freed", { files: 1, bytes: 7 }]]);
+    assert.deepEqual(await at.lines(at.episode), []);
+  }
 });
