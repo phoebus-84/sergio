@@ -1928,6 +1928,23 @@ this machine lacks it: `--prune` forgets the files deleted on purpose. An
 optional [media remote](#channel-media-backup-and-restore) backs up and restores
 the named bytes with `channel media push` and `channel media pull`.
 
+`vpr channel init` runs git (2.31 or later) with your name and settings, but
+runs nothing the channel's own repository names: no hook, no filter, no signing.
+Your own filters (git-lfs, line endings) and your signing do not run in its one
+commit either: each file is in it as it is on the disk. Sign or amend it yourself if
+you want them. The first commit of a repository holds everything: what you have
+staged, as you staged it, and every file git does not ignore. Heavy media you have
+not staged stay out of it even where your own `.gitignore` does not name them, and
+the run says which: they stay files git does not know, so a `git clean` of yours
+would delete them. A later one holds only the files Sergio keeps there
+(`.gitignore`, `.gitattributes`, `media.lock.jsonl`), and what you have staged stays
+staged. Each run says which of those files the last commit lacks. A channel is
+refused, before anything is written and with what to do, when its repository is not
+all inside its own `.git` (a link, a file, commits, branches or objects kept
+elsewhere, as after `git clone --shared` or `--reference`), when it holds
+another repository outside `.cache` and `node_modules`, or when one of the files
+Sergio keeps there is a link.
+
 ```bash
 node studio/runtime/dist/src/cli.js channel init my-channel --commit --library "$PWD/library"
 node studio/runtime/dist/src/cli.js channel media my-channel --check --library "$PWD/library"
