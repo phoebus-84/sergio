@@ -349,7 +349,9 @@ export class EventStreamManager {
             if (msg.type === "ping") {
               socket.send(JSON.stringify({ type: "pong" }) + "\n");
             }
-            if (msg.type === "subscribe" && msg.channels) {
+            // What is no list of names is passed over: held to, it would fail
+            // whoever next says something, a person's comment among them.
+            if (msg.type === "subscribe" && Array.isArray(msg.channels) && msg.channels.every((name: unknown) => typeof name === "string")) {
               sub.channels = msg.channels as EventChannel[];
             }
           } catch { /* ignore */ }

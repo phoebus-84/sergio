@@ -310,7 +310,8 @@ NOT_FOUND` in the one error shape (it was a 404 with an empty body).
 Messages are JSON-encoded, newline-delimited (JSONL),
 each an event as below; the first is `workspace` `connected` with
 `{ protocol: "websocket" }`. A client may send `{"type": "subscribe",
-"channels": [...]}` to receive only those channels.
+"channels": [...]}` to receive only those channels; one whose `channels` is
+not a list of names is passed over, and the client keeps what it had.
 
 Two more parameters of the address narrow what is sent, from the first event on:
 - `unit=<channel>/<series>/<episode>` (`<film>/<scene>/<shot>`, `_` for a level

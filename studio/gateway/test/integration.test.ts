@@ -286,9 +286,9 @@ describe("Gateway Integration", () => {
     });
 
     it.each([
-      ["nothing more: all there is", "", [1, 2, 3, 4, 5, 6, 7]],
+      ["nothing more: every unit's, all there is", "", [1, 2, 3, 4, 5, 6, 7, 8]],
       ["a unit: of the units' events that one's alone, by the whole unit, and what names none", "&unit=harbour%2Ftides%2Ffirst", [1, 3, 5, 6]],
-      ["not what the agent wrote", "&notByAgent=true", [1, 2, 3, 4, 5]],
+      ["not what the agent wrote", "&notByAgent=true", [1, 2, 3, 4, 5, 8]],
       ["both", "&unit=harbour%2Ftides%2Ffirst&notByAgent=true", [1, 3, 5]],
     ])("sends, from the first event on, to an address that asks %s", async (_what, asks, sent) => {
       const before = gateway.events.bus.subscriberCount;
@@ -311,6 +311,7 @@ describe("Gateway Integration", () => {
         say(5, undefined, undefined),
         asAgents(say(6, undefined, "harbour/tides/first")),
         asAgents(say(7, undefined, "harbour/storms/first")),
+        say(8, undefined, "Harbour/Tides/First"), // another unit: names are held to their case
       ]) gateway.events.bus.publish(event);
       await opened;
       socket.send(JSON.stringify({ type: "ping" }));
@@ -319,6 +320,32 @@ describe("Gateway Integration", () => {
       socket.close();
       await new Promise((resolve) => socket.on("close", resolve));
     });
+  });
+
+  it("passes over a subscription to what is no list of channels: a comment is still taken, and the client keeps what it had", async () => {
+    const episode = "/api/channels/harbour/series/tides/episodes/first";
+    fs.mkdirSync(resolve(gateway.config.libraryRoots[0]!, "harbour/series/tides/episodes/first"), { recursive: true });
+    const socket = new WebSocket(`${wsUrl}/ws?token=${token}`);
+    const got: string[] = [];
+    let onPong = () => {};
+    socket.on("message", (raw) => {
+      const { type } = JSON.parse(String(raw)) as { type: string };
+      if (type === "pong") onPong();
+      else got.push(type);
+    });
+    await new Promise((done) => socket.on("open", done));
+    for (const channels of [["review"], { a: 1 }, "review", 7, [7], true]) socket.send(JSON.stringify({ type: "subscribe", channels }));
+    const settled = () => new Promise<void>((done) => { onPong = done; socket.send(JSON.stringify({ type: "ping" })); });
+    await settled();
+    got.length = 0;
+    gateway.events.bus.publish(createEvent("pipeline", "stage.changed", {}));
+    const answer = await fetch(`${baseUrl}${episode}/reviews`, {
+      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ anchor: "scene-1", body: "Look." }),
+    });
+    expect(answer.status).toBe(201);
+    await settled();
+    expect(got).toEqual(["thread-created"]);
+    socket.close();
   });
 
   // ── SSE endpoint ──────────────────────────────────────────────────────────
