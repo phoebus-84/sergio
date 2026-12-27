@@ -82,10 +82,10 @@ jobs:
           node-version: "22"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          # The Bun package.json's packageManager names: what a release
-          # publishes is installed by one Bun, whatever is newest that day
-          # (tools/test/checks.test.mjs).
-          bun-version-file: package.json
+          # The Bun package.json's packageManager names, written out: what a
+          # release publishes is installed by one Bun, whatever is newest that
+          # day (tools/test/package-engine.test.mjs fails when they differ).
+          bun-version: "1.2.0"
 
       # A release is checked by starting the engine. A pull request also makes
       # the first render, as the install is measured: that needs FFmpeg.
