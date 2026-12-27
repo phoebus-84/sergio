@@ -19,7 +19,7 @@ import { createHash } from "node:crypto";
 import { closeSync, existsSync, lstatSync, readdirSync, readSync, statSync } from "node:fs";
 import { extname, join, relative, sep } from "node:path";
 import { openIn, ownText, placesOf, putOwn } from "./channel-files.js";
-import { libraryGit } from "./library-git.js";
+import { libraryGit, LOCAL_FOLDERS } from "./library-git.js";
 
 export const MEDIA_LOCK = "media.lock.jsonl";
 
@@ -33,7 +33,7 @@ export const MEDIA_EXTENSIONS = [
 ];
 
 /** Folders never versioned nor locked: what a machine makes for itself. */
-const LOCAL_DIRS = new Set([".git", ".cache", "node_modules"]);
+const LOCAL_DIRS = new Set<string>([".git", ...LOCAL_FOLDERS]);
 
 /** `*.[pP][nN][gG]`: git's ignore rules are case-sensitive on Linux. */
 const anyCase = (ext: string) => `*${[...ext].map((c) => (/[a-z]/.test(c) ? `[${c}${c.toUpperCase()}]` : c)).join("")}`;

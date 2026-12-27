@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initChannelRepo } from "../../src/channel-repo.js";
+import { libraryGit } from "../../src/library-git.js";
 
 /**
  * The engine's git in a channel's repository runs nothing that repository's
@@ -333,6 +334,18 @@ describe("a repository that is not the channel's own", () => {
     refused(/^kits\/own is a repository of its own inside this channel.*Nothing was written/);
   });
 
+  it.each(["node_modules/some-package", ".cache/kit"])("in a folder a machine makes for itself (%s), is let be, and is not looked in", (at) => {
+    put(join(channel(), ".gitignore"), "# it ignores neither\nmedia.lock.jsonl.x\n");
+    git(channel(), "init", "-q");
+    mkdirSync(join(channel(), at), { recursive: true });
+    git(join(channel(), at), "init", "-q");
+    git(join(channel(), at), "config", "core.fsmonitor", program);
+    put(join(channel(), at, "file.txt"), "not the channel's");
+    expect(initChannelRepo(channel(), { commit: true, author: AUTHOR }).commit).not.toBeNull();
+    expect(existsSync(ran)).toBe(false);
+    expect(git(channel(), "ls-tree", "-r", "--name-only", "HEAD")).not.toContain(at.split("/")[0]);
+  });
+
   it.each([[true], [false]])("around the channel, is let be: the channel gets its own, and the other's settings are not read (commit: %s)", (commit) => {
     const outer = join(root, "library");
     git(outer, "init", "-q");
@@ -358,8 +371,104 @@ describe("a repository that is not the channel's own", () => {
   });
 });
 
+describe("a repository is all in the channel's own .git, or is refused as it was found", () => {
+  const outside = () => join(root, "outside");
+  /** Every path below a folder: a file with its bytes, a link with where it leads. */
+  const all = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return [`${path}/`, ...all(path)];
+    return [entry.isFile() ? `${path}: ${readFileSync(path, "latin1")}` : path];
+  }).sort();
+  const refused = (says: RegExp, call = () => void initChannelRepo(channel(), { commit: true, author: AUTHOR })) => {
+    const before = all(root);
+    expect(call).toThrow(says);
+    expect(all(root)).toEqual(before);
+  };
+  const inGit = (...at: string[]) => join(channel(), ".git", ...at);
+  /** A part of the repository, moved elsewhere, and a link to it in its place. */
+  const elsewhere = (at: string) => {
+    const kept = join(outside(), at.replaceAll("/", "-"));
+    if (existsSync(inGit(at))) renameSync(inGit(at), kept);
+    symlinkSync(kept, inGit(at));
+  };
+  beforeEach(() => { mkdirSync(outside()); repository(); });
+
+  it.each(["HEAD", "config", "index", "logs", "logs/HEAD", "logs/refs/heads", "refs", "refs/heads", "objects", "objects/info", "packed-refs", "info", "info/exclude", "COMMIT_EDITMSG"])("with a link at .git/%s", (at) => {
+    elsewhere(at);
+    refused(new RegExp(`^\\.git/${at} is a link, .*Nothing was written\\. Put what it leads to in its place`));
+  });
+
+  it("with a link deep in its objects, whatever their number", () => {
+    const [folder] = readdirSync(inGit("objects")).filter((name) => name.length === 2);
+    const [object] = readdirSync(inGit("objects", folder!));
+    elsewhere(`objects/${folder}/${object}`);
+    refused(/^\.git\/objects\/\w\w\/\w+ is a link/);
+  });
+
+  it("but links among its hooks are let be: none is opened", () => {
+    mkdirSync(inGit("hooks"), { recursive: true });
+    symlinkSync(program, inGit("hooks", "pre-commit"));
+    rmSync(ran, { force: true });
+    expect(initChannelRepo(channel(), { commit: true, author: AUTHOR }).commit).not.toBeNull();
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  it("with a commondir, wherever it leads", () => {
+    git(outside(), "init", "-q");
+    writeFileSync(inGit("commondir"), `${join(outside(), ".git")}\n`);
+    refused(/commondir says that this repository's commits are kept in another.*Nothing was written/);
+  });
+
+  it.each(["ref: refs/../../../outside/x", "ref: refs/heads/../../../x", "ref: refs/heads//x", "ref: refs/heads/", "ref: refs/tags/x", "ref: refs/heads/x.lock", "ref: refs/heads/.x", "ref: refs/heads/a b", "ref:refs/heads/a\nb", "", "0123"])("with a HEAD that is neither a commit nor a branch: %j", (head) => {
+    writeFileSync(inGit("HEAD"), `${head}\n`);
+    refused(/HEAD names no branch and no commit.*Nothing was written/);
+  });
+
+  it("with a branch that stands for no branch; one that stands for a branch is followed", () => {
+    git(channel(), "branch", "-M", "main");
+    git(channel(), "symbolic-ref", "HEAD", "refs/heads/other");
+    writeFileSync(inGit("refs", "heads", "other"), "ref: refs/../../../outside/x\n");
+    refused(/refs\/heads\/other names no branch and no commit/);
+    writeFileSync(inGit("refs", "heads", "other"), "ref: refs/heads/main\n");
+    const { commit } = initChannelRepo(channel(), { commit: true, author: AUTHOR });
+    expect(git(channel(), "rev-parse", "--short", "main").trim()).toBe(commit);
+  });
+
+  it("a HEAD that is a commit, or a branch with parts and none yet, is committed on", () => {
+    git(channel(), "checkout", "-q", "--detach");
+    expect(initChannelRepo(channel(), { commit: true, author: AUTHOR }).commit).not.toBeNull();
+    git(channel(), "symbolic-ref", "HEAD", "refs/heads/a/b-1.x");
+    expect(initChannelRepo(channel(), { commit: true, author: AUTHOR }).commit).not.toBeNull();
+    expect(git(channel(), "branch", "--show-current").trim()).toBe("a/b-1.x");
+  });
+
+  it.each([".git/info/exclude", ".git/info/attributes", ".git/config", ".git/HEAD", "series/.gitignore", "series/.gitattributes"])("with a pipe at %s, which is not waited for", (at) => {
+    rmSync(join(channel(), at), { force: true });
+    mkdirSync(join(channel(), at, ".."), { recursive: true });
+    execFileSync("mkfifo", [join(channel(), at)]);
+    const files = readdirSync(channel());
+    expect(() => initChannelRepo(channel(), { commit: true, author: AUTHOR })).toThrow(new RegExp(`^${at.replaceAll(".", "\\.")} is no file .*Nothing was written`));
+    expect(readdirSync(channel())).toEqual(files);
+  });
+
+  // Only git reads this one: it is stopped at the time given it, whatever the machine is doing, and never answers before.
+  it("with settings that include a pipe: git is waited for so long, and no longer", () => {
+    config("include.path", join(root, "a-pipe"));
+    execFileSync("mkfifo", [join(root, "a-pipe")]);
+    expect(() => libraryGit(channel(), { waitMs: 200 })).toThrow(/^git \S+ did not answer in 0\.2 seconds in .*, and was stopped\. Something it reads gives no answer/);
+  });
+
+  it("with a setting this git does not know, in git's words", () => {
+    config("core.repositoryFormatVersion", "1");
+    config("extensions.sergioDoesNotExist", "true");
+    refused(/unknown repository extension/);
+  });
+});
+
 it("a git of another person's repository stays refused, in git's words", { skip: process.getuid?.() !== 0 }, () => {
   repository();
   execFileSync("chown", ["-R", "65534:65534", channel()]);
+  const before = readdirSync(channel());
   expect(() => initChannelRepo(channel(), { commit: true, author: AUTHOR })).toThrow(/dubious ownership/);
+  expect(readdirSync(channel())).toEqual(before);
 });

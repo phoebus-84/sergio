@@ -35,6 +35,9 @@ const OFF: readonly (readonly [string, string])[] = [
   ...EVENTS.map((event) => [`hook.${event}.enabled`, "false"] as const),
 ];
 
+/** How long one git is waited for: far more than any takes, so that it is said, and not for ever, when what git reads never answers. */
+const WAIT_MS = 10 * 60_000;
+
 type Settings = readonly (readonly [string, string])[];
 
 function environment(dir: string, settings: Settings, more: Record<string, string> = {}): NodeJS.ProcessEnv {
@@ -53,39 +56,54 @@ function environment(dir: string, settings: Settings, more: Record<string, strin
   };
 }
 
-interface Asked { input?: string | Buffer; well?: readonly number[]; more?: Record<string, string>; /** The folder its files are said to be in, when not the channel: asked after another call has found the repository the person's own. */ over?: string }
+interface Asked { input?: string | Buffer; well?: readonly number[]; more?: Record<string, string>; /** The folder its files are said to be in, when not the channel: asked after another call has found the repository the person's own. */ over?: string; waitMs?: number }
 
 /** git's answer, as bytes; it throws git's own words for a status not in `well`. */
-function ask(dir: string, settings: Settings, args: readonly string[], { input, well = [0], more }: Asked = {}): { status: number; stdout: Buffer } {
+function ask(dir: string, settings: Settings, args: readonly string[], { input, well = [0], more, waitMs = WAIT_MS }: Asked = {}): { status: number; stdout: Buffer } {
   const run = spawnSync("git", ["-C", dir, ...args], {
-    env: environment(dir, settings, more), windowsHide: true, maxBuffer: 256 * 1024 * 1024,
+    env: environment(dir, settings, more), windowsHide: true, timeout: waitMs, maxBuffer: 256 * 1024 * 1024,
     stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"], ...(input === undefined ? {} : { input }),
   });
+  const command = args.find((arg) => /^[a-z]/.test(arg));
+  if ((run.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") {
+    throw new Error(`git ${command} did not answer in ${waitMs / 1000} seconds in ${dir}, and was stopped. Something it reads gives no answer: a pipe where a file should be (a file its settings include, or core.excludesFile), or the disk`);
+  }
   // one that ended before it read what it is asked (EPIPE) says why itself
   if (run.error && run.status === null) throw new Error((run.error as NodeJS.ErrnoException).code === "ENOENT" ? "git is not on PATH: install it to make a channel a repository" : `git did not run: ${run.error.message}`);
-  if (run.status === null || !well.includes(run.status)) throw new Error(`git ${args.find((arg) => /^[a-z]/.test(arg))} did not do it in ${dir}: ${run.stderr.toString("utf-8").trim() || `status ${run.status ?? run.signal}`}`);
+  if (run.status === null || !well.includes(run.status)) throw new Error(`git ${command} did not do it in ${dir}: ${run.stderr.toString("utf-8").trim() || `status ${run.status ?? run.signal}`}`);
   return { status: run.status, stdout: run.stdout };
 }
 
 /** Each hook the settings name (a newer git's), off by its name too. */
-function hooks(dir: string): [string, string][] {
-  const { stdout } = ask(dir, OFF, ["config", "--includes", "--null", "--name-only", "--get-regexp", "^hook\\."], { well: [0, 1] });
+function hooks(dir: string, waitMs?: number): [string, string][] {
+  const { stdout } = ask(dir, OFF, ["config", "--includes", "--null", "--name-only", "--get-regexp", "^hook\\."], { well: [0, 1], waitMs });
   // hook.<name>.<key>: the name may hold dots, the key does not
   const names = new Set(stdout.toString("utf-8").split("\0").filter(Boolean).map((key) => key.slice(0, key.lastIndexOf("."))).filter((name) => name.includes(".")));
   return [...names].map((name) => [`${name}.enabled`, "false"]);
 }
 
-/** Refuses a repository the engine does not run git in, before anything is written: `dir` is the channel's folder. */
+/** Folders of a repository no command asked here opens: hooks are off, and the others are of other tools, or other repositories. */
+const NOT_OPENED = new Set(["hooks", "lfs", "annex", "modules"]);
+
+/**
+ * Refuses a repository the engine does not run git in, before anything is
+ * written: `dir` is the channel's folder. What git reads and writes must be in
+ * the channel, in a `.git` that holds all of it.
+ */
 function requireOwn(dir: string): void {
-  let there;
-  try {
-    there = lstatSync(join(dir, ".git"));
-  } catch {
-    there = null;
-  }
+  const own = join(dir, ".git");
+  const there = lstatSync(own, { throwIfNoEntry: false });
   if (there && !there.isDirectory()) {
-    throw new Error(`${join(dir, ".git")} is ${there.isSymbolicLink() ? "a link" : "a file"} that leads to a repository kept elsewhere, and the engine runs git only in a channel that holds its own. Nothing was written. ` +
+    throw new Error(`${own} is ${there.isSymbolicLink() ? "a link" : "a file"} that leads to a repository kept elsewhere, and the engine runs git only in a channel that holds its own. Nothing was written. ` +
       `Move the repository's folder there as .git, or make the commits yourself, with git`);
+  }
+  if (there) {
+    requirePlain(dir, own, true);
+    if (lstatSync(join(own, "commondir"), { throwIfNoEntry: false })) {
+      throw new Error(`${join(own, "commondir")} says that this repository's commits are kept in another, and the engine runs git only in a channel that holds its own. Nothing was written. ` +
+        `Make the commits yourself, with git, or make the channel a repository of its own`);
+    }
+    requireBranch(own);
   }
   const inside = nested(dir, dir);
   if (inside) {
@@ -94,14 +112,62 @@ function requireOwn(dir: string): void {
   }
 }
 
+/**
+ * Refuses a link, a pipe or a device anywhere in a repository's folder but what
+ * is not opened. All of it is walked, objects too, by the names and kinds its
+ * folders list: no file of it is opened nor asked about, so that a large one
+ * costs a listing. A socket is let be: git's own monitor has one there.
+ */
+function requirePlain(dir: string, folder: string, top = false): void {
+  for (const entry of readdirSync(folder, { withFileTypes: true })) {
+    const path = join(folder, entry.name);
+    if (top && NOT_OPENED.has(entry.name)) continue;
+    if (entry.isDirectory()) requirePlain(dir, path);
+    else if (!entry.isFile() && !entry.isSocket()) {
+      throw new Error(`${relative(dir, path).split(sep).join("/")} is ${entry.isSymbolicLink() ? "a link" : "no file (a pipe or a device)"}, and the engine runs git only in a channel whose repository is all in its own .git. Nothing was written. ` +
+        `Put what it leads to in its place, or take it away, and run this again`);
+    }
+  }
+}
+
+/** Whether `ref` is a branch, by git's own rules for its name. */
+const isBranch = (ref: string) => /^refs\/heads\/./.test(ref) && !/[\0-\x20\x7f~^:?*[\\]|\.\.|@\{|\.$/.test(ref) && ref.split("/").every((part) => part !== "" && !part.startsWith(".") && !part.endsWith(".lock"));
+
+/** Refuses a repository whose HEAD is neither a commit nor a branch, nor one that stands for another branch. */
+function requireBranch(own: string): void {
+  const head = join(own, "HEAD");
+  if (!existsSync(head)) return; // git says what it is not
+  let at = "HEAD";
+  for (let follow = 0; follow < 5; follow++) {
+    const file = join(own, ...at.split("/"));
+    if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return; // a branch with no commit, or one of a file of many
+    const says = readFileSync(file, "utf-8").trim();
+    if (/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(says)) return;
+    const to = /^ref:\s*(.*)$/s.exec(says)?.[1] ?? "";
+    // what stands in for HEAD where the branches are kept in tables
+    if (at === "HEAD" && to === "refs/heads/.invalid" && existsSync(join(own, "reftable"))) return;
+    if (!isBranch(to)) break;
+    at = to;
+  }
+  throw new Error(`${join(own, ...at.split("/"))} names no branch and no commit, and the engine commits to nothing else. Nothing was written. Set it with git switch <branch>, and run this again`);
+}
+
+/** Folders a machine makes for itself: never versioned, nor looked in. */
+export const LOCAL_FOLDERS = [".cache", "node_modules"] as const;
+/** What git reads in any folder it lists. */
+const READ_ANYWHERE = new Set([".gitignore", ".gitattributes"]);
+
 /** The first folder below `dir` that holds a `.git`, whatever it is, by its path in the channel. */
 function nested(channel: string, dir: string): string | null {
+  const name = (path: string) => relative(channel, path).split(sep).join("/");
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (entry.name.toLowerCase() === ".git") {
-      if (dir !== channel) return relative(channel, dir).split(sep).join("/");
+      if (dir !== channel) return name(dir);
     } else if (entry.isDirectory()) {
-      const found = nested(channel, join(dir, entry.name));
+      const found = (LOCAL_FOLDERS as readonly string[]).includes(entry.name) ? null : nested(channel, join(dir, entry.name));
       if (found) return found;
+    } else if (READ_ANYWHERE.has(entry.name) && !entry.isFile() && !entry.isSymbolicLink()) {
+      throw new Error(`${name(join(dir, entry.name))} is no file (a pipe or a device), and git would read it. Nothing was written. Move it away, and run this again`);
     }
   }
   return null;
@@ -127,23 +193,25 @@ export interface LibraryGit {
   commit(message: string, files: readonly string[] | "all", author?: { name: string; email: string }): string | null;
 }
 
-/** git in the repository `channelDir` is, or is to be. Throws where the engine does not run it. */
-export function libraryGit(channelDir: string): LibraryGit {
+/** git in the repository `channelDir` is, or is to be. Throws where the engine does not run it, or git does not: nothing is written yet. */
+export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } = {}): LibraryGit {
   const dir = realpathSync(channelDir);
-  const version = /(\d+)\.(\d+)/.exec(ask(dir, [], ["version"]).stdout.toString("utf-8"));
+  const version = /(\d+)\.(\d+)/.exec(ask(dir, [], ["version"], { waitMs }).stdout.toString("utf-8"));
   const [major, minor] = [Number(version?.[1] ?? 0), Number(version?.[2] ?? 0)];
   if (major < LEAST_GIT[0] || (major === LEAST_GIT[0] && minor < LEAST_GIT[1])) {
     throw new Error(`git ${version?.[0] ?? "of an unknown version"} is older than ${LEAST_GIT.join(".")}, the first the engine runs in a library: install a newer one`);
   }
   requireOwn(dir);
   /** With its files the channel's, whatever folder its settings say. */
-  const git = (args: readonly string[], asked: Asked = {}, settings: Settings = []) => ask(dir, [...settings, ...OFF, ...hooks(dir)], [...(asked.over ? ["-C", asked.over, `--git-dir=${join(dir, ".git")}`, `--work-tree=${asked.over}`] : [`--work-tree=${dir}`]), ...args], asked);
+  const git = (args: readonly string[], asked: Asked = {}, settings: Settings = []) => ask(dir, [...settings, ...OFF, ...hooks(dir, waitMs)], [...(asked.over ? ["-C", asked.over, `--git-dir=${join(dir, ".git")}`, `--work-tree=${asked.over}`] : [`--work-tree=${dir}`]), ...args], { waitMs, ...asked });
+  // git's own refusals (whose it is, a setting it does not know) come before a word is written
+  if (existsSync(join(dir, ".git"))) git(["rev-parse", "--git-dir"]);
   const line = (args: readonly string[], asked: Asked = {}, settings: Settings = []) => git(args, asked, settings).stdout.toString("utf-8").trim();
   const at = (path: Buffer) => Buffer.concat([Buffer.from(`${dir}/`), path]);
 
-  /** Every file git does not know and does not ignore, by its path. */
+  /** Every file git does not know and does not ignore, by its path; none of a machine's own folders, nor one half written. */
   function others(): Buffer[] {
-    const { stdout } = git(["ls-files", "-z", "--others", "--exclude-standard"]);
+    const { stdout } = git(["ls-files", "-z", "--others", "--exclude-standard", ...LOCAL_FOLDERS.map((name) => `--exclude=${name}/`), "--exclude=.*.sergio-write"]);
     const paths: Buffer[] = [];
     for (let from = 0, to = stdout.indexOf(0); to >= 0; from = to + 1, to = stdout.indexOf(0, from)) paths.push(stdout.subarray(from, to));
     const repository = paths.find((path) => path.at(-1) === 0x2f);
@@ -193,7 +261,7 @@ export function libraryGit(channelDir: string): LibraryGit {
   }
 
   return {
-    init: () => void ask(dir, OFF, ["init", "-q", "--template="]),
+    init: () => void ask(dir, OFF, ["init", "-q", "--template="], { waitMs }),
     ask: (args, asked) => git(args, asked).stdout.toString("utf-8"),
     commit(message, files, author) {
       const head = git(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { well: [0, 1] }).stdout.toString("utf-8").trim() || null;
