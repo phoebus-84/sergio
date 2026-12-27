@@ -170,6 +170,32 @@ it("draws nothing into a render cache that is a link, wherever it leads, and say
   }
 });
 
+it("puts nothing in place when a folder of the cache became a link while it was drawn, and says which", async () => {
+  const outside = `${dir()}-outside`;
+  mkdirSync(outside, { recursive: true });
+  try {
+    for (const place of [".cache", ".cache/remotion", ".cache/remotion/video"]) {
+      const refused = await renderEpisode(dir(), {
+        episodeRef: REF,
+        render: async (options) => {
+          writeFileSync(options.outputPath, "drawn");
+          rmSync(at(".cache"), { recursive: true, force: true });
+          mkdirSync(at(join(place, "..")), { recursive: true });
+          symlinkSync(outside, at(place), "junction");
+          return { path: options.outputPath, durationSeconds: 1, sizeBytes: 5, hash: sha256("drawn"), kits: [], profile: "x", loudness: null };
+        },
+      }).then(() => null, (error: Error & { code?: string }) => error);
+      expect([refused?.code, refused?.message]).toEqual(["ENGINE_FOLDER", expect.stringMatching(new RegExp(`^${place} became a link, or a file, while it was drawn`))]);
+      expect(existsSync(at("output"))).toBe(false);
+      // It may have been drawn on a machine that is paid for: it is kept aside, and where is said.
+      expect(readFileSync(/ is kept at (.+)$/.exec(refused!.message)![1]!, "utf-8")).toBe("drawn");
+      rmSync(at(".cache"), { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
 it("the engine's record of what is kept of a render names every folder the composer keeps something in", () => {
   const composer = join(import.meta.dirname, "..", "..", "..", "packages", "remotion-composer", "src");
   const kept = readdirSync(composer).filter((name) => name.endsWith(".ts")).flatMap((name) => [...readFileSync(join(composer, name), "utf-8").matchAll(/\b(?:options\.)?cacheDir!?, '([a-z-]+)'/g)].map(([, kind]) => kind));

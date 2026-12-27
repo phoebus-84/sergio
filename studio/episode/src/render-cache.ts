@@ -13,12 +13,31 @@ import { join } from "node:path";
 import { EngineFolderRefused } from "@studio/contracts/src/engine-folder.mjs";
 import { RENDER_CACHE_KINDS, RENDER_CACHES } from "@studio/contracts/src/engine-records.mjs";
 
+const names = (of: keyof typeof RENDER_CACHES) => {
+  const [top, cache] = RENDER_CACHES[of].split("/") as [string, string];
+  return [[top], [top, cache], ...RENDER_CACHE_KINDS.map((kind) => [top, cache, kind])];
+};
+/** The first of the folders that is there and is none: a link or a file, by its place in the episode. */
+const notAFolder = (dir: string, of: keyof typeof RENDER_CACHES) => names(of).find((place) => lstatSync(join(dir, ...place), { throwIfNoEntry: false })?.isDirectory() === false)?.join("/");
+
+/** One of those folders became a link while something was drawn: what was kept meanwhile may be elsewhere, and what was drawn is not to be vouched for. */
+export class RenderCacheMoved extends Error {
+  readonly code = "ENGINE_FOLDER";
+  constructor(readonly place: string) {
+    super(`${place} became a link, or a file, while it was drawn: what was kept of the drawing may be where it leads, and what was drawn is not put in place. Take it away, and render again`);
+    this.name = "RenderCacheMoved";
+  }
+}
+
+/** Asked again once it is drawn, of what `renderCacheOf` answered for: throws RenderCacheMoved. It tells that a folder became a link; it does not keep one from becoming it. */
+export function requireSameCache(dir: string, of: keyof typeof RENDER_CACHES = "render"): void {
+  const place = notAFolder(dir, of);
+  if (place !== undefined) throw new RenderCacheMoved(place);
+}
+
 /** The folder where the renders of the episode at `dir` keep what they draw, or its sections; EngineFolderRefused, in words and by its place in the episode, when a name of it is a link or a file. */
 export function renderCacheOf(dir: string, of: keyof typeof RENDER_CACHES = "render"): string {
-  const [top, cache] = RENDER_CACHES[of].split("/") as [string, string];
-  for (const names of [[top], [top, cache], ...RENDER_CACHE_KINDS.map((kind) => [top, cache, kind])]) {
-    const there = lstatSync(join(dir, ...names), { throwIfNoEntry: false });
-    if (there && !there.isDirectory()) throw new EngineFolderRefused(names.join("/"));
-  }
-  return join(dir, top, cache);
+  const place = notAFolder(dir, of);
+  if (place !== undefined) throw new EngineFolderRefused(place);
+  return join(dir, ...RENDER_CACHES[of].split("/"));
 }

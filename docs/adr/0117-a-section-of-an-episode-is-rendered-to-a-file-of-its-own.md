@@ -113,7 +113,11 @@ that render still is what the shot would give. A section had neither.
    no tool of the agent's. None of these folders is written through a link: a
    render, a layout sheet or a section whose own is one is refused, and says
    which, before anything is drawn and before a machine is paid for. A section
-   does not read the render's through one either.
+   does not read the render's through one either. The folders are looked at again
+   once it is drawn: when one became a link meanwhile, what was drawn is not put in
+   place, and the refusal names it. No route and no tool puts a link at one of
+   them, or on the way to one, whatever it leads to; one that is there may be
+   taken away.
 8. **It is drawn on this machine and costs no money.** It takes no host and no
    rented machine, whatever the library prefers for a render, and its tool says so
    where the library names another. A section on a rented machine is another
@@ -181,6 +185,8 @@ that render still is what the shot would give. A section had neither.
   nor is a folder of the episode that holds it; the episode is still moved and
   deleted whole. To have its room back the folder is taken away on the disk, and
   what it held is made again.
+- The two looks tell that a folder became a link, and do not keep one from
+  becoming it between them.
 - An episode whose `.cache` or `.cache/remotion` was made a link, to keep it on
   another disk, is not rendered until the link is taken away.
 - Until the engine reads an episode's cut, `citedByCut` is null, which says that

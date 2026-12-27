@@ -37,7 +37,7 @@ import { newStepId, placeOutputs, whereUnitIs, withStaging, type ChangeBy } from
 import type { BuildOptions } from "./edit-timeline-builder.js";
 import { decideEditTimeline, requireRenderable, TimelineBuildError, type EpisodeRenderOptions, type TimelineDecision } from "./episode-render.js";
 import { hashAsItReads } from "./file-hash.js";
-import { renderCacheOf } from "./render-cache.js";
+import { renderCacheOf, requireSameCache } from "./render-cache.js";
 import { defaultRenderConcurrency, renderBrowsers, renderSegmentFrames } from "./render-concurrency.js";
 import { isSpecDriven, loadEpisode, sharedRootsOf } from "./series-compile.js";
 import { openStretchDrawer, wrongPicture, type DrawOptions } from "./section-draw.js";
@@ -488,6 +488,9 @@ export async function renderSections(dir: string, options: RenderSectionsOptions
             await note([{ name: attemptName(id), temporary: stage("attempt.json", attempt) }]);
             const made = join(staging, "section.mp4");
             await drawer.draw(part, made, join(staging, `draw-${parts.indexOf(part)}`), (p) => options.onProgress?.((before + p * part.duration) / total, id), signal);
+            // The render's is read too: what is there by a link is not the render's.
+            requireSameCache(dir, "sections");
+            if (renderCache !== null) requireSameCache(dir);
             const wrong = await wrongPicture(made, timeline, part);
             if (wrong) throw new Error(`what was drawn is not the section: ${wrong}`);
             // Drawn from the files the timeline names, as they were read: one changed meanwhile may be in it or not.

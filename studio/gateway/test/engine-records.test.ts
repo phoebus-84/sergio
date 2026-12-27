@@ -477,6 +477,33 @@ describe("the engine's records, refused to the file routes (#264)", () => {
     }
   });
 
+  it("puts no link on the way to what is kept of a render, by a move of it, of a folder that has it, or back from the history", async () => {
+    const { prefix } = LEVELS.episode;
+    const empty = at(...EPISODE, "empty");
+    await fs.mkdir(empty, { recursive: true });
+    const aside = at(...EPISODE, "aside");
+    for (const place of [".cache", ".cache/remotion", ".cache/remotion-sections"]) {
+      await fs.symlink(empty, aside);
+      await both("POST", `${prefix}/move`, { from: "aside", to: place });
+      expect(await fs.readlink(aside)).toBe(empty);
+      await fs.rm(aside);
+    }
+    await fs.mkdir(aside);
+    await fs.symlink(empty, join(aside, "remotion"));
+    await both("POST", `${prefix}/move`, { from: "aside", to: ".cache" });
+    // One that is there goes, and does not come back.
+    await fs.symlink(empty, at(...EPISODE, ".cache"));
+    const gone = await fetch(`${base}${prefix}/files?path=.cache`, { method: "DELETE", headers: auth("operator") });
+    expect([gone.status, await gone.text()]).toEqual([200, expect.any(String)]);
+    const kept = await (await fetch(`${base}${prefix}/revisions?path=.cache`, { headers: auth() })).json();
+    for (const { id } of [...(kept.revisions ?? []), { id: "2026-01-01T00-00-00-000Z__0123456789abcdef" }]) {
+      const back = await fetch(`${base}${prefix}/revisions/restore`, { method: "POST", headers: json("operator"), body: JSON.stringify({ path: ".cache", id }) });
+      expect(back.status).toBeGreaterThanOrEqual(400);
+    }
+    await expect(fs.lstat(at(...EPISODE, ".cache"))).rejects.toThrow();
+    expect(await fs.readdir(empty)).toEqual([]);
+  });
+
   it("lets an episode with what its renders keep be moved, and go, whole", async () => {
     await fs.mkdir(at(...EPISODE, ".cache", "remotion", "segments"), { recursive: true });
     await fs.writeFile(at(...EPISODE, ".cache", "remotion", "segments", "a.mp4"), "drawn");

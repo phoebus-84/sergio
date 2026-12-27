@@ -947,6 +947,11 @@ export async function changedNames(before, after, { strict = false } = {}) {
   if (letGo.late()) await letGo();
   for (const [place, name] of after.names) {
     if (letGo.due()) await letGo();
+    // A link put on the way to what is kept of a render, whatever it leads to: the composer would write there, past the doors. Those of a unit that is put there, or is a link itself, are its own.
+    if (put !== null && name.record === "render-cache" && name.hops.some((hop) => disk.holds(put, hop)) && ![name.level, after.levels.get(name.level).real].some((unit) => disk.holds(put, unit))) {
+      changes.push({ before: undefined, after: name });
+      continue;
+    }
     if (before.names.has(place) && before.levels.has(name.level)) continue;
     const level = after.levels.get(name.level);
     const old = cameFrom(level);

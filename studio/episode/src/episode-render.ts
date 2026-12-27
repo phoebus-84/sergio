@@ -34,7 +34,7 @@ import { requireNotSentBack } from "@studio/contracts/src/spec-hold.mjs";
 import { provenanceBeforeRender } from "./render-provenance.js";
 import { referencesInTimeline } from "./reference-pictures.js";
 import { notWritable } from "./inside.js";
-import { renderCacheOf } from "./render-cache.js";
+import { renderCacheOf, requireSameCache } from "./render-cache.js";
 
 const LABEL = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
@@ -501,6 +501,7 @@ export async function renderEpisode(episodeDir: string, options: EpisodeRenderOp
     result = { ...result, path: outputPath };
     // Drawn, on a machine that may be paid for: whatever fails from here to its placing, it is kept and said (ADR-0088).
     return orRescue(episodeDir, [{ path: outputPath, temporary: madePath }], by, async () => {
+      requireSameCache(episodeDir);
       // Measured beside the audit, which reads the same file: what it finds is reported, and so is not finding out.
       const measuring: Promise<RenderDefects> = measureDefects(madePath, options.signal ? { signal: options.signal } : {}).then(
         (found): RenderDefects => ({ measured: true, findings: defectFindings(found) }),
