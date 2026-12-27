@@ -272,6 +272,13 @@ describe("a master held under its true-peak ceiling as it is encoded (#117)", ()
     expect(await holdMaster(target, { gainDb: 4, truePeak: -5.1 }, 1, once.make)).toMatchObject({ name: 1, limited: false });
   });
 
+  it("aims no lower than FFmpeg's limiter can, whatever the encoder made of a peak", async () => {
+    // FFmpeg 6.1's encoder can put a hard mix's peaks 15 dB over.
+    const m = maker([-16, 14.4], [-16.4, 14], [-16.8, 13]);
+    expect(await holdMaster(target, { gainDb: 4, truePeak: -5.1 }, 3, m.make)).toMatchObject({ name: 3 });
+    expect(m.aims()).toEqual([null, -16.6, -24]);
+  });
+
   it("never takes a level that was on its target off it", async () => {
     // A try that lost the level: the one before it.
     const lower = maker([-16.6, -0.5], [-17.1, -1.2]);

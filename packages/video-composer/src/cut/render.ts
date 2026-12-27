@@ -165,6 +165,8 @@ const soundEncoding = (quality: "preview" | "final"): string[] => ["-c:a", "aac"
 const PEAK_TRIES = 4;
 /** How far under the ceiling the limiter first aims, dB: the encoder adds about as much. */
 const ENCODE_HEADROOM = 0.5;
+/** The lowest FFmpeg's limiter can aim, dB: it takes no limit under 0.0625. */
+const LOWEST_AIM = -24;
 /** How far from its target a level may be, LU: an audit allows one, and reads it with its own rounding. */
 const LEVEL_WITHIN = 0.9;
 
@@ -204,7 +206,7 @@ export async function holdMaster<T extends MadeMaster>(
   }
   let last = best;
   for (let made = 1; made < tries && over(last) > 0; made++) {
-    aim = (last.limited ? aim : target.truePeak) - over(last) - 0.2;
+    aim = Math.max(LOWEST_AIM, (last.limited ? aim : target.truePeak) - over(last) - 0.2);
     say(`the encoded sound peaks at ${last.loudness.truePeak} dBTP, over ${target.truePeak}: limited lower`);
     last = { ...await make([gain, ...limiter(aim)]), limited: true };
     if (off(last) > LEVEL_WITHIN) break;
