@@ -36,9 +36,13 @@ decisions apart, and to check them without holding each other's key.
 4. **One spelling, one group.** A key and a signature have one spelling each. A key
    is a point of the curve's prime-order group; any other is refused wherever a
    signature is checked, since a signature under it does not say who made it.
-5. **Only an operator key as the gateway makes one**, 32 random bytes in base64url,
-   gives a person's key. A public key or a signature lets anybody try guesses at
-   the key behind it, and a short one, thought up by somebody, can be guessed. A
+5. **Not every operator key gives a person's key.** What is asked of one: 43
+   characters of base64url that spell 32 bytes, in their one spelling, with more than
+   10 different characters among them. The gateway makes its own of 32 random bytes,
+   which passes. That a key set by hand is random is not known: only that it is not
+   short, nor of a few characters repeated. A public key or a signature lets anybody
+   try guesses at the key behind it, and a short one, thought up by somebody, can be
+   guessed. A
    person with such a key lets the gateway make one: it does when it starts and the
    key's file is not there. The gateway goes on working with a key set by hand, and
    signs and checks decisions with it as before.

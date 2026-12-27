@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import path from "node:path";
 import { signReceipt, verifyReceipt } from "../src/receipt.mjs";
-import { isPersonKey, personKeyOf, signAs, verifyAs } from "../src/person-key.mjs";
+import { rememberedKeys, isPersonKey, personKeyOf, signAs, verifyAs } from "../src/person-key.mjs";
 
 // Made for this file, and used nowhere else.
 const VECTORS = [
@@ -111,6 +111,16 @@ describe("a person's key", () => {
     // No point of the curve at all: half of what is spelled as a key.
     assert.equal(isPersonKey(Buffer.from([2, ...Array(31).fill(0)]).toString("base64url")), false);
     for (let i = 0; i < 20; i++) assert.ok(isPersonKey(personKeyOf(mine())));
+  });
+
+  it("is remembered once found to be one, the last 256 and no more", () => {
+    const keys = Array.from({ length: 257 }, () => personKeyOf(mine()));
+    for (const key of keys) assert.ok(isPersonKey(key));
+    assert.equal(rememberedKeys().length, 256);
+    assert.deepEqual(rememberedKeys(), keys.slice(1));
+    for (const other of [respelled(keys[1]), MIXED[0][0], "", null]) assert.equal(isPersonKey(other), false);
+    assert.deepEqual(rememberedKeys(), keys.slice(1));
+    assert.ok(isPersonKey(keys[0]));
   });
 
   it("has one spelling", () => {

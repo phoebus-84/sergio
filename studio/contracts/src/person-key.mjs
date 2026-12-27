@@ -89,10 +89,12 @@ function isInTheGroup(bytes) {
 /** Keys found to be of the group, the last ones: it takes a few milliseconds to tell, and a journal has many lines of few people. */
 const found = new Set();
 const MOST_FOUND = 256;
+/** Those remembered now, the oldest first: for its test. */
+export const rememberedKeys = () => [...found];
 
 function privateKeyOf(operatorKey) {
   if (!isAsMade(operatorKey)) {
-    throw new Error("A person's key is made only of an operator key like those the gateway makes: 43 characters of base64url, 32 random bytes. This one is not. The gateway makes one when it starts and its key's file is not there; decisions signed with the key before it are then to be made again");
+    throw new Error("A person's key is made only of an operator key like those the gateway makes: 43 characters of base64url that spell 32 bytes, and not a few of them repeated. This one is not. The gateway makes one when it starts and its key's file is not there; decisions signed with the key before it are then to be made again");
   }
   const seed = Buffer.from(hkdfSync("sha256", operatorKey, "", DERIVED_FOR, 32));
   return createPrivateKey({ key: Buffer.concat([PRIVATE_KEY_DER, seed]), format: "der", type: "pkcs8" });
