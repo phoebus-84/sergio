@@ -19,6 +19,7 @@ import { engineRecordIn } from "@studio/contracts/src/engine-records.mjs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { musicReadiness } from "@studio/episode";
+import { createCharacter } from "@studio/cast";
 import { createFilm, createScene, createShot, editCut, filmUnit, readFootage, shotUnit, undoCut } from "@studio/film";
 import { applyStyle, listStyles } from "@studio/style";
 import { reserveSpend } from "@studio/contracts/src/budget.mjs";
@@ -260,6 +261,15 @@ describe("a route that writes a unit's files, asked while the agent's turn is op
       }
     });
   }
+
+  it("PUT …/cast/:role: a person's cast of the film is not the agent's, and is in the film's journal once", async () => {
+    const s = await studio();
+    createCharacter(s.root, ["tide"], { id: "keeper", name: "Keeper" });
+    const { changed, agents } = await during(s, FILM, () => s.ask("person", "PUT", "/api/channels/tide/cast/host", { character: "keeper", expectedRevision: null }));
+    expect([changed, agents]).toEqual([["cast.yaml"], []]);
+    const lines = readFileSync(join(s.film, "journal/events.jsonl"), "utf-8").trim().split("\n").map((line) => JSON.parse(line)).filter(({ data }) => data?.path === "cast.yaml");
+    expect(lines.map(({ type, actor }) => [type, actor])).toEqual([["file-changed", "human"]]);
+  });
 
   it("POST …/cut/accept: a person's record of the cut is not the agent's, whose change of the cut is", async () => {
     const s = await studio();
