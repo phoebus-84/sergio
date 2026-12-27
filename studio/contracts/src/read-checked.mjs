@@ -7,7 +7,9 @@
 // @studio/episode.
 // ---------------------------------------------------------------------------
 
-import { constants as fsConstants } from "node:fs";
+import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { NotRegularFile } from "./disk.mjs";
+import { FileTooLarge } from "./regular-file.mjs";
 import { open, readlink, stat } from "node:fs/promises";
 import { PATH_LINK_ESCAPE, isWithin, realPlaceWithin } from "./path-guard.mjs";
 import { PathRefused } from "./write-place.mjs";
@@ -90,5 +92,68 @@ export async function readCheckedFile(root, resolved, options = {}) {
     return bytes.subarray(0, at);
   } finally {
     await handle.close();
+  }
+}
+
+/** A link whose target is not there: what it names is not a file that is missing. */
+export class LinkToNothing extends Error {
+  constructor(at) {
+    super(`Path "${at}" is a link that leads to nothing`);
+    this.name = "LinkToNothing";
+    this.code = "LINK_TO_NOTHING";
+  }
+}
+
+/**
+ * The bytes of the file at `file`, which must really be inside `root`, for code
+ * that cannot wait: opened first, and judged by what was opened, so that no name
+ * changed meanwhile has another file read. A link that stays inside is followed;
+ * one that leads out throws PathRefused, one that leads nowhere LinkToNothing,
+ * what is no regular file NotRegularFile, and a file longer than `maxBytes`
+ * FileTooLarge, unread. A `root` that is a link is where it leads.
+ *
+ * Held as `readCheckedFile` holds an open file: on Linux by the kernel's own
+ * place of it, whatever folder on the way was changed; elsewhere by the file now
+ * at that place being the one opened.
+ */
+export function readCheckedFileSync(root, file, { maxBytes = Infinity, kernelPlace = true, beforeOpen } = {}) {
+  const refuse = (why) => new PathRefused(`Path "${file}" ${why}`, PATH_LINK_ESCAPE);
+  const realRoot = realpathSync(root);
+  let real;
+  try {
+    real = realpathSync(file);
+  } catch (error) {
+    if (error.code === "ENOENT" && lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) throw new LinkToNothing(file);
+    throw error;
+  }
+  if (!isWithin(realRoot, real)) throw refuse("leads out of its level");
+  beforeOpen?.();
+  let fd;
+  try {
+    fd = openSync(real, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0));
+  } catch (error) {
+    if (error.code === "ELOOP") throw refuse("became a link as it was read");
+    throw error.code === "ENXIO" ? new NotRegularFile(file) : error;
+  }
+  try {
+    const opened = fstatSync(fd, { bigint: true });
+    if (!opened.isFile()) throw new NotRegularFile(file);
+    let kernel = null;
+    if (kernelPlace && process.platform === "linux") {
+      try {
+        kernel = readlinkSync(`/proc/self/fd/${fd}`).replace(/ \(deleted\)$/, "");
+      } catch { /* no /proc here: by the path, below */ }
+    }
+    if (kernel === null) {
+      let there = null;
+      try {
+        if (isWithin(realRoot, realpathSync(real))) there = statSync(real, { bigint: true });
+      } catch { /* it is gone: not the one opened */ }
+      if (there?.dev !== opened.dev || there?.ino !== opened.ino) throw refuse("was not, when opened, the file found inside its level");
+    } else if (!isWithin(realRoot, kernel)) throw refuse("was, when opened, outside its level");
+    if (opened.size > BigInt(maxBytes === Infinity ? Number.MAX_SAFE_INTEGER : maxBytes)) throw new FileTooLarge(Number(opened.size), maxBytes);
+    return readFileSync(fd);
+  } finally {
+    closeSync(fd);
   }
 }

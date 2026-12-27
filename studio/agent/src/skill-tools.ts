@@ -91,7 +91,7 @@ export function registerSkillTools(pi: ExtensionAPI): void {
     name: "pva_gather_context",
     label: "Gather Context",
     description:
-      "Gather the current production context for an episode: pipeline state, budget, staleness, review threads. Injects a compact summary for the model.",
+      "Gather the current production context for an episode: pipeline state, budget, staleness, review threads, and how it is meant to be made. Injects a compact summary for the model.",
     parameters: Type.Object({
       channel: Type.String({ description: "Channel slug" }),
       series: Type.String({ description: "Series slug" }),

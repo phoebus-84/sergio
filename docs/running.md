@@ -117,7 +117,10 @@ Any result that is still kept is put back in place with its record, by the agent
 - **Workspace:** `pva_channels`, `pva_series`, `pva_episodes`,
   `pva_episode_detail`, `pva_create_channel`, `pva_create_series`,
   `pva_create_episode`, `pva_create_source`, `pva_sources`,
-  `pva_gather_context`.
+  `pva_gather_context`; `pva_approach`, how an episode, or its series, is
+  meant to be made, and `pva_set_approach`, which changes it: an `episode` or a `series` that is no name is refused,
+  `bad-unit` (`UNIT_NAME` where the name could be a path), and one that is not there, `no-unit`
+  ([ADR-0119](adr/0119-a-series-says-how-it-is-made-and-an-episode-corrects-it.md)).
 - **Research:** `pva_add_research_source`, `pva_research_sources`,
   `pva_citations`, `pva_search_reference_pictures`,
   `pva_save_reference_picture`, `pva_reference_pictures`: what informs a film
