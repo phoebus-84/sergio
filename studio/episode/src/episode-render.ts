@@ -34,6 +34,7 @@ import { requireNotSentBack } from "@studio/contracts/src/spec-hold.mjs";
 import { provenanceBeforeRender } from "./render-provenance.js";
 import { referencesInTimeline } from "./reference-pictures.js";
 import { notWritable } from "./inside.js";
+import { renderCacheOf } from "./render-cache.js";
 
 const LABEL = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
@@ -466,6 +467,7 @@ export async function renderEpisode(episodeDir: string, options: EpisodeRenderOp
   const by = { ...options.by, correlationId: options.by?.correlationId ?? newStepId() };
   // Refused before anything is written: not even a rebuilt timeline.
   const provenance = requireRenderable(episodeDir, options, decision);
+  const cacheDir = renderCacheOf(episodeDir);
   const current = { ...decision, warnings: [...decision.warnings, ...provenance] };
 
   const outputDir = join(episodeDir, "output");
@@ -489,7 +491,7 @@ export async function renderEpisode(episodeDir: string, options: EpisodeRenderOp
         assetRoot: episodeDir,
         sharedRoots: sharedRootsOf(episodeDir),
         kits: libraryKitsOf(episodeDir, options),
-        cacheDir: join(episodeDir, ".cache", "remotion"),
+        cacheDir,
         concurrency,
         browsers: renderBrowsers({ concurrency, env }),
         ...(segmentFrames !== undefined ? { segmentFrames } : {}),

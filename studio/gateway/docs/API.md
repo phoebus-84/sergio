@@ -1014,10 +1014,10 @@ making, which no listing shows), anything in a unit's `.cache/turns`
 removed then) or `journal/turns` (`turns` too), anything in a unit's
 `.cut/history` (`cut-history`: the cuts an undo puts back, ADR-0112), anything
 in an episode's `.cut/sections` (`sections`: what each file of its sections was
-made from) or in its `.cache/remotion/segments` and
-`.cache/remotion-sections/segments` (`segments`: what its renders are joined
-from, ADR-0117; the room they take is had back by taking the folder away on the
-disk), and anything in a project's `.cache/media` (`media-copies`: what is measured of
+made from), in its `.cache/remotion` or its `.cache/remotion-sections`
+(`render-cache`: what its renders are made from without being drawn again,
+ADR-0117; the room it takes is had back by taking the folder away on the disk),
+and anything in a project's `.cache/media` (`media-copies`: what is measured of
 its files, and their proxies, ADR-0111; a person drops either with
 `POST {unit}/space/free`, and a project's `.cache` that holds any is removed by
 hand). Reading them stays. A folder that holds one is refused too,

@@ -25,10 +25,10 @@
 import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { drawingCodeHash, EditTimelineSchema, type EditTimeline } from "@av/remotion-composer";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
-import { SECTION_RECORDS_DIR, SECTIONS_DIR, SECTIONS_HELD, SEGMENTS_DIRS, sectionsHold } from "@studio/contracts/src/engine-records.mjs";
+import { SECTION_RECORDS_DIR, SECTIONS_DIR, SECTIONS_HELD, sectionsHold } from "@studio/contracts/src/engine-records.mjs";
 import { engineFolder, makeEngineFolder } from "@studio/contracts/src/engine-folder.mjs";
 import { FilesBusyError, isNameHeld, withNameHeld } from "@studio/contracts/src/file-locks.mjs";
 import { putMade, takeAway } from "@studio/contracts/src/guarded-write.mjs";
@@ -37,6 +37,7 @@ import { newStepId, placeOutputs, whereUnitIs, withStaging, type ChangeBy } from
 import type { BuildOptions } from "./edit-timeline-builder.js";
 import { decideEditTimeline, requireRenderable, TimelineBuildError, type EpisodeRenderOptions, type TimelineDecision } from "./episode-render.js";
 import { hashAsItReads } from "./file-hash.js";
+import { renderCacheOf } from "./render-cache.js";
 import { defaultRenderConcurrency, renderBrowsers, renderSegmentFrames } from "./render-concurrency.js";
 import { isSpecDriven, loadEpisode, sharedRootsOf } from "./series-compile.js";
 import { openStretchDrawer, wrongPicture, type DrawOptions } from "./section-draw.js";
@@ -49,8 +50,6 @@ const API_VERSION = "studio.video/v1alpha1";
 const FORMAT = 1;
 const FOLDER = SECTIONS_DIR.split("/");
 const RECORDS = SECTION_RECORDS_DIR.split("/");
-/** Where the segments drawn for the episode's render are kept, and for its sections: the engine's to write. */
-const CACHES = { render: SEGMENTS_DIRS[0].split("/"), sections: SEGMENTS_DIRS[1].split("/") };
 /** A record is small: what is larger is none. */
 const MOST_RECORD = 16 * 1024 * 1024;
 
@@ -355,6 +354,15 @@ export async function readSections(dir: string, options: Pick<BuildOptions, "epi
 
 /** Another process makes sections of the same episode: nothing was begun. */
 export class SectionsBusy extends FilesBusyError {
+/** What `of` answers, or null where it is refused: what is not to be read is as if it were not there. */
+function readable<T>(of: () => T): T | null {
+  try {
+    return of();
+  } catch {
+    return null;
+  }
+}
+
   constructor(unit: string) {
     super(`sections of ${unit} are being rendered already: nothing was started. Ask again once that has ended`);
     this.name = "SectionsBusy";
@@ -430,10 +438,10 @@ export async function renderSections(dir: string, options: RenderSectionsOptions
       const records = await makeEngineFolder(dir, ...RECORDS);
       await makeEngineFolder(dir, ...FOLDER);
       // The segments drawn for the sections, and the render's, which are read: neither through a link.
-      const cacheDir = dirname(await makeEngineFolder(dir, ...CACHES.sections));
-      const renderSegments = await engineFolder(dir, ...CACHES.render).catch(() => null);
+      const cacheDir = renderCacheOf(dir, "sections");
+      const renderCache = readable(() => renderCacheOf(dir));
       const drawer = openStretchDrawer({
-        timeline, assetRoot: dir, sharedRoots: sharedRootsOf(dir), kits: library, renderCache: renderSegments && dirname(renderSegments), cacheDir,
+        timeline, assetRoot: dir, sharedRoots: sharedRootsOf(dir), kits: library, renderCache, cacheDir,
         step: renderSegmentFrames({ fps: timeline.fps, env }) ?? timeline.fps, concurrency, browsers: renderBrowsers({ concurrency, env }), ...(options.open ? { open: options.open } : {}),
       });
       /** The engine's own notes, made in `.making` and given their names in one go: by a look at the library taken for it, through no link. */

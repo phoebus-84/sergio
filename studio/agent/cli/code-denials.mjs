@@ -45,10 +45,10 @@ const RESEARCH_RECORDS = ["references/*.reference.json", "research/sources/*.jso
 
 /**
  * The records of what each file of an episode's sections was made from
- * (ADR-0117), and the segments an episode's renders are joined from: the
- * engine's alone to write, or a section could be said to be what it is not.
+ * (ADR-0117), and what is kept of an episode's renders for the next ones: the
+ * engine alone writes them.
  */
-const SECTION_RECORDS = [".cut/sections/**", ".cache/remotion/segments/**", ".cache/remotion-sections/segments/**"];
+const SECTION_RECORDS = [".cut/sections/**", ".cache/remotion/**", ".cache/remotion-sections/**"];
 
 /** Permission rules that keep the host's own edit tools off research's records, and off the sections'. A shell is not held by them. */
 export function recordDenials(library) {
@@ -62,9 +62,9 @@ export function isResearchRecord(path) {
   return RECORD.test(path.replaceAll("\\", "/"));
 }
 
-/** Whether a path relative to a library is one of the records of an episode's sections, or of the segments they are made from. */
+/** Whether a path relative to a library is one of the records of an episode's sections, or of what is kept of its renders. */
 export function isSectionRecord(path) {
-  return /(^|\/)(\.cut\/sections|\.cache\/remotion(-sections)?\/segments)\/./i.test(path.replaceAll("\\", "/"));
+  return /(^|\/)(\.cut\/sections|\.cache\/remotion(-sections)?)\/./i.test(path.replaceAll("\\", "/"));
 }
 
 function isDirectory(path) {

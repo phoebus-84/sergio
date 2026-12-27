@@ -525,13 +525,14 @@ describe("a section no file can be named after", () => {
 it("draws nothing into a cache that is a link, wherever it leads", async () => {
   const outside = `${root}-outside`;
   try {
-    for (const names of [[".cache"], [".cache", "remotion-sections"], [".cache", "remotion-sections", "segments"]]) {
+    for (const names of [[".cache"], [".cache", "remotion-sections"], [".cache", "remotion-sections", "segments"], [".cache", "remotion-sections", "video"]]) {
       rmSync(at(".cache"), { recursive: true, force: true });
       mkdirSync(join(outside, "segments"), { recursive: true });
       mkdirSync(at(...names.slice(0, -1)), { recursive: true });
       symlinkSync(outside, at(...names), "junction");
       const before = all();
-      await expect(render({ sections: ["cat"], force: true }), names.join("/")).rejects.toMatchObject({ code: "ENGINE_FOLDER" });
+      const refused = await render({ sections: ["cat"], force: true }).then(() => null, (error: Error & { code?: string }) => error);
+      expect([refused?.code, refused?.message], names.join("/")).toEqual(["ENGINE_FOLDER", expect.stringMatching(new RegExp(`^${names.join("/")} is not a folder of its own`))]);
       expect(filesBelow(outside)).toEqual({});
       expect(all()).toEqual(before);
     }
@@ -559,6 +560,17 @@ describe("what holds a render of the episode holds this one", () => {
     expect(await render()).toMatchObject({ rendered: [], kept: ["opening", "cup", "cat"] });
   });
   it("and another process at work on its sections", async () => {
+it("keeps what it draws in a cache of the sections' own, and nothing in the render's", async () => {
+  put(at(".cache", "remotion", "segments", `${"a".repeat(64)}.mp4`), "the render's");
+  const before = filesBelow(at(".cache", "remotion"));
+  const fake = fakeSegments();
+  await render({ force: true }, fake);
+  // Whole segments and ends alike.
+  expect(fake.drawn.length).toBeGreaterThan(6);
+  expect([...new Set(fake.drawn.map(({ cacheDir }) => cacheDir))]).toEqual([at(".cache", "remotion-sections")]);
+  expect(filesBelow(at(".cache", "remotion"))).toEqual(before);
+});
+
     const before = all();
     const { realpathSync } = await import("node:fs");
     await withNameHeld(root, `sections of ${realpathSync(dir())}`, async () => {

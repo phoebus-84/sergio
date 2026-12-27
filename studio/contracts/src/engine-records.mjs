@@ -51,11 +51,11 @@
 //                   last render (episode sections.ts, ADR-0117): one written by
 //                   another would have a stale section said to be current. The
 //                   files themselves are the episode's, `output/sections/`.
-//   segments        `<episode>/.cache/remotion/segments/…` and
-//                   `.cache/remotion-sections/segments/…`: what the episode's
-//                   render, and its sections' (ADR-0117), are joined from
-//                   without being drawn again. The composer writes them. The rest
-//                   of those two folders is anyone's to remove.
+//   render-cache    `<unit>/.cache/remotion/…` and `.cache/remotion-sections/…`:
+//                   what an episode's render, its layout sheet and its sections'
+//                   (ADR-0117) take without drawing it again: segments, the whole
+//                   picture, the sound mixed and levelled, stills. The composer
+//                   writes them. Taken away on the disk, it is made again.
 //   steps           `<unit>/journal/steps/…`: what a step of several files is
 //                   about to do, there until it is made whole (step-record.mjs,
 //                   ADR-0106): a step a process was stopped in is finished from it.
@@ -126,8 +126,11 @@ export const sectionsHold = (dir) => `sections of ${dir}`;
 /** How it is held: nothing there is paid for, so it is free as soon as its process is gone. */
 export const SECTIONS_HELD = Object.freeze({ freedWhenGone: true });
 
-/** The folders of an episode where the segments drawn for its render are kept, and those drawn for its sections (the composer's cached-render.ts, episode section-draw.ts). */
-export const SEGMENTS_DIRS = Object.freeze([".cache/remotion/segments", ".cache/remotion-sections/segments"]);
+/** The folders of an episode where what is drawn for its render is kept, and for its sections (the composer's render cache; episode render-cache.ts). */
+export const RENDER_CACHES = Object.freeze({ render: ".cache/remotion", sections: ".cache/remotion-sections" });
+/** What each has: a folder for each kind of thing kept. Named, so that one kept elsewhere through a link is the engine's there too. */
+export const RENDER_CACHE_KINDS = Object.freeze(["segments", "video", "audio", "loudness", "stills"]);
+const RENDER_CACHE_DIRS = Object.values(RENDER_CACHES).flatMap((dir) => [dir, ...RENDER_CACHE_KINDS.map((kind) => `${dir}/${kind}`)]);
 
 /** The folder of a unit's steps under way, or left undone (step-record.mjs). */
 export const STEPS_DIR = "journal/steps";
@@ -159,7 +162,7 @@ const names = (relative) => relative.split(/[\\/]/).filter(Boolean);
 /** `reviews/references`: a reference's snapshot is anything below it, the folder of one included. */
 const SNAPSHOT = names(REFERENCE_SNAPSHOT_DIR);
 
-const FOLDERS = [["turns", names(TURNS_DIR)], ["turns", ["journal", "turns"]], ["steps", names(STEPS_DIR)], ["media-copies", names(MEDIA_COPIES_DIR)], ["cut-history", names(CUT_HISTORY_DIR)], ["sections", names(SECTION_RECORDS_DIR)], ...SEGMENTS_DIRS.map((dir) => ["segments", names(dir)])];
+const FOLDERS = [["turns", names(TURNS_DIR)], ["turns", ["journal", "turns"]], ["steps", names(STEPS_DIR)], ["media-copies", names(MEDIA_COPIES_DIR)], ["cut-history", names(CUT_HISTORY_DIR)], ["sections", names(SECTION_RECORDS_DIR)], ...Object.values(RENDER_CACHES).map((dir) => ["render-cache", names(dir)])];
 
 /** Each record by its last names; `*` is any one name, `*.json` any name so ending. */
 const BY_TAIL = [
@@ -254,7 +257,7 @@ export const RECORD_FILES = Object.freeze({ journal: JOURNAL_RELATIVE_PATH, "age
 
 /** Those that are a folder of a level, with all it holds, by their place in it. */
 export const RECORD_FOLDERS = Object.freeze([
-  ["turns", TURNS_DIR], ["turns", "journal/turns"], ["steps", STEPS_DIR], ["media-copies", MEDIA_COPIES_DIR], ["cut-history", CUT_HISTORY_DIR], ["sections", SECTION_RECORDS_DIR], ...SEGMENTS_DIRS.map((dir) => ["segments", dir]), ["revisions", REVISIONS_DIR], ["locks", LOCKS_DIR],
+  ["turns", TURNS_DIR], ["turns", "journal/turns"], ["steps", STEPS_DIR], ["media-copies", MEDIA_COPIES_DIR], ["cut-history", CUT_HISTORY_DIR], ["sections", SECTION_RECORDS_DIR], ...RENDER_CACHE_DIRS.map((dir) => ["render-cache", dir]), ["revisions", REVISIONS_DIR], ["locks", LOCKS_DIR],
   ["staging", STAGING_DIR], ["requests", REQUESTS_DIR], ["reference-snapshot", SNAPSHOT.join("/")],
 ]);
 

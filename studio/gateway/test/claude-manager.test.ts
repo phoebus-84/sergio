@@ -585,7 +585,7 @@ describe("what the agent runs with", () => {
     const options = manager.sdkOptions(SLUG, "/tmp/state");
     const deny = (options.settings as { permissions: { deny: string[] } }).permissions.deny;
     const library = existsSync("/lib") ? realpathSync("/lib") : "/lib";
-    expect(deny).toEqual(["Edit(//repo/**)", ...["references/*.reference.json", "research/sources/*.json", ".revisions/references/**", ".cut/sections/**", ".cache/remotion/segments/**", ".cache/remotion-sections/segments/**"].map((record) => `Edit(/${library}/**/${record})`)]);
+    expect(deny).toEqual(["Edit(//repo/**)", ...["references/*.reference.json", "research/sources/*.json", ".revisions/references/**", ".cut/sections/**", ".cache/remotion/**", ".cache/remotion-sections/**"].map((record) => `Edit(/${library}/**/${record})`)]);
   });
 
   it("gives the agent and its pva server the gateway's address and token", () => {

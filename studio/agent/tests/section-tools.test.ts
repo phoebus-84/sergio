@@ -122,8 +122,8 @@ describe("pva_render_sections", () => {
   });
 });
 
-it("no tool puts, or takes away, a file among the segments an episode's renders are made from, nor among the records", async () => {
-  for (const folder of [".cache/remotion/segments", ".cache/remotion-sections/segments", ".cut/sections"]) {
+it("no tool puts, or takes away, a file in what is kept of an episode's renders, nor among the records", async () => {
+  for (const folder of [...["segments", "video", "audio", "loudness", "stills"].flatMap((kind) => [`.cache/remotion/${kind}`, `.cache/remotion-sections/${kind}`]), ".cut/sections"]) {
     const [entry, fresh] = [`${folder}/${"a".repeat(64)}.mp4`, `${folder}/${"b".repeat(64)}.mp4`];
     mkdirSync(join(dir(), folder), { recursive: true });
     writeFileSync(join(dir(), entry), "drawn");
@@ -141,8 +141,8 @@ it("what a section's file was made from is off the producer's own edit tools", (
     expect(blockedEdit({ toolName: "write", path: join(dir(), ".cut", "sections", name), cwd: root, library: root })).toMatch(/only the engine writes there\. pva_render_sections/);
   }
   for (const cache of ["remotion", "remotion-sections"]) {
-    expect(recordDenials(library)).toContain(`Edit(//work/library/**/.cache/${cache}/segments/**)`);
-    expect(blockedEdit({ toolName: "write", path: join(dir(), ".cache", cache, "segments", "a.mp4"), cwd: root, library: root })).toMatch(/only the engine writes there/);
+    expect(recordDenials(library)).toContain(`Edit(//work/library/**/.cache/${cache}/**)`);
+    expect(blockedEdit({ toolName: "write", path: join(dir(), ".cache", cache, "video", "a.mp4"), cwd: root, library: root })).toMatch(/only the engine writes there/);
   }
   expect(blockedEdit({ toolName: "write", path: join(dir(), "output", "notes.md"), cwd: root, library: root })).toBeNull();
   expect(readFileSync(join(dir(), "episode-spec.json"), "utf-8")).toContain("poetry-short");

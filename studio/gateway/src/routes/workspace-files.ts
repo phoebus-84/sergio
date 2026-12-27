@@ -272,12 +272,12 @@ const RECORD_NAMES: Record<RecordHit["record"], string> = {
   "media-copies": "in the folder of what is measured of the files and of their light copies",
   "cut-history": "in the folder of the cuts that a unit's cut replaced, which an undo puts back",
   sections: "in the folder where what each file of an episode's sections was made from is recorded",
-  segments: "in the folder of the segments drawn for an episode, which its renders are made from",
+  "render-cache": "in the folder of what is kept of an episode's renders, which the next ones are made from",
 };
 
 /** What a person can do instead, where there is something: said after the refusal. */
 const RECORD_WAY_OUT: Partial<Record<RecordHit["record"], string>> = {
-  segments: " To have their room back, take the folder away on the disk, outside the application: they are drawn again when they are missing, for no money.",
+  "render-cache": " To have its room back, take the folder away on the disk, outside the application: what it holds is made again when it is missing, for no money.",
   "reference-source": " While the reference stands, its episode is not renamed, moved or deleted either; the operator withdraws the reference first (`vpr reference withdraw`), and the render is the episode's again.",
 };
 
