@@ -490,6 +490,13 @@ describe("a repository that is not the channel's own", () => {
     refused(/\.git is a link that leads to a repository kept elsewhere/);
   });
 
+  it("inside the channel, its .git spelled in other letters, is refused too", () => {
+    repository();
+    git(channel(), "init", "-q", join("kits", "own"));
+    renameSync(join(channel(), "kits", "own", ".git"), join(channel(), "kits", "own", ".GIT"));
+    refused(/^kits\/own is a repository of its own/);
+  });
+
   it("inside the channel, is refused, and named", () => {
     repository();
     mkdirSync(join(channel(), "kits", "own"), { recursive: true });

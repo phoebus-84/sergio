@@ -16,7 +16,7 @@
 // ---------------------------------------------------------------------------
 
 import { spawnSync } from "node:child_process";
-import { closeSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, type Dirent } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { openIn } from "./channel-files.js";
 
@@ -104,12 +104,41 @@ function requireOwn(dir: string): void {
       throw new Error(`${join(own, "commondir")} says that this repository's commits are kept in another, and the engine runs git only in a channel that holds its own. Nothing was written. ` +
         `Make the commits yourself, with git, or make the channel a repository of its own`);
     }
+    requireHere(dir, own);
     requireBranch(own);
   }
   const inside = nested(dir, dir);
   if (inside) {
     throw new Error(`${inside} is a repository of its own inside this channel, and git would follow that one's settings too. Nothing was written. ` +
       `Move it out of the channel, or take its .git away if its files are the channel's, and run this again`);
+  }
+}
+
+/** Refuses a repository whose settings, or whose objects' own list, keep a part of it elsewhere. */
+function requireHere(dir: string, own: string): void {
+  const config = join(own, "config");
+  if (existsSync(config)) {
+    // That file alone, read by git with no repository: what it says is not followed. A later value does not take an earlier one back here.
+    const { stdout } = ask(dir, OFF, ["config", "--file", config, "--null", "--get-regexp", "^extensions\\."], { well: [0, 1], more: { GIT_DIR: join(own, "none") } });
+    if (stdout.toString("utf-8").split("\0").some((row) => row.slice(row.indexOf("\n") + 1).includes("://"))) {
+      throw new Error(`${config} says that this repository's branches or objects are kept elsewhere (an address in [extensions]), and the engine runs git only in a channel that holds its own. Nothing was written. ` +
+        `Make the commits yourself, with git, or make the channel a repository of its own`);
+    }
+  }
+  const alternates = join(own, "objects", "info", "alternates");
+  if (existsSync(alternates) && readFileSync(alternates, "utf-8").split("\n").some((row) => row.trim() !== "" && !row.startsWith("#"))) {
+    throw new Error(`${alternates} says that some of this repository's objects are kept in another (it was cloned with --shared or --reference), and the engine runs git only in a channel that holds its own. Nothing was written. ` +
+      `Run git repack -a -d in the channel, which brings them in, take that file away, and run this again`);
+  }
+}
+
+/** What a folder holds; nothing when it is gone, as git's own upkeep takes away folders and files of .git at any time. */
+function listing(folder: string): Dirent[] {
+  try {
+    return readdirSync(folder, { withFileTypes: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
   }
 }
 
@@ -120,7 +149,7 @@ function requireOwn(dir: string): void {
  * costs a listing. A socket is let be: git's own monitor has one there.
  */
 function requirePlain(dir: string, folder: string, top = false): void {
-  for (const entry of readdirSync(folder, { withFileTypes: true })) {
+  for (const entry of listing(folder)) {
     const path = join(folder, entry.name);
     if (top && NOT_OPENED.has(entry.name)) continue;
     if (entry.isDirectory()) requirePlain(dir, path);
@@ -161,7 +190,7 @@ const READ_ANYWHERE = new Set([".gitignore", ".gitattributes"]);
 /** The first folder below `dir` that holds a `.git`, whatever it is, by its path in the channel. */
 function nested(channel: string, dir: string): string | null {
   const name = (path: string) => relative(channel, path).split(sep).join("/");
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+  for (const entry of listing(dir)) {
     if (entry.name.toLowerCase() === ".git") {
       if (dir !== channel) return name(dir);
     } else if (entry.isDirectory()) {

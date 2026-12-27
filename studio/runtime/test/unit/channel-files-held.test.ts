@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { execFileSync } from "node:child_process";
 import type * as Fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,15 +11,16 @@ import { join } from "node:path";
  * the disk, one after another, and put back before each later one.
  */
 
-const calls = vi.hoisted(() => ({ before: null as (() => void) | null }));
+const calls = vi.hoisted(() => ({ before: null as ((name: string, at: unknown) => void) | null }));
 vi.mock("node:fs", async (original) => {
   const real = await original<typeof Fs>();
   const told = Object.fromEntries(Object.entries(real).map(([name, value]) => [name, typeof value === "function" && name.endsWith("Sync")
-    ? (...args: unknown[]) => { calls.before?.(); return (value as (...all: unknown[]) => unknown)(...args); } : value]));
+    ? (...args: unknown[]) => { calls.before?.(name, args[0]); return (value as (...all: unknown[]) => unknown)(...args); } : value]));
   return { ...told, default: told };
 });
 const fs = await vi.importActual<typeof Fs>("node:fs");
 const { openIn, putOwn } = await import("../../src/channel-files.js");
+const { libraryGit } = await import("../../src/library-git.js");
 
 const PRIVATE = "not the channel's";
 let root: string;
@@ -112,6 +114,15 @@ describe.skipIf(process.platform !== "linux")("in a folder held open", () => {
     expect(fs.readFileSync(join(channel(), folder, "hashes.json"), "utf-8")).toBe("{}");
     expect(fs.readdirSync(join(channel(), folder)).filter((name) => name !== "deep").sort()).toEqual(["hashes.json", "link", "one.md"]);
   });
+});
+
+it("a folder of .git that git's own upkeep takes away while it is looked at is no matter", () => {
+  const git = (...args: string[]) => execFileSync("git", ["-C", channel(), ...args], { encoding: "utf-8", input: "an object" }).trim();
+  git("init", "-q");
+  const gone = join(channel(), ".git", "objects", git("hash-object", "-w", "--stdin").slice(0, 2));
+  calls.before = (name, at) => { if (name === "readdirSync" && at === gone) fs.rmSync(gone, { recursive: true }); };
+  libraryGit(channel());
+  expect(fs.existsSync(gone)).toBe(false);
 });
 
 describe("where a folder cannot be held", () => {
