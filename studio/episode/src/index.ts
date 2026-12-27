@@ -10,6 +10,7 @@ export * from "./scene-images.js";
 export * from "./edit-timeline-builder.js";
 export * from "./series-compile.js";
 export * from "./episode-render.js";
+export { readSections, renderSections, NoSuchSection, PartNamesClash, SectionsBusy, type EpisodeSections, type RenderedSections, type RenderSectionsOptions, type SectionReason, type SectionReasonCode, type SectionState, type SectionStatus } from "./sections.js";
 export * from "./spec-init.js";
 export * from "./channel-sources.js";
 export * from "./references.js";

@@ -431,6 +431,23 @@ export interface EpisodeRender {
 }
 
 /**
+ * Refuse a timeline that is not to be drawn, the episode's or a section's
+ * (sections.ts): one that breaks its series' rules, whose sheet a person did
+ * not approve, or whose archive media are not those of their records. Answers
+ * what the operator's mode has reported instead.
+ */
+export function requireRenderable(episodeDir: string, options: BuildOptions & Pick<EpisodeRenderOptions, "operatorKey" | "sheetApproval">, decision: TimelineDecision): string[] {
+  const errors = errorsOf(decision.validation);
+  if (errors.length > 0) {
+    throw new SeriesRulesError(decision.validation!.validator, errors, hintFor(errors, decision.rebuilt === null));
+  }
+  // A spec-driven episode renders only the timeline whose sheet a person approved.
+  requireSheetReview(episodeDir, options, decision, options.operatorKey ?? null, options.sheetApproval ?? "review");
+  // Archive media that no longer match their records: refused, or reported, by the operator's mode.
+  return provenanceBeforeRender(episodeDir);
+}
+
+/**
  * Render the episode's current timeline to output/<render-id>.mp4.
  *
  * The video is made in a hidden folder of the episode and put in output/ once
@@ -448,14 +465,7 @@ export async function renderEpisode(episodeDir: string, options: EpisodeRenderOp
   const decision = decideEditTimeline(episodeDir, options);
   const by = { ...options.by, correlationId: options.by?.correlationId ?? newStepId() };
   // Refused before anything is written: not even a rebuilt timeline.
-  const errors = errorsOf(decision.validation);
-  if (errors.length > 0) {
-    throw new SeriesRulesError(decision.validation!.validator, errors, hintFor(errors, decision.rebuilt === null));
-  }
-  // A spec-driven episode renders only the timeline whose sheet a person approved.
-  requireSheetReview(episodeDir, options, decision, options.operatorKey ?? null, options.sheetApproval ?? "review");
-  // Archive media that no longer match their records: refused, or reported, by the operator's mode.
-  const provenance = provenanceBeforeRender(episodeDir);
+  const provenance = requireRenderable(episodeDir, options, decision);
   const current = { ...decision, warnings: [...decision.warnings, ...provenance] };
 
   const outputDir = join(episodeDir, "output");

@@ -1,0 +1,180 @@
+# ADR-0117: A section of an episode is rendered to a file of its own
+
+## Status
+
+Proposed; accepted when the change that implements it is merged. Builds on
+[ADR-0036](0036-the-studio-renders-episodes-through-the-edit-timeline.md) (an
+episode is rendered from its edit timeline),
+[ADR-0088](0088-what-a-tool-makes-is-in-the-history-like-an-edit.md) (a tool
+makes elsewhere and puts in place at the end),
+[ADR-0094](0094-a-person-frees-the-space-of-what-is-kept.md) (a person frees
+space) and
+[ADR-0104](0104-a-tool-writes-and-probes-only-inside-its-unit.md) (a tool writes
+only inside its unit). Supersedes nothing: the render of the whole episode is
+what it was, and remains the episode's deliverable.
+
+## Context
+
+A film's cut is edited by a person and by Sergio: it lays the renders of what is
+under it. An episode has none. Its timeline is compiled from its spec and drawn
+whole, so a person who wants a section shorter, or a take moved, has nothing to
+take hold of. For its cut, an episode is to be what a scene is to its shots, and
+its sections are the shots. A shot has a render, and the engine can say whether
+that render still is what the shot would give. A section had neither.
+
+## Decision
+
+1. **Each section of an episode's timeline can be rendered alone, to
+   `output/sections/<section>.mp4`** in the episode's folder. The name is the
+   section's id and does not change from one render to the next, so a cut that
+   cites it goes on citing it: a clip turns stale, and never moves.
+   - The timeline is the one a render of the episode would use, decided by the
+     same function: the stored one, a person's edits included, or a fresh one
+     when the material changed. Rendering a section writes no timeline.
+   - **Every frame of the episode is in exactly one part.** Frames before,
+     between or after the sections are parts too, named `before-<section>` (the
+     section that follows) and `after-<section>` (the last one). A timeline with
+     no sections is one part, `whole`. Two parts whose names are one name on a
+     disk that folds case are refused, both named.
+2. **The parts laid end to end are the episode, frame for frame.** A part is
+   drawn in the episode's own timeline, never in one cut down to it: an item that
+   began before the part, or goes on after it, is at the same frame of its own
+   clock, and a crossfade over a join is half in each part. It is cut where the
+   episode's render cuts its segments: the whole segments inside a part are the
+   render's own, taken from its cache where it has them, and the ends, shorter
+   than a segment, are drawn for the part. What is drawn for a part is kept in a
+   cache of the sections' own (`.cache/remotion-sections/`): the render's is read,
+   and left as it is. The file is refused unless it holds the part's frames,
+   counted.
+3. **The file is picture alone.** The narration, the music and the effects are
+   items of the timeline's audio tracks, each with its file, its start and its
+   gain: they are what a cut lays on its sound tracks. A sound that a kit plays
+   itself is on no track. The record names the items that do (`ownSound`), and
+   whoever lays the parts must bring that sound or say that it is missing. No kit
+   of the application plays any.
+4. **What each file was made from is recorded, by the file's own bytes**, in
+   `.cut/sections/<section>~<hash>.json`: the file's size and
+   hash, when it was made and by whom, and what it was made from, kept part by
+   part:
+   - `picture`: the size, frame rate and safe zone;
+   - `items`: what is drawn under the part, in drawing order, each at its place
+     from the part's start, with its props, by their hash (or, of a kit that says
+     what a stretch of it reads, of that alone);
+   - `media`: each file those props name, by its content's hash;
+   - `narration`: the takes heard under it, by their content's hash and place;
+   - `kits`: each kit and version, with its code's hash;
+   - `engine`: the hash of the code that draws.
+
+   Places are counted from the part's start, and an item's id and a part's place
+   in the episode are not among them: a section made longer does not make the
+   ones after it stale.
+   What reaches no frame is not an input, but for the narration, by which the
+   picture was timed: a new release of the series' template that draws a section
+   as before leaves it current, and a take made again does not, though its words
+   fall where they fell.
+5. **A section is `current`, `stale`, `failed` or `missing`**, and for each but
+   the first says why, as codes and as sentences a person reads: `spec`, `style`,
+   `picture`, `narration`, `kit`, `format`, `engine`, `file` (the file is not the
+   one that was made, or is no file of its own), `record` (nothing whole says what
+   it was made from), `timeline` (the episode cannot be compiled as it is, so
+   nothing can be said to be current), `interrupted`, `error`. `rendering` says
+   that one is being made now.
+   - It is read from the bytes. A file counts as the same without being read
+     again only while the disk says it is the same file, unchanged since; one
+     replaced by another of the same name, size and date is read.
+   - What is not known is never called current: a record that cannot be read, a
+     link, a folder, a file that cannot be opened.
+   - `failed` is said of the last attempt, while what it was asked to make is
+     still what the section would be. A file that is current is `current` whatever
+     was tried after it.
+6. **Reading changes nothing. Only a render replaces a file, once its own is
+   whole**: made in the episode's `.making/`, counted, decoded, then moved into
+   place. The record of the new bytes is written before the bytes are put there, so
+   whichever file is there is told by its own record: a render stopped at any point
+   leaves a file and a record that agree. The attempt is written before the work
+   begins (`<section>~attempt.json`), so that one cut short, by a crash or a full
+   disk, is told as `failed`.
+7. **The file is the episode's, as any other a tool makes** (ADR-0088): the journal
+   says who asked for it, what it replaces is kept, and a person may put that back.
+   Then its own record says what it was made from, and whether that is what would be
+   drawn now. A file changed by hand has no record, and is not current.
+   **The records are the engine's** (`sections`, an engine's record): no route of
+   files and no tool of the agent's writes, links, moves or deletes one, whoever
+   asks. The engine writes them, and the file, through no link; what is at a
+   section's name and is no file of its own is neither written nor replaced, and
+   the render says so.
+8. **It is drawn on this machine and costs no money.** It takes no host and no
+   rented machine, whatever the library prefers for a render, and its tool says so
+   where the library names another. A section on a rented machine is another
+   decision, with the budget and the approval a render there has today.
+9. **Who asks, and by which door.** `pva_render_sections` renders the parts named,
+   or every one that is not current, for Sergio; a person runs the same tool
+   through the gateway (ADR-0085), with its request key, its line in the journal
+   as a person's and its stop. What holds a render of the episode holds this one:
+   a spec sent back, the series' rules, the approved layout sheet, the archive
+   media's records. It takes the turn the episode's render takes, and holds the
+   episode's sections against every other process. A part that is current is not
+   made again, so a request made twice makes one render.
+10. **They are read** with `GET {unit}/sections`, and by Sergio with
+    `pva_episode_sections`: the parts in order, each with its place, its length,
+    its state, its reasons and its file, and the files left of sections the episode
+    no longer has. `pipeline` `sections.changed` says which parts are no longer as
+    they were last said, whether a render or a changed file did it.
+11. **They are counted in the unit's space, and a person may free them**
+    (`sections`): each can be made again, for no money and for the time its render
+    takes; until then a cut that cites one has no picture for it. The space, and
+    the dry run of a freeing, say how many of them the episode's cut cites
+    (`citedByCut`), before anything goes. The records stay, some kilobytes each: by
+    them a section is `missing` because its file was freed, and is said to be.
+    Files of sections that are gone go with the others. A file nobody rendered, put
+    in the folder by hand, is left. The files a render replaced are kept versions,
+    freed by the rule those have (ADR-0094).
+12. **What a cut that cites a section sees when it is rendered again.** The name
+    stays and the bytes are others. The file is moved into place whole, so who has
+    the old one open reads it to its end, and nobody ever reads a half. The new
+    record says which file it replaced, by its hash, and how many frames that had
+    (`replaces`), beside its own hash and length; `GET {unit}/sections` gives the
+    hash and the frames of the file that is there and the length the section has
+    now; `sections.changed` says when a state moved, and the journal's
+    `file-changed` line that the file did. A clip is trimmed against a length: a
+    cut compares the frames of the file with those it was trimmed to.
+
+## Alternatives considered
+
+- **Cut the episode's render at its sections.** Cheap, but the episode must be
+  rendered whole first, a cut inside a segment is encoded a second time, and a
+  changed section still costs the whole.
+- **Draw a section as an episode of its own.** An item that crosses the join
+  starts again from its first frame, and a crossfade there has nothing under it.
+- **Keep the record beside the file, by the section's name.** The two are then moved
+  one after the other, and a stop between them, or an earlier file put back, leaves
+  a record of another file.
+- **Name each file by its content.** A render would never replace anything, and
+  every clip that cites a section would have to be moved to the new name.
+- **Keep the sound of the section in the file.** The takes would be in the picture
+  and on the sound tracks, and a take moved in the cut would be heard twice.
+
+## Consequences
+
+- Until the engine reads an episode's cut, `citedByCut` is null, which says that
+  it is not known; an episode has no cut before that. One function counts them
+  (`citedByCut` in the contracts' `unit-space.mjs`), and nothing else changes.
+- The sections have a cache of their own because pieces drawn apart count their
+  time otherwise, and the episode's render does not even them before it joins
+  them (issue #416). Once it does, the two caches can be one, and the sections'
+  join, one function in `section-draw.ts`, can be the render's.
+
+- An item under several sections, such as a progress bar over the whole episode,
+  is under each of them: a section that changes its length changes that item's
+  clock, and all it is under turn stale unless its kit says what a stretch reads.
+- A picture that comes in over a join, by a crossfade, is under the section
+  before the join too: a change of how long it stays makes both stale, since a
+  kit may draw by its item's length, and the application's pictures do.
+- A section rendered often keeps as many earlier files, until a person frees them.
+- An update of Sergio that changes the drawing code turns every section stale, as
+  it does a layout sheet.
+- What an effect or the music plays does not turn a section stale: it is not in
+  the file.
+- Two processes can still render the whole episode and its sections at once, as
+  two could render the episode before: they write different files, and the
+  sections read the render's cache, whose entries are published whole.
