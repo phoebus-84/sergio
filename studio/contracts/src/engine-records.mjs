@@ -140,6 +140,13 @@ export const STAGING_DIR = ".making";
 
 /** The folder of the library's proven pairings (model-pairings.mjs). */
 export const PAIRINGS_DIR = ".pairings";
+/**
+ * The folder of a channel, or of a film, with who decides there, and of the
+ * library with the lists accepted here (people.mjs, ADR-0127): a person's.
+ */
+export const PEOPLE_DIR = ".people";
+/** Whether a path, by its names from the library's folder, is that folder or in it. */
+export const isPeoplePlace = (parts) => guardedName(parts[0] ?? "") === PEOPLE_DIR || (parts.length > 1 && guardedName(parts[1]) === PEOPLE_DIR);
 /** The folder of the library where its machines, its own ledger and its runs are kept. */
 export const RENDER_DIR = ".render";
 /** What the engine records of rented machines there: folders, with all they hold, and files (ADR-0115). */

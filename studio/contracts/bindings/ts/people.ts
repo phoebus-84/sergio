@@ -1,0 +1,91 @@
+/**
+ * TypeScript bindings generated from people.schema.json
+ * Schema: https://schemas.studio.video/v1alpha1/people.schema.json
+ * Auto-generated — do not edit directly.
+ */
+
+export interface Person {
+  /** Who they are. */
+  key: PersonKey;
+  /** What they are called: the owner's word, in the list alone, so that it can change. */
+  name: string;
+  /** `trusted`: what they decide counts. `left`: only the decisions the owner kept when they left (`LeftDecisions`). `revoked`: none, their key being lost or taken. */
+  standing: "trusted" | "left" | "revoked";
+  /** When they were added. */
+  since: string;
+  /** When they left, or were revoked. A label: a date proves nothing. */
+  until?: string;
+}
+
+export type PersonKey = string;
+
+export type Signature = string;
+
+export type ListId = string;
+
+export interface PeopleList {
+  apiVersion: "studio.video/v1alpha1";
+  kind: "PeopleList";
+  id: ListId;
+  /** One more each time the owner changes it. */
+  revision: number;
+  /** The lowest version of these contracts that may read it. */
+  readableFrom: string;
+  /** Who signs it: one of `people`, and trusted. */
+  owner: PersonKey;
+  people: Person[];
+  signature: Signature;
+}
+
+export interface Vouched {
+  /** The unit it was signed for, `channel/series/episode`. */
+  unit: string;
+  /** Where it was read: a journal event's id, or a record's path in the channel. */
+  where: string;
+  /** Of the record as canonical JSON, its signature included. */
+  sha256: string;
+}
+
+export interface VouchedDecisions {
+  apiVersion: "studio.video/v1alpha1";
+  kind: "VouchedDecisions";
+  /** The list it was signed for; null when it is for the person's own copy alone. */
+  list: ListId | null;
+  by: PersonKey;
+  at: string;
+  decisions: Vouched[];
+  signature: Signature;
+}
+
+export interface LeftDecisions {
+  apiVersion: "studio.video/v1alpha1";
+  kind: "LeftDecisions";
+  list: ListId;
+  /** The list's owner. */
+  by: PersonKey;
+  /** Who left. */
+  of: PersonKey;
+  at: string;
+  decisions: Vouched[];
+  signature: Signature;
+}
+
+export interface AcceptedLists {
+  apiVersion: "studio.video/v1alpha1";
+  kind: "AcceptedLists";
+  accepted: {
+    /** The folders of the library the list was seen in, by their names: one that has none any more is still a shared channel. */
+    folders: string[];
+    list: PeopleList;
+  }[];
+}
+
+export interface Decider {
+  /** `yours`: this copy's person. `trusted`: somebody the list trusts. `vouched`: its maker says, signed, that it is theirs. `left`: somebody who left. `revoked`: somebody whose key no longer counts. `unknown`: signed by nobody of the list. `unproven`: nothing shows whose it is. */
+  standing: "yours" | "trusted" | "vouched" | "left" | "revoked" | "unknown" | "unproven";
+  /** Whether it may let something go on. What holds back or costs counts either way, until a person clears it. */
+  permits: boolean;
+  by?: PersonKey;
+  /** What the list calls them. */
+  name?: string;
+}
