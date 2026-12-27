@@ -79,6 +79,14 @@ export interface StageReview {
   reason?: string;
 }
 
+export type StageAcceptance = {
+    by: "nobody" | "person" | "agent" | "files" | "unknown";
+  } | {
+    by: "rule";
+    /** Its name: the series rules' `<id>@<version>`, or `render-audit`. */
+    rule: string;
+  };
+
 export interface StageStatusReport {
   stageId: string;
   name: string;
@@ -104,6 +112,7 @@ export interface StageStatusReport {
   stateReasonCode?: StageReasonCode;
   /** The stage declares `autopilot: false`: a person has to take it. */
   attended?: true;
+  acceptance: StageAcceptance;
   claimKind?: ClaimKind;
   /** What a review of the stage is about now (#215), on a stage in `awaiting_review` whose take's files can all be read; absent otherwise. */
   reviewOf?: ReviewOf;

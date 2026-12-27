@@ -102,10 +102,30 @@
         "reason": { "type": "string", "minLength": 1, "description": "Why it is `changed`, `invalid` or `unverifiable`, a sentence to show." }
       }
     },
+    "StageAcceptance": {
+      "description": "Who accepts what the stage makes (ADR-0126), said before the stage runs, while it waits and after: beside `attended`, which is who may do it. `nobody`: it is done when its work is done. `person`: only a decision signed by a person accepts it. `agent`: the agent's own approval is enough, and a person's counts too. `rule`: a check the engine runs, named in `rule`. `files`: the stage follows the unit's files, and no gate is on it. `unknown`: the engine cannot say, because the pipeline asks for a review no approval satisfies, or the series' template cannot be read.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["by"],
+          "properties": { "by": { "enum": ["nobody", "person", "agent", "files", "unknown"] } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["by", "rule"],
+          "properties": {
+            "by": { "const": "rule" },
+            "rule": { "type": "string", "minLength": 1, "description": "Its name: the series rules' `<id>@<version>`, or `render-audit`." }
+          }
+        }
+      ]
+    },
     "StageStatusReport": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["stageId", "name", "status", "attempts", "outputArtifacts", "lease", "dependenciesMet", "state", "dependsOn", "produces"],
+      "required": ["stageId", "name", "status", "attempts", "outputArtifacts", "lease", "dependenciesMet", "state", "acceptance", "dependsOn", "produces"],
       "description": "One stage's place in the unit. Only a stage in `awaiting_review` carries a `reviewOf` (#215).",
       "dependentSchemas": {
         "reviewOf": { "properties": { "state": { "const": "awaiting_review" } } }
@@ -133,6 +153,7 @@
         "stateReason": { "type": "string", "minLength": 1, "description": "Why the stage is in its state, a sentence to show; absent when there is nothing to say." },
         "stateReasonCode": { "$ref": "#/$defs/StageReasonCode" },
         "attended": { "const": true, "description": "The stage declares `autopilot: false`: a person has to take it." },
+        "acceptance": { "$ref": "#/$defs/StageAcceptance" },
         "claimKind": { "$ref": "#/$defs/ClaimKind" },
         "reviewOf": { "$ref": "#/$defs/ReviewOf", "description": "What a review of the stage is about now (#215), on a stage in `awaiting_review` whose take's files can all be read; absent otherwise." },
         "review": { "$ref": "#/$defs/StageReview", "description": "Where the review of a stage that follows the unit's files stands (an episode's spec, ADR-0099); absent on every other stage, whose review `state` says." },
