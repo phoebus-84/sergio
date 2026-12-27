@@ -23,7 +23,7 @@ import { RecordUnreadable } from "@studio/contracts/src/kept-pointers.mjs";
 import { FreeingUnderWay, LinkUntold, UnitElsewhere, freeSpace, unitSpace } from "@studio/contracts/src/unit-space.mjs";
 import { validateUnitSpace } from "@studio/contracts/src/unit-space-answers.mjs";
 import type { SpaceErrorCode, SpaceFreed, SpaceFreeRequest, UnitSpace } from "../contracts/types.js";
-import { SELF } from "@studio/contracts/src/layout.mjs";
+import { SELF, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { isName, unitKeyOf, type UnitRef } from "../agent/session-record.js";
 import { ErrorCode, GatewayError, refuse as refuseInOneShape } from "../errors/index.js";
 import { originOf, stepOf } from "../journal/edits.js";
@@ -56,9 +56,10 @@ export function registerSpaceRoutes(app: FastifyInstance, { root, now }: SpaceRo
   const underWay = new Set<Promise<unknown>>();
 
   /** The unit the route names, or, by an address with no episode, the series or the channel itself; null with the refusal sent. */
-  const unitOf = ({ channel, series = SELF, episode = SELF }: UnitParams, reply: FastifyReply): UnitRef | null => {
-    const ref = { channel, series, episode };
-    if (![channel, series, episode].every(isName)) {
+  const unitOf = ({ channel, series, episode }: UnitParams, reply: FastifyReply): UnitRef | null => {
+    const ref = { channel, series: series ?? SELF, episode: episode ?? SELF };
+    if (series !== undefined && episode === undefined) seriesPath(root, channel, series); // `_` is the name of no series, and stands for no channel
+    if (![ref.channel, ref.series, ref.episode].every(isName)) {
       refuse(reply, 400, "BAD_REQUEST", "A unit is named by three folder names: channel, series, episode.");
       return null;
     }

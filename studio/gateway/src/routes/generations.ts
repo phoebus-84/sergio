@@ -29,7 +29,7 @@ import type { GenerationChoice, GenerationChosen, Generations, GenerationsErrorC
 import { makesAsset } from "@studio/agent/mcp/made-assets.mjs";
 import { chooseResult, dropStep, finishStep, undoStep, whyNot } from "@studio/contracts/src/generation-results.mjs";
 import { GENERATIONS_PAGE_LIMIT, validateGenerations } from "@studio/contracts/src/generations.mjs";
-import { SELF, projectKind } from "@studio/contracts/src/layout.mjs";
+import { SELF, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { isAsset } from "@studio/contracts/src/generation-assets.mjs";
 import { takesAlongside, type TakesChosen } from "@studio/episode";
 import { isName, unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
@@ -102,8 +102,9 @@ export function registerGenerationRoutes(app: FastifyInstance, options: ListingO
   });
 
   /** The series or the channel itself that an address with no episode names, or null with the refusal sent: a film has its unit's. */
-  const levelOf = ({ channel, series = SELF }: LevelParams, reply: FastifyReply): UnitRef | null => {
-    const ref = { channel, series, episode: SELF };
+  const levelOf = ({ channel, series }: LevelParams, reply: FastifyReply): UnitRef | null => {
+    const ref = { channel, series: series ?? SELF, episode: SELF };
+    if (series !== undefined) seriesPath(root, channel, series); // `_` is the name of no series, and stands for no channel
     if (projectKind(root, channel) !== "film" && historyFolder(root, ref)) return ref;
     noUnit(ref, reply);
     return null;

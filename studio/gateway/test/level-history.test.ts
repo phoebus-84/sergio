@@ -369,6 +369,30 @@ describe("a series' journal and its episodes'", () => {
     expect((await s.ask("GET", "/api/channels/bay/series/fog/journal")).entries.length).toBeGreaterThan(0);
   });
 
+  it("`_` is no series: every route of a series refuses it as a name, and none answers for the channel", async () => {
+    const s = await studio();
+    await s.ask("PUT", `${CHANNEL}/files`, { path: "channel.md", content: "Its own.\n" }, { step: MINE });
+    const before = await s.journal("channel");
+    const under = "/api/channels/:channel/series/:series";
+    // A body each route would take, so that nothing but the name is refused.
+    const BODIES: Record<string, Doc> = {
+      "/generations/undo": { step: MINE }, "/generations/finish": { step: MINE }, "/generations/drop": { step: MINE }, "/space/free": { dryRun: false, olderThanDays: 1, keepLast: 1 },
+    };
+    const routes = s.gateway.routes.filter(({ method, url }) => !["HEAD", "OPTIONS"].includes(method) && (url === under || url.startsWith(`${under}/`)) && !url.includes("/episodes/:episode"));
+    expect(routes.map(({ url }) => url)).toEqual(expect.arrayContaining(["/journal", "/space", "/files", ...Object.keys(BODIES)].map((end) => under + end)));
+    for (const { method, url } of routes) {
+      const answer = await s.gateway.app.inject({
+        method: method as "GET", url: url.replace(":channel", "harbour").replace(":series", "_").replace("*", "channel.md") + (url.endsWith("/revisions") ? "?path=channel.md" : ""),
+        headers: { authorization: `Bearer ${s.operator}` },
+        ...(method === "GET" || method === "DELETE" ? {} : { payload: BODIES[url.slice(under.length)] ?? {} }),
+      });
+      expect.soft([answer.statusCode, answer.json().error], `${method} ${url}: ${answer.body}`).toEqual([400, url.endsWith("/episodes") && method === "POST" ? "bad-input" : "BAD_REQUEST"]);
+      if (Object.hasOwn(BODIES, url.slice(under.length)) || method === "GET") expect.soft(answer.json().message, `${method} ${url}`).toMatch(/no name/);
+    }
+    expect(await s.journal("channel")).toEqual(before);
+    expect(readFileSync(join(s.channel, "channel.md"), "utf-8")).toBe("Its own.\n");
+  });
+
   it("a film has no such address: it has the film's", async () => {
     const s = await studio((root) => createFilm(root, { slug: "shore", title: "Shore" }) as never);
     for (const route of ["journal", "space"]) await s.ask("GET", `/api/channels/shore/${route}`, undefined, { status: 404 });
