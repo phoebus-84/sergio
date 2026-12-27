@@ -10,7 +10,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import { appendFileSync } from "node:fs";
-import { appendFile, mkdtemp, open, rename, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, open, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFilm, createScene, createShot } from "@studio/film";
@@ -69,6 +69,30 @@ describe("JournalFeed", () => {
     );
     expect(appended()[0]!.data.entry).toEqual(after[0]);
     expect(appended().map((e) => (e.data.entry as { id: string }).id)).not.toContain(before[0]!.id);
+    feed.close();
+  });
+
+  it("says a series' own lines, and nothing of what a link in the place of its journal leads to", async () => {
+    const { root, bus, appended, changed } = await library();
+    const ref = { channel: "harbour", series: "tides", episode: "_" };
+    const JOURNAL = "harbour/series/tides/journal/events.jsonl";
+    const line = (path: string) => `${JSON.stringify(buildJournalEvent({ type: "file-changed", actor: "human", episode: ref, data: { change: "created", path, kind: "file", previous: null, origin: "human" } }))}\n`;
+    await mkdir(join(root, "harbour/series/tides/journal"), { recursive: true });
+    const warned: string[] = [];
+    const feed = new JournalFeed({ bus, root, warn: (message: string) => warned.push(message) }).start();
+    await feed.prime([]);
+    await writeFile(join(root, "apart.jsonl"), line("theirs.md"));
+    await symlink(join(root, "apart.jsonl"), join(root, JOURNAL));
+    changed(JOURNAL);
+    await feed.settled();
+    expect(appended()).toEqual([]);
+    expect(warned).toEqual([expect.stringContaining("harbour/tides/_")]);
+    // A file in its place is its journal.
+    await rm(join(root, JOURNAL));
+    await writeFile(join(root, JOURNAL), line("ours.md"));
+    changed(JOURNAL);
+    await feed.settled();
+    expect(appended().map((e) => [e.data.unit, (e.data.entry as { data: { path: string } }).data.path])).toEqual([["harbour/tides/_", "ours.md"]]);
     feed.close();
   });
 

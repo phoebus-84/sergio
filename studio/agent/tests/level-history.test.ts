@@ -17,6 +17,7 @@ import { registerResearchTools } from "../src/research-tools.js";
 import { stepPerCall, withRunContext } from "../src/run-context.js";
 import { registerSourceTools } from "../src/source-tools.js";
 import { registerStyleTools } from "../src/style-tools.js";
+import { keepInUnit, putInUnit } from "../src/unit-writes.js";
 import { registerWorkspaceTools } from "../src/workspace-tools.js";
 
 let root: string;
@@ -82,6 +83,8 @@ describe.each(LEVELS)("the tools at a $level", ({ level, dir, owner, at, ref }) 
     expect(lines.every((line) => JSON.stringify(line.episodeRef) === JSON.stringify(ref))).toBe(true);
     const steps = new Set(lines.map((line) => line.correlationId));
     expect(steps.size).toBe(1);
+    // A person's run is the step, whichever way the tool writes.
+    if (who === "human") expect([...steps]).toEqual(["run_1"]);
     const history = { root, unit: ref, levelDir: join(root, dir), origin: "human" as const, asked: true };
     const undone = await undoStep(history, [...steps][0]);
     expect(undone.outcome, JSON.stringify(undone)).toBe("undone");
@@ -122,6 +125,16 @@ describe.each(LEVELS)("the tools at a $level", ({ level, dir, owner, at, ref }) 
     expect(linesOf(dir)).toHaveLength(1);
     expect(linesOf("harbour/series/tides/episodes/neap")).toEqual([]);
   });
+});
+
+it("what a tool puts in any folder of a level is in the level's history, though the folder says no library", async () => {
+  const folder = join(root, "harbour/series/tides/references");
+  mkdirSync(folder);
+  await withRunContext({ origin: "human", actor: "human", correlationId: "run_1" }, async () => {
+    await putInUnit(root, folder, [{ path: join(folder, "pier.md"), content: "one" }]);
+    await keepInUnit(root, folder, [{ path: join(folder, "pier.md"), content: "two" }]);
+  });
+  expect(linesOf("harbour/series/tides").map(({ actor, correlationId, data }) => [actor, correlationId, data.change, data.path])).toEqual([["human", "run_1", "written", "references/pier.md"], ["human", "run_1", "kept", "references/pier.md"]]);
 });
 
 it("a series' cast is in its history", async () => {

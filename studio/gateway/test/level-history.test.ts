@@ -12,7 +12,7 @@ import { createFilm } from "@studio/film";
 import { listStyles } from "@studio/style";
 import { validateGatewayEvent } from "@studio/contracts/src/gateway-events.mjs";
 import { validateJournalAnswer } from "@studio/contracts/src/journal-answers.mjs";
-import { appendJournalEvent, parseJournal } from "@studio/contracts/src/journal.mjs";
+import { appendJournalEvent, buildJournalEvent, parseJournal } from "@studio/contracts/src/journal.mjs";
 import { validateSeriesAnswer } from "@studio/contracts/src/series-answers.mjs";
 import { validateUnitSpace } from "@studio/contracts/src/unit-space-answers.mjs";
 import { validateGenerations } from "@studio/contracts/src/generations.mjs";
@@ -186,8 +186,9 @@ describe.each(LEVELS)("a $level's own files", ({ level, at, unit, file, text, re
   it("say each line on the stream once, for the level", async () => {
     const s = await studio((root) => {
       const dir = level === "channel" ? join(root, "harbour") : join(root, "harbour/series/tides");
+      // A line that was there before the start is not said.
       mkdirSync(join(dir, "journal"), { recursive: true });
-      writeFileSync(join(dir, "journal/events.jsonl"), "");
+      writeFileSync(join(dir, "journal/events.jsonl"), `${JSON.stringify(buildJournalEvent({ type: "file-changed", actor: "human", episode: ref, data: { change: "created", path: "before.md", kind: "file", previous: null, origin: "human" } }))}\n`);
     });
     await s.gateway.start();
     await s.ask("PUT", `${at}/files`, { path: file, content: "Said anew.\n" });
@@ -396,7 +397,14 @@ describe("a series' journal and its episodes'", () => {
   it("a film has no such address: it has the film's", async () => {
     const s = await studio((root) => createFilm(root, { slug: "shore", title: "Shore" }) as never);
     for (const route of ["journal", "space"]) await s.ask("GET", `/api/channels/shore/${route}`, undefined, { status: 404 });
-    await s.ask("POST", "/api/channels/shore/generations/undo", { step: "x" }, { status: 404 });
+    // A step of the film's that its own address would undo.
+    await s.ask("PUT", "/api/channels/shore/series/_/episodes/_/files", { path: "notes.md", content: "one" }, { step: MINE });
+    for (const route of ["undo", "finish", "drop"]) {
+      for (const at of ["/api/channels/shore", "/api/channels/shore/series/_"]) expect((await s.ask("POST", `${at}/generations/${route}`, { step: MINE }, { status: 404 })).error, `${at} ${route}`).toBe("UNIT_NOT_FOUND");
+    }
+    expect(readFileSync(join(s.root, "shore/notes.md"), "utf-8")).toBe("one");
+    await s.ask("POST", "/api/channels/shore/series/_/episodes/_/generations/undo", { step: MINE });
+    expect(existsSync(join(s.root, "shore/notes.md"))).toBe(false);
   });
 
   it("an episode's lines are as they were, though the series has its own", async () => {
