@@ -139,7 +139,10 @@ required, and again for one scene that is made otherwise.
 
 ## What this does not decide
 
-- **A series and a channel.** They may get the same block later. An
+- **A series and a channel.** *Decided, 27 December 2026, by
+  [ADR-NNNN](NNNN-a-series-says-how-it-is-made-and-an-episode-corrects-it.md):* a
+  series has one, an episode corrects it for itself, a channel has none. What was
+  written here: they may get the same block later. An
   episode is made by its series' pipelines, a family of its own (a
   template, a spec, its kits), and what "mostly" means there is another
   question; until it is asked, a channel and a series have no approach.
