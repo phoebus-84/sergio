@@ -6,7 +6,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { validateGatewayInfo } from "@studio/contracts/src/gateway-info.mjs";
@@ -16,7 +16,8 @@ import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
 import { withoutMachinePlaces } from "../src/health/shown.js";
 import type { AgentSessionManager } from "../src/rpc/agent-sessions.js";
-import { ClaudeSessionManager, claudeCodeHere, type QueryFn } from "../src/rpc/claude-manager.js";
+import { ClaudeSessionManager, claudeCodeHere, resolveRepoRoot, type QueryFn } from "../src/rpc/claude-manager.js";
+import { CodexSessionManager } from "../src/rpc/codex-manager.js";
 import { PiProcessManager } from "../src/rpc/process-manager.js";
 import type { EventBus } from "../src/events/bus.js";
 
@@ -51,7 +52,7 @@ async function gatewayWith(make: (libraryRoot: string, bus: EventBus, dir: strin
   const health = async () => {
     const report = await (await fetch(`${base}/health`)).json() as any;
     expect(validateGatewayInfo("HealthReport", report)).toEqual([]);
-    expect(JSON.stringify(report)).not.toContain(dir);
+    for (const place of [dir, homedir(), resolveRepoRoot()]) expect(JSON.stringify(report)).not.toContain(place);
     expect(report.pi.detail).not.toMatch(/(^|[\s(])\/\w+\//);
     return report;
   };
@@ -170,6 +171,23 @@ describe("the agent's part of /health, under Pi", () => {
     expect(part.status).toBe("degraded");
     expect(part.detail).toMatch(/whether it has a model to converse with is not known: .*settings\.json/);
     expect(part.detail).not.toContain("somebody");
+  });
+});
+
+// An agent in the home folder and one in Sergio's own, each with something to say of where it is.
+describe.each([["the home folder", () => join(homedir(), ".bun", "bin"), "~/.bun/bin/"], ["Sergio's folder", () => join(resolveRepoRoot(), "bin"), "Sergio's folder/bin/"]] as const)("an agent in %s", (_where, place, said) => {
+  // Too old to be used, so none is started: the version is the test's own word.
+  const old = { versionOf: () => "0.1.0" };
+  it.each([
+    ["Claude", (libraryRoot: string, bus: EventBus) => new ClaudeSessionManager({ libraryRoot, bus, repoRoot: "/repo", env: {}, queryFn: () => { throw new Error(`cannot run ${place()}/agent`); } })],
+    ["Pi", (libraryRoot: string, bus: EventBus) => new PiProcessManager({ libraryRoot, bus, piCommand: `${place()}/agent`, ...old })],
+    ["Codex", (libraryRoot: string, bus: EventBus) => new CodexSessionManager({ libraryRoot, bus, codexCommand: `${place()}/agent`, repoRoot: "/repo", env: {}, ...old })],
+  ] as const)("%s is said without the machine's path, in the whole answer", async (label, make) => {
+    const running = await gatewayWith(make);
+    if (label === "Claude") expect((await running.post("/api/pi/start", { episode: UNIT })).status).toBe(500);
+    const report = await running.known();
+    expect(report.agent.label).toBe(label);
+    expect(report.pi).toMatchObject({ status: "down", detail: expect.stringContaining(`${said}agent`) });
   });
 });
 
