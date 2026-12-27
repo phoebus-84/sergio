@@ -1,5 +1,15 @@
 // Types of the shared channel made by hand, for the tests of the other workspaces.
-import type { PeopleList } from "@studio/contracts/src/people.mjs"; // by its package, so that no build takes the bindings for sources of its own
+// The list's type is said here, and not imported: what a test imports by its path is a source of its build, which would write files beside the bindings.
+
+/** A people list, as people.schema.json says it. */
+export interface PeopleList {
+  id: string;
+  revision: number;
+  readableFrom: string;
+  owner: string;
+  people: { key: string; name: string; standing: string; since: string; until?: string }[];
+  signature: string;
+}
 
 export declare function newKey(dir?: string): string;
 export declare function signed<T extends { kind: string }>(doc: T, key: string): T & { signature: string };
