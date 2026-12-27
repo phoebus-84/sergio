@@ -14,7 +14,7 @@ import path from "node:path";
 import { MachineError } from "./errors.js";
 import { findMachine, type Machine, type Machines } from "./file.js";
 import { findImage, readImages, readRetiredImages, type ChosenImage, type RetiredImage } from "./images.js";
-import { closeIt, DEFAULT_MAX_SECONDS, instanceName, MAX_LEASE_SECONDS, realSleep, type Created, type Providers, type ProvisionerDeps, type RentedAddress, type RentedInstance, type Started, type StopTarget } from "./provision.js";
+import { closeIt, DEFAULT_MAX_SECONDS, instanceName, MAX_LEASE_SECONDS, NOT_FOUND_GRACE_MS, realSleep, type Created, type Providers, type ProvisionerDeps, type RentedAddress, type RentedInstance, type Started, type StopTarget } from "./provision.js";
 import { provisionerFor } from "./providers.js";
 import { sshExec, type Exec } from "./ssh.js";
 
@@ -306,15 +306,25 @@ export function knownHostsFile(lease: Lease): string {
   return lease.file.replace(/\.json$/, ".known_hosts");
 }
 
+/**
+ * What its provider's list says of a lease's machine: it is in it; it is
+ * absent, from a whole list of the very account and place it was made in, and
+ * it is old enough to be listed; or anything else, and then that it may still
+ * run is all that is known.
+ */
+export type Seen = "listed" | "absent" | "not-known";
+
 export interface Leftovers {
   /** Leases still on disk: machines started and not seen gone. */
-  leases: Lease[];
+  leases: (Lease & { seen: Seen; /** Why it is not known. */ unseen?: string })[];
   /** What the providers list as ours and still alive; `leased` when a lease names it. */
   instances: (RentedInstance & { provider: string; leased: boolean })[];
   /** Prepared images retired and not yet shown deleted (they still bill): with `images`, the record's retired list. */
   images: RetiredImage[];
   /** Providers that could not be asked, and why. */
   problems: string[];
+  /** The rented machines of the file whose provider gave no list that can be read: what runs there is not known, and never "none". */
+  unasked: string[];
 }
 
 /** Every rented machine that may still be running: by lease, and by what each provider lists as ours; with `images`, the prepared images retired and not yet deleted. */
@@ -333,41 +343,88 @@ export async function leftovers(machines: Machines, options: LeaseOptions & { im
     problems.push(`${options.images}: ${message(e)}`);
   }
   const instances: Leftovers["instances"] = [];
-  const asked = new Set<string>();
+  const unasked: string[] = [];
+  /** Each listing by its key: the address it was asked at and the account it is of, where its provider has them; or null, where no list was read. */
+  const asked = new Map<string, Listing | null>();
+  // one listing per provider, place and address: two machines of one account in one region list the same instances
+  const listingOf = (provision: NonNullable<Machine["provision"]>) =>
+    JSON.stringify([provision.provider, provision.region ?? null, provision.regions ?? null, provision.profile ?? null, provision.api ?? null]);
   for (const machine of machines.machines) {
     if (!machine.provision) continue;
-    // one listing per provider, place and address: two machines of one account in one region list the same instances
-    const key = JSON.stringify([machine.provision.provider, machine.provision.region ?? null, machine.provision.regions ?? null, machine.provision.profile ?? null, machine.provision.api ?? null]);
-    if (asked.has(key)) continue;
-    asked.add(key);
+    const key = listingOf(machine.provision);
+    if (asked.has(key)) {
+      if (!asked.get(key)) unasked.push(machine.name);
+      continue;
+    }
     try {
       const provisioner = provisionerFor(machine.provision, depsOf(machines, options), options.providers);
-      for (const i of await provisioner.list(machine.provision)) {
+      for (const i of await provisioner.list(machine.provision, leases.filter((l) => l.provider === machine.provision!.provider).map((l) => l.id))) {
         if (instances.some((x) => x.provider === machine.provision!.provider && x.id === i.id)) continue;
         instances.push({ ...i, provider: machine.provision.provider, leased: leases.some((l) => l.provider === machine.provision!.provider && l.id === i.id) });
       }
+      const endpoint = provisioner.endpoint?.(machine.provision);
+      const account = provisioner.account ? { account: await provisioner.account(machine.provision).catch(() => undefined) } : {};
+      asked.set(key, { ...account, ...(endpoint === undefined ? {} : { endpoint }) });
     } catch (e) {
+      asked.set(key, null);
+      unasked.push(machine.name);
       problems.push(`${machine.name} (${machine.provision.provider}): ${message(e)}`);
     }
   }
   // a lease of another account than the environment's now: its machine is in no list above, and cannot be stopped from here
   const accounts = new Map<string, Promise<string | undefined>>();
+  /** The leases no list has, and why that does not say that they are gone, where it does not. */
+  const unlisted = new Map<Lease, string | null>();
+  const now = (options.now ?? options.deps?.now ?? Date.now)();
   for (const lease of leases) {
-    if (!lease.account || instances.some((i) => i.provider === lease.provider && i.id === lease.id)) continue;
+    if (instances.some((i) => i.provider === lease.provider && i.id === lease.id)) continue;
     const machine = findMachine(machines, lease.machine);
-    if (!machine?.provision || machine.provision.provider !== lease.provider) continue;
+    if (!machine?.provision || machine.provision.provider !== lease.provider) {
+      unlisted.set(lease, "the machines file no longer has its machine");
+      continue;
+    }
+    unlisted.set(lease, whyNotKnown(asked.get(listingOf(machine.provision)) ?? null, machine.provision, lease, now));
+    if (!lease.account) continue;
     const key = JSON.stringify([machine.provision.provider, machine.provision.profile ?? null, lease.credential ?? null]);
     if (!accounts.has(key)) {
       const provisioner = provisionerFor(machine.provision, depsOf(machines, options), options.providers);
       accounts.set(key, provisioner.account ? provisioner.account(machine.provision, lease.credential).catch(() => undefined) : Promise.resolve(undefined));
     }
-    const now = await accounts.get(key)!;
-    if (now !== undefined && now !== lease.account) {
-      problems.push(`${lease.machine} (${lease.provider} ${lease.id}): made in another account (${lease.account}) than the one the environment points at now (${now}): ` +
+    const here = await accounts.get(key)!;
+    if (here !== undefined && here !== lease.account) {
+      problems.push(`${lease.machine} (${lease.provider} ${lease.id}): made in another account (${lease.account}) than the one the environment points at now (${here}): ` +
         `it is in no list above; point the environment at its account to see or stop it`);
     }
   }
-  return { leases, instances, images, problems };
+  return {
+    leases: leases.map((lease) => {
+      const why = unlisted.get(lease);
+      return { ...lease, ...(why === undefined ? { seen: "listed" as const } : why === null ? { seen: "absent" as const } : { seen: "not-known" as const, unseen: why }) };
+    }),
+    instances, images, problems, unasked,
+  };
+}
+
+/** A whole list a provider gave: the address it was asked at, and the account it is of (`account` there and undefined: it cannot be read; not there: the provider has none). */
+interface Listing {
+  endpoint?: string;
+  account?: string | undefined;
+}
+
+/** Why a lease's machine not being in a list does not say that it is gone; null where it does. */
+function whyNotKnown(list: Listing | null, block: NonNullable<Machine["provision"]>, lease: Lease, now: number): string | null {
+  if (!list) return "its provider gave no list that can be read";
+  if ("account" in list) {
+    if (!lease.account) return "its lease does not say the account it was made in";
+    if (list.account === undefined) return "whose account listed it is not known";
+    if (list.account !== lease.account) return "listed with another account than its lease's";
+  }
+  if (list.endpoint !== undefined && list.endpoint !== lease.endpoint) return "the list is of another address than its lease's";
+  const regions = (block.regions ?? (block.region ? [block.region] : undefined)) as string[] | undefined;
+  if (regions && !(lease.region && regions.includes(lease.region))) return lease.region ? `${lease.region}, where it was made, is not listed` : "its lease does not say the region it was made in";
+  const age = now - Date.parse(lease.started);
+  if (!(age >= 0)) return "its lease does not say when it was started";
+  return age < NOT_FOUND_GRACE_MS ? "it is too young to be listed" : null;
 }
 
 /** What the work gets: the machine, its address, an Exec that reaches it, and a signal aborted on Ctrl-C. */

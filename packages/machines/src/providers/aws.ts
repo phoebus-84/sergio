@@ -19,7 +19,7 @@ import { asMachineError, leftRunning, MachineError } from "../errors.js";
 import { argument, either, isObject, matching, oneOf, positive, positiveInteger, text, texts, type Check } from "../fields.js";
 import { asksForRecordedImage, type ChosenImage } from "../images.js";
 import {
-  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, instanceName, MACHINE_TAG, realSleep, REQUEST_TIMEOUT_MS, runCommand, said,
+  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, instanceName, MACHINE_TAG, NOT_FOUND_GRACE_MS, realSleep, REQUEST_TIMEOUT_MS, runCommand, said, saysMore,
   closeIt, type CommandResult, type CommandRunner, type Created, type PriceQuote, type ProviderDefinition, type Provision, type Provisioner, type ProvisionerDeps, type RentedInstance, type Started, type StartOptions,
   type StopTarget,
 } from "../provision.js";
@@ -74,7 +74,6 @@ const NOT_FOUND = /InvalidInstanceID\.NotFound/;
  * NotFound is believed only for an instance older than this, or after
  * answering NotFound for this long.
  */
-const NOT_FOUND_GRACE_MS = 120_000;
 const NOT_FOUND_POLL_MS = 10_000;
 /** Times a run-instances whose answer was lost is asked (with its client token). */
 const LAUNCH_TRIES = 3;
@@ -104,6 +103,37 @@ const archOf = (type: string): "amd64" | "arm64" => (/^[a-z]+\d+g[a-z]*\./.test(
 function parse<T>(stdout: string): T {
   const clean = stdout.replace(/\r/g, "").trim();
   return (clean ? JSON.parse(clean) : {}) as T;
+}
+
+interface DescribedInstance {
+  InstanceId: string;
+  InstanceType?: string;
+  State?: { Name?: unknown };
+  Tags?: { Key?: string; Value?: string }[];
+}
+
+/**
+ * The instances a describe-instances answered with, or why its answer does not
+ * say which there are: only the list EC2 documents does, whole (the CLI follows
+ * its pages, and names a next one where it was told not to). Anything else is
+ * never "none".
+ */
+function instancesIn(stdout: string): DescribedInstance[] | string {
+  let answer: unknown;
+  try {
+    answer = JSON.parse(stdout);
+  } catch {
+    return stdout.trim() ? "its answer is not JSON" : "its answer is empty";
+  }
+  if (!isObject(answer) || !Array.isArray(answer.Reservations)) return "its answer is not a list of instances";
+  if (saysMore(answer)) return "its answer has an error or a message beside its list";
+  if (answer.NextToken) return "its list goes on, and the rest was not read";
+  const found: unknown[] = [];
+  for (const reservation of answer.Reservations as unknown[]) {
+    if (!isObject(reservation) || !Array.isArray(reservation.Instances)) return "its list has a reservation without its instances";
+    found.push(...reservation.Instances);
+  }
+  return found.every((i): i is DescribedInstance => isObject(i) && typeof i.InstanceId === "string" && i.InstanceId !== "") ? found : "its list has an instance without an id";
 }
 
 /**
@@ -224,7 +254,8 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
     const result = await aws(spec, region, ["sts", "get-caller-identity"]).catch(() => null);
     if (!result || result.code !== 0) return undefined;
     try {
-      return parse<{ Account?: string }>(result.stdout).Account || undefined;
+      const { Account } = parse<{ Account?: unknown }>(result.stdout);
+      return typeof Account === "string" && Account ? Account : undefined;
     } catch {
       return undefined;
     }
@@ -281,15 +312,25 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
     return rootDevice.get(key)!;
   };
 
-  /** Its state, or "not-found" when EC2 does not know the id (gone long ago, or launched a moment ago). */
+  /**
+   * Its state, or "not-found" when EC2 does not know the id (gone long ago, or
+   * launched a moment ago), which it says by its error. A list without that
+   * instance, or no list, is no answer about it: that throws.
+   */
   const state = async (spec: AwsProvision, region: string, id: string): Promise<string> => {
     const result = await aws(spec, region, ["ec2", "describe-instances", ["--instance-ids", id]]);
     if (result.code !== 0) {
-      if (NOT_FOUND.test(result.stderr)) return "not-found";
+      if (NOT_FOUND.test(result.stderr) && !result.timedOut) return "not-found";
       throw new MachineError("provider-failed", `aws ec2 describe-instances failed in ${region}: ${said(result.stderr)}`);
     }
-    const found = parse<{ Reservations?: { Instances?: { State?: { Name?: string } }[] }[] }>(result.stdout);
-    return found.Reservations?.[0]?.Instances?.[0]?.State?.Name ?? "not-found";
+    const found = instancesIn(result.stdout);
+    const notSaid = (why: string) => new MachineError("stop-unverified", `AWS did not say whether instance ${id} exists in ${region} (${why}): check it in the EC2 console`);
+    if (typeof found === "string") throw notSaid(found);
+    const instance = found.find((i) => i.InstanceId === id);
+    if (!instance) throw notSaid("its answer is not about that instance");
+    // listed, it is there, also where its state is not said
+    const name = instance.State?.Name;
+    return typeof name === "string" && name ? name : "in a state it does not say";
   };
 
   const sshChecked = new Set<string>();
@@ -307,7 +348,8 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
   };
 
   /** Where a leased instance is asked after, with whose credentials, and when a NotFound about it is believed. */
-  const reach = (instance: StopTarget, block: Provision): { region: string; spec: AwsProvision; gone: () => Promise<boolean> } => {
+  const reach = (instance: StopTarget, block: Provision): { region: string; spec: AwsProvision; gone: () => Promise<boolean>; seen: () => void } => {
+    let isSeen = false;
     const region = instance.region ?? regionsOf(block as AwsProvision)[0]!;
     const wrong = !INSTANCE.test(instance.id) ? `${said(instance.id, 80)}, which is not an instance's id` : !REGION.test(region) ? `${said(region, 80)}, which is not a region` : null;
     if (wrong) {
@@ -337,12 +379,20 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
       await sameAccount();
       unseen++;
       const young = !(clock() - started >= NOT_FOUND_GRACE_MS); // unknown age counts as young
-      if (!young || unseen * NOT_FOUND_POLL_MS >= NOT_FOUND_GRACE_MS) return true;
+      if (!young || unseen * NOT_FOUND_POLL_MS >= NOT_FOUND_GRACE_MS) {
+        // a lease that names no account, or no region: only where this one took its terminate is it known to be there that it was made
+        const unnamed = [...(instance.account === undefined ? ["account"] : []), ...(instance.region === undefined ? ["region"] : [])].join(" and the ");
+        if (unnamed && !isSeen) {
+          throw new MachineError("stop-unverified", `the lease of AWS instance ${instance.id} does not say the ${unnamed} it was made in, and the one asked now does not have it, which says nothing about whether it still runs: ` +
+            `look for it in the EC2 console, then ${closeIt(instance)}`);
+        }
+        return true;
+      }
       log(`aws: ${instance.id} not found yet in ${region} (just launched?); asking again`);
       await sleep(NOT_FOUND_POLL_MS);
       return false;
     };
-    return { region, spec, gone };
+    return { region, spec, gone, seen: () => void (isSeen = true) };
   };
 
   const exists = async (instance: StopTarget, block: Provision): Promise<boolean> => {
@@ -356,12 +406,20 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
   };
 
   const stop = async (instance: StopTarget, block: Provision): Promise<void> => {
-    const { region, spec, gone } = reach(instance, block);
+    const { region, spec, gone, seen } = reach(instance, block);
     for (;;) {
       const ended = await aws(spec, region, ["ec2", "terminate-instances", ["--instance-ids", instance.id]]);
-      if (ended.code === 0) break;
+      if (ended.code === 0) {
+        seen();
+        break;
+      }
       if (!NOT_FOUND.test(ended.stderr)) throw new MachineError("provider-failed", `AWS did not terminate ${instance.id} in ${region}: ${said(ended.stderr)}`);
-      if (await gone()) return;
+      if (await gone()) {
+        // EC2 documents that a NotFound to a terminate does not confirm it: only what describe-instances says does
+        const now = await state(spec, region, instance.id);
+        if (now === "terminated" || now === "not-found") return;
+        throw new MachineError("stop-unverified", `AWS answered that it has no instance ${instance.id} in ${region} to terminate, and lists it as ${now}: check it in the EC2 console`);
+      }
     }
     // the CLI's waiter polls every 15 s for up to 10 minutes; its exit says only whether it saw the state
     await aws(spec, region, ["ec2", "wait", "instance-terminated", ["--instance-ids", instance.id]]);
@@ -486,7 +544,8 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
                 return undefined; // an answer nobody can read: said below
               }
             })();
-            if (!instance?.InstanceId) throw new MachineError("provider-failed", `aws ec2 run-instances did not say the instance it started for ${where}`);
+            if (!instance?.InstanceId) throw new MachineError("provider-failed", `aws ec2 run-instances did not say the instance it started for ${where}: ` +
+              `one it may have made carries the client token ${token} (describe-instances --filters Name=client-token,Values=${token}), and the ${MACHINE_TAG} tag leftovers lists`);
             const id = instance.InstanceId;
             const landed = instance.Placement?.AvailabilityZone ?? zone;
             let cost = price;
@@ -497,6 +556,10 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
               id, type, pricePerHour: cost ?? spec.maxPerHour, region,
               ...(account ? { account } : {}), ...(spec.profile ? { credential: spec.profile } : {}),
             };
+            if (!account) {
+              log(`aws: the account could not be read (aws sts get-caller-identity), so the lease of ${id} names none: stop it with these same credentials; ` +
+                "if it is gone before a stop, what is left is to close its lease by hand");
+            }
             let leased = false;
             try {
               await options.onCreated?.(created);
@@ -530,19 +593,19 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
       const spec: AwsProvision = profile === undefined ? (block as AwsProvision) : { ...rest, profile };
       return callerAccount(spec, regionsOf(spec)[0]!);
     },
-    async list(block: Provision): Promise<RentedInstance[]> {
+    async list(block: Provision, ids: readonly string[] = []): Promise<RentedInstance[]> {
       const spec = block as AwsProvision;
       const found: RentedInstance[] = [];
       for (const region of regionsOf(spec)) {
-        const listed = await must<{ Reservations?: { Instances?: { InstanceId?: string; InstanceType?: string; State?: { Name?: string }; Tags?: { Key?: string; Value?: string }[] }[] }[] }>(
-          spec, region, ["ec2", "describe-instances", ["--filters", `Name=tag-key,Values=${MACHINE_TAG}`, `Name=instance-state-name,Values=${STATES_ALIVE}`]],
-        );
-        for (const r of listed.Reservations ?? []) {
-          for (const i of r.Instances ?? []) {
-            if (!i.InstanceId) continue;
-            const machine = i.Tags?.find((t) => t.Key === MACHINE_TAG)?.Value;
-            found.push({ id: i.InstanceId, region, state: i.State?.Name ?? "unknown", ...(machine ? { machine } : {}), ...(i.InstanceType ? { type: i.InstanceType } : {}) });
-          }
+        const result = await aws(spec, region, ["ec2", "describe-instances", ["--filters", `Name=instance-state-name,Values=${STATES_ALIVE}`]]);
+        if (result.code !== 0) throw new MachineError("provider-failed", `aws ec2 describe-instances failed in ${region}: ${said(result.stderr)}`);
+        const listed = instancesIn(result.stdout);
+        if (typeof listed === "string") throw new MachineError("provider-failed", `AWS did not list the instances in ${region} (${listed})`);
+        for (const i of listed) {
+          const tag = i.Tags?.find((t) => t.Key === MACHINE_TAG);
+          if (!tag && !ids.includes(i.InstanceId)) continue;
+          const machine = tag?.Value;
+          found.push({ id: i.InstanceId, region, state: typeof i.State?.Name === "string" ? i.State.Name : "unknown", ...(machine ? { machine } : {}), ...(i.InstanceType ? { type: i.InstanceType } : {}) });
         }
       }
       return found;
