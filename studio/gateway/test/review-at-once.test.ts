@@ -10,6 +10,7 @@ import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
 import type { GatewayEvent } from "../src/events/bus.js";
+import { movesBeside } from "../../contracts/scripts/lib/moves-beside.mjs";
 import { newRequestKey, REQUEST_KEY_HEADER } from "@studio/contracts/src/request-key.mjs";
 
 interface Message { id: string; author: string; body: string; status?: string }
@@ -49,6 +50,30 @@ const kept = (dir: string, id: string) => {
 };
 const numbers = Array.from({ length: REPLIES }, (_, i) => i);
 
+// Each look at the library asks the disk its questions in order, and is taken
+// between what a route checks first and its turn. So what goes away at the
+// n-th question, for each n until there are no more, goes at every point of
+// it, however fast the machine is.
+const beside = movesBeside(() => root);
+/** Do `work(n)` once for each question asked meanwhile, `gone(n)` done at the n-th; how many there were. */
+async function atEachQuestion(gone: (n: number) => void, work: (n: number) => Promise<void>): Promise<number> {
+  for (let n = 1; ; n += 1) {
+    let asked = 0;
+    beside.left = 1;
+    beside.when = () => {
+      asked += 1;
+      if (asked === n) gone(n);
+      return false;
+    };
+    try {
+      await work(n);
+    } finally {
+      beside.left = 0;
+    }
+    if (asked < n) return n - 1;
+  }
+}
+
 beforeAll(async () => {
   delete process.env.AVG_LIBRARY_ROOT;
   root = mkdtempSync(join(tmpdir(), "gw-review-at-once-"));
@@ -67,6 +92,7 @@ beforeAll(async () => {
 }, 60_000);
 beforeEach(() => { heard = []; });
 afterAll(async () => {
+  beside.end();
   await gateway?.app.close();
   rmSync(root, { recursive: true, force: true });
   rmSync(keys, { recursive: true, force: true });
@@ -129,22 +155,40 @@ it("a request key sent twice at once, among other replies, makes one reply", asy
 });
 
 it("a thread removed among the replies: those answered after it 404, it is not made again, and no event is sent for them", async () => {
-  // Over many threads, so that the removal falls at every point of a reply.
-  for (const n of numbers) {
-    const id = `gone-${n}`;
-    kept(DIR, id);
+  const answered = new Set<number>();
+  const id = (n: number) => `gone-${n}`;
+  const asked = await atEachQuestion((n) => { rmSync(fileOf(DIR, id(n))); }, async (n) => {
+    kept(DIR, id(n));
     heard = [];
-    const asked = Array.from({ length: 4 }, (_, i) => ask("POST", `${UNIT}/reviews/${id}/messages`, { body: `reply ${i}` }));
-    for (let turn = 0; turn < n; turn += 1) await new Promise((done) => { setImmediate(done); });
-    rmSync(fileOf(DIR, id), { force: true });
-    const statuses = (await Promise.all(asked)).map(({ status }) => status);
-    expect(statuses.every((status) => status === 201 || status === 404), String(statuses)).toBe(true);
-    expect(existsSync(fileOf(DIR, id)), `removed after ${n} turns, answered ${statuses}`).toBe(false);
-    expect(heard).toHaveLength(statuses.filter((status) => status === 201).length);
-  }
+    const statuses = (await Promise.all([0, 1, 2].map((i) => ask("POST", `${UNIT}/reviews/${id(n)}/messages`, { body: `reply ${i}` })))).map(({ status }) => status);
+    statuses.forEach((status) => answered.add(status));
+    const done = statuses.filter((status) => status === 201).length;
+    expect(heard, `at question ${n}, answered ${statuses}`).toHaveLength(done);
+    // There still only when no question was left to remove it at, or whole.
+    if (existsSync(fileOf(DIR, id(n)))) expect(onDisk(DIR, id(n)).messages, `at question ${n}, answered ${statuses}`).toHaveLength(4);
+  });
+  expect(asked).toBeGreaterThan(0);
+  expect([...answered].sort()).toEqual([201, 404]);
+  for (let n = 1; n <= asked; n += 1) expect(existsSync(fileOf(DIR, id(n))), `removed at question ${n}`).toBe(false);
   for (const [method, tail, body] of [["POST", "/messages", { body: "b" }], ["PATCH", "/messages/msg-first", { status: "open" }], ["PATCH", "/resolve", undefined]] as const) {
-    expect((await ask(method, `${UNIT}/reviews/gone-0${tail}`, body)).body).toMatchObject({ error: "THREAD_NOT_FOUND" });
+    expect((await ask(method, `${UNIT}/reviews/${id(1)}${tail}`, body)).body).toMatchObject({ error: "THREAD_NOT_FOUND" });
   }
+});
+
+it("a thread opened on a unit removed meanwhile is refused 404, and the unit is not made again", async () => {
+  const unit = (n: number) => join(root, "harbour/series/boats/episodes", `leaving-${n}`);
+  const answers: { status: number; body: { error?: string } }[] = [];
+  const asked = await atEachQuestion((n) => { rmSync(unit(n), { recursive: true }); }, async (n) => {
+    mkdirSync(unit(n));
+    heard = [];
+    const answer = await ask("POST", `harbour/series/boats/episodes/leaving-${n}/reviews`, { anchor: "script", body: "Slower." });
+    answers.push(answer);
+    expect(heard, `at question ${n}`).toHaveLength(answer.status === 201 ? 1 : 0);
+  });
+  expect(asked).toBeGreaterThan(0);
+  expect(answers.slice(0, asked).map(({ status, body }) => [status, body.error])).toEqual(Array.from({ length: asked }, () => [404, "EPISODE_NOT_FOUND"]));
+  expect(answers.at(-1)!.status).toBe(201);
+  for (let n = 1; n <= asked; n += 1) expect(existsSync(unit(n)), `removed at question ${n}`).toBe(false);
 });
 
 it.each([["a series", "harbour/series/boats/episodes/_"], ["a channel", "harbour/series/_/episodes/_"]])("%s has no threads of its own: one is refused, and nothing is made", async (_what, unit) => {

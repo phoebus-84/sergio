@@ -17,7 +17,7 @@ import { workStarts } from "../requests/keys.js";
 import { missingIn } from "../workspace/filesystem-service.js";
 import type { ReviewMessage, ReviewMessageAdded, ReviewThread, ReviewThreadList } from "@studio/contracts/bindings/ts/review-thread.ts";
 import { validateReviewThread } from "@studio/contracts/src/review-thread.mjs";
-import { inOneGo } from "@studio/contracts/src/doors.mjs";
+import { MovedMeanwhile, inOneGo } from "@studio/contracts/src/doors.mjs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 
@@ -325,7 +325,17 @@ export function registerReviewRoutes(
     const filePath = threadFilePath(root, channel!, series!, episode!, threadId);
     await workStarts(request);
     if (leadsOut(filePath)) return refuseLinked(reply);
-    await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2), { own: "review-thread" }));
+    // The write makes the folders it needs: asked again in the same go, so that a unit removed meanwhile is not made again.
+    const opened = await inOneGo(root, () => {
+      if (!existsSync(episodePath(root, channel, series, episode))) return false;
+      putFile(filePath, JSON.stringify(thread, null, 2), { own: "review-thread" });
+      return true;
+    });
+    if (!opened) {
+      const gone = await missingIn([root], { channel, series, episode });
+      if (gone) return refuse(reply, 404, gone.code, gone.message, gone.details);
+      throw new MovedMeanwhile(); // there again since
+    }
 
     if (bus) {
       const event = createEvent("review", "thread-created", { threadId, anchor }, `${channel}/${series}/${episode}`);
