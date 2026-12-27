@@ -12,13 +12,13 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { NARRATION_TAKES_PATH, checkEpisode, isSpecDriven, loadEpisode, pinsBringingTakes } from "./series-compile.js";
+import { NARRATION_TAKES_PATH, checkEpisode, isSpecDriven, loadEpisode, pinsBringingTakes, seriesRulesOf } from "./series-compile.js";
 import type { SeriesCompileProblem } from "./series-compile.js";
 import { EDIT_TIMELINE_PATH } from "./edit-timeline-builder.js";
-import { decideEditTimeline } from "./episode-render.js";
+import { decideEditTimeline, RENDER_AUDIT } from "./episode-render.js";
 import type { TimelineDecision } from "./episode-render.js";
 import { layoutSheetStatusOf } from "./layout-sheet.js";
-import { sheetReviewOf } from "./sheet-review.js";
+import { sheetApprovalPolicy, sheetReviewOf } from "./sheet-review.js";
 
 export type StageEvidenceState = "pending" | "completed" | "awaiting_review" | "stale" | "failed";
 
@@ -31,6 +31,26 @@ export interface StageVerdict {
 /** The series-production stages, in order (studio/pipelines' series-production.yaml). */
 export const SERIES_STAGES = ["spec", "pictures", "takes", "timeline", "check", "sheet", "render"] as const;
 export type SeriesStage = (typeof SERIES_STAGES)[number];
+
+/** What accepts a stage of files (ADR-0126), in the words of the runtime's `StageAcceptance`. */
+export type SeriesStageAcceptance = { by: "person" | "agent" | "files" | "unknown" } | { by: "rule"; rule: string };
+
+/**
+ * What accepts each stage as `seriesStageEvidence` reads it, whatever its
+ * state now: the series rules the template names, the sheet's review by whom
+ * the operator's settings let sign it, the render's audit. The others are
+ * done when their files are. Not what the pipeline's manifest declares: its
+ * gates are of claims, and these stages are made by none.
+ */
+export function seriesStageAcceptance(episodeDir: string, stage: string): SeriesStageAcceptance {
+  if (stage === "check") {
+    const rule = seriesRulesOf(episodeDir);
+    return rule === undefined ? { by: "unknown" } : rule === null ? { by: "files" } : { by: "rule", rule };
+  }
+  if (stage === "sheet") return { by: sheetApprovalPolicy(episodeDir).approval === "auto" ? "agent" : "person" };
+  if (stage === "render") return { by: "rule", rule: RENDER_AUDIT };
+  return { by: "files" };
+}
 
 const PLACEHOLDER = "__FILL__";
 

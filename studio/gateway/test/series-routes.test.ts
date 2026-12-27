@@ -601,7 +601,7 @@ describe("GET …/series/:series/waiting", () => {
     const dir = join(root, "harbour", "series", "tides", "episodes", "one");
     mkdirSync(join(dir, "artifacts", "layout-sheet"), { recursive: true });
     writeFileSync(join(dir, "artifacts", "layout-sheet", "sheet.json"), JSON.stringify({ createdAt: "2026-10-08T18:24:18.796Z" }));
-    const sheet = { stageId: "sheet", name: "Sheet", status: "completed", attempts: 0, outputArtifacts: [], lease: { state: "none" }, dependenciesMet: true, state: "awaiting_review", stateReason: "nobody has reviewed this sheet", dependsOn: ["check"], produces: [] };
+    const sheet = { stageId: "sheet", name: "Sheet", status: "completed", attempts: 0, outputArtifacts: [], lease: { state: "none" }, dependenciesMet: true, acceptance: { by: "person" as const }, state: "awaiting_review", stateReason: "nobody has reviewed this sheet", dependsOn: ["check"], produces: [] };
     const service = { status: async (ref: object, pipeline: string) => ({ ok: true as const, value: { ref, pipeline, stages: [sheet], source: "files" } }) } as never;
     const answer = await seriesWaiting({ root, channel: "harbour", series: "tides", service, principal: "operator" });
     expect(validateSeriesAnswer("SeriesWaiting", answer)).toEqual([]);
