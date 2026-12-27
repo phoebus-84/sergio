@@ -19,14 +19,14 @@ import { writtenLength } from "./written-length.js";
 const cut = (text: string): string => (text.length > 500 ? `${text.slice(0, 500)}…` : text);
 const some = (problems: readonly Problem[]): Problem[] => problems.slice(0, PROBLEMS_SAID).map((problem) => ({ ...problem, path: cut(problem.path), message: cut(problem.message) }));
 
-function read({ kind, id, text }: RecordAsked): RecordSaid {
+function read({ kind, id, text, whole = false }: RecordAsked): RecordSaid {
   // Parsed here, and given to the tools' reading as it came out: what it is, or what the parser threw.
   let parsed: () => unknown;
   let written = 0;
   try {
     const doc = parseLinear(text);
     parsed = () => doc;
-    written = writtenLength(doc, "metadata");
+    written = writtenLength(doc, whole ? undefined : "metadata");
   } catch (error) {
     parsed = () => { throw error; };
     if (error instanceof MergesTooMany) written = Infinity;
@@ -36,7 +36,7 @@ function read({ kind, id, text }: RecordAsked): RecordSaid {
     const { cast, problems } = castFrom(() => text, parsed);
     if (!cast) return { kind, cast: null, problems: some(problems), written };
     const { metadata: _metadata, ...said } = cast;
-    return { kind, cast: said, problems: [], written };
+    return { kind, cast: whole ? cast : said, problems: [], written };
   }
   const { manifest, problems } = characterFrom("", id, () => text, parsed);
   if (!manifest || problems.length > 0) return { kind, manifest: null, problems: some(problems), written };

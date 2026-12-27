@@ -139,8 +139,13 @@ describe.each([["a series", SERIES], ["a film", FILM], ["a film's scene", SCENE]
   it("each change is one line of its history, a person's", async () => {
     await give("guide", { character: "fox", expectedRevision: null }, level);
     await ask("person", "DELETE", `${level}/cast/guide?expectedRevision=${(await read(level)).revision}`);
+    // What a client asks under one id is one step.
+    const step = "run_01KCAW2Q0000000000000000G1";
+    const asked = await gateway.app.inject({ method: "PUT", url: `${level}/cast/guide`, headers: { authorization: `Bearer ${tokens.person}`, "x-correlation-id": step }, payload: { character: "fox", expectedRevision: (await read(level)).revision } });
+    expect(asked.statusCode).toBe(200);
     const lines = readFileSync(at(DIRS[level]!, "journal/events.jsonl"), "utf-8").trim().split("\n").map((line) => JSON.parse(line));
-    expect(lines.map(({ type, actor, data }) => [type, actor, data.path, data.origin, data.fromNothing === true])).toEqual([["file-changed", "human", "cast.yaml", "human", true], ["file-changed", "human", "cast.yaml", "human", false]]);
+    expect(lines.map(({ type, actor, data }) => [type, actor, data.path, data.origin, data.fromNothing === true])).toEqual([["file-changed", "human", "cast.yaml", "human", true], ["file-changed", "human", "cast.yaml", "human", false], ["file-changed", "human", "cast.yaml", "human", false]]);
+    expect(lines.at(-1).correlationId).toBe(step);
   });
 });
 
@@ -193,6 +198,29 @@ describe("a change of a cast", () => {
     expect(await refused("PUT", `${SERIES}/cast/guide`, { character: "fox", form: "rig", expectedRevision: (await read()).revision })).toMatchObject({ status: 422, error: "no-form" });
   });
 
+  it("keeps the character a role holds when what GET said is sent back, another owner's too", async () => {
+    for (const [level, production, character, owner] of [[FILM, { film: "tide" }, "lessons/fox", "channel"], [FILM, { film: "tide" }, "tide/fox", "film"], [SERIES, { channel: "lessons", series: "physics" }, "tide/fox", "film"]] as const) {
+      await castRole(root, production, { role: "host", character, release: "v1" });
+      const { revision, roles: [host] } = await read(level);
+      expect(host).toMatchObject({ character, found: { at: { level: owner } } });
+      expect(await give("host", { character: host!.character, release: "v2", expectedRevision: revision }, level)).toMatchObject({ character, found: { at: { level: owner } }, pinned: { release: "v2" } });
+    }
+    // Another role is not given to it: that is said, with what to send.
+    const { revision } = await read();
+    const answer = await refused("PUT", `${SERIES}/cast/guest`, { character: "tide/fox", expectedRevision: revision });
+    expect(answer).toMatchObject({ status: 400, error: "other-owner" });
+    expect(answer.message).toMatch(/"guest" does not hold tide\/fox.*by its id alone/);
+    expect((await give("guest", { character: "lessons/fox", expectedRevision: revision })).found!.at.level).toBe("channel");
+  });
+
+  it("keeps what else a cast says: its note and its metadata", async () => {
+    await give("guide", { character: "fox", expectedRevision: null });
+    const file = "lessons/series/physics/cast.yaml";
+    put(file, `${text(file)}note: of the first season\nmetadata:\n  season: 1\n  tags: [a, b]\n`);
+    await give("guest", { character: "fox", expectedRevision: (await read()).revision });
+    expect(text(file)).toMatch(/note: of the first season\nmetadata:\n  season: 1\n  tags:\n    - a\n    - b\n/);
+  });
+
   it("takes a role out, and answers that nobody has it", async () => {
     await give("guide", { character: "fox", expectedRevision: null });
     await give("guest", { character: "fox", expectedRevision: (await read()).revision });
@@ -219,7 +247,7 @@ describe("a change of a cast", () => {
 
   it("takes no other owner's character, no tree, no revision left out and no name that is none", async () => {
     const good = { character: "fox", expectedRevision: null };
-    for (const body of [undefined, [], { ...good, character: "tide/fox" }, { ...good, treeSha256: "0".repeat(64) }, { character: "fox" }, { expectedRevision: null }, { ...good, expectedRevision: "*" }, { ...good, standing: "star" }]) {
+    for (const body of [undefined, [], { ...good, character: "Tide/fox" }, { ...good, treeSha256: "0".repeat(64) }, { character: "fox" }, { expectedRevision: null }, { ...good, expectedRevision: "*" }, { ...good, standing: "star" }]) {
       expect(await refused("PUT", `${SERIES}/cast/guide`, body as object), JSON.stringify(body)).toMatchObject({ status: 400, error: "BAD_REQUEST" });
     }
     expect(await refused("PUT", `${SERIES}/cast/The%20Guide`, good)).toMatchObject({ status: 400, error: "bad-slug" });
@@ -238,6 +266,33 @@ describe("a change of a cast", () => {
     for (const [level, error] of [["/api/channels/lessons", "no-cast"], ["/api/channels/none", "CHANNEL_NOT_FOUND"], ["/api/channels/lessons/series/none", "SERIES_NOT_FOUND"], [`${FILM}/series/none`, "SCENE_NOT_FOUND"]] as const) {
       expect(await refused("PUT", `${level}/cast/guide`, body), level).toMatchObject({ status: 404, error });
     }
+  });
+});
+
+describe("a level kept elsewhere through a link its owner made", () => {
+  it.each([["a series", SERIES, DIRS[SERIES]!], ["a film", FILM, DIRS[FILM]!], ["a scene", SCENE, DIRS[SCENE]!], ["a series of a linked channel", SERIES, "lessons"]])("%s is cast in as any, with its history there", async (_what, level, linked) => {
+    const outside = join(box, "elsewhere/level");
+    mkdirSync(dirname(outside), { recursive: true });
+    renameSync(at(linked), outside);
+    symlinkSync(outside, at(linked));
+    await give("guide", { character: "fox", release: "v1", expectedRevision: null }, level);
+    const first = (await read(level)).revision;
+    await give("guide", { character: "fox", release: "v2", expectedRevision: first }, level);
+    const there = join(outside, DIRS[level]!.slice(linked.length));
+    expect(readFileSync(join(there, "cast.yaml"), "utf-8")).toBe(text(`${DIRS[level]}/cast.yaml`));
+    expect(readFileSync(join(there, "journal/events.jsonl"), "utf-8").trim().split("\n").filter((line) => line.includes("cast.yaml"))).toHaveLength(2);
+    const [{ id }] = (await ask("person", "GET", `${level}/revisions?path=cast.yaml`)).body.revisions;
+    expect((await ask("person", "POST", `${level}/revisions/restore`, { path: "cast.yaml", id })).status).toBe(200);
+    expect((await read(level)).revision).toBe(first);
+  });
+
+  it("one series by two names: of two changes at once with one revision, one is made", async () => {
+    symlinkSync(at(DIRS[SERIES]!), at("lessons/series/optics"));
+    await give("guide", { character: "fox", expectedRevision: null });
+    const { revision } = await read();
+    const both = await Promise.all([[SERIES, "guest"], ["/api/channels/lessons/series/optics", "judge"]].map(([level, role]) => ask("person", "PUT", `${level}/cast/${role}`, { character: "fox", expectedRevision: revision })));
+    expect(both.map(({ status }) => status).sort()).toEqual([200, 409]);
+    expect((await read()).roles).toHaveLength(2);
   });
 });
 
@@ -273,15 +328,6 @@ describe("a cast that cannot be changed is left as it is", () => {
     expect(readFileSync(where(), "utf-8")).toBe(was);
   });
 
-  it.each([["a series", SERIES], ["a film", FILM], ["a scene", SCENE]])("a link at the folder of %s", async (_what, level) => {
-    const outside = join(box, "elsewhere/level");
-    mkdirSync(dirname(outside), { recursive: true });
-    renameSync(at(DIRS[level]!), outside);
-    symlinkSync(outside, at(DIRS[level]!));
-    expect(await refused("PUT", `${level}/cast/guide`, { ...body, expectedRevision: null })).toMatchObject(notRead(".", "link"));
-    expect(existsSync(join(outside, "cast.yaml"))).toBe(false);
-  });
-
   it("a pipe at cast.yaml, or at the character's record, which is not waited on", async () => {
     execFileSync("mkfifo", [at(file)]);
     expect(await refused("PUT", `${SERIES}/cast/guide`, { ...body, expectedRevision: null })).toMatchObject(notRead("cast.yaml", "not-regular"));
@@ -289,6 +335,16 @@ describe("a cast that cannot be changed is left as it is", () => {
     rmSync(at(`${FOX}/character.yaml`));
     execFileSync("mkfifo", [at(`${FOX}/character.yaml`)]);
     expect(await refused("PUT", `${SERIES}/cast/guide`, { ...body, expectedRevision: null })).toMatchObject(notRead("characters/fox/character.yaml", "not-regular"));
+  });
+
+  it("one with a byte that is no text's, whichever role is changed: it is shown, with what is wrong", async () => {
+    await give("guide", { ...body, note: "calm", expectedRevision: null });
+    const [before, after] = text(file).split("calm");
+    writeFileSync(at(file), Buffer.concat([Buffer.from(`${before}cal`), Buffer.from([0xe9]), Buffer.from(after!)]));
+    const { revision, roles, problems } = await read();
+    expect([roles.length, problems.map(({ code, path }) => [code, path])]).toEqual([1, [["unreadable", "cast.yaml"]]]);
+    expect(await refused("PUT", `${SERIES}/cast/guest`, { ...body, expectedRevision: revision })).toMatchObject(notRead("cast.yaml", "unreadable"));
+    expect(await refused("DELETE", `${SERIES}/cast/guide?expectedRevision=${revision}`)).toMatchObject(notRead("cast.yaml", "unreadable"));
   });
 
   it("a series' character that was not read, before the channel's of the same id is taken for it", async () => {

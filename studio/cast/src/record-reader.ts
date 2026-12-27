@@ -28,12 +28,12 @@ import { Worker } from "node:worker_threads";
 import type { CastManifest, CharacterManifest } from "@studio/contracts/src/character.mjs";
 import type { Problem } from "./characters.js";
 
-export interface RecordAsked { kind: "character" | "cast"; /** A character's folder: its id. */ id: string; text: string }
+export interface RecordAsked { kind: "character" | "cast"; /** A character's folder: its id. */ id: string; text: string; /** Of a cast to be written again: its `metadata` is given back too, and counted in `written`. */ whole?: boolean }
 /** What reading a record took of its asker, in milliseconds: its own reading, and the wait for a turn. `slow`: whether its asker's next are not for the quick line. */
 export interface RecordCost { took: number; waited: number; slow: boolean }
 export type RecordRead = RecordSaid & RecordCost;
 export type RecordSaid =
-  /** `written`: how long the record is with every alias written out, `metadata` apart; over WRITTEN_MOST nothing else of it is said. Without `metadata`; null when it has problems. */
+  /** `written`: how long the record is with every alias written out, `metadata` apart; over WRITTEN_MOST nothing else of it is said. Without `metadata`, but where the whole was asked; null when it has problems. */
   | { kind: "character"; manifest: CharacterManifest | null; problems: Problem[]; written: number }
   | { kind: "cast"; cast: CastManifest | null; problems: Problem[]; written: number };
 
@@ -198,7 +198,7 @@ const last = new Line(1);
 interface Known { line: "middle" | "last"; said?: RecordSaid; why?: "time" | "memory"; until?: number }
 const known = new Map<string, Known>();
 
-const keyOf = ({ kind, id, text }: RecordAsked): string => createHash("sha256").update(JSON.stringify([kind, id])).update(text).digest("base64");
+const keyOf = ({ kind, id, text, whole = false }: RecordAsked): string => createHash("sha256").update(JSON.stringify([kind, id, whole])).update(text).digest("base64");
 
 function remember(key: string, what: Known): void {
   known.delete(key);

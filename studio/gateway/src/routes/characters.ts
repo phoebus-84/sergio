@@ -15,12 +15,11 @@
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { UnitNameError, projectKind } from "@studio/contracts/src/layout.mjs";
-import { CastError, type CastBy } from "@studio/cast";
+import { CastError } from "@studio/cast";
 import { CAST_MANIFEST } from "@studio/contracts/src/character.mjs";
 import { validateCharacterAnswer } from "@studio/contracts/src/character-answers.mjs";
 import type { CastRead, CastRoleChange, CastRoleChanged, CastRoleRemoval, CharacterList, PlaceList } from "../contracts/types.js";
 import { ErrorCode, refuse, refuseCarried } from "../errors/index.js";
-import { byOf } from "../journal/edits.js";
 import { CastMoved, CastNotRead, castRead, changeRole, charactersSeen, type RoleAsked, type CastingLevel, type ReadOptions } from "../workspace/characters.js";
 import { missingIn } from "../workspace/filesystem-service.js";
 import type { Ceilings } from "../workspace/held-reading.js";
@@ -32,7 +31,7 @@ import { refuseStale } from "./workspace-files.js";
 const LEVELS = ["/api/channels/:channel", "/api/channels/:channel/series/:series"] as const;
 
 /** How a casting that is refused is answered; 422 for what the cast or a character has not. */
-const STATUS_OF: Record<string, number> = { "bad-slug": 400, ENGINE_RECORD: 403, "bad-input": 403, "no-role": 404, FILE_BUSY: 409 };
+const STATUS_OF: Record<string, number> = { "bad-slug": 400, "other-owner": 400, ENGINE_RECORD: 403, "bad-input": 403, "no-role": 404, FILE_BUSY: 409 };
 
 export interface CharacterRoutesOptions {
   root: string;
@@ -69,11 +68,11 @@ export function registerCharacterRoutes(app: FastifyInstance, { root, hashOf, ce
   const read = <T>(url: string, description: string, tag: string, answer: Answers<T>) => route("GET", url, description, tag, answer);
   const castsNobody = (reply: FastifyReply) => refuse(reply, 404, "no-cast", "A channel casts nobody: a cast belongs to one of its series, or to a film.");
 
-  /** Change a role as `asked` says, and answer it as a cast does, or why not. */
+  /** Change a role as `asked` says, for whoever the request is made by and as its step (contracts doors.mjs `whoAsks`), and answer it as a cast does, or why not. */
   const change = async (request: FastifyRequest, reply: FastifyReply, asked: Omit<RoleAsked, "role">, options: ReadOptions & { signal: AbortSignal }): Promise<CastRoleChanged | FastifyReply> => {
     const { role, ...level } = request.params as CastingLevel & { role: string };
     try {
-      return await changeRole(root, level, { ...asked, role }, byOf(request) as CastBy, { ...options, hashOf: (file) => hashOf(file, options.signal) }) ?? castsNobody(reply);
+      return await changeRole(root, level, { ...asked, role }, { warn: (message) => request.log.warn(message) }, { ...options, hashOf: (file) => hashOf(file, options.signal) }) ?? castsNobody(reply);
     } catch (error) {
       if (error instanceof CastMoved) return refuseStale(reply, CAST_MANIFEST, asked.expectedRevision, { message: error.message, currentRevision: error.current });
       if (error instanceof CastNotRead) return refuse(reply, 422, "not-read", error.message, { problem: error.problem });
@@ -92,7 +91,7 @@ export function registerCharacterRoutes(app: FastifyInstance, { root, hashOf, ce
       async (request, reply, options) => {
         const body = request.body ?? null;
         const found = validateCharacterAnswer("CastRoleChange", body);
-        if (found.length > 0) return refuse(reply, 400, ErrorCode.BAD_REQUEST, "The body is not one this route takes: a character of this level by its id, and the revision of the cast as it was read.", problems(found));
+        if (found.length > 0) return refuse(reply, 400, ErrorCode.BAD_REQUEST, "The body is not one this route takes: a character by its id, and the revision of the cast as it was read.", problems(found));
         const { expectedRevision, ...give } = body as CastRoleChange;
         return change(request, reply, { expectedRevision, give }, options);
       });

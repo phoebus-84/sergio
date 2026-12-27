@@ -12,9 +12,9 @@
 // functions the agent's tool changes one with (ADR-0129).
 // ---------------------------------------------------------------------------
 
-import { lstat } from "node:fs/promises";
+import { isUtf8 } from "node:buffer";
 import {
-  CastError, CastNotWritten, RECORD_WRITTEN_MOST, castingOwners, findCharacterBy, isReleased, judgeRole, ownerDir, ownersAsked, recast, stateOfTree, treeOf, withoutRole, writeCast,
+  CastError, CastNotWritten, DAMAGED, RECORD_WRITTEN_MOST, castingOwners, findCharacterBy, isReleased, judgeRole, ownerDir, ownerLabel, ownersAsked, recast, stateOfTree, treeOf, withoutRole, writeCast,
   type CastAsRead, type CastBy, type CastRoleInput, type FoundCharacter, type Owner, type Production, type ReleaseState, type ResolvedRole, type StoredCharacter,
 } from "@studio/cast";
 import type {
@@ -321,10 +321,11 @@ const unknownFor = (level: HeldLevel, path: string, look: Parameters<HeldLevel["
 /** What of a release's files could be told: their state beside the record, or why it is not known. */
 type FilesRead = { state: ReleaseState } | { unknown: string };
 
-/** What there is in the place of a production's cast.yaml, and what is wrong with it. */
+/** What there is in the place of a production's cast.yaml, and what is wrong with it: of one that is damaged, both. */
 interface CastFile { stored: CastAsRead; problem: ReadProblem | null }
 
-async function castFile(level: HeldLevel): Promise<CastFile> {
+/** `whole`: as it is to be written again, with its metadata. */
+async function castFile(level: HeldLevel, whole = false): Promise<CastFile> {
   const none: CastAsRead = { cast: null, exists: false, problems: [], revision: null };
   const look = await level.look([CAST_MANIFEST]);
   if (look.is === "missing") return { stored: none, problem: null };
@@ -333,13 +334,13 @@ async function castFile(level: HeldLevel): Promise<CastFile> {
   const text = await level.text([CAST_MANIFEST], look);
   if ("problem" in text) return notUsed(level.problem(text.problem, CAST_MANIFEST, text.message));
   const revision = revisionOf(text.bytes);
-  const said = await level.reading.record({ kind: "cast", id: "", text: text.text }, { at: level.at, path: CAST_MANIFEST });
+  const said = await level.reading.record({ kind: "cast", id: "", text: text.text, whole }, { at: level.at, path: CAST_MANIFEST });
   if (!("kind" in said)) return notUsed(said, { revision });
   if (said.kind !== "cast") throw new Error("a cast was asked for, and a character was read");
   if (said.written > RECORD_WRITTEN_MOST) return notUsed(level.problem("too-large", CAST_MANIFEST, `${CAST_MANIFEST} says more, written out, than a record may`), { revision });
   const { cast, problems } = said;
   if (!cast) return notUsed(level.problem("invalid", CAST_MANIFEST, `the cast cannot be read: ${problems.map((p) => `${p.path} ${p.message}`).slice(0, 4).join("; ")}`), { revision, problems });
-  return { stored: { cast, exists: true, problems, revision }, problem: null };
+  return { stored: { cast, exists: true, problems, revision }, problem: isUtf8(text.bytes) ? null : level.problem("unreadable", CAST_MANIFEST, DAMAGED) };
 }
 
 /** Who plays what in a series or a film: CastRead. Null at a channel, which has no cast. */
@@ -395,12 +396,9 @@ export async function changeRole(root: string, asked: CastingLevel, { role, expe
   if (!production) return null;
   const reading = new HeldReading(ceilings, signal, person);
   const own = castingOwners(production)[0]!;
-  const folder = folderOf(root, own);
-  const level = await reading.level(levelOf(root, own), folder);
-  const throughLink = (path: string) => new CastNotRead(level.problem("link", path, `${path === "." ? "The folder of this level" : path} is a symbolic link: nothing is cast through one`));
-  if ((await lstat(folder)).isSymbolicLink()) throw throughLink(".");
+  const level = await reading.level(levelOf(root, own), folderOf(root, own));
 
-  const { stored, problem } = await castFile(level);
+  const { stored, problem } = await castFile(level, true);
   if (problem && stored.revision === null) throw new CastNotRead(problem);
   if (stored.revision !== expectedRevision) throw new CastMoved(stored.revision);
   if (problem && problem.code !== "invalid") throw new CastNotRead(problem);
@@ -408,6 +406,11 @@ export async function changeRole(root: string, asked: CastingLevel, { role, expe
   const casting = new Casting(root, production, reading, hashOf);
   let next: { cast: CastManifest; role: CastRole | null };
   if (give) {
+    // Another owner's character is the agent's to bring in: a person's may keep the one the role has.
+    const isSeen = !give.character.includes("/") || castingOwners(production).some((owner) => give.character.startsWith(`${ownerLabel(owner)}/`) && !give.character.slice(ownerLabel(owner).length + 1).includes("/"));
+    if (!isSeen && stored.cast?.roles.find((one) => one.role === role)?.character !== give.character) {
+      throw new CastError(`the role "${role}" does not hold ${give.character}, which is another owner's: name a character of this level, or of the one above it, by its id alone. Another owner's is kept by the role that has it, and the agent can cast one`, "other-owner");
+    }
     const found = await casting.find(give.character);
     if ("unread" in found) throw new CastNotRead(found.unread);
     next = recast(production, stored, { ...give, role }, found);
@@ -419,7 +422,7 @@ export async function changeRole(root: string, asked: CastingLevel, { role, expe
   } catch (error) {
     if (!(error instanceof CastNotWritten)) throw error;
     if (error.refusal.outcome === "stale") throw new CastMoved(error.refusal.stale.currentRevision);
-    if (error.refusal.outcome === "link") throw throughLink(error.refusal.path);
+    if (error.refusal.outcome === "link") throw new CastNotRead(level.problem("link", CAST_MANIFEST, `${CAST_MANIFEST} is a symbolic link: nothing is cast through one`));
     throw error;
   }
   return { at: level.at, path: CAST_MANIFEST, revision, role: next.role && await casting.member(next.role) };

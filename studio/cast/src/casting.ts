@@ -12,6 +12,7 @@
 // writes the file (`writeCast`), as history keeps a change of files, whoever asks.
 // ---------------------------------------------------------------------------
 
+import { isUtf8 } from "node:buffer";
 import { existsSync, readFileSync } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -40,14 +41,19 @@ export interface StoredCast {
 /** A cast, and the state its file was read at: null when there is none. */
 export interface CastAsRead extends StoredCast {
   revision: string | null;
+  /** Whether a byte of it is no text's: it can be read, and written again it would lose it. */
+  isDamaged?: boolean;
 }
+
+/** What is said of a cast with a byte that is no text's. */
+export const DAMAGED = `${CAST_MANIFEST} has a byte that is not UTF-8, which would be lost if it were written again: mend it by hand`;
 
 /** A production's cast as it is on disk. A production with no cast.yaml has an empty cast, not a broken one. */
 export function readCast(root: string, production: Production): CastAsRead {
   const file = castPath(root, production);
   if (!existsSync(file)) return { cast: null, exists: false, problems: [], revision: null };
   const bytes = readFileSync(file);
-  return { ...castFrom(() => bytes.toString("utf-8")), revision: revisionOf(bytes) };
+  return { ...castFrom(() => bytes.toString("utf-8")), revision: revisionOf(bytes), isDamaged: !isUtf8(bytes) };
 }
 
 /** What the text of a cast.yaml says, for whoever read it in its own way; `read`, a reading of YAML that gives what `parse` does. */
@@ -198,7 +204,7 @@ export type CastBy = Partial<Pick<FileHistory, "origin" | "writer" | "correlatio
 
 /** A cast was not written, and is as it was. `refusal` is the history's; or `link`, for one asked to go through none. */
 export class CastNotWritten extends CastError {
-  constructor(production: Production, readonly refusal: FileRefusal | { outcome: "link"; path: string }) {
+  constructor(production: Production, readonly refusal: FileRefusal | { outcome: "link"; path: string; why?: string }) {
     super(`the cast of ${productionLabel(production)} was not written: ${whyNot(refusal)}`, CODES[refusal.outcome] ?? "not-written");
     this.name = "CastNotWritten";
   }
@@ -208,7 +214,7 @@ function whyNot(refusal: CastNotWritten["refusal"]): string {
   switch (refusal.outcome) {
     case "stale": return refusal.stale.message;
     case "outside": return `a symbolic link leads ${CAST_MANIFEST} out of it`;
-    case "link": return `${refusal.path} is a symbolic link`;
+    case "link": return refusal.why ?? `${refusal.path} is a symbolic link`;
     case "record": return `it is, or leads to, a record only the engine writes (${refusal.hit.record})`;
     case "busy": return refusal.why ?? "another request or process is changing it: try again";
     default: return `no file can be at ${CAST_MANIFEST}`;
@@ -227,18 +233,19 @@ const isLink = (path: string): Promise<boolean> => lstat(path).then((stat) => st
  * Write a production's cast over the one that was read, only while the file is
  * as `read` says: what it replaces is kept and the change is said in the
  * history, a film's as a series'. A cast that says the same is left as it is.
- * `throughLinks` false: refused where cast.yaml, or the production's folder, is
- * a link. Answers the state the file is in; throws CastNotWritten.
+ * `throughLinks` false: refused where cast.yaml is a link, looked at again as it is
+ * written. Answers the state the file is in; throws CastNotWritten.
  */
 export async function writeCast(root: string, production: Production, read: CastAsRead, cast: CastManifest, by: CastBy = {}, { throughLinks = true }: { throughLinks?: boolean } = {}): Promise<string> {
-  if (read.revision !== null && isDeepStrictEqual(read.cast, cast)) return read.revision;
+  // The metadata is nobody's to change here, and with its aliases it may be long to compare.
+  if (read.revision !== null && isDeepStrictEqual({ ...read.cast, metadata: null }, { ...cast, metadata: null })) return read.revision;
   const asker = whoAsks();
   const file = castPath(root, production);
   const written = await writeFiles({
     root, unit: unitOf(root, production), levelDir: dirname(file),
     origin: by.origin ?? asker.origin, writer: by.writer ?? asker.writer ?? "pi", correlationId: by.correlationId ?? asker.step ?? newStepId(), warn: by.warn ?? ((message) => console.warn(message)),
   }, [{ path: CAST_MANIFEST, content: Buffer.from(serializeYaml(cast)), expected: read.revision, own: "cast" }], {
-    allow: throughLinks ? undefined : async () => ((await isLink(dirname(file))) ? "." : (await isLink(file)) ? CAST_MANIFEST : null),
+    allow: throughLinks ? undefined : async () => ((await isLink(file)) ? CAST_MANIFEST : null),
   });
   if (written.outcome === "written") return written.files[0]!.revision;
   if (written.outcome === "refused") throw new CastNotWritten(production, { outcome: "link", path: written.refusal });
@@ -253,12 +260,16 @@ const TRIES = 20;
 async function changeCast<T extends { cast: CastManifest }>(root: string, production: Production, change: (stored: StoredCast) => T, by?: CastBy): Promise<T> {
   for (let left = TRIES; ; left -= 1) {
     const read = readCast(root, production);
+    if (read.isDamaged) throw new CastError(`the cast of ${productionLabel(production)} was not written: ${DAMAGED}`, "invalid-cast");
     const made = change(read);
     try {
       await writeCast(root, production, read, made.cast, by);
       return made;
     } catch (error) {
       if (!(error instanceof CastNotWritten) || error.refusal.outcome !== "stale") throw error;
+      // Nothing was read, and nothing there has a revision: a link that leads to itself is no cast another is writing.
+      const file = castPath(root, production);
+      if (read.revision === null && !existsSync(file) && await isLink(file)) throw new CastNotWritten(production, { outcome: "link", path: CAST_MANIFEST, why: `${CAST_MANIFEST} is a symbolic link that leads to no file: take it away, or have it lead to one` });
       if (left <= 1) throw new CastNotWritten(production, { outcome: "busy", path: CAST_MANIFEST });
     }
   }

@@ -1907,7 +1907,8 @@ read at, null when there is none or it could not be opened.
 
 **A role, cast by a person** (`CastRoleChange`): `{ character, form?, release?, name?, standing?, voice?,
 note?, expectedRevision }`. The role is made, or cast again where it is in the cast. `character` is an id
-as the level sees it, never `owner/id`. Left out, `form` is the character's default and `release` the
+as the level sees it, or `owner/id` with the level or the one above it as the owner. Another owner's character is taken for the
+role that holds it, so a role read can be sent back in another release, and is else `400 other-owner`. Left out, `form` is the character's default and `release` the
 form's current one; a release named is pinned whether it is later or earlier, which is how a role goes to
 v2 and back. A name, a standing, a voice or a note left out stays as it was, and an empty name, voice or
 note is taken away. `expectedRevision` is the `revision` read, null for no `cast.yaml`; the answer has
@@ -1941,11 +1942,11 @@ known, and the first place where. There is no paging.
 
 Refused: `404 CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND` or `SCENE_NOT_FOUND`; `404 no-cast` for the
 cast of a channel; `404 not-a-film` for the places of one. A change of a role (`CastRefusal`), with nothing
-written: `400 BAD_REQUEST` and `bad-slug`; `403 OPERATOR_REQUIRED`; `404 no-role` for one to take out that is not
+written: `400 BAD_REQUEST`, `bad-slug` and `other-owner`; `403 OPERATOR_REQUIRED`; `404 no-role` for one to take out that is not
 there; `409 CONFLICT` when the cast moved on, with `details.currentRevision`, and `FILE_BUSY`; `422
 no-character`, `no-form`, `form-needed` (several forms and no default) and `no-release`; `422 invalid-cast` for a
-`cast.yaml` that is not one; `422 not-read` for a `cast.yaml`, a character or a level's folder that is a link, or a record
-that could not be read, with why in `details.problem`.
+`cast.yaml` that is not one; `422 not-read` for a `cast.yaml` or a character that is a link, or a record
+that could not be read, or a `cast.yaml` with a byte that is not UTF-8, with why in `details.problem`.
 
 ### What a level's research holds (authenticated)
 

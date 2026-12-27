@@ -225,7 +225,7 @@ export interface CastRead {
 export type CastRevision = string;
 
 export interface CastRoleChange {
-  /** The character by its id, as the level sees it: its own, or that of the level above. Another owner's is not named here. */
+  /** The character by its id, as the level sees it: its own, or that of the level above, whose owner may be named too, as owner/id. Another owner's is taken for the role that holds it already, as `GET {level}/cast` says it, and is else refused 400 `other-owner`. */
   character: string;
   /** The form it wears. The character's default when left out. */
   form?: string;
@@ -260,7 +260,7 @@ export interface CastRoleChanged {
 }
 
 export type CastRefusal = GatewayError & {
-  error?: "BAD_REQUEST" | "bad-slug" | "UNAUTHORIZED" | "OPERATOR_REQUIRED" | "ENGINE_RECORD" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND" | "SCENE_NOT_FOUND" | "no-cast" | "no-role" | "CONFLICT" | "FILE_BUSY" | "no-character" | "no-form" | "form-needed" | "no-release" | "invalid-cast" | "not-read";
+  error?: "BAD_REQUEST" | "bad-slug" | "other-owner" | "UNAUTHORIZED" | "OPERATOR_REQUIRED" | "ENGINE_RECORD" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND" | "SCENE_NOT_FOUND" | "no-cast" | "no-role" | "CONFLICT" | "FILE_BUSY" | "no-character" | "no-form" | "form-needed" | "no-release" | "invalid-cast" | "not-read";
   details?: {
     /** With `CONFLICT`: the state cast.yaml is in; null when there is none. */
     currentRevision?: CastRevision | null;

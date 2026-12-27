@@ -44,7 +44,8 @@ test("a change of a role takes what a role holds, held as cast.yaml holds it", (
   const { character, expectedRevision, ...rest } = $defs.CastRoleChange.properties;
   assert.deepEqual(Object.keys(rest).sort(), Object.keys(Role.properties).filter((key) => !["role", "character", "treeSha256"].includes(key)).sort());
   for (const key of ["name", "voice", "note"]) assert.equal(rest[key].maxLength, Role.properties[key].maxLength, key);
-  for (const slug of [character, rest.form, rest.release]) assert.deepEqual([slug.pattern, slug.maxLength], [Slug.pattern, Slug.maxLength]);
+  assert.deepEqual([character.pattern, character.maxLength], [Role.properties.character.pattern, Role.properties.character.maxLength]);
+  for (const slug of [rest.form, rest.release]) assert.deepEqual([slug.pattern, slug.maxLength], [Slug.pattern, Slug.maxLength]);
   assert.ok(expectedRevision);
 });
 

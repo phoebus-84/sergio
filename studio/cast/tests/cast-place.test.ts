@@ -1,10 +1,10 @@
 /** A character and a cast are written in their owner's folder, wherever a link leads (ADR-0104). */
 
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { castRole, createCharacter, releaseForm, updateCharacter } from "../src/index.js";
+import { castRole, createCharacter, readCast, releaseForm, uncastRole, updateCharacter, withoutRole, writeCast } from "../src/index.js";
 
 let scratch: string, root: string, outside: string;
 const owner = ["jokes"] as const;
@@ -43,4 +43,40 @@ it("releases an entry of the release's own folder, and looks at no other", () =>
   }
   expect(releaseForm(root, owner, "hale", { form: "flat", release: "v1", entry: "a.svg" }).release.entry).toBe("a.svg");
   expect(existsSync(join(folder, "a.svg"))).toBe(true);
+});
+
+const SERIES = { channel: "jokes", series: "sketches" };
+const cast = () => join(root, "jokes/series/sketches/cast.yaml");
+
+it("a cast that is a link to itself is said to be one, and not to be busy", async () => {
+  createCharacter(root, owner, CHARACTER);
+  symlinkSync("cast.yaml", cast());
+  await expect(castRole(root, SERIES, { role: "sergeant", character: "hale" })).rejects.toMatchObject({ code: "link", message: expect.stringMatching(/cast\.yaml is a symbolic link that leads to no file/) });
+});
+
+it("a cast with a byte that is not UTF-8 is not written again without it", async () => {
+  createCharacter(root, owner, CHARACTER);
+  await castRole(root, SERIES, { role: "sergeant", character: "hale", note: "late" });
+  const [before, after] = readFileSync(cast(), "latin1").split("late");
+  const bytes = Buffer.from(`${before}lat\xe9${after}`, "latin1");
+  writeFileSync(cast(), bytes);
+  await expect(castRole(root, SERIES, { role: "guest", character: "hale" })).rejects.toMatchObject({ code: "invalid-cast", message: expect.stringMatching(/not UTF-8/) });
+  await expect(uncastRole(root, SERIES, "sergeant")).rejects.toMatchObject({ code: "invalid-cast" });
+  expect(readFileSync(cast())).toEqual(bytes);
+  expect(readCast(root, SERIES).cast!.roles).toHaveLength(1);
+});
+
+it("a cast made a link since it was read is not written through it, where no link is to be gone through", async () => {
+  createCharacter(root, owner, CHARACTER);
+  await castRole(root, SERIES, { role: "sergeant", character: "hale" });
+  const read = readCast(root, SERIES);
+  const kept = join(root, "jokes/series/sketches/kept.yaml");
+  const was = readFileSync(cast(), "utf-8");
+  renameSync(cast(), kept);
+  symlinkSync(kept, cast());
+  const next = withoutRole(SERIES, read, "sergeant");
+  await expect(writeCast(root, SERIES, read, next, {}, { throughLinks: false })).rejects.toMatchObject({ code: "link" });
+  expect(readFileSync(kept, "utf-8")).toBe(was);
+  await writeCast(root, SERIES, read, next);
+  expect(readFileSync(kept, "utf-8")).not.toBe(was);
 });

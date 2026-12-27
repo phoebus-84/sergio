@@ -31,8 +31,10 @@ to the characters and the releases there are.
    and reads no file. The tool hands it what it read, and the gateway what a `HeldReading` read, with
    that reading's ceilings and no link followed. Which character an id means is `findCharacter`'s for
    both: a series' own hides the whole of the channel's.
-3. **A person names a character by its id alone**, as their level sees it. Another owner's
-   (`owner/id`) is cast by the agent, and is shown and left as it is here.
+3. **A person names a character by its id**, as their level sees it, its own or that of the level above;
+   `owner/id` names one of these two owners as well. Another owner's is cast by the agent. A person
+   may send it back for the role that holds it, so that what a client read is what it writes and the role
+   moves to another release of the same character; for any other role it is refused, and said what to send.
 4. **Every change names the state it was made on.** `GET {level}/cast` says the `revision` of
    `cast.yaml`, and a change sends it back as `expectedRevision`, null for no file. It is required: one
    made on another state is refused 409 with the revision there is. The agent's tool names none, and
@@ -42,8 +44,14 @@ to the characters and the releases there are.
    back, by the routes every file has. In a film and a scene too. A cast that would say the same is not
    written.
 6. **What is not a cast is left as it is.** Nothing is written over a `cast.yaml` that cannot be read as
-   one, nor, for a person, where it or its level's folder is a link.
-7. **`cast.yaml` is changed for the agent by casting alone.** The doors know it by its place, whatever
+   one, or over one with a byte that is not UTF-8, which would be lost; nor, for a person, where the file is a
+   link. What a cast says beside its roles, its note and its metadata, stays.
+7. **A level whose folder is a link its owner made is cast in as any**, by a person as by the agent: the
+   file routes write there, and it is a level (ADR-0097). So one series can have two names. Of two changes
+   at once, one by each name, made on one revision, one is made and the other refused 409. The journal is the
+   one in the folder, and its line names the level by the name that was asked. A character is looked for from the
+   name that was asked: in the series, and then in the channel it was asked under.
+8. **`cast.yaml` is changed for the agent by casting alone.** The doors know it by its place, whatever
    name or link leads there, as they know a reference picture's record: the file routes refuse the
    agent's credential, and so does any tool that writes there without saying that it casts. A person's
    credential writes it as any file. A series or a scene that the agent renames, sets aside or deletes takes its cast with
@@ -62,7 +70,11 @@ to the characters and the releases there are.
   `broken`.
 - An episode has no cast of its own. Its roles are its series', so a change here is one for every
   episode of the series.
-- A level whose folder is a link is read, and is not cast in by a person, though the agent's tool does.
+- A role taken out leaves the shots filmed with it, and what they say of who played it, as they are, and the
+  answer does not name them.
+- Nothing marks a role as cast by a person but the journal's line: the agent can cast it again.
+- A step in a film or a scene is undone at its unit's address, and one in a series at the series' (ADR-0118).
+- A film's characters still have no history (ADR-0118).
 - An agent that writes files with a shell is not held by this, as by no door of the engine.
 
 **Left open:** making and changing a character by a person, and releasing a form.

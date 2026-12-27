@@ -1069,9 +1069,9 @@
       "properties": {
         "character": {
           "type": "string",
-          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
-          "maxLength": 64,
-          "description": "The character by its id, as the level sees it: its own, or that of the level above. Another owner's is not named here."
+          "pattern": "^(?:[a-z0-9]+(?:-[a-z0-9]+)*/){0,2}[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "maxLength": 196,
+          "description": "The character by its id, as the level sees it: its own, or that of the level above, whose owner may be named too, as owner/id. Another owner's is taken for the role that holds it already, as `GET {level}/cast` says it, and is else refused 400 `other-owner`."
         },
         "form": {
           "type": "string",
@@ -1181,12 +1181,13 @@
           "$ref": "gateway-error.schema.json#/$defs/GatewayError"
         }
       ],
-      "description": "How a change of a cast refuses; nothing is written. 400 `BAD_REQUEST` for a body or a query it does not take, `bad-slug` for a role that is no name; 403 `OPERATOR_REQUIRED` for the agent's credential, `ENGINE_RECORD` for a cast.yaml that is also one the engine keeps; 404 for a level that is not there, `no-cast` for a channel, which casts nobody, and `no-role` for a role to take out that is not in the cast; 409 `CONFLICT` for a cast that is not at `expectedRevision`, and `FILE_BUSY` (retryable) while another holds it; 422 `no-character`, `no-form`, `form-needed` and `no-release` for what is not there to cast, `invalid-cast` for a cast.yaml that is not one, left as it is, and `not-read` for a cast.yaml, a character or a level that is a link, or could not be read (`details.problem`).",
+      "description": "How a change of a cast refuses; nothing is written. 400 `BAD_REQUEST` for a body or a query it does not take, `bad-slug` for a role that is no name, and `other-owner` for another owner's character that the role does not hold; 403 `OPERATOR_REQUIRED` for the agent's credential, `ENGINE_RECORD` for a cast.yaml that is also one the engine keeps; 404 for a level that is not there, `no-cast` for a channel, which casts nobody, and `no-role` for a role to take out that is not in the cast; 409 `CONFLICT` for a cast that is not at `expectedRevision`, and `FILE_BUSY` (retryable) while another holds it; 422 `no-character`, `no-form`, `form-needed` and `no-release` for what is not there to cast, `invalid-cast` for a cast.yaml that is not one, left as it is, and `not-read` for a cast.yaml or a character that is a link, or could not be read whole (`details.problem`).",
       "properties": {
         "error": {
           "enum": [
             "BAD_REQUEST",
             "bad-slug",
+            "other-owner",
             "UNAUTHORIZED",
             "OPERATOR_REQUIRED",
             "ENGINE_RECORD",
