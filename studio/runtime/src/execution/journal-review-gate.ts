@@ -13,7 +13,7 @@ import { parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journ
 import { deriveGateState } from "@studio/contracts/src/gate-review.mjs";
 import { planHashOf } from "@studio/contracts/src/receipt.mjs";
 import type { ResolvedStage } from "../pipeline/types.js";
-import type { ReviewContext, ReviewGate, ReviewVerdict } from "./types.js";
+import type { ReviewContext, ReviewGate, ReviewVerdict, StageAcceptance } from "./types.js";
 
 /**
  * Which origins satisfy a manifest's `gates.review`.
@@ -27,6 +27,17 @@ export const REVIEW_SATISFIED_BY: Readonly<Record<string, readonly ("human" | "a
   skill: ["human", "agent"],
   "human-or-skill": ["human", "agent"],
 });
+
+/**
+ * Who accepts what a stage makes, by the review its manifest declares
+ * (ADR-0126): read from the levels the gate itself judges an approval by, so
+ * the status cannot name anyone the gate would not take.
+ */
+export function acceptanceOf(review: string): StageAcceptance {
+  if (review === "none") return { by: "nobody" };
+  const by = REVIEW_SATISFIED_BY[review] ?? [];
+  return { by: by.includes("agent") ? "agent" : by.includes("human") ? "person" : "unknown" };
+}
 
 export class JournalReviewGate implements ReviewGate {
   /**

@@ -19,6 +19,9 @@
             },
             "dependenciesMet": true,
             "state": "completed",
+            "acceptance": {
+              "by": "nobody"
+            },
             "dependsOn": [],
             "produces": [
               "brief"
@@ -42,6 +45,9 @@
             },
             "dependenciesMet": true,
             "state": "awaiting_review",
+            "acceptance": {
+              "by": "person"
+            },
             "stateReason": "script waits for its review",
             "stateReasonCode": "review",
             "claimKind": "rerun",
@@ -82,6 +88,9 @@
             },
             "dependenciesMet": true,
             "state": "running",
+            "acceptance": {
+              "by": "nobody"
+            },
             "attended": true,
             "dependsOn": [
               "script"
@@ -101,6 +110,9 @@
             },
             "dependenciesMet": false,
             "state": "pending",
+            "acceptance": {
+              "by": "nobody"
+            },
             "stateReason": "waits for art-direction",
             "stateReasonCode": "dependencies",
             "claimKind": "first",
@@ -131,6 +143,9 @@
             },
             "dependenciesMet": true,
             "state": "stale",
+            "acceptance": {
+              "by": "files"
+            },
             "stateReason": "the brief changed after the script was written",
             "dependsOn": [],
             "produces": [
@@ -165,6 +180,9 @@
             },
             "dependenciesMet": true,
             "state": "stale",
+            "acceptance": {
+              "by": "files"
+            },
             "stateReason": "the brief changed after the script was written",
             "dependsOn": [],
             "produces": [
@@ -365,6 +383,9 @@
       },
       "dependenciesMet": true,
       "state": "completed",
+      "acceptance": {
+        "by": "nobody"
+      },
       "dependsOn": [],
       "produces": [
         "brief"
@@ -388,6 +409,9 @@
       },
       "dependenciesMet": true,
       "state": "awaiting_review",
+      "acceptance": {
+        "by": "person"
+      },
       "stateReason": "script waits for its review",
       "stateReasonCode": "review",
       "claimKind": "rerun",
@@ -428,6 +452,9 @@
       },
       "dependenciesMet": true,
       "state": "running",
+      "acceptance": {
+        "by": "nobody"
+      },
       "attended": true,
       "dependsOn": [
         "script"
@@ -447,6 +474,9 @@
       },
       "dependenciesMet": false,
       "state": "pending",
+      "acceptance": {
+        "by": "nobody"
+      },
       "stateReason": "waits for art-direction",
       "stateReasonCode": "dependencies",
       "claimKind": "first",
@@ -468,6 +498,9 @@
       },
       "dependenciesMet": true,
       "state": "stale",
+      "acceptance": {
+        "by": "nobody"
+      },
       "stateReason": "the brief changed after the script was written",
       "dependsOn": [],
       "produces": [
@@ -487,6 +520,9 @@
       },
       "dependenciesMet": true,
       "state": "stale",
+      "acceptance": {
+        "by": "nobody"
+      },
       "stateReason": "\"illustrations\" is stale: an upstream stage changed after it ran",
       "stateReasonCode": "stale",
       "claimKind": "rerun",
@@ -511,6 +547,9 @@
       },
       "dependenciesMet": true,
       "state": "blocked",
+      "acceptance": {
+        "by": "nobody"
+      },
       "stateReason": "\"compose\" cannot run: \"illustrations\" is stale: an upstream stage changed after it ran; run \"illustrations\" again first",
       "stateReasonCode": "stale-upstream",
       "claimKind": "first",
@@ -532,6 +571,9 @@
       },
       "dependenciesMet": true,
       "state": "awaiting_review",
+      "acceptance": {
+        "by": "person"
+      },
       "stateReason": "\"spec\" changed since it was approved: it is to be read again",
       "stateReasonCode": "review",
       "review": {
@@ -564,6 +606,9 @@
       },
       "dependenciesMet": true,
       "state": "awaiting_review",
+      "acceptance": {
+        "by": "person"
+      },
       "stateReason": "\"spec\" was sent back: Shorter.",
       "stateReasonCode": "review",
       "review": {
@@ -617,6 +662,9 @@
       },
       "dependenciesMet": true,
       "state": "blocked",
+      "acceptance": {
+        "by": "nobody"
+      },
       "dependsOn": [],
       "produces": [
         "brief"
@@ -641,6 +689,9 @@
       },
       "dependenciesMet": true,
       "state": "awaiting_review",
+      "acceptance": {
+        "by": "person"
+      },
       "stateReason": "\"spec\" changed since it was approved: it is to be read again",
       "stateReasonCode": "review",
       "review": {
@@ -662,6 +713,73 @@
       "dependsOn": [],
       "produces": [
         "episode-spec.json"
+      ]
+    },
+    {
+      "stageId": "check",
+      "name": "Series Check",
+      "status": "pending",
+      "attempts": 0,
+      "outputArtifacts": [],
+      "lease": {
+        "state": "none"
+      },
+      "dependenciesMet": false,
+      "state": "pending",
+      "stateReason": "waiting on timeline",
+      "acceptance": {
+        "by": "rule",
+        "rule": "a-template@1.0.0"
+      },
+      "dependsOn": [
+        "timeline"
+      ],
+      "produces": [
+        "series-check.json"
+      ]
+    },
+    {
+      "stageId": "sheet",
+      "name": "Layout Sheet",
+      "status": "pending",
+      "attempts": 0,
+      "outputArtifacts": [],
+      "lease": {
+        "state": "none"
+      },
+      "dependenciesMet": false,
+      "state": "pending",
+      "stateReason": "waiting on check",
+      "acceptance": {
+        "by": "agent"
+      },
+      "dependsOn": [
+        "check"
+      ],
+      "produces": [
+        "layout-sheet.json"
+      ]
+    },
+    {
+      "stageId": "check",
+      "name": "Series Check",
+      "status": "pending",
+      "attempts": 0,
+      "outputArtifacts": [],
+      "lease": {
+        "state": "none"
+      },
+      "dependenciesMet": false,
+      "state": "pending",
+      "stateReason": "waiting on timeline",
+      "acceptance": {
+        "by": "unknown"
+      },
+      "dependsOn": [
+        "timeline"
+      ],
+      "produces": [
+        "series-check.json"
       ]
     }
   ],
