@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// The places of a film, and their sets (ADR-0057, ADR-NNNN)
+// The places of a film, and their sets (ADR-0057, ADR-0120)
 // ---------------------------------------------------------------------------
 // A place is `locations/<name>.md`, the folder `locations/<name>/`, or both;
 // its sets are `sets/<set>/`, each saying in set.json what it holds. Read

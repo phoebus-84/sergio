@@ -1841,7 +1841,7 @@ candidates are within it whatever the archives, and several hundred of most: ask
 | `GET /api/films/:film/places` | `200 PlaceList`: `{ at, places, problems, limits }` |
 
 `{level}` is `/api/channels/:channel` (a channel or a film) or that with `/series/:series` (a
-series, or a film's scene). Read only, by a person's credential and the agent's alike (ADR-NNNN);
+series, or a film's scene). Read only, by a person's credential and the agent's alike (ADR-0120);
 in `character-answers.schema.json`, held with `validateCharacterAnswer`.
 
 **Characters**: the level's own, then those of the level above that none of its own hides: a series

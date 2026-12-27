@@ -2,7 +2,7 @@
 
 /**
  * Validate the fixtures of what a client reads of characters, casts and places
- * (ADR-NNNN). Every valid document
+ * (ADR-0120). Every valid document
  * holds; every invalid one (a valid one plus a patch) is refused with the rule
  * it names.
  * Usage: node scripts/check-character-answers-fixtures.mjs

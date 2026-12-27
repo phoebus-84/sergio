@@ -591,7 +591,7 @@ export async function createGateway(
   registerToolRunRoutes(app, { root: libraryRoot, runs: toolRuns });
   // How a unit's assets were made, each time, whoever asked (ADR-0105).
   registerGenerationRoutes(app, { root: libraryRoot, reader: journals, hashOf: (file) => measures.hashOf(file), live: (run) => toolRuns.assetsOf(run) });
-  // The characters a level sees, a production's cast and a film's places (ADR-NNNN).
+  // The characters a level sees, a production's cast and a film's places (ADR-0120).
   registerCharacterRoutes(app, { root: libraryRoot, hashOf: (file, signal) => measures.hashOf(file, signal) });
   // What a unit takes on disk, and freeing it (ADR-0094).
   registerSectionRoutes(app, { root: libraryRoot });

@@ -1,4 +1,4 @@
-# ADR-NNNN: Characters, casts and places are read as the engine casts them, following no link
+# ADR-0120: Characters, casts and places are read as the engine casts them, following no link
 
 ## Status
 

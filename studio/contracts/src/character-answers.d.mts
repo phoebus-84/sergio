@@ -1,4 +1,4 @@
-// Type declarations for characters, casts and places as a client reads them (ADR-NNNN).
+// Type declarations for characters, casts and places as a client reads them (ADR-0120).
 // The answers' types are generated from the schema into bindings/ts/character-answers.ts.
 
 export type CharacterAnswer = "CharacterList" | "CastRead" | "PlaceList";
