@@ -6,8 +6,8 @@
 // machine:
 //
 //   1. every line is checked first: its scene id, a preset speaker or a clone
-//      (reference + its words + the operator's consent record, bound to the
-//      reference's hash); nothing is rented for a batch with a bad line;
+//      (reference, as long as the voice package says it may be, + its words +
+//      the operator's consent record, bound to the reference's hash); nothing is rented for a batch with a bad line;
 //   2. the estimate (start + audio seconds guessed from the text) is reserved
 //      through the rented door the caller hands it (rented-service.ts: an
 //      integration's RentedService, over runRented, the one door every
@@ -30,6 +30,7 @@ import { join } from "node:path";
 import { finished } from "node:stream/promises";
 import type { RentedEstimate, RentedOutcome, RentedService, RentedWork } from "@av/integration";
 import { fingerprint, readEstimates } from "@av/machines";
+import { measure } from "./avatar-tools.js";
 import { checkVoiceConsent } from "./comfyui-speech.js";
 import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 import { oweFiles } from "./paid-work.js";
@@ -52,6 +53,7 @@ export type QwenSize = (typeof QWEN_SIZES)[number];
 export const DEFAULT_QWEN_SIZE: QwenSize = "1.7B";
 
 const RUNNER = join(VOICE_PACKAGE, "rented", "qwen_tts_batch.py");
+const PROFILES = join(VOICE_MODELS, "model-profiles.json");
 const CATALOG = join(VOICE_MODELS, "torch-catalog.json");
 const PYPROJECT = join(VOICE_PACKAGE, "pyproject.toml");
 const SCENE_ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
@@ -125,8 +127,33 @@ export function qwenInstallScript(repos: readonly string[], qwenTts: string): st
   ].join("\n");
 }
 
-/** Every line checked, all problems at once; the clones' references read and their consent bound. */
-export function checkQwenLines(dir: string, lines: readonly QwenLine[], speakers: readonly string[], languages: readonly string[]): CheckedLine[] {
+interface Range { min?: number; max?: number }
+
+/** What a line is held to, by the voice package's own data: the worker on this machine holds its requests to the same. */
+function lineLimits(kind: "custom_voice" | "base"): (input: string) => { characters: Range; seconds: Range } {
+  const { profiles } = JSON.parse(readFileSync(PROFILES, "utf-8")) as { profiles: Record<string, { inputs: { name: string; characters?: Range; seconds?: Range }[] }> };
+  return (name) => {
+    const input = profiles[kind]?.inputs.find((i) => i.name === name);
+    if (!input) throw new Error(`${PROFILES} does not say what ${name} of a ${kind} checkpoint may be`);
+    return { characters: input.characters ?? {}, seconds: input.seconds ?? {} };
+  };
+}
+
+function holdText(what: string, text: string, { max }: Range): void {
+  // By character, as the worker counts: an emoji is one.
+  const length = [...text].length;
+  if (max !== undefined && length > max) throw new Error(`${what} is ${length} characters long; at most ${max}`);
+}
+
+/** A cloned voice's recording, measured before a machine is paid to read it. */
+async function holdRecording(path: string, file: string, { min = 0, max = Number.POSITIVE_INFINITY }: Range): Promise<void> {
+  const { durationSeconds } = await measure(file);
+  if (durationSeconds === undefined) throw new Error(`${path} has no length that can be measured: is it a recording?`);
+  if (durationSeconds < min || durationSeconds > max) throw new Error(`${path} lasts ${durationSeconds.toFixed(1)} s: a voice is cloned from a recording of ${min} to ${max} s`);
+}
+
+/** Every line checked, all problems at once; the clones' references read, measured, and their consent bound. */
+export async function checkQwenLines(dir: string, lines: readonly QwenLine[], speakers: readonly string[], languages: readonly string[]): Promise<CheckedLine[]> {
   if (lines.length === 0) throw new Error("lines is empty");
   const problems: string[] = [];
   const seen = new Set<string>();
@@ -138,11 +165,14 @@ export function checkQwenLines(dir: string, lines: readonly QwenLine[], speakers
       if (seen.has(line.sceneId)) throw new Error(`${line.sceneId} is twice in the batch`);
       seen.add(line.sceneId);
       if (!line.text?.trim()) throw new Error("text is empty");
+      const limits = lineLimits(line.referenceAudioPath !== undefined ? "base" : "custom_voice");
+      holdText("text", line.text, limits("text").characters);
       if (line.language !== undefined && !languages.includes(line.language)) throw new Error(`language ${line.language} is not one of ${languages.join(", ")}`);
       if (line.referenceAudioPath !== undefined) {
         if (line.voice !== undefined) throw new Error("give voice or referenceAudioPath, not both: a reference is the voice");
         if (line.instruct) throw new Error("a cloned voice takes no instruct: its manner is the reference's");
         if (!line.referenceText?.trim()) throw new Error("a clone needs referenceText: exactly what the reference says");
+        holdText("referenceText", line.referenceText, limits("reference_text").characters);
         if (!line.voiceConsentPath) throw new Error("a clone needs voiceConsentPath: the operator's consent record for that voice (never made on their behalf)");
         for (const p of [line.referenceAudioPath, line.voiceConsentPath]) {
           if (p.startsWith("/") || /^[A-Za-z]:/.test(p) || p.split(/[\\/]/).includes("..")) throw new Error(`${p} is not a workspace-relative path`);
@@ -151,6 +181,7 @@ export function checkQwenLines(dir: string, lines: readonly QwenLine[], speakers
         if (!existsSync(abs)) throw new Error(`there is no ${line.referenceAudioPath}`);
         const bytes = readFileSync(abs);
         const consent = checkVoiceConsent({ absolutePath: join(dir, line.voiceConsentPath), relativePath: line.voiceConsentPath }, { referenceBytes: bytes });
+        await holdRecording(line.referenceAudioPath, abs, limits("reference_audio_path").seconds);
         checked.push({ line, mode: "clone", reference: { bytes, sha256: sha256(bytes) }, consent });
       } else {
         if (line.referenceText !== undefined || line.voiceConsentPath !== undefined) throw new Error("referenceText and voiceConsentPath go with referenceAudioPath");
@@ -253,7 +284,7 @@ export async function runQwenBatchRented(o: QwenBatchOptions): Promise<QwenBatch
   const log = o.onLog ?? (() => undefined);
   const machine = await o.rented.machine(o.machine);
   if (!machine.roles.includes("heavy-gpu") && !machine.roles.includes("comfyui")) throw new Error(`${machine.name} has neither the heavy-gpu nor the comfyui role in the library's machines file: speech runs on a GPU machine`);
-  const checked = checkQwenLines(o.dir, o.lines, o.speakers, o.languages);
+  const checked = await checkQwenLines(o.dir, o.lines, o.speakers, o.languages);
   // Placed before anything is rented, and again at each write: a folder or a name linked out of the episode is refused for free.
   const narrationDir = await writePlace(o.libraryRoot, o.dir, join(o.dir, "artifacts", "narration"));
   for (const c of checked) {

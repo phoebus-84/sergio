@@ -97,9 +97,10 @@ declare or choose: neither is read.
 
 ### Left
 
-- **A recording to clone is held to 3–30 seconds by this machine's worker
-  only.** The batch on a rented GPU takes any length, and any length of text. The
-  profile says so (`limitsAt`); the check is still to add.
+- **An instruction's length is held by this machine's worker only**, and the
+  profile says so (`limitsAt`). A recording to clone (3–30 seconds), its words
+  and the text were too, until the batch on a rented GPU was held to the same
+  data before it rents (#326).
 - **`fal-ai/flux/fill` stays in the registry** though fal answered that it does
   not exist (ADR-0089). The list says it (`notFound`); no call is refused for it.
 - **A workflow linked to a file outside the library** is not read for this list,
