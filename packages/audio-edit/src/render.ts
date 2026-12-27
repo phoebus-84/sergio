@@ -107,7 +107,7 @@ export async function renderRecipe(recipe: Recipe, options: RenderOptions): Prom
     return await until.run(stuck.signal, () => rendered(recipe, options, (seconds) => { if (options.timeoutMs === undefined) allow(deadlineOf(seconds)); }));
   } catch (error) {
     if (!stuck.signal.aborted) throw error;
-    throw new AudioEditError("ffmpeg-failed", `FFmpeg did not end in ${Math.round((Date.now() - begun) / 1000)} s and was stopped: nothing was written`);
+    throw new AudioEditError("ffmpeg-failed", `FFmpeg did not end in ${Math.round((Date.now() - begun) / 1000)} s and was stopped: nothing was written. Run it again; if the machine was busy or the edit is very long, allow it more time`);
   } finally {
     clearTimeout(timer);
   }

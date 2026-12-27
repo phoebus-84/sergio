@@ -1,10 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, symlinkSync, truncateSync, statSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { analyzeAudio, place, quietestPoint, renderRecipe, scan, type Recipe } from "../src/index.js";
 import { curveExpression, duckExpression } from "../src/graph.js";
+import { until } from "../src/media.js";
+import { joinReport } from "../src/report.js";
 import { execFileSync, framed, frequency, noise, pcm, quickTone, rmsDb, tone, toneDb, workdir } from "./helpers.js";
 
 /** A program started here is ended if it is stuck. */
@@ -330,6 +332,57 @@ describe("a mix as long as its recipe, whatever ends first", () => {
     expect((await render(recipe)).durationSeconds).toBeCloseTo(20, 2);
   });
 
+  it("allows a render half an hour and four times as long as its recipe, unless it is told", async () => {
+    tone(dir, "a.wav", 500, 3);
+    const recipe: Recipe = { output: {}, tracks: [{ id: "t", clips: [{ id: "a", source: "a.wav", at: 7 }] }] };
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    const allowed = async (options: { timeoutMs?: number }) => {
+      timers.mockClear();
+      await renderRecipe(recipe, { root: dir, output: join(dir, "out.wav"), ...options }).catch(() => undefined);
+      return timers.mock.calls.map(([, ms]) => ms ?? 0).filter((ms) => ms >= 20_000);
+    };
+    try {
+      // Before the recipe's length is known, and once it is: ten seconds.
+      expect(await allowed({})).toEqual([30 * 60_000, 30 * 60_000 + 4 * 10_000]);
+      expect(await allowed({ timeoutMs: 40_000 })).toEqual([40_000]);
+    } finally {
+      timers.mockRestore();
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("ends the FFmpeg it reads as it goes, when the render ends: a scan's, and a join's", async () => {
+    tone(dir, "a.wav", 500, 2);
+    const still = join(dir, "ffmpeg-stuck");
+    const said = join(dir, "pid");
+    writeFileSync(still, `#!/bin/sh\necho $$ > "${said}.part"\nmv "${said}.part" "${said}"\nexec sleep 600\n`);
+    chmodSync(still, 0o755);
+    const until20ms = () => new Promise((resolve) => setTimeout(resolve, 20));
+    const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    const placed = (id: string, start: number) => ({ track: "t", clip: id, source: "a.wav", in: 0, out: 1, start, end: start + 1, fadeIn: 0, fadeOut: 0 });
+    const before = process.env.FFMPEG_PATH;
+    process.env.FFMPEG_PATH = still;
+    try {
+      for (const [what, read] of [["scan", () => scan(join(dir, "a.wav"))], ["join", () => joinReport(join(dir, "a.wav"), [placed("a", 0), placed("b", 1)], 48000)]] as const) {
+        rmSync(said, { force: true });
+        const render = new AbortController();
+        const reading = until.run(render.signal, read).then(() => "read", () => "refused");
+        for (let i = 0; i < 500 && !existsSync(said); i++) await until20ms();
+        const pid = Number(readFileSync(said, "utf8"));
+        try {
+          expect(alive(pid), what).toBe(true);
+          render.abort();
+          for (let i = 0; i < 250 && alive(pid); i++) await until20ms();
+          expect(alive(pid), what).toBe(false);
+          expect(await reading, what).toBe("refused");
+        } finally {
+          if (alive(pid)) process.kill(pid, "SIGKILL");
+        }
+      }
+    } finally {
+      if (before === undefined) delete process.env.FFMPEG_PATH; else process.env.FFMPEG_PATH = before;
+    }
+  });
+
   it.skipIf(process.platform === "win32")("ends an FFmpeg that is stuck, and says so", async () => {
     tone(dir, "a.wav", 500, 1);
     const still = join(dir, "ffmpeg-stuck");
@@ -339,7 +392,7 @@ describe("a mix as long as its recipe, whatever ends first", () => {
     process.env.FFMPEG_PATH = still;
     try {
       await expect(renderRecipe({ output: {}, tracks: [{ id: "t", clips: [{ id: "a", source: "a.wav", at: 0 }] }] }, { root: dir, output: join(dir, "out.wav"), timeoutMs: 1000 }))
-        .rejects.toMatchObject({ code: "ffmpeg-failed", message: expect.stringMatching(/did not end in \d+ s and was stopped/) });
+        .rejects.toMatchObject({ code: "ffmpeg-failed", message: expect.stringMatching(/did not end in \d+ s and was stopped: nothing was written\. Run it again; if the machine was busy or the edit is very long, allow it more time/) });
     } finally {
       if (before === undefined) delete process.env.FFMPEG_PATH; else process.env.FFMPEG_PATH = before;
     }
@@ -364,6 +417,7 @@ describe("a mix as long as its recipe, whatever ends first", () => {
         process.env.FFMPEG_PATH = cut;
         await expect(render(recipe, `${at}.out.wav`)).rejects.toMatchObject({ code: "short-render", message: expect.stringMatching(said) });
         expect(existsSync(join(dir, `${at}.out.wav`))).toBe(false);
+        expect(readdirSync(dir).filter((name) => name.includes("partial")), "what was begun is taken away").toEqual([]);
       }
     } finally {
       if (before === undefined) delete process.env.FFMPEG_PATH; else process.env.FFMPEG_PATH = before;
