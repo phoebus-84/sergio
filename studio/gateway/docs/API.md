@@ -1900,7 +1900,11 @@ its folder holds: the `entry` to open, a `preview` picture, `clips`, `sheets`, `
 **A cast**: each role with what it pins and its `state`: `ready`, `behind`, `on-paper`, `unpinned`
 or `broken` as `pva_cast` says them, with the released files read again and compared; or
 `not-checked`, when that could not be told, with why in `reason`: it is not to be shown as ready.
-`exists: false` is a series or a film that has cast nobody.
+`castAt` is the level whose `cast.yaml` gives the role. A film's scene has its own roles, then those
+of the film that it does not cast itself: the ones a shot there is filmed with. `exists` is whether
+the level has a `cast.yaml` of its own: `false` is a series or a film that has cast nobody, or a scene
+that has the film's cast as it is. While a scene's own cannot be read, none of the film's is given: which
+the scene casts anew is not known.
 
 **Places**: a film's, each with its text (`locations/<name>.md`) and its `sets`, each with its
 pictures, posed files, splats, meshes, views with their stills and plate, licence, and the steps

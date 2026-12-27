@@ -24,7 +24,10 @@ a link, a pipe or 50 MB long, and there may be thousands.
 1. **Three answers, read only**, to a person's credential and the agent's alike:
    `GET {level}/characters`, `GET {level}/cast` and `GET /api/films/:film/places`
    (`character-answers.schema.json`). `{level}` is a channel or a film, or a channel's series.
-   A film's scene answers too, because casting there looks in the scene and then in the film.
+   A film's scene answers too, because casting there looks in the scene and then in the film: for a
+   character, and for a role. A scene's cast is its own roles and those of the film that it does not cast
+   itself, each with the level that casts it (`castAt`); the tools that film a role choose it by the same
+   function (`rolesSeen`).
    A channel casts nobody: its `cast` is refused `404 no-cast`.
 2. **The engine's judgement, once.** Which owners a level looks in, which character is meant, what is
    current and what state a role is in are `@studio/cast`'s functions, which the agent's tools call.
