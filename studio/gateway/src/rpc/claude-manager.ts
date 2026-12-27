@@ -105,9 +105,10 @@ const LISTING_LEAVES_OUT = ["AVG_GATEWAY_URL", "AVG_GATEWAY_TOKEN", "SERGIO_ENV_
 /**
  * What logs Claude Code in from the environment alone, by name: with one of
  * these a turn needs no login kept on the machine. Set is said, never that
- * the provider takes it.
+ * the provider takes it. Of keys, only one GET /api/keys lists (#238): with
+ * another, health says that the first turn will tell.
  */
-const LOGIN_NAMES = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"] as const;
+const LOGIN_NAMES = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"] as const;
 
 /** The refusals of a turn that say the account cannot converse, until a person does something about it (sdk.d.ts, SDKAssistantMessageError). */
 const ACCOUNT_REFUSALS = new Set(["authentication_failed", "oauth_org_not_allowed", "cloud_credential_error", "account_on_hold", "verification_required", "billing_error"]);
