@@ -25,6 +25,11 @@ turns on in a studio folder: its MCP server serves the tools as
 `mcp__plugin_sergio_pva__pva_*`, its skills are `sergio:<name>`, and the slash commands
 are the server's prompts (`video`, `render`, …).
 
+In Bash, call the system's own programs with `command` (`command ls`, `command cat`):
+under Claude Code a command runs with the operator's shell aliases, and an `ls` that is
+really another program can wait for input until the call times out. When a call hangs
+and prints nothing, `type ls` says so; `bun run doctor` in Sergio's checkout names the alias.
+
 Under Codex, the same plugin gives the skills as `sergio:<name>`, and the studio folder's
 `.codex/config.toml` declares the `pva` server.
 

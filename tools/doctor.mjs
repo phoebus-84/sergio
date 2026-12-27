@@ -135,6 +135,11 @@ const { folderWarning } = await import("../packages/start-environment/src/index.
 const warning = folderWarning(resolve(studio));
 if (warning) console.log(`\nStudio folder:\n  ! ${warning}`);
 
+// The aliases of the operator's shell, which an agent's Bash commands run through.
+const { aliasedAway, aliasWarnings } = await import("./shell-aliases.mjs").catch(() => ({ aliasedAway: () => [], aliasWarnings: () => [] })); // an engine that is not whole
+const aliased = aliasWarnings(aliasedAway());
+if (aliased.length) console.log(`\nShell:\n${aliased.map((line) => `  ! ${line}`).join("\n")}`);
+
 console.log("\nCapabilities:");
 for (const [cap, info] of Object.entries(composed.capabilities)) {
   // Alternatives matter operationally: when the default is not ready, the

@@ -2433,6 +2433,12 @@ error. Pass the flag rather than relying on `AVG_LIBRARY_ROOT`: the fallback
 exists, but a command that journals into a library you did not mean is worse
 than one that refuses.
 
+**A Bash call of the agent prints nothing until it times out** — under Claude
+Code it ran with your shell's aliases, and an `ls` that is really another
+program (`eza`) can wait for input that never comes. `bun run doctor` names such
+an alias of `ls` or `cat` in bash or zsh. Set it only in a terminal
+(`[ -t 0 ] && alias ls=…`), then start the agent again.
+
 **A capability fails mid-session** — check `bun run doctor`. The agent is
 designed to fail rather than substitute a provider, so an unmet requirement
 surfaces as an error, not a quietly worse video.
