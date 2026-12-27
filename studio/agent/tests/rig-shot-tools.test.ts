@@ -191,6 +191,17 @@ describe("pva_rig_shot", () => {
     });
   });
 
+  it("rents no machine for a shot whose speech FFmpeg could not lay here", async () => {
+    writeTake(dir);
+    const face = writeFace(dir, "guide", "the rig, at rest");
+    // A rented machine, whose operator has not been asked yet: the first thing that would be.
+    mkdirSync(join(root, ".render"), { recursive: true });
+    writeFileSync(join(root, ".render", "machines.json"), JSON.stringify({ machines: { "cloud-gpu": { provision: { provider: "runpod", gpuTypes: ["GPU-A"], image: "runpod/pytorch:1.0.2", diskGb: 30, maxPerHour: 1, graphics: true }, roles: { blender: {} } } } }));
+    process.env.FFMPEG_PATH = join(root, "no-ffmpeg");
+    await expect(film({ says: "line", face, machine: "cloud-gpu" })).rejects.toThrow(/a shot's speech is laid with FFmpeg, and it was not found.*Nothing was reserved or spent/);
+    expect((await film({ face, machine: "cloud-gpu", seconds: 1 })).content[0]!.text).toMatch(/Nothing was reserved or started/);
+  });
+
   it("films a rig saying a take with the face made on it: as long as the line, its sound kept beside it, its mouth measured", async () => {
     writeTake(dir);
     const face = writeFace(dir, "guide", "the rig, at rest");

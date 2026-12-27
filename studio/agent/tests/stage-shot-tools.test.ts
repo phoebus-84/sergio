@@ -289,6 +289,18 @@ describe("pva_stage_shot", () => {
       "   look at it before it is used (pva_inspect_media): what is measured is where each body's chest is, whether a part of a body passes into another of it or through the set, and how near the middle of a hand came to what it reached for. Fingers that do not close on what they hold, a hand in someone else's body, a look that misses the other's face, a light that flatters nobody are seen, not measured",
     ]);
   });
+  it("rents no machine for a shot whose speech FFmpeg could not lay here", async () => {
+    writeTake(dir, { id: "l1" });
+    const face = writeFace(dir, "child", "the child, at rest");
+    // A rented machine, whose operator has not been asked yet: the first thing that would be.
+    mkdirSync(join(root, ".render"), { recursive: true });
+    writeFileSync(join(root, ".render", "machines.json"), JSON.stringify({ machines: { "cloud-gpu": { provision: { provider: "runpod", gpuTypes: ["GPU-A"], image: "runpod/pytorch:1.0.2", diskGb: 30, maxPerHour: 1, graphics: true }, roles: { blender: {} } } } }));
+    process.env.FFMPEG_PATH = join(root, "no-ffmpeg");
+    const staged = (act: Record<string, unknown>) => tool.execute("call", { ...REF, shotId: "said", fps: 24, machine: "cloud-gpu", players: [{ name: "a", rigPath: "assets/models/child.glb", face, does: [act] }] });
+    await expect(staged({ says: "l1" })).rejects.toThrow(/a shot's speech is laid with FFmpeg, and it was not found.*Nothing was reserved or spent/);
+    expect((await staged({ seconds: 1 })).content[0]!.text).toMatch(/Nothing was reserved or started/);
+  });
+
   it("keeps a feeling through a line and after it, and gives each face its own blinks", async () => {
     writeTake(dir, { id: "l1" });
     writeTake(dir, { id: "l2" });

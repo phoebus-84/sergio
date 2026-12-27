@@ -43,6 +43,7 @@ import {
 } from "@av/render-worker";
 import { decideEditTimeline, EDIT_TIMELINE_PATH, renderCacheOf, renderEpisode, requireSheetReview, type EpisodeRender, type EpisodeRenderOptions } from "@studio/episode";
 import type { SpecHold } from "@studio/runtime/spec-hold";
+import { needsFfmpeg } from "./media-programs.js";
 import { heldBySpec } from "./spec-hold.js";
 import { studioEnvironment } from "./config.js";
 import { rentDeps } from "./machines.js";
@@ -530,6 +531,8 @@ export async function renderOnRented(request: RentedRenderRequest, machines: Mac
   // The cap it says is of the machine as it is now: the render is held to it.
   if (request.estimateOnly) noteAsked(request.libraryRoot, plan.groups.map((g) => g.estimate));
   if (request.estimateOnly) return { plan, episodes: refusedOutcomes, machines: [], failed: [], estimateOnly: true };
+  // What comes back is audited here, once the machines are paid for.
+  await needsFfmpeg("a render is checked", { probe: true });
   // Nothing starts without the operator's cap for the whole batch.
   requireApproval(request.libraryRoot, plan.groups.map((g) => g.estimate), request.approvedUsd, ready.length > 1 ? `rendering ${ready.length} episodes` : "this render");
   const approved = request.approvedUsd!;

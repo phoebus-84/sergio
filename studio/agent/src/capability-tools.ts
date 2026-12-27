@@ -74,6 +74,7 @@ import { modelFor, notHere, undeclaredLine, unitOf, type ModelBinding } from "./
 import { falId } from "./model-runs.js";
 import { WORKER_PROVIDER, alignerFor, alignsHere, elevenLabsSpeaks, heldBy, speakerFor, speaksHere, spokenBy, voiceNeeded, type LoadedCheckpoint, type VoiceAsk } from "./speech-model.js";
 import { checkBatch, checkPicture, IMAGE_ASPECTS, IMAGE_PROVIDERS, MAX_REFERENCES, type ImageChoice, type ImagePlan } from "./image-request.js";
+import { needsFfmpeg } from "./media-programs.js";
 import { pictureSize } from "./location-tools.js";
 import { IMAGE_PROVENANCE_SUFFIX, type ImageProvenance } from "@studio/contracts/src/image-provenance.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
@@ -825,6 +826,8 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
   ): Promise<{ text: string; details: Record<string, unknown> }> {
     // Who draws, with what and at what price: refused here when it cannot be drawn as asked, before anything is written or spent.
     const { workspace, plan } = checkPicture(LIBRARY_ROOT, params, params);
+    // It is scaled once it is drawn and paid for.
+    if (params.outputWidth !== undefined && params.outputHeight !== undefined) await needsFfmpeg("a picture is scaled to its output size");
     const dir = workspace.dir;
     const imgDir = join(dir, "assets", "images");
     await writePlace(LIBRARY_ROOT, dir, imgDir);
