@@ -209,7 +209,7 @@ export function checkWorkflow(value: unknown): WorkflowProblem[] {
     for (const p of limits) error(`${at}.${p}`);
     if (d.role !== undefined && !((file || d.type === "text") && INPUT_ROLES.includes(d.role))) warn(`${at}.role: of a text or a file, one of ${INPUT_ROLES.join(", ")}; it is not read`);
     if (d.default !== undefined) {
-      if (file || d.type === "seed") error(`${at}: a ${d.type} has no default`);
+      if (file || d.type === "seed") error(`${at}: ${aOf(d.type)} has no default`);
       // Held to a limit that is no limit, a default would be refused for the wrong reason.
       else if (limits.length === 0 && problemOfValue(d, d.default)) error(`${at}.default: ${problemOfValue(d, d.default)}`);
     }
@@ -290,12 +290,17 @@ export function checkWorkflow(value: unknown): WorkflowProblem[] {
   return problems;
 }
 
+const aOf = (type: string): string => `${/^[aeiou]/.test(type) ? "an" : "a"} ${type}`;
+
 /** What is wrong with an input's least and most, each beginning with the one it is about. */
 function limitProblems(d: InputDeclaration): string[] {
   const given = (["min", "max"] as const).filter((k) => d[k] !== undefined);
-  if (!(RANGED_INPUT_TYPES as readonly string[]).includes(d.type)) return given.map((k) => `${k}: a ${d.type} has no ${k}; only ${RANGED_INPUT_TYPES.join(", ")} have`);
+  if (!(RANGED_INPUT_TYPES as readonly string[]).includes(d.type)) return given.map((k) => `${k}: ${aOf(d.type)} has no ${k}; only ${RANGED_INPUT_TYPES.join(", ")} have`);
   const wrong = given.filter((k) => typeof d[k] !== "number" || !Number.isFinite(d[k]));
   if (wrong.length > 0) return wrong.map((k) => `${k}: a number`);
+  // An integer and a seed are whole: a limit that is not can never be met.
+  const broken = d.type === "number" ? [] : given.filter((k) => !Number.isInteger(d[k]));
+  if (broken.length > 0) return broken.map((k) => `${k}: a whole number, as ${aOf(d.type)} is`);
   return given.length === 2 && d.min! > d.max! ? [`min: ${d.min} is more than its max, ${d.max}`] : [];
 }
 
