@@ -106,7 +106,9 @@ a report). `output/current.json` names a unit's final render and
 `output/preview.json` its latest preview. The renderer keeps the windows it
 has rendered in the unit's `.cut/pieces/`; they are a cache and can be deleted.
 `.cut/history/` beside them is not: it holds the cuts that an undo puts back
-([ADR-0112](adr/0112-a-cuts-history-is-its-own.md)). A series' episode may have a cut
+([ADR-0112](adr/0112-a-cuts-history-is-its-own.md)), nor is `.cut/journal/`,
+there only while the journal could not take a render's line: the next render
+writes it. A series' episode may have a cut
 by the same files; its renders are in `output/cut/`
 ([ADR-0116](adr/0116-an-episode-has-a-cut.md)).
 

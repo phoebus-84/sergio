@@ -117,7 +117,27 @@ its render as the episode's deliverable.
     at the episode's address. A cut, its record, its history and its renders'
     pointers are read as regular files only.
 
-11. **Its space.** The cuts an edit replaced are counted with the episode's
+11. **What is kept of a cut at work is the engine's**, a film's as an
+    episode's: the lock of whoever writes it (`artifacts/cut.json.lock`), the
+    lease of whoever renders it, and the lines of renders that wait for a
+    journal that could not take them (`.cut/journal/`). They are one more kind
+    of record (`cut-work`), which no route and no tool writes. What a render
+    leaves there is what it knows of itself; the journal's line is made from it
+    by the engine, of that unit and of its one type. A lock takes its name
+    whole, so what says no holder, is no regular file or would hold for longer
+    than a writer asks is left behind at once, and said to the log. A write
+    that waits for another holds up nothing else that is answered.
+
+12. **A cut that was recorded does not go away unsaid**, a film's as an
+    episode's. The agent takes away none that has a record or a history. A
+    person may: the journal has it as theirs, and the record says it. One that
+    is gone with no such word is held for what was locked in it, as a change
+    made outside the tools is. What comes after goes on from the recorded
+    revision, and has the one before as a step back. The record's name is a
+    person's in any folder of a project, since a unit set aside is a unit again
+    when it is brought back; and a folder that brings its cut is no write of it.
+
+13. **Its space.** The cuts an edit replaced are counted with the episode's
     (`cutHistory`). The pieces of its renders are named among what is not
     counted, once it has any.
 
@@ -139,6 +159,16 @@ its render as the episode's deliverable.
 - A file under the episode's `output/` may be a clip's source by `path`, as a
   film's unit's may: a section rendered to `output/sections/` is one (ADR-0117).
   What is refused is a name that begins with a dot.
+- A pin that says no hash lists nothing. A pinned file that is not as it was
+  pinned is used as it is now, and the check says so (`pin-changed`, a
+  warning): it is not known here which of the two is meant. The first check
+  after a change reads the file whole.
+- **Limits.** An episode, or a film's unit, renamed while it renders loses the
+  render. What a render killed at work leaves in `.cut/scratch/` stays there: it
+  can be deleted. A look's file that is not there passes the check. Where a disk has no hard links, a lock can be seen half made and be
+  taken: its writer is then refused, and nothing is lost. A line that an earlier
+  version left in `output/` for the journal is not read: the log names it, and
+  the render's report has what it says.
 - An episode that another pins whole is changed, to that pin, by an edit of its
   cut, as by any file of it.
 - A reader of the contracts before 0.40.0 knows no `level: "episode"` in a

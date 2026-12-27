@@ -358,6 +358,12 @@ only of an episode that has a cut: a `CutAnswer` and a `CutAssembled` may say `l
 episode's `path`, and a `UnitSpace` of an episode may name `cutPieces` in `notMeasured`. `guardedNames` and the doors know an episode's
 `artifacts/cut-record.json` as a `cut-record`; `REQUEST_KEY_ROUTES` has the render of an episode's cut.
 
+A cut that was recorded and is gone says so, a film's too: a `CutDrift`'s `hash` may be null, and it may have `takenAway`,
+when a person took the cut away. An `EngineRecord` may be `cut-work`: a render's line that waits for the journal, the lock of
+a cut's writers, the lease of its renders. **What breaks for a client**, the schemas being closed: those three. In `src/`:
+`recordGone` of a `FileHistory`, for a file the engine keeps a record of that is taken away, and `hold` of its records, by
+which a change waits for whoever else writes one; `askForCut` (`doors.mjs`).
+
 **0.39.0** (ADR-0115) has what a person pays set by nothing the agent can write. A journal may have a `spend-carried` line
 (`SpendCarried`, `execution-event.schema.json`), what an older production's files said was spent, taken in once; and a
 `spend-reserved` line may have `older: "none"`. An `EngineRecord` may be `rentals`, what the library's `.render` keeps of

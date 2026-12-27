@@ -1110,6 +1110,16 @@ do by hand at any point:
   put back. With `agent: {mode: free}` in the film's `settings.yaml`
   ([the two modes](#the-agent-s-mode)) nothing is held: every change is
   recorded with what it touched.
+- **A cut is yours to take away.** The agent deletes and moves no `cut.json`
+  that has a record or a history. When you do, the unit says so, and the next
+  cut goes on from the revision that was reached, with the one you took away a
+  step back. One that is gone and that nobody took away by the studio, with
+  something you locked in it, is held like a change against a lock.
+- **A render's line in the journal** that could not be written waits in the
+  unit's `.cut/journal/` for the next render. An earlier version kept it in
+  `output/<render>.journal-pending.json`: such a file is not read any more, the
+  log names it, and the render's report beside it says what it would have. Look
+  at it, and remove it.
 - **Rendering:** `pva_render_cut` renders a unit with FFmpeg, first
   rendering whatever under it is out of date and nothing that is not: a
   change to one shot costs that shot and the joins above it. `preview` is

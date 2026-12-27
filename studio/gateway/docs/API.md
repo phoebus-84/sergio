@@ -755,6 +755,18 @@ it was, or does not hold as a cut, its step and those past it are left out, and
 when the cut was written and its step back could not be kept. No route of files
 writes in `.cut/history/` (`403 ENGINE_RECORD`, `record: "cut-history"`).
 
+A cut that was recorded and whose file is not there is no unit's first (ADR-0116):
+`exists` is false, and `outside` says it is gone, with `hash` null and the
+`recorded` revision. `takenAway` in it is a person's word: they deleted the file
+or moved it, or kept it gone with `POST …/cut/accept`; nothing holds any more for
+what they had locked. With no such word and something locked in it, it is `held`:
+a new cut is refused to the agent, 409 `outside-change`. The next cut is written
+with `expectedRevision` 0, or the recorded one, goes on from the recorded
+revision, and the one before it is its step back. The agent's credential is
+refused, 403 `operator`, a delete or a move of a cut that has a record or a
+history, by every route of files; and a write of `artifacts/cut-record.json` in
+any folder of a project, one set aside too.
+
 It is the journal's history, not one
 beside it: every step is a `cut-changed` line, whoever made it, and the
 journal's `undo` on the line of the last step is this request.
@@ -1025,8 +1037,11 @@ turn too), anything in a `.making` (`staging`: what its tools at work are
 making, which no listing shows), anything in a unit's `.cache/turns`
 (`turns`: there while the agent's turn is, ADR-0090; so `.cache` itself is not
 removed then) or `journal/turns` (`turns` too), anything in a unit's
-`.cut/history` (`cut-history`: the cuts an undo puts back, ADR-0112), and
-anything in a project's `.cache/media` (`media-copies`: what is measured of
+`.cut/history` (`cut-history`: the cuts an undo puts back, ADR-0112), what is
+kept of its cut while it is written or rendered (`cut-work`, ADR-0116: anything
+in `.cut/journal`, the lines of renders that wait for the journal;
+`artifacts/cut.json.lock`, whoever writes the cut; `.cut/render.lease.json`,
+whoever renders it), and anything in a project's `.cache/media` (`media-copies`: what is measured of
 its files, and their proxies, ADR-0111; a person drops either with
 `POST {unit}/space/free`, and a project's `.cache` that holds any is removed by
 hand). Reading them stays. A folder that holds one is refused too,
