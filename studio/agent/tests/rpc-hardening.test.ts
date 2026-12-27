@@ -216,14 +216,14 @@ describe("the link to the gateway", () => {
       vi.stubEnv("AVG_AGENT_UNIT", OWN);
       expect(await doneOn(all(OWN))).toBe(4);
       stop();
-      expect(await doneOn([...all("harbour/storms/first"), ...all("first"), ...all(undefined)])).toBe(0);
+      expect(await doneOn([...all("harbour/storms/first"), ...all("Harbour/Tides/First"), ...all("first"), ...all(undefined)])).toBe(0);
       expect(asked.map(narrowed)).toEqual([[OWN, "true"], [OWN, "true"]]);
     });
 
     it("a Pi a person started: every unit's", async () => {
       vi.stubEnv("AVG_AGENT_UNIT", undefined);
       expect(await doneOn([...all(OWN), ...all("harbour/storms/first")])).toBe(8);
-      expect(asked.map(narrowed)).toEqual([[null, "true"]]);
+      expect(asked.map(narrowed)).toEqual([[null, null]]);
     });
   });
 
@@ -251,6 +251,14 @@ describe("the link to the gateway", () => {
     } finally {
       process.off("uncaughtException", seen);
     }
+  });
+
+  it("asks nobody, and says nothing to a person, when the gateway wakes the agent itself", async () => {
+    vi.stubEnv("AVG_GATEWAY_EVENTS", "off");
+    expect(await link(`http://127.0.0.1:${port}`)).toBe("gateway: the gateway wakes this agent");
+    expect(asked).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(notices()).toEqual([]);
   });
 
   it("asks nobody when the address is not the person's, or is none, and says why once", async () => {

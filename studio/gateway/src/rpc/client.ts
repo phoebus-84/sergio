@@ -103,7 +103,9 @@ export type RpcState =
  */
 export function piSpawnEnv(env: NodeJS.ProcessEnv = process.env, gateway?: AgentGateway, unit?: string): NodeJS.ProcessEnv {
   const { [OPERATOR_KEY_ENV]: _operatorKeyFile, ...rest } = env;
-  delete rest.AVG_AGENT_UNIT; // another agent's, when this gateway was started from one
+  // Another agent's, when this gateway was started from one.
+  delete rest.AVG_AGENT_UNIT;
+  delete rest.AVG_GATEWAY_EVENTS;
   // Headless (avg-qr4.3 final review, I4): Pi's bash tool runs `vpr` as the
   // operator's own user, and the CLI's default key path made that shell the
   // operator by accident. With this set, `resolveCliCredential` answers
@@ -117,11 +119,16 @@ export function piSpawnEnv(env: NodeJS.ProcessEnv = process.env, gateway?: Agent
     // folder or in the library finds no .gateway-token there, and a .env may
     // hold an old one. The environment comes before any file the agent reads.
     ...(gateway ? { AVG_GATEWAY_URL: gateway.url, AVG_GATEWAY_TOKEN: gateway.token } : {}),
+    // Only a Pi given its unit listens to the gateway's events. Claude Code and
+    // Codex are woken by the gateway itself, and the MCP server each starts runs
+    // the same extension: listening too, it would put a review to its agent again,
+    // and those of other units.
+    //
     // Every Pi hears one stream, where a person's review of any unit is: without
     // its own unit each would start a turn, which is paid, for each review. The
     // folder Pi starts in does not say it: a project may be a link to another
     // disk.
-    ...(unit ? { AVG_AGENT_UNIT: unit } : {}),
+    ...(unit ? { AVG_AGENT_UNIT: unit } : { AVG_GATEWAY_EVENTS: "off" }),
   };
 }
 

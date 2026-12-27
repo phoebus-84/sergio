@@ -308,10 +308,12 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
 
     const url = new URL(gatewayEvents);
     url.searchParams.set("token", gatewayToken);
-    if (ownUnit) url.searchParams.set("unit", ownUnit);
-    // A thread or a reply of the agent's would wake it to write another. The
-    // event does not say whose it is, so the gateway, which knows, keeps it.
-    url.searchParams.set("notByAgent", "true");
+    if (ownUnit) {
+      url.searchParams.set("unit", ownUnit);
+      // A thread or a reply of the agent's would wake it to write another. The
+      // event does not say whose it is, so the gateway, which knows, keeps it.
+      url.searchParams.set("notByAgent", "true");
+    }
     /** The HTTP status the connection was refused with, when it was answered and never opened. */
     let refusedWith: number | null = null;
     try {
@@ -434,6 +436,11 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
   pi.on("session_start", async (_event, ctx) => {
     monitor.markConnected();
     ui = ctx.ui;
+    if (process.env.AVG_GATEWAY_EVENTS === "off") {
+      // Said by the gateway to an agent it wakes itself (rpc/client.ts there).
+      setLinkStatus("gateway: the gateway wakes this agent");
+      return;
+    }
     setLinkStatus("gateway: connecting");
     // ── Connect to gateway WebSocket ─────────────────────────────────
     gatewayToken = await resolveToken();

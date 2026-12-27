@@ -120,8 +120,10 @@ describe("PiRpcClient", () => {
       expect(piSpawnEnv({ PATH: "/usr/bin" }).AVG_GATEWAY_TOKEN).toBeUndefined();
     });
 
-    it("piSpawnEnv gives the agent the unit it works on, and never one this process was given", () => {
-      const inherited = { AVG_AGENT_UNIT: "another/unit/entirely" };
+    it("piSpawnEnv gives the agent the unit it works on, and never one this process was given; without one, it does not listen", () => {
+      const inherited = { AVG_AGENT_UNIT: "another/unit/entirely", AVG_GATEWAY_EVENTS: "off" };
+      expect(piSpawnEnv(inherited, undefined, "film/scene/shot")).not.toHaveProperty("AVG_GATEWAY_EVENTS");
+      expect(piSpawnEnv({}).AVG_GATEWAY_EVENTS).toBe("off");
       expect(piSpawnEnv(inherited, undefined, "film/scene/shot").AVG_AGENT_UNIT).toBe("film/scene/shot");
       expect(piSpawnEnv(inherited)).not.toHaveProperty("AVG_AGENT_UNIT");
     });

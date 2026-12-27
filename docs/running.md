@@ -1541,7 +1541,18 @@ The web studio's agent bar does not use them yet: it posts to
 `/api/intent`, which no gateway mounts, and gets 404. Operator review
 activity starts a turn in a unit's live session on its own: with Claude the
 gateway starts it, with Pi the studio extension does, from the gateway's
-event stream.
+event stream. What starts none:
+
+- A comment sent without the operator's key, as from the web studio before you
+  enter it, counts as Sergio's own: it does not wake the Pi the gateway
+  started. Enter the key.
+- A comment made while Pi is not connected to the gateway is kept, and Pi is
+  not told of it later: it sees how many threads are open when it next gathers
+  the unit's state. Send it a message, or answer in the thread.
+
+A Pi you start yourself beside the gateway's hears every unit. A comment on a
+unit whose Pi the gateway also has open starts a turn in each: two turns, both
+paid. Keep one of the two.
 
 What the agent does is published on the agent's event channel (`pi`):
 `agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`
@@ -2341,6 +2352,7 @@ the same absolute path for every process that needs to be the operator.
 | `AVG_AGENT_CLAIM_MAX_TTL_MS` | 28800000 (8 h) | The longest a claim the operator takes for the agent may last (gateway and `vpr`); such a claim lasts two hours unless it says, at least a minute. A value that is not a whole number of milliseconds between 60000 and 2147483647 (about 24.8 days) is said once, at the start, and the default used |
 | `AVG_GATEWAY_URL` | `http://127.0.0.1:5198` | Gateway to stream events to. Read from the environment only: one in a `.env` is refused (ADR-0114) |
 | `AVG_AGENT_UNIT` | unset (the gateway sets it for each Pi it starts) | The unit whose events alone, a person's reviews among them, the Pi package acts on, as `channel/series/episode`, `film/scene/shot` or `film/_/_`. Unset, as in a Pi you start yourself, it acts on every unit's |
+| `AVG_GATEWAY_EVENTS` | unset (the gateway sets `off` for each Claude Code and Codex it starts) | `off`: Sergio's tools do not listen to the gateway's events, since the gateway wakes that agent itself |
 | `AVG_GATEWAY_TOKEN` | `library/.gateway-token` | Gateway auth |
 | `AVG_OPERATOR_KEY_FILE` | gateway: `.operator-key` in its cwd; `vpr`: `studio/gateway/.operator-key` | Which file makes a caller the operator — see "The operator key" above |
 | `AVG_BUILTIN_PIPELINES` | `@studio/pipelines`' `pipelines/` | Where `vpr` finds the built-in pipelines |
