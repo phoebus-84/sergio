@@ -502,7 +502,10 @@ const MOST_BOXES = 1000;
  */
 async function timescaleOf(file: string): Promise<number> {
   const name = path.basename(file);
-  if (!(await stat(file)).isFile()) throw new Error(`${name} is not a file to join`);
+  const found = await stat(file).catch((error: NodeJS.ErrnoException) => {
+    throw error.code === 'ENOENT' ? new Error(`${name} is not there to join`, {cause: error}) : error;
+  });
+  if (!found.isFile()) throw new Error(`${name} is not a file to join`);
   const handle = await open(file);
   try {
     type Box = {type: string; from: number; to: number};
@@ -536,7 +539,8 @@ async function timescaleOf(file: string): Promise<number> {
       const kind = await inside(media, 'hdlr');
       if (!kind || (await bytesAt(kind.from, Math.min(kind.from + 12, kind.to))).toString('latin1', 8) !== 'vide') continue;
       const times = await inside(media, 'mdhd');
-      const said = times ? await bytesAt(times.from, Math.min(times.from + 24, times.to)) : Buffer.alloc(0);
+      if (!times) throw new Error(`${name} cannot be joined: it says no time base`);
+      const said = await bytesAt(times.from, Math.min(times.from + 24, times.to));
       // Version 1 writes its two dates in 64 bits before the timescale, version 0 in 32.
       const at = said[0] === 1 ? 20 : 12;
       if (said.length < at + 4) throw new Error(`${name} cannot be joined: its time base is cut short`);

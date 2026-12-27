@@ -5,7 +5,7 @@ import {after, before, it} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {closeSync, existsSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
+import {closeSync, existsSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {checkJoinable, joinSegments} from '../src/cached-render.js';
@@ -154,11 +154,11 @@ const version1 = (mdhd: Buffer) => {
   return Buffer.concat([wide.subarray(0, 24), duration, mdhd.subarray(20)]);
 };
 /** An MP4 whose index says a picture at `timescale` and nothing more: enough to be read, not to be copied. */
-const indexOnly = (timescale: number, mdhdLength = 24) => {
+const indexOnly = (timescale: number, mdhdLength: number | null = 24) => {
   const hdlr = Buffer.alloc(24), mdhd = Buffer.alloc(24);
   hdlr.write('vide', 8, 'latin1');
   mdhd.writeUInt32BE(timescale, 12);
-  return Buffer.concat([mp4Box('ftyp', Buffer.from('isom\0\0\0\0')), mp4Box('moov', mp4Box('trak', mp4Box('mdia', mp4Box('hdlr', hdlr), mp4Box('mdhd', mdhd.subarray(0, mdhdLength)))))]);
+  return Buffer.concat([mp4Box('ftyp', Buffer.from('isom\0\0\0\0')), mp4Box('moov', mp4Box('trak', mp4Box('mdia', mp4Box('hdlr', hdlr), ...(mdhdLength === null ? [] : [mp4Box('mdhd', mdhd.subarray(0, mdhdLength))]))))]);
 };
 const left = (at = dir) => readdirSync(at).filter((f) => /^(rebased|joined)-/.test(f));
 
@@ -213,6 +213,9 @@ it('says which file it cannot join, and why', async () => {
   await refuses('cut-short.mp4', /time base is cut short/);
   writeFileSync(path.join(dir, 'no-time.mp4'), indexOnly(0));
   await refuses('no-time.mp4', /says no time base/);
+  writeFileSync(path.join(dir, 'untimed.mp4'), indexOnly(90000, null));
+  await refuses('untimed.mp4', /says no time base/);
+  await refuses('missing.mp4', /is not there to join/);
   mkdirSync(path.join(dir, 'folder.mp4'));
   await refuses('folder.mp4', /is not a file/);
   writeFileSync(path.join(dir, 'many-boxes.mp4'), Buffer.concat([...Array.from({length: 2000}, () => mp4Box('free')), indexOnly(90000)]));
@@ -220,10 +223,14 @@ it('says which file it cannot join, and why', async () => {
 });
 
 if (process.platform !== 'win32') {
-  it('refuses a pipe without opening it', async () => {
+  it('refuses a link to nothing, and a pipe without opening it', async () => {
     const [good] = pieces('piped', [8, 8], [0]);
     const pipe = path.join(dir, 'pipe.mp4');
-    assert.equal(spawnSync('mkfifo', [pipe]).status, 0);
+    const made = spawnSync('mkfifo', [pipe], {encoding: 'utf8'});
+    assert.ok(!made.error, `this test makes its pipe with mkfifo, which could not be run: ${made.error?.message}`);
+    assert.equal(made.status, 0, made.stderr);
+    symlinkSync(path.join(dir, 'nowhere.mp4'), path.join(dir, 'dead-link.mp4'));
+    await assert.rejects(joinSegments([good!, path.join(dir, 'dead-link.mp4')], path.join(dir, 'never.mp4'), dir), /dead-link\.mp4 is not there to join/);
     // Held open here, so that an opening of it would return rather than wait for a writer.
     const held = openSync(pipe, 'r+');
     try {
@@ -240,32 +247,43 @@ if (process.platform !== 'win32') {
       writeFileSync(file, indexOnly(timescale));
       return file;
     });
-    // An FFmpeg that fails on piece 3 at once, and on piece 4 writes its copy only when told to go on.
-    const [failed, go, stub] = ['failed', 'go', 'ffmpeg'].map((name) => path.join(work, name)) as [string, string, string];
-    writeFileSync(stub, `#!/bin/sh
+    // An FFmpeg that fails the first copy asked of it, and writes a later one only when told to go on: one waits
+    // only when another has failed. A copy the test does not expect fails at once, and none outlives the folder.
+    const at = (name: string) => path.join(work, name);
+    writeFileSync(at('ffmpeg'), `#!/bin/sh
 for out; do :; done
+cd '${work}' || exit 1
+: > "asked-$$"
 case "$out" in
-  *rebased-3.mp4) echo part > "$out"; echo $$ > '${failed}.part'; mv '${failed}.part' '${failed}'; exit 1;;
-  *) until [ -e '${go}' ]; do sleep 0.02; done; echo whole > "$out";;
+  '${work}'/rebased-[34].mp4) ;;
+  *) echo "$out" >> unexpected; exit 1;;
 esac
+if mkdir first 2>/dev/null; then echo part > "$out"; echo $$ > failing; mv failing failed; exit 1; fi
+until [ -e '${at('go')}' ] || [ ! -d '${work}' ]; do sleep 0.02; done
+echo whole > "$out"
 `, {mode: 0o755});
     const given = process.env.FFMPEG_PATH;
-    process.env.FFMPEG_PATH = stub;
+    process.env.FFMPEG_PATH = at('ffmpeg');
+    const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
+    const runs = (pid: number) => { try { return process.kill(pid, 0); } catch { return false; } };
+    let ended = false;
+    const joining = joinSegments(files, at('never.mp4'), work).then(() => 'joined', () => 'refused').finally(() => (ended = true));
     try {
-      let ended = false;
-      const joining = joinSegments(files, path.join(work, 'never.mp4'), work).then(() => 'joined', () => 'refused').finally(() => (ended = true));
-      const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
-      while (!existsSync(failed) && !ended) await turn();
-      const pid = Number(readFileSync(failed, 'utf8'));
-      const runs = () => { try { return process.kill(pid, 0); } catch { return false; } };
-      while (runs()) await turn();
+      while (!existsSync(at('failed')) && !ended) await turn();
+      assert.equal(existsSync(at('unexpected')) ? readFileSync(at('unexpected'), 'utf8') : '', '', 'only pieces 3 and 4 are rewritten, as rebased-<index>.mp4 in the work folder');
+      assert.ok(existsSync(at('failed')), 'a piece was rewritten');
+      const failed = Number(readFileSync(at('failed'), 'utf8'));
+      while (runs(failed)) await turn();
       for (let i = 0; i < 200; i++) await turn();
       assert.equal(ended, false, 'it waits for the copy still being written');
-      writeFileSync(go, '');
+      writeFileSync(at('go'), '');
       assert.equal(await joining, 'refused');
       assert.deepEqual(left(work), []);
     } finally {
-      writeFileSync(go, '');
+      // Told to go on, every stub ends; none is left running after the test.
+      writeFileSync(at('go'), '');
+      await joining;
+      for (const asked of readdirSync(work).filter((f) => f.startsWith('asked-'))) while (runs(Number(asked.slice(6)))) await turn();
       if (given === undefined) delete process.env.FFMPEG_PATH; else process.env.FFMPEG_PATH = given;
     }
   });
