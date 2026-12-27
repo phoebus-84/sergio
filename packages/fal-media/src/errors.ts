@@ -173,3 +173,15 @@ export class FalDownloadError extends FalAdapterError {
     this.name = "FalDownloadError";
   }
 }
+
+/**
+ * Whether fal made nothing for a call that failed, so that what was held for
+ * it can be let go: it was not sent, or fal refused it as it was sent. Once
+ * fal has answered with the request's id (the client puts it on every error
+ * from then on) the job is fal's, and may be charged, whatever its status or
+ * its result answers.
+ */
+export function madeNothing(error: unknown): boolean {
+  if (error instanceof Error && "requestId" in error) return false;
+  return error instanceof FalValidationError || (error instanceof FalHttpError && error.status >= 400 && error.status < 500 && error.status !== 429);
+}
