@@ -23,7 +23,7 @@ from qwen_tts_worker.macos_service import ServiceError, install as install_servi
 from qwen_tts_worker.macos_service import launch_agent_path, launchctl, service_paths, uninstall
 from qwen_tts_worker.models.catalog import MODEL_SPECS
 from qwen_tts_worker.models.registry import InstallStatus, ModelRegistry
-from qwen_tts_worker.programs import ffmpeg_program
+from qwen_tts_worker.programs import ProgramError, ffmpeg_program
 
 
 class CliError(RuntimeError):
@@ -118,8 +118,11 @@ def _doctor(args: argparse.Namespace) -> int:
     except (RuntimeError, ValueError, ImportError) as exc:
         add("inference runtime", False, str(exc))
     add("Python", sys.version_info >= (3, 10), platform.python_version())
-    ffmpeg = shutil.which(ffmpeg_program())
-    add("FFmpeg", ffmpeg is not None, ffmpeg or f"{ffmpeg_program()} not found")
+    try:
+        ffmpeg = shutil.which(ffmpeg_program())
+        add("FFmpeg", ffmpeg is not None, ffmpeg or f"{ffmpeg_program()} not found")
+    except ProgramError as exc:
+        add("FFmpeg", False, str(exc))
     for module in (("mlx", "mlx_audio", "huggingface_hub") if backend == "mlx" else ("torch", "qwen_tts", "huggingface_hub")):
         add(f"module:{module}", importlib.util.find_spec(module) is not None, "available" if importlib.util.find_spec(module) else "missing")
     free = shutil.disk_usage(models_dir.parent if models_dir.parent.exists() else Path.home()).free

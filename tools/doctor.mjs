@@ -87,7 +87,13 @@ async function meaningModel() {
 }
 
 /** FFmpeg or FFprobe, the one the engine starts: its version, and whether it is older than the one the engine is tested with. */
-function mediaProgram(program, [variable]) {
+function mediaProgram(programOf, [variable]) {
+  let program;
+  try {
+    program = programOf();
+  } catch (error) {
+    return { detail: null, required: false, missing: error.message }; // a relative path, which the engine refuses
+  }
   const detail = versionLine(program);
   return { detail, required: false, older: olderThanTested(detail), missing: `${program} not found: install FFmpeg, or name the program in ${variable}` };
 }
@@ -95,8 +101,8 @@ function mediaProgram(program, [variable]) {
 const checks = [
   { name: "node", detail: probe("node"), required: true },
   { name: "bun", detail: probe("bun"), required: true },
-  { name: "ffmpeg", ...mediaProgram(ffmpegOf(), FFMPEG_VARIABLES) },
-  { name: "ffprobe", ...mediaProgram(ffprobeOf(), FFPROBE_VARIABLES) },
+  { name: "ffmpeg", ...mediaProgram(ffmpegOf, FFMPEG_VARIABLES) },
+  { name: "ffprobe", ...mediaProgram(ffprobeOf, FFPROBE_VARIABLES) },
   { name: "python3", detail: probe("python3"), required: false },
   { name: "blender", detail: probe("blender"), required: false },
   {

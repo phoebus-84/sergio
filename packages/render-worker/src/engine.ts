@@ -579,6 +579,15 @@ function firstLine(program: string, args: string[], cwd?: string): string | null
   return run.status === 0 ? (run.stdout.split("\n")[0] ?? "").trim() || null : null;
 }
 
+/** The FFmpeg held; one named by a relative path, which the engine refuses, is none. */
+function ffmpegLine(ffmpegOf: () => string): string | null {
+  try {
+    return firstLine(ffmpegOf(), ["-version"]);
+  } catch {
+    return null;
+  }
+}
+
 export async function engineVersion(repo: string): Promise<EngineVersion> {
   const composer = path.join(repo, "packages", "remotion-composer");
   let remotion: string | null = null;
@@ -593,7 +602,7 @@ export async function engineVersion(repo: string): Promise<EngineVersion> {
   const { ffmpegOf } = (await import(pathToFileURL(path.join(repo, "packages", "media-input", "src", "programs.mjs")).href)) as typeof import("@av/media-input/programs");
   const found = {
     node: process.version,
-    ffmpeg: firstLine(ffmpegOf(), ["-version"]),
+    ffmpeg: ffmpegLine(ffmpegOf),
     bun: firstLine(bunProgram(repo), ["--version"]),
   };
   return {

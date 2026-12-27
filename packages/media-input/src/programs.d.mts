@@ -4,7 +4,7 @@ export declare const FFMPEG_VARIABLES: readonly string[];
 export declare const FFPROBE_VARIABLES: readonly string[];
 /** Both programs' variables: for who starts a process with an environment it chooses, and is to hand them on. */
 export declare const PROGRAM_VARIABLES: readonly string[];
-/** The FFmpeg to start: the one the caller names, else the environment's, else the one on the PATH. An empty name names none. */
+/** The FFmpeg to start: the one the caller names, else the environment's, else the one on the PATH. An empty name names none; a relative path in the environment is refused, by a throw. */
 export declare function ffmpegOf(tools?: { ffmpeg?: string }): string;
-/** The FFprobe to start: the one the caller names, else the environment's, else the one on the PATH. An empty name names none. */
+/** The FFprobe to start: the one the caller names, else the environment's, else the one on the PATH. An empty name names none; a relative path in the environment is refused, by a throw. */
 export declare function ffprobeOf(tools?: { ffprobe?: string }): string;

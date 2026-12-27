@@ -2763,8 +2763,9 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         if (asked.error) throw asked.error;
         const ver = asked.stdout.split("\n")[0]!.trim();
         caps["video-composition"] = { available: true, detail: ver || "ffmpeg available" };
-      } catch {
-        caps["video-composition"] = { available: false, detail: "ffmpeg not found" };
+      } catch (error) {
+        const said = error as NodeJS.ErrnoException;
+        caps["video-composition"] = { available: false, detail: said.code === "ENOENT" ? "ffmpeg not found" : said.message };
       }
 
       // VHS terminal recording

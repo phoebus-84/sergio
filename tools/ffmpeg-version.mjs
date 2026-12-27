@@ -41,6 +41,15 @@ export function versionLine(program) {
   return run.status === 0 ? run.stdout.split("\n")[0].trim() : null;
 }
 
+/** The first line of the held FFmpeg; null when there is none to start. */
+function heldFfmpeg() {
+  try {
+    return versionLine(ffmpegOf());
+  } catch {
+    return null; // a relative path: the test's own failure says it
+  }
+}
+
 /**
  * A test that is known to fail on an FFmpeg older than the tested one: it
  * runs as it is, and where it fails on such a one its failure says which it
@@ -50,7 +59,7 @@ export const onTestedFfmpeg = (test) => async (...given) => {
   try {
     return await test(...given);
   } catch (error) {
-    const older = olderThanTested(versionLine(ffmpegOf()));
+    const older = olderThanTested(heldFfmpeg());
     if (older && error instanceof Error) {
       const said = `${error.message}\n\nThis test needs FFmpeg ${testedFfmpeg().major}, and is known to fail on an older one: ${older}. Name a newer one in FFMPEG_PATH and FFPROBE_PATH.`;
       error.message = said;

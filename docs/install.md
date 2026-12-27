@@ -138,8 +138,10 @@ Every part of the engine finds them in one way: the program `FFMPEG_PATH` names,
 else the one `FFMPEG_BIN` does, else `QA_FFMPEG`, else `ffmpeg` on the PATH; for
 FFprobe `FFPROBE_PATH`, `FFPROBE_BIN`, `QA_FFPROBE`, then `ffprobe` on the PATH.
 An empty variable is not set. Use the first name of each; the others are kept
-for who has set them. Set both, to programs of one build, in the environment
-and not in a `.env`:
+for who has set them. Give the whole path, or the bare name of a program on the
+PATH: a relative one (`./ffmpeg`, `bin/ffmpeg`) is refused, before anything is
+paid, since each program is started in a folder of its own. Set both, to
+programs of one build, in the environment and not in a `.env`:
 
 ```bash
 export FFMPEG_PATH="$HOME/ffmpeg-9/bin/ffmpeg" FFPROBE_PATH="$HOME/ffmpeg-9/bin/ffprobe"

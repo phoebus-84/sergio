@@ -10,7 +10,11 @@
 import { execFile } from "node:child_process";
 import { FFMPEG_VARIABLES, FFPROBE_VARIABLES, ffmpegOf, ffprobeOf } from "@av/media-input/programs";
 
-/** The programs that ran, by name: asked once in a process. One that did not is asked again, since a person may have mended it. */
+/**
+ * The programs that ran, by name: asked once in a process. One that did not is
+ * asked again, since a person may have mended it. One taken away later still
+ * passes: this is no promise that FFmpeg will finish, only that it was there.
+ */
 const ran = new Set<string>();
 
 const runs = (program: string): Promise<boolean> => ran.has(program) ? Promise.resolve(true) : new Promise((resolve) => {
@@ -22,10 +26,18 @@ const runs = (program: string): Promise<boolean> => ran.has(program) ? Promise.r
 
 /**
  * Refuse, with nothing spent, what FFmpeg could not finish. `what` is said
- * with it: "a picture is scaled"; `probe` when FFprobe is needed too.
+ * with it: "a picture is scaled"; `probe` when FFprobe is
+ * needed too, `mpeg: false` when it is alone.
  */
-export async function needsFfmpeg(what: string, { probe = false, instead = "" }: { probe?: boolean; instead?: string } = {}): Promise<void> {
-  const needed = [["FFmpeg", ffmpegOf(), FFMPEG_VARIABLES[0]], ...(probe ? [["FFprobe", ffprobeOf(), FFPROBE_VARIABLES[0]]] : [])] as [string, string, string][];
+export async function needsFfmpeg(what: string, { mpeg = true, probe = false, instead = "" }: { mpeg?: boolean; probe?: boolean; instead?: string } = {}): Promise<void> {
+  const named = (of: () => string): string => {
+    try {
+      return of();
+    } catch (error) {
+      throw new Error(`${(error as Error).message}. Nothing was reserved or spent`, { cause: error });
+    }
+  };
+  const needed = [...(mpeg ? [["FFmpeg", named(ffmpegOf), FFMPEG_VARIABLES[0]]] : []), ...(probe ? [["FFprobe", named(ffprobeOf), FFPROBE_VARIABLES[0]]] : [])] as [string, string, string][];
   for (const [name, program, variable] of needed) {
     if (await runs(program)) continue;
     throw new Error(`${what} with ${name}, and it was not found, or does not run (${program}): install it, or name it in ${variable}${instead}. Nothing was reserved or spent`);

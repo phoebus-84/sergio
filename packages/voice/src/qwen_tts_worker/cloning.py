@@ -24,7 +24,7 @@ from qwen_tts_worker.model_lifecycle import model_lifecycle
 from qwen_tts_worker.models.catalog import CheckpointSource, get_model_spec, reference_seconds
 from qwen_tts_worker.models.registry import InstallStatus, ModelEntry, ModelProfile, ModelRegistry, ModelSize
 from qwen_tts_worker.models.voices import CloneEnrollmentRequest, SynthesisMode, VoiceProfile
-from qwen_tts_worker.programs import ffmpeg_program
+from qwen_tts_worker.programs import ProgramError, ffmpeg_program
 from qwen_tts_worker.routes.synthesis import _generate_silent_wav, _seed_mlx, validate_live_wav
 from qwen_tts_worker.voice_store import VoiceStore, VoiceStoreError
 
@@ -79,11 +79,13 @@ def enroll_clone(payload: CloneEnrollmentRequest, settings: Settings) -> VoicePr
     source = Path(payload.reference_audio_path).expanduser().resolve()
     if not source.is_file(): raise CloneError(f"reference audio is not a regular file: {source}")
     if source.stat().st_size > 100_000_000: raise CloneError("reference audio exceeds 100 MB safety limit")
+    try: ffmpeg = ffmpeg_program()
+    except ProgramError as exc: raise CloneError(str(exc)) from exc
     temporary = Path(tempfile.mkdtemp(prefix="qtw-reference-"))
     try:
         canonical = temporary / "reference.wav"
         result = subprocess.run(
-            [ffmpeg_program(), "-hide_banner", "-loglevel", "error", "-y", "-i", str(source),
+            [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(source),
              "-vn", "-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le", str(canonical)],
             capture_output=True, text=True, timeout=120,
         )

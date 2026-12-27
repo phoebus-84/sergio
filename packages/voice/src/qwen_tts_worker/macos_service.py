@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from qwen_tts_worker.programs import FFMPEG_VARIABLES, FFPROBE_VARIABLES
+from qwen_tts_worker.programs import FFMPEG_VARIABLES, FFPROBE_VARIABLES, ProgramError, ffmpeg_program, ffprobe_program
 
 
 LABEL = "org.agenticvideo.qwen-tts-worker"
@@ -31,6 +31,10 @@ def service_paths(home: Path | None = None) -> dict[str, Path]:
 
 def install(*, home: Path | None = None, python: Path | None = None, port: int = 8000) -> Path:
     if sys.platform != "darwin": raise ServiceError("LaunchAgent installation is supported only on macOS")
+    try:
+        ffmpeg_program(), ffprobe_program()
+    except ProgramError as exc:
+        raise ServiceError(str(exc)) from exc
     paths = service_paths(home)
     for key in ("support", "models", "voices", "outputs", "logs"):
         paths[key].mkdir(parents=True, exist_ok=True)

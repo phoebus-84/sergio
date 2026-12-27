@@ -13,7 +13,7 @@ import subprocess
 from dataclasses import dataclass
 from enum import Enum
 
-from qwen_tts_worker.programs import ffmpeg_program
+from qwen_tts_worker.programs import ProgramError, ffmpeg_program
 
 
 class DepStatus(str, Enum):
@@ -46,7 +46,10 @@ def probe_ffmpeg() -> DepProbe:
     downstream compositing steps.  The probe runs ``ffmpeg -version``
     and parses the first line.
     """
-    program = ffmpeg_program()
+    try:
+        program = ffmpeg_program()
+    except ProgramError as exc:
+        return DepProbe(name="ffmpeg", status=DepStatus.ERROR, detail=str(exc))
     path = shutil.which(program)
     if path is None:
         return DepProbe(

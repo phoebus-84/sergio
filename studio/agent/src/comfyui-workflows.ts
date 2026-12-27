@@ -248,7 +248,13 @@ export function listGeneratedMusic(dir: string): GeneratedMusic[] {
 /** A file's length as FFprobe reads it; null without FFprobe or for a still picture. */
 function mediaSeconds(file: string): number | null {
   if (!statSync(file, { throwIfNoEntry: false })?.isFile()) return null;
-  const probe = spawnSync(ffprobeOf(), ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", ...fileInput(file)], { encoding: "utf-8", windowsHide: true, timeout: 30_000 });
+  let ffprobe: string;
+  try {
+    ffprobe = ffprobeOf();
+  } catch {
+    return null; // asked of what is made already: its length is not known, and nothing is lost
+  }
+  const probe = spawnSync(ffprobe, ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", ...fileInput(file)], { encoding: "utf-8", windowsHide: true, timeout: 30_000 });
   const seconds = Number.parseFloat(probe.stdout ?? "");
   return probe.status === 0 && Number.isFinite(seconds) ? Math.round(seconds * 1000) / 1000 : null;
 }

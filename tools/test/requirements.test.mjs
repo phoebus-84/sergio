@@ -73,6 +73,10 @@ test("doctor says which FFmpeg the engine holds, and of an older one that it is,
   assert.doesNotMatch((await ask("ffmpeg version N-118000-gabcdef Copyright", "ffprobe version 10.1")).stdout, /is older/, "a build of no release does not say, and a newer one is not older");
   const none = spawnSync(process.execPath, [join(root, "tools", "doctor.mjs"), root], { encoding: "utf8", env: { ...process.env, HOME: root, FFMPEG_PATH: "/nowhere/ffmpeg" } });
   assert.match(none.stdout, /! ffmpeg {5}\/nowhere\/ffmpeg not found: .*FFMPEG_PATH/);
+  const relative = spawnSync(process.execPath, [join(root, "tools", "doctor.mjs"), root], { encoding: "utf8", cwd: root, env: { ...process.env, HOME: root, FFMPEG_PATH: "./my-ffmpeg", FFPROBE_PATH: "", FFPROBE_BIN: "./my-ffprobe" } });
+  assert.match(relative.stdout, /! ffmpeg {5}FFMPEG_PATH is "\.\/my-ffmpeg", a path that begins at/);
+  assert.match(relative.stdout, /! ffprobe {4}FFPROBE_BIN is "\.\/my-ffprobe", a path that begins at/);
+  assert.equal(relative.status, now.status);
 });
 test("a test that needs the tested FFmpeg says so where it fails on an older one, and nowhere else", { skip: process.platform === "win32" }, async t => {
   const { root } = await fixture(t);

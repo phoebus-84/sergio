@@ -22,6 +22,9 @@ of `@av/media-input/programs`. Every source that starts either asks it.
 
 - The order is: the program the caller passes; `FFMPEG_PATH`; `FFMPEG_BIN`;
   `QA_FFMPEG`; `ffmpeg` on the PATH. So for FFprobe. An empty value is not set.
+- A relative path in a variable is refused by the helper itself. Several steps
+  start FFmpeg in a folder of their own, where it would be another file: one
+  passed the check made before a payment and failed after it.
 - The two later names are older names of the same thing. They work everywhere
   now, not only where they did, and no new name is added.
 - The helper is plain JavaScript without a dependency, in the package nearly
@@ -31,10 +34,17 @@ of `@av/media-input/programs`. Every source that starts either asks it.
   `programs.py`.
 - A tool the gateway runs apart is given only the variables it declares
   (ADR-0093): one that starts FFmpeg declares `PROGRAM_VARIABLES`.
+- A job's final step runs here once its executor is paid. Where its command
+  calls `ffmpeg` or `ffprobe`, they are the named ones.
+- What is paid for and then handed to FFmpeg is refused first where FFmpeg does
+  not run (`needsFfmpeg`). One that ran is not asked again in the same process,
+  so one taken away later still passes.
 
 `tools/test/ffmpeg-one-way.test.mjs` reads the sources and refuses a program
 started by its plain name, or one of the variables read anywhere else. The files
-that do not follow yet are named there; a name with nothing left to say fails.
+that do not follow yet are named there, each with how many times it does: one
+more fails, and so does one fewer until it is written. What such a reading
+cannot see is said at its head.
 
 **The version is said, not required.** The engine is tested with the build
 `packages/render-worker/engine.env` names. `bun run doctor` marks an older one,
@@ -43,6 +53,7 @@ skipped, and nothing is downloaded.
 
 ## Consequences
 
+- Who names FFmpeg by a relative path gives the whole one.
 - Who sets `FFMPEG_PATH` and one of the older names to two different programs
   gets the first in Blender's tools and in the check of a render too, where the
   older name won.

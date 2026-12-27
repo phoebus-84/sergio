@@ -16,8 +16,8 @@ export function resolveBinary(name) {
   return name;
 }
 export function hasBinary(name) {
-  const bin = resolveBinary(name);
   try {
+    const bin = resolveBinary(name);
     if (name === "blender") {
       const out = execFileSync(bin, ["--version"], { encoding: "utf8", timeout: 10000 });
       const match = out.match(/Blender (\d+)\.(\d+)/);

@@ -27,7 +27,7 @@ from qwen_tts_worker.models.quality import (
     NarrationManifest,
     WavArtifact,
 )
-from qwen_tts_worker.programs import ffmpeg_program
+from qwen_tts_worker.programs import ProgramError, ffmpeg_program
 
 
 MASTERING_VERSION = "0.1.0"
@@ -122,7 +122,10 @@ class NarrationMasterer:
         ffmpeg: str | None = None,
     ) -> None:
         self.profile = profile or MasteringProfile()
-        self.ffmpeg = ffmpeg or ffmpeg_program()
+        try:
+            self.ffmpeg = ffmpeg or ffmpeg_program()
+        except ProgramError as exc:
+            raise MasteringError(str(exc)) from exc
         profile_json = json.dumps(
             self.profile.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
         )
