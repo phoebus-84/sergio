@@ -366,6 +366,7 @@ export class PiProcessManager implements AgentSessionManager {
       piCommand: pi.command,
       piArgs: [...pi.prefix, ...piArguments({ sessionId, sessionDir, agentExtension: this.agentExtension, model: this.runChoice.model, thinking: effort })],
       cwd: sessionDir,
+      unit: episodeSlug,
       defaultTimeoutMs: 30_000,
       ...(this.gateway ? { gateway: this.gateway } : {}),
     });

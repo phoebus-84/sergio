@@ -6,6 +6,7 @@ import { loadConfig } from "../src/config/index.js";
 import { resolveToken, generateToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
 import WebSocket from "ws";
+import { asAgents, createEvent } from "../src/events/bus.js";
 
 /** Open a socket and resolve with how it closed. */
 function connectWs(
@@ -282,6 +283,39 @@ describe("Gateway Integration", () => {
       const closed = await connectWs(`${wsUrl}/ws?token=${token}`, { closeAfterOpen: true });
       expect(closed.opened).toBe(true);
       expect(closed.code).not.toBe(4001);
+    });
+
+    it("told a unit, sends of the units' events that one's alone, by the whole unit, and what names none; asked, not what the agent wrote", async () => {
+      const socket = new WebSocket(`${wsUrl}/ws?token=${token}`);
+      const got: Array<{ type: string; data?: { n?: number } }> = [];
+      let onPong = () => {};
+      socket.on("message", (raw) => {
+        const message = JSON.parse(String(raw)) as (typeof got)[number];
+        if (message.type === "pong") onPong();
+        else got.push(message);
+      });
+      await new Promise((resolve) => socket.on("open", resolve));
+      /** Resolves once the gateway has read all that was sent to it, and what it sent before is here. */
+      const settled = () => new Promise<void>((resolve) => { onPong = resolve; socket.send(JSON.stringify({ type: "ping" })); });
+      socket.send(JSON.stringify({ type: "subscribe", channels: ["review", "pipeline"], unit: "harbour/tides/first" }));
+      await settled();
+      const say = (n: number, unit: string | undefined, envelope: string | undefined) =>
+        gateway.events.bus.publish(createEvent("pipeline", "stage.changed", { n, ...(unit ? { unit } : {}) }, envelope));
+      say(1, undefined, "harbour/tides/first");
+      say(2, undefined, "harbour/storms/first");
+      say(3, "harbour/tides/first", "first"); // as a stage's event names it
+      say(4, "harbour/storms/first", "first");
+      say(5, undefined, undefined);
+      // What the agent wrote is sent until it is asked not to be.
+      const ofTheAgent = (n: number) => gateway.events.bus.publish(asAgents(createEvent("review", "thread-created", { n })));
+      ofTheAgent(6);
+      socket.send(JSON.stringify({ type: "subscribe", channels: ["review"], notByAgent: true }));
+      await settled();
+      ofTheAgent(7);
+      gateway.events.bus.publish(createEvent("review", "thread-created", { n: 8 }));
+      await settled();
+      expect(got.flatMap((event) => event.data?.n ?? [])).toEqual([1, 3, 5, 6, 8]);
+      socket.close();
     });
   });
 

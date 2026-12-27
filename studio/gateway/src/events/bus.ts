@@ -51,8 +51,22 @@ export interface EventSubscriber {
   isAlive(): boolean;
   /** Optional channel filter. */
   channels?: EventChannel[];
-  /** Optional episode filter. */
-  episodeSlug?: string;
+  /**
+   * The one unit whose events it is sent, whole (`channel/series/episode`,
+   * `film/scene/shot`), with those that name none; every unit's when omitted.
+   */
+  unit?: string;
+  /** Whether what the agent wrote itself (`asAgents`) is kept from it: an agent woken by its own words has no end. */
+  notByAgent?: boolean;
+}
+
+/**
+ * The unit an event is of, whole, or undefined when it names none. The
+ * envelope's `episodeSlug` can be the unit's last part alone (a stage's, where
+ * every film's is `_`): `data.unit` says it whole when it is there (#208).
+ */
+export function unitOfEvent(event: GatewayEvent): string | undefined {
+  return typeof event.data.unit === "string" ? event.data.unit : event.episodeSlug;
 }
 
 // ── Event bus ───────────────────────────────────────────────────────────────
@@ -83,8 +97,11 @@ export class EventBus {
       // Channel filter
       if (sub.channels && !sub.channels.includes(event.channel)) continue;
 
-      // Episode filter
-      if (sub.episodeSlug && event.episodeSlug && sub.episodeSlug !== event.episodeSlug) continue;
+      // Unit filter
+      const unit = unitOfEvent(event);
+      if (sub.unit && unit && sub.unit !== unit) continue;
+
+      if (sub.notByAgent && isAgents(event)) continue;
 
       try {
         sub.send(event);
@@ -130,6 +147,14 @@ export function createEvent(
     episodeSlug,
   };
 }
+
+/** Events of what the agent did itself: told to whoever hears one in the gateway, and no part of what is sent. */
+const agentsOwn = new WeakSet<GatewayEvent>();
+export function asAgents(event: GatewayEvent): GatewayEvent {
+  agentsOwn.add(event);
+  return event;
+}
+export const isAgents = (event: GatewayEvent): boolean => agentsOwn.has(event);
 
 // ── SSE subscriber ──────────────────────────────────────────────────────────
 
@@ -323,6 +348,8 @@ export class EventStreamManager {
             }
             if (msg.type === "subscribe" && msg.channels) {
               sub.channels = msg.channels as EventChannel[];
+              if (typeof msg.unit === "string") sub.unit = msg.unit;
+              if (msg.notByAgent === true) sub.notByAgent = true;
             }
           } catch { /* ignore */ }
         });

@@ -73,6 +73,8 @@ export interface RpcClientOptions {
   env?: NodeJS.ProcessEnv;
   /** The gateway that starts Pi: its address and token, handed to Pi (see piSpawnEnv). */
   gateway?: AgentGateway;
+  /** The unit Pi works on, whose events alone its extension acts on (see piSpawnEnv). */
+  unit?: string;
 }
 
 /** Where an agent the gateway starts reaches it, and the token it may use. */
@@ -99,8 +101,9 @@ export type RpcState =
  * would otherwise hand that same pointer to every Pi session, and Pi holds
  * only the agent token.
  */
-export function piSpawnEnv(env: NodeJS.ProcessEnv = process.env, gateway?: AgentGateway): NodeJS.ProcessEnv {
+export function piSpawnEnv(env: NodeJS.ProcessEnv = process.env, gateway?: AgentGateway, unit?: string): NodeJS.ProcessEnv {
   const { [OPERATOR_KEY_ENV]: _operatorKeyFile, ...rest } = env;
+  delete rest.AVG_AGENT_UNIT; // another agent's, when this gateway was started from one
   // Headless (avg-qr4.3 final review, I4): Pi's bash tool runs `vpr` as the
   // operator's own user, and the CLI's default key path made that shell the
   // operator by accident. With this set, `resolveCliCredential` answers
@@ -114,6 +117,11 @@ export function piSpawnEnv(env: NodeJS.ProcessEnv = process.env, gateway?: Agent
     // folder or in the library finds no .gateway-token there, and a .env may
     // hold an old one. The environment comes before any file the agent reads.
     ...(gateway ? { AVG_GATEWAY_URL: gateway.url, AVG_GATEWAY_TOKEN: gateway.token } : {}),
+    // Every Pi hears one stream, where a person's review of any unit is: without
+    // its own unit each would start a turn, which is paid, for each review. The
+    // folder Pi starts in does not say it: a project may be a link to another
+    // disk, and Pi is not told where the library is.
+    ...(unit ? { AVG_AGENT_UNIT: unit } : {}),
   };
 }
 
@@ -188,11 +196,13 @@ export class PiRpcClient extends EventEmitter {
   private stderrBuf: string[] = [];
   private lastStderrLine: string | null = null;
   private readonly gateway: AgentGateway | undefined;
+  private readonly unit: string | undefined;
   private readonly env: NodeJS.ProcessEnv;
 
   constructor(options: RpcClientOptions = {}) {
     super();
     this.gateway = options.gateway;
+    this.unit = options.unit;
     this.env = options.env ?? process.env;
     this.piCmd = options.piCommand ?? "pi";
     this.piArgs = options.piArgs ?? [];
@@ -213,7 +223,7 @@ export class PiRpcClient extends EventEmitter {
         cwd: this.cwd,
         stdio: ["pipe", "pipe", "pipe"],
         // Not a bare `{ ...process.env }` (avg-qr4.3): see `piSpawnEnv`.
-        env: piSpawnEnv(this.env, this.gateway),
+        env: piSpawnEnv(this.env, this.gateway, this.unit),
         windowsHide: true,
       });
 

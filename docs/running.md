@@ -1479,7 +1479,8 @@ bun run dev            # http://localhost:5173
 ```
 
 The agent finds the gateway at `http://127.0.0.1:5198`; `AVG_GATEWAY_URL`
-overrides it. The gateway writes its token to `.gateway-token` in its own
+overrides it, with the same kind of address; the events are heard at its `/ws`,
+which need not be named. The gateway writes its token to `.gateway-token` in its own
 working directory (`studio/gateway/` with the commands above). The pipeline
 tools look for `.gateway-token` only in the agent's working directory, so set
 `AVG_GATEWAY_TOKEN` to the gateway's token (or copy the file there).
@@ -2329,6 +2330,7 @@ the same absolute path for every process that needs to be the operator.
 | `AVG_CLAIM_TTL_MS` | 900000 (15 min) | How long a `vpr run` claim holds its lease. Read from the environment only, as the next |
 | `AVG_AGENT_CLAIM_MAX_TTL_MS` | 28800000 (8 h) | The longest a claim the operator takes for the agent may last (gateway and `vpr`); such a claim lasts two hours unless it says, at least a minute. A value that is not a whole number of milliseconds between 60000 and 2147483647 (about 24.8 days) is said once, at the start, and the default used |
 | `AVG_GATEWAY_URL` | `http://127.0.0.1:5198` | Gateway to stream events to. Read from the environment only: one in a `.env` is refused (ADR-0114) |
+| `AVG_AGENT_UNIT` | unset (the gateway sets it for each Pi it starts) | The unit whose events alone, a person's reviews among them, the Pi package acts on, as `channel/series/episode`, `film/scene/shot` or `film/_/_`. Unset, as in a Pi you start yourself, it acts on every unit's |
 | `AVG_GATEWAY_TOKEN` | `library/.gateway-token` | Gateway auth |
 | `AVG_OPERATOR_KEY_FILE` | gateway: `.operator-key` in its cwd; `vpr`: `studio/gateway/.operator-key` | Which file makes a caller the operator — see "The operator key" above |
 | `AVG_BUILTIN_PIPELINES` | `@studio/pipelines`' `pipelines/` | Where `vpr` finds the built-in pipelines |

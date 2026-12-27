@@ -11,7 +11,7 @@ import * as fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import * as path from "node:path";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
-import { EventBus, createEvent } from "../events/bus.js";
+import { EventBus, asAgents, createEvent, type GatewayEvent } from "../events/bus.js";
 import { ErrorCode, refuse } from "../errors/index.js";
 import { workStarts } from "../requests/keys.js";
 import { missingIn } from "../workspace/filesystem-service.js";
@@ -117,6 +117,9 @@ function leadsOut(filePath: string): boolean {
 }
 
 const refuseLinked = (reply: FastifyReply) => refuse(reply, 409, "outside", "the episode's reviews lead out of it through a symbolic link: nothing is written there");
+
+/** The event of what a request wrote: the agent's when it came with the gateway's token, whatever its body says. */
+const eventOf = (request: Pick<FastifyRequest, "principal">, event: GatewayEvent): GatewayEvent => (request.principal === "operator" ? event : asAgents(event));
 
 function makeId(): string {
   return `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -277,12 +280,12 @@ export function registerReviewRoutes(
     await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2)));
 
     if (bus) {
-      bus.publish(createEvent(
+      bus.publish(eventOf(request, createEvent(
         "review",
         "thread-created",
         { threadId, anchor },
         `${channel}/${series}/${episode}`,
-      ));
+      )));
     }
 
     return reply.status(201).send(served(thread));
@@ -353,12 +356,12 @@ export function registerReviewRoutes(
     await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2)));
 
     if (bus) {
-      bus.publish(createEvent(
+      bus.publish(eventOf(request, createEvent(
         "review",
         "message-added",
         { threadId, messageId: message.id, author },
         `${channel}/${series}/${episode}`,
-      ));
+      )));
     }
 
     const answer: ReviewMessageAdded = { thread: served(thread)!, message: messageOf(message) as ReviewMessage };

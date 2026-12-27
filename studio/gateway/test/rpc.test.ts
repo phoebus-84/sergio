@@ -120,6 +120,12 @@ describe("PiRpcClient", () => {
       expect(piSpawnEnv({ PATH: "/usr/bin" }).AVG_GATEWAY_TOKEN).toBeUndefined();
     });
 
+    it("piSpawnEnv gives the agent the unit it works on, and never one this process was given", () => {
+      const inherited = { AVG_AGENT_UNIT: "another/unit/entirely" };
+      expect(piSpawnEnv(inherited, undefined, "film/scene/shot").AVG_AGENT_UNIT).toBe("film/scene/shot");
+      expect(piSpawnEnv(inherited)).not.toHaveProperty("AVG_AGENT_UNIT");
+    });
+
     it("agentGatewayUrl is where an agent on this machine reaches the gateway", () => {
       expect(agentGatewayUrl("127.0.0.1", 5198)).toBe("http://127.0.0.1:5198");
       expect(agentGatewayUrl("0.0.0.0", 5198)).toBe("http://127.0.0.1:5198");

@@ -123,6 +123,7 @@ const ENVIRONMENT_ALONE = {
     "AVG_JOB_SHELL", "AVG_PI_COMMAND", "AVG_RENDER_SSH", "AVG_TAILSCALE", "BLENDER_BIN", "CLAUDECODE", "FFMPEG_BIN", "FFMPEG_PATH", "FFPROBE_BIN", "FFPROBE_PATH", "QA_FFMPEG", "QA_FFPROBE",
     "STRUDEL_CHROME_PATH", "PATH", "PROGRAMFILES", "PROGRAMW6432", "SYSTEMROOT",
   ],
+  "the unit an agent the gateway starts works on, which the gateway says": ["AVG_AGENT_UNIT"],
   "how long an agent may hold a stage, which a person says to the gateway and to vpr": ["AVG_CLAIM_TTL_MS", "AVG_AGENT_CLAIM_MAX_TTL_MS"],
   "read by no tool: @av/fal-media's own configuration": ["FAL_DEFAULT_TIMEOUT_MS", "FAL_MAX_RETRIES"],
   "not a setting: a variable of a pod's, a test's own, a word of a sentence, a name left out": ["AV_CREATE", "SLOW_FOLDER", "SLOW_MS", "X", "_OPERATORKEYFILE"],
