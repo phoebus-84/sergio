@@ -1356,6 +1356,23 @@ sentence `stateReason`, a stage carries:
   nothing holds it, and when the stages follow a series episode's files
   (`source: "files"`).
 - `attended: true` on a stage that declares `autopilot: false`, whoever asks.
+- `acceptance`, who accepts what it makes, on every stage, whoever asks and
+  whatever its state: before it runs, while it waits and after
+  ([ADR-0126](../../../docs/adr/0126-a-stages-status-says-who-accepts-it.md)).
+  `{ by }` is `nobody` (it is done when its work is done), `person` (only a
+  decision signed by a person accepts it), `agent` (the agent's own approval is
+  enough, and a person's counts too), `files` (the stage follows the episode's
+  files: nobody is asked, and the files being there and matching complete it) or
+  `unknown` (the series' template cannot be read, or the pipeline asks for a
+  review no approval satisfies, `auto`: the stage then waits for its review for
+  ever, whoever approves it, and holds those after it); `{ by: "rule", rule }` is
+  a check the engine runs, by its name, which no approval stands for. On a film's units and an
+  episode without a spec it is what the pipeline asks. On an episode that
+  follows its files (`source: "files"`) `check` is the series rules its template
+  names (`<id>@<version>`), `sheet` a person, or the agent where the operator set
+  `sheet.approval: auto`, `render` the rule `render-audit`, and the others
+  `files`; its `spec` becomes what the pipeline asks once somebody asks for its
+  review or decides on it. A spec a person sent back is a person's.
 
 A failed stage keeps the state `failed`, and carries the code a claim by the
 caller would be refused with: to the agent, `attendance` for an attended
