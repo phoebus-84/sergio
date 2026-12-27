@@ -105,9 +105,12 @@ it("a chosen take in a shared channel holds when it is of whoever decides there,
   };
   assert.deepEqual(take(chosen(at.ada, 1)), [1, true, "Ada", 0]);
   for (const who of [at.dan, at.eve, at.nobody, at.theirs]) {
-    assert.deepEqual(take(chosen(who, 1)), [2, false, undefined, 1]);
+    // One with a receipt alone may be this copy's person's: who holds no key cannot tell, and what holds counts.
+    assert.deepEqual(take(chosen(who, 1)), who === at.theirs ? [1, true, undefined, 0] : [2, false, undefined, 1]);
     assert.deepEqual(take(chosen(at.ada, 1), chosen(who, 2)), [1, true, "Ada", 1]);
   }
+  // It gives way to one that is proven.
+  assert.deepEqual(take(chosen(at.theirs, 1), chosen(at.ada, 2)), [2, true, "Ada", 0]);
   assert.deepEqual(take(chosen(at.ada, 1, { episode: "boats/reef/two" })), [2, false, undefined, 1]);
   assert.deepEqual(take(chosen(at.ada, 1), chosen(at.bea, 2)), [2, true, "Bea", 0]);
 });

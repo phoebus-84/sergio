@@ -151,5 +151,14 @@
       "name": "Ada",
       "replaced": null
     }
+  ],
+  "SeenList": [
+    {
+      "apiVersion": "studio.video/v1alpha1",
+      "kind": "SeenList",
+      "library": "/somewhere/library",
+      "folder": "harbour",
+      "list": "ffffffffffffffffffffffffff"
+    }
   ]
 }

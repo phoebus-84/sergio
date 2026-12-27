@@ -2307,7 +2307,9 @@ the operator key file, so treat that file the way you would treat a password.
   nothing. Start the gateway again and paste the new key into the studio. The key
   before stays beside the new one, as `.operator-key.replaced-<when>`. Asked
   again, it replaces nothing and carries over what the key before signed since;
-  `--again` replaces it once more. What is carried over is all that the key
+  `--again` replaces it once more. What could not be read is said by its file and
+  line: mend it and ask again. An empty `.operator-key.replaced-…` says nothing;
+  move it away. What is carried over is all that the key
   before shows: if somebody else had it, look at what was approved.
 - **A key that was deleted, or replaced by another program:** the gateway starts,
   makes one where there is none, and says how many decisions do not count any

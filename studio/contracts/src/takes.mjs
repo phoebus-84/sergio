@@ -182,7 +182,9 @@ export function deriveTakes(events, stageIds, opts = {}) {
       let who;
       if (origin === "human") {
         who = people.standingOf(data);
-        if (who.permits !== null) verified = who.permits && data.decision === "selected" && (opts.episode === undefined || data.episode === opts.episode);
+        // In a shared channel, one that a reader with no key cannot tell from this copy's person's holds, as it does elsewhere, but not over one that is proven.
+        const holds = who.permits === false && people.mayHold?.(data) && !(entry.selected?.locked && entry.selected.verified);
+        if (who.permits !== null && !holds) verified = who.permits && data.decision === "selected" && (opts.episode === undefined || data.episode === opts.episode);
       }
       // In a shared channel a selection that nothing shows to be a person's of it changes nothing, whatever was selected.
       if (people.shared && verified === false) {
@@ -204,7 +206,7 @@ export function deriveTakes(events, stageIds, opts = {}) {
         paths: outputs.map((d) => d.path),
         locked: operators,
         verified,
-        ...(people.shared && who ? { who } : {}),
+        ...(people.shared && who?.permits ? { who } : {}),
       };
     }
   }

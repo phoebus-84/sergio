@@ -13,6 +13,7 @@ import { putFile, takeAway, takeFolder } from "@studio/contracts/src/guarded-wri
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
+import { NO_AGENT } from "./support/no-agent.js";
 
 type Who = "agent" | "person";
 type Method = "GET" | "POST" | "PUT" | "DELETE";
@@ -62,7 +63,7 @@ beforeAll(async () => {
   config.libraryRoots = [root];
   config.logging.level = "fatal";
   tokens.agent = resolveToken(config.token);
-  gateway = await createGateway(config, tokens.agent);
+  gateway = await createGateway(config, tokens.agent, undefined, NO_AGENT);
   tokens.person = readFileSync(config.operatorKey.file, "utf-8").trim();
   await gateway.app.ready();
 }, 60_000);
@@ -137,6 +138,15 @@ it("the folder itself is not moved or deleted by the agent, nor another put in i
     renameSync(at(`${route!.split("/").at(-1)}/.people`), at("aside"));
     expect((await ask("agent", "POST", `${route}/move`, { from: "notes", to: ".people" })).body.error).toBe("operator");
     renameSync(at("aside"), at(`${route!.split("/").at(-1)}/.people`));
+  }
+  expect(library()).toEqual(before);
+});
+
+it("a name with a backslash is no way there, and nothing is made by it", async () => {
+  const before = library();
+  for (const path of [".people\\list.json", ".people\\vouched\\k.json"]) {
+    const refused = await ask("agent", "PUT", `${CHANNEL}/files`, { path, content: "{}" });
+    expect(refused.status, refused.text).toBeGreaterThanOrEqual(400);
   }
   expect(library()).toEqual(before);
 });

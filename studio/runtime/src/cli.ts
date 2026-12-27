@@ -968,7 +968,8 @@ async function cmdPerson(ctx: CliContext, args: string[]): Promise<number> {
             ? `The operator key is another now, and ${some(done.carried)} made with the one before ${done.carried === 1 ? "is" : "are"} carried over to it. The key before is kept at ${done.kept}`
             : `No key was replaced: ${some(done.carried)} more carried over to the one there is${oldKeyFile === undefined ? ". The key was replaced before; --again replaces it once more" : ""}`,
         ...(done.already > 0 ? [`${some(done.already)} ${done.already === 1 ? "was" : "were"} carried over already`] : []),
-        ...(done.unverified > 0 ? [`${some(done.unverified)} said to be a person's ${done.unverified === 1 ? "is" : "are"} shown by neither key, and ${done.unverified === 1 ? "does" : "do"} not count`] : []),
+        ...(done.unverified > 0 ? [`${some(done.unverified)} said to be a person's ${done.unverified === 1 ? "is" : "are"} shown by neither key, or cannot be carried over, and ${done.unverified === 1 ? "does" : "do"} not count`] : []),
+        ...(done.left.length > 0 ? [`Not read, or not carried over: ${done.left.slice(0, 10).map(({ file, line, why }) => `${file}${line === undefined ? "" : `, line ${line}`} (${why})`).join("; ")}${done.left.length > 10 ? `; and ${done.left.length - 10} more` : ""}. Mend ${done.left.length === 1 ? "it" : "them"} and ask again: the key before is still there`] : []),
       ].join(". "),
       ...(ctx.dryRun || (done.carried === 0 && !done.replaced) ? {} : { warning: "What is carried over is all that the key before shows: if somebody else had that key, what they signed with it is among it. Look at what was approved" + (done.replaced ? ". Start the gateway again: until then it goes on with the key before, and what is decided meanwhile is carried over by asking this once more. An application that keeps the key has to be given the new one" : "") }),
       ...done, dryRun: ctx.dryRun,

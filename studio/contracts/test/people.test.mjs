@@ -3,11 +3,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { acceptedBeside, decisionBody, peopleOf, validatePeople } from "../src/people.mjs";
+import { placeOfKey } from "../src/operator-key.mjs";
+import { acceptedBeside, decisionBody, keepAccepted, peopleOf, validatePeople } from "../src/people.mjs";
 import { personKeyOf, signAs } from "../src/person-key.mjs";
 import { signReceipt } from "../src/receipt.mjs";
 import { accept, decidedBy, listBy, newKey, putLeft, putList, putVouched, signed } from "./lib/shared-channel.mjs";
@@ -138,6 +139,9 @@ describe("a shared channel", () => {
   });
 });
 
+/** What the library says of the lists accepted: what is kept beside the key, written again. */
+const foldersOf = (at) => JSON.parse(readFileSync(path.join(at.root, ".people/accepted.json"), "utf-8")).accepted;
+
 describe("the list", () => {
   /** Whom it trusts then: Ada by her signature, and whether this copy's person still is. */
   const trusts = (at, key = at.bea, folder = "boats") => {
@@ -150,14 +154,14 @@ describe("the list", () => {
   it("that nobody on this copy accepted makes the channel shared, and trusts nobody but them", (t) => {
     const at = shared(t);
     for (const beside of ["none", "another"]) {
-      if (beside === "none") rmSync(acceptedBeside(at.bea));
+      if (beside === "none") rmSync(acceptedBeside(at.bea), { recursive: true });
       else accept(at.root, at.bea, [["reefs", listBy(at.ada, at.people, { id: "z".repeat(26) })]]);
       assert.equal(trusts(at), false);
       assert.match(at.judge(at.bea).said, /^the people list of boats is not taken: this copy's person has not accepted it\. Until/);
     }
     // The library's copy is no acceptance to who holds the key, and is all there is for who does not.
     accept(at.root, null, [["boats", at.list]]);
-    rmSync(acceptedBeside(at.bea));
+    rmSync(acceptedBeside(at.bea), { recursive: true });
     assert.equal(trusts(at), false);
     assert.equal(trusts(at, null), true);
     rmSync(path.join(at.root, ".people"), { recursive: true });
@@ -169,9 +173,11 @@ describe("the list", () => {
     const newer = listBy(at.ada, at.people.filter(({ key }) => key !== at.dan), { revision: 7 });
     putList(at.root, "boats", newer);
     assert.equal(at.judge(null).list.revision, 7); // who holds no key keeps nothing
-    assert.equal(JSON.parse(readFileSync(acceptedBeside(at.bea), "utf-8")).accepted[0].list.revision, 1);
+    const kept = () => readdirSync(acceptedBeside(at.bea)).filter((name) => name.startsWith("list-"));
+    assert.deepEqual(kept(), ["list-abcdefghijklmnopqrstuvwxyz-0000000000000001.json"]);
     assert.equal(trusts(at), true);
-    for (const file of [acceptedBeside(at.bea), path.join(at.root, ".people/accepted.json")]) assert.deepEqual(JSON.parse(readFileSync(file, "utf-8")).accepted, [{ folders: ["boats"], list: newer }]);
+    assert.deepEqual(kept(), ["list-abcdefghijklmnopqrstuvwxyz-0000000000000007.json"]);
+    assert.deepEqual(foldersOf(at), [{ folders: ["boats"], list: newer }]);
     putList(at.root, "boats", at.list);
     const judge = at.judge(at.bea);
     assert.match(judge.said, /it is older \(revision 1\) than one seen already \(7\)\. The one accepted before stands/);
@@ -215,7 +221,7 @@ describe("the list", () => {
     assert.match(at.judge(at.bea).said, /the people list of boats is gone/);
     assert.equal(trusts(at, null), false);
     // Also where only the library's own copy still says so.
-    rmSync(acceptedBeside(at.bea));
+    rmSync(acceptedBeside(at.bea), { recursive: true });
     assert.equal(at.judge(at.bea).shared, true);
   });
 
@@ -223,14 +229,75 @@ describe("the list", () => {
     const at = shared(t);
     renameSync(path.join(at.root, "boats"), path.join(at.root, "ships"));
     assert.equal(trusts(at, at.bea, "ships"), true);
-    assert.deepEqual(JSON.parse(readFileSync(acceptedBeside(at.bea), "utf-8")).accepted[0].folders, ["ships"]);
+    assert.deepEqual(foldersOf(at)[0].folders, ["ships"]);
     // The name it had is free again.
     mkdirSync(path.join(at.root, "boats"));
     assert.equal(at.judge(at.bea).shared, false);
     putList(at.root, "boats", at.list);
     assert.equal(trusts(at), true);
-    assert.deepEqual(JSON.parse(readFileSync(acceptedBeside(at.bea), "utf-8")).accepted[0].folders, ["ships", "boats"]);
+    assert.deepEqual(foldersOf(at)[0].folders, ["boats", "ships"]);
     assert.deepEqual(at.said, []);
+  });
+
+  it("accepted in one library says nothing in another, and writes nothing there", (t) => {
+    const at = shared(t);
+    const other = realpathSync(mkdtempSync(path.join(tmpdir(), "people-other-")));
+    t.after(() => rmSync(other, { recursive: true, force: true }));
+    mkdirSync(path.join(other, "boats"));
+    const judge = peopleOf(other, "boats", { key: at.bea, warn: (one) => at.said.push(one) });
+    assert.equal(judge.shared, false);
+    assert.equal(existsSync(path.join(other, ".people")), false);
+    // The library moved whole takes its channel with it, list and all.
+    renameSync(at.root, path.join(other, "moved"));
+    const moved = peopleOf(path.join(other, "moved"), "boats", { key: at.bea, warn: (one) => at.said.push(one) });
+    assert.equal(moved.standingOf(decidedBy(RECORD, at.ada, at.list)).permits, true);
+    assert.deepEqual(at.said, []);
+    rmSync(path.join(other, "moved/boats/.people"), { recursive: true });
+    assert.equal(peopleOf(path.join(other, "moved"), "boats", { key: at.bea, warn: () => {} }).shared, true);
+  });
+
+  it("newer is never lost to an older one that another process saw", (t) => {
+    const at = shared(t);
+    const [two, three] = [2, 3].map((revision) => listBy(at.ada, at.people.map((one) => (one.key === at.cleo || revision < 3 ? one : { ...one, standing: one.key === at.dan ? "revoked" : "trusted" })), { revision }));
+    putList(at.root, "boats", three);
+    assert.equal(at.judge(at.bea).list.revision, 3);
+    // As a process that read revision 2 before, and keeps it after.
+    keepAccepted(at.root, at.bea, "boats", two);
+    putList(at.root, "boats", two);
+    const judge = at.judge(at.bea);
+    assert.equal(judge.list.revision, 3);
+    assert.match(judge.said, /older \(revision 2\) than one seen already \(3\)/);
+  });
+
+  it("in the library trusts nobody where what is beside the key cannot be used, or the key is of no file", (t) => {
+    const at = shared(t);
+    const beside = acceptedBeside(at.bea);
+    const away = path.join(at.keys, "away");
+    renameSync(beside, away);
+    symlinkSync(away, beside, "dir");
+    assert.equal(trusts(at), false);
+    assert.match(at.said.join("\n"), /kept beside the operator key, cannot be used, and nobody is trusted by them: it is a link/);
+    assert.equal(at.judge(newKey()).standingOf(decidedBy(RECORD, at.ada, at.list)).permits, false);
+  });
+
+  it("whose newest cannot be read is not stood for by an older one", (t) => {
+    const at = shared(t);
+    const beside = acceptedBeside(at.bea);
+    writeFileSync(path.join(beside, `list-${at.list.id}-${"9".padStart(16, "0")}.json`), "{ half");
+    assert.equal(trusts(at), false);
+    assert.match(at.said.join("\n"), /kept beside the operator key, cannot be used: list-/);
+  });
+
+  it("is kept by every process that sees one at once, and the newest stands", (t) => {
+    const at = shared(t);
+    const lists = Array.from({ length: 8 }, (_, i) => listBy(at.ada, at.people, { revision: i + 2 }));
+    const program = (list) => `const { keepAccepted } = await import(${JSON.stringify(pathToFileURL(path.resolve("src/people.mjs")).href)}); const { readOperatorKey } = await import(${JSON.stringify(pathToFileURL(path.resolve("src/operator-key.mjs")).href)});
+      const key = readOperatorKey(${JSON.stringify(placeOfKey(at.bea))}); for (let i = 0; i < 20; i += 1) keepAccepted(${JSON.stringify(at.root)}, key, "boats", ${JSON.stringify(list)});`;
+    const file = path.join(at.keys, "all.mjs");
+    writeFileSync(file, `import { spawn } from "node:child_process"; const all = ${JSON.stringify(lists.map(program))}.map((text) => new Promise((done) => spawn(process.execPath, ["--input-type=module", "-e", text], { stdio: "inherit" }).on("close", done))); const codes = await Promise.all(all); process.exit(codes.some(Boolean) ? 1 : 0);`);
+    execFileSync(process.execPath, [file], { stdio: ["ignore", "ignore", "inherit"] });
+    putList(at.root, "boats", lists[3]);
+    assert.equal(at.judge(at.bea).list.revision, 9);
   });
 
   it("in the library is written again from the one beside the key, which is said", (t) => {
@@ -243,12 +310,41 @@ describe("the list", () => {
       const said = [];
       // Each time a program of its own: one says it once.
       const program = `const { peopleOf } = await import(${JSON.stringify(pathToFileURL(path.resolve("src/people.mjs")).href)}); const { readOperatorKey } = await import(${JSON.stringify(pathToFileURL(path.resolve("src/operator-key.mjs")).href)});
-        const key = readOperatorKey(${JSON.stringify(acceptedBeside(at.bea).replace(/\.people\.json$/, ""))}); const said = []; for (const _ of [1, 2]) peopleOf(${JSON.stringify(at.root)}, "boats", { key, warn: (one) => said.push(one) }); console.log(JSON.stringify(said));`;
+        const key = readOperatorKey(${JSON.stringify(placeOfKey(at.bea))}); const said = []; for (const _ of [1, 2]) peopleOf(${JSON.stringify(at.root)}, "boats", { key, warn: (one) => said.push(one) }); console.log(JSON.stringify(said));`;
       said.push(...JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", program], { encoding: "utf-8" })));
       assert.deepEqual(said, ["the lists of people accepted in this library were not those kept beside the operator key: they were written again from there"]);
       assert.equal(readFileSync(file, "utf-8"), right);
     }
   });
+});
+
+it("a signed file that was read is not taken for another person's", (t) => {
+  const at = shared(t);
+  const record = signReceipt(RECORD, at.eve);
+  putVouched(at.root, "boats", at.eve, at.list, [record]);
+  const vouched = path.join(at.root, "boats/.people/vouched");
+  // Read and found good as Eve's, by a list that trusts her; then given Ada's name.
+  const withEve = listBy(at.ada, [...at.people, { key: at.eve, name: "Eve" }], { id: "e".repeat(26) });
+  mkdirSync(path.join(at.root, "ships/.people/vouched"), { recursive: true });
+  putList(at.root, "ships", withEve);
+  keepAccepted(at.root, at.bea, "ships", withEve);
+  const text = readFileSync(path.join(vouched, `${personKeyOf(at.eve)}.json`), "utf-8").replace(at.list.id, withEve.id);
+  writeFileSync(path.join(at.root, "ships/.people/vouched", `${personKeyOf(at.eve)}.json`), text);
+  putVouched(at.root, "ships", at.eve, withEve, [record]);
+  const good = readFileSync(path.join(at.root, "ships/.people/vouched", `${personKeyOf(at.eve)}.json`), "utf-8");
+  assert.equal(at.judge(at.bea, "ships").standingOf(record).name, "Eve");
+  writeFileSync(path.join(at.root, "ships/.people/vouched", `${personKeyOf(at.ada)}.json`), good);
+  rmSync(path.join(at.root, "ships/.people/vouched", `${personKeyOf(at.eve)}.json`));
+  assert.equal(at.judge(at.bea, "ships").standingOf(record).permits, false);
+  assert.match(at.said.at(-1), /its signature is not of whoever/);
+});
+
+it("whoever's key was taken vouches for nothing, for themselves on their own copy neither", (t) => {
+  const at = shared(t);
+  accept(at.root, at.dan, [["boats", at.list]]);
+  const record = signReceipt(RECORD, at.eve);
+  putVouched(at.root, "boats", at.dan, at.list, [record]);
+  for (const key of [at.dan, at.bea, null]) assert.equal(at.judge(key).standingOf(record).permits, false);
 });
 
 describe("the files", { skip: process.platform === "win32" }, () => {

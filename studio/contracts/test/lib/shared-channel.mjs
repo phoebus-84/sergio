@@ -2,9 +2,9 @@
 // no program makes a people list yet. Every key here is made for one test.
 
 import { randomBytes } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { PEOPLE_DIR, SIGNED_AS, acceptedBeside, decisionBody, decisionHash, unsigned } from "../../src/people.mjs";
+import { PEOPLE_DIR, SIGNED_AS, acceptedBeside, decisionBody, decisionHash, keepAccepted, unsigned } from "../../src/people.mjs";
 import { readOperatorKey } from "../../src/operator-key.mjs";
 import { personKeyOf, signAs } from "../../src/person-key.mjs";
 import { signReceipt } from "../../src/receipt.mjs";
@@ -38,7 +38,10 @@ export const putList = (root, folder, list) => write(path.join(root, folder, PEO
 /** The lists accepted by whoever holds `key` (a key in a file), and in the library for who holds none. */
 export function accept(root, key, lists, { library = true } = {}) {
   const doc = of("AcceptedLists", { accepted: lists.map(([folder, list]) => ({ folders: [folder].flat(), list })) });
-  if (key) write(acceptedBeside(key), doc);
+  if (key) {
+    rmSync(acceptedBeside(key), { recursive: true, force: true });
+    for (const [folder, list] of lists) for (const each of [folder].flat()) keepAccepted(root, key, each, list);
+  }
   if (library) write(path.join(root, PEOPLE_DIR, "accepted.json"), doc);
   return doc;
 }

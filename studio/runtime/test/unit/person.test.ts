@@ -13,7 +13,9 @@ import { appendJournalEvent, parseJournal } from "@studio/contracts/src/journal.
 import { buildGateReview } from "@studio/contracts/src/gate-review.mjs";
 import { peopleOf, personBeside, validatePeople } from "@studio/contracts/src/people.mjs";
 import { personKeyOf } from "@studio/contracts/src/person-key.mjs";
+import { readOperatorKey } from "@studio/contracts/src/operator-key.mjs";
 import { signReceipt } from "@studio/contracts/src/receipt.mjs";
+import { accept, listBy, putList, putVouched } from "../../../contracts/test/lib/shared-channel.mjs";
 import { buildTakeSelection } from "@studio/contracts/src/takes.mjs";
 import { keyReplacedSaid, namePerson, noticeKey, personHere, replaceKey, unproven } from "../../src/person.js";
 
@@ -65,7 +67,7 @@ describe("replacing the operator key", () => {
     const done = replaceKey({ root: s.root, keyFile: s.keyFile });
     const now = s.read();
     expect(now).not.toBe(s.key);
-    expect(done).toEqual({ replaced: true, key: personKeyOf(now), kept: s.asides()[0], carried: 7, already: 0, unverified: 0 });
+    expect(done).toEqual({ replaced: true, key: personKeyOf(now), kept: s.asides()[0], carried: 7, already: 0, unverified: 0, left: [] });
     expect(readFileSync(s.asides()[0]!, "utf-8")).toBe(s.key);
     if (process.platform !== "win32") for (const file of [s.keyFile, ...s.asides()]) expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(s.count()).toBe(7);
@@ -83,7 +85,7 @@ describe("replacing the operator key", () => {
     const s = await studio();
     replaceKey({ root: s.root, keyFile: s.keyFile });
     const [key, had] = [s.read(), files(s.root).map((file) => readFileSync(file, "utf-8"))];
-    expect(replaceKey({ root: s.root, keyFile: s.keyFile })).toEqual({ replaced: false, key: personKeyOf(key), kept: null, carried: 0, already: 7, unverified: 0 });
+    expect(replaceKey({ root: s.root, keyFile: s.keyFile })).toEqual({ replaced: false, key: personKeyOf(key), kept: null, carried: 0, already: 7, unverified: 0, left: [] });
     expect([s.read(), files(s.root).map((file) => readFileSync(file, "utf-8")), s.asides().length]).toEqual([key, had, 1]);
     // A gateway that was not started again goes on with the key it read.
     await s.say("tide", "tide/_/_", "approval-granted", s.sign(s.review("tide/_/_", "cut")));
@@ -136,7 +138,7 @@ describe("replacing the operator key", () => {
     await s.say("tide", "tide/_/_", "approval-granted", s.sign(s.review("tide/_/_", "cut"), newKey()));
     expect(replaceKey({ root: s.root, keyFile: s.keyFile, oldKeyFile: before, dryRun: true })).toMatchObject({ replaced: false, carried: 7 });
     expect(files(s.root).some((file) => file.includes(".people"))).toBe(false);
-    expect(replaceKey({ root: s.root, keyFile: s.keyFile, oldKeyFile: before })).toEqual({ replaced: false, key: personKeyOf(now), kept: null, carried: 7, already: 0, unverified: 1 });
+    expect(replaceKey({ root: s.root, keyFile: s.keyFile, oldKeyFile: before })).toEqual({ replaced: false, key: personKeyOf(now), kept: null, carried: 7, already: 0, unverified: 1, left: [] });
     expect([s.read(), readFileSync(before, "utf-8"), s.count()]).toEqual([now, s.key, 6]);
     expect(() => replaceKey({ root: s.root, keyFile: s.keyFile, oldKeyFile: join(s.keys, "none") })).toThrow(/no key at/);
   });
@@ -154,6 +156,94 @@ describe("replacing the operator key", () => {
     symlinkSync(made("person-elsewhere-"), join(s.root, "tide/.people"));
     expect(() => replaceKey({ root: s.root, keyFile: s.keyFile })).toThrow();
     expect([s.read(), s.count()]).toEqual([s.key, 7]);
+  });
+});
+
+describe("what cannot be carried over", () => {
+  const ONE = "harbour/series/boats/episodes/one/journal/events.jsonl";
+  const add = (s: { root: string }, line: string, file = ONE) => writeFileSync(join(s.root, file), `${line}\n`, { flag: "a" });
+  /** Every decision that was carried counts with the new key, and what is said of it can be read and added to. */
+  const holds = (s: Awaited<ReturnType<typeof studio>>, carried: number) => {
+    const { decisions } = unproven(s.root, s.read());
+    expect(decisions).toBe(0);
+    expect(replaceKey({ root: s.root, keyFile: s.keyFile })).toMatchObject({ replaced: false, carried: 0, already: carried });
+  };
+
+  it("a line with no id, or one that is no id, is told by its place and spoils nothing beside it", async () => {
+    const s = await studio();
+    const line = (id: unknown, stage: string) => JSON.stringify({ type: "approval-granted", at: new Date(0).toISOString(), ...(id === undefined ? {} : { id }), data: s.sign(s.review("harbour/boats/one", stage)) });
+    [undefined, "", 7, null, "x".repeat(2000), {}].forEach((id, i) => add(s, line(id, `stage-${i}`)));
+    const done = replaceKey({ root: s.root, keyFile: s.keyFile });
+    expect(done).toMatchObject({ replaced: true, carried: 13, unverified: 0, left: [] });
+    holds(s, 13);
+  });
+
+  it("a line that is no event is passed over, and said by its file and line", async () => {
+    const s = await studio();
+    for (const line of ["null", "7", "[]", "\"x\"", "{ half"]) add(s, line);
+    const done = replaceKey({ root: s.root, keyFile: s.keyFile });
+    expect(done).toMatchObject({ replaced: true, carried: 7 });
+    expect(done.left).toEqual([5, 6, 7, 8, 9].map((line) => ({ file: ONE, line, why: expect.any(String) })));
+    s.write(s.keyFile, newKey());
+    expect(noticeKey({ root: s.root, keyFile: s.keyFile, key: s.read(), made: true })).toMatchObject({ decisions: 7, more: true });
+  });
+
+  it("a decision of no unit is left, and said", async () => {
+    const s = await studio();
+    add(s, JSON.stringify({ id: "e", type: "approval-granted", at: "", data: s.sign({ ...s.review("harbour/boats/one", "script"), episode: "harbour//one" }) }));
+    expect(replaceKey({ root: s.root, keyFile: s.keyFile })).toMatchObject({ carried: 7, unverified: 1, left: [{ file: ONE, line: 5, why: expect.stringMatching(/no unit/) }] });
+    expect(replaceKey({ root: s.root, keyFile: s.keyFile })).toMatchObject({ carried: 0, already: 7, unverified: 1 });
+  });
+
+  it("a file that cannot be read is said, with those that could carried over; and is carried when it can be", async () => {
+    const s = await studio();
+    const journal = join(s.root, ONE);
+    const review = join(s.root, "harbour/series/boats/episodes/one/artifacts/layout-sheet/review.json");
+    const [was, sheet] = [readFileSync(journal, "utf-8"), readFileSync(review, "utf-8")];
+    rmSync(journal);
+    mkdirSync(journal);
+    writeFileSync(review, "{ half");
+    const done = replaceKey({ root: s.root, keyFile: s.keyFile });
+    expect(done).toMatchObject({ replaced: true, carried: 3 });
+    expect(done.left).toEqual([{ file: ONE, why: expect.stringMatching(/cannot be read/) }, { file: ONE.replace("journal/events.jsonl", "artifacts/layout-sheet/review.json"), why: expect.any(String) }]);
+    rmSync(journal, { recursive: true });
+    writeFileSync(journal, was);
+    writeFileSync(review, sheet);
+    expect(replaceKey({ root: s.root, keyFile: s.keyFile })).toMatchObject({ replaced: false, carried: 4, already: 3, left: [] });
+  });
+
+  it("more than one file may say is refused, with the key as it was and nothing written", async () => {
+    const s = await studio();
+    const lines = Array.from({ length: 10_001 }, (_, i) => JSON.stringify({ id: `e${i}`, type: "approval-granted", at: "", data: s.sign(s.review("harbour/boats/one", `stage-${i}`)) }));
+    add(s, lines.join("\n"));
+    const had = files(s.root);
+    expect(() => replaceKey({ root: s.root, keyFile: s.keyFile })).toThrow(/harbour .*10000/);
+    expect([s.read(), files(s.root), files(s.keys)]).toEqual([s.key, had, [s.keyFile]]);
+  });
+
+  it("what a person before vouched for is theirs, and what anybody else did is not", async () => {
+    const s = await studio();
+    const [ada, eve] = [newKey(), newKey()];
+    const list = listBy(ada, [{ key: ada, name: "Ada" }, { key: s.key, name: "Me" }]);
+    putList(s.root, "harbour", list);
+    s.write(join(s.keys, "read"), s.key);
+    accept(s.root, readOperatorKey(join(s.keys, "read"))!, [["harbour", list]]);
+    const theirs = s.sign(s.review("harbour/boats/one", "theirs"), eve);
+    putVouched(s.root, "harbour", ada, list, [theirs]);
+    add(s, JSON.stringify({ id: "e", type: "approval-granted", at: "", data: theirs }));
+    expect(peopleOf(s.root, "harbour", { key: s.key }).standingOf(theirs)).toMatchObject({ standing: "vouched", name: "Ada" });
+    expect(replaceKey({ root: s.root, keyFile: join(s.keys, "read") })).toMatchObject({ carried: 7 });
+    expect(peopleOf(s.root, "tide", { key: readFileSync(join(s.keys, "read"), "utf-8") }).standingOf(theirs).permits).toBe(false);
+  });
+
+  it("a key set aside that is empty is said, and stops none of the others", async () => {
+    const s = await studio();
+    replaceKey({ root: s.root, keyFile: s.keyFile });
+    s.write(`${s.keyFile}.replaced-0`, "");
+    await s.say("tide", "tide/_/_", "approval-granted", s.sign(s.review("tide/_/_", "cut")));
+    const done = replaceKey({ root: s.root, keyFile: s.keyFile });
+    expect(done).toMatchObject({ replaced: false, carried: 1, already: 7 });
+    expect(done.left).toEqual([{ file: `${s.keyFile}.replaced-0`, why: expect.stringMatching(/empty.+move it away/) }]);
   });
 });
 

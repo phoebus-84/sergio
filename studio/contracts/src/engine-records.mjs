@@ -146,7 +146,11 @@ export const PAIRINGS_DIR = ".pairings";
  */
 export const PEOPLE_DIR = ".people";
 /** Whether a path, by its names from the library's folder, is that folder or in it. */
-export const isPeoplePlace = (parts) => guardedName(parts[0] ?? "") === PEOPLE_DIR || (parts.length > 1 && guardedName(parts[1]) === PEOPLE_DIR);
+export function isPeoplePlace(parts) {
+  // A name with a backslash is a folder's on Windows, and one odd file's elsewhere: neither is made there.
+  const [first, second] = parts.flatMap((part) => part.split("\\"));
+  return [first, second].some((name) => name !== undefined && guardedName(name) === PEOPLE_DIR);
+}
 /** The folder of the library where its machines, its own ledger and its runs are kept. */
 export const RENDER_DIR = ".render";
 /** What the engine records of rented machines there: folders, with all they hold, and files (ADR-0115). */

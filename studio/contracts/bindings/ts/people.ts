@@ -40,7 +40,7 @@ export interface PeopleList {
 export interface Vouched {
   /** The unit it was signed for, `channel/series/episode`. */
   unit: string;
-  /** Where it was read: a journal event's id, or a record's path in the channel. */
+  /** Where it was read: a journal event's id, or a record's place in the channel, with its line where the event has no id. */
   where: string;
   /** Of the record as canonical JSON, its signature included. */
   sha256: string;
@@ -121,4 +121,14 @@ export interface PersonRecord {
   /** What they call themselves; null when they have not said. */
   name: string | null;
   replaced: KeyReplaced | null;
+}
+
+export interface SeenList {
+  apiVersion: "studio.video/v1alpha1";
+  kind: "SeenList";
+  /** The library's folder, whole. */
+  library: string;
+  /** The channel's, or the film's, by its name in it. */
+  folder: string;
+  list: ListId;
 }

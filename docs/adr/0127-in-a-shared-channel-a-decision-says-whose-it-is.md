@@ -37,7 +37,11 @@ stages they approved wait again, takes they chose are not held, and no program s
    accepted stands. One that asks for later contracts than the program has makes
    nobody trusted: the program is to be updated.
 4. **What was accepted is kept beside the operator key**, out of the library, and
-   that one is believed. `<library>/.people/accepted.json` is its copy, for the agent's
+   that one is believed: each list by its id and revision, and each channel it was
+   seen in by its library, a file for each. Two programs that keep something at once
+   so lose nothing of each other's, and the newest revision stands. A list accepted is
+   that list wherever it is found; that a channel is shared is said of one library.
+   `<library>/.people/accepted.json` has what concerns that library, for the agent's
    tools, which hold no key and are told no path to it. The gateway and `vpr` compare
    the two whenever they read them; where they differ the library's is written again,
    and a person is told. With none beside the key, the library's trusts nobody.
@@ -52,7 +56,9 @@ stages they approved wait again, takes they chose are not held, and no program s
 
    **Proven** is one of: this copy's own operator key verifies it; somebody the list
    trusts signed it for this list; its maker, trusted, vouched for it. A date proves
-   nothing.
+   nothing. A program that holds no key cannot tell a receipt of this copy's person
+   from another. So a take chosen with one alone is held by the agent's tools too, where
+   none that is proven is; it lets nothing go on.
 6. **Leaving.** The owner marks a person `left` and signs which of their decisions
    were in the owner's copy and proven then. Those alone let anything go on, whatever
    date another carries; what they rejected still counts. `revoked`, for a key lost
@@ -61,7 +67,10 @@ stages they approved wait again, takes they chose are not held, and no program s
    key verifies when they sign it. This is also how a person keeps what they decided
    when they replace their operator key, shared channel or not: `vpr person
    replace-key` holds both keys, says with the new one which decisions the one before
-   shows to be theirs, and only then changes it. The one before is kept beside it.
+   shows to be theirs, reads that again as any reader will, and only then changes it.
+   The one before is kept beside it. What could not be read, or carried over, is said
+   by its file and line. A person vouches for at most 10,000 decisions of a channel: with
+   more, nothing is changed.
 8. **Every reader asks one judge**, `peopleOf` (`contracts/src/people.mjs`), and
    nothing else checks a decision's signature; a test fails on any other.
 
@@ -86,7 +95,9 @@ stages they approved wait again, takes they chose are not held, and no program s
 10. **`.people` is a person's**, in a channel, a film and the library, by the same
     doors as a review thread's file: refused to the agent by every route and tool that
     writes, by any name that leads there. Its files are read as plain ones of a bounded
-    size: a link, a pipe or one without end is refused.
+    size: a link, a pipe or one without end is refused. The harnesses' own tools that
+    edit files are kept off it too, by the rules `sergio init` writes and the gateway
+    gives; a studio folder made before has them once `sergio init` is run again.
 11. **No route and no tool signs what a caller gives.** Each signature is of what the
     engine built from what it read. `PUT /api/person`, and all of `vpr person`, ask for
     the operator.
@@ -124,6 +135,16 @@ stages they approved wait again, takes they chose are not held, and no program s
 
 - `vpr person replace-key` carries over all that the key before shows. If somebody
   else had that key, what they signed with it is among it; the command says so.
+- What is beside the operator key is trusted as the key is: a `.next` found there, left
+  by a run that was stopped, becomes the operator key when `replace-key` is asked
+  again, and a `.replaced-…` is carried over from. Whoever can write there can
+  usually read the key.
+- A shell is held by none of this. By one, a list and the library's own copy of what
+  was accepted can be written so that the agent's tools trust somebody: the gateway
+  and `vpr`, which go by what is beside the key, do not. And a channel renamed, with its
+  list taken away before anything read it under the new name, is read as not shared.
+- Names that look alike and are not the same letters are two names to the list: a person
+  who adds somebody compares their key.
 - `vpr` tells a person from the agent as `vpr approve` does: it stops an agent that the
   gateway started, not one that unsets `AVG_HEADLESS` or reads the key's file by a shell.
 - The order of a journal's lines after two copies are merged: the last in the file

@@ -131,7 +131,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 1024,
-          "description": "Where it was read: a journal event's id, or a record's path in the channel."
+          "description": "Where it was read: a journal event's id, or a record's place in the channel, with its line where the event has no id."
         },
         "sha256": {
           "type": "string",
@@ -180,7 +180,7 @@
         },
         "decisions": {
           "type": "array",
-          "maxItems": 100000,
+          "maxItems": 10000,
           "items": {
             "$ref": "#/$defs/Vouched"
           }
@@ -228,7 +228,7 @@
         },
         "decisions": {
           "type": "array",
-          "maxItems": 100000,
+          "maxItems": 10000,
           "items": {
             "$ref": "#/$defs/Vouched"
           }
@@ -246,7 +246,7 @@
         "kind",
         "accepted"
       ],
-      "description": "The lists this copy's person has accepted, each as it was seen last: kept beside the operator key, which is the one believed, and written again in `<library>/.people/accepted.json` for what runs without the key.",
+      "description": "`<library>/.people/accepted.json`: the lists that this copy's person has accepted and that were seen in this library, each as it was seen last, for what runs without the operator key. Written from what is kept beside that key, which is the one believed.",
       "properties": {
         "apiVersion": {
           "const": "studio.video/v1alpha1"
@@ -469,6 +469,40 @@
               "type": "null"
             }
           ]
+        }
+      }
+    },
+    "SeenList": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "apiVersion",
+        "kind",
+        "library",
+        "folder",
+        "list"
+      ],
+      "description": "Kept beside the operator key, never in a library: that an accepted list was seen in a channel, or a film, of a library. One whose list is gone is a shared channel still.",
+      "properties": {
+        "apiVersion": {
+          "const": "studio.video/v1alpha1"
+        },
+        "kind": {
+          "const": "SeenList"
+        },
+        "library": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The library's folder, whole."
+        },
+        "folder": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^/\\\\]+$",
+          "description": "The channel's, or the film's, by its name in it."
+        },
+        "list": {
+          "$ref": "#/$defs/ListId"
         }
       }
     }

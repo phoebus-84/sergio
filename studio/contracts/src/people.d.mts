@@ -8,7 +8,7 @@ export type { Decider, KeyReplaced, PeopleList, PersonChange, PersonHere, Person
 export declare const PERSON_ROUTES: Readonly<Record<"GET /api/person" | "PUT /api/person", "PersonHere">>;
 export declare const PEOPLE_DIR: ".people";
 export declare const SIGNED_AS: Readonly<{ PeopleList: "people-list"; VouchedDecisions: "vouched-decisions"; LeftDecisions: "left-decisions" }>;
-export type PeopleDefinition = "PeopleList" | "VouchedDecisions" | "LeftDecisions" | "AcceptedLists" | "PersonHere" | "PersonChange" | "PersonRecord";
+export type PeopleDefinition = "PeopleList" | "VouchedDecisions" | "LeftDecisions" | "AcceptedLists" | "SeenList" | "PersonHere" | "PersonChange" | "PersonRecord";
 export declare const PEOPLE_DEFINITIONS: readonly PeopleDefinition[];
 /** Problems of a document; none when it is the `definition` named, its signature aside. */
 export declare function validatePeople(definition: PeopleDefinition, doc: unknown): { code: string; path: string; message: string }[];
@@ -27,6 +27,8 @@ export interface Standing {
 export interface Judge {
   /** Whether several people decide in the channel, or did. */
   shared: boolean;
+  /** Whether what a record holds back counts though nothing shows this reader whose it is: it holds no key, and cannot tell this copy's person's receipt from another. */
+  mayHold?(record: unknown): boolean;
   standingOf(record: unknown): Standing;
 }
 export interface People extends Judge {
@@ -38,7 +40,7 @@ export interface People extends Judge {
 /** Who decides in a channel or a film of the library, by its folder's name. `key`: the operator's, for a reader that holds it. */
 export declare function peopleOf(root: string, folder: string, options?: { key?: string | null; warn?: (sentence: string) => void }): People;
 
-/** Where the lists this copy's person accepted are kept, beside the operator key; null for a key read from no file. */
+/** The folder where the lists this copy's person accepted are kept, beside the operator key; null for a key read from no file. */
 export declare function acceptedBeside(key: string): string | null;
 /** What the public signature of a decision covers. */
 export declare function decisionBody(record: object, signed: { list: string; by: string }): Record<string, unknown>;
@@ -51,5 +53,12 @@ export declare function unsigned<T extends { signature?: unknown }>(doc: T): Omi
 export declare function personBeside(keyFile: string): PersonRecord | null;
 /** Keep it there. */
 export declare function keepPerson(keyFile: string, person: Pick<PersonRecord, "key" | "name" | "replaced">): void;
-/** Say, signed by whoever holds `key`, that these decisions are theirs: how many were not said yet. */
-export declare function vouchFor(root: string, folder: string, key: string, decisions: readonly { unit: string; where: string; record: object }[], at?: string): number;
+/** The most decisions one person vouches for in a channel. */
+export declare const MOST_VOUCHED: number;
+interface ToVouch { unit: string; where: string; record: object }
+/** Why a decision cannot be vouched for, or null. */
+export declare function whyNotVouched(decision: ToVouch): string | null;
+/** What it takes to say, signed by whoever holds `key`, that these decisions are theirs: how many were not said yet, and `write`. Throws when it would not be taken by its reader. */
+export declare function vouching(root: string, folder: string, key: string, decisions: readonly ToVouch[], at?: string): { added: number; write(): void };
+/** Keep that this copy's person accepted `list`, seen in the folder of a channel or a film of this library. */
+export declare function keepAccepted(root: string, key: string, folder: string, list: PeopleList): void;

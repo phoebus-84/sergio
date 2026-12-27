@@ -78,12 +78,13 @@ function staleStages(
   stages: ResolvedStage[],
   derived: Map<string, { status: string }>,
   pinned: Map<string, string>,
+  people: People,
 ): Map<string, Staleness> {
   const stale = new Map<string, Staleness>();
   for (const stage of stages) {
     const id = stage.definition.id;
     if (derived.get(id)?.status !== "completed") continue;
-    const staleness = stalenessOfStage(events, id, pinned);
+    const staleness = stalenessOfStage(events, id, pinned, people);
     if (staleness) stale.set(id, staleness);
   }
   return stale;
@@ -188,13 +189,17 @@ function claimKindOf(instance: { status: string; attempts: { outcome?: string }[
   return instance.attempts.every((a) => a.outcome === "released") ? "first" : "retry";
 }
 
+/** Whether an `approval-granted` line is an approval here: in a shared channel a person's is when it is shown to be of somebody who decides there. */
+const isApproval = (event: JournalEvent, people: People): boolean =>
+  !people.shared || (event.data as { origin?: string } | undefined)?.origin !== "human" || people.standingOf(event.data).permits === true;
+
 /**
  * Why a completed stage is stale, or null (avg-qr4.3, avg-7zp.5): a
  * `staleness-marked` naming it that came after both its last completion and
  * its last approval (`marked`), or a pinned source that changed under it.
  * Shared by `status` and a claim's refusal (#235), so the two say the same.
  */
-function stalenessOfStage(events: readonly JournalEvent[], id: string, pinned: Map<string, string>): Staleness | null {
+function stalenessOfStage(events: readonly JournalEvent[], id: string, pinned: Map<string, string>, people: People): Staleness | null {
   // Reverse loops rather than `Array.prototype.findLastIndex`: that needs
   // `lib: es2023`, which this tsconfig does not declare.
   const last = (test: (e: JournalEvent) => boolean): number => {
@@ -204,7 +209,9 @@ function stalenessOfStage(events: readonly JournalEvent[], id: string, pinned: M
   const of = (type: string) => last((e) => e.type === type && (e.data as { stageId?: string })?.stageId === id);
   const marked = last((e) => e.type === "staleness-marked" &&
     ((e.data as { affected?: { stageId: string }[] })?.affected ?? []).some((a) => a.stageId === id));
-  if (marked > of("stage-completed") && marked > of("approval-granted")) {
+  // In a shared channel an approval that does not count ends nothing.
+  const approved = last((e) => e.type === "approval-granted" && (e.data as { stageId?: string })?.stageId === id && isApproval(e, people));
+  if (marked > of("stage-completed") && marked > approved) {
     const { trigger, removed } = (events[marked]!.data ?? {}) as { trigger?: string; removed?: boolean };
     return {
       marked: true,
@@ -592,7 +599,7 @@ export class ExecutionService {
     const pinned = await pinStaleness(this.options.libraryRoot, ref, episodeDir, resolved.value);
     // Which completed stages are stale, computed once: the report below says
     // so of the stage itself, and `whyBlocked` refuses its dependents for it.
-    const stale = staleStages(events.value, stages, derived, pinned);
+    const stale = staleStages(events.value, stages, derived, pinned, this.people(ref));
     // What a spec sent back holds (ADR-0107), read once: said of the `spec`
     // stage, and what refuses the stages it holds.
     const hold = await this.holdOf(ref, stages, events.value);
@@ -1200,6 +1207,7 @@ export class ExecutionService {
     const stale = staleStages(
       events.value, stages, derived,
       await pinStaleness(this.options.libraryRoot, ref, episodeDir, resolved.value),
+      this.people(ref),
     );
     const kind = claimKindOf(derived.get(stageId)!);
     const taken = derived.get(stageId)!.status === "running";
@@ -1990,6 +1998,8 @@ export class ExecutionService {
     // one thing that tells a first completion (nothing to be stale about yet)
     // apart from a stage that ran again after being accepted (everything
     // downstream of it now rests on artifacts nobody has looked at since).
+    // Any of them, of whoever it is in a shared channel: what was built on it, here
+    // or on another copy, is to be looked at again either way.
     // Best-effort and outside the lease: unlike the request above, nothing
     // here governs whether THIS stage counts as accepted.
     const hadApproval = events.value.some(

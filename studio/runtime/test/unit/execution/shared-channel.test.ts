@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import eventSchema from "@studio/contracts/schemas/v1alpha1/execution-event.schema.json" with { type: "json" };
 import { leaseDecision } from "@studio/contracts/src/by-key.mjs";
-import { JOURNAL_RELATIVE_PATH, parseJournal, type JournalEvent } from "@studio/contracts/src/journal.mjs";
+import { JOURNAL_RELATIVE_PATH, appendJournalEvent, parseJournal, type JournalEvent } from "@studio/contracts/src/journal.mjs";
 import { validateProductionAnswer } from "@studio/contracts/src/production-answers.mjs";
 import { decisionBody } from "@studio/contracts/src/people.mjs";
 import { personKeyOf, signAs } from "@studio/contracts/src/person-key.mjs";
@@ -38,7 +38,7 @@ function studio() {
   mkdirSync(join(root, "pipelines"));
   const stage = (id: string, gates: object, depends_on: string[] = []) => ({ id, name: id, type: "editorial", description: id, inputs: [], outputs: [], gates: { autopilot: true, review: "none", retry_on_failure: 0, ...gates }, depends_on });
   writeFileSync(join(root, "pipelines", `${PIPELINE}.yaml`), JSON.stringify({ pipeline: { id: PIPELINE, version: "1.0.0", description: "For this test.", stages: [
-    stage("draft", { review: "human" }), stage("cut", {}, ["draft"]), stage("sound", {}), stage("grade", { autopilot: false }),
+    { ...stage("draft", { review: "human" }), outputs: [{ contract: "draft.md", version: "1.0.0" }] }, { ...stage("cut", {}, ["draft"]), inputs: [{ contract: "draft.md", version: "1.0.0" }] }, stage("sound", {}), stage("grade", { autopilot: false }),
   ] } }));
   const [ada, bea, eve] = [newKey(keys), newKey(keys), newKey(keys)];
   const list = listBy(ada, [{ key: ada, name: "Ada" }, { key: bea, name: "Bea" }]);
@@ -122,10 +122,46 @@ describe("a decision made on another copy", () => {
       expect(validateProductionAnswer("StageTakesReport", sound)).toEqual([]);
       return [sound.selected!.attemptNumber, sound.selected!.locked, sound.selected!.who?.name, sound.refused.length];
     };
+    // Nothing shows it to Bea's studio to be of anybody there. A tool holds no key, and cannot tell: it holds the take.
+    expect(await taken(s.bea)).toEqual([2, false, undefined, 1]);
+    expect(await taken(null)).toEqual([1, true, undefined, 0]);
+    s.rewrite(signedBy(s.eve, s.list));
     for (const key of [s.bea, null]) expect(await taken(key)).toEqual([2, false, undefined, 1]);
     s.rewrite(signedBy(s.ada, s.list));
     for (const key of [s.bea, null]) expect(await taken(key)).toEqual([1, true, "Ada", 0]);
     s.lines().forEach(asSaid);
+  });
+
+  it("a take held by this copy's person before there was a list holds for the agent's tools too", async () => {
+    const s = studio();
+    await s.make(s.of(s.bea), "sound", "take 1");
+    expect(value(await s.of(s.bea).select(REF, PIPELINE, "sound", { attemptNumber: 1, principal: "operator" })).status).toBe("selected");
+    s.share();
+    const agent = s.of(null);
+    writeFileSync(join(s.dir, "artifacts/sound.md"), "the agent's");
+    const claim = value(await agent.claim(REF, PIPELINE, { stage: "sound", rerun: true }));
+    const done = value(await agent.complete(REF, PIPELINE, "sound", { leaseId: claim.leaseId!, outputs: ["artifacts/sound.md"] }));
+    expect(done.reason).toContain("the operator's take, attempt 1, stays selected");
+    expect(readFileSync(join(s.dir, "artifacts/sound.md"), "utf-8")).toBe("take 1");
+    for (const key of [s.bea, null]) expect(value(await s.of(key).takes(REF, PIPELINE)).stages.find((one) => one.stageId === "sound")!.selected).toMatchObject({ attemptNumber: 1, locked: true });
+  });
+
+  it("an approval that does not count ends no staleness, and one that does ends it", async () => {
+    const s = studio();
+    await s.make(s.of(s.ada), "draft", "a draft");
+    await s.of(s.ada).review(REF, PIPELINE, "draft", { decision: "approved", principal: "operator" });
+    await s.make(s.of(s.ada), "cut", "a cut");
+    await s.make(s.of(s.ada), "draft", "another", true);
+    await s.of(s.ada).review(REF, PIPELINE, "draft", { decision: "approved", principal: "operator" });
+    s.share();
+    s.rewrite(signedBy(s.ada, s.list));
+    expect((await s.stageOf(s.of(s.bea), "cut")).state).toBe("stale");
+    const [approval] = s.lines().filter(({ type }) => type === "approval-granted");
+    for (const [who, state] of [[s.eve, "stale"], [s.ada, "completed"]] as const) {
+      const { signature: _signature, by: _by, sig: _sig, ...record } = approval!.data as Record<string, unknown>;
+      await appendJournalEvent(s.dir, { type: "approval-granted", actor: "runtime", episode: REF, data: decidedBy({ ...record, stageId: "cut", at: new Date().toISOString() }, who, s.list) as never });
+      expect((await s.stageOf(s.of(s.bea), "cut")).state).toBe(state);
+    }
   });
 
   it("one more try that they allowed is allowed, once it is shown to be theirs", async () => {

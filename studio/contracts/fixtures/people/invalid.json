@@ -143,5 +143,18 @@
         "path": "/kind"
       }
     ]
+  },
+  {
+    "definition": "SeenList",
+    "base": 0,
+    "name": "a folder that leads elsewhere",
+    "code": "pattern",
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/folder",
+        "value": "a/b"
+      }
+    ]
   }
 ]
