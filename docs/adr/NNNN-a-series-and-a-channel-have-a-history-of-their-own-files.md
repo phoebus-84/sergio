@@ -113,6 +113,8 @@ above says each of the three, but for a channel, which has none above it.
   were: this step changes nothing for a film.
 - **The command line** (`vpr`: a template released, a reference signed, a channel put
   under git, media brought from a store) writes as it did, with no line.
+- A style kept as a template of the library (`_styles/`) belongs to no channel, and is
+  written with no line. One kept in a channel's own `styles/` has its lines.
 - A move between levels is not undone, as no move is.
 - A channel's journal without `own=true` reads the journals of every episode. They are
   indexed once and paged, as a film's.
