@@ -99,6 +99,10 @@ Idempotency-Key: 2f0f3c1e-8a4b-4f0e-9d62-6f1f6f3f2b11
     one, a level that is not there), or what became of it could not be written, as
     on a full disk: mend it, and send the same key.
   An answer `200` that says a stage is `blocked` is an answer, and is kept.
+- **One new key for each piece of work**, however many answers the old key gets. A
+  request can be answered twice, by two gateways or for two sendings: a client
+  that has sent a new key after one `freed` sends no other when a second comes,
+  as the late `503`, `retryable`, of a gateway that was suspended.
 - **No answer at all**, a connection that dropped: send the same request with the
   same key, and do what its answer says.
 - **Refused** (`RequestKeyRefusal`), with nothing started. No refusal and no log

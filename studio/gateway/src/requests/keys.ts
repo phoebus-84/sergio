@@ -250,7 +250,7 @@ export async function workStarts(request: FastifyRequest, started?: Started): Pr
     if (!(await write(key))) throw new Error("the folder of the requests' keys is gone: what the request was to start could not be noted, and was not started");
     // Work that was begun in time is gone on with: its key says so since.
     if (!before.begins && wasSilent(key)) {
-      throw new GatewayError({ code: ErrorCode.GATEWAY_NOT_READY, message: "The gateway was suspended, or cut off from the library, while it held this request: another may have answered for it meanwhile. Nothing was started: send the request again." });
+      throw new GatewayError({ code: ErrorCode.GATEWAY_NOT_READY, message: "The gateway was suspended, or cut off from the library, while it held this request: another may have answered for it meanwhile. Nothing was started with this key. Send the request again with a new key, unless you have sent one for this work already: that one does it." });
     }
     key.beatAt = Math.max(key.beatAt, at);
   });

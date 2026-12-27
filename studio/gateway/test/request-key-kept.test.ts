@@ -18,7 +18,7 @@ import { validateAgentSession } from "@studio/contracts/src/agent-session.mjs";
 import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
 import { REPLAYED_HEADER, REQUEST_KEY_HEADER, REQUEST_KEY_ROUTES, newRequestKey } from "@studio/contracts/src/request-key.mjs";
-import { createFilm, createScene, createShot } from "@studio/film";
+import { createFilm, createScene, createShot, editCut, shotUnit } from "@studio/film";
 import { loadConfig } from "../src/config/index.js";
 import { resolveOperatorKey, resolveToken } from "../src/auth/index.js";
 import { ErrorCode, GatewayError } from "../src/errors/index.js";
@@ -33,7 +33,7 @@ const points = vi.hoisted(() => ({
   music: { made: 0 },
 }));
 /** What a test does at the disk where the keys are: after a key's file was read, with what it said still to be used, and before one is written. */
-const disk = vi.hoisted(() => ({ read: null as ((file: string) => unknown) | null, write: null as ((file: string) => void) | null, beat: null as (() => void) | null }));
+const disk = vi.hoisted(() => ({ read: null as ((file: string) => unknown) | null, write: null as ((file: string) => void) | null, beat: null as (() => unknown) | null }));
 vi.mock("node:fs/promises", async (original) => {
   const real = await original<typeof import("node:fs/promises")>();
   const keys = (file: unknown): file is string => typeof file === "string" && file.includes("/.requests/");
@@ -49,7 +49,7 @@ vi.mock("node:fs/promises", async (original) => {
       return real.writeFile(...given);
     },
     utimes: async (...given: Parameters<typeof real.utimes>) => {
-      if (keys(given[0])) disk.beat?.();
+      if (keys(given[0])) await disk.beat?.();
       return real.utimes(...given);
     },
   };
@@ -120,6 +120,8 @@ beforeAll(async () => {
   createFilm(library, { slug: "tide", title: "Tide", format: { id: "tiny-24", width: 160, height: 90, fps: 24 } });
   createScene(library, { film: "tide", slug: "010-shore", title: "The shore" });
   createShot(library, { film: "tide", scene: "010-shore", slug: "010-sky", title: "The sky", source: "generated" });
+  // With a cut to render, so that a render that is not held back would start.
+  editCut(library, shotUnit("tide", "010-shore", "010-sky"), [{ op: "add-clip", track: "v1", clip: { id: "c", source: { color: "#203050" }, duration: 4 } }]);
   vi.stubEnv("AVG_LIBRARY_ROOT", undefined);
   vi.stubEnv("AVG_OPERATOR_KEY_FILE", undefined);
   one = await open();
@@ -523,6 +525,21 @@ describe("a gateway that was silent for as long as it takes to be thought gone",
     const { letGo, answer, beat } = await taken(url, body, key);
     disk.beat = () => { throw Object.assign(new Error("the disk does not answer"), { code: "EIO" }); };
     for (let minute = 0; minute < 5; minute++) { pass(60_000); await beat(); }
+    letGo();
+    refusedToBegin(await answer);
+    expect(points.music.made).toBe(made);
+  });
+
+  it("a beat that was under way for as long is a silence too, though it reached the disk", async () => {
+    const [key, made, pass] = [newRequestKey(), points.music.made, clock()];
+    const { letGo, answer, beat } = await taken(url, body, key);
+    let land = () => {};
+    disk.beat = () => new Promise<void>((resolve) => { land = resolve; });
+    pass(SILENT - 60_000);
+    const beaten = beat();
+    pass(120_000);
+    land();
+    await beaten;
     letGo();
     refusedToBegin(await answer);
     expect(points.music.made).toBe(made);

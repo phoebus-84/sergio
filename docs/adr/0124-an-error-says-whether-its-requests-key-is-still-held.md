@@ -64,7 +64,9 @@ its run was started.
 
 ### What a client may now do
 
-- On `freed`, ask again with a new key at once, with no warning that the work may be paid for twice.
+- On `freed`, ask again with a new key at once, with no warning that the work may be paid for twice:
+  one new key for the piece of work, however many answers the old one gets, a suspended gateway's late
+  `503` among them.
 - On `kept`, stop sending the same key in the hope of another answer: look at what the unit has, and
   warn before a new key, as now. The warning is left for this case alone.
 - After a dropped connection, send the same key again, and do what that answer's `requestKey` says.
@@ -101,7 +103,12 @@ Open:
   `freed`. The one that wakes there goes on. The window is the moment between two writes. For any other
   work the key is `kept` from its note on, so a silence before the provider's call pays for nothing twice.
 - **Clocks.** The five minutes are by each machine's clock. One set back while its gateway is silent, or
-  two that differ by minutes, let a gateway begin that another thought gone.
+  two that differ by minutes, let a gateway begin that another thought gone. So can a virtual machine
+  that was paused and wakes with its clock behind: it does not see its own silence.
+- **A beat stuck for minutes** that lands after later ones puts the time of the key's file back, until
+  the next beat: another gateway may think this one gone meanwhile.
+- **`kept` can say too much**: a gateway that reads a key between the note and the mark of one that
+  refuses to begin finds work noted that was never started, and warns for nothing.
 - On one machine a process that has ended is known by its id, and no time is waited for, but where
   that id was given to another process since: the five minutes count there, and the key is answered as
   one at work until they are over.
