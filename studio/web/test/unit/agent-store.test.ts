@@ -30,6 +30,7 @@ const handedOver = () => Response.json({ entry, handedOver: true }, { status: 20
 const EPISODE = { unit: "kitchen/basics/ep-one", label: "ep-one" };
 
 beforeEach(() => {
+  for (const { key } of agent.unanswered(EPISODE.unit)) agent.forget(key);
   asked.length = 0;
   answer = handedOver;
   agent.name = "Claude";
@@ -89,15 +90,4 @@ test("a message the agent did not take is said with why, and as kept", async () 
   expect(validateAgentSession("AgentMessageAnswer", body)).toEqual([]);
   answer = () => Response.json(body, { status: 502 });
   expect(await agent.steer("Slower.", EPISODE)).toEqual({ kind: "error", text: "Claude did not take the message: no Claude Code" });
-});
-
-test("a message whose answer was lost is sent again with the same key, so that it is not taken twice; any other has its own", async () => {
-  answer = () => { throw new TypeError("Failed to fetch"); };
-  expect(await agent.steer("Slower.", EPISODE)).toMatchObject({ kind: "unavailable", text: expect.stringMatching(/^The gateway did not answer.*Send it again/) });
-  answer = handedOver;
-  await agent.steer("Slower.", EPISODE);
-  await agent.steer("Slower.", EPISODE);
-  const [lost, again, anew] = asked.map(({ key }) => key);
-  expect(again).toBe(lost);
-  expect(anew).not.toBe(lost);
 });

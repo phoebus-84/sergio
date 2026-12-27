@@ -7,8 +7,8 @@
    * input rather than firing immediately — they are openings, not commands, and
    * an accidental click should not start work that costs money.
    */
-  import { agent, suggestionsFor, type Anchor } from "$lib/agent-store.svelte.ts";
-  import { studio } from "$lib/studio-store.svelte.ts";
+  import { agent, sendsMessage, suggestionsFor, type Anchor, type Unanswered } from "$lib/agent-store.svelte.ts";
+  import { studio, type AgentStatus } from "$lib/studio-store.svelte.ts";
   import { library } from "$lib/library-store.svelte.ts";
   import { episode } from "$lib/episode-store.svelte.ts";
   import { files } from "$lib/files-store.svelte.ts";
@@ -73,11 +73,20 @@
   }
 
   function onKeydown(event: KeyboardEvent) {
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-      event.preventDefault();
-      /* A key held down is one press: a message is paid work. */
-      if (!event.repeat) void send();
-    }
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) event.preventDefault();
+    if (sendsMessage(event)) void send();
+  }
+
+  const unanswered = $derived(agent.unanswered(anchor.unit));
+
+  /** One of the buttons beside a message that had no answer. */
+  async function settle(message: Unanswered, act: () => Promise<AgentStatus | null>) {
+    if (agent.sending) return;
+    studio.agentStatus = { kind: "working", text: "Sending…" };
+    const result = await act();
+    if (!result) return;
+    studio.agentStatus = result;
+    if (result.kind === "working" && studio.agentDraft.trim() === message.said) studio.agentDraft = "";
   }
 </script>
 
@@ -108,6 +117,22 @@
       onclick={() => studio.toggleAgentBar()}
     >{studio.agentBarCollapsed ? `Ask ${agent.name} ▴` : "▾"}</button>
   </div>
+
+  {#if unanswered.length > 0}
+    <ul class="agent-unanswered" aria-label="Messages without an answer" hidden={studio.agentBarCollapsed}>
+      {#each unanswered as message (message.key)}
+        <li>
+          <span class="agent-unanswered-said" title={message.said}>“{message.said}” · about {message.label}</span>
+          <span>{message.state === "lost" ? "no answer came" : message.state === "unknown" ? `not known whether ${agent.name} has it` : `${agent.name} never had it`}</span>
+          {#if message.state === "lost"}
+            <button class="agent-chip" disabled={agent.sending} onclick={() => settle(message, () => agent.sendAgain(message.key))}>Send again</button>
+          {/if}
+          <button class="agent-chip" disabled={agent.sending} onclick={() => settle(message, () => agent.sendAsNew(message.key))}>Send as a new message</button>
+          <button class="agent-chip" onclick={() => agent.forget(message.key)}>Dismiss</button>
+        </li>
+      {/each}
+    </ul>
+  {/if}
 
   <div class="agent-input-row" hidden={studio.agentBarCollapsed}>
     <input
@@ -209,6 +234,37 @@
 
   .agent-bar.collapsed .agent-context {
     padding-bottom: 0;
+  }
+
+  .agent-unanswered {
+    list-style: none;
+    margin: 0;
+    padding: 0 0 7px;
+    font-size: var(--vs-text-xs);
+    color: var(--vs-state-blocked);
+  }
+
+  .agent-unanswered[hidden] {
+    display: none;
+  }
+
+  .agent-unanswered li {
+    display: flex;
+    align-items: center;
+    gap: var(--vs-space-2);
+    padding: 2px 0;
+  }
+
+  .agent-unanswered-said {
+    color: var(--vs-text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+
+  .agent-unanswered li > :not(.agent-unanswered-said) {
+    flex-shrink: 0;
   }
 
   .agent-input-row[hidden] {

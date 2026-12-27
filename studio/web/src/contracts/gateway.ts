@@ -9,6 +9,8 @@ export type HealthStatus = "ready" | "degraded" | "down" | "unknown";
 export interface ComponentHealth {
   status: HealthStatus;
   detail: string;
+  /** When the part last said it; null before it did. */
+  askedAt: string | null;
   lastChecked: string; /* ISO-8601 */
 }
 
@@ -20,7 +22,7 @@ export interface HealthReport {
   gateway: ComponentHealth;
   runtime: ComponentHealth;
   /** Which agent the `pi` part speaks of; null when the gateway runs none. */
-  agent: { backend: "pi" | "claude" | "codex"; label: string; askedAt: string | null } | null;
+  agent: { backend: "pi" | "claude" | "codex"; label: string } | null;
   pi: ComponentHealth;
   adapter: ComponentHealth;
 }

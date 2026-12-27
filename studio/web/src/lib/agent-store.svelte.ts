@@ -30,13 +30,49 @@ export interface Anchor {
   label: string;
 }
 
+/**
+ * A message whose answer is not known, as it was first sent. It is sent again
+ * only as it is, under its own key, whatever the page shows by then: the
+ * gateway then tells the two for one, and the agent does not have the work
+ * twice (ADR-0103).
+ */
+export interface Unanswered {
+  key: string;
+  unit: string;
+  /** What the person wrote. */
+  said: string;
+  /** What it was about, as the chip said it. */
+  label: string;
+  /** The request's body, to the letter. */
+  body: string;
+  /** `lost`: no answer came. `unknown`: the gateway cannot say either. `not-begun`: it says the agent never had it. */
+  state: "lost" | "unknown" | "not-begun";
+}
+
+/** Where this tab keeps them, so that a reload does not lose their keys. */
+export const UNANSWERED_STORAGE = "vs-agent-unanswered";
+
+function readUnanswered(): Unanswered[] {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(UNANSWERED_STORAGE) ?? "[]") as unknown;
+    return Array.isArray(kept) ? kept.filter((one): one is Unanswered => ["key", "unit", "said", "label", "body", "state"].every((field) => typeof (one as Record<string, unknown> | null)?.[field] === "string")) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Whether a key pressed in the message box sends it. Held down it is one press: a message is paid work. */
+export const sendsMessage = (event: Pick<KeyboardEvent, "key" | "shiftKey" | "isComposing" | "repeat">): boolean =>
+  event.key === "Enter" && !event.shiftKey && !event.isComposing && !event.repeat;
+
 class AgentStore {
   sending = $state(false);
   /** The agent's name as the gateway reports it: Pi, or Claude (AVG_AGENT_BACKEND). */
   name = $state("Pi");
   #named = false;
-  /** The last message sent that had no answer, and the key it was sent with. */
-  #unanswered: { path: string; body: string; key: string } | null = null;
+  #kept = $state<Unanswered[]>(readUnanswered());
+  /** The key of the message being sent: kept from before it goes, and not yet without an answer. */
+  #out = $state<string | null>(null);
 
   /** Ask the gateway which agent it runs. Once; Pi until it answers. */
   async loadName(): Promise<string> {
@@ -53,17 +89,37 @@ class AgentStore {
     return this.name;
   }
 
+  /** The unit's messages whose answer is not known, oldest first. */
+  unanswered(unit: string | null): Unanswered[] {
+    return this.#kept.filter((one) => one.unit === unit && one.key !== this.#out);
+  }
+
+  #keep(kept: Unanswered[]): void {
+    this.#kept = kept;
+    try {
+      sessionStorage.setItem(UNANSWERED_STORAGE, JSON.stringify(kept));
+    } catch {
+      /* Kept for as long as the page is there. */
+    }
+  }
+
+  /** The person has looked, and wants no more of it. */
+  forget(key: string): void {
+    this.#keep(this.#kept.filter((one) => one.key !== key));
+  }
+
   /**
    * Send a message about the current anchor: one request, however often it is
-   * pressed while that one is out (null, then: nothing was sent).
+   * pressed while that one is out (null, then: nothing was sent). The words
+   * of a message of the unit that had no answer are that message.
    *
    * Returns the status the bar should display, so the caller does not have to
    * duplicate the success and failure wording.
    */
   async steer(text: string, anchor: Anchor): Promise<AgentStatus | null> {
     if (this.sending) return null;
-    const guidance = text.trim();
-    if (!guidance) return { kind: "idle", text: "Nothing to send" };
+    const said = text.trim();
+    if (!said) return { kind: "idle", text: "Nothing to send" };
 
     /* The agent has a session per unit. A channel and a series have none, and
        saying so beats dropping the message silently. */
@@ -74,41 +130,81 @@ class AgentStore {
       };
     }
 
+    const first = this.#kept.find((one) => one.unit === anchor.unit && one.said === said);
+    if (first) return this.#send(first);
     const message: AgentMessage = {
-      text: anchor.about ? `${guidance}\n\n(About ${anchor.about}.)` : guidance,
+      text: anchor.about ? `${said}\n\n(About ${anchor.about}.)` : said,
       ...(anchor.path ? { references: [{ path: anchor.path }] } : {}),
     };
-    const [channel, series, episode] = anchor.unit.split("/").map(encodeURIComponent);
-    const path = `/api/channels/${channel}/series/${series}/episodes/${episode}/agent/messages`;
-    const body = JSON.stringify(message);
-    /* The same message sent again after an answer that never came keeps its
-       key: the gateway then gives the first one's answer, and the agent does
-       not have the work twice (ADR-0103). */
-    const key = this.#unanswered?.path === path && this.#unanswered.body === body ? this.#unanswered.key : newRequestKey();
-    this.#unanswered = null;
+    return this.#send({ key: newRequestKey(), unit: anchor.unit, said, label: anchor.label, body: JSON.stringify(message), state: "lost" });
+  }
 
+  /** Send a message that had no answer again, as it was first sent. */
+  async sendAgain(key: string): Promise<AgentStatus | null> {
+    const first = this.#kept.find((one) => one.key === key);
+    return this.sending || !first ? null : this.#send(first);
+  }
+
+  /** Send its words as another message: the agent can then have them twice, and only a person who asks for this has it done. */
+  async sendAsNew(key: string): Promise<AgentStatus | null> {
+    const first = this.#kept.find((one) => one.key === key);
+    if (this.sending || !first) return null;
+    this.forget(key);
+    return this.#send({ ...first, key: newRequestKey(), state: "lost" });
+  }
+
+  async #send(message: Unanswered): Promise<AgentStatus> {
+    const { key, unit, body, label } = message;
+    const known = (state: Unanswered["state"]) => this.#keep(this.#kept.map((one) => (one.key === key ? { ...one, state } : one)));
+    const [channel, series, episode] = unit.split("/").map(encodeURIComponent);
     this.sending = true;
+    this.#out = key;
+    /* Kept before it goes: a page reloaded meanwhile still has its key. */
+    if (!this.#kept.some((one) => one.key === key)) this.#keep([...this.#kept, message]);
     try {
-      await getGatewayClient().fetchJSON<HandedOver>(path, {
+      await getGatewayClient().fetchJSON<HandedOver>(`/api/channels/${channel}/series/${series}/episodes/${episode}/agent/messages`, {
         method: "POST",
         headers: { "content-type": "application/json", [REQUEST_KEY_HEADER]: key },
         body,
       });
-      return { kind: "working", text: `Handed to ${this.name} · about ${anchor.label}` };
+      this.forget(key);
+      return { kind: "working", text: `Handed to ${this.name} · about ${label}` };
     } catch (err) {
-      if (err instanceof GatewayClientError) {
-        /* Recorded, and not taken by the agent: the answer says why. */
-        const failure = (err.answer as Partial<NotHandedOver> | undefined)?.failure;
-        if (failure) return { kind: "error", text: failure.error ?? `${this.name} did not take the message` };
-        return { kind: err.status === 503 ? "unavailable" : "error", text: err.message };
+      const refusal = err instanceof GatewayClientError ? err : null;
+      /* Recorded, and not taken by the agent: the answer says why. */
+      const failure = (refusal?.answer as Partial<NotHandedOver> | undefined)?.failure;
+      if (failure) {
+        this.forget(key);
+        return { kind: "error", text: failure.error ?? `${this.name} did not take the message` };
       }
-      this.#unanswered = { path, body, key };
+      if (refusal?.code === "REQUEST_KEY_UNANSWERED") {
+        if (refusal.details?.work === "not-begun") {
+          known("not-begun");
+          return { kind: "error", text: `${this.name} never had this message: the gateway stopped before handing it over. Send it as a new message` };
+        }
+        known("unknown");
+        return {
+          kind: "error",
+          text: `It is not known whether ${this.name} has this message: the gateway stopped before it answered. Look at the conversation, and at what changed here, before you send it as a new message: ${this.name} may then have it twice`,
+        };
+      }
+      if (refusal?.code === "REQUEST_KEY_ANSWER_NOT_KEPT") {
+        this.forget(key);
+        return { kind: "working", text: `${this.name} already has this message · about ${label}` };
+      }
+      /* Refused with nothing started: the next press is a new message. */
+      if (refusal && refusal.code !== "REQUEST_KEY_AT_WORK" && (refusal.status < 500 || refusal.status === 503)) {
+        this.forget(key);
+        return { kind: refusal.status === 503 ? "unavailable" : "error", text: refusal.message };
+      }
+      known("lost");
       return {
         kind: "unavailable",
-        text: `The gateway did not answer (${err instanceof Error ? err.message : String(err)}). Send it again: ${this.name} will not have it twice`,
+        text: `The gateway did not say whether it has this message (${err instanceof Error ? err.message : String(err)}). Send it again: ${this.name} will not have it twice`,
       };
     } finally {
       this.sending = false;
+      this.#out = null;
     }
   }
 }
