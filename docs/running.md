@@ -544,9 +544,15 @@ Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
   without their key, or where `AVG_HEADLESS` is set, nothing is read or recorded; and it refuses while the studio process that rented
   the machine still runs, or its provider, where it may be asked, still has it. Where a
   ledger cannot be written, or no reservation of that very machine holds what it
-  cost, the lease stays and `gone` says why); a stop whose ledger could not be written is kept in
+  cost, the lease stays and `gone` says why. Where the provider was not asked, or did not
+  say, the lease is closed on the operator's word: the answer and the ledger's line say so,
+  and a machine that still runs still bills; where it answered about that very machine in a
+  way that cannot be read, `gone` refuses, as if it were still there); a stop whose ledger could not be written is kept in
   `.render/unsettled` until `stop` settles it. Every subcommand takes `--json`;
-  it exits 0 when done, 1 on an error, 2 for a usage error or a build that
+  it exits 0 when done, 1 on an error or when a provider did not say what runs
+  (the list is still printed, and says "not known": never "none" or "gone", which
+  only a whole answer of the provider's says; a `stop` then leaves the lease and
+  its reservation as they were, to be run again), 2 for a usage error or a build that
   waits for an approved cap. Ctrl-C during `stop` waits for the delete under
   way (a second Ctrl-C leaves at once, naming what may be left).
 - **Default executors.** Where a job runs when the call does not say, by job

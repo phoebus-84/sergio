@@ -22,7 +22,7 @@ import { readBudget, releaseSpend, settleSpend } from "@studio/contracts/src/bud
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { machinesCommand, parseArgs } from "../cli/machines.js";
-import { machineDeps, setMachineDeps, studioMachines } from "../src/machines.js";
+import { machineDeps, machinesCapabilities, machinesReport, setMachineDeps, studioMachines } from "../src/machines.js";
 import { buildPreparedImage, closeGone } from "../src/rented-admin.js";
 import { estimateRented, runRented } from "../src/rented.js";
 import { setRentedRenderDeps } from "../src/rented-render.js";
@@ -117,6 +117,20 @@ async function sergioMachines(args: string[], env: NodeJS.ProcessEnv = { AVG_LIB
   const code = await machinesCommand(args, { out: (t) => void out.push(t), err: (t) => void err.push(t), env, cwd, signals, exit: (c) => void exits.push(c) });
   return { code, stdout: out.join(""), stderr: err.join(""), exits };
 }
+
+/** Answers to RunPod's list of pods that are not a whole list. */
+const BROKEN: [string, { status: number; body: string }][] = [
+  ["what is no list", { status: 200, body: '{"message":"hello"}' }],
+  ["an error body", { status: 200, body: '{"error":"internal error"}' }],
+  ["a page of a proxy's", { status: 200, body: "<html>sign in</html>" }],
+  ["an empty body", { status: 200, body: "" }],
+  ["a page cut short", { status: 200, body: '{"pods":[],"pagination":{"nextCursor":null,"hasNextPage":true}}' }],
+  ["a pod without an id", { status: 200, body: '{"pods":[{}],"pagination":{"nextCursor":null,"hasNextPage":false}}' }],
+  ["a rate limit", { status: 429, body: '{"error":"too many requests"}' }],
+  ["a server's error", { status: 503, body: "" }],
+];
+const brokenList = (answer: { status: number; body: string }): typeof rp.fetch => async (url, init) =>
+  (new URL(url).pathname.endsWith("/pods") ? { status: answer.status, text: async () => answer.body } : rp.fetch(url, init));
 
 /** A machine a run left: its pod still running, its lease naming a process that has ended and the reservation it is paid from. */
 async function leftLease(): Promise<string> {
@@ -231,16 +245,62 @@ describe("list", () => {
     expect([...rp.pods.values()].some((p) => !p.deleted)).toBe(true);
   });
 
-  it("with nothing rented: says so, and a provider that cannot be asked is said, not fatal", async () => {
+  it("with nothing rented: says so; with a provider that cannot be asked, that what runs there is not known, never none, and exits 1", async () => {
+    expect(await sergioMachines([])).toMatchObject({ code: 0, stderr: "", stdout: expect.stringMatching(/^No lease, no instance of ours, nothing to settle\.\n/) });
     aws.noCredentials = true;
     const out = await sergioMachines([]);
-    expect(out.code).toBe(0);
-    expect(out.stdout).toMatch(/^No lease, no instance of ours, nothing to settle\.\n/);
+    expect(out.code).toBe(1);
+    expect(out.stdout).toMatch(/^No lease, nothing to settle; whether an instance of ours runs is not known\.\n/);
     expect(out.stdout).toMatch(/Could not ask:\n  cloud-render \(aws\): .*credentials/);
+    expect(out.stdout).toContain("Not known: what runs for cloud-render. A machine there may still bill: run sergio machines again, or look in the provider's console.");
+  });
+
+  it.each(BROKEN)("a lease whose provider answers %s is said not known, never gone, by the list and by the agent's tool; listed whole, it is said gone", async (_name, answer) => {
+    const pod = await leftLease();
+    rp.pods.get(pod)!.deleted = true;
+    deps(aws.run, brokenList(answer));
+    const out = await sergioMachines([]);
+    expect(out.code).toBe(1);
+    expect(out.stdout).toContain("whether runpod still has it is not known: it may still run and bill");
+    expect(out.stdout).toContain(`Not known: what runs for cloud-gpu, and whether ${pod} still runs.`);
+    expect(out.stdout).not.toMatch(/not listed|no instance of ours|\(gone\)/);
+    const json = await sergioMachines(["--json"]);
+    expect(json).toMatchObject({ code: 1, stderr: expect.stringContaining(`whether ${pod} still runs`) });
+    expect(JSON.parse(json.stdout)).toMatchObject({ unasked: ["cloud-gpu"], leases: [{ id: pod, listed: false, seen: "not-known" }] });
+    const told = async () => machinesCapabilities(await machinesReport(root, {}))["rented-leftovers"]!.detail;
+    expect(await told()).toMatch(/and whether it still runs is not known.*could not ask: cloud-gpu \(runpod\)/);
+    rmSync(join(root, ".render", "leases"), { recursive: true });
+    expect(await told()).toMatch(/^whether a rented machine is running is not known; could not ask/);
+    deps();
+    expect(await told()).toBe("no rented machine is running");
+    const whole = await leftLease();
+    rp.pods.get(whole)!.deleted = true;
+    expect(await sergioMachines([])).toMatchObject({ code: 0, stdout: expect.stringContaining("not listed by runpod (gone)") });
+    expect(await told()).toContain("not listed by its provider");
   });
 });
 
 describe("stop", () => {
+  it.each(BROKEN)("with a provider that answers %s: the lease and its reservation stay, nothing is settled, it says what to do and exits 1; answered whole, it is stopped", async (_name, answer) => {
+    const pod = await leftRun();
+    const file = join(root, ".render", "leases", leaseFiles()[0]!);
+    const lease = readFileSync(file, "utf-8");
+    const before = await ledger();
+    rp.undying.delete(pod);
+    rp.pods.get(pod)!.deleted = true;
+    deps(aws.run, brokenList(answer));
+    const out = await sergioMachines(["stop", pod]);
+    expect(out).toMatchObject({ code: 1, stdout: "" });
+    expect(out.stderr).toContain(`${pod} is not known to be gone and may still bill: its lease stays, and nothing was settled. Run sergio machines stop ${pod} again, or look for it in runpod's console`);
+    expect(readFileSync(file, "utf-8")).toBe(lease);
+    expect(await ledger()).toEqual(before);
+    expect(existsSync(join(root, ".render", "unsettled", `${pod}.json`))).toBe(false);
+    deps();
+    expect((await sergioMachines(["stop", pod])).code).toBe(0);
+    expect(leaseFiles()).toEqual([]);
+    expect((await ledger()).counts.open).toBe(0);
+  });
+
   it("deletes the lease's machine and settles its real cost against its reservation; text, --json, and an unknown lease is exit 1", async () => {
     const estimate = estimateRented(root, studioMachines(root).machines[0]!, "speech", 1, { startSeconds: 600, secondsPerUnit: 600 });
     let pod = "";
@@ -557,7 +617,7 @@ describe("a lease that names another host than the provider's", () => {
       const before = rp.requests.length;
       const out = await sergioMachines(["gone", pod, ...args]);
       expect(out.code, out.stderr).toBe(0);
-      expect(out.stdout).toContain(`runpod was not asked whether ${pod} is gone: if it still runs, it still bills, and sergio machines stop can no longer stop it. Look in runpod's own console, and stop it there.`);
+      expect(out.stdout).toContain(`runpod was not asked whether ${pod} is gone: its lease is closed on your word. If it still runs, it still bills, and sergio machines stop can no longer stop it. Look in runpod's own console, and stop it there.`);
       expect(rp.requests).toHaveLength(before);
     }
     const { pod } = await changed(100, { endpoint: "https://elsewhere.example/v2" });
@@ -589,15 +649,35 @@ describe("a lease that names another host than the provider's", () => {
     expect(out.stdout).not.toContain("still bills");
   });
 
-  it("is closed by gone where its provider does not answer, or no key is there: the answer says that it was not told", async () => {
-    for (const fetch of [async () => ({ status: 500, text: async () => "" }), async () => { throw new Error("no way there"); }]) {
+  it("is closed by gone on the operator's word where its provider does not answer, or not with a whole list: the answer and the ledger's line say whose word it is", async () => {
+    const lines = () => readFileSync(join(episodePath(root, UNIT.channel, UNIT.series, UNIT.episode), JOURNAL_RELATIVE_PATH), "utf-8").trim().split("\n");
+    for (const fetch of [...BROKEN.map(([, answer]) => brokenList(answer)), async () => ({ status: 500, text: async () => "" }), async () => { throw new Error("no way there"); }]) {
       const { pod } = await changed(100, {});
       deps(aws.run, fetch);
       const out = await sergioMachines(["gone", pod]);
       deps();
       expect(out.code, out.stderr).toBe(0);
-      expect(out.stdout).toContain(`runpod did not say whether ${pod} is gone: if it still runs, it still bills`);
+      expect(out.stdout).toContain(`runpod did not say whether ${pod} is gone: its lease is closed on your word. If it still runs, it still bills`);
+      expect(lines().at(-1)).toContain('"gone":"as the operator says: its provider did not"');
     }
+    // the provider's own word is not the operator's
+    const { pod } = await changed(100, {});
+    expect((await sergioMachines(["gone", pod])).stdout).toContain(`runpod says ${pod} is gone.`);
+    expect(lines().at(-1)).not.toContain("as the operator says");
+  });
+
+  it("is not closed by gone where its provider answers about that very machine in a way that cannot be read: it is taken to be still there", async () => {
+    const { pod, before } = await changed(100, {});
+    for (const body of ["<html>sign in</html>", "", '{"status":"TERMINATED"}', '{"id":"another","status":"TERMINATED"}']) {
+      deps(aws.run, async (url, init) => (url.endsWith(`/pods/${pod}`) ? { status: 200, text: async () => body } : rp.fetch(url, init)));
+      for (const args of [[], ["--cost-usd=0"]]) {
+        const out = await sergioMachines(["gone", pod, ...args]);
+        expect(out).toMatchObject({ code: 1, stdout: "" });
+        expect(out.stderr).toContain(`runpod answered about ${pod} in a way that cannot be read, so it is taken to be still there: nothing was settled, and its lease stays.`);
+      }
+    }
+    expect(leaseFiles()).toHaveLength(1);
+    expect(await ledger()).toEqual(before);
   });
 
   it("is not closed by gone while a run holds it", async () => {
