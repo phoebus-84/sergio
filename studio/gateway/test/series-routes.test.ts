@@ -4,6 +4,7 @@
 // series-answers.schema.json.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { execFileSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -323,6 +324,21 @@ describe("…/episodes/:episode/manifest", () => {
       if (rest === "") expect(answer, bare).toMatchObject({ identity: { slug: "spring", title: `Neap: ${bare}` }, problems: [] });
       if (rest === heavy) expect(readFileSync(yaml, "utf-8")).toMatch(/^title: ["']Neap: Spring["']$/m);
     }
+  });
+
+  it("is read without waiting on a file that is not a regular file, and another request is answered meanwhile", async () => {
+    const s = await studio();
+    await s.make({ title: "Spring" });
+    await s.make({ title: "Neap" });
+    const files = ["episode.json", "episode.yaml", join(".workspace", "metadata.json")];
+    for (const file of files) {
+      rmSync(join(s.dir("spring"), file));
+      execFileSync("mkfifo", [join(s.dir("spring"), file)]);
+    }
+    const [read, other] = await Promise.all([s.ask("read", at("spring")), s.ask("read", at("neap"))]);
+    expect(read).toMatchObject({ title: null, manifest: null, identity: null, problems: files.map((file) => ({ file, code: "unreadable", message: expect.stringContaining("not a regular file") })) });
+    expect(other).toMatchObject({ title: "Neap", problems: [] });
+    expect(await s.ask("change", at("spring"), { body: { set: { title: "Ebb" } }, status: 422 })).toMatchObject({ error: "bad-manifest" });
   });
 
   it("writes what was asked and no more: a title nobody gave stays missing", async () => {

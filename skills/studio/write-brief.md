@@ -33,6 +33,11 @@ Research the topic and produce a brief that covers:
 4. **Research Notes** — Citations, sources, or technical references
 5. **Visual Suggestions** — 3–5 ideas for illustrations or diagrams
 
+Read `pva_approach { channel, series, episode }` first: how the person means the
+episode to be made, for the most part (its own parts, else its series'). The
+**Visual Suggestions** are of the sources it names, and its directing notes hold
+the brief's tone. Where the brief departs from it, say so and why.
+
 Write each source down with `pva_add_research_source` (its address, its author,
 the words you rely on in `excerpt`) and cite it where the brief uses it, in
 Pandoc's notation: `[@id, p. 33]`. `pva_research_sources` finds those the

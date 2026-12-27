@@ -5,6 +5,9 @@ export * from "./new-episode.js";
 export {
   EpisodeManifestError, changeEpisodeManifest, readEpisodeManifest, type EpisodeManifestAnswer, type EpisodeManifestSet,
 } from "./episode-manifest.js";
+export {
+  SeriesManifestError, changeSeriesManifest, readSeriesManifest, type SeriesManifestAnswer, type SeriesManifestSet,
+} from "./series-manifest.js";
 export * from "./narration-manifest.js";
 export * from "./scene-images.js";
 export * from "./edit-timeline-builder.js";

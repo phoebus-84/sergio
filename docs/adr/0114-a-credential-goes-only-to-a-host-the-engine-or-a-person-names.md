@@ -117,6 +117,43 @@ say by itself that a person put it there.
    | The same, on any runtime | no `tsconfig.json`, no package of a `node_modules`, no browser | how the engine loads its code; where its browser is kept |
 
 10. **No sentence says the user or the password an address carries.**
+11. **The engine's git, in a channel's repository, runs nothing that repository's settings
+    name.** `vpr channel init` is the one that runs git in a library, through one place
+    (`studio/runtime/src/library-git.ts`, which a test holds every source to). For each call the
+    monitor and the hooks are off, nothing is fetched, and a new repository is made from no
+    template. The commit is built of the files' own bytes, in an index of its own, by none of
+    git's commands that filter or sign, so that no filter runs, whenever it is named: the
+    engine opens each file, following no link, as the one it looked at, and git is handed
+    its bytes and no name. Of git's own variables it is handed whose the commit is and where the person's
+    settings are, and no other. Each git is waited for ten minutes at the most. It needs git
+    2.31.
+12. **git is run only in a channel that holds the whole of its repository.** The channel is
+    looked at first, and refused before anything is written, with what to do, when: its `.git`
+    is a file or a link; anything git would open in it is a link, a pipe or a device; its
+    commits, its branches or a part of its objects are kept in another repository or elsewhere,
+    by whatever file or setting of its own; its HEAD is neither a commit nor a branch; its ids are of
+    another kind than its settings say; git itself refuses it, whose it is or a setting it does
+    not know; or another repository is in
+    a folder of the channel. The whole of `.git` is walked but `hooks`, `lfs`, `annex` and
+    `modules`, which nothing here opens, by the names and kinds its folders list. In `.cache`
+    and `node_modules`, a machine's own, nothing is looked at nor committed. A name in `.git`
+    that is no text (UTF-8), and that of a folder or a media file of the channel, is refused
+    too, as nothing can be looked at by it. Another folder
+    that a `.gitignore` leaves out is looked at all the same: what it leaves out is git's to
+    say, and git is not asked before the look. A channel that is in a folder of another
+    repository gets its own, and that other is not read.
+13. **What the engine keeps in a channel's folder is written new, and never through a link**:
+    `.gitignore`, `.gitattributes`, the media lock, and the hashes in `.cache`, by `vpr
+    channel init` and `vpr channel media` alike. Each is made under a name of its own beside
+    its place, and then takes its name. Where one of them, or the folder it is in, is a link
+    or no file, the channel is refused before anything is written.
+14. **The first commit of a channel holds everything, whenever its repository has none**: what
+    the person staged, as they staged it, and every other file git does not ignore, but the
+    media not staged that a `.gitignore` kept from before does not leave out, which are named. A later one
+    holds the engine's own files alone, and what the person has staged stays staged. Every run
+    says which of the engine's files the last commit does not have. The person's index is held
+    by git's own lock while the commit is made, and is written before the branch moves, so
+    that a run that is stopped leaves files staged, and never a commit without them there.
 
 ## What is held, and what is not
 
@@ -130,7 +167,7 @@ that the person is asked to trust, and what those say of the harness, of its log
 the servers it starts is between the person and it. The engine does not read them. It is
 also no sandbox: what the agent's own process holds, it holds (ADR-0073).
 
-Two limits:
+Eleven limits:
 
 - **What the agent is handed, and what it is not.** The gateway looks at the folder, then
   starts the agent. What it hands the agent explicitly, as it has it or as unset, no file of
@@ -143,6 +180,30 @@ Two limits:
 - **What a program compiled by bun 1.2.0 finds in `node_modules`.** It looks for a package it
   does not hold in the `node_modules` of the folder it starts in and of those above. bun 1.4.5
   does not. The gateway does not look for that folder, which a channel may well have.
+
+- **What a person's own git does in a channel.** There git follows the settings of that
+  repository, as it does in any other: point 11 is of the git the engine runs.
+- **Hooks named in the settings, which a newer git has.** The engine turns them off by event
+  and by name. A test holds it where git has them (2.54 and later), at the two events its commands
+  come to, and is skipped, in words, where git is older.
+- **A folder changed while it is read, on macOS and Windows.** On Linux a folder of the
+  channel is held open while a file in it is looked at, opened or written. Node has no such
+  way elsewhere: there the folder is looked at before and after.
+- **A repository's own folder is looked at once**, before git is run in it, and not again
+  while it runs.
+- **A library shared by two machines.** Whether a run that left its folder in `.git` has ended
+  is known by its process on this machine. Two machines that run `vpr channel init` in one
+  channel at one time can, rarely, both go on; git's own locks still hold each file it writes.
+- **What git leaves when it is itself stopped.** A run takes away what an earlier one, of this
+  machine, left in `.git`, but not a pack git had half written (`objects/pack/tmp_pack_*`, up to
+  32 MB): its name does not say whose it is. `git prune` takes it away.
+- **Upkeep that prunes at once.** While a person's `git gc --prune=now` runs beside it, git can
+  lose an object of a commit being made, as it can of one made by hand.
+- **Two media files whose names differ only in how an accent is written.** The lock names one of
+  them, and with one staged the other is not named as left out of the commit.
+- **A library kept under a folder whose name is no text (UTF-8).** No channel of it is found,
+  by that path or through a link to it: `vpr channel` ends with "no such file" or "there is no
+  channel", and writes nothing. Rename the folder, and set right any link that led through it.
 
 `sergio init` and `doctor` name a `bunfig.toml`, or a `.env` that names what it may not, in
 the studio folder. They warn, and hold nothing.
@@ -167,6 +228,8 @@ the studio folder. They warn, and hold nothing.
 - Whoever has `AVG_CLAIM_TTL_MS`, `AVG_AGENT_CLAIM_MAX_TTL_MS`, `FAL_DEFAULT_TIMEOUT_MS` or
   `FAL_MAX_RETRIES` in a studio's `.env` takes it out. The first two go in the environment of
   the gateway and of `vpr`; no tool reads the other two.
+- A person's own git filters (git-lfs among them) and their signing do not run in the commit
+  `vpr channel init --commit` makes.
 - A browser in a studio or library folder is not used by a render nor by the music check. The
   engine's is downloaded by the first render, or beforehand with
   `npm run browser --workspace @av/remotion-composer` in the engine's folder; for music any
