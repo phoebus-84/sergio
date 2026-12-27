@@ -115,9 +115,11 @@ that render still is what the shot would give. A section had neither.
    which, before anything is drawn and before a machine is paid for. A section
    does not read the render's through one either. The folders are looked at again
    once it is drawn: when one became a link meanwhile, what was drawn is not put in
-   place, and the refusal names it. No route and no tool puts a link at one of
-   them, or on the way to one, whatever it leads to; one that is there may be
-   taken away.
+   place, and the refusal names it. No route moves a link to one of them, or on
+   the way to one, whatever it leads to. The agent does not make a unit that has
+   one, by whatever moves, nor put a file where the folders are; a person may do
+   both, and a unit so kept is not rendered until the link, or the file, is gone.
+   A link is taken away on the disk: the application does not take away every one.
 8. **It is drawn on this machine and costs no money.** It takes no host and no
    rented machine, whatever the library prefers for a render, and its tool says so
    where the library names another. A section on a rented machine is another
@@ -187,6 +189,9 @@ that render still is what the shot would give. A section had neither.
   what it held is made again.
 - The two looks tell that a folder became a link, and do not keep one from
   becoming it between them.
+- Where each of the five folders is a link, each is asked of the disk at every look
+  at the library: some fifteen questions for the unit, where one with no link has
+  two.
 - An episode whose `.cache` or `.cache/remotion` was made a link, to keep it on
   another disk, is not rendered until the link is taken away.
 - Until the engine reads an episode's cut, `citedByCut` is null, which says that

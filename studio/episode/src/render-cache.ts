@@ -20,11 +20,19 @@ const names = (of: keyof typeof RENDER_CACHES) => {
 /** The first of the folders that is there and is none: a link or a file, by its place in the episode. */
 const notAFolder = (dir: string, of: keyof typeof RENDER_CACHES) => names(of).find((place) => lstatSync(join(dir, ...place), { throwIfNoEntry: false })?.isDirectory() === false)?.join("/");
 
+/** One of those folders is a link, or a file: nothing was drawn. The application does not always take one away, so it says where that is done. */
+class RenderCacheRefused extends EngineFolderRefused {
+  constructor(place: string) {
+    super(place);
+    this.message = `${place} is not a folder of its own: it is a link, or a file, where what is drawn is kept. Nothing was drawn. Take it away on the disk, and ask again`;
+  }
+}
+
 /** One of those folders became a link while something was drawn: what was kept meanwhile may be elsewhere, and what was drawn is not to be vouched for. */
 export class RenderCacheMoved extends Error {
   readonly code = "ENGINE_FOLDER";
   constructor(readonly place: string) {
-    super(`${place} became a link, or a file, while it was drawn: what was kept of the drawing may be where it leads, and what was drawn is not put in place. Take it away, and render again`);
+    super(`${place} became a link, or a file, while it was drawn: what was kept of the drawing may be where it leads, and what was drawn is not put in place. Take it away on the disk, and render again`);
     this.name = "RenderCacheMoved";
   }
 }
@@ -38,6 +46,6 @@ export function requireSameCache(dir: string, of: keyof typeof RENDER_CACHES = "
 /** The folder where the renders of the episode at `dir` keep what they draw, or its sections; EngineFolderRefused, in words and by its place in the episode, when a name of it is a link or a file. */
 export function renderCacheOf(dir: string, of: keyof typeof RENDER_CACHES = "render"): string {
   const place = notAFolder(dir, of);
-  if (place !== undefined) throw new EngineFolderRefused(place);
+  if (place !== undefined) throw new RenderCacheRefused(place);
   return join(dir, ...RENDER_CACHES[of].split("/"));
 }
