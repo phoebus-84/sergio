@@ -67,13 +67,16 @@ export class SeriesRulesError extends TimelineBuildError {
   }
 }
 
+/** The name of the check a render passes before it becomes current: what it is refused by. */
+export const RENDER_AUDIT = "render-audit";
+
 /**
  * The rendered file is not what its timeline promised (avg-3th.3). The video,
  * its timeline and its report stay in output/ to be looked at; current.json
  * was not moved.
  */
 export class RenderAuditError extends Error {
-  readonly code = "render-audit";
+  readonly code = RENDER_AUDIT;
   readonly problems: { code: string; message: string; path: string }[];
   constructor(readonly renderId: string, readonly findings: (AuditFinding | { code: "audit-unavailable"; message: string })[]) {
     super(`the render ${renderId} failed its audit (${findings.length} finding${findings.length === 1 ? "" : "s"}), so it did not become current`);

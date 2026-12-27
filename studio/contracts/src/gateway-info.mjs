@@ -39,7 +39,7 @@ export const GATEWAY_INFO_ANSWERS = Object.freeze(Object.values(GATEWAY_INFO_ROU
  * one key, the agent's choice of model and effort (ADR-0078) with the body
  * that sets it and its refusal, and one model the agent can run.
  */
-export const GATEWAY_INFO_DEFINITIONS = Object.freeze([...GATEWAY_INFO_ANSWERS, "ComponentHealth", "ProviderKey", "RunChoice", "AgentChoiceBody", "AgentChoiceError", "AgentModel"]);
+export const GATEWAY_INFO_DEFINITIONS = Object.freeze([...GATEWAY_INFO_ANSWERS, "HealthAgent", "ComponentHealth", "ProviderKey", "RunChoice", "AgentChoiceBody", "AgentChoiceError", "AgentModel"]);
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);

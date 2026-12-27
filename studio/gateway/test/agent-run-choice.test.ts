@@ -847,7 +847,8 @@ describe("a message to an agent whose folder decides what it runs (ADR-0114)", (
     expect(answer.body.message).toMatch(SAID);
     expect(answer.body.message).toMatch(/^Codex was not started/);
     writeFileSync(join(root, ".env"), "FAL_KEY=made-up\n");
-    while (await health() !== "ready") await tick();
+    // a page read asks again; /health only says what is known
+    while (await health() !== "ready") { await page(running); await tick(); }
     await say(running, "Hello.");
   }, 30_000);
 

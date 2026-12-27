@@ -21,7 +21,8 @@ No studio imports, cloud-rendering dependency, add-on installation or MCP server
 Install Blender **5.2 LTS** (or 4.5 LTS) from Blender's official distribution and
 FFmpeg with libx264. Other 5.x release families and future major versions are
 rejected until compatibility is tested. Set `BLENDER_BIN` to the executable if not on PATH. The standard macOS
-application path is also detected. `FFMPEG_BIN` optionally overrides FFmpeg.
+application path is also detected. `FFMPEG_PATH` names an FFmpeg that is not on the PATH (`FFMPEG_BIN`, its
+older name here, still does where the first is not set).
 This adapter uses Blender's bundled Python and `bpy`; no pip installation is
 needed. A standalone `bpy` distribution can run without a separate Blender app on
 supported platforms, but it bundles Blender functionality and is **not** the

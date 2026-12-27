@@ -80,6 +80,15 @@
       "requires": {},
       "docs": "docs/packages/comfyui-speech.md"
     },
+    "elevenlabs": {
+      "path": "packages/elevenlabs",
+      "kind": "node",
+      "standalone": true,
+      "summary": "ElevenLabs over its API: a text said by a voice of the account, with when each word is said, and the words of a recording timed. Optional at run time: without a key, speech and timing stay with the other providers.",
+      "capabilities": [],
+      "requires": {},
+      "docs": "docs/packages/elevenlabs.md"
+    },
     "codex-image": {
       "path": "packages/codex-image",
       "kind": "node",
@@ -432,6 +441,7 @@
         "render-worker",
         "comfyui",
         "comfyui-speech",
+        "elevenlabs",
         "strudel",
         "contracts",
         "series",
@@ -482,6 +492,7 @@
         "render-worker",
         "comfyui",
         "comfyui-speech",
+        "elevenlabs",
         "strudel",
         "contracts",
         "series",
@@ -529,6 +540,7 @@
         "render-worker",
         "comfyui",
         "comfyui-speech",
+        "elevenlabs",
         "strudel",
         "contracts",
         "series",

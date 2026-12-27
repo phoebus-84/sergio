@@ -2,6 +2,8 @@
 // ask for it: what is made says which and why, a unit's choice is what is
 // sent, and one that cannot be taken is refused before anything is.
 
+import type { Integration } from "@av/integration";
+import { INTEGRATIONS } from "../src/integrations.generated.js";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -95,9 +97,11 @@ describe.skipIf(!canAsk)("a model is chosen for a kind of work", () => {
 
   it("and the record of what is made is tried here for every way a tool asks", () => {
     expect([...Object.keys(SAID), ...REFUSED].sort()).toEqual(Object.keys(ASKS).sort());
-    // Every time a tool says it asks is among them, but speech on a rented machine's, which its own test has.
+    // Every time a tool says it asks is among them, but speech on a rented machine's, which its own test has. An integration's tool is
+    // tried where it is written, and says the model through the one service that Wan's, here, goes through (`models.own`).
     const asked = new Set(Object.entries(SAID).map(([name, [role]]) => `${ASKS[name]!.tool} ${role}`));
-    const missing = Object.entries(TOOL_ROLES).flatMap(([tool, { asks }]) => Object.values(asks).map(({ role }) => `${tool} ${role}`)).filter((one) => !asked.has(one) && !one.startsWith("pva_generate_images "));
+    const ofIntegrations = new Set<string>((INTEGRATIONS as readonly Integration[]).flatMap(({ tools }) => tools.map(({ name }) => name)));
+    const missing = Object.entries(TOOL_ROLES).flatMap(([tool, { asks }]) => Object.values(asks).map(({ role }) => `${tool} ${role}`)).filter((one) => !asked.has(one) && !one.startsWith("pva_generate_images ") && !ofIntegrations.has(one.split(" ")[0]!));
     expect([...new Set(missing)]).toEqual(["pva_comfyui_run clip-from-first-frame"]);
   });
 

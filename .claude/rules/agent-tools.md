@@ -18,6 +18,9 @@ paths:
   name is in no test list (the extension's test reads it from the
   description); its line in `docs/running.md`, and `READ_ONLY_TOOLS` when it
   only reads, are still by hand.
+- The tool of one model at fal is not written: `falWork` (`@av/fal-media`) reads
+  its parameters, its price and what it keeps from the profile. Every way of adding
+  a model is in `docs/how-to/add-a-model.md`, which a test follows.
 - `execute` throws on failure rather than returning `isError`.
 - A tool that is added or renamed is also added to the expected list in
   `studio/agent/tests/extension.test.ts` and to "Tools the agent can call" in

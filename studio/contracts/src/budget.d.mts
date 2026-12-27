@@ -92,11 +92,14 @@ export interface BudgetState {
 
 export type LedgerRefusalCode =
   | "BUDGET_INVALID" | "BUDGET_CURRENCY" | "BUDGET_UNPRICED" | "BUDGET_EXCEEDED"
-  | "BUDGET_UNRECORDED" | "BUDGET_UNAVAILABLE" | "BUDGET_NOT_OPEN";
+  | "BUDGET_UNRECORDED" | "BUDGET_UNAVAILABLE" | "BUDGET_UNREADABLE" | "BUDGET_NOT_OPEN";
+
+/** Whose file cannot be read, and which, by its path inside the library: the `details` of a `BUDGET_UNREADABLE`, wherever it is answered. */
+export interface BudgetFileAtFault { level: BudgetLevel | "library"; file: string }
 
 export type LedgerResult<T extends object = object> =
   | ({ ok: true } & T)
-  | { ok: false; code: LedgerRefusalCode; reason: string };
+  | { ok: false; code: LedgerRefusalCode; reason: string; details?: BudgetFileAtFault };
 
 export declare const PAID_CAPABILITIES: readonly string[];
 export declare const BUDGET_LOCK_RESOURCE: "budget";
@@ -113,10 +116,18 @@ export declare function toMicros(amount: number): number;
 export declare function formatMoney(micros: number, currency: string | null): string;
 
 export declare function envelopeFromSettings(doc: unknown): BudgetEnvelope | null;
-/** A settings.yaml that may set a unit's budget is there and cannot be read. */
+/** The code of a budget that cannot be told until a person mends a file: asking again changes nothing. */
+export declare const BUDGET_UNREADABLE: "BUDGET_UNREADABLE";
+/** The code of a ledger another writer holds: the same request may go through in a moment. */
+export declare const BUDGET_UNAVAILABLE: "BUDGET_UNAVAILABLE";
+/** A file that says what may be spent, or what was, is there and cannot be read. Its message holds no path of the machine. */
 export declare class BudgetUnreadable extends Error {
-  /** The level whose settings they are. */
-  level: BudgetLevel;
+  code: "BUDGET_UNREADABLE";
+  /** The level whose file it is; absent, as the two below, when who read a ledger did not say which library it is of. */
+  level?: BudgetFileAtFault["level"];
+  /** Its path inside the library. */
+  file?: string;
+  details?: BudgetFileAtFault;
 }
 /** Take what was spent before the ledger into the journal of the unit at `episodeDir`, where that is not done; with `always`, that there was nothing too. At once. Throws when the file cannot be read. */
 export declare function carryOlder(episodeDir: string, episode: EpisodeRef, options?: { always?: boolean }): void;
@@ -132,18 +143,20 @@ export declare function resolveBudgetEnvelope(
 export declare function budgetLedgerDir(root: string, ref: EpisodeRef, from?: BudgetLevel | null): string;
 
 /** What `assets/manifest.json` says was spent before the ledger; null for nothing. Throws when the file is there and cannot be read. Asked until the journal says it (`spend-carried`, or `older` on the first reservation). */
-export declare function readLegacySpend(episodeDir: string): Promise<LegacySpend | null>;
+export declare function readLegacySpend(episodeDir: string, opts?: { root?: string }): Promise<LegacySpend | null>;
 export declare function deriveBudget(
   events: JournalEvent[],
   opts?: { envelope?: BudgetEnvelope | null; legacy?: LegacySpend | null },
 ): BudgetState;
-export declare function readBudget(episodeDir: string, opts?: { envelope?: BudgetEnvelope | null }): Promise<BudgetState>;
+export declare function readBudget(episodeDir: string, opts?: { envelope?: BudgetEnvelope | null; /** The library the ledger is of: what names a file of it that cannot be read. */ root?: string }): Promise<BudgetState>;
 
 /** A spend's ModelBinding: the model chosen for the call, and why it (ADR-0096). */
 type Bound = ModelBinding | Readonly<Record<string, unknown>>;
 
 export interface ReserveInput {
   episode: EpisodeRef;
+  /** The library the ledger is of: what a refusal names a file of it by. Without it a ledger that cannot be read is refused all the same, with no `details`. */
+  root?: string;
   actor?: JournalActor;
   /** The step the spend is part of: the run that asked for it (ADR-0088). */
   correlationId?: string;
@@ -167,6 +180,8 @@ export interface SpendInput extends ReserveInput {
 
 interface CloseInput {
   episode: EpisodeRef;
+  /** As in `ReserveInput`. */
+  root?: string;
   actor?: JournalActor;
   /** The step the spend is part of: the run that asked for it (ADR-0088). */
   correlationId?: string;
@@ -189,7 +204,8 @@ export declare function releaseSpend(episodeDir: string, input: CloseInput & { r
 
 export declare class SpendRefused extends Error {
   code: LedgerRefusalCode;
-  constructor(reason: string, code: LedgerRefusalCode);
+  details?: BudgetFileAtFault;
+  constructor(reason: string, code: LedgerRefusalCode, details?: BudgetFileAtFault);
 }
 
 export interface SpendCall {

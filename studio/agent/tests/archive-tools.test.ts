@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createArchive, DEFAULT_POLICY, licenceFromName, type ArchiveItem, type Provider } from "@av/archive-media";
+import { createArchive, DEFAULT_POLICY, licenceFromName, PROVIDERS, type ArchiveItem, type Provider } from "@av/archive-media";
+import { createFilm } from "@studio/film";
 import { referenceRecordPath } from "@studio/contracts/src/research.mjs";
 import { validateArchives } from "@studio/contracts/src/archives.mjs";
 import { saysStopped } from "../src/stopped.js";
@@ -63,6 +64,31 @@ describe("archive tools", () => {
     const checked = await run("pva_check_provenance", { channel: "sample", series: "poetry", episode: "morning" });
     expect(checked).toMatchObject({ isError: true, details: { ok: false } });
     expect(checked.content[0].text).toMatch(/assets\/images\/scene-1\.png: scene-1\.png is kept as a reference only: it is a frame of «A made-up film»/);
+  });
+
+  it("brings a typeface into a film's own assets/fonts, with its record, as film-producer says to (#178)", async () => {
+    createFilm(root, { slug: "tide", title: "Tide" });
+    const family = { id: "nunito", family: "Nunito", category: "sans-serif", subsets: ["latin"], weights: [400, 700], styles: ["normal"], license: "OFL-1.1", type: "google" };
+    const files = { woff2: "https://cdn.jsdelivr.net/fontsource/fonts/nunito@5/latin-700-normal.woff2" };
+    const fake = (async (url: string) => {
+      if (String(url) === "https://api.fontsource.org/v1/fonts") return Response.json([family]);
+      if (String(url) === "https://api.fontsource.org/v1/fonts/nunito") return Response.json({ ...family, variants: Object.fromEntries([400, 700].map((weight) => [weight, { normal: { latin: { url: { woff2: files.woff2.replace("700", String(weight)) } } } }])) });
+      if (String(url) === files.woff2) return new Response(Buffer.concat([Buffer.from("wOF2"), Buffer.alloc(60)]), { headers: { "content-type": "font/woff2" } });
+      throw new Error(`not a request this test expects: ${url}`);
+    }) as unknown as typeof fetch;
+    const registry = PROVIDERS.filter((provider) => provider.id === "fontsource");
+    const registered = new Map<string, any>();
+    registerArchiveTools({ registerTool: (t: { name: string }) => registered.set(t.name, t) } as never, { archive: createArchive({ userAgent: "test", registry, fetch: fake, sleep: async () => undefined }) });
+    const run = (name: string, params: Record<string, unknown>) => registered.get(name)!.execute("call", params);
+
+    const found = await run("pva_search_media", { channel: "tide", query: "nunito", mediaType: "font", providers: ["fontsource"] });
+    expect(found.content[0].text).toMatch(/fontsource "nunito".*provider:ofl-1\.1[^]*renditions .*700-normal/);
+    const got = await run("pva_fetch_media", { channel: "tide", series: "_", episode: "_", provider: "fontsource", id: "nunito", name: "nunito-700", rendition: "700-normal" });
+    expect(got.isError, got.content[0].text).toBeUndefined();
+    expect(got.details.path).toBe("assets/fonts/nunito-700.woff2");
+    expect(existsSync(join(root, "tide", "assets", "fonts", "nunito-700.woff2"))).toBe(true);
+    expect(got.details.record.licence.id).toBe("provider:ofl-1.1");
+    expect(readFileSync(join(root, "tide", "ATTRIBUTIONS.md"), "utf-8")).toContain("Nunito");
   });
 
   it("search shows what the policy allows, and says how many it left out", async () => {

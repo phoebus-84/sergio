@@ -41,6 +41,7 @@ import { blenderApprovalAnswer, blenderKey, MACHINE_PARAM, placeBlender, placeLi
 import { APPROVED_USD_PARAM } from "./rented.js";
 import { stageShotFrames } from "./shot-frames.js";
 import { faceOf, feelingAfter, lineOf, noFace, restOf, speechTrack, syncOf, syncWords, turnedWords, type Line } from "./face-shots.js";
+import { needsFfmpeg } from "./media-programs.js";
 import { restFrame } from "@av/face";
 import { jsonText, putInUnit, type Output, withStaging } from "./unit-writes.js";
 
@@ -403,6 +404,8 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
       const where = await placeBlender(LIBRARY_ROOT, params.machine, signal, { channel: params.channel, series: params.series });
       // on a rented machine, what its estimate counts: the shot's own length; and nothing starts without the operator's cap
       const frames = where.kind === "rented" ? stageShotFrames(request) : undefined;
+      // Its speech is laid here, once the machine is paid for.
+      if (where.kind === "rented" && lines.length > 0) await needsFfmpeg("a shot's speech is laid");
       const waiting = blenderApprovalAnswer(where, LIBRARY_ROOT, [{ frames: frames ?? 1, engine: "eevee" }], params.approvedUsd);
       if (waiting) return waiting;
       const say = (text: string) => onUpdate?.({ content: [{ type: "text" as const, text }], details: { shotId: params.shotId } });

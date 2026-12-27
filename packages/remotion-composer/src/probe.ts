@@ -1,4 +1,5 @@
 import {fileInput} from '@av/media-input';
+import {ffprobeOf} from '@av/media-input/programs';
 import {spawnSync} from 'node:child_process';
 import {statSync} from 'node:fs';
 
@@ -9,7 +10,7 @@ import {statSync} from 'node:fs';
  */
 export function videoFrames(file: string, fps: number): number {
   if (statSync(file, {throwIfNoEntry: false})?.isFile() !== true) return Number.POSITIVE_INFINITY;
-  const out = spawnSync(process.env.FFPROBE_PATH || 'ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', ...fileInput(file)], {encoding: 'utf8'});
+  const out = spawnSync(ffprobeOf(), ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', ...fileInput(file)], {encoding: 'utf8'});
   if (out.error || out.status !== 0 || typeof out.stdout !== 'string') return Number.POSITIVE_INFINITY;
   const seconds = Number(out.stdout.trim());
   return Number.isFinite(seconds) && seconds > 0 ? Math.max(1, Math.floor(seconds * fps)) : Number.POSITIVE_INFINITY;

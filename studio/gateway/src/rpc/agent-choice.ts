@@ -16,6 +16,7 @@
 // ---------------------------------------------------------------------------
 
 import { execFile } from "node:child_process";
+import { hearPipes } from "../lib/pipes.js";
 import { piSpawnEnv } from "./client.js";
 
 /** A binary that can be started: the command, and the arguments before the agent's own. */
@@ -59,7 +60,14 @@ export interface AgentChoice {
 }
 
 /** Asks a binary its version: what `--version` prints, null when it does not start or says none, or that it did not answer in time. */
-export type AgentVersionProbe = (line: AgentCommandLine) => string | null | VersionNotSaid | Promise<string | null | VersionNotSaid>;
+export type AgentVersionProbe = (line: AgentCommandLine) => VersionAnswer | Promise<VersionAnswer>;
+
+/** A command that is not there, or that this person cannot run. */
+export interface NotRunnable {
+  notRunnable: true;
+}
+
+export type VersionAnswer = string | null | VersionNotSaid | NotRunnable;
 
 /** `x.y.z` as numbers, null for what is not one. */
 function parts(version: string): [number, number, number] | null {
@@ -105,22 +113,23 @@ export function askVersionOrSilence(
   { command, prefix }: AgentCommandLine,
   timeoutMs: number = VERSION_TIMEOUT_MS,
   env: NodeJS.ProcessEnv = piSpawnEnv(process.env),
-): Promise<string | null | VersionNotSaid> {
+): Promise<VersionAnswer> {
   return new Promise((resolve) => {
-    execFile(command, [...prefix, "--version"], { encoding: "utf-8", timeout: timeoutMs, killSignal: "SIGKILL", windowsHide: true, env }, (error, stdout) => {
+    const asked = execFile(command, [...prefix, "--version"], { encoding: "utf-8", timeout: timeoutMs, killSignal: "SIGKILL", windowsHide: true, env }, (error, stdout) => {
       // execFile kills it at the time-out: `killed`, by the signal it was given.
-      if (error) return resolve(error.killed && error.signal === "SIGKILL" ? { notSaidWithinMs: timeoutMs } : null);
+      if (error) return resolve(error.killed && error.signal === "SIGKILL" ? { notSaidWithinMs: timeoutMs } : ["ENOENT", "EACCES"].includes(String(error.code)) ? { notRunnable: true } : null);
       const line = /\d+\.\d+\.\d+\S*/.exec(stdout ?? "");
       resolve(line ? line[0] : null);
-    }).stdin?.end();
+    });
+    hearPipes(asked).stdin?.end();
   });
 }
 
 /**
  * The first of `candidates` that says a version of `least` or later. The one
  * the operator named is taken though it says no version (a wrapper may not
- * pass `--version` on), its version unknown; one it says is too old is
- * refused all the same. The bare name on PATH that does not start is not a
+ * pass `--version` on), its version unknown, but not when it is not there to
+ * run; one it says is too old is refused all the same. The bare name on PATH that does not start is not a
  * binary found. With none usable, `unavailable(found)` says why.
  */
 export async function chooseAgent(
@@ -137,9 +146,10 @@ export async function chooseAgent(
     }
     const said = await probe(candidate);
     const version = typeof said === "string" ? said : null;
-    if (said === null && onPath) continue;
-    const usable = version !== null ? versionAtLeast(version, least) : given === true;
-    const agent: AgentFound = { ...candidate, version, ...(said !== null && typeof said === "object" ? { silentForMs: said.notSaidWithinMs } : {}), usable };
+    const notRunnable = said !== null && typeof said === "object" && "notRunnable" in said;
+    if ((said === null || notRunnable) && onPath) continue;
+    const usable = version !== null ? versionAtLeast(version, least) : given === true && !notRunnable;
+    const agent: AgentFound = { ...candidate, version, ...(said !== null && typeof said === "object" && "notSaidWithinMs" in said ? { silentForMs: said.notSaidWithinMs } : {}), ...(notRunnable ? { problem: "not there, or not to be run" } : {}), usable };
     found.push(agent);
     if (usable) return { chosen: agent, found, unavailable: null };
   }
@@ -190,6 +200,16 @@ export class AgentChooser {
   get last(): AgentChoice | null {
     this.due();
     return this.settled;
+  }
+
+  /** The last choice that settled, beginning none: what GET /health reads, which starts no process (#308). */
+  get held(): AgentChoice | null {
+    return this.settled;
+  }
+
+  /** When `held` was settled; null before the first. */
+  get heldAt(): string | null {
+    return this.settled ? new Date(this.settledAt).toISOString() : null;
   }
 
   /** The choice: the one being made, when one is, else the one kept. */

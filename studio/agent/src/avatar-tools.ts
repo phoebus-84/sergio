@@ -31,13 +31,12 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { execFile } from "node:child_process";
 import { fileInput, refusedAsList, regularFile } from "@av/media-input";
+import { ffprobeOf } from "@av/media-input/programs";
 import { createHash, randomInt } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import {
-  createFalClient,
-  FalHttpError,
-  FalValidationError,
+  createFalClient, madeNothing,
   H3_MAX_LIP_SYNC,
   minimaxH3MaxLipSync,
   type H3MaxLipSyncResolution,
@@ -190,7 +189,7 @@ export const avatarSound = (file: string, signal?: AbortSignal): Promise<OwnSoun
 export function measure(file: string, signal?: AbortSignal): Promise<Measured> {
   return new Promise((resolve, reject) => {
     execFile(
-      process.env.FFPROBE_PATH || "ffprobe",
+      ffprobeOf(),
       ["-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration", "-of", "json", ...fileInput(regularFile(file))],
       { windowsHide: true, timeout: 30_000, ...(signal ? { signal } : {}) },
       (error, stdout, stderr) => {
@@ -384,7 +383,7 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
             } catch (e) {
               // Refused before submit, or by fal with a 4xx: nothing generated.
               // Anything else may have been billed and stays reserved.
-              if (e instanceof FalValidationError || (e instanceof FalHttpError && e.status >= 400 && e.status < 500 && e.status !== 429)) {
+              if (madeNothing(e)) {
                 spend.refused();
               }
               throw e;

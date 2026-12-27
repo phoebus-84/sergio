@@ -302,8 +302,8 @@ export const EMPTY_WHEN_UNSET = Object.freeze([
   "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "BASH_ENV", "PYTHONPATH", "PYTHONSTARTUP",
 ]);
 
-/** An address as it may be shown: without the user and the password it may carry. */
-export const shownAddress = (/** @type {unknown} */ address) => String(address).replace(/^([a-z][a-z0-9+.-]*:(?=[\\/]))?([\\/]*).*@/is, "$1$2");
+/** An address as it may be shown: without the user and the password it may carry, nor its query and its fragment, which may carry a token. */
+export const shownAddress = (/** @type {unknown} */ address) => String(address).replace(/^([a-z][a-z0-9+.-]*:(?=[\\/]))?([\\/]*).*@/is, "$1$2").replace(/[?#].*$/s, "");
 
 /** A text, with each address in it as it may be shown: a fetch says in its error the whole address it would not ask. */
 export const shownIn = (/** @type {string} */ text) => text.replace(/([a-z][a-z0-9+.-]*:[\\/]{2,})[^\s"'`<>]*@/gi, "$1");

@@ -32,6 +32,7 @@ import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { CLIP_NAME, playedBy, resolveRig } from "./rig-source.js";
 import { rigShotFrames } from "./shot-frames.js";
 import { directionOf, faceOf, feelingAfter, lineOf, noFace, restOf, speechTrack, syncOf, syncWords, turnedWords } from "./face-shots.js";
+import { needsFfmpeg } from "./media-programs.js";
 import { jsonText, putInUnit, type Output, withStaging } from "./unit-writes.js";
 
 export const RIG_SHOT_TOOL = "pva_rig_shot";
@@ -117,6 +118,8 @@ export function registerRigShotTools(pi: ExtensionAPI): void {
       const where = await placeBlender(LIBRARY_ROOT, params.machine, signal, { channel: params.channel, series: params.series });
       // on a rented machine, what its estimate counts: the shot's own length; and nothing starts without the operator's cap
       const frames = where.kind === "rented" ? rigShotFrames({ ...settings, clip: played ? filmed : null }) : undefined;
+      // Its speech is laid here, once the machine is paid for.
+      if (where.kind === "rented" && line) await needsFfmpeg("a shot's speech is laid");
       const waiting = blenderApprovalAnswer(where, LIBRARY_ROOT, [{ frames: frames ?? 1, engine: "eevee" }], params.approvedUsd);
       if (waiting) return waiting;
       const say = (text: string) => onUpdate?.({ content: [{ type: "text" as const, text }], details: { shotId: params.shotId } });

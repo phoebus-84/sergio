@@ -82,6 +82,7 @@ test("an address is shown without the user and the password it carries, however 
     assert.ok(shown.endsWith("host.example/v2"), shown);
   }
   assert.equal(shownAddress("https://host.example/v2"), "https://host.example/v2");
+  for (const address of ["http://host.example/v2?token=s3cret", "http://host.example/v2#s3cret", "http://user:p?s3@host.example/v2?a=s3cret#s3"]) assert.equal(shownAddress(address), "http://host.example/v2");
   assert.equal(shownAddress({}), "[object Object]");
   assert.equal(shownIn("no https://user:s3cret@a.example/x, nor http://u:p@b.example: mail me@c.example"), "no https://a.example/x, nor http://b.example: mail me@c.example");
 });
