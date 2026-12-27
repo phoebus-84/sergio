@@ -62,7 +62,7 @@ async function storeFor(levelDir, relPath, { make = false } = {}) {
 }
 
 /** A filename-safe, chronologically sortable revision id. */
-function makeId(when, revision) {
+export function makeId(when, revision) {
   return `${when.toISOString().replace(/[:.]/g, "-")}__${revision}`;
 }
 

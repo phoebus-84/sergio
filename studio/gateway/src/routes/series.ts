@@ -5,7 +5,9 @@
 //   GET  …/series/:series/episodes/:episode/manifest     its own record
 //   PUT  …/series/:series/episodes/:episode/manifest     changed part by part
 //   GET  …/series/:series/waiting                        what waits for a person
-//   GET  …/series/:series/journal                        what happened
+//   GET  …/series/:series/journal                        what happened, in the
+//                                                        series itself too
+//   GET  /api/channels/:channel/journal                  the same of a channel
 //
 // Only a channel's series and its episodes: a film's scenes and shots, which
 // the unit routes spell the same way, have the film's own routes and are
@@ -18,11 +20,11 @@ import { EpisodeManifestError, changeEpisodeManifest, readEpisodeManifest } from
 import { syncStylePin } from "@studio/style";
 import { DoorRefused } from "@studio/contracts/src/doors.mjs";
 import { FilesBusyError } from "@studio/contracts/src/file-locks.mjs";
-import { projectKind } from "@studio/contracts/src/layout.mjs";
+import { SELF, projectKind } from "@studio/contracts/src/layout.mjs";
 import { JOURNAL_PAGE_LIMIT } from "@studio/contracts/src/journal-answers.mjs";
 import { validateSeriesAnswer, type SeriesDefinition } from "@studio/contracts/src/series-answers.mjs";
 import type {
-  EpisodeCreated, EpisodeManifestAnswer, EpisodeManifestChange, SeriesJournal, SeriesJournalQuery, SeriesWaiting, SeriesWaitingQuery,
+  ChannelJournal, ChannelJournalQuery, EpisodeCreated, EpisodeManifestAnswer, EpisodeManifestChange, SeriesJournal, SeriesJournalQuery, SeriesWaiting, SeriesWaitingQuery,
 } from "@studio/contracts/bindings/ts/series-answers.ts";
 import type { StyleNotApplied } from "../contracts/types.js";
 import { ErrorCode, refuse, refuseCarried, withoutLibraryPlace } from "../errors/index.js";
@@ -49,7 +51,8 @@ export interface SeriesRouteOptions {
   reader?: JournalReader;
 }
 
-const SERIES = "/api/channels/:channel/series/:series";
+const CHANNEL = "/api/channels/:channel";
+const SERIES = `${CHANNEL}/series/:series`;
 type SeriesParams = { channel: string; series: string };
 type EpisodeParams = SeriesParams & { episode: string };
 
@@ -121,7 +124,7 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
    * listing refuses what is not, and so is a film. A series or an episode its
    * owner keeps elsewhere, through a link, is one (ADR-0097).
    */
-  const isThere = async (ref: SeriesParams & { episode?: string }, reply: FastifyReply): Promise<boolean> => {
+  const isThere = async (ref: { channel: string; series?: string; episode?: string }, reply: FastifyReply): Promise<boolean> => {
     if (projectKind(root, ref.channel) === "film") {
       refuse(reply, 404, ErrorCode.CHANNEL_NOT_FOUND, `${ref.channel} is a film, not a channel: it has scenes and shots, by the film's routes`, { level: "channel", unit: ref.channel });
       return false;
@@ -180,9 +183,10 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
   // ── What a series says of its episodes, in one call each ────────────────
 
   /** The query a read of the series takes; null once the series or the query was refused. */
-  const asked = async <T>(request: FastifyRequest<{ Params: SeriesParams }>, reply: FastifyReply, definition: SeriesDefinition): Promise<T | null> => {
+  const asked = async <T>(request: FastifyRequest<{ Params: { channel: string; series?: string } }>, reply: FastifyReply, definition: SeriesDefinition): Promise<T | null> => {
     if (!(await isThere(request.params, reply))) return null;
     const query = queryOf((request.query ?? {}) as Record<string, unknown>);
+    if (query.own === "true" || query.own === "false") query.own = query.own === "true";
     const found = validateSeriesAnswer(definition, query);
     if (found.length === 0) return query as T;
     refuse(reply, 400, ErrorCode.BAD_REQUEST, "The query is not one this route takes.", problems(found));
@@ -208,7 +212,7 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
 
   app.get<{ Params: SeriesParams }>(`${SERIES}/journal`, {
     schema: {
-      description: "The journals of a series' episodes as one list, newest first by event id, each event with its episode and what puts it back where the engine can: `limit` (1 to 200, 50 by default), `before` a cursor, `earlier` the page before, `type` and `correlationId` as an episode's journal takes them; the episodes whose journal cannot be read in `unread`. SeriesJournal in series-answers.schema.json.",
+      description: "The journal of a series' own files and its episodes' as one list, newest first by event id, each event with whose it is (`unit`, `<channel>/<series>/_` for the series itself) and what puts it back where the engine can; `own=true` for the series' own alone: `limit` (1 to 200, 50 by default), `before` a cursor, `earlier` the page before, `type` and `correlationId` as an episode's journal takes them; those whose journal cannot be read in `unread`. SeriesJournal in series-answers.schema.json.",
       tags: ["production"],
     } as never,
   }, async (request, reply) => {
@@ -216,9 +220,31 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
       const query = await asked<SeriesJournalQuery>(request, reply, "SeriesJournalQuery");
       if (!query) return reply;
       const { channel, series } = request.params;
-      const { limit = JOURNAL_PAGE_LIMIT.default, before, type, correlationId: step } = query;
-      const units = listedEpisodes(root, channel, series).map((episode) => ({ channel, series, episode }));
-      const answer: SeriesJournal = { channel, series, ...(await mergedJournal(reader, root, units, { limit, asker: originOf(request), before, step, type })) };
+      const answer: SeriesJournal = { channel, series, ...(await journalOf(request, [{ channel, series, episode: SELF }, ...(query.own ? [] : episodesOf(channel, series))], query)) };
+      return answer;
+    } catch (error) {
+      return sendError(reply, error, root);
+    }
+  });
+
+  const episodesOf = (channel: string, series: string): UnitRef[] => listedEpisodes(root, channel, series).map((episode) => ({ channel, series, episode }));
+
+  /** The page of these journals that a request asks for. */
+  const journalOf = (request: FastifyRequest, units: readonly UnitRef[], { limit = JOURNAL_PAGE_LIMIT.default, before, type, correlationId: step }: ChannelJournalQuery) =>
+    mergedJournal(reader, root, units, { limit, asker: originOf(request), before, step, type });
+
+  app.get<{ Params: { channel: string } }>(`${CHANNEL}/journal`, {
+    schema: {
+      description: "The journal of a channel's own files, those of its series' and their episodes' as one list, newest first by event id, each event with whose it is (`unit`, `<channel>/_/_` for the channel itself) and what puts it back where the engine can; `own=true` for the channel's own alone; the rest of the query as a series' journal takes it. A film has its own at /api/films/…. ChannelJournal in series-answers.schema.json.",
+      tags: ["production"],
+    } as never,
+  }, async (request, reply) => {
+    try {
+      const query = await asked<ChannelJournalQuery>(request, reply, "ChannelJournalQuery");
+      if (!query) return reply;
+      const { channel } = request.params;
+      const below = query.own ? [] : (await listing.listSeries(channel)).flatMap(({ slug: series }) => [{ channel, series, episode: SELF }, ...episodesOf(channel, series)]);
+      const answer: ChannelJournal = { channel, ...(await journalOf(request, [{ channel, series: SELF, episode: SELF }, ...below], query)) };
       return answer;
     } catch (error) {
       return sendError(reply, error, root);

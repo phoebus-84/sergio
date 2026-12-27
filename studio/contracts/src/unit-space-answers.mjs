@@ -13,18 +13,20 @@ import agentSession from "../schemas/v1alpha1/agent-session.schema.json" with { 
 import gatewayError from "../schemas/v1alpha1/gateway-error.schema.json" with { type: "json" };
 import schema from "../schemas/v1alpha1/unit-space.schema.json" with { type: "json" };
 
-const UNIT = "/api/channels/:channel/series/:series/episodes/:episode";
+const CHANNEL = "/api/channels/:channel";
+const SERIES = `${CHANNEL}/series/:series`;
+const UNIT = `${SERIES}/episodes/:episode`;
+/** The addresses whose space is asked: a unit's, and a series' and a channel's own with all below it. */
+const ADDRESSES = [UNIT, SERIES, CHANNEL];
 
 /** Each route's answer, by the definition of unit-space.schema.json that describes it. */
-export const UNIT_SPACE_ROUTES = Object.freeze({
-  [`GET ${UNIT}/space`]: "UnitSpace",
-  [`POST ${UNIT}/space/free`]: "SpaceFreed",
-});
+export const UNIT_SPACE_ROUTES = Object.freeze(Object.fromEntries(ADDRESSES.flatMap((at) => [
+  [`GET ${at}/space`, "UnitSpace"],
+  [`POST ${at}/space/free`, "SpaceFreed"],
+])));
 
 /** The body a route takes. */
-export const UNIT_SPACE_BODIES = Object.freeze({
-  [`POST ${UNIT}/space/free`]: "SpaceFreeRequest",
-});
+export const UNIT_SPACE_BODIES = Object.freeze(Object.fromEntries(ADDRESSES.map((at) => [`POST ${at}/space/free`, "SpaceFreeRequest"])));
 
 /** What each of the agent's tools answers in `details`: the read, and the dry run. */
 export const UNIT_SPACE_TOOLS = Object.freeze({
@@ -34,7 +36,7 @@ export const UNIT_SPACE_TOOLS = Object.freeze({
 
 /** Every definition a document can be held to: the answers, the body and the refusal. */
 export const UNIT_SPACE_DEFINITIONS = Object.freeze([
-  ...Object.values(UNIT_SPACE_ROUTES), ...Object.values(UNIT_SPACE_BODIES), "SpaceRefusal",
+  ...new Set([...Object.values(UNIT_SPACE_ROUTES), ...Object.values(UNIT_SPACE_BODIES)]), "SpaceRefusal",
 ]);
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });

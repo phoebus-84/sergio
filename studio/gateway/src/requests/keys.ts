@@ -57,6 +57,9 @@ const MADE_ONCE = "makes a unit once (ADR-0083): a repeat is refused, its name t
 const EVALUATES = "evaluates a piece in moments and writes nothing";
 const STYLE = "writes a style's files at once and spends nothing";
 
+/** A route a unit has, and a series and a channel for their own files. */
+const atEach = (tail: string, why: string) => Object.fromEntries([UNIT, SERIES, CHANNEL].map((level) => [`POST ${level}/${tail}`, why]));
+
 /** The other routes that are posted to, and why a repeat of each starts no second piece of paid or long work. */
 export const LEFT_OUT: Readonly<Record<string, string>> = {
   "POST /api/channels": MADE_ONCE,
@@ -81,11 +84,11 @@ export const LEFT_OUT: Readonly<Record<string, string>> = {
   [`POST ${UNIT}/pins/:pin/renew`]: "hashes a source's files; with nothing changed since, a second writes nothing",
   [`POST ${UNIT}/snapshot`]: "resolves a pipeline in moments and spends nothing",
   [`POST ${UNIT}/rerun-plan`]: "plans, and runs nothing",
-  [`POST ${UNIT}/space/free`]: "drops what the same rule names: a second finds it gone",
+  ...atEach("space/free", "drops what the same rule names: a second finds it gone"),
   [`POST ${UNIT}/generations/choose`]: "puts back what is kept, and makes nothing: a second finds the result in place, or, when the file moved on since, is refused by `expectedRevision`",
-  [`POST ${UNIT}/generations/undo`]: "puts back what is kept, and makes nothing: a second finds the step undone, or its files changed since, and is refused",
-  [`POST ${UNIT}/generations/finish`]: "ends a step left undone from what it wrote down, and makes nothing: a second finds no such step",
-  [`POST ${UNIT}/generations/drop`]: "lets go of a step left undone, and changes no file: a second finds no such step",
+  ...atEach("generations/undo", "puts back what is kept, and makes nothing: a second finds the step undone, or its files changed since, and is refused"),
+  ...atEach("generations/finish", "ends a step left undone from what it wrote down, and makes nothing: a second finds no such step"),
+  ...atEach("generations/drop", "lets go of a step left undone, and changes no file: a second finds no such step"),
   [`POST ${UNIT}/agent/stop`]: "stops a turn: a second finds none",
   [`POST ${FILM_UNIT}/cut/accept`]: DECISION,
   [`POST ${FILM_UNIT}/cut/undo`]: "takes back one step of a cut in moments and spends nothing; `expectedRevision`, which it requires, refuses a second",
@@ -371,7 +374,8 @@ async function recordOfUnit(file: string): Promise<{ lines: Record<string, unkno
 
 /** What the unit's records say became of what a request had started. */
 async function whatBecameOf(level: string, { started, takenAt }: Kept): Promise<RequestStarted[]> {
-  const journal = await recordOfUnit(join(level, JOURNAL_RELATIVE_PATH));
+  // Runs and stages are a unit's, and its journal says what became of them. A channel's or a series' request starts neither: theirs is not read.
+  const journal = started.some(({ what }) => what === "run" || what === "stage") ? await recordOfUnit(join(level, JOURNAL_RELATIVE_PATH)) : { lines: [], whole: true };
   const became: RequestStarted[] = [];
   for (const { what, id } of started) {
     if (what === "footage") became.push({ what, id, state: "completed" });

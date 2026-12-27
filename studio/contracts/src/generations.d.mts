@@ -8,8 +8,14 @@ export declare const GENERATIONS_ROUTES: Readonly<{
   "GET /api/channels/:channel/series/:series/episodes/:episode/generations": "Generations";
   "POST /api/channels/:channel/series/:series/episodes/:episode/generations/choose": "GenerationChosen";
   "POST /api/channels/:channel/series/:series/episodes/:episode/generations/undo": "StepUndone";
+  "POST /api/channels/:channel/series/:series/generations/undo": "StepUndone";
+  "POST /api/channels/:channel/generations/undo": "StepUndone";
   "POST /api/channels/:channel/series/:series/episodes/:episode/generations/finish": "StepFinished";
+  "POST /api/channels/:channel/series/:series/generations/finish": "StepFinished";
+  "POST /api/channels/:channel/generations/finish": "StepFinished";
   "POST /api/channels/:channel/series/:series/episodes/:episode/generations/drop": "StepDropped";
+  "POST /api/channels/:channel/series/:series/generations/drop": "StepDropped";
+  "POST /api/channels/:channel/generations/drop": "StepDropped";
 }>;
 
 /** How many generations a page holds when the query does not say, and the most it may ask. */
