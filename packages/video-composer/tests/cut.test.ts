@@ -438,6 +438,22 @@ describe.skipIf(!hasFfmpeg)("rendering with FFmpeg", () => {
     }
   }, 120_000);
 
+  it("keeps the sound with the picture, and all of it, where only the encoding asked for a limiter (#117)", async () => {
+    // A click at sample 4,800 and one 100 samples before the end.
+    ffmpeg("-f", "lavfi", "-i", "aevalsrc='0.4*(eq(n,4800)+eq(n,23900))':s=48000:d=0.5", "-ac", "2", "-c:a", "pcm_f32le", file("clicks.wav"));
+    const heard: { samples: number; clicks: number[] }[] = [];
+    const made = await holdMaster({ integrated: -16, truePeak: -1 }, { gainDb: 0, truePeak: -8 }, 4, async (filters) => {
+      const pcm = execFileSync("ffmpeg", ["-v", "error", "-i", file("clicks.wav"), "-af", filters.join(","), "-ac", "1", "-f", "f32le", "-"]);
+      const samples = Array.from({ length: pcm.length / 4 }, (_, k) => Math.abs(pcm.readFloatLE(k * 4)));
+      const loudest = (from: number, to: number) => samples.slice(from, to).reduce((best, v, k, all) => (v > all[best]! ? k : best), 0) + from;
+      heard.push({ samples: samples.length, clicks: [loudest(0, 12_000), loudest(12_000, samples.length)] });
+      // The encoder is said to put the first over the ceiling, whichever FFmpeg this is.
+      return { loudness: { integrated: -16, truePeak: heard.length === 1 ? 2 : -2, range: 1 } };
+    });
+    expect(made.limited).toBe(true);
+    expect(heard).toEqual([{ samples: 24_000, clicks: [4800, 23_900] }, { samples: 24_000, clicks: [4800, 23_900] }]);
+  });
+
   it("shows the frame the timeline shows: a dissolve halfway, a fade to black", async () => {
     const cut = film();
     cut.master = {};
