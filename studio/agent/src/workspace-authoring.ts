@@ -17,6 +17,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { DoorRefused, inOneGo } from "@studio/contracts/src/doors.mjs";
+import { keptInOneGo } from "@studio/contracts/src/kept-in-one-go.mjs";
 import { placeAsked, putFile } from "@studio/contracts/src/guarded-write.mjs";
 import * as path from "node:path";
 import { load as loadYaml } from "js-yaml";
@@ -144,7 +145,10 @@ async function makeWhole(root: string, dir: string, files: readonly [relative: s
       const made: string[] = [await writePlace(root, root, dir)];
       for (const relative of folders) made.push(await writePlace(root, root, path.join(dir, relative)));
       isOne = places[0]![1];
-      const there = await inOneGo(root, () => {
+      // What a channel or a series that was there lacked is a change of it; one made here begins with an empty history.
+      const isLacking = existsSync(isOne) && !mine && places.some(([, place]) => !existsSync(place));
+      const inGo = <T>(work: () => T) => (isLacking ? keptInOneGo(root, dir, ["."], work) : inOneGo(root, work));
+      const there = await inGo(() => {
         refuseLinkToNothing(root, dir);
         const present = existsSync(isOne);
         was ??= present;

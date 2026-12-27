@@ -38,8 +38,9 @@ export type FileLevel = "channel" | "series" | "episode";
  * The unit whose folder a level of the file routes is, when it is one and is
  * in the library: an episode, and a film's unit however its routes spell it
  * (`/api/channels/<film>` is the film, `…/series/<scene>` the scene). Null for
- * a channel's and a series' own folders, which keep no journal: a change of
- * their files is said by the event stream's `file-changed` alone.
+ * a channel's and a series' own folders, which are no unit: the history finds
+ * by the file whose own it is, the channel's or the series', and says its
+ * change in that journal (contracts file-history.mjs `say`).
  */
 export function unitOfLevel(root: string, level: FileLevel, params: { channel: string; series?: string; episode?: string }): UnitRef | null {
   let ref: UnitRef;

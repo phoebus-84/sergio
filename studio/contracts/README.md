@@ -352,7 +352,18 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
-**0.41.0** (ADR-0116) has a series' episode with a cut, as a film's units have: the same bodies and answers
+**0.41.0** (ADR-0118) has a history of a series' and of a channel's own files, as a film's have one. `GET
+{series}/journal` answers the series' own lines with its episodes', and `own` in its query the series' own alone;
+`ChannelJournal` and `ChannelJournalQuery` (`series-answers.schema.json`) are the same of a channel. `series` and `channel`
+are levels of an entry (`JournalLevel`) and of a `UnitSpace`; an `episodeRef` may name a channel itself,
+`<channel>/_/_`, or a series itself, `<channel>/<series>/_`. **What breaks for a client**, the levels being closed lists: one
+at an earlier version refuses a series' journal that has a line of the series' own, whose `undo` is asked at the series'
+address. In `src/`: `historyPath` and `isLevelItself` (`layout.mjs`), beside `episodePath`, which refuses both as before;
+`appendLevelEvent` and `levelJournal` (`level-journal.mjs`), the one writer of these journals and what may stand in their
+place; `ownerOf` (`file-place.mjs`), whose own a file is; and `keptInOneGo` (`kept-in-one-go.mjs`), which does what writes
+several files at once as one step of their level's history.
+
+**0.45.0** (ADR-0116) has a series' episode with a cut, as a film's units have: the same bodies and answers
 (`film-cut.schema.json`) at the episode's address, listed in `EPISODE_CUT_ROUTES` and `EPISODE_CUT_BODIES` (`src/film-cut.mjs`) beside
 the film's, which are as they were. `CutRendering` is the render in progress of an episode's cut. **What breaks for a client**, the schemas being closed, and
 only of an episode that has a cut: a `CutAnswer` and a `CutAssembled` may say `level: "episode"` (`CutLevel`), an `UndoCutStep` may have an

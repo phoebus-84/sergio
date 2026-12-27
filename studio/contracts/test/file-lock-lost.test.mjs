@@ -65,11 +65,13 @@ function other(t, { root }, change, { wrap = "", clock = `{ ttlMs: ${TTL} }` } =
     const result = await (${change}).catch((error) => ({ outcome: "threw " + error.message }));
     process.stdout.write("ended " + JSON.stringify(result) + "\\n");
   `;
-  const child = spawn(process.execPath, ["--input-type=module", "-e", source], { stdio: ["pipe", "pipe", "inherit"] });
+  const child = spawn(process.execPath, ["--input-type=module", "-e", source], { stdio: "pipe" });
   t.after(() => child.kill("SIGKILL"));
   let said = "";
+  let wrong = "";
   child.stdout.on("data", (chunk) => (said += chunk));
-  const closed = new Promise((resolve) => child.on("close", resolve));
+  child.stderr.on("data", (chunk) => (wrong += chunk));
+  const closed = new Promise((resolve) => child.on("close", (code, signal) => resolve({ code, signal })));
   return {
     child,
     says: async (word) => {
@@ -81,8 +83,10 @@ function other(t, { root }, change, { wrap = "", clock = `{ ttlMs: ${TTL} }` } =
       while (word === "frozen" && !stopped(child)) await new Promise((resolve) => setTimeout(resolve, 5));
     },
     result: async () => {
-      await closed;
-      return JSON.parse(/^ended (.*)$/m.exec(said)[1]);
+      const { code, signal } = await closed;
+      const ended = /^ended (.*)$/m.exec(said);
+      assert.ok(ended, `the other process did not say how its change ended: exit code ${code}, signal ${signal}, it said ${JSON.stringify(said)}, and on its error output ${JSON.stringify(wrong)}`);
+      return JSON.parse(ended[1]);
     },
   };
 }

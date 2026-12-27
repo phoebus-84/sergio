@@ -209,7 +209,7 @@ Of a film's units, at the same addresses, since 0.11.0:
   of the film is `outside the film`, there or not; it could say `outside the shot`.
 - **Its space.** `sections`, of which a film has none, has `cited`, empty, and its
   `citedByCut` is 0 where it was null.
-- **A client on contracts 0.40.0 or before**, whose schemas are closed, refuses a
+- **A client on contracts before 0.45.0**, whose schemas are closed, refuses a
   film's whole tree when a recorded cut in it is gone (`outside.hash` null,
   `takenAway`), an `EngineRecordRefusal` whose record is `cut-work`, and a
   `UnitSpace` for its `cited`.
@@ -253,7 +253,7 @@ Of a film's units, at the same addresses, since 0.11.0:
   what it says, and an operator can remove it.
 - An episode that another pins whole is changed, to that pin, by an edit of its
   cut, as by any file of it.
-- A reader of the contracts before 0.41.0 knows no `level: "episode"` in a
+- A reader of the contracts before 0.45.0 knows no `level: "episode"` in a
   cut's answer, nor an undo at an episode's address in a journal's page. It
   meets neither in a library whose episodes have no cut.
 - A file of the channel moved or renamed is missing from the cuts that name

@@ -11,7 +11,7 @@
 
 import * as path from "node:path";
 import * as fs from "./disk.mjs";
-import { CONTAINERS, EPISODES_CONTAINER, FILM_MANIFEST, projectKind } from "./layout.mjs";
+import { CONTAINERS, EPISODES_CONTAINER, FILM_MANIFEST, SELF, isLevelName, projectKind } from "./layout.mjs";
 import { temporaryFor } from "./write-temporary.mjs";
 import { CUT_PIECES_DIR, engineRecordAt, engineRecordIn, foldName, guardedName } from "./engine-records.mjs";
 import { askForPerson } from "./doors.mjs";
@@ -318,6 +318,35 @@ export function inUnitJournal(root, absolute) {
 }
 
 /**
+ * The channel or the series whose own file is at `key` below `levelDir`, a
+ * folder of the library at `root`: its reference, its folder, and the file's
+ * path in it. A file belongs to the deepest level that holds it, whichever
+ * level's route or tool names it, as its earlier contents do (`placeAt`); an
+ * episode's folder is an entry of its series, and a series' of its channel; one
+ * set aside (`_…`) is no level, and its files are those of the level it is in.
+ * Null for a file of an episode or a film, and for one in no channel.
+ */
+export async function ownerOf(root, levelDir, key) {
+  const at = path.resolve(levelDir, key);
+  let base = path.resolve(root);
+  // A folder of work of no library stands for one of its own (unit-outputs.mjs `whereUnitIs`): none of its folders is a channel.
+  if (base === path.resolve(levelDir)) return null;
+  let below = path.relative(base, at).split(path.sep);
+  if (below[0] === "..") {
+    base = await realPathOf(base);
+    below = path.relative(base, await entryPathOf(at)).split(path.sep);
+  }
+  const [channel, outer, series, inner, episode] = below;
+  if (below.length < 2 || !isLevelName(channel) || (await projectKindOf(base, channel)) === "film") return null;
+  const folds = await foldsCaseAt(path.join(base, channel));
+  const isContainer = (name, container) => name !== undefined && foldName(name, folds) === foldName(container, folds);
+  const own = (depth, ref) => ({ ref: { channel, series: SELF, episode: SELF, ...ref }, dir: path.join(base, ...below.slice(0, depth)), key: posixOf(below.slice(depth)) });
+  if (below.length <= 3 || !isContainer(outer, CONTAINERS.channel[0]) || !isLevelName(series)) return own(1, {});
+  if (below.length <= 5 || !isContainer(inner, CONTAINERS.channel[1]) || !isLevelName(episode)) return own(3, { series });
+  return null;
+}
+
+/**
  * Where a path of a level really is, and its one key (#251); null when it
  * leads out of the level. Two spellings of one file, or a link to it, have
  * one lock and one store of earlier contents: the store of the level that
@@ -340,13 +369,23 @@ export async function placeAt(root, levelDir, real, options = {}) {
   const own = { levelDir: level.dir, key };
   const library = { dir: await realPathOf(path.resolve(root)), folds: level.folds };
   const inLibrary = namesIn(library, real);
-  if (inLibrary === null || inLibrary.length === 0) return { real, key, lock, folds: level.folds, store: [own] };
+  if (inLibrary === null || inLibrary.length === 0) {
+    // A channel kept elsewhere, through a link: a file of its own, or of a series', has the one store its level has, as its lines are in that level's journal.
+    const owner = await ownerOf(root, levelDir, key);
+    const dir = owner && await realPathOf(owner.dir);
+    const store = dir && dir !== level.dir && real.startsWith(dir + path.sep) ? [{ levelDir: dir, key: posixOf(path.relative(dir, real).split(path.sep)) }, own] : [own];
+    return { real, key, lock, folds: level.folds, store };
+  }
   const parts = real.startsWith(library.dir + path.sep) ? real.slice(library.dir.length + 1).split(path.sep) : inLibrary;
   const depths = levelsHolding(await projectKindOf(library.dir, inLibrary[0]), inLibrary, level.folds).filter((depth) => depth < parts.length).reverse();
   const store = depths.map((depth) => ({ levelDir: path.join(library.dir, ...parts.slice(0, depth)), key: posixOf(parts.slice(depth)) }));
   // A level the layout does not place where the file is (a level's folder
   // reached through a link from elsewhere): its own store first, as before.
   const levelDepth = namesIn(library, level.dir)?.length;
+  // A folder of a channel's or a series' own (a channel's source): its files are the level's, kept in the level's one store, and what was kept in the folder's own before is read after it.
+  if (levelDepth !== undefined && depths[0] !== undefined && depths[0] < levelDepth && (await ownerOf(library.dir, level.dir, key))) {
+    return { real, key, lock, folds: level.folds, store: [...store, own] };
+  }
   if (levelDepth === undefined || depths[0] === undefined || depths[0] < levelDepth) {
     return { real, key, lock, folds: level.folds, store: [own, ...store.filter((place) => place.levelDir !== level.dir)] };
   }

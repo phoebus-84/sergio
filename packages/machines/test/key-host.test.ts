@@ -26,7 +26,7 @@ function recorder() {
   const asked: { host: string; auth: string | undefined }[] = [];
   const fetch: HttpClient = async (url, init) => {
     asked.push({ host: new URL(url).origin, auth: init.headers.Authorization });
-    return { status: 200, text: async () => '{"pods":[]}' };
+    return { status: 200, text: async () => '{"pods":[],"pagination":{"nextCursor":null,"hasNextPage":false}}' };
   };
   return { asked, fetch };
 }
@@ -238,7 +238,7 @@ function awsRecorder() {
   const calls: string[][] = [];
   const run: CommandRunner = async (_program, args) => {
     calls.push(args);
-    return { code: 0, stdout: "{}", stderr: "" };
+    return { code: 0, stdout: args.includes("describe-instances") ? '{"Reservations":[]}' : "{}", stderr: "" };
   };
   return { calls, run };
 }
@@ -402,7 +402,7 @@ test("aws: the CLI is not run for anything where a file of the start folder is n
   const ran: string[][] = [];
   const run: CommandRunner = async (command, args) => {
     ran.push([command, ...args]);
-    return { code: 0, stdout: "{}", stderr: "", timedOut: false };
+    return { code: 0, stdout: '{"Reservations":[]}', stderr: "", timedOut: false };
   };
   const aws = provisionerFor(CPU, { run, sleep: noSleep });
   await aws.list(CPU);

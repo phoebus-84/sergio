@@ -46,8 +46,9 @@ import { renameSync, statSync } from "node:fs";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { JOURNAL_RELATIVE_PATH, appendJournalEvent, parseJournal } from "./journal.mjs";
-import { episodePath } from "./layout.mjs";
-import { entryLockIn, entryPathOf, inUnitJournal, placeIn, realLevelOf, realPathOf, recordTouched } from "./file-place.mjs";
+import { SELF, episodePath } from "./layout.mjs";
+import { appendLevelEvent, levelItself } from "./level-journal.mjs";
+import { entryLockIn, entryPathOf, inUnitJournal, ownerOf, placeIn, realLevelOf, realPathOf, recordTouched } from "./file-place.mjs";
 import { NotRegularFile } from "./disk.mjs";
 import { isSettings, isUntouchedBy } from "./guarded-names.mjs";
 import { askForBudget, askForCut, askedFirst, refuseWhereGone } from "./doors.mjs";
@@ -91,11 +92,12 @@ function unitDir(root, ref) {
  * and `warn` is told which was lost.
  */
 export async function journalChange(root, ref, line, { writer = "gateway", warn, correlationId } = {}) {
-  const dir = unitDir(root, ref);
+  const level = unitDir(root, ref) === null ? await levelItself(root, ref) : null;
+  const dir = level ?? unitDir(root, ref);
   // A unit's journal folder changed through the file routes says nothing of
   // itself: a line about it would be written into the journal it replaced,
   // and offered an undo that could never hold.
-  if (dir && line.type === "file-changed" && [line.data.path, line.data.to].some((at) => at !== undefined && inUnitJournal(root, path.join(dir, at)))) {
+  if (dir && line.type === "file-changed" && [line.data.path, line.data.to].some((at) => at !== undefined && (level ? /^journal(?:\/|$)/i.test(at) : inUnitJournal(root, path.join(dir, at))))) {
     return false;
   }
   const what = `${line.type} of ${ref.channel}/${ref.series}/${ref.episode}`;
@@ -104,13 +106,14 @@ export async function journalChange(root, ref, line, { writer = "gateway", warn,
     return false;
   }
   try {
-    const written = await appendJournalEvent(dir, {
+    const event = {
       type: line.type,
       actor: line.data.origin === "human" ? "human" : writer,
       episode: { channel: ref.channel, series: ref.series, episode: ref.episode },
       data: { ...line.data },
       correlationId,
-    });
+    };
+    const written = level ? await appendLevelEvent(root, event.episode, event) : await appendJournalEvent(dir, event);
     if (!written) warn?.(`the ${what} could not be appended to its journal: the change stands, and the journal does not say it`);
     return written !== null;
   } catch (error) {
@@ -119,11 +122,33 @@ export async function journalChange(root, ref, line, { writer = "gateway", warn,
   }
 }
 
-/** Say a file's change in the unit's journal; nothing for a level that is no unit (a channel's, a series' own files). */
-async function say(history, data) {
+/** Say a file's change in the unit's journal; of a level that is none, in that of the channel or the series whose own file it is. */
+export async function say(history, data) {
   history.placed?.(data.path, history.unit, data.revision);
-  if (!history.unit) return;
-  await journalChange(history.root, history.unit, { type: "file-changed", data: { ...data, origin: history.origin } }, history);
+  const isUnit = history.unit && (history.unit.episode !== SELF || !(await levelItself(history.root, history.unit)));
+  const line = isUnit ? { ref: history.unit, data } : await levelLine(history, data);
+  if (line) await journalChange(history.root, line.ref, { type: "file-changed", data: { ...line.data, origin: history.origin } }, history);
+}
+
+/**
+ * The line of a change made at a channel's or a series' level: in the journal
+ * of the level the file belongs to, by its path there (`ownerOf`); null for a
+ * file of an episode, which no level around it says. What is moved from one
+ * level to another is said once, by the level that holds both.
+ */
+async function levelLine(history, data) {
+  const levelDir = history.levelDir ?? (history.unit ? await levelItself(history.root, history.unit) : null);
+  if (!levelDir) return null;
+  const from = await ownerOf(history.root, levelDir, data.path);
+  if (data.to === undefined) return from && { ref: from.ref, data: { ...data, path: from.key } };
+  const to = await ownerOf(history.root, levelDir, data.to);
+  if (!from && !to) return null;
+  if (from && to && from.dir === to.dir) return { ref: from.ref, data: { ...data, path: from.key, to: to.key } };
+  // Between two levels, one may be an episode: the outer of the two, or the level that was asked, holds both.
+  const holder = [from, to].find((one, i) => one && !path.relative(one.dir, path.resolve(levelDir, i === 0 ? data.to : data.path)).startsWith("..")) ?? await ownerOf(history.root, levelDir, "x");
+  if (!holder) return null;
+  const inHolder = (at) => path.relative(holder.dir, path.resolve(levelDir, at)).split(path.sep).join("/");
+  return { ref: holder.ref, data: { ...data, path: inHolder(data.path), to: inHolder(data.to) } };
 }
 
 // ── What a change is refused for ────────────────────────────────────────────
@@ -890,13 +915,35 @@ export async function changeTogether(history, changes, options) {
   return begunAgain(history, changes[0]?.path ?? "", (judging) => changeOnce(judging, changes, options));
 }
 
+/**
+ * Where a step made in the folder `levelDir` is written down, whose files the
+ * paths of its record name, by `keyOf`: in the folder itself; but for one of a
+ * channel's or a series' own (a channel's source), in the level it is of, as
+ * its history is, where the step is listed and finished.
+ */
+async function stepsHome(history, levelDir) {
+  const owner = history.unit ? null : await ownerOf(history.root, levelDir, "x");
+  if (owner && path.dirname(owner.key) !== ".") {
+    const [{ dir: level }, { dir: folder }] = [await realLevelOf(owner.dir), await realLevelOf(levelDir)];
+    const under = path.relative(level, folder).split(path.sep).join("/");
+    // One that a link takes out of the level is none of its folders.
+    if (under !== "" && under.split("/")[0] !== ".." && !path.isAbsolute(under)) {
+      // Whoever asked is told of the files as they named them.
+      const placed = history.placed && ((at, ...rest) => history.placed(path.posix.relative(under, at), ...rest));
+      return { dir: owner.dir, keyOf: (key) => `${under}/${key}`, history: { ...history, levelDir: owner.dir, placed } };
+    }
+  }
+  return { dir: levelDir, keyOf: (key) => key, history };
+}
+
 async function changeOnce(history, changes, { lines = [], what = "result" } = {}) {
   const levelDir = levelOf(history);
   if (!levelDir) return { outcome: "no-unit", path: changes[0]?.path ?? "" };
   const step = history.correlationId ?? newStepId();
   const asked = await placesOf(history, levelDir, changes);
   if (!Array.isArray(asked)) return asked;
-  const steps = await stepsLock(levelDir);
+  const home = await stepsHome(history, levelDir);
+  const steps = await stepsLock(home.dir);
   if (steps === null) return { outcome: "outside", path: "journal" };
   return withLeft(history, asked[0]?.named ?? "", [steps, ...asked.map(({ place }) => place.lock)], async (held, isHeld) => {
     const { refusal: no, make } = await judgedStep(history, levelDir, changes);
@@ -932,11 +979,11 @@ async function changeOnce(history, changes, { lines = [], what = "result" } = {}
       todo.push({ ...one, now, mode: there ? there.mode & 0o7777 : null, restored: put?.id ?? null });
     }
     // The lock on the unit's steps is ours, so nobody is at work on one: each that is there was left.
-    const { steps: others, unreadable } = await readSteps(levelDir);
+    const { steps: others, unreadable } = await readSteps(home.dir);
     const givenUp = [], kept = [];
     for (const left of others) {
-      const states = await statesOf(history.root, levelDir, left);
-      const isOver = left.files.some((file) => asked.some(({ place }) => place.key === file.path));
+      const states = await statesOf(history.root, home.dir, left);
+      const isOver = left.files.some((file) => asked.some(({ place }) => home.keyOf(place.key) === file.path));
       if (isOver && canBeFinished(states)) return { outcome: "unfinished", path: left.files[0].path, step: left.step };
       (isOver ? givenUp : kept).push({ left, states });
     }
@@ -951,10 +998,10 @@ async function changeOnce(history, changes, { lines = [], what = "result" } = {}
       }
       givenUp.push(one);
     }
-    const more = await locksToGiveUp(history, levelDir, givenUp, isHeld);
+    const more = await locksToGiveUp(history, home.dir, givenUp, isHeld);
     if (more) return more;
-    for (const one of givenUp) await giveUp({ ...history, correlationId: step }, levelDir, one);
-    await clearSteps(levelDir);
+    for (const one of givenUp) await giveUp({ ...home.history, correlationId: step }, home.dir, one);
+    await clearSteps(home.dir);
 
     const records = todo.map(({ put, target, place }) => ({ target, real: place.real, gone: put === null }));
     return withRecords(history, records, async (kept) => {
@@ -969,8 +1016,8 @@ async function changeOnce(history, changes, { lines = [], what = "result" } = {}
           if (put === null) continue;
           await makeReady(one, put.content ?? one.from);
         }
-        record.files = todo.map(({ place, now, revision, previous, restored, mode, ready }) => ({ path: place.key, from: now, to: revision, previous: previous?.id ?? null, restored, mode, ready }));
-        await writeStep(levelDir, record);
+        record.files = todo.map(({ place, now, revision, previous, restored, mode, ready }) => ({ path: home.keyOf(place.key), from: now, to: revision, previous: previous?.id ?? null, restored, mode, ready }));
+        await writeStep(home.dir, record);
         await takingFrom(history, goneOf(todo), () => holding(kept, () => make(() => putInPlace(history, levelDir, held, todo, made))));
       } catch (error) {
         const left = error instanceof RecordNotKept && error.isWritten ? [`${error.path} (its record could not be written)`] : [];
@@ -979,14 +1026,14 @@ async function changeOnce(history, changes, { lines = [], what = "result" } = {}
         await changed();
         // Written down still: what stayed is told, and the step can be finished.
         if (left.length > 0) throw new StepNotPutBack(left, error);
-        await dropStep(levelDir, step);
+        await dropStep(home.dir, step);
         throw await stoppedBy(error, held);
       }
-      await sayStep(history, record);
+      await sayStep(home.history, record);
       await changed();
       for (const { remove } of todo) await remove?.();
-      await dropStep(levelDir, step).catch((error) => history.warn?.(`the step ${step} is made, and its record could not be removed: ${error.message}`));
-      return { outcome: "changed", files: record.files.map(({ path: key, to, previous }) => ({ path: key, revision: to, previous })) };
+      await dropStep(home.dir, step).catch((error) => history.warn?.(`the step ${step} is made, and its record could not be removed: ${error.message}`));
+      return { outcome: "changed", files: todo.map(({ place, revision, previous }) => ({ path: place.key, revision, previous: previous?.id ?? null })) };
     });
   });
 }
@@ -1034,7 +1081,9 @@ async function giveUp(history, levelDir, { left, states, name }) {
   }
   const step = left?.step ?? name;
   await dropStep(levelDir, step);
-  if (history.unit) await journalChange(history.root, history.unit, { type: "step-dropped", data: { origin: history.origin, step } }, history);
+  // Made in a folder of a channel's or a series' own, it is of no unit: said where its files are.
+  const ref = history.unit ?? (await ownerOf(history.root, levelDir, "x"))?.ref;
+  if (ref) await journalChange(history.root, ref, { type: "step-dropped", data: { origin: history.origin, step } }, history);
 }
 
 /** A step that stopped, and could not be put back whole: `left`, what stayed of it. Said to whoever asked, whatever stopped it. */

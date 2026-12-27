@@ -394,7 +394,8 @@ stage's first).
 
 `journal.appended` (`unit`, `entry`, the whole line as
 `journal-event.schema.json` holds it) is said for each line appended to a
-unit's journal after the start, whoever wrote it: the gateway, the runtime,
+unit's journal, or to that of a channel's or a series' own files (`unit` is then
+`<channel>/_/_` or `<channel>/<series>/_`), after the start, whoever wrote it: the gateway, the runtime,
 the CLI or the agent's tools (#228). It is read from the file the watcher
 says changed, one reading of a journal at a time, from where the last one
 stopped: once per line, in the order of the lines, and a line still being
@@ -509,7 +510,8 @@ something else wrote into it meanwhile stays, named in `details.left`. On a styl
 could not be applied because the library was busy, the unit stays: `201`, with `style: null` and
 `styleNotApplied: { code, message }`, a sentence that says why and what to do. No route refuses
 a unit that is there whole. A channel and a
-series keep no journal; their making is said on the event stream,
+series are no units: their journal says the changes of their own files alone
+([below](#the-history-of-a-series-and-of-a-channel)) and starts empty; their making is said on the event stream,
 `workspace` `unit-created` with `{ kind, channel, series, unit }`.
 
 | Route | Answer |
@@ -532,7 +534,7 @@ film's routes. A name that is no unit's is `400 BAD_REQUEST`, `UNIT_NAME`
 | `POST …/episodes` | An episode, made once, as a channel and a series are: `EpisodeCreation`, `{ title, slug?, description?, request?, pipeline? }`. `slug` left out is made from the title; `request` is the words it is asked for with, written in `artifacts/episode-request.md`; `pipeline` is the text of its own `pipeline.yaml`, when it is not to run its series'. `201 EpisodeCreated`: `{ kind, channel, series, episode, createdFiles, styleNotApplied? }`, `episode` as the listing gives it, `styleNotApplied` when which style it reads could not be noted, the library being busy. `400 bad-slug` or `bad-input` with `details.field` (a field that is none of these, a title no name can be made of, a pipeline that is not found); `404 CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND`; `409 name-taken` (`takenBy`: `episode` or `folder`); `403 outside-library`; `500 write-failed`. Journaled in the episode as `unit-created`, said as `workspace` `unit-created` |
 | `GET` · `PUT …/episodes/:episode/manifest` | The episode's own record · `EpisodeManifestChange`, `{ set?: { title?, description? }, expectedHash? }`. Both answer `EpisodeManifestAnswer`: `{ unit, level, title, description, manifest, identity, problems, hash }`: what the listing calls it by, `episode.json` and `episode.yaml` whole, and in `problems` each file that is `missing`, `unreadable` or `differs` from `episode.json`. A change is written in every file that says the title or the description (`episode.json`, `episode.yaml`, `.workspace/metadata.json`), making those missing that have some of it to say; a title nobody gave stays missing; with `expectedHash`, only when none of the three moved since, else `409 revision-conflict` and nothing written. `422 bad-manifest` for an `episode.json` that does not parse. Journaled as `manifest-changed`, said as `pipeline` `unit.manifest-changed`, when what the episode is called or about changed; like a film's manifest, what was there is not kept, and its entry has no `undo` |
 | `GET …/waiting` | `SeriesWaiting`: `{ channel, series, waiting, next, episodesRead, unread }`: each stage of each episode that waits for a person, by the episodes' names, with `unit`, `ref`, `kind`, `source`, `since`, `stage` (as the status route gives it to the caller, `reviewOf` with it), `request` and `rejection`. `kind`, the same whoever asks: `review`; `attendance` (only a person may take it, stale or not, and no other stage comes first); `holder` (a person has claimed it); `retry-limit`; `budget`. A layout sheet to sign is a `review` with `source: "files"`; so is an episode's spec asked, sent back or changed since (`stage.review`), whose `since` is when it was asked or sent back, null otherwise. `limit` 1 to 200, 50 by default; `after`, what `next` named: a call reads at most 200 episodes, so a short page can have a `next`. `review.requested`, `review.answered`, `review.invalidated` and the stages' events say when to ask again |
-| `GET …/journal` | `SeriesJournal`: `{ channel, series, entries, earlier, unread, malformed, unfinished }`: the episodes' journals as one list, newest first by event id, paged and with `undo` as a film's; `limit`, `before`, `type` and `correlationId` |
+| `GET …/journal` | `SeriesJournal`: `{ channel, series, entries, earlier, unread, malformed, unfinished }`: the journal of the series' own files and its episodes' as one list, newest first by event id, each entry with its `unit` and `level` (`<channel>/<series>/_` and `series` for the series itself), paged and with `undo` as a film's; `limit`, `before`, `type` and `correlationId`; `own=true` for the series' own lines alone |
 
 ### Films (authenticated)
 
@@ -632,7 +634,7 @@ absent when it was signed. One that has neither is lost for good.
 film's, with `limit`, `before` and `earlier` as without it (and with `type`, on a
 unit's): a step of thousands of files is shown, or undone, without paging the
 journal around it. A unit's journal asked so has `elsewhere`: the other journals
-of its film, or of its channel, that hold events of the step, each `{ unit,
+of its film, or of its channel's episodes, that hold events of the step, each `{ unit,
 level, events }` (`events` null when that journal cannot be read). A shot's run
 has its spends on its film's ledger, for one. Ask them with the same
 `correlationId`; a film's own journal route has them all in one list.
@@ -648,6 +650,47 @@ turn, undone the same way, which does the first again (ADR-0084). Each
 request is guarded by itself: one refused `409` leaves the others as they are.
 `POST {unit}/generations/undo` undoes a step whole or not at all
 ([below](#choosing-a-result-and-undoing-a-step-operator-only)).
+
+#### The history of a series and of a channel
+
+A series and a channel keep the history of their **own** files, those of none
+of their episodes ([ADR-0118](../../../docs/adr/0118-a-series-and-a-channel-have-a-history-of-their-own-files.md)),
+in a journal and a store like a unit's. In a line, an entry and an event the
+channel itself is `<channel>/_/_` and the series itself `<channel>/<series>/_`.
+Neither is a unit: the unit's address with those names is refused `400` as
+before, and their journal takes `file-changed`, `step-undone`, `step-dropped` and
+`space-freed` lines, never a spend's, a run's or a stage's.
+
+| Route | |
+|---|---|
+| `GET /api/channels/:channel/series/:series/journal` | `SeriesJournal`: the series' own lines and its episodes'. `own=true`: its own |
+| `GET /api/channels/:channel/journal` | `ChannelJournal`: `{ channel, entries, earlier, unread, malformed, unfinished }`: the channel's own lines, its series' and their episodes'. `own=true`: its own. The query is the series' |
+| `POST {level}/generations/undo` · `finish` · `drop` | A step of the level's own files, as a [unit's](#choosing-a-result-and-undoing-a-step-operator-only) |
+| `GET {level}/space` · `POST {level}/space/free` | The level's own files and all below it, as a [film's](#the-space-a-unit-takes-authenticated) |
+
+`{level}` is `/api/channels/:channel/series/:series` or `/api/channels/:channel`.
+An entry's `undo` is a request at the address of the entry's own `unit`: one of
+the series' changes the series' own files alone. A step asked at a series or a
+channel is one of its own journal, so an episode's is `404 STEP_NOT_FOUND` there.
+A film named so is `404`: it has its own routes.
+
+`sections: true` at a level frees the files of the sections of every episode below
+it, but for those being made. One that a cut cites is not kept, there or at an
+episode: `citedByCut` is null, since the engine does not read an episode's cut yet.
+
+A file belongs to the deepest level that holds it, whichever route or tool names
+it: a series' file written through the channel's routes is in the series'
+journal, by its path there; a file of a channel's source is the channel's; an episode's
+through its series' or its channel's is in no journal, as before. An episode's
+folder is an entry of its series, and a series' of its channel: renaming,
+setting aside or deleting one is a line of the level above, and its own history
+goes with the folder. A file moved from one level to another is one line, of
+the level that holds both places.
+
+A level with no journal has an empty history, and the first change of a file of
+its own makes it. Where something else is in its place (a link, a pipe, a
+folder), it is neither opened nor written: a change is made all the same, and
+the level is in `unread`. An episode's `elsewhere` does not name these journals.
 
 Making a film, a scene or a shot answers `201` with `FilmCreated`,
 `SceneCreated` or `ShotCreated` of `film-units.schema.json` (#196): `{ level,
@@ -855,7 +898,8 @@ restored from, and never written again.
 When the level is a unit's folder (an episode; a film or a scene through the
 channel's and the series' routes; a shot), each change made through these
 routes and `…/file/*` appends a `file-changed` line to that unit's journal
-(#229, ADR-0070): `change` (`created`, `written`, `uploaded`, `moved`,
+(#229, ADR-0070); one of a channel's or a series' own files to the
+[level's](#the-history-of-a-series-and-of-a-channel): `change` (`created`, `written`, `uploaded`, `moved`,
 `deleted`, `restored`), `path` from the unit's folder, `kind`, `to` for a
 move, `revision` when a file was written, `previous` (the id of the earlier
 content kept, which `{level}/revisions/restore` takes; null when none was),
@@ -1885,7 +1929,10 @@ hand ([ADR-0094](../../../docs/adr/0094-a-person-frees-the-space-of-what-is-kept
 body and the refusal have a schema in `@studio/contracts`, `unit-space.schema.json`,
 held with `validateUnitSpace`. `{unit}` is
 `/api/channels/:channel/series/:series/episodes/:episode`; a film is with its scenes
-and their shots, a scene with its shots.
+and their shots, a scene with its shots. `{unit}` is also a series' address or a
+channel's (`/api/channels/:channel/series/:series`, `/api/channels/:channel`): its own
+files, `level` `series` or `channel`, with everything below it, and the line of what is
+freed is in its own journal.
 
 | Route | Body | Answer |
 |---|---|---|
@@ -2095,6 +2142,7 @@ journal, the records and the kept versions, so it is the same after a restart.
 | `POST {unit}/generations/finish` | `{ step }` | `StepFinished`: `{ step, files }` |
 | `POST {unit}/generations/drop` | `{ step }` | `StepDropped`: `{ step, files: [{ path, state }] }` |
 
+The last three are also at a series' address and a channel's, for a step of its own files.
 Each is one step of the history (ADR-0106): every file or none, each change with its line in the
 journal under the `step` answered, and a line that says what it was, `result-chosen` or `step-undone`; a step dropped has one too, `step-dropped`.
 

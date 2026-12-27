@@ -26,22 +26,21 @@
 
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { JOURNAL_PAGE_LIMIT, validateJournalAnswer } from "@studio/contracts/src/journal-answers.mjs";
-import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
-import { placeAt, realPathOf } from "@studio/contracts/src/file-place.mjs";
+import { ownerOf, placeAt, realPathOf } from "@studio/contracts/src/file-place.mjs";
 import { noLongerKept, revisionFile } from "@studio/contracts/src/file-revisions.mjs";
 import { EngineFolderRefused } from "@studio/contracts/src/engine-folder.mjs";
 import { EPISODES_CONTAINER, SERIES_CONTAINER, unitLevel } from "@studio/contracts/src/layout.mjs";
 import type {
   CutStepStanding, FilmJournal, FilmJournalEntry, FilmJournalQuery, JournalErrorCode, JournalQuery, NoLongerKept, StepElsewhere, Undo, UnitJournal,
 } from "@studio/contracts/bindings/ts/journal-answers.ts";
-import type { UnitLevel } from "@studio/contracts/bindings/ts/agent-session.ts";
 import { CUT_HISTORY_KEPT, FilmError, cutHistory, isAgentsToTake, existingUnitDir, filmUnit, listScenes, listShots, readCut, revisionOf, sceneUnit, shotUnit, unitOf, type CutHistory } from "@studio/film";
 import { isName, unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
 import { JournalReader, JournalReplaced, JournalUnreadable, begunAgain, type JournalEvent, type JournalIndex, type JournalLine, type ScannedLine } from "../journal/reader.js";
 import { refuse as refuseInOneShape } from "../errors/index.js";
 import { originOf } from "../journal/edits.js";
+import { addressOf, historyFolder, isOwnLevel, journalFile, levelNamed } from "../journal/levels.js";
 import type { Origin } from "@studio/contracts/bindings/ts/journal-event.ts";
 import { unfinishedAmong, unfinishedOf } from "../generations/unfinished.js";
 
@@ -81,9 +80,10 @@ const unitRoute = (ref: UnitRef) =>
  * left it, or, for one put where nothing was, taken away again; the take a stage stood on before (`take-selected` with
  * `previous`), selected while the event's take is still the one. A cut's
  * step is offered by `undoNow`, which reads where the cut stands (ADR-0112);
- * nothing for anything else.
+ * nothing for anything else. `address`: where its routes are, of a channel's or
+ * a series' own files, which are no unit's.
  */
-export function undoOf(ref: UnitRef, event: JournalEvent): Undo | null {
+export function undoOf(ref: UnitRef, event: JournalEvent, address = unitRoute(ref)): Undo | null {
   const data = event.data as Record<string, unknown>;
   if (event.type === "file-changed") {
     if (typeof data.path !== "string") return null;
@@ -94,7 +94,7 @@ export function undoOf(ref: UnitRef, event: JournalEvent): Undo | null {
       return {
         kind: "delete",
         method: "DELETE",
-        path: `${unitRoute(ref)}/files?path=${segment(data.path)}&expectedRevision=${data.revision}`,
+        path: `${address}/files?path=${segment(data.path)}&expectedRevision=${data.revision}`,
         body: null,
       };
     }
@@ -106,7 +106,7 @@ export function undoOf(ref: UnitRef, event: JournalEvent): Undo | null {
     return {
       kind: "restore",
       method: "POST",
-      path: `${unitRoute(ref)}/revisions/restore`,
+      path: `${address}/revisions/restore`,
       body: {
         path: data.path,
         id: data.previous,
@@ -127,7 +127,7 @@ export function undoOf(ref: UnitRef, event: JournalEvent): Undo | null {
     return {
       kind: "select",
       method: "POST",
-      path: `${unitRoute(ref)}/stages/${segment(stageId)}/select`,
+      path: `${address}/stages/${segment(stageId)}/select`,
       body: { attempt: previous as number, expected: attemptNumber as number },
     };
   }
@@ -189,11 +189,13 @@ function cutStepNow(root: string, ref: UnitRef, event: JournalEvent, cuts: CutsN
  */
 async function undoNow(root: string, ref: UnitRef, event: JournalEvent, asker: Origin, cuts: CutsNow = new Map()): Promise<{ undo: Undo | null; noLongerKept: NoLongerKept | null; cutStep: CutStepStanding | null }> {
   if (event.type === "cut-changed") return { noLongerKept: null, ...cutStepNow(root, ref, event, cuts, asker) };
-  const undo = undoOf(ref, event);
+  const undo = undoOf(ref, event, addressOf(root, ref));
   const as = (now: Undo | null) => ({ undo: now, noLongerKept: null, cutStep: null });
   if (!undo || event.type !== "file-changed") return as(undo);
-  const folder = unitFolder(root, ref);
+  const folder = historyFolder(root, ref);
   if (!folder) return as(undo);
+  // A level's own files alone are its to put back, whatever a line says.
+  if (isOwnLevel(levelNamed(root, ref)) && (await ownerOf(root, folder, String((event.data as { path?: unknown }).path)))?.dir !== resolve(folder)) return as(null);
   const unit = await realPathOf(folder);
   const file = join(unit, String((event.data as { path?: unknown }).path));
   if ((await realPathOf(file)) !== file) return as(null);
@@ -447,12 +449,12 @@ async function unitsBeside(root: string, ref: UnitRef): Promise<UnitRef[]> {
 }
 
 /** A unit's journal as it is now; null when the unit has none, or is not there. */
-function journalNow(reader: JournalReader, root: string, ref: UnitRef): Promise<JournalIndex | null> {
-  const dir = unitFolder(root, ref);
-  return dir === null ? Promise.resolve(null) : reader.current(join(dir, JOURNAL_RELATIVE_PATH));
+async function journalNow(reader: JournalReader, root: string, ref: UnitRef): Promise<JournalIndex | null> {
+  const file = await journalFile(root, ref);
+  return file === null ? null : reader.current(file);
 }
 
-/** The journals of several units as one list: a film's, its scenes' and its shots' (#189), or a series' episodes' (ADR-0098). */
+/** The journals of several units as one list: a film's, its scenes' and its shots' (#189), or a channel's or a series' own with those below it (ADR-0098). */
 export type MergedJournal = Pick<FilmJournal, "entries" | "earlier" | "unread" | "malformed" | "unfinished">;
 
 /**
@@ -552,7 +554,7 @@ async function mergeOnce(
     const event = events.get(`${unit}:${at}`);
     if (!event) continue;
     const ref = read[unit]!.ref;
-    const entry: FilmJournalEntry = { unit: unitKeyOf(ref), level: unitLevel(root, ref) as UnitLevel, event, ...(await undoNow(root, ref, event, asker, cuts)) };
+    const entry: FilmJournalEntry = { unit: unitKeyOf(ref), level: levelNamed(root, ref), event, ...(await undoNow(root, ref, event, asker, cuts)) };
     answer.entries.push(entry);
   }
   const oldest = page.at(-1);
@@ -593,7 +595,7 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
         if (!(error instanceof JournalUnreadable)) throw error;
         events = null;
       }
-      if (events !== 0) found.push({ unit: unitKeyOf(unit), level: unitLevel(root, unit) as UnitLevel, events });
+      if (events !== 0) found.push({ unit: unitKeyOf(unit), level: levelNamed(root, unit), events });
     }
     return found;
   };

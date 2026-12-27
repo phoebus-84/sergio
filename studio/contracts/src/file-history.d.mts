@@ -13,7 +13,7 @@ import type { RecordHit } from "./file-place.mjs";
 export interface FileHistory {
   /** The library's root. */
   root: string;
-  /** The unit whose journal says the change; null for a level that is none (a channel's, a series' own files), whose change is kept and not journaled. */
+  /** The unit whose journal says the change; null for a level that is none, whose change is said in the journal of the channel or the series the file belongs to. A channel itself (`<channel>/_/_`) and a series itself (`<channel>/<series>/_`) are named for a step of their own files (generation-results.mjs). */
   unit: EpisodeRef | null;
   /** The folder the paths are in; the unit's own by default. */
   levelDir?: string;
@@ -290,6 +290,9 @@ export declare function moveFile<R = never>(history: FileHistory, move: {
 
 /** Put back what a delete killed midway left at `hidden` (a `.sergio-removing` name); false, never waiting, while a change of it is under way, or when its name does not say whose it is. */
 export declare function putBackLeft(history: FileHistory, hidden: string): Promise<boolean>;
+
+/** Say a file's change, by its path in the level, in the unit's journal; or, at a level that is none, in that of the channel or the series whose own file it is (file-place.mjs `ownerOf`), and in none for an episode's. */
+export declare function say(history: FileHistory, data: Omit<FileChangedData, "origin">): Promise<void>;
 
 /** Append one line about a change made through the gateway or a tool to the unit's journal: after the change, never instead of it. Never throws. */
 export declare function journalChange(

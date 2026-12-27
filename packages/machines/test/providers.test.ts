@@ -180,10 +180,10 @@ test("aws: on-demand uses the declared price and lets AWS pick the zone; stop te
   assert.equal(ec2.instances.get(started.id)!.state, "terminated");
   assert.ok(ec2.calls.some((c) => c[2] === "wait" && c[3] === "instance-terminated"));
   assert.deepEqual(await p.list(spec), []);
-  // an id AWS no longer knows, started long ago, is gone at the first answer, not an error
+  // an id AWS no longer knows, started long ago, is gone at the first answer to each, not an error: EC2's "not found" to a terminate is not enough
   const before = ec2.calls.length;
-  await p.stop({ id: "i-0999", region: "eu-north-1", started: "2026-01-01T00:00:00Z" }, spec);
-  assert.equal(ec2.calls.length - before, 1);
+  await p.stop({ id: "i-0999", region: "eu-north-1", started: "2026-01-01T00:00:00Z", account: ec2.account, credential: "studio" }, spec);
+  assert.deepEqual(ec2.calls.slice(before).map((c) => c[2]), ["terminate-instances", "get-caller-identity", "describe-instances"]);
 });
 
 test("runpod: a lease that cannot be written still deletes the pod", async () => {
@@ -242,8 +242,8 @@ test("runpod: a pod is stopped through the API it was created at; a 404 counts a
   await p.stop({ id: a.id, endpoint: a.endpoint! }, moved);
   assert.equal(rp.pods.get(a.id)!.deleted, true);
   // a pod already gone: 404, and the list does not show it
-  await p.stop({ id: a.id, endpoint: a.endpoint! }, GPU);
-  await p.stop({ id: "pod-never", endpoint: RUNPOD_BASE }, GPU);
+  await p.stop(a, GPU);
+  await p.stop({ id: "pod-never", endpoint: RUNPOD_BASE, account: a.account! }, GPU);
 });
 
 test("runpod: the key is only sent over https; an http api is refused by the file and at the call", async () => {
@@ -260,7 +260,7 @@ test("runpod: the key goes to the API the operator named in the environment, and
   assert.deepEqual(checkProvision({ provider: "runpod", gpuTypes: ["X"], image: "x", diskGb: 20, maxPerHour: 1, api }, "m", BUILT_IN_PROVIDERS), []);
   const asked: { url: string; redirect: string | undefined }[] = [];
   const at = (status: number, location?: string) => runpodProvisioner({
-    fetch: async (url, init) => { asked.push({ url, redirect: init.redirect }); return { status, headers: new Headers(location ? { location } : {}), text: async () => (status === 200 ? '{"pods":[]}' : "") }; },
+    fetch: async (url, init) => { asked.push({ url, redirect: init.redirect }); return { status, headers: new Headers(location ? { location } : {}), text: async () => (status === 200 ? '{"pods":[],"pagination":{"nextCursor":null,"hasNextPage":false}}' : "") }; },
     env: { ...env, RUNPOD_API_BASE_URL: api }, sleep: noSleep,
   });
   // Stopped at the host its lease recorded, whatever the file says now.
@@ -291,7 +291,7 @@ test("aws: NotFound right after a launch is EC2 catching up, not gone: asked aga
   assert.equal(ec2.instances.get(second.id)!.state, "terminated");
   // never seen for the whole grace: gone
   slept = 0;
-  await p.stop({ id: "i-0lost", region: "eu-north-1" }, CPU);
+  await p.stop({ id: "i-0lost", region: "eu-north-1", account: ec2.account }, CPU);
   assert.equal(ec2.calls.filter((c) => c[2] === "terminate-instances" && c[4] === "i-0lost").length, 12, "asked for two minutes, every 10 s");
   assert.equal(slept, 11);
 });

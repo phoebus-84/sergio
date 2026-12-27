@@ -25,6 +25,8 @@ import * as path from "node:path";
 /** One for the process, however many copies of this module are loaded in it (built packages, and a test's own). */
 const shared = (globalThis[Symbol.for("@studio/contracts/write-ledger")] ??= {
   asked: new AsyncLocalStorage(),
+  /** What keeps each file before it is written, where the history has it kept (kept-in-one-go.mjs). */
+  keeping: new AsyncLocalStorage(),
   /** The files being made, by a request that reports them once they are, with how many make each. */
   making: new Map(),
 });
@@ -32,6 +34,11 @@ const shared = (globalThis[Symbol.for("@studio/contracts/write-ledger")] ??= {
 /** Run `work`, and all it starts, with `ledger` told of what it writes: `{ open(file), text(file, size), add(entry) }`. */
 export function withLedger(ledger, work) {
   return shared.asked.run(ledger, work);
+}
+
+/** Run `work` with `keep` called, at once, with the files it is about to write, replace or remove, before each is: one that throws leaves them as they are. */
+export function withKeeping(keep, work) {
+  return shared.keeping.run(keep, work);
 }
 
 /** A path as the file system has it, no link followed at its end. */
@@ -79,6 +86,7 @@ const listed = (files) => [...new Set((Array.isArray(files) ? files : [files]).m
  * are. A work that throws has written what it has written.
  */
 export function reportWrite(files, work) {
+  shared.keeping.getStore()?.(listed(files));
   const told = shared.asked.getStore() ? ledgerOf(listed(files)) : null;
   if (!told) return work();
   const { ledger, over } = told;

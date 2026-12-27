@@ -82,10 +82,16 @@ export function agentsProcess() {
 }
 
 /** Run `work` as asked by `by`, through `entry` (a route, a tool), of the places `touches`, when they are known, or those of what it is part of; what writes finds the look that `atTheDoors` took. */
-export function askedThrough({ by, entry, touches = shared.here.getStore()?.touches }, work) {
+export function askedThrough({ by, entry, touches = shared.here.getStore()?.touches, step, writer }, work) {
   // Nobody is held to nothing: only the engine's own work is nobody's, and it is held to its store (`enginesOwn`).
   if (by !== "human" && by !== "agent") throw new Error(`who asked for ${entry} was not said, a person or the agent: nothing was done. It is a fault of the engine's, to be reported`);
-  return shared.here.run({ by, entry, touches, look: null, store: shared.here.getStore()?.store }, work);
+  return shared.here.run({ by, entry, touches, step, writer, look: null, store: shared.here.getStore()?.store }, work);
+}
+
+/** Who asked for what is being served, the step it is, and who writes its lines when a person did not ask: for what is written in one go and said in the history after. */
+export function whoAsks() {
+  const here = shared.here.getStore();
+  return { origin: here?.by ?? shared.by ?? "agent", step: here?.step, writer: here?.writer };
 }
 
 /** The library that what is being served has looked at; undefined where it has not. */
@@ -106,7 +112,7 @@ export async function atTheDoors(root, work) {
   const look = await guardedNames(root, null, null, { touches: by === "agent" ? undefined : here?.touches });
   // What is served goes on with it too.
   if (here) Object.assign(here, { look, seen, moves, folder });
-  return shared.here.run({ by, entry: here?.entry, touches: here?.touches, look, seen, moves, folder, store: here?.store, outer: here }, work);
+  return shared.here.run({ by, entry: here?.entry, touches: here?.touches, step: here?.step, writer: here?.writer, look, seen, moves, folder, store: here?.store, outer: here }, work);
 }
 
 /** How often the library is looked at for a work done in one go; a test may give its own. */
