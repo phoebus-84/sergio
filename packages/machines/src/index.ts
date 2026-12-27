@@ -23,7 +23,7 @@ export { backstopCommand, RUNPOD_API, RUNPOD_API_ENV, RUNPOD_IMAGE_PLACE, RUNPOD
 export { aws, AWS_BASE_IMAGE, awsArguments, awsProvisioner, type AwsProvision } from "./providers/aws.js";
 export {
   defaultPublicKey, forgetLease, knownHostsFile, leftovers, readLeases, rentedExists, rentedMachine, startRented, stopOpenLeases, stopRented, withRentedMachine,
-  type ClosedLease, type Lease, type LeaseOptions, type Leftovers, type Rented, type RentedSession, type RentOptions, type SignalSource, type StopReport, type WithRentedOptions,
+  type ClosedLease, type Lease, type LeaseOptions, type Leftovers, type Rented, type RentedSession, type RentOptions, type Seen, type SignalSource, type StopReport, type WithRentedOptions,
 } from "./lease.js";
 export {
   ESTIMATES_FILE, EXECUTOR_KINDS, KEPT_RUNS, median, parseEstimates, planBatch, profileProblems, profilesFor, readEstimates, readMeasurements, recordMeasurement, shareUnits,

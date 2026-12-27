@@ -118,6 +118,19 @@ A machine left running is a bug, and every way it could happen has an answer:
 - A machine a run could not show deleted keeps its reservation open, counted against the budget, named in its
   lease. A stop whose ledger could not be written is kept in `.render/unsettled` until it is settled.
 
+- (2026-12-27) **Only a whole answer of the provider's says that a machine is gone.** An answer that is not what the
+  provider documents (no list where one is due, an error body, a page cut short, a proxy's page, nothing, a rate
+  limit, no answer in time) is "not known", for every reader of it: the lease stays, nothing is settled, and the
+  command says so and exits 1. An absence counts only where the list is known whole (RunPod: read to its last page,
+  and asked only after the pod itself answered 404), or where the provider, asked by the machine's id, says it has
+  none (AWS). That an account does not have a machine counts only when it is the machine's own: the one its lease
+  names, or, where the lease names none, the one that took its delete; so too the region, on AWS. The list of
+  machines says one gone only when the whole list it read is of that account, address and region, does not have its
+  id, and the machine is over two minutes old. A form of answer the engine does not know so leaves a machine said to
+  cost, never one said gone. The way out is a person's: `sergio machines gone` closes the lease on their word, and
+  the ledger's line keeps that it was theirs, its cost an estimate. It refuses only where a whole answer of the
+  provider's says that the machine is there: it is read, and not ended, or the whole list has its id.
+
 ### The operator's maintenance is the operator's command
 
 Listing and stopping leases, settling leftovers and building or deleting prepared images are the installation's
@@ -134,7 +147,7 @@ sergio machines delete-retired <machine> [--include-kept]
                                              delete the retired images this computer built that still bill
 ```
 
-Each takes `--json`. Exit 0 when done, 1 on an error (said on stderr), 2 for a usage error or a build that waits
+Each takes `--json`. Exit 0 when done, 1 on an error (said on stderr) or a list a provider did not answer whole, 2 for a usage error or a build that waits
 for the operator's cap (nothing started). Each lease records the process that rented it, so the list says whether
 a lease is held by a live run, left, or may be left. Ctrl-C during `build-image` stops the builder as the tools do
 when their process ends; during `stop` the delete under way is waited for, and a second Ctrl-C leaves at once,
