@@ -9,7 +9,9 @@
 //                            would go, or, for the operator alone, the drop
 //
 // `{unit}` is /api/channels/:channel/series/:series/episodes/:episode, an
-// episode or a film's unit with `_` for a level itself. What is kept, what
+// episode or a film's unit with `_` for a level itself; or a series' address, or
+// a channel's, for its own files and all that is below it. A film's, by those,
+// is not there: it has its unit's. What is kept, what
 // goes and why is contracts unit-space.mjs's: here is who asks. What is
 // dropped cannot be brought back, so the drop takes the operator key, as the
 // agent's model does (ADR-0078); measuring and the dry run take either.
@@ -21,6 +23,7 @@ import { RecordUnreadable } from "@studio/contracts/src/kept-pointers.mjs";
 import { FreeingUnderWay, LinkUntold, UnitElsewhere, freeSpace, unitSpace } from "@studio/contracts/src/unit-space.mjs";
 import { validateUnitSpace } from "@studio/contracts/src/unit-space-answers.mjs";
 import type { SpaceErrorCode, SpaceFreed, SpaceFreeRequest, UnitSpace } from "../contracts/types.js";
+import { SELF, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { isName, unitKeyOf, type UnitRef } from "../agent/session-record.js";
 import { ErrorCode, GatewayError, refuse as refuseInOneShape } from "../errors/index.js";
 import { originOf, stepOf } from "../journal/edits.js";
@@ -32,9 +35,11 @@ export interface SpaceRouteOptions {
   now?: () => number;
 }
 
-const UNIT = "/api/channels/:channel/series/:series/episodes/:episode";
+const CHANNEL = "/api/channels/:channel";
+const SERIES = `${CHANNEL}/series/:series`;
+const UNIT = `${SERIES}/episodes/:episode`;
 
-type UnitParams = { channel: string; series: string; episode: string };
+type UnitParams = { channel: string; series?: string; episode?: string };
 
 const refuse = (reply: FastifyReply, status: number, error: SpaceErrorCode, message: string, details?: Record<string, unknown>) =>
   refuseInOneShape(reply, status, error, message, details);
@@ -50,27 +55,30 @@ export function registerSpaceRoutes(app: FastifyInstance, { root, now }: SpaceRo
   const stopping = new AbortController();
   const underWay = new Set<Promise<unknown>>();
 
-  /** The unit the route names, or null with the refusal sent. */
+  /** The unit the route names, or, by an address with no episode, the series or the channel itself; null with the refusal sent. */
   const unitOf = ({ channel, series, episode }: UnitParams, reply: FastifyReply): UnitRef | null => {
-    const ref = { channel, series, episode };
-    if (![channel, series, episode].every(isName)) {
+    const ref = { channel, series: series ?? SELF, episode: episode ?? SELF };
+    if (series !== undefined && episode === undefined) seriesPath(root, channel, series); // `_` is the name of no series, and stands for no channel
+    if (![ref.channel, ref.series, ref.episode].every(isName)) {
       refuse(reply, 400, "BAD_REQUEST", "A unit is named by three folder names: channel, series, episode.");
       return null;
     }
     return ref; // whether it is there is asked with the rest: here it would hold the thread for as long as its disk takes
   };
+  /** What an address names: a unit, or a level itself. */
+  const asOf = ({ episode }: UnitParams) => (episode === undefined ? "level" : "unit") as "level" | "unit";
   const gone = (reply: FastifyReply, ref: UnitRef) => refuse(reply, 404, "UNIT_NOT_FOUND", `There is no unit ${unitKeyOf(ref)} in the library.`);
 
-  app.get<{ Params: UnitParams }>(`${UNIT}/space`, {
+  for (const address of [UNIT, SERIES, CHANNEL]) app.get<{ Params: UnitParams }>(`${address}/space`, {
     schema: { description: "What a unit and every unit below it take on disk beside their files (kept versions, previews, the media index, the files' proxies and what is measured of them, the files of an episode's sections, the turns' records), and whether each can be made again: UnitSpace in unit-space.schema.json.", tags: ["workspace"] } as never,
   }, async (request, reply) => {
     const ref = unitOf(request.params, reply);
     if (!ref) return reply;
-    const answer: UnitSpace | null = await unitSpace(root, ref);
+    const answer: UnitSpace | null = await unitSpace(root, ref, { as: asOf(request.params) });
     return answer ?? gone(reply, ref);
   });
 
-  app.post<{ Params: UnitParams; Body: unknown }>(`${UNIT}/space/free`, {
+  for (const address of [UNIT, SERIES, CHANNEL]) app.post<{ Params: UnitParams; Body: unknown }>(`${address}/space/free`, {
     schema: { description: "Free space of a unit and every unit below it: { dryRun, olderThanDays?, keepLast?, keptVersions?, previews?, mediaIndex?, proxies?, mediaMeasures?, sections? } (SpaceFreeRequest in unit-space.schema.json), answered SpaceFreed. With dryRun true, what the same request would drop, to either credential; the drop itself is the operator's only, and cannot be undone. 409 FILE_BUSY while space of the same channel or film is being freed.", tags: ["workspace"] } as never,
   }, async (request, reply) => {
     const found = validateUnitSpace("SpaceFreeRequest", request.body ?? null);
@@ -87,7 +95,7 @@ export function registerSpaceRoutes(app: FastifyInstance, { root, now }: SpaceRo
     const left = new AbortController();
     if (asked.dryRun) reply.raw.once("close", () => { if (!reply.raw.writableEnded) left.abort(); });
     const freeing = freeSpace(root, ref, asked, {
-      origin: originOf(request), correlationId: stepOf(request), parseYaml, removeMediaIndex,
+      as: asOf(request.params), origin: originOf(request), correlationId: stepOf(request), parseYaml, removeMediaIndex,
       signal: asked.dryRun ? AbortSignal.any([stopping.signal, left.signal]) : stopping.signal,
       warn: (message) => request.log.warn(message), ...(now ? { now } : {}),
     });

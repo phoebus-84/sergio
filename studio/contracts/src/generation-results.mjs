@@ -18,11 +18,12 @@ import * as path from "node:path";
 import { createInterface } from "node:readline";
 import { changeTogether, finishStep as finish, giveUpStep, stepsEnded } from "./file-history.mjs";
 import { isNameHeld } from "./file-locks.mjs";
-import { placeIn } from "./file-place.mjs";
+import { ownerOf, placeIn } from "./file-place.mjs";
 import { keptIdsOf, revisionFile, revisionOfFile } from "./file-revisions.mjs";
 import { PROMPTS_DIR, assetOfFile, assetOfRecord, kindOfAsset, runName } from "./generation-assets.mjs";
 import { JOURNAL_RELATIVE_PATH, ulid } from "./journal.mjs";
 import { episodePath } from "./layout.mjs";
+import { levelItself, levelJournal } from "./level-journal.mjs";
 import { guardPath } from "./path-guard.mjs";
 import { stepsLock, unfinishedSteps } from "./step-record.mjs";
 
@@ -253,6 +254,20 @@ async function choose(history, { asset, run, result = 1, expected, makes, alongs
   return changed.outcome === "changed" ? { ...changed, outcome: "chosen", step, path: first.path, revision: first.revision, ...(more?.said ? { said: more.said } : {}) } : { ...await told(dir, changed), ...(changed.outcome === "stale" && more?.changes.some((one) => one.path === changed.path) ? { along: true } : {}) };
 }
 
+/**
+ * The folder whose steps a history is of: a unit's, or a channel's or a series'
+ * own (`level`), whose journal is one of its own or is not read. Null where
+ * that is something else.
+ */
+async function historyDir({ root, unit }) {
+  const level = await levelItself(root, unit);
+  if (level === null) return { dir: episodePath(root, unit.channel, unit.series, unit.episode), level: false };
+  return levelJournal(level).then(() => ({ dir: level, level: true }), (error) => {
+    if (error.code === "LEVEL_JOURNAL") return null;
+    throw error;
+  });
+}
+
 /** The kinds of line a step that is undone may have beside its files: what they say is no state of the unit's. */
 const NO_STATE = new Set(["tool-run", STARTED, "spend-reserved", "spend-settled", "spend-released", "spend-carried", "artifact-written", "result-chosen", "step-undone", "step-dropped"]);
 
@@ -264,9 +279,10 @@ const NO_STATE = new Set(["tool-run", STARTED, "spend-reserved", "spend-settled"
  * of its own: undoing that one does the first again.
  */
 export async function undoStep(history, step) {
-  const { root, unit } = history;
-  const dir = episodePath(root, unit.channel, unit.series, unit.episode);
-  if ((await stepsLock(dir)) === null) return { outcome: "outside", path: "journal" };
+  const { root } = history;
+  const of = await historyDir(history);
+  if (of === null || (await stepsLock(of.dir)) === null) return { outcome: "outside", path: "journal" };
+  const { dir } = of;
   if ((await unfinishedSteps(root, dir)).some((one) => one.step === step && one.finishable)) return { outcome: "unfinished", step };
   const { lines, open } = await readSteps(dir, step);
   if (lines.length === 0) return { outcome: "no-step" };
@@ -282,6 +298,8 @@ export async function undoStep(history, step) {
     if (before === undefined || data.kind !== "file" || !["written", "uploaded", "created", "restored", "deleted"].includes(data.change) || (data.change !== "deleted" && typeof data.revision !== "string")) {
       return { outcome: "not-undoable", path: data.path, why: `what ${data.path} was before it was not kept` };
     }
+    // A level's step is of its own files, whatever a line says.
+    if (of.level && (await ownerOf(root, dir, data.path))?.dir !== path.resolve(dir)) return { outcome: "not-undoable", path: data.path, why: `${data.path} is no file of its own` };
     const known = files.get(data.path);
     files.set(data.path, { before: known ? known.before : before, after: data.change === "deleted" ? null : data.revision });
   }
@@ -326,8 +344,10 @@ async function takesInTheWay(root, dir, files, refused) {
 
 /** Finish a step a process was stopped in (`unfinishedSteps`), as it was to be made, under its own id. */
 export async function finishStep(history, step) {
-  const { root, unit } = history;
-  const dir = episodePath(root, unit.channel, unit.series, unit.episode);
+  const { root } = history;
+  const of = await historyDir(history);
+  if (of === null) return { outcome: "outside", path: "journal" };
+  const { dir } = of;
   const finished = await told(dir, await finish(history, step));
   if (finished.outcome !== "stale" && finished.outcome !== "not-kept") return finished;
   const left = (await unfinishedSteps(root, dir)).find((one) => one.step === step);

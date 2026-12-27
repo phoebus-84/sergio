@@ -124,6 +124,8 @@ export interface FilePlace {
    */
   store: StorePlace[];
 }
+/** The channel (`<channel>/_/_`) or the series (`<channel>/<series>/_`) whose own file is at `key` below `levelDir`, its folder and the file's path in it; null for a file of an episode or a film, and for one in no channel. */
+export declare function ownerOf(root: string, levelDir: string, key: string): Promise<{ ref: { channel: string; series: string; episode: string }; dir: string; key: string } | null>;
 /** Whether a path of the library is in a unit's journal folder (`<unit>/journal/…`), or is that folder. */
 export declare function inUnitJournal(root: string, absolute: string): boolean;
 /**

@@ -20,6 +20,7 @@ import { JOURNAL_RELATIVE_PATH, appendJournalEvent, parseJournal } from "@studio
 import { REPLAYED_HEADER, REQUEST_KEY_HEADER, REQUEST_KEY_ROUTES, newRequestKey } from "@studio/contracts/src/request-key.mjs";
 import { createFilm, createScene, createShot, editCut, shotUnit } from "@studio/film";
 import { journalChange } from "@studio/contracts/src/file-history.mjs";
+import { placeOutputs, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 import type { Generations } from "@studio/contracts/bindings/ts/generations.ts";
 import type { GatewayEvent } from "../src/events/bus.js";
 import { loadConfig } from "../src/config/index.js";
@@ -27,13 +28,14 @@ import { resolveOperatorKey, resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
 import { ClaudeSessionManager, type QueryFn } from "../src/rpc/claude-manager.js";
 
-const music = vi.hoisted(() => ({ made: 0, gate: null as Promise<void> | null, fails: null as { code: string; message: string } | null }));
+const music = vi.hoisted(() => ({ made: 0, puts: false, gate: null as Promise<void> | null, fails: null as { code: string; message: string } | null }));
 vi.mock("@studio/episode", async (original) => {
   const real = await original<typeof import("@studio/episode")>();
   return {
     ...real,
-    renderMusic: async () => {
+    renderMusic: async (dir: string, _request: unknown, { by }: { by: ChangeBy }) => {
       const n = (music.made += 1);
+      if (music.puts) await placeOutputs(dir, [{ path: `assets/music/${n}.json`, content: "{}" }], by);
       await (music.gate ?? new Promise((resolve) => setTimeout(resolve, 20)));
       if (music.fails) throw new real.MusicError(music.fails.code as "bad-code", music.fails.message);
       return { recordPath: `assets/music/${n}.json`, record: { n } };
@@ -134,7 +136,7 @@ function held(): () => void {
   music.gate = new Promise((resolve) => { release = resolve; });
   return release;
 }
-afterEach(() => { release(); Object.assign(music, { gate: null, fails: null }); refusing = null; });
+afterEach(() => { release(); Object.assign(music, { puts: false, gate: null, fails: null }); refusing = null; });
 
 interface Asked { key?: string; as?: "operator" | "agent"; to?: Running; headers?: Record<string, string> }
 async function post(url: string, body: unknown, { key, as = "operator", to = one, headers = {} }: Asked = {}) {
@@ -771,6 +773,35 @@ describe("where the keys are kept", () => {
     }
   });
 
+  // One that opened it would wait for its other end: the bound is what says so.
+  it("asked at a channel or a series, whose journal says no run, is answered without it: a pipe in its place is not opened", { timeout: 60_000 }, async () => {
+    for (const at of ["kitchen", "kitchen/series/pipes"]) {
+      const folder = join(library, at);
+      mkdirSync(join(folder, "journal"), { recursive: true });
+      rmSync(join(folder, JOURNAL_RELATIVE_PATH), { force: true });
+      spawnSync("mkfifo", [join(folder, JOURNAL_RELATIVE_PATH)]);
+      const [url, key, before] = [`/api/channels/${at}/music/render`, newRequestKey(), new Set(keysAt(folder))];
+      expect((await post(url, { path: "a", cycles: 1 }, { key })).status).toBe(200);
+      const file = join(folder, ".requests", keysAt(folder).find((name) => !before.has(name))!);
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf-8")), answer: null, done: null, begins: true, by: { host: hostname(), pid: process.pid, id: "gone" } }));
+      const { status, json } = await post(url, { path: "a", cycles: 1 }, { key });
+      expect([status, json.error, json.details.work], at).toEqual([409, "REQUEST_KEY_UNANSWERED", "not-known"]);
+      refusal(json);
+      rmSync(join(folder, "journal"), { recursive: true });
+    }
+  });
+
+  it("a piece rendered in a folder of a series is in the series' history, and in a film's it is said as it was", async () => {
+    music.puts = true;
+    for (const at of ["kitchen/series/pipes", "tide"]) mkdirSync(join(library, at, "music/themes"), { recursive: true });
+    const before = readFileSync(join(library, "tide", JOURNAL_RELATIVE_PATH), "utf-8");
+    expect((await post("/api/channels/kitchen/series/pipes/music/render", { path: "a", cycles: 1, within: "music/themes" }, { key: newRequestKey() })).status).toBe(200);
+    const lines = parseJournal(readFileSync(join(library, "kitchen/series/pipes", JOURNAL_RELATIVE_PATH), "utf-8")) as { actor: string; data: { path: string; origin: string } }[];
+    expect(lines.map(({ actor, data }) => [actor, data.origin, data.path])).toEqual([["human", "human", `music/themes/assets/music/${music.made}.json`]]);
+    expect((await post("/api/channels/tide/series/_/episodes/_/music/render", { path: "a", cycles: 1, within: "music/themes" }, { key: newRequestKey() })).status).toBe(200);
+    expect(readFileSync(join(library, "tide", JOURNAL_RELATIVE_PATH), "utf-8")).toBe(before);
+  });
+
   it("an answer that could not be written: the gateway that is still there does not say it is at work", async () => {
     const unit = join(library, "kitchen/series/unwritten/episodes/ep");
     mkdirSync(unit, { recursive: true });
@@ -802,9 +833,18 @@ describe("where the keys are kept", () => {
     const writing = join(folder, `.${name(1119)}.1.1.sergio-write`);
     writeFileSync(writing, "{}");
     const url = "/api/channels/kitchen/series/old/episodes/ep/music/render";
+    // The last it looks at is what a gateway killed in a write left: once that is gone, all that goes has.
+    const looked = (at: string) => {
+      const left = join(at, ".requests", `.${name(1120)}.1.1.sergio-write`);
+      writeFileSync(left, "{}");
+      utimesSync(left, old, old);
+      return async () => { while (existsSync(left)) await new Promise((resolve) => setTimeout(resolve, 20)); };
+    };
+    const over = looked(unit);
     expect((await post(url, { path: "a", cycles: 1 }, { key: newRequestKey() })).status).toBe(200);
+    await over();
     // The key just taken is one of the thousand, with today's 20 and the latest 979 old ones.
-    await vi.waitFor(() => expect(keysAt(unit)).toHaveLength(1000));
+    expect(keysAt(unit)).toHaveLength(1000);
     const left = new Set(keysAt(unit));
     expect([left.has(name(120)), left.has(name(121)), left.has(name(1119))]).toEqual([false, true, true]);
     expect(existsSync(writing)).toBe(true);
@@ -813,8 +853,9 @@ describe("where the keys are kept", () => {
     const young = join(library, "kitchen/series/young/episodes/ep");
     mkdirSync(join(young, ".requests"), { recursive: true });
     for (let i = 0; i < 1200; i++) writeFileSync(join(young, ".requests", name(i)), "{}");
+    const overAgain = looked(young);
     await post("/api/channels/kitchen/series/young/episodes/ep/music/render", { path: "a", cycles: 1 }, { key: newRequestKey() });
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await overAgain();
     expect(keysAt(young)).toHaveLength(1201);
   });
 

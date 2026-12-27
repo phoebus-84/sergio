@@ -33,7 +33,8 @@ import { placeAt, projectKindOf, realPathOf } from "./file-place.mjs";
 import { dropVersion, droppedBy, keptOf, revisionOfFile, storedFiles } from "./file-revisions.mjs";
 import { JOURNAL_RELATIVE_PATH, appendJournalEvent, ulid } from "./journal.mjs";
 import { LinkComesBack, LinkNotTold, isHistoryRecord, keptPointers, projectsAbout, topOf } from "./kept-pointers.mjs";
-import { SCENES_CONTAINER, SELF, SHOTS_CONTAINER, episodePathAs, sourcePath, unitLevelAs } from "./layout.mjs";
+import { EPISODES_CONTAINER, SCENES_CONTAINER, SELF, SERIES_CONTAINER, SHOTS_CONTAINER, episodePathAs, historyPathAs, isLevelItself, sourcePath, unitLevelAs } from "./layout.mjs";
+import { appendLevelEvent, levelJournal } from "./level-journal.mjs";
 import { isWithin } from "./path-guard.mjs";
 import { recoveredFiles } from "./recovered.mjs";
 import { versionsNamed } from "./step-record.mjs";
@@ -84,7 +85,11 @@ const NOT_MEASURED = Object.freeze({
   levelFiles: { what: "levelFiles", why: "The earlier versions of the channel's and the series' own files, which are in no unit" },
   otherCaches: { what: "otherCaches", why: "The rest of .cache/, what a tool at work is making (.making/), the keys of the requests that started work here (.requests/), some hundreds of bytes each beside its answer, and what each section of an episode was made from (.cut/sections/), some kilobytes each" },
 });
-const notMeasured = (level) => [NOT_MEASURED[["film", "scene", "shot"].includes(level) ? "cutPieces" : "levelFiles"], NOT_MEASURED.otherCaches];
+const isOwnLevel = (level) => level === "channel" || level === "series";
+const notMeasured = (level) => [
+  ...(["film", "scene", "shot"].includes(level) ? [NOT_MEASURED.cutPieces] : isOwnLevel(level) ? [] : [NOT_MEASURED.levelFiles]), // a channel's and a series' own are what was asked about
+  NOT_MEASURED.otherCaches,
+];
 
 // ── The units asked about ───────────────────────────────────────────────────
 
@@ -95,14 +100,19 @@ async function foldersIn(dir) {
   return names.filter((_, i) => are[i]);
 }
 
-/** The unit and every one below it, itself first, each by its key and its real folder, one reached by two names once; null when it is not in the library. */
-async function scopeOf(root, ref) {
+/** What a reference names, a channel and a series themselves among them. */
+const levelOf = (kind, ref) => (isLevelItself(kind, ref) ? (ref.series === SELF ? "channel" : "series") : unitLevelAs(kind, ref));
+
+/** The unit and every one below it, itself first, each by its key and its real folder, one reached by two names once; null when it is not in the library. `as`: a `unit` alone, as its address names one (a channel has none called `_`), or a `level` itself, a channel or a series; else either. */
+async function scopeOf(root, ref, as) {
   const kind = await projectKindOf(root, ref.channel);
+  if (as === "level" && kind === "film") return null;
+  if (as === "unit" && isLevelItself(kind, ref)) episodePathAs(kind, root, ref.channel, ref.series, ref.episode); // refuses the name
   if (kind === "film" && ref.series === SELF && ref.episode !== SELF) return null; // a shot in no scene
-  const pathOf = (series, episode) => episodePathAs(kind, root, ref.channel, series, episode);
+  const pathOf = (series, episode) => historyPathAs(kind, root, { channel: ref.channel, series, episode });
   const dir = pathOf(ref.series, ref.episode);
   if (!(await fs.stat(dir).then((stat) => stat.isDirectory(), () => false))) return null;
-  const level = unitLevelAs(kind, ref);
+  const level = levelOf(kind, ref);
   const address = (at) => path.relative(path.resolve(root), path.resolve(at)).split(path.sep).join("/");
   const library = await realPathOf(path.resolve(root));
   fs.called(library, "");
@@ -120,7 +130,15 @@ async function scopeOf(root, ref) {
       for (const shot of await foldersIn(path.join(pathOf(scene, SELF), SHOTS_CONTAINER))) await add(scene, shot);
     }
   }
-  return placed(root, { key: units[0].key, level, dir: units[0].dir, project: await realPathOf(path.join(root, ref.channel)), units });
+  if (isOwnLevel(level)) {
+    for (const series of level === "series" ? [ref.series] : await foldersIn(path.join(dir, SERIES_CONTAINER))) {
+      if (level === "channel") await add(series, SELF);
+      for (const episode of await foldersIn(path.join(pathOf(series, SELF), EPISODES_CONTAINER))) await add(series, episode);
+    }
+  }
+  // What a channel's sources kept in their own folders, before their files had the channel's one store.
+  const sources = level === "channel" ? await Promise.all((await foldersIn(path.join(dir, "sources"))).map((source) => realPathOf(path.join(dir, "sources", source)))) : [];
+  return placed(root, { key: units[0].key, level, dir: units[0].dir, project: await realPathOf(path.join(root, ref.channel)), units, sources: sources.filter((source) => isWithin(units[0].dir, source)) });
 }
 
 /**
@@ -151,7 +169,9 @@ function freeable(scope) {
  * through those levels' routes was kept before a file had one store (ADR-0077).
  */
 function storesOf(scope) {
-  const stores = scope.units.map(({ dir }) => ({ dir, under: "" }));
+  // A source's own first: of a file kept in both, it is the one that knows of the channel's.
+  const sources = scope.units.some((unit) => unit.dir === scope.dir) ? scope.sources ?? [] : [];
+  const stores = [...sources, ...scope.units.map(({ dir }) => dir)].map((dir) => ({ dir, under: "" }));
   for (const [i, unit] of scope.units.entries()) {
     // Of a unit in the first one's folder, what is around it is around that one, or is its own unit.
     if (unit.top === null || (i > 0 && unit.dir.startsWith(scope.dir + path.sep))) continue;
@@ -386,8 +406,8 @@ async function measure(root, scope) {
  * whether each can be made again: UnitSpace of unit-space.schema.json. Null
  * when the unit is not in the library. Reads only.
  */
-export async function unitSpace(root, ref) {
-  const scope = await scopeOf(root, ref);
+export async function unitSpace(root, ref, { as } = {}) {
+  const scope = await scopeOf(root, ref, as);
   return scope && measure(root, scope);
 }
 
@@ -521,7 +541,7 @@ export class FreeingUnderWay extends FilesBusyError {
 export async function freeSpace(root, ref, {
   dryRun, olderThanDays = FREE_SPACE_DEFAULTS.olderThanDays, keepLast = FREE_SPACE_DEFAULTS.keepLast,
   keptVersions = true, previews = false, mediaIndex = false, proxies = false, mediaMeasures = false, sections = false,
-}, { origin, correlationId, parseYaml, removeMediaIndex, signal, answerMs, warn, now = Date.now } = {}) {
+}, { as, origin, correlationId, parseYaml, removeMediaIndex, signal, answerMs, warn, now = Date.now } = {}) {
   if (typeof dryRun !== "boolean") throw new TypeError("say whether it is a dry run");
   if (!isWhole(olderThanDays, 1) || !isWhole(keepLast, 1)) throw new RangeError("olderThanDays and keepLast are whole numbers from 1");
   if (!dryRun && origin !== "human") throw new Error("Only a person frees space: nothing was dropped");
@@ -529,7 +549,7 @@ export async function freeSpace(root, ref, {
   if (!dryRun && mediaIndex && !removeMediaIndex) throw new TypeError("no way to remove the media index was given");
   const names = [[path.resolve(root), ""]];
   const work = async (free) => {
-    const found = await scopeOf(root, ref);
+    const found = await scopeOf(root, ref, as);
     if (!found) return null;
     if (found.units[0].top === null) throw new UnitElsewhere(found.key);
     const scope = freeable(found);
@@ -723,21 +743,22 @@ function answerOf({ scope, rule }, result, said) {
 const markOf = async (root, run) => path.join(await makeEngineFolder(await fs.realpath(root), ...MARKS), `${run}.json`);
 
 /** Write the line of what a run dropped, unless it dropped nothing. Whether nothing is left to say. */
-async function sayFreed(dir, ref, { run, origin, correlationId, rule, partial, kept, previews, mediaIndex, proxies, mediaMeasures, sections, unconfirmed }, warn) {
+async function sayFreed(root, { dir, level }, ref, { run, origin, correlationId, rule, partial, kept, previews, mediaIndex, proxies, mediaMeasures, sections, unconfirmed }, warn) {
   const bytes = kept.bytes + (previews?.bytes ?? 0) + (mediaIndex?.bytes ?? 0) + (proxies?.bytes ?? 0) + (mediaMeasures?.bytes ?? 0) + (sections?.bytes ?? 0);
   if (kept.count === 0 && !previews?.files && !mediaIndex?.files && !proxies?.files && !mediaMeasures?.files && !sections?.files && !unconfirmed) return { said: true, journaled: false };
   const what = `the space-freed line of ${ref.channel}/${ref.series}/${ref.episode}`;
   let written = false;
   try {
     // A unit that went took its journal with it: none is made for it.
-    if ((await fs.stat(dir)).isDirectory()) written = await appendJournalEvent(dir, {
+    const event = {
       type: "space-freed", actor: "human", episode: { channel: ref.channel, series: ref.series, episode: ref.episode }, correlationId,
       data: {
         origin, run, bytes, note: FREED_FOR_GOOD,
         ...(rule.keptVersions ? { rule: { olderThanDays: rule.olderThanDays, keepLast: rule.keepLast }, keptVersions: kept } : {}),
         ...(previews ? { previews } : {}), ...(mediaIndex ? { mediaIndex } : {}), ...(proxies ? { proxies } : {}), ...(mediaMeasures ? { mediaMeasures } : {}), ...(sections ? { sections: { files: sections.files, bytes: sections.bytes } } : {}), ...(partial ? { partial } : {}), ...(unconfirmed ? { unconfirmed } : {}),
       },
-    }) !== null;
+    };
+    if ((await fs.stat(dir)).isDirectory()) written = (await (isOwnLevel(level) ? appendLevelEvent(root, event.episode, event) : appendJournalEvent(dir, event))) !== null;
     if (!written) warn?.(`${what} could not be appended to its journal: what was freed is gone, and the journal does not say it yet`);
   } catch (error) {
     warn?.(`${what} was not written: ${error.message}`);
@@ -774,7 +795,7 @@ async function dropAndSay(work) {
   const removing = ended ? ended.removing : result.unconfirmed;
   const unconfirmed = removing && !isWriteTemporary(removing) ? path.relative(scope.library, removing).split(path.sep).join("/") : undefined;
   const say = async () => {
-    const { said, journaled } = await sayFreed(scope.dir, ref, {
+    const { said, journaled } = await sayFreed(root, scope, ref, {
       run, origin, correlationId, rule, kept: { count, files: result.files.length, bytes }, previews: result.previews, mediaIndex: result.mediaIndex, proxies: result.proxies, mediaMeasures: result.mediaMeasures, sections: result.sections, unconfirmed,
       ...(ended ? { partial: "interrupted" } : result.stopped ? { partial: "stopped" } : {}),
     }, warn);
@@ -827,7 +848,8 @@ async function sayAllLeft(root, warn) {
 async function sayLeft(root, { run, unit, origin, rule, correlationId, previews, mediaIndex, proxies, mediaMeasures, sections }, warn) {
   const scope = await scopeOf(root, unit).then((all) => all && freeable(all), () => null);
   if (!scope) return true; // the unit went, and its journal with it
-  const journal = await fs.readFile(path.join(scope.dir, JOURNAL_RELATIVE_PATH), "utf-8").catch(() => "");
+  // What is no journal of a level's own is not read, and takes no line: the note stays until it does.
+  const journal = await (isOwnLevel(scope.level) ? levelJournal(scope.dir) : Promise.resolve()).then(() => fs.readFile(path.join(scope.dir, JOURNAL_RELATIVE_PATH), "utf-8")).catch(() => "");
   if (journal.includes(`"${run}"`)) return true;
   const dropped = new Map();
   for (const { dir, under } of storesOf(scope)) {
@@ -837,7 +859,7 @@ async function sayLeft(root, { run, unit, origin, rule, correlationId, previews,
     }
   }
   const all = [...dropped].flatMap(([file, versions]) => versions.map((one) => ({ key: `${file}\0${one.id}`, bytes: one.bytes })));
-  const { said } = await sayFreed(scope.dir, unit, {
+  const { said } = await sayFreed(root, scope, unit, {
     run, origin, correlationId, rule, partial: "interrupted",
     kept: { count: new Set(all.map((one) => one.key)).size, files: dropped.size, bytes: sum(all, (one) => one.bytes) },
     previews: previews && lessNow(previews, measured((await previewsOf(scope)).files)),

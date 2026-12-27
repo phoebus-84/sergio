@@ -42,3 +42,5 @@ export declare function askedBy(): "human" | "agent" | undefined;
 
 /** Whether a file is being made by a request that will report it. */
 export declare function beingMade(file: string): boolean;
+/** Run `work` with `keep` called, at once, with the files it is about to write, replace or remove, before each is: one that throws leaves them as they are. */
+export declare function withKeeping<T>(keep: (files: readonly string[]) => void, work: () => T): T;

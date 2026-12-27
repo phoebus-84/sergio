@@ -1,6 +1,9 @@
 // ---------------------------------------------------------------------------
 // Each line appended to a unit's journal, said on the event stream (#228)
 // ---------------------------------------------------------------------------
+// And to that of a channel's or a series' own files, whose `unit` is then
+// `<channel>/_/_` or `<channel>/<series>/_`.
+//
 // A journal is written by the gateway, the runtime, the CLI and the agent's
 // tools, each from its own process. A client that showed a unit's history had
 // to ask the journal again to learn that it grew. The workspace watcher
@@ -33,10 +36,11 @@ import { open, stat } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { isJournalEvent } from "@studio/contracts/src/journal-answers.mjs";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
-import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { historyPath } from "@studio/contracts/src/layout.mjs";
+import { levelItself, levelJournal } from "@studio/contracts/src/level-journal.mjs";
 import { unitKey, type UnitRef } from "@studio/film";
 import { createEvent, type EventBus, type EventChannel, type EventSubscriber, type GatewayEvent } from "./bus.js";
-import { unitAt } from "./production-watch.js";
+import { levelItselfAt, unitAt } from "./production-watch.js";
 
 const posix = (path: string): string => (sep === "/" ? path : path.split(sep).join("/"));
 const JOURNAL = posix(JOURNAL_RELATIVE_PATH);
@@ -131,17 +135,18 @@ export class JournalFeed implements EventSubscriber {
     // Where each journal ends is taken now, in one go, before any line can be
     // appended by this process: a line appended while the rest is worked out
     // lies past it, and is said.
-    const taken: Array<{ file: string; dev: number; ino: number; size: number }> = [];
+    const taken: Array<{ ref: UnitRef; file: string; dev: number; ino: number; size: number }> = [];
     for (const ref of units) {
       try {
-        const file = join(episodePath(root, ref.channel, ref.series, ref.episode), JOURNAL_RELATIVE_PATH);
+        const file = join(historyPath(root, ref), JOURNAL_RELATIVE_PATH);
         const now = statSync(file);
-        if (now.isFile()) taken.push({ file, dev: now.dev, ino: now.ino, size: now.size });
+        if (now.isFile()) taken.push({ ref, file, dev: now.dev, ino: now.ino, size: now.size });
       } catch { /* no journal yet: its first line is said */ }
     }
     const work = (async () => {
-      for (const { file, dev, ino, size } of taken) {
+      for (const { ref, file, dev, ino, size } of taken) {
         try {
+          await this.holdLevel(ref);
           this.places.set(file, { dev, ino, ...(await lastLineEnd(file, size)) });
         } catch { /* a journal that cannot be read now is taken as it is when it next changes */ }
       }
@@ -165,10 +170,10 @@ export class JournalFeed implements EventSubscriber {
     let ref: UnitRef | null;
     let file: string;
     try {
-      ref = unitAt(root, folder);
+      ref = unitAt(root, folder) ?? levelItselfAt(root, folder);
       if (!ref) return;
       const dir = join(root, ...folder.split("/"));
-      if (episodePath(root, ref.channel, ref.series, ref.episode) !== dir) return;
+      if (historyPath(root, ref) !== dir) return;
       file = join(dir, JOURNAL_RELATIVE_PATH);
     } catch {
       return;
@@ -190,8 +195,15 @@ export class JournalFeed implements EventSubscriber {
     });
   }
 
+  /** A channel's or a series' own journal is a file in a real folder, or is not opened: throws. */
+  private async holdLevel(ref: UnitRef): Promise<void> {
+    const level = await levelItself(this.options.root, ref);
+    if (level) await levelJournal(level);
+  }
+
   /** Publish each whole line appended to the journal since it was last read. */
   private async readOn(ref: UnitRef, file: string): Promise<void> {
+    await this.holdLevel(ref);
     let now;
     try {
       now = await stat(file);

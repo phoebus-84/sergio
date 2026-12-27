@@ -132,7 +132,7 @@ export async function applyToMade(root: string, target: StyleTarget, { dir, unit
   if (!chosen) return { style: null };
   const had = existsSync(join(dir, STYLE_DIR));
   try {
-    const { template, scaffold } = await atTheDoors(root, () => applyStyle(root, target, { style: chosen.id }));
+    const { template, scaffold } = await atTheDoors(root, () => applyStyle(root, target, { style: chosen.id }, undefined, { withItsLevel: true }));
     return { style: { id: template.id, title: template.title, scaffold } };
   } catch (error) {
     // Its binding is written last: the film has its style, and what failed is the note of it.
