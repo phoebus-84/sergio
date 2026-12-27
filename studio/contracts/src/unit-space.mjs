@@ -22,6 +22,7 @@
 //   records say: each names the run that dropped it.
 // ---------------------------------------------------------------------------
 
+import { createHash } from "node:crypto";
 import * as path from "node:path";
 import { NotAnswering } from "./disk-gate.mjs";
 import * as fs from "./disk.mjs";
@@ -66,7 +67,7 @@ const AGAIN = Object.freeze({
   previews: { possible: true, how: "The editor draws a frame again when it is looked at: no money, and about a second a frame on this machine" },
   proxies: { possible: true, how: "A proxy is made again the next time it is asked for, when a cut is played or a file opened to scrub: no money and no provider, about a third of the film's length on this machine. Until then the original is played, which may scrub slowly" },
   mediaMeasures: { possible: true, how: "What a file is, its poster, its contact sheet and the drawing of its sound are made again the next time it is shown: no money and no provider, about half a second a file on this machine and two at once, so a grid of many fills slowly the first time" },
-  sections: { possible: true, how: "A section is made again by rendering it (pva_render_sections): no money, and on this machine the time its render takes, which is about its share of the episode's, or seconds while the episode's render cache holds it. Until then a cut that cites one has no picture for it" },
+  sections: { possible: true, how: "A section is made again by rendering it (pva_render_sections): no money, and on this machine the time its render takes, which is about its share of the episode's, or seconds while the episode's render cache holds it. Until then a cut that cites one has no picture for it. It is made as the episode is now: one that is stale is not made again as it was, nor one of a section the episode has no more" },
   cutHistory: { possible: false, how: "Each is a cut as it was before an edit, and nothing makes one again: without them no edit of these cuts can be undone. They are never freed here; the oldest go by themselves after 200 steps" },
   mediaIndex: { possible: true, how: "pva_index_media_meaning reads every picture and clip of the channel or the film again: no money, minutes of this machine's processor for some hundreds of clips and hours for thousands. Until then nothing is found by what it shows; the search by words works" },
   turnRecords: { possible: false, how: "Each is the only whole list of the files a turn of the agent touched and could not record, and a line of the journal points at it: they are small, and never freed" },
@@ -272,24 +273,51 @@ const cutsOf = (scope) => ofUnits("cutHistory", scope, CUTS);
  * cut (ADR-0117): the one place where its citations are to be counted.
  */
 const citedByCut = async (_files) => null;
+/** What a file is, for one looked at to be the one that goes: another of its name, or one written over, is not. */
+const identityOf = async (file) => {
+  const at = await fs.lstat(file).catch((error) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  return at?.isFile() ? [at.dev, at.ino, at.size, at.mtimeMs, at.ctimeMs].join(":") : null;
+};
 /**
- * The files of the episodes' sections. A file there that no record names was
- * put there by someone: it is theirs, and left. A folder that is a link is none
- * the engine writes in: nothing in it is counted, or goes. The records stay:
- * by them a file that was freed is said to have been.
+ * Whether one of `records` is of the section `id`, and of these very bytes. A
+ * file of a size none says is not read. What cannot be read names nothing: a
+ * disk that does not answer ends the whole of it all the same (disk.mjs).
+ */
+async function isRendered({ file, bytes }, id, records) {
+  const named = new Set();
+  for (const record of records.filter((one) => path.basename(one.file).startsWith(`${id}~`))) {
+    const said = await fs.readFile(record.file, "utf-8").then(JSON.parse).catch(() => null);
+    if (said?.kind === "SectionRender" && said.section === id && said.file?.bytes === bytes) named.add(said.file.hash);
+  }
+  if (named.size === 0) return false;
+  return fs.readFile(file).then((read) => named.has(`sha256:${createHash("sha256").update(read).digest("hex")}`), () => false);
+}
+/**
+ * The files the episodes' sections were rendered to: those whose bytes a
+ * record names. Any other there, one written over since it was rendered
+ * included, is someone's: it is left, and named. A folder that is a link is
+ * none the engine writes in: nothing in it is counted, or goes. The records
+ * stay: by them a file that was freed is said to have been.
  */
 const sectionsOf = async (scope) => {
   const all = { files: [], strays: [] };
   for (const unit of scope.units) {
     const records = await split("sections", unit.key, unit.dir, SECTION_RECORDS);
-    const rendered = new Set(records.files.map(({ file }) => path.basename(file)).filter((name) => !name.endsWith("~attempt.json")).map((name) => name.slice(0, name.lastIndexOf("~"))));
     const there = await filesUnder(unit.dir, ...SECTIONS).catch((error) => {
       if (error instanceof EngineFolderRefused) return [];
       throw error;
     });
-    const own = (file) => path.dirname(file) === path.join(unit.dir, ...SECTIONS) && file.endsWith(".mp4") && rendered.has(path.basename(file, ".mp4"));
-    all.files.push(...there.filter(({ file }) => own(file)).map((file) => ({ ...file, dir: unit.dir })));
-    all.strays.push(...records.strays, ...there.filter(({ file }) => !own(file) && !isWriteTemporary(file)).map(({ file }) => ({ what: "sections", of: unit.key, path: path.relative(unit.dir, file).split(path.sep).join("/") })));
+    all.strays.push(...records.strays);
+    for (const one of there.filter(({ file }) => !isWriteTemporary(file))) {
+      const id = path.basename(one.file, ".mp4");
+      const isOne = path.dirname(one.file) === path.join(unit.dir, ...SECTIONS) && one.file.endsWith(".mp4");
+      const identity = isOne ? await identityOf(one.file) : null;
+      if (identity !== null && await isRendered(one, id, records.files)) all.files.push({ ...one, dir: unit.dir, identity });
+      else all.strays.push({ what: "sections", of: unit.key, path: path.relative(unit.dir, one.file).split(path.sep).join("/") });
+    }
   }
   return all;
 };
@@ -596,7 +624,11 @@ async function dropInto(result, { root, scope, rule, at, cutoff, parseYaml, remo
         if (busy.get(one.dir)) leave({ what: "sections", unit: scope.units.find((unit) => unit.dir === one.dir).key }, "busy");
       }
       if (busy.get(one.dir)) continue;
-      if (id) await fs.rm(one.file, { force: true });
+      if (id) {
+        // Written over since its bytes were read: it is someone's now.
+        if (await identityOf(one.file) !== one.identity) continue;
+        await fs.rm(one.file, { force: true });
+      }
       result.sections.files += 1;
       result.sections.bytes += one.bytes;
     }

@@ -126,13 +126,18 @@ test("a film's space is its own with its scenes' and its shots'; a shot's is its
   held("UnitSpace", await sourceSpace(at.root, "lessons", "harbour"));
 });
 
+/** A section's file, and the record that names its bytes, as the engine writes one. */
+async function rendered(at, id, bytes, { named = bytes, section = id } = {}) {
+  await at.put(EPISODE, `output/sections/${id}.mp4`, bytes);
+  const hash = createHash("sha256").update(named).digest("hex");
+  await at.put(EPISODE, `.cut/sections/${id}~${hash.slice(0, 16)}.json`, JSON.stringify({ apiVersion: "studio.video/v1alpha1", kind: "SectionRender", section, file: { path: `output/sections/${id}.mp4`, bytes: named.length, hash: `sha256:${hash}` } }));
+}
+
 test("the files of an episode's sections are counted, can be made again, and go when a person asks", async (t) => {
   const at = await library(t);
-  await at.put(EPISODE, "output/sections/opening.mp4", "xxxxxxxx");
-  await at.put(EPISODE, ".cut/sections/opening~0123456789abcdef.json", "{}");
+  await rendered(at, "opening", "xxxxxxxx");
   await at.put(EPISODE, ".cut/sections/opening~attempt.json", "{}");
-  await at.put(EPISODE, "output/sections/gone.mp4", "xxxx"); // of a section the episode has no more
-  await at.put(EPISODE, ".cut/sections/gone~0123456789abcdef.json", "{}");
+  await rendered(at, "gone", "xxxx"); // of a section the episode has no more
   await at.put(EPISODE, "output/sections/by-hand.mp4", "someone's own");
   await at.put(EPISODE, "output/sections/notes.txt", "mine");
   await at.put(EPISODE, "output/render-1.mp4", "the episode's");
@@ -158,14 +163,34 @@ test("the files of an episode's sections are counted, can be made again, and go 
   assert.deepEqual(freed.sections, planned.sections);
   assert.deepEqual(Object.keys(await everything(path.join(at.dirOf(EPISODE), "output"))).map((file) => path.basename(file)).sort(), ["by-hand.mp4", "notes.txt", "render-1.mp4"]);
   assert.deepEqual((await at.lines(EPISODE)).map(({ data }) => data.sections), [{ files: 2, bytes: 12 }]);
-  assert.deepEqual((await readdir(path.join(at.dirOf(EPISODE), ".cut/sections"))).length, 3, "the records stay, and say what was freed");
+  assert.equal((await readdir(path.join(at.dirOf(EPISODE), ".cut/sections"))).length, 3, "the records stay, and say what was freed");
+});
+
+test("a file at a section's name whose bytes no record names is a person's: it is named, never counted, and never goes", async (t) => {
+  const at = await library(t);
+  await rendered(at, "opening", "xxxxxxxx");
+  await rendered(at, "cup", "a person's cut of it", { named: "what was rendered" }); // written over since
+  await rendered(at, "cat", "same size", { named: "same_size" });
+  await rendered(at, "dog", "the opening's", { section: "opening" }); // a record of another section
+  await at.put(EPISODE, "output/sections/half.mp4", "half");
+  await at.put(EPISODE, `.cut/sections/half~${createHash("sha256").update("half").digest("hex").slice(0, 16)}.json`, "{");
+  const strays = ["cat", "cup", "dog", "half"].map((id) => `output/sections/${id}.mp4`);
+  const namedIn = (answer) => answer.strays.map((stray) => stray.path).sort();
+  const space = await unitSpace(at.root, EPISODE);
+  assert.deepEqual([space.sections.files, space.sections.bytes, namedIn(space)], [1, 8, strays]);
+  const planned = await at.plan(EPISODE, { sections: true });
+  assert.deepEqual([planned.sections.files, planned.sections.bytes, namedIn(planned)], [1, 8, strays]);
+  const freed = await at.free(EPISODE, { sections: true });
+  assert.deepEqual([freed.sections.files, freed.sections.bytes, namedIn(freed)], [1, 8, strays]);
+  assert.deepEqual((await readdir(path.join(at.dirOf(EPISODE), "output/sections"))).sort(), ["cat.mp4", "cup.mp4", "dog.mp4", "half.mp4"]);
+  assert.equal(await readFile(path.join(at.dirOf(EPISODE), "output/sections/cup.mp4"), "utf-8"), "a person's cut of it");
 });
 
 test("a folder of sections, or of renders, that is a link is none of the engine's: it is not counted, and nothing in it goes", async (t) => {
   const at = await library(t);
-  await at.put(EPISODE, "elsewhere/sections/opening.mp4", "xxxxxxxx");
-  await at.put(EPISODE, ".cut/sections/opening~0123456789abcdef.json", "{}");
+  await rendered(at, "opening", "xxxxxxxx");
   const dir = at.dirOf(EPISODE);
+  await fsp.rename(path.join(dir, "output"), path.join(dir, "elsewhere"));
   await symlink(path.join(dir, "elsewhere"), path.join(dir, "output"), "junction");
   assert.equal((await unitSpace(at.root, EPISODE)).sections.files, 0);
   assert.equal((await at.free(EPISODE, { sections: true })).sections.files, 0);

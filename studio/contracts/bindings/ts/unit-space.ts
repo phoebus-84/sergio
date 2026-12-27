@@ -108,7 +108,7 @@ export interface UnitSpace {
     bytes: number;
     again: Again;
   };
-  /** The files the sections of an episode were rendered to (`output/sections/`, ADR-0117); those of sections the episode no longer has among them. The records of what each was made from are small, stay, and are not counted. None in a film. */
+  /** The files the sections of an episode were rendered to (`output/sections/`, ADR-0117), by their bytes: one put there by hand, or written over since, is among `strays`. Those of sections the episode no longer has among them. The records of what each was made from are small, stay, and are not counted. None in a film. */
   sections: {
     files: number;
     bytes: number;
@@ -153,7 +153,7 @@ export interface SpaceFreeRequest {
   proxies?: boolean;
   /** True: what is measured of the channel's or the film's files goes, posters, sheets and the drawings of sounds, for all its units. Each is made again when the file is shown. */
   mediaMeasures?: boolean;
-  /** True: every file of the episode's sections goes. The record of what each was made from stays, and says that it was freed. Each is made again by rendering its section; until then a cut that cites one has no picture for it. */
+  /** True: every file the episode's sections were rendered to goes. One put there by hand, or written over since, stays, and is among `strays`. The record of what each was made from stays, and says that it was freed. Each is made again by rendering its section; until then a cut that cites one has no picture for it. */
   sections?: boolean;
 }
 
