@@ -29,9 +29,9 @@ jobs:
         # path: Node and Bun already on PATH. mise: the runtimes from mise, as
         # the quick start recommends (on Windows, mise and FFmpeg from winget).
         include:
-          - { name: "Linux x64", os: ubuntu-latest, runtimes: path, ffmpeg: "sudo apt-get update && sudo apt-get install -y ffmpeg" }
-          - { name: "Linux x64, mise", os: ubuntu-latest, runtimes: mise, ffmpeg: "sudo apt-get update && sudo apt-get install -y ffmpeg" }
-          - { name: "Linux arm64", os: ubuntu-24.04-arm, runtimes: path, ffmpeg: "sudo apt-get update && sudo apt-get install -y ffmpeg" }
+          - { name: "Linux x64", os: ubuntu-latest, runtimes: path, ffmpeg: "sh .github/apt-install.sh ffmpeg" }
+          - { name: "Linux x64, mise", os: ubuntu-latest, runtimes: mise, ffmpeg: "sh .github/apt-install.sh ffmpeg" }
+          - { name: "Linux arm64", os: ubuntu-24.04-arm, runtimes: path, ffmpeg: "sh .github/apt-install.sh ffmpeg" }
           - { name: "macOS Apple Silicon", os: macos-latest, runtimes: path, ffmpeg: "brew install ffmpeg" }
           - { name: "macOS Apple Silicon, mise", os: macos-latest, runtimes: mise, ffmpeg: "brew install ffmpeg" }
           - { name: "macOS Intel", os: macos-15-intel, runtimes: path, ffmpeg: "brew install ffmpeg" }

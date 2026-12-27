@@ -61,8 +61,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "Linux x64", os: ubuntu-latest, ffmpeg: "sudo apt-get update && sudo apt-get install -y ffmpeg" }
-          - { name: "Linux arm64", os: ubuntu-24.04-arm, ffmpeg: "sudo apt-get update && sudo apt-get install -y ffmpeg" }
+          - { name: "Linux x64", os: ubuntu-latest, ffmpeg: "sh .github/apt-install.sh ffmpeg" }
+          - { name: "Linux arm64", os: ubuntu-24.04-arm, ffmpeg: "sh .github/apt-install.sh ffmpeg" }
           - { name: "macOS Apple Silicon", os: macos-latest, ffmpeg: "brew install ffmpeg" }
           # No macOS Intel for now (#273): Homebrew has no built FFmpeg for
           # that runner and compiles it, which outlasts the job's 45 minutes,
