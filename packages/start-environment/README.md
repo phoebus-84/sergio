@@ -60,7 +60,8 @@ which of the two is there can no longer be told.
 None is an address, a program or a folder, and none changes how a request
 travels. Sergio's tools read each of them from there by their own reading, the
 same on every runtime, and the environment comes first (under either name of a
-key that has two). The two of the harness are left alone: a person may keep them
+key that has two). They read a name written as it is here: in another letter case it
+is let be, and nothing takes it. The two of the harness are left alone: a person may keep them
 in the same file, and nothing of Sergio's takes them. Everything else goes in
 the environment. So do two settings one might look for here: how long a claim
 holds (`AVG_CLAIM_TTL_MS`, `AVG_AGENT_CLAIM_MAX_TTL_MS`) is said to the gateway

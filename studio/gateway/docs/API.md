@@ -1277,7 +1277,12 @@ an empty page. It used to answer `{ events }`, the last `limit` lines read
 and parsed whole at each request, `limit=0` all of them, and `200 { events:
 [] }` for a journal it could not read. Each journal is read once and kept
 while its device, inode, size, mtime and ctime are unchanged; what was
-appended is read on its own, and a page reads its own lines alone. The
+appended is read on its own, and a page reads its own lines alone. A journal
+removed and made again is read as a new one, whatever inode it was given; one
+made again while a request reads it has the request begin again from it, once,
+and is refused as above when it is another one again; one removed meanwhile
+too, and the answer is then that of a unit with no journal, or `404` when its
+folder went with it. The
 gateway keeps the lines of its journals (31 bytes a line, 35 where ids are
 out of the order of the lines) up to 128 MiB, some 4.3 million lines; a
 journal past that bound keeps a summary (a few hundred bytes, and some 2 KB

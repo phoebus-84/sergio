@@ -141,8 +141,8 @@ measurements; `--json` gives them as data.
 
 Any recent Chrome, Chromium or chrome-headless-shell. `findChrome()` takes, in
 order: `chromePath`; `STRUDEL_CHROME_PATH`, `CHROME_PATH`,
-`PUPPETEER_EXECUTABLE_PATH`; the headless shell Remotion downloaded
-(the engine's `node_modules/.remotion`, or that of a folder in `searchDirs`);
+`PUPPETEER_EXECUTABLE_PATH`; one under a folder in `searchDirs`; the one
+videos are drawn with, where `@av/remotion-composer` keeps it;
 Playwright's browsers; a Chrome installed on the machine. A browser in the
 folder the process starts in, or in one above it, is not used. With none, it
 says how to get one.

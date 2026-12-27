@@ -5,6 +5,7 @@
  * whoever is asked or run is written down. A tool or a caller added later is
  * called here too.
  */
+import { AsyncLocalStorage, createHook } from "node:async_hooks";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -16,6 +17,16 @@ import { PROVIDER_KEY_NAMES } from "@studio/contracts/src/provider-keys.mjs";
 import { holdingStart, READS_ALONE } from "../src/start-door.js";
 
 const left = vi.hoisted(() => [] as string[]);
+/** How many turns of the process a read of the file of keys takes: a busy machine's, when a test says so. */
+const reading = vi.hoisted(() => ({ turns: 0 }));
+vi.mock("node:fs/promises", async (original) => {
+  const real = await original<typeof import("node:fs/promises")>();
+  const readFile = async (...args: Parameters<typeof real.readFile>) => {
+    if (args[0] === process.env.SERGIO_ENV_FILE) for (let i = 0; i < reading.turns; i++) await new Promise((done) => setImmediate(done));
+    return real.readFile(...args);
+  };
+  return { ...real, readFile, default: { ...real, readFile } };
+});
 vi.mock("node:child_process", async (original) => {
   const real = await original<typeof import("node:child_process")>();
   const watched = Object.fromEntries(["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"].map((name) => [name, (...args: unknown[]) => {
@@ -60,7 +71,8 @@ beforeEach(async () => {
   for (const name of PROVIDER_KEY_NAMES) vi.stubEnv(name, `made-up-${name}`);
   vi.stubGlobal("fetch", async (url: string | URL | Request) => {
     left.push(`asked ${new URL(url instanceof Request ? url.url : url).host}`);
-    return Response.json({});
+    // the answer is not of the caller's work: one that is not read keeps a stream open
+    return work.exit(() => Response.json({}));
   });
   tools = new Map();
   heard = [];
@@ -73,6 +85,7 @@ beforeEach(async () => {
 }, 60_000);
 afterEach(() => {
   start.foreign = null;
+  reading.turns = 0;
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -81,13 +94,32 @@ afterEach(() => {
 
 const UNIT = { channel: "chan", series: "ser", episode: "ep1", project: "chan", unit: "chan/ser/ep1", name: "archive-footage", skill: "archive-footage" };
 const call = (tool: Tool) => tool.execute("call", { ...UNIT }, undefined, undefined, { ui, cwd: root }).then((r) => JSON.stringify(r), (e: Error) => e.message);
-/** What the start of a session asks by itself, and what is asked at each of its rounds after. */
+
+/** The promises made in a piece of work, by whatever it began too, that are still waited for: neither settled, nor run, as the one an `await` makes is. */
+const work = new AsyncLocalStorage<Set<number>>();
+const works = new Set<Set<number>>();
+const done = (id: number) => { for (const open of works) open.delete(id); };
+const promises = createHook({ init: (id, type) => { if (type === "PROMISE") work.getStore()?.add(id); }, promiseResolve: done, after: done });
+/** Does `act`, and is done when all that it began is, waited for by it or not: an async function that goes on has a promise that is not settled. */
+async function whole(act: () => Promise<void>): Promise<void> {
+  const open = new Set<number>();
+  works.add(open);
+  promises.enable();
+  try {
+    await work.run(open, act);
+    while (open.size > 0) await new Promise((next) => setImmediate(next));
+  } finally {
+    works.delete(open);
+    if (works.size === 0) promises.disable();
+  }
+}
+/** What the start of a session asks by itself, and what is asked at each of its rounds after, to the end of each. */
 async function session() {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-  for (const [event, act] of heard) if (event === "session_start") await act({}, { ui, cwd: root, hasUI: false });
-  await vi.advanceTimersByTimeAsync(120_000);
-  // what was begun and not waited for: each asks after files only
-  for (let i = 0; i < 200; i++) await new Promise((done) => setImmediate(done));
+  await whole(async () => {
+    for (const [event, act] of heard) if (event === "session_start") await act({}, { ui, cwd: root, hasUI: false });
+    await vi.advanceTimersByTimeAsync(120_000);
+  });
 }
 
 it("the tools that read ask nobody, run nothing and need no program: health alone asks, and says so when it may not", async () => {
@@ -103,8 +135,10 @@ it("the tools that read ask nobody, run nothing and need no program: health alon
 }, 60_000);
 
 it("in a folder that is not only keys nothing leaves the process: no tool, and nothing a session asks by itself", async () => {
-  // it does ask, in a folder of keys
+  // it does ask, in a folder of keys, however long it takes to read them: and by the end of it nothing of it is left to ask
+  reading.turns = 1_000;
   await session();
+  expect(left.filter((one) => one === "asked gateway.test").length).toBeGreaterThan(4);
   expect(left).toEqual(expect.arrayContaining(["asked gateway.test", expect.stringMatching(/^socket /)]));
   vi.useRealTimers();
   start.foreign = { name: "HTTP_PROXY", file: join(root, ".env") };

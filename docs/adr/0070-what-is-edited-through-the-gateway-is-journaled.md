@@ -143,6 +143,38 @@ the unit it changed, once it is made: `cut-changed`, `file-changed` or
   event loop held for up to some 200 ms at a time and the process growing by some
   hundreds of MB (278 to 750 MB at 4.5 million lines); each read after takes tens to a
   couple of hundred ms. Keeping what was read across starts is left open.
+- **A journal has only grown when the last event read from it is still at its place** (#391):
+  the gateway's reader holds to the start of that line, its id within it, and to the end of line
+  it read up to, before it keeps the lines it had; with no event yet, to the last line that is
+  none. The inode, the size and an end of line do not say it: a journal removed and made again
+  may have all three. The check reads at most 513 bytes, whatever the journal's length. A page
+  whose lines are gone, though the journal was read again whole, is of another journal: whoever
+  reads a page through the reader begins it again from there, once (`begunAgain`), and refuses
+  it in words the second time. So is one whose journal was removed meanwhile: begun again, it is
+  answered as a unit with no journal is. Whoever asks for a journal twice in one page checks
+  that the second is the first (`JournalReplaced`), and what a run spent is summed from ledgers
+  that were all there at once. Limits:
+  - The engine's writer only appends: a journal is absent for a moment only when something outside
+    the engine unlinks it and creates it anew. A request in that gap answers an empty page, once,
+    where it answered an error.
+  - A journal made again with the same last event at the same place and other lines before it is
+    still taken for grown, and so is one whose last lines are the same in their first 512 bytes
+    with their ids past them. Asking for one of the old lines then reads the journal whole, and
+    the page begins again. With no event in it yet, one made again with the same last line at
+    the same place keeps the count of the lines before it, and an event among them is not seen
+    until the journal is read whole.
+  - A journal of empty lines alone is read whole each time it grows.
+  - Over the reader's bound in memory no line kept is there to check by: a page read while its
+    journal is made again may hold lines of both.
+  - A film's or a series' page asked with a cursor of a journal made again since is the events
+    after it in their order, or none, and not a refusal: its cursor is a place in that order.
+  - A film's or a series' page filtered by step or type reads its units in turn: with several
+    units' journals replaced within one request it can show one unit's lines from before beside
+    another's from after. Each line was written, each unit's lines are whole, no sum is made from
+    them, and the next request is right.
+  - What a run spent holds its ledgers by the reading they came from: a reader bounded so small
+    that it drops one ledger's lines for another's, and reads them whole again, may answer no sum
+    rather than a sum. The server's defaults are far from that.
 - An upload replaces a file without keeping what it replaced (ADR-0065 left it so):
   its line says `previous: null`, and its entry has no `undo`.
 - An edit of the cut cannot be undone until the engine keeps the cut it replaced.

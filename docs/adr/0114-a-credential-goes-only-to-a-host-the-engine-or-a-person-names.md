@@ -94,8 +94,9 @@ say by itself that a person put it there.
    puts it back). Not TypeScript's: on Node its loader is told to read no `tsconfig.json`, and
    on bun, which reads TypeScript by itself, there is none. Not a package: each is found from
    the module that asks for it. And not a browser: what is drawn with Remotion is drawn in the
-   one Chrome kept in the engine, fetched there by a program that starts there, and given at
-   every call; the music check and render take that one, one of Playwright's or the machine's,
+   one Chrome the engine keeps, in its own folder, or in the person's `~/.cache/sergio` where that
+   cannot be written (a folder that is theirs alone, or it is not used), or where `SERGIO_BROWSER_DIR` says in the environment; it is given at every
+   call; the music check and render take that one, one of Playwright's or the machine's,
    each from a place named whole. A key in the library's `.env` is read by the engine's own
    code, by point 2. The agent is
    handed the gateway's own word on the addresses of point 4, on what Pi and any program load
@@ -113,7 +114,7 @@ say by itself that a person put it there.
    | Codex | `.codex/config.toml`, in a folder the person trusts in Codex | Codex, whose documentation says it takes no address and no provider from there; the gateway reads back what it says of Sergio's server (ADR-0076) |
    | | `AGENTS.md` | text for the model |
    | Sergio's server, which Claude Code and Codex start in the library, and a tool run apart, on bun | none of `bunfig.toml` and the `.env` files | its command; and nothing is started where they are |
-   | The same, on any runtime | no `tsconfig.json`, no package of a `node_modules`, no browser | how the engine loads its code; the one place its browser is in |
+   | The same, on any runtime | no `tsconfig.json`, no package of a `node_modules`, no browser | how the engine loads its code; where its browser is kept |
 
 10. **No sentence says the user or the password an address carries.**
 
