@@ -1,7 +1,7 @@
 // A cast made through the agent's tools: a character on paper, a form, a
 // release, a role in a series and in a film, and a script checked against it.
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -119,5 +119,62 @@ describe("character tools", () => {
 
     expect((await run("pva_cast", { channel: "jokes", series: "sketches", role: "sergeant", remove: true })).text).toContain("no longer in the cast");
     expect((await run("pva_cast", { channel: "jokes", series: "sketches", role: "ghost", character: "nobody" })).text).toMatch(/no-character/);
+  });
+
+  describe("the cast of a film's scene (issue 429)", () => {
+    const scene = { channel: "reef", series: "010-shore" };
+    const film = () => join(root, "reef", "cast.yaml");
+    const castIn = (answer: { details: Record<string, unknown> }) => (answer.details.roles as { role: { role: string }; castIn?: string }[]).map((entry) => [entry.role.role, entry.castIn]);
+
+    beforeEach(async () => {
+      rmSync(join(root, "reef"), { recursive: true, force: true });
+      mkdirSync(join(root, "reef", "scenes", "010-shore"), { recursive: true });
+      writeFileSync(join(root, "reef", "film.yaml"), "title: Reef\n");
+      expect((await run("pva_create_character", { owner: "reef", id: "crab", name: "Crab" })).isError).toBeUndefined();
+      await run("pva_cast", { film: "reef", role: "host", character: "crab" });
+    });
+
+    it("says in its details whose cast each role is of, and a series' says nothing of it", async () => {
+      await run("pva_cast", { ...scene, role: "guest", character: "reef/crab" });
+      expect(castIn(await run("pva_cast", scene))).toEqual([["guest", "reef/010-shore"], ["host", "reef"]]);
+      await run("pva_cast", { channel: "jokes", series: "sketches", role: "host", character: "reef/crab" });
+      expect(castIn(await run("pva_cast", { channel: "jokes", series: "sketches" }))).toEqual([["host", undefined]]);
+    });
+
+    it("with nobody cast in either, names both", async () => {
+      rmSync(film());
+      expect((await run("pva_cast", scene)).text).toContain("reef/010-shore has no cast yet, nor has reef: give a role");
+    });
+
+    it("with the film's that cannot be read, is an error that says so, and not that the film has none", async () => {
+      writeFileSync(film(), "roles: [");
+      const shown = await run("pva_cast", scene);
+      expect(shown.isError).toBe(true);
+      expect(shown.text).toContain("❌ the cast of reef cannot be read");
+      expect(shown.text).toContain("reef/010-shore casts nobody itself");
+      expect(shown.text).not.toMatch(/nor has/);
+    });
+
+    it("with the film's that cannot be read, still casts at the scene, and says that it did and what is not known", async () => {
+      writeFileSync(film(), "roles: [");
+      const cast = await run("pva_cast", { ...scene, role: "guest", character: "reef/crab" });
+      expect(cast.isError).toBeUndefined();
+      expect(cast.text).toContain('✅ "guest" is reef/crab');
+      expect(cast.text).toContain("⚠️ the cast of reef cannot be read");
+      const asked = await run("pva_cast", { ...scene, role: "guest", character: "reef/crab", asks: [{ role: "host" }] });
+      expect(asked.isError).toBe(true);
+      expect(asked.text).toContain('✅ "guest" is reef/crab');
+      expect(asked.text).toContain("❌ what was asked of the cast was not checked: the cast of reef cannot be read");
+      const removed = await run("pva_cast", { ...scene, role: "guest", remove: true });
+      expect(removed.isError).toBeUndefined();
+      expect(removed.text).toContain('✅ "guest" is no longer in the cast of reef/010-shore');
+    });
+
+    it("does not take away a role that is the film's, and says that it is", async () => {
+      const removed = await run("pva_cast", { ...scene, role: "host", remove: true });
+      expect(removed.isError).toBe(true);
+      expect(removed.text).toContain('"host" is not cast by reef/010-shore: it is of the film\'s cast (reef). Take it out of the whole film with pva_cast { film: "reef", role: "host", remove: true }, or give it to another character for this scene alone');
+      expect((await run("pva_cast", { ...scene, role: "nobody", remove: true })).text).toContain('reef/010-shore has no role "nobody"');
+    });
   });
 });

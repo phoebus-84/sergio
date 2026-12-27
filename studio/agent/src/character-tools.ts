@@ -89,10 +89,27 @@ function describeCharacter(owner: Owner, manifest: CharacterManifest, problems: 
   return lines.join("\n");
 }
 
+/** Take a role out of a production's cast. One that is there because the film casts it is not the scene's to take away, and that is said. */
+function takeOut(library: string, production: Production, role: string): void {
+  try {
+    uncastRole(library, production, role);
+  } catch (error) {
+    const above = error instanceof CastError && error.code === "no-role" ? castSeen(library, production).roles.find((entry) => entry.role.role === role) : undefined;
+    if (!above || !("film" in above.castIn)) throw error;
+    const { film } = above.castIn;
+    throw new CastError(
+      `"${role}" is not cast by ${productionLabel(production)}: it is of the film's cast (${film}). Take it out of the whole film with pva_cast { film: "${film}", role: "${role}", remove: true }, or give it to another character for this scene alone`,
+      "no-role",
+    );
+  }
+}
+
 const MARK: Record<ResolvedRole["state"], string> = { ready: "●", behind: "◐", "on-paper": "○", unpinned: "○", broken: "✗" };
 
-function describeCast(library: string, production: Production, roles: SeenRole[]): string {
+function describeCast(library: string, production: Production, roles: SeenRole[], unread: CastError | null): string {
   const [own, ...above] = castsAsked(library, production).map(productionLabel);
+  // What a cast that cannot be read holds is not known: it is not said to be none.
+  if (roles.length === 0 && unread) return `${own} casts nobody itself`;
   if (roles.length === 0) return `${own} has no cast yet${above.map((label) => `, nor has ${label}`).join("")}: give a role to a character with pva_cast { role, character }`;
   const lines = [`Cast of ${productionLabel(production)}:`];
   for (const entry of roles) {
@@ -318,7 +335,7 @@ export function registerCharacterTools(pi: ExtensionAPI): void {
         const lines: string[] = [];
         if (params.role && params.remove) {
           const { role } = params;
-          await inCast(library, production, () => uncastRole(library, production, role));
+          await inCast(library, production, () => takeOut(library, production, role));
           lines.push(`✅ "${params.role}" is no longer in the cast of ${productionLabel(production)}`);
         } else if (params.role) {
           if (!params.character) throw new CastError(`say who plays "${params.role}": character`, "bad-input");
@@ -328,15 +345,24 @@ export function registerCharacterTools(pi: ExtensionAPI): void {
           lines.push(`✅ "${role.role}" is ${role.character}${role.form ? ` as "${role.form}"` : ""}${role.release ? `, pinned to ${role.release}` : ", with nothing to pin yet"}`);
         }
         const { roles: resolved, unread } = castSeen(library, production, { verify: params.verify === true });
-        lines.push(describeCast(library, production, resolved));
-        if (unread) lines.push(`❌ ${unread.message}`);
-        const problems = params.asks ? checkAsks(library, production, params.asks as Ask[]) : [];
-        if (params.asks) {
+        lines.push(describeCast(library, production, resolved, unread));
+        // What was asked for here was done, whatever the film's cast is: then it is a warning.
+        if (unread) lines.push(`${params.role ? "⚠️" : "❌"} ${unread.message}: the film's roles are not known here`);
+        let problems: Problem[] = [];
+        let unchecked = false;
+        try {
+          if (params.asks) problems = checkAsks(library, production, params.asks as Ask[]);
+        } catch (error) {
+          if (!(error instanceof CastError)) throw error;
+          unchecked = true;
+          lines.push("", `❌ what was asked of the cast was not checked: ${error.message}`);
+        }
+        if (params.asks && !unchecked) {
           lines.push("", problems.length === 0 ? "✅ the cast can do everything asked" : `❌ ${problems.length} thing(s) asked that the cast cannot do:`, ...problems.map((p) => `  - ${p.message}`));
         }
         // Only a film has more than one cast a role can be of.
         const filmed = productionKind(library, production) !== "series";
-        const broken = resolved.some((entry) => entry.state === "broken") || problems.length > 0 || unread !== null;
+        const broken = resolved.some((entry) => entry.state === "broken") || problems.length > 0 || unchecked || (unread !== null && !params.role);
         return { ...ok(lines.join("\n"), { roles: resolved.map(({ dir: _dir, castIn, ...rest }) => ({ ...rest, ...(filmed ? { castIn: productionLabel(castIn) } : {}) })), problems }), ...(broken ? { isError: true as unknown as boolean } : {}) };
       } catch (error) {
         return fail(error);

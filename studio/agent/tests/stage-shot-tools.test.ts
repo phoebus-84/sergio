@@ -132,6 +132,8 @@ describe("pva_stage_shot", () => {
     castRole(root, { film: "sample-film" }, { role: "host", character: `${REF.channel}/guide` });
     const result = await tool.execute("call", { channel: "sample-film", series: "010-shore", episode: "0100", shotId: "meeting", players: [{ role: "host", does: [{ clip: "wave" }] }] }, undefined, undefined);
     expect(result.content[0]!.text).toContain(`host (the role host, of the film's cast (sample-film): ${REF.channel}/guide as "rig" v1)`);
+    const kept = JSON.parse(readFileSync(join(root, "sample-film/scenes/010-shore/shots/0100/assets/video/meeting.provenance.json"), "utf8"));
+    expect(kept.staged[0].cast).toMatchObject({ role: "host", castIn: "sample-film" });
   });
 
   it("stages a role of the cast and a rig of the episode on a set, and says what each did", async () => {
