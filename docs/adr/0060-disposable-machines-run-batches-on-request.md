@@ -123,7 +123,8 @@ A machine left running is a bug, and every way it could happen has an answer:
   limit, no answer in time) is "not known", for every reader of it: the lease stays, nothing is settled, and the
   command says so and exits 1. An absence counts only where the list is known whole (RunPod: read to its last page,
   and asked only after the pod itself answered 404), or where the provider, asked by the machine's id, says it has
-  none (AWS). A form of answer the engine does not know so leaves a machine said to cost, never one said gone. The
+  none (AWS). That an account does not have a machine counts only when it is the machine's own: the one its lease
+  names, or, where the lease names none, the one that took its delete. A form of answer the engine does not know so leaves a machine said to cost, never one said gone. The
   way out is a person's: `sergio machines gone` closes the lease on their word, and the ledger's line keeps that it
   was theirs.
 

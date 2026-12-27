@@ -376,7 +376,8 @@ export async function leftovers(machines: Machines, options: LeaseOptions & { im
     const machine = findMachine(machines, lease.machine);
     if (!machine?.provision || machine.provision.provider !== lease.provider) continue;
     const list = asked.get(listingOf(machine.provision));
-    if (list && wouldList(machine.provision, list.endpoint, lease)) seen.set(lease, "absent");
+    const isAccountKnown = lease.account !== undefined || !provisionerFor(machine.provision, depsOf(machines, options), options.providers).account;
+    if (list && isAccountKnown && wouldList(machine.provision, list.endpoint, lease)) seen.set(lease, "absent");
     if (!lease.account) continue;
     const key = JSON.stringify([machine.provision.provider, machine.provision.profile ?? null, lease.credential ?? null]);
     if (!accounts.has(key)) {

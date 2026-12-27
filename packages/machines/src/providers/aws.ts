@@ -346,7 +346,8 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
   };
 
   /** Where a leased instance is asked after, with whose credentials, and when a NotFound about it is believed. */
-  const reach = (instance: StopTarget, block: Provision): { region: string; spec: AwsProvision; gone: () => Promise<boolean> } => {
+  const reach = (instance: StopTarget, block: Provision): { region: string; spec: AwsProvision; gone: () => Promise<boolean>; seen: () => void } => {
+    let isSeen = false;
     const region = instance.region ?? regionsOf(block as AwsProvision)[0]!;
     const wrong = !INSTANCE.test(instance.id) ? `${said(instance.id, 80)}, which is not an instance's id` : !REGION.test(region) ? `${said(region, 80)}, which is not a region` : null;
     if (wrong) {
@@ -376,12 +377,19 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
       await sameAccount();
       unseen++;
       const young = !(clock() - started >= NOT_FOUND_GRACE_MS); // unknown age counts as young
-      if (!young || unseen * NOT_FOUND_POLL_MS >= NOT_FOUND_GRACE_MS) return true;
+      if (!young || unseen * NOT_FOUND_POLL_MS >= NOT_FOUND_GRACE_MS) {
+        // a lease that names no account: only where this one took its terminate is it known to be this one's
+        if (instance.account === undefined && !isSeen) {
+          throw new MachineError("stop-unverified", `the lease of AWS instance ${instance.id} does not say the account it was made in, and the one asked now does not have it, which says nothing about whether it still runs: ` +
+            `look for it in the EC2 console, then ${closeIt(instance)}`);
+        }
+        return true;
+      }
       log(`aws: ${instance.id} not found yet in ${region} (just launched?); asking again`);
       await sleep(NOT_FOUND_POLL_MS);
       return false;
     };
-    return { region, spec, gone };
+    return { region, spec, gone, seen: () => void (isSeen = true) };
   };
 
   const exists = async (instance: StopTarget, block: Provision): Promise<boolean> => {
@@ -395,10 +403,13 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
   };
 
   const stop = async (instance: StopTarget, block: Provision): Promise<void> => {
-    const { region, spec, gone } = reach(instance, block);
+    const { region, spec, gone, seen } = reach(instance, block);
     for (;;) {
       const ended = await aws(spec, region, ["ec2", "terminate-instances", ["--instance-ids", instance.id]]);
-      if (ended.code === 0) break;
+      if (ended.code === 0) {
+        seen();
+        break;
+      }
       if (!NOT_FOUND.test(ended.stderr)) throw new MachineError("provider-failed", `AWS did not terminate ${instance.id} in ${region}: ${said(ended.stderr)}`);
       if (await gone()) {
         // EC2 documents that a NotFound to a terminate does not confirm it: only what describe-instances says does

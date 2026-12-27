@@ -145,7 +145,11 @@ two minutes.
 A lease records the account its machine was made in (RunPod: a fingerprint of
 the key and the name of its variable; AWS: the account and the profile, never
 a secret), and a stop goes through that account: under another one, a machine
-the provider does not show is refused (`wrong-account`), not taken as gone.
+the provider does not show is refused (`wrong-account`), not taken as gone. A
+lease that names no account (AWS's could not be read at its start, or an older
+version wrote it) has its machine believed gone only when the account asked
+took its delete: otherwise that account not having it is `stop-unverified`,
+and the lease is closed by the person who saw the machine gone (`closeIt`).
 
 Credentials never go in the file. RunPod's key is read from `Runpod_Api_Key`,
 else `RUNPOD_API_KEY`, and sent only in the `Authorization` header. AWS uses the

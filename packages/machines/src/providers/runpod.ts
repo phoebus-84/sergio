@@ -399,10 +399,21 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
     "stop-unverified", `RunPod did not say whether pod ${id} exists${when} (${answer.status}: ${answer.status === 200 ? "its answer is not about that pod" : answer.detail || "no reason given"}): check it in RunPod`,
   );
 
+  /** Throws for an instance whose lease does not say its account: that the account asked now does not have it is no word on it. */
+  const sayAccount = (instance: StopTarget) => {
+    if (instance.account !== undefined) return;
+    throw new MachineError("stop-unverified", `the lease of RunPod pod ${instance.id} does not say the account it was made in, and the one asked now does not have it, which says nothing about whether it still runs: ` +
+      `look for it in RunPod's console, then ${closeIt(instance)}`);
+  };
+
   const exists = async (instance: StopTarget, block: Provision): Promise<boolean> => {
     const { base, path, using } = await reach(instance, block);
     const pod = await api(base, "GET", path, { using });
-    if (pod.status === 404) return stillListed(base, instance.id, using);
+    if (pod.status === 404) {
+      if (await stillListed(base, instance.id, using)) return true;
+      sayAccount(instance);
+      return false;
+    }
     const found = pod.status === 200 ? podIn(pod.json, instance.id) : undefined;
     if (found) return !ended(found);
     // something answers for it: whoever asks takes it for a pod that is still there
@@ -414,7 +425,7 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
     const { base, path, using } = await reach(instance, block);
     const deleted = await api(base, "DELETE", path, { using });
     if (deleted.status === 404) {
-      if (!(await stillListed(base, instance.id, using))) return;
+      if (!(await stillListed(base, instance.id, using))) return sayAccount(instance);
       throw new MachineError("stop-unverified", `RunPod answered 404 to deleting pod ${instance.id} at ${base} but still lists it: check it in RunPod`);
     }
     if (![200, 202, 204].includes(deleted.status)) {

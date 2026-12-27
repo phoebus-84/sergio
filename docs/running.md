@@ -552,7 +552,8 @@ Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
   it exits 0 when done, 1 on an error or when a provider did not say what runs
   (the list is still printed, and says "not known": never "none" or "gone", which
   only a whole answer of the provider's says; a `stop` then leaves the lease and
-  its reservation as they were, to be run again), 2 for a usage error or a build that
+  its reservation as they were, to be run again; a lease that names no account,
+  whose machine is already gone, is closed by `gone`), 2 for a usage error or a build that
   waits for an approved cap. Ctrl-C during `stop` waits for the delete under
   way (a second Ctrl-C leaves at once, naming what may be left).
 - **Default executors.** Where a job runs when the call does not say, by job
