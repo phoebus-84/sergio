@@ -559,8 +559,7 @@ manifest copied whole, open, with its problems), and
 `validateFilmUnits(definition, doc)` holds a document to one of
 `FILM_UNIT_DEFINITIONS`, `FilmRefusal` included: how a film route refuses
 when it builds the refusal itself. Not every refusal of a film route is one: a request refused before the route runs (a body that does not parse, one too large, no credential) is answered in the gateway's own envelope, `{ error, message, correlationId, details? }`, which has no schema yet (#186). A unit is named by its `ref`; `path` is its
-folder as a full path on the machine the gateway runs on, and
-`createdFiles` and `existingFiles` are paths inside the library.
+folder, and `createdFiles` and `existingFiles` its files, all paths inside the library.
 
 A film's and a scene's manifest may say how it is meant to be made, for the
 most part: `approach` (film.schema.json's `Approach`, #300, ADR-0082), with

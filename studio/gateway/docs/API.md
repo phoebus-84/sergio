@@ -706,8 +706,8 @@ ref, path, createdFiles, existingFiles }`, and for a film `style`, the style
 applied or `null`. `styleNotApplied`, `{ code, message }`, is there when the unit is made and
 something of its style is not: for a film, the style asked for was not applied, or was, and its pin does not say so yet; for a scene or a shot, its pin does
 not say yet which style it reads. `message` is a sentence for a person, with what to do. `ref` names the unit as every route does; `path` is its
-folder as a full path on the machine the gateway runs on; the two lists are
-paths inside the library, `existingFiles` always empty. A unit is made whole or not at all, and once: where something has
+folder, and the two lists are files, all as paths inside the library (`path` was a full path on the
+gateway's machine until #307), `existingFiles` always empty. A unit is made whole or not at all, and once: where something has
 its name it is `409 name-taken`, whatever the unit there lacks, with `details.takenBy` (`film`, `channel`,
 `scene`, `shot`, or `folder` for what is none) and `details.unit`; until ADR-0125 it was a `201` that filled in what
 was missing. `500 write-failed` keeps nothing; `500 made-unfinished` names a unit that is there (above). A client holds these

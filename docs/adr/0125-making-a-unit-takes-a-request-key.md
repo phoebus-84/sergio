@@ -36,11 +36,11 @@ the third left a film with two.
    where it was sent: the same key sent for another series would have been another key, and made a
    second unit. Here one key is one making's in the whole library, so another name, another parent or
    another kind is refused; and there is a place for it when the parent is not there.
-3. **A refusal is kept too, and given again**, but one that is `retryable`, or a `503`. ADR-0103 frees
+3. **After a refusal its key makes nothing**, but for one that is `retryable`, or a `503`. ADR-0103 frees
    the key of what started nothing, so that a request can be sent again once its cause is mended.
    For a making that is a harm: the first request can come after its repeat. The repeat was refused,
    the person was told so and went on; the name was freed meanwhile; then the first arrives, and
-   makes a unit nobody waits for. A client that asks again on purpose after a refusal makes a new key.
+   makes a unit nobody waits for. So the refusal is kept, and given again. A client that asks again on purpose after a refusal makes a new key.
 4. **A film, a scene and a shot are made as the others are**: whole, in a hidden folder given its name
    in one rename, or not at all; and refused, `409 name-taken` with `details.takenBy` and
    `details.unit`, wherever something has the name, whatever the unit there lacks. **To fill in what a
@@ -59,8 +59,11 @@ the third left a film with two.
      `completed` when the unit is in the library, made by this request or by another, `not-started`
      when it is not, where a new key is safe (`details.work: "not-begun"`).
 6. **`init` keeps ensuring.** The runtime finds an episode that is there and changes nothing of it. It
-   answers `200 { ok, data }` and never the `201` of a unit made, so a client can tell. It does not
-   build the episode whole, so one that is there after a kill is `not-known`.
+   answers `200 { ok, data }` and never the `201` of a unit made, so a client can tell. It writes the
+   episode file by file, not whole. After a gateway killed at it, `details.started` has `{ what: "unit",
+   id: "channel/series/episode", state }`: `not-started` when no folder has the episode's name, where a
+   new key is safe, and `not-known` when one has, since it may lack a file; never `completed`. A new key
+   then finds the episode, or is refused by the runtime where the folder is not yet an episode's.
 7. **The agent's tools and the commands have no key.** `pva_create_film`, `pva_create_channel` and the
    like, and `vpr init`, write in their own process through their own code, and ensure a unit: a second
    call finds the first's. They share with the routes what a film's unit or an episode is made of, not
@@ -85,6 +88,8 @@ said `REQUEST_KEY_UNANSWERED` of a request that had been answered. It reads the 
   form sent with the old one is `422 REQUEST_KEY_REUSED`.
 - **A client that posted a film, a scene or a shot to find it, or to mend it, is refused.** The agent's
   tools still do both. No route mends a unit's missing scaffold.
+- `path` in the films' answers is the unit's folder in the library, as `createdFiles` are. It was a full
+  path on the gateway's machine (#307).
 - `existingFiles` in the films' answers is always empty, and stays for clients that read it.
   `styleNotApplied.code` is no longer `film-exists`.
 - A scene asked for with a sequence that is no name, or a title of it that is too long, is refused

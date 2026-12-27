@@ -217,7 +217,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       const chosen = style ? findStyle(root, style, { project: input.slug }) : null;
       const created = await makeFilm(root, { ...input, format: input.format ?? chosen?.scaffold.filmFormat } as CreateFilmInput, unitStarts(request));
       const worn = await onceMade("film", input.slug, () => applyToMade(root, { project: input.slug }, { dir: created.path, unit: input.slug }, chosen, request.log));
-      const answer: FilmCreated = { ...created, ...worn };
+      const answer: FilmCreated = { ...created, path: path.relative(root, created.path), ...worn };
       return reply.status(201).send(answer);
     } catch (error) {
       notMade(request, error);
@@ -231,7 +231,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       const input = { ...(request.body as Omit<CreateSceneInput, "film">), film };
       const created = await makeScene(root, input, unitStarts(request));
       // A unit made under a style reads it from the start (ADR-0054).
-      const answer: SceneCreated = { ...created, ...(await onceMade("scene", `${film}/${input.slug}`, () => pinned(root, created.ref, request.log))) };
+      const answer: SceneCreated = { ...created, path: path.relative(root, created.path), ...(await onceMade("scene", `${film}/${input.slug}`, () => pinned(root, created.ref, request.log))) };
       return reply.status(201).send(answer);
     } catch (error) {
       notMade(request, error);
@@ -244,7 +244,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       const { film, scene } = request.params as { film: string; scene: string };
       const input = { ...(request.body as Omit<CreateShotInput, "film" | "scene">), film, scene };
       const created = await makeShot(root, input, unitStarts(request));
-      const answer: ShotCreated = { ...created, ...(await onceMade("shot", `${film}/${scene}/${input.slug}`, () => pinned(root, created.ref, request.log))) };
+      const answer: ShotCreated = { ...created, path: path.relative(root, created.path), ...(await onceMade("shot", `${film}/${scene}/${input.slug}`, () => pinned(root, created.ref, request.log))) };
       return reply.status(201).send(answer);
     } catch (error) {
       notMade(request, error);

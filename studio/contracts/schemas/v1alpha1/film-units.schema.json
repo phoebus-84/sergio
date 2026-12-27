@@ -12,7 +12,7 @@
     "UnitDirectory": {
       "type": "string",
       "minLength": 1,
-      "description": "The unit's folder, as a full path on the machine the gateway runs on: a client on another machine reads the unit by its `ref`."
+      "description": "The unit's folder, by its path inside the library (the film's folder first), with the separator of the machine the gateway runs on. Never where the library is on that machine."
     },
     "AppliedStyle": {
       "type": "object",
