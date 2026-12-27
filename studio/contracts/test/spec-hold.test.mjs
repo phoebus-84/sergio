@@ -129,10 +129,23 @@ describe("what is said of it", () => {
     assert.ok(!/approved since|does not verify/.test(said([before, sent])));
   });
 
+  it("says that a renamed episode's spec has to name it before it can be approved, and says it of no other", () => {
+    const first = /`episodeRef` in episode-spec\.json has to name chan\/series\/renamed first, and until it does a decision on it is refused\. To approve it as it is then/;
+    for (const events of [[sent], [sent, approved]]) {
+      assert.match(said(events, "chan/series/renamed"), first);
+      assert.doesNotMatch(said([sent]), /episodeRef/);
+    }
+  });
+
   it("and what became of an approval since: given under another name, or not verifying", () => {
     assert.match(said([sent, approved], "chan/series/renamed"), /approved since as chan\/series\/ep1: .* approve it again under this one/);
     assert.match(said([sent, line("approved", "11", { key: "another" })], UNIT, KEY), /signature does not verify: the operator's key may have been replaced since .* approve it again/);
     assert.equal(sentBack([sent, approved], { unit: UNIT }), null);
+    // The same beside the sentence, for who shows it in words of their own (#398).
+    const lapsed = (events, unit, key = null) => sentBack(events, { unit, key }).lapsed;
+    assert.deepEqual(lapsed([sent, approved], "chan/series/renamed"), { why: "renamed", as: UNIT });
+    assert.deepEqual(lapsed([sent, line("approved", "11", { key: "another" })], UNIT, KEY), { why: "unverified" });
+    assert.equal("lapsed" in sentBack([sent], { unit: UNIT }), false);
   });
 });
 

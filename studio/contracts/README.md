@@ -371,6 +371,13 @@ reader at an earlier version refuses.
   then null, and the end is its files' last line. One whose asset is not there whole stays `unknown`.
 - **Footage that is no media** (#365). `POST …/footage` answers `422 unreadable-media` when no file came in, where it answered `500 INTERNAL`, and
   `201` with `refused` (`FootageRefused`: `index`, `file`, `error`, `message`) beside `results` when some did: a client counts what came in by `results`, not by what it asked.
+- **A held episode** (#398). A `SpecHold` says why an approval given since does not count: `lapsed`, `{ why: "unverified" }` or `{ why: "renamed", as }`. A
+  `StageReview` that is `changed`, `invalid` or `unverifiable` has a `reasonCode` (`ReviewReasonCode`) and, where there is more to say, the engine's own words alone in
+  `detail`. A decision refused as `blocked` has the reason code `unfinished`, the files have to be put right, or `stage-held`, the same request may pass in a moment; a
+  selection and a retry have the second too. In `src/`: `sentBack` answers `lapsed`, and `deriveGateState` a `code` (`GateLapseCode`).
+
+**What breaks for a client**, the schemas and lists being closed: a validator of 0.41.0 refuses an answer that has a new field, a new reason code
+or a journal line of the new kind.
 
 **0.41.0** (ADR-0118) has a history of a series' and of a channel's own files, as a film's have one. `GET
 {series}/journal` answers the series' own lines with its episodes', and `own` in its query the series' own alone;

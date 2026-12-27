@@ -3,6 +3,7 @@
 // ---------------------------------------------------------------------------
 
 import type { BudgetLevel } from "@studio/contracts/src/budget.mjs";
+import type { GateLapseCode } from "@studio/contracts/src/gate-review.mjs";
 import type { SpecHold } from "./spec-hold.js";
 import type { ResolvedStage } from "../pipeline/types.js";
 import type { Result } from "../result.js";
@@ -397,10 +398,13 @@ export type StageState =
  * - `no-browser`: on a stage that ran and failed: there was no headless Chrome
  *   to draw with, and nothing is wrong with the video. The sentence says what
  *   to do.
+ * - `unfinished`, `stage-held`: on a decision, a selection or a retry refused:
+ *   the stage has nothing whole to decide on, which its files have to change
+ *   for; or a run holds it for a moment, and the same request may pass after.
  */
 export type StageReasonCode =
   | "dependencies" | "attendance" | "review" | "budget" | "stale" | "stale-upstream" | "completed" | "retry-limit"
-  | "operator" | "changed" | "holder" | "spec-sent-back" | "no-browser";
+  | "operator" | "changed" | "holder" | "spec-sent-back" | "no-browser" | "unfinished" | "stage-held";
 
 /**
  * What a claim of a stage would be, if it is taken (#235): its first run, a
@@ -518,6 +522,13 @@ export interface StageStatusReport {
   hold?: SpecHold;
 }
 
+/**
+ * Why a decision on record does not hold: the check of the review gate it
+ * failed (contracts gate-review.mjs), or, of the service's own, `reviewer`
+ * (the stage asks for another's review) and `journal-unreadable`.
+ */
+export type ReviewReasonCode = GateLapseCode | "reviewer" | "journal-unreadable";
+
 /** Where the review of a stage that follows the unit's files stands (ADR-0099). */
 export interface StageReviewReport {
   /**
@@ -539,6 +550,10 @@ export interface StageReviewReport {
   note?: string;
   /** Why it is `changed`, `invalid` or `unverifiable`: a sentence to show. */
   reason?: string;
+  /** The same as a code (#398). */
+  reasonCode?: ReviewReasonCode;
+  /** The engine's own words of it, alone: `reason` without what it is said of. Absent when there is no more to say than the code does. */
+  detail?: string;
 }
 
 /** A file of a take that is not as its record says (#232). */

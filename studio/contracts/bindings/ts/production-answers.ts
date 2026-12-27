@@ -12,7 +12,7 @@ export interface UnitRef {
 
 export type StageState = "pending" | "runnable" | "running" | "blocked" | "failed" | "completed" | "awaiting_review" | "stale";
 
-export type StageReasonCode = "dependencies" | "attendance" | "review" | "budget" | "stale" | "stale-upstream" | "completed" | "retry-limit" | "operator" | "changed" | "holder" | "spec-sent-back" | "no-browser";
+export type StageReasonCode = "dependencies" | "attendance" | "review" | "budget" | "stale" | "stale-upstream" | "completed" | "retry-limit" | "operator" | "changed" | "holder" | "spec-sent-back" | "no-browser" | "unfinished" | "stage-held";
 
 export interface BudgetRefusal {
   /** `BUDGET_EXHAUSTED`: it is used up. `BUDGET_UNREADABLE`: a file that says what may be spent, or what was, is there and cannot be read; a person has to mend it, and asking again changes nothing. */
@@ -41,6 +41,14 @@ export interface SpecHold {
   stages: string[];
   /** The tools refused on the unit, by name. */
   tools: string[];
+  /** Why an approval a person gave since does not count (#398). Absent when none was given. */
+  lapsed?: {
+    why: "unverified";
+  } | {
+    why: "renamed";
+    /** The name it was given under, `<channel>/<series>/<episode>`. */
+    as: string;
+  };
   /** What is held, why, and what frees it: a sentence to show. */
   message: string;
 }
@@ -69,6 +77,8 @@ export interface TakeSummary {
   drift?: TakeDriftEntry[];
 }
 
+export type ReviewReasonCode = "no-operator-key" | "unsigned" | "bad-signature" | "other-episode" | "superseded" | "type-mismatch" | "stage-changed" | "names-nothing" | "files-changed" | "reviewer" | "journal-unreadable";
+
 export interface StageReview {
   /** `unreviewed`: nobody asked and nobody decided. `changed`: the files are no longer the ones the decision was made on. `invalid`: the decision on record does not hold for another reason. `unverifiable`: the reader holds no operator key. */
   state: "unreviewed" | "requested" | "approved" | "rejected" | "changed" | "invalid" | "unverifiable";
@@ -86,6 +96,9 @@ export interface StageReview {
   note?: string;
   /** Why it is `changed`, `invalid` or `unverifiable`, a sentence to show. */
   reason?: string;
+  reasonCode?: ReviewReasonCode;
+  /** The engine's own words of why, alone: `reason` without what it is said of. Absent when there is no more to say than the code does. */
+  detail?: string;
 }
 
 export interface StageStatusReport {
