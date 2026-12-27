@@ -107,6 +107,13 @@ describe("rendering a film safely", () => {
     utimesSync(lease(), old, old);
     expect(readRenderLease(root, "tide")).toBeNull();
     expect(await withRenderLease(root, sea, "final", async () => "taken over")).toBe("taken over");
+
+    // Nor does a holder touch it at a time yet to come.
+    writeFileSync(lease(), JSON.stringify({ ...left, pid: process.pid }));
+    const later = new Date(Date.now() + 120_000);
+    utimesSync(lease(), later, later);
+    expect(readRenderLease(root, "tide")).toBeNull();
+    expect(await withRenderLease(root, sea, "final", async () => "taken over")).toBe("taken over");
   });
 
   describe("where a link leads out of the film", () => {

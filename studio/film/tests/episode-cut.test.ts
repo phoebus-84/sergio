@@ -7,7 +7,7 @@
 // from, its render lease, and where its renders go.
 // ---------------------------------------------------------------------------
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,7 +16,7 @@ import { createHash } from "node:crypto";
 import { referenceRecordPath } from "@studio/contracts/src/research.mjs";
 import {
   FilmError, acceptOutsideCut, assembleCut, checkUnitCut, createFilm, cutHistory, cutLevelOf, cutOrEmpty, cutPath, cutStatus, editCut, filmUnit, readCut, readCutRecord, readRenderLease,
-  recordPath, redoCut, renderUnit, renderUnitFrame, resolveCut, undoCut, withRenderLease, writeCut, type CutOp, type UnitRef,
+  recordPath, redoCut, renderUnit, renderUnitFrame, resolveCut, settleRenderJournal, undoCut, withRenderLease, writeCut, type CutOp, type UnitRef,
 } from "../src/index.js";
 
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0;
@@ -326,6 +326,15 @@ describe("the renders of an episode's cut", () => {
     });
     expect(readRenderLease(root, ref)).toBeNull();
     expect(existsSync(at("lessons/.cut"))).toBe(false);
+  });
+
+  it("leave no line to wait for the journal: one in its place is dropped, and said to the log", async () => {
+    const said = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const line = put(join(dir(), ".cut/journal/final-1-0a1b2c3d.json"), JSON.stringify({ renderId: "final-1-0a1b2c3d", frames: 12, cutRevision: 1, actor: "pi", correlationId: "step" }));
+    expect(await settleRenderJournal(dir())).toEqual([]);
+    expect([existsSync(line), existsSync(join(dir(), "journal/events.jsonl"))]).toEqual([false, false]);
+    expect(said.mock.calls.flat().join("\n")).toMatch(/final-1-0a1b2c3d\.json is no line of a render, and was dropped/);
+    said.mockRestore();
   });
 
   it.skipIf(!hasFfmpeg)("go in output/cut/, at the series' loudness, and leave the episode's deliverable and what is journaled of it as they were", async () => {

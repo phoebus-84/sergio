@@ -453,4 +453,13 @@ describe.each(UNITS)("what stands in the way of a cut, of $what, is said in word
     }
   });
 
+  it("a cut whose history alone is kept is the agent's to take away no more than one with a record", async () => {
+    const s = await studio(unit);
+    expect((await s.ask("person", "PUT", cut, put)).status).toBe(200);
+    rmSync(join(s.dir, "artifacts/cut-record.json"));
+    for (const got of [await s.ask("agent", "DELETE", `${level}/files?path=artifacts/cut.json`), await s.ask("agent", "POST", `${level}/move`, { from: "artifacts/cut.json", to: "old.json" })]) {
+      expect([got.status, got.body.error], JSON.stringify(got.body)).toEqual([403, "operator"]);
+    }
+    expect(existsSync(join(s.dir, "artifacts/cut.json"))).toBe(true);
+  });
 });

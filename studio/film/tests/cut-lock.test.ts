@@ -130,6 +130,20 @@ describe("a cut written by several processes", () => {
     expect(existsSync(lock)).toBe(false);
   });
 
+  it("lets one write at a time through a hold: what asks while one is made there is another writer", async () => {
+    const target = cutPath(root, ref);
+    const seen = await holdingCut(target, "a unit", async () => withCutLock(target, "a unit", () => {
+      let code = "";
+      try {
+        withCutLock(target, "a unit", () => undefined);
+      } catch (error) { code = (error as FilmError).code; }
+      return code;
+    }));
+    expect(seen).toBe("cut-busy");
+    // One after the other, both.
+    expect(await holdingCut(target, "a unit", async () => [withCutLock(target, "a unit", () => 1), withCutLock(target, "a unit", () => 2)])).toEqual([1, 2]);
+  });
+
   it("refuses the write of a holder whose lock was taken from it", () => {
     const target = join(root, "slow.json");
     expect(() => withCutLock(target, "a slow writer", (stillHeld) => {

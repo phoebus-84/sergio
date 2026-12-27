@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AMBIENCE_SOURCES, EFFECTS_SOURCES, MUSIC_SOURCES, PICTURE_SOURCES, VOICE_SOURCES } from "@studio/contracts/src/film.mjs";
-import { editCut, readCut, sceneUnit, undoCut } from "@studio/film";
+import { editCut, filmUnit, readCut, sceneUnit, undoCut } from "@studio/film";
 import { parseJournal } from "@studio/contracts/src/journal.mjs";
 import { registerFilmTools } from "../src/film-tools.js";
 import { sanitizeSlug } from "../src/trust-guards.js";
@@ -62,6 +62,26 @@ describe("film tools", () => {
     expect((await run("pva_film", {})).text).toBe("Films: tide");
     expect((await run("pva_create_film", { slug: "tide", title: "Again" })).text).toMatch(/already there/);
     expect((await run("pva_create_shot", { film: "tide", scene: "nowhere", slug: "a", title: "A", source: "stock" })).isError).toBe(true);
+  });
+
+  it("wait for another writer of the cut without holding their process: an edit, and a step back", async () => {
+    await run("pva_create_film", { slug: "ebb", title: "Ebb" });
+    const lock = join(root, "ebb/artifacts/cut.json.lock");
+    const mark = { film: "ebb", latest: true, ops: [{ op: "set-marker", marker: { id: "m", at: 0 } }] };
+    expect((await run("pva_edit_cut", mark)).isError).toBeUndefined();
+    for (const params of [{ ...mark, ops: [{ op: "set-marker", marker: { id: "n", at: 1 } }] }, { film: "ebb", latest: true, step: "undo" }]) {
+      const before = readCut(root, filmUnit("ebb")).cut!.revision;
+      writeFileSync(lock, JSON.stringify({ token: "another's", pid: process.pid, expiresAt: Date.now() + 14_000 }));
+      const edited = run("pva_edit_cut", params);
+      // It asked, and waits; this goes on, and lets it through.
+      let turns = 0;
+      while (turns < 200) { await new Promise((done) => setImmediate(done)); turns += 1; }
+      expect(readCut(root, filmUnit("ebb")).cut!.revision).toBe(before);
+      rmSync(lock);
+      const done = await edited;
+      expect(done.isError, done.text).toBeUndefined();
+      expect(readCut(root, filmUnit("ebb")).cut!.revision).toBe(before + 1);
+    }
   });
 
   it("lets the studio's other tools name a film's units", () => {
