@@ -1,4 +1,4 @@
-# ADR-NNNN: A series and a channel have a history of their own files
+# ADR-0118: A series and a channel have a history of their own files
 
 ## Status
 
@@ -118,7 +118,7 @@ above says each of the three, but for a channel, which has none above it.
   and of a space. They are closed lists: a client pinned to an earlier version moves
   with the engine.
 - A series' journal answers more lines than it did, once the series has any. **A client
-  on contracts 0.39.0 refuses `GET {series}/journal` from the series' first line of its
+  on contracts before 0.41.0 refuses `GET {series}/journal` from the series' first line of its
   own on**: `level` says `series`, and `undo.path` is an address it does not know.
 - **A film is not reached by these addresses.** Asked by one shaped as a channel's or a
   series', `generations/undo`, `finish` and `drop`, `space` and `space/free` answer

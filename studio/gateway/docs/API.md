@@ -641,7 +641,7 @@ request is guarded by itself: one refused `409` leaves the others as they are.
 #### The history of a series and of a channel
 
 A series and a channel keep the history of their **own** files, those of none
-of their episodes ([ADR-NNNN](../../../docs/adr/NNNN-a-series-and-a-channel-have-a-history-of-their-own-files.md)),
+of their episodes ([ADR-0118](../../../docs/adr/0118-a-series-and-a-channel-have-a-history-of-their-own-files.md)),
 in a journal and a store like a unit's. In a line, an entry and an event the
 channel itself is `<channel>/_/_` and the series itself `<channel>/<series>/_`.
 Neither is a unit: the unit's address with those names is refused `400` as
