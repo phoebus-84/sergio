@@ -309,6 +309,17 @@ describe.each(UNITS)("the file of a cut, of $what", (unit) => {
     expect((await s.ask("person", "PUT", cut, { expectedRevision: 0, cut: kept })).status).toBe(200);
   });
 
+  it("goes with the step that made it, undone by a person: as taken away by them, and not as gone by nobody known", async () => {
+    const s = await locked();
+    const kept = s.text();
+    for (const file of [CUT, "artifacts/cut-record.json"]) rmSync(join(s.dir, file));
+    expect((await s.ask("person", "PUT", `${level}/files`, { path: CUT, content: kept })).status).toBe(200);
+    const step = s.journal().at(-1).correlationId;
+    const undone = await s.ask("person", "POST", `/api/channels/${ref.channel}/series/${ref.series}/episodes/${ref.episode}/generations/undo`, { step });
+    expect([undone.status, existsSync(join(s.dir, CUT))], JSON.stringify(undone.body)).toEqual([200, false]);
+    expect((await s.now()).outside).toMatchObject({ hash: null, held: false, takenAway: { by: "person" } });
+  });
+
   it("gone by nobody known, with what a person locked, is held: none is made in its place until a person says so", async () => {
     const s = await locked();
     const kept = s.text();
