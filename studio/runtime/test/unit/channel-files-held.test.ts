@@ -21,6 +21,7 @@ vi.mock("node:fs", async (original) => {
 const fs = await vi.importActual<typeof Fs>("node:fs");
 const { openIn, putOwn } = await import("../../src/channel-files.js");
 const { libraryGit } = await import("../../src/library-git.js");
+const { initChannelRepo } = await import("../../src/channel-repo.js");
 
 const PRIVATE = "not the channel's";
 let root: string;
@@ -123,6 +124,43 @@ it("a folder of .git that git's own upkeep takes away while it is looked at is n
   calls.before = (name, at) => { if (name === "readdirSync" && at === gone) fs.rmSync(gone, { recursive: true }); };
   libraryGit(channel());
   expect(fs.existsSync(gone)).toBe(false);
+});
+
+it("a pipe is refused before it is opened", () => {
+  const pipe = join(channel(), "notes", "pipe");
+  execFileSync("mkfifo", [pipe]);
+  const other = fs.openSync(pipe, "r+"); // so that no open of it waits
+  const opened: unknown[] = [];
+  calls.before = (name, at) => { if (name === "openSync") opened.push(String(at)); };
+  try {
+    expect(() => openIn(channel(), "notes/pipe")).toThrow("notes/pipe is no file");
+    expect(opened.filter((at) => String(at).endsWith("pipe"))).toEqual([]);
+  } finally {
+    fs.closeSync(other);
+  }
+});
+
+it("the engine's file is whole before it has its name, and nothing is left of one that cannot have it", () => {
+  const at = join(channel(), "notes", "hashes.json");
+  const seen: [string, boolean][] = [];
+  calls.before = (name, to) => { if (["writeFileSync", "renameSync"].includes(name)) seen.push([String(to).split("/").pop() ?? "", fs.existsSync(at)]); };
+  putOwn(channel(), "notes/hashes.json", "{}");
+  expect(seen).toEqual([[expect.stringMatching(/^\.hashes\.json\.\d+\.\d+\.sergio-write$/), false], [seen[0]?.[0], false]]);
+  fs.rmSync(at);
+  calls.before = (name) => { if (name === "renameSync") fs.mkdirSync(at); };
+  expect(() => putOwn(channel(), "notes/hashes.json", "{}")).toThrow(/EISDIR/);
+  expect(fs.readdirSync(join(channel(), "notes")).sort()).toEqual(["deep", "hashes.json", "link", "one.md"]);
+});
+
+it("the index is locked too on a disk with no hard links", () => {
+  calls.before = (name) => { if (name === "linkSync") throw Object.assign(new Error("none here"), { code: "EPERM" }); };
+  const author = { name: "Test", email: "test@example.invalid" };
+  const lock = join(channel(), ".git", "index.lock");
+  expect(initChannelRepo(channel(), { commit: true, author }).commit).not.toBeNull();
+  expect(fs.existsSync(lock)).toBe(false);
+  fs.writeFileSync(lock, "");
+  expect(() => initChannelRepo(channel(), { commit: true, author })).toThrow(/index\.lock is there/);
+  expect(fs.existsSync(lock)).toBe(true);
 });
 
 describe("where a folder cannot be held", () => {

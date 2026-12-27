@@ -85,6 +85,13 @@ describe("a channel's own files are never links", () => {
     expect(writeMediaLock(channel()).files).toBe(1);
   });
 
+  it("nor in place of a folder on its way, a file", () => {
+    put(join(channel(), ".cache"), "a file");
+    const before = all(root);
+    for (const call of Object.values(CALLS)) expect(call).toThrow(/^\.cache is no folder\. Nothing was written/);
+    expect(all(root)).toEqual(before);
+  });
+
   it("a lock that is a link is not read either; hashes that are one are made again", () => {
     writeMediaLock(channel());
     put(join(outside(), "hashes"), "{}");

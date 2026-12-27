@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initChannelRepo } from "../../src/channel-repo.js";
@@ -280,7 +281,7 @@ describe("the commit it makes", () => {
     expect(readdirSync(join(channel(), ".git")).filter((name) => /sergio|lock/.test(name))).toEqual([]);
   });
 
-  it.each([["a file", "notes/one.md", "one.md"], ["a folder", "notes", ""]])("holds nothing from outside the channel, with a link put in place of %s as the files are read", (_, at, to) => {
+  it.each([["a file", "notes/one.md", "one.md"], ["a folder", "notes", ""], ["a file git is given open", "a.md", "one.md"]])("holds nothing from outside the channel, with a link put in place of %s as the files are read", (_, at, to) => {
     put(join(root, "outside", "one.md"), "not the channel's");
     for (const name of ["notes/one.md", "z.md"]) put(join(channel(), name), name);
     put(join(channel(), "a.md"), "a".repeat(2 << 20)); // long enough for a git of its own, before the others are read
@@ -290,8 +291,15 @@ describe("the commit it makes", () => {
     vi.unstubAllEnvs();
     expect(existsSync(join(root, "aside")), "it was put there").toBe(true);
     expect(git(channel(), "cat-file", "--batch-all-objects", "--batch")).not.toContain("not the channel's");
-    if (at === "notes") expect(error?.message).toMatch(/^notes is a link/);
+    if (at === "a.md") expect(git(channel(), "cat-file", "-s", "HEAD:a.md").trim()).toBe(String(2 << 20));
+    else if (at === "notes") expect(error?.message).toMatch(/^notes is a link/);
     else expect(git(channel(), "ls-tree", "HEAD", at)).toMatch(/^120000 /);
+  });
+
+  it("is not made when another repository comes to be in the channel after the look", () => {
+    put(join(channel(), "kits", "own", "a.txt"), "a");
+    beforeGit("--others", `"$git" init -q '${join(channel(), "kits", "own")}'`);
+    expect(() => initChannelRepo(channel(), { commit: true, author: AUTHOR })).toThrow(/^kits\/own\/? is a repository of its own inside this channel: nothing was committed/);
   });
 
   it("with nothing new to commit, the index has what the last commit does", () => {
@@ -566,6 +574,18 @@ describe("a repository that is not the channel's own", () => {
     expect(() => initChannelRepo(channel(), { commit: true, author: AUTHOR })).toThrow(/not a git repository/);
     expect(git(join(root, "library"), "rev-list", "--all", "--count").trim()).toBe("0");
   });
+
+  it("nor where the folder it is in has a colon in its name", () => {
+    const at = join(root, "li:brary", "sample");
+    put(join(at, "channel.json"), "{}");
+    git(join(root, "li:brary"), "init", "-q");
+    mkdirSync(join(at, ".git"));
+    expect(() => initChannelRepo(at, { commit: true, author: AUTHOR })).toThrow(/is not a git repository/);
+    expect(readdirSync(at).sort()).toEqual([".git", "channel.json"]);
+    rmSync(join(at, ".git"), { recursive: true });
+    expect(initChannelRepo(at, { commit: true, author: AUTHOR }).commit).not.toBeNull();
+    expect(git(join(root, "li:brary"), "rev-list", "--all", "--count").trim()).toBe("0");
+  });
 });
 
 describe("a repository is all in the channel's own .git, or is refused as it was found", () => {
@@ -590,7 +610,7 @@ describe("a repository is all in the channel's own .git, or is refused as it was
   };
   beforeEach(() => { mkdirSync(outside()); repository(); });
 
-  it.each(["HEAD", "config", "index", "logs", "logs/HEAD", "logs/refs/heads", "refs", "refs/heads", "objects", "objects/info", "packed-refs", "info", "info/exclude", "COMMIT_EDITMSG"])("with a link at .git/%s", (at) => {
+  it.each(["HEAD", "config", "index", "logs", "logs/HEAD", "logs/refs/heads", "refs", "refs/heads", "refs/heads/hooks", "objects", "objects/info", "packed-refs", "info", "info/exclude", "COMMIT_EDITMSG"])("with a link at .git/%s", (at) => {
     elsewhere(at);
     refused(new RegExp(`^\\.git/${at} is a link, .*Nothing was written\\. Put what it leads to in its place`));
   });
@@ -608,6 +628,16 @@ describe("a repository is all in the channel's own .git, or is refused as it was
     rmSync(ran, { force: true });
     expect(initChannelRepo(channel(), { commit: true, author: AUTHOR }).commit).not.toBeNull();
     expect(existsSync(ran)).toBe(false);
+  });
+
+  it("but a socket there is let be, as git's own monitor has one", async () => {
+    const server = createServer();
+    await new Promise<void>((listening) => { server.listen(inGit("s.ipc"), listening); });
+    try {
+      expect(initChannelRepo(channel(), { commit: true, author: AUTHOR }).commit).not.toBeNull();
+    } finally {
+      await new Promise((closed) => { server.close(closed); });
+    }
   });
 
   it("with a commondir, wherever it leads", () => {
