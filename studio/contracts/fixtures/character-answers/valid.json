@@ -315,7 +315,13 @@
    "limits": [
     {
      "what": "characters",
-     "most": 1
+     "most": 1,
+     "left": 2,
+     "at": {
+      "level": "channel",
+      "channel": "lessons"
+     },
+     "path": "characters/fox"
     }
    ]
   },
@@ -326,7 +332,15 @@
    },
    "characters": [],
    "problems": [],
-   "limits": []
+   "limits": [
+    {
+     "what": "time",
+     "most": 10000,
+     "left": null,
+     "at": null,
+     "path": null
+    }
+   ]
   }
  ],
  "CastRead": [

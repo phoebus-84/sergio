@@ -4,9 +4,9 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { castRole, createCharacter, releaseForm, resolveCast, updateCharacter, type Owner, type Production } from "@studio/cast";
@@ -17,7 +17,9 @@ import { resolveToken } from "../src/auth/index.js";
 import { createGateway } from "../src/server.js";
 import { registerChannelFileRoutes, registerSeriesFileRoutes } from "../src/routes/editor.js";
 import { registerCharacterRoutes } from "../src/routes/characters.js";
-import { READ_CEILINGS, RECORD_LIMIT, namesOf, type Ceilings } from "../src/workspace/held-reading.js";
+import { castRead, charactersSeen } from "../src/workspace/characters.js";
+import { HeldLevel, HeldReading, READ_CEILINGS, RECORD_LIMIT, namesOf, type Ceilings } from "../src/workspace/held-reading.js";
+import { placesOf } from "../src/workspace/places.js";
 
 const CHANNEL: Owner = ["lessons"];
 const SERIES: Owner = ["lessons", "physics"];
@@ -227,11 +229,16 @@ describe("the characters a level sees", () => {
 
   it("reads and makes nothing on disk", async () => {
     castRole(root, PRODUCTION, { role: "guide", character: "fox" });
-    const before = readdirSync(root, { recursive: true }).sort();
+    /** Every name, and every file's bytes and times. */
+    const all = () => (readdirSync(root, { recursive: true }) as string[]).sort().map((path) => {
+      const at = lstatSync(join(root, path));
+      return [path, at.mode, at.mtimeMs, at.isFile() ? readFileSync(join(root, path), "base64") : null];
+    });
+    const before = all();
     await characters(AT.series);
     await cast(AT.series);
     await places();
-    expect(readdirSync(root, { recursive: true }).sort()).toEqual(before);
+    expect(all()).toEqual(before);
   });
 });
 
@@ -331,11 +338,22 @@ describe("a film's places", () => {
     expect([set!.state, codes(set!.problems), set!.pending]).toEqual(["there", [[code, "locations/harbour/sets/dusk/set.json"]], ["splat-refined"]]);
   });
 
+  it("the notes of jobs/ are its files: no hidden one, and no folder of such a name", async () => {
+    put(`${SET}/jobs/.draft.json`, {});
+    put(`${SET}/jobs/notes.txt`, "x");
+    mkdirSync(join(root, `${SET}/jobs/old.json`));
+    expect((await places()).places[0]!.sets[0]!.pending).toEqual(["splat-refined"]);
+  });
+
   it("a set.json of other kinds than it should be fails nothing", async () => {
     put(`${SET}/set.json`, { size: 3, prompt: {}, pictures: [3, null, { file: { toString: 1 } }], posed: { kept: "x", frames: -1 }, views: { a: 3, b: { dir: "../../x" }, c: { dir: "views/around", width: "wide" } }, splats: [], meshes: { m: { file: "../../../../harbour.md" } } });
     const [set] = (await places()).places[0]!.sets;
     expect(set).toMatchObject({ size: null, prompt: null, pictures: [], posed: { frames: null, files: [] }, splats: [], meshes: [], views: [{ id: "c", width: null }] });
-    expect(new Set(set!.problems.map(({ code }) => code))).toEqual(new Set(["name"]));
+    expect(set!.problems.map(({ code, message }) => [code, message.replace(/^.*set\.json: /, "")])).toEqual([
+      ["invalid", "its size is not a text"], ["invalid", "its prompt is not a text"], ["invalid", "one of its pictures is not a mapping"], ["invalid", "one of its pictures is not a mapping"], ["name", "a file is named there by a path that is not one of its folder: it is no text"],
+      ["invalid", "its frames is not a whole number"], ["invalid", "its kept is not a list"], ["invalid", "its splats is not a mapping"], ["name", 'a file is named there by a path that is not one of its folder: "../../../../harbour.md"'],
+      ["invalid", "one of its views is not a mapping"], ["name", 'the views "b" are recorded at a path that is not one of the set\'s folder'], ["invalid", "its width is not a whole number"],
+    ]);
   });
 });
 
@@ -372,6 +390,9 @@ describe("a client that leaves while a cast is compared", () => {
     await app.close();
     app = Fastify();
     const calls: { signal: AbortSignal; finish: () => void }[] = [];
+    /** What was taken for a failure of the gateway's. */
+    const failed: Error[] = [];
+    app.addHook("onError", async (_request, _reply, error) => { failed.push(error); });
     let first!: () => void;
     const begun = new Promise<void>((resolve) => { first = resolve; });
     registerCharacterRoutes(app, {
@@ -383,12 +404,12 @@ describe("a client that leaves while a cast is compared", () => {
       }),
     });
     const url = `${await app.listen({ port: 0, host: "127.0.0.1" })}${AT.series}/cast`;
-    return { calls, begun, url };
+    return { calls, begun, url, failed };
   };
 
   it("ends the hashing under way, and no other file of the release is begun", async () => {
     castRole(root, PRODUCTION, { role: "guide", character: "fox" });
-    const { calls, begun, url } = await listening();
+    const { calls, begun, url, failed } = await listening();
     const leaving = new AbortController();
     const asked = fetch(url, { signal: leaving.signal }).catch((error: Error) => error.name);
     await begun;
@@ -398,7 +419,7 @@ describe("a client that leaves while a cast is compared", () => {
     expect(await asked).toBe("AbortError");
     await ended;
     await app.close();
-    expect(calls).toHaveLength(1);
+    expect([calls.length, failed]).toEqual([1, []]);
   });
 
   it("ends nobody else's", async () => {
@@ -413,6 +434,115 @@ describe("a client that leaves while a cast is compared", () => {
     }
     expect((await (await asked).json() as CastRead).roles[0]!.state).toBe("ready");
     expect(calls.every(({ signal }) => !signal.aborted)).toBe(true);
+  });
+});
+
+/** 300 KB of YAML that its parser reads in minutes: each stray bracket is held against all the others. */
+const ENDLESS = "}".repeat(300_000);
+
+describe("a record that takes its reader long", () => {
+  it("holds nobody else: others are answered while it is read, a cast's or a character's", async () => {
+    put("lessons/characters/slow/character.yaml", ENDLESS);
+    put("lessons/series/physics/cast.yaml", ENDLESS);
+    for (const url of [`${AT.channel}/characters`, `${AT.series}/cast`]) {
+      const leaving = new AbortController();
+      const settled = vi.fn();
+      const address = await app.listen({ port: 0, host: "127.0.0.1" });
+      const slow = fetch(`${address}${url}`, { signal: leaving.signal }).then(settled, () => undefined);
+      for (let i = 0; i < 5; i++) expect((await fetch(`${address}${AT.film}/characters`)).status).toBe(200);
+      expect(settled).not.toHaveBeenCalled();
+      leaving.abort();
+      await slow;
+      await start();
+    }
+  });
+
+  it("is given up at its time, and the answer's time with it: said, and the rest is there", async () => {
+    put("lessons/characters/ant/character.yaml", ENDLESS);
+    await start({ time: 300 });
+    const list = await characters(AT.channel);
+    expect(list.characters.map(({ id, state, problems }) => [id, state, codes(problems)])).toEqual([["ant", "not-read", [["too-costly", "characters/ant/character.yaml"]]], ["fox", "not-read", [["too-costly", "characters/fox/character.yaml"]]]]);
+    expect(list.limits).toEqual([{ what: "time", most: 300, left: null, at: null, path: null }]);
+    put("lessons/series/physics/cast.yaml", ENDLESS);
+    expect(codes((await cast(AT.series)).problems)).toEqual([["too-costly", "cast.yaml"]]);
+  });
+
+  it.each([["10,000 lists deep", `metadata: {a: ${"[".repeat(10_000)}${"]".repeat(10_000)}}`], ["100,000 mappings deep", `metadata:\n  ${"? ".repeat(100_000)}x`], ["aliases of aliases", `metadata:\n  a: &a [1, 1]\n${Array.from({ length: 20 }, (_, i) => `  b${i}: &b${i} [${`*${i === 0 ? "a" : `b${i - 1}`}, `.repeat(9)}]\n`).join("")}`]])("%s is one character's problem", async (_name, text) => {
+    put("lessons/characters/deep/character.yaml", `apiVersion: studio.video/v1alpha1\nkind: Character\nid: deep\nname: Deep\n${text}\n`);
+    const list = await characters(AT.channel);
+    expect(list.characters.map(({ id, state }) => [id, state])).toEqual([["deep", "broken"], ["fox", "usable"]]);
+  });
+
+  it("50,000 keys are read, as the engine's tools read them", async () => {
+    put("lessons/characters/wide/character.yaml", `apiVersion: studio.video/v1alpha1\nkind: Character\nid: wide\nname: Wide\nmetadata:\n${Array.from({ length: 40_000 }, (_, i) => ` k${i}: 1\n`).join("")}`);
+    expect(one(await characters(AT.channel), "wide")).toMatchObject({ state: "usable", name: "Wide" });
+  });
+});
+
+describe("the reading ends with who asked", () => {
+  it.each<[string, (signal: AbortSignal) => Promise<unknown>]>([
+    ["characters", (signal) => charactersSeen(root, { channel: "lessons", series: "physics" }, { signal })], ["a cast", (signal) => castRead(root, { channel: "lessons", series: "physics" }, { signal, hashOf: async () => "" })], ["places", (signal) => placesOf(root, "tide", { signal })],
+  ])("%s: wherever it is, nothing more is looked at, listed or read", async (_name, read) => {
+    castRole(root, PRODUCTION, { role: "guide", character: "fox" });
+    const real = HeldReading.prototype.take;
+    const looks = vi.spyOn(HeldReading.prototype, "take");
+    try {
+      await read(new AbortController().signal);
+      const whole = looks.mock.calls.length;
+      expect(whole).toBeGreaterThan(5);
+      for (let stop = 1; stop < whole; stop += 3) {
+        const leaving = new AbortController();
+        let taken = 0;
+        looks.mockImplementation(function (this: HeldReading, ...asked) {
+          if (++taken === stop) leaving.abort(new Error("gone"));
+          return real.apply(this, asked);
+        });
+        await expect(read(leaving.signal), `at ${stop}`).rejects.toThrow("gone");
+        expect(taken).toBe(stop);
+      }
+    } finally {
+      looks.mockRestore();
+    }
+  });
+});
+
+describe("a record under way", () => {
+  it("is given up when who asked goes", async () => {
+    const leaving = new AbortController();
+    const read = new HeldReading(READ_CEILINGS, leaving.signal).record({ kind: "cast", id: "", text: ENDLESS });
+    leaving.abort(new Error("gone"));
+    await expect(read).rejects.toThrow("gone");
+  });
+});
+
+describe("between the look and the reading", () => {
+  const levelOf = () => new HeldReading().level({ level: "channel", channel: "lessons" }, join(root, "lessons"));
+
+  it("a record that became a link, or went, is not read, and the machine's path is not said", async () => {
+    const level = await levelOf();
+    linkOut(`${FOX}/character.yaml`);
+    for (const names of [["characters", "fox", "character.yaml"], ["characters", "nobody"], ["characters"]]) {
+      const read = await level.text(names, { bytes: 10 });
+      expect(read).toEqual({ problem: "unreadable", message: `${names.join("/")} could not be read` });
+    }
+  });
+
+  it("a folder that cannot be listed is not whole, and a release with one is not checked", async () => {
+    const level = await levelOf();
+    // Listed once, whoever asks again.
+    expect(level.names(["characters", "fox"])).toBe(level.names(["characters", "fox"]));
+    expect(await level.names(["characters", "nobody"])).toEqual({ found: [], whole: false });
+    expect(level.reading.problems).toMatchObject([{ code: "unreadable", path: "characters/nobody", message: "characters/nobody could not be listed" }]);
+    castRole(root, PRODUCTION, { role: "guide", character: "fox" });
+    const names = HeldLevel.prototype.names;
+    const listing = vi.spyOn(HeldLevel.prototype, "names").mockImplementation(function (this: HeldLevel, at) {
+      return at.at(-1) === "clips" ? Promise.resolve({ found: [], whole: false }) : names.call(this, at);
+    });
+    try {
+      expect((await cast(AT.series)).roles[0]!.state).toBe("not-checked");
+    } finally {
+      listing.mockRestore();
+    }
   });
 });
 
@@ -443,7 +573,7 @@ describe("a link is named and not followed", () => {
     castRole(root, PRODUCTION, { role: "guide", character: "fox" });
     linkOut("lessons/series/physics/characters/fox");
     expect((await characters(AT.series)).characters.map(({ at, state, hides }) => [at.level, state, hides])).toEqual([["series", "not-read", null], ["channel", "usable", null]]);
-    expect((await cast(AT.series)).roles[0]).toMatchObject({ state: "not-checked", found: null, medium: null });
+    expect((await cast(AT.series)).roles[0]).toMatchObject({ state: "not-checked", found: null, medium: null, reason: expect.stringMatching(/characters\/fox is a symbolic link.*The agent's tools follow the link/) });
   });
 
   it.each([["the release", RIG], ["a file of it", `${RIG}/face/base.png`], ["a folder of it", `${RIG}/face`], ["the form's folder", `${FOX}/forms/rig`]])("a role whose release is not all its own, %s, is not checked, and never ready", async (_name, path) => {
@@ -451,7 +581,8 @@ describe("a link is named and not followed", () => {
     linkOut(path);
     const [role] = (await cast(AT.series)).roles;
     expect([role!.state, role!.found?.path]).toEqual(["not-checked", "characters/fox"]);
-    expect(role!.reason).toContain(`${path.replace("lessons/", "")} is a symbolic link`);
+    expect(role!.reason).toBe(`not checked: ${path.replace("lessons/", "")} is a symbolic link: it is not followed, and nothing in it is read. The agent's tools follow the link and use what it leads to`);
+    expect(resolveCast(root, PRODUCTION, { verify: true })[0]!.state).toBe("ready");
     expect(hashed).toEqual([]);
   });
 
@@ -488,12 +619,22 @@ describe("a link is named and not followed", () => {
   });
 });
 
-describe("a pipe is not waited on", () => {
+/** Not every system has pipes in its folders, or the program that makes one. */
+const PIPES = spawnSync("mkfifo", ["--version"]).error === undefined;
+
+describe.skipIf(!PIPES)("a pipe is not waited on", () => {
   it.each([[`${FOX}/character.yaml`], [`${RIG}/form.json`], [`${RIG}/rig.glb`], [`${FOX}/forms/rig/v1`], ["lessons/characters"], ["lessons/characters/heron"]])("%s", async (path) => {
     pipe(path);
     const list = await characters(AT.channel);
     const all = [...list.problems, ...list.characters.flatMap((character) => [...character.problems, ...character.forms.flatMap(({ releases }) => releases.flatMap(({ problems }) => problems))])];
     expect(codes(all)).toEqual([["not-regular", path.replace("lessons/", "")]]);
+  });
+
+  it("one inside a release is no part of it, as the engine's own check has it", async () => {
+    castRole(root, PRODUCTION, { role: "guide", character: "fox" });
+    pipe(`${RIG}/clips/pipe.glb`);
+    expect(resolveCast(root, PRODUCTION, { verify: true })[0]!.state).toBe("ready");
+    expect((await cast(AT.series)).roles[0]!.state).toBe("ready");
   });
 
   it("a cast.yaml, a character of the cast, and what a set says", async () => {
@@ -575,7 +716,7 @@ describe("the reading is bounded, and says where it stopped", () => {
     const list = await characters(AT.series);
     expect(list.characters).toHaveLength(READ_CEILINGS.characters);
     expect(list.characters[499]!.id).toBe("c0499");
-    expect(list.limits).toEqual([{ what: "characters", most: 500 }]);
+    expect(list.limits).toEqual([{ what: "characters", most: 500, left: 4501, at: { level: "channel", channel: "lessons" }, path: "characters/c0500" }]);
   });
 
   it("a form.json of 50 MB is not parsed, nor a character.yaml longer than a record", async () => {
@@ -584,6 +725,79 @@ describe("the reading is bounded, and says where it stopped", () => {
     expect([release.state, release.record, release.entry?.path, codes(release.problems)]).toEqual(["there", null, "characters/fox/forms/rig/v1/rig.glb", [["too-large", "characters/fox/forms/rig/v1/form.json"]]]);
     appendFileSync(join(root, `${FOX}/character.yaml`), `#${"x".repeat(RECORD_LIMIT)}\n`);
     expect(one(await characters(AT.channel))).toMatchObject({ state: "not-read", problems: [{ code: "too-large" }] });
+  });
+
+  it("a list a record gives is said up to its ceiling, with how many are left out", async () => {
+    const wide = (n: number, make: (i: number) => unknown) => Array.from({ length: n }, (_, i) => make(i));
+    put(`${RIG}/form.json`, { ...FORM, clips: wide(7, () => FORM.clips[0]), leftOut: wide(8, () => FORM.leftOut[0]) });
+    updateCharacter(root, CHANNEL, "fox", { tags: wide(6, (i) => `t${i}`) as string[], form: { id: "rig", can: { actions: wide(5, (i) => `a${i}`) as string[] } } });
+    put(`${SET}/set.json`, { ...SAID, pictures: wide(9, () => SAID.pictures[0]), posed: { ...SAID.posed, kept: wide(4, () => SAID.posed.kept[0]) }, splats: { a: SAID.splats.draft, b: SAID.splats.draft }, meshes: { a: SAID.meshes.draft, b: SAID.meshes.draft, c: SAID.meshes.draft } });
+    put(`${SET}/jobs/another.json`, {});
+    await start({ clips: 2, "left-out": 3, makers: 0, tags: 1, names: 1, pictures: 4, posed: 1, splats: 1, meshes: 1, stills: 1, pending: 1 });
+    const said = (limits: CharacterList["limits"]) => limits.map(({ what, most, left }) => [what, most, left]).sort();
+    const list = await characters(AT.channel);
+    expect(said(list.limits)).toEqual([["clips", 2, 5], ["left-out", 3, 5], ["makers", 0, 1], ["names", 1, 4], ["tags", 1, 5]]);
+    const fox = one(list);
+    expect([fox.tags.length, fox.forms[0]!.can!.actions!.length, fox.forms[0]!.releases[0]!.clips.length, fox.forms[0]!.releases[0]!.record!.leftOut.length, fox.forms[0]!.releases[0]!.madeWith.length]).toEqual([1, 1, 2, 3, 0]);
+    const answer = await places();
+    expect(said(answer.limits)).toEqual([["meshes", 1, 2], ["pending", 1, 1], ["pictures", 4, 5], ["posed", 1, 3], ["splats", 1, 1], ["stills", 1, 1]]);
+    const [set] = answer.places[0]!.sets;
+    expect([set!.pictures.length, set!.posed!.files.length, set!.splats.length, set!.meshes.length, set!.views[0]!.stills.length, set!.pending.length]).toEqual([4, 1, 1, 1, 1, 1]);
+  });
+
+  it("a list of 250,000 of what it should not hold is a few problems, not an answer of megabytes", async () => {
+    put(`${SET}/set.json`, `{"pictures":[${Array(250_000).fill(1).join(",")}],"prompt":"${"x".repeat(4001)}"}`);
+    const { body } = await app.inject("/api/films/tide/places");
+    expect(body.length).toBeLessThan(20_000);
+    const answer = JSON.parse(body) as PlaceList;
+    expect(validateCharacterAnswer("PlaceList", answer)).toEqual([]);
+    const [set] = answer.places[0]!.sets;
+    expect([set!.prompt, set!.pictures, set!.problems.length]).toEqual([null, [], READ_CEILINGS["entry-problems"]]);
+    expect(answer.limits.map(({ what, left }) => [what, left])).toEqual([["pictures", 249_800], ["entry-problems", 181]]);
+  });
+
+  it("an answer has a length, and says that it was reached; what is there is whole", async () => {
+    for (let i = 0; i < 20; i++) createCharacter(root, CHANNEL, { id: `owl-${i}`, name: "Owl", summary: "x".repeat(400) });
+    await start({ answer: 6000 });
+    const list = await characters(AT.channel);
+    expect(list.limits.map(({ what }) => what)).toEqual(["answer"]);
+    expect(list.characters.length).toBeGreaterThan(1);
+    expect(list.characters.length).toBeLessThan(21);
+    for (let i = 0; i < 30; i++) cpSync(join(root, SET), join(root, `tide/locations/harbour/sets/s${i}`), { recursive: true });
+    const answer = await places();
+    expect(answer.limits.map(({ what }) => what)).toEqual(["answer"]);
+    expect(answer.places[0]!.sets.length).toBeLessThan(31);
+    for (const role of ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p"]) castRole(root, PRODUCTION, { role, character: "fox", note: "x".repeat(500) });
+    expect((await cast(AT.series)).limits.map(({ what }) => what)).toEqual(["answer"]);
+  });
+
+  it("whatever the answer is made of, it is no longer than its ceiling but for the texts and the problems of what is in it", async () => {
+    for (let i = 2; i < 12; i++) releaseRig(`v${i}`);
+    put(`${SET}/set.json`, { ...SAID, views: Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`v${i}`, SAID.views.around])) });
+    for (let i = 0; i < 10; i++) cpSync(join(root, SET), join(root, `tide/locations/harbour/sets/s${i}`), { recursive: true });
+    for (const answer of [1000, 5000, 9000, 20_000]) {
+      await start({ answer });
+      for (const url of [`${AT.channel}/characters`, "/api/films/tide/places"]) {
+        const { body } = await app.inject(url);
+        expect(body.length, `${url} at ${answer}`).toBeLessThan(answer + 1500);
+        expect(JSON.parse(body).limits, url).toMatchObject([{ what: "answer", most: answer }]);
+      }
+    }
+  });
+
+  it("a folder many releases or many views name is listed once, and what is listed is counted over the answer", async () => {
+    updateCharacter(root, CHANNEL, "fox", { form: { id: "look", medium: "images" } });
+    for (let i = 0; i < 30; i++) put(`${FOX}/forms/look/v0/${i}.png`, "x");
+    for (let i = 0; i < 10; i++) releaseForm(root, CHANNEL, "fox", { form: "look", release: `r${i}`, path: "forms/look/v0" });
+    put(`${SET}/set.json`, { ...SAID, views: Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`v${i}`, SAID.views.around])) });
+    // The names of characters/ and of the one folder; of locations/, sets/, jobs/ and the one of the views.
+    await start({ listed: 31 });
+    const list = await characters(AT.channel);
+    expect([list.limits, one(list).forms[1]!.releases.map(({ preview }) => preview?.path)]).toEqual([[], Array(10).fill("characters/fox/forms/look/v0/0.png")]);
+    await start({ listed: 8 });
+    expect((await places()).limits).toEqual([]);
+    await start({ listed: 20 });
+    expect((await characters(AT.channel)).limits.map(({ what }) => what)).toEqual(["listed"]);
   });
 
   it("a record that says a long thing many times over is not written out", async () => {
@@ -603,7 +817,8 @@ describe("the reading is bounded, and says where it stopped", () => {
     releaseRig("v2");
     await start(ceilings);
     const list = await characters(AT.channel);
-    expect([seen(list), list.limits]).toEqual([expected, [{ what, most: Object.values(ceilings)[0] }]]);
+    expect([seen(list), list.limits.map((limit) => [limit.what, limit.most])]).toEqual([expected, [[what, Object.values(ceilings)[0]]]]);
+    expect(list.limits[0]).toMatchObject({ at: { level: "channel" }, path: expect.stringContaining("characters") });
   });
 
   it("of problems, and of places, sets and views", async () => {
@@ -613,7 +828,7 @@ describe("the reading is bounded, and says where it stopped", () => {
     put("tide/locations/pier.md", "x");
     await start({ problems: 1, places: 1, sets: 1, views: 1 });
     const list = await characters(AT.channel);
-    expect([list.problems.length, list.limits]).toEqual([1, [{ what: "problems", most: 1 }]]);
+    expect([list.problems.length, list.limits]).toEqual([1, [{ what: "problems", most: 1, left: 2, at: { level: "channel", channel: "lessons" }, path: "characters/A 2" }]]);
     const answer = await places();
     expect([answer.places.length, answer.places[0]!.sets.length, answer.places[0]!.sets[0]!.views.length, answer.limits.map(({ what }) => what).sort()]).toEqual([1, 1, 1, ["places", "sets", "views"]]);
   });
@@ -629,7 +844,7 @@ describe("the reading is bounded, and says where it stopped", () => {
   it("of roles; and a file that cannot be hashed leaves its role not checked", async () => {
     for (const role of ["guide", "guest"]) castRole(root, PRODUCTION, { role, character: "fox" });
     await start({ roles: 1 });
-    expect(await cast(AT.series)).toMatchObject({ roles: [{ role: "guide" }], limits: [{ what: "roles", most: 1 }] });
+    expect(await cast(AT.series)).toMatchObject({ roles: [{ role: "guide" }], limits: [{ what: "roles", most: 1, left: 1 }] });
     await app.close();
     app = Fastify();
     registerCharacterRoutes(app, { root, hashOf: async (file) => { throw new Error(`gone: ${file}`); } });

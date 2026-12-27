@@ -10,7 +10,7 @@
 // ---------------------------------------------------------------------------
 
 import {
-  CastError, castFrom, castingOwners, characterFrom, findCharacterBy, isReleased, judgeRole, ownerDir, ownersAsked, stateOfTree, treeOf,
+  CastError, castingOwners, findCharacterBy, isReleased, judgeRole, ownerDir, ownersAsked, stateOfTree, treeOf,
   type FoundCharacter, type Owner, type Production, type ReleaseState, type ResolvedRole, type StoredCharacter,
 } from "@studio/cast";
 import type {
@@ -22,7 +22,10 @@ import {
 } from "@studio/contracts/src/character.mjs";
 import { SELF, channelPath, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
 import type { Level } from "@studio/contracts/src/research.mjs";
-import { HeldLevel, HeldReading, RECORD_LIMIT, countOf, listOf, namesOf, numberOf, recordOf, textOf, type Ceilings } from "./held-reading.js";
+import { HeldLevel, HeldReading, RECORD_LIMIT, Said, namesOf, type Ceilings } from "./held-reading.js";
+
+/** How an answer is read: its ceilings, and the signal of the client that asked. */
+export interface ReadOptions { ceilings?: Ceilings | undefined; signal?: AbortSignal | undefined }
 
 /** A channel or a film, or one of a channel's series (a film's scene), as a route names it. */
 export interface CastingLevel { channel: string; series?: string | undefined }
@@ -53,6 +56,9 @@ const folderOf = (root: string, owner: Owner): string => (owner.length === 2 ? s
 
 // ── A character ─────────────────────────────────────────────────────────────
 
+/** Why a record was given up, in words. */
+const costly = (path: string, time: boolean): string => (time ? `${path} was not read: it takes too long to read` : `${path} was not read: reading it takes more memory than a record is given`);
+
 type Read =
   | { state: "usable"; stored: StoredCharacter; manifest: CharacterManifest }
   | { state: "broken"; stored: StoredCharacter; problem: ReadProblem }
@@ -69,42 +75,48 @@ async function readOne(level: HeldLevel, id: string): Promise<Read | null> {
   if (look.is !== "file") return { state: "not-read", problem: level.problemOf(path, look) };
   const read = await level.text(names, look);
   if ("problem" in read) return { state: "not-read", problem: level.problem(read.problem, path, read.message) };
-  const stored = characterFrom(level.place(folder), id, () => read.text);
+  const said = await level.reading.record({ kind: "character", id, text: read.text });
+  if (typeof said === "string" || said.kind !== "character") return { state: "not-read", problem: level.problem("too-costly", path, costly(path, said === "time")) };
+  const stored: StoredCharacter = { manifest: said.manifest, exists: true, dir: level.place(folder), problems: said.problems };
   if (!stored.manifest || stored.problems.length > 0) {
-    return { state: "broken", stored, problem: level.problem("invalid", path, `it cannot be used: ${stored.problems.map((p) => `${p.path} ${p.message}`).slice(0, 3).join("; ").slice(0, 1000)}`) };
+    return { state: "broken", stored, problem: level.problem("invalid", path, `it cannot be used: ${stored.problems.map((p) => `${p.path} ${p.message}`).slice(0, 3).join("; ")}`) };
   }
   // What YAML says once and points at many times is written out each time in an answer.
-  if (read.text.includes("&") && JSON.stringify(stored.manifest).length > 2 * RECORD_LIMIT) {
+  if (said.written > 2 * RECORD_LIMIT) {
     return { state: "not-read", problem: level.problem("too-large", path, `${path} says more, written out, than a record may`) };
   }
   return { state: "usable", stored, manifest: stored.manifest };
 }
 
 /** What a level sees: CharacterList. */
-export async function charactersSeen(root: string, asked: CastingLevel, ceilings?: Ceilings): Promise<CharacterList> {
-  const reading = new HeldReading(ceilings);
+export async function charactersSeen(root: string, asked: CastingLevel, { ceilings, signal }: ReadOptions = {}): Promise<CharacterList> {
+  const reading = new HeldReading(ceilings, signal);
   const levels = await Promise.all(ownersSeen(root, asked).map((owner) => reading.level(levelOf(root, owner), folderOf(root, owner))));
   const characters: SeenCharacter[] = [];
   /** The ids a nearer level has in the place of one above it. */
   const taken = new Set<string>();
   let left = reading.ceilings.characters;
-  for (const [index, level] of levels.entries()) {
+  reading: for (const [index, level] of levels.entries()) {
     const above = levels[index + 1];
-    for (const { id, link } of await idsIn(level)) {
+    const ids = await idsIn(level);
+    for (const [place, { id, link }] of ids.entries()) {
+      await reading.breathe();
       if (taken.has(id)) continue;
       if (left === 0) {
-        reading.reached("characters");
+        reading.reached("characters", { at: level.at, path: `${CHARACTERS_DIR}/${id}` }, ids.length - place);
         break;
       }
       const read: Read | null = link ? { state: "not-read", problem: level.problemOf(`${CHARACTERS_DIR}/${id}`, { is: "link", at: `${CHARACTERS_DIR}/${id}` }) } : await readOne(level, id);
       if (!read) continue;
       left -= 1;
-      const one = await describe(level, id, read);
+      const one = shell(level, id, read);
       if (read.state === "usable") {
         taken.add(id);
         if (above && await isThere(above, id)) one.hides = { at: above.at, path: `${CHARACTERS_DIR}/${id}` };
       }
+      if (!reading.room({ at: level.at, path: one.path }, one)) break reading;
       characters.push(one);
+      if (read.state === "usable") await describe(level, one, read.manifest);
     }
   }
   return { at: levels[0]!.at, characters, problems: reading.problems, limits: reading.limits };
@@ -139,36 +151,56 @@ async function idsIn(level: HeldLevel): Promise<{ id: string; link: boolean }[]>
 /** Whether a level has something a casting would look at under this id. */
 const isThere = async (level: HeldLevel, id: string): Promise<boolean> => (await level.look([CHARACTERS_DIR, id, CHARACTER_MANIFEST])).is !== "missing";
 
-async function describe(level: HeldLevel, id: string, read: Read): Promise<SeenCharacter> {
-  const folder = [CHARACTERS_DIR, id];
+/** What an answer says of a character before its forms and its texts are looked at. */
+function shell(level: HeldLevel, id: string, read: Read): SeenCharacter {
+  const path = `${CHARACTERS_DIR}/${id}`;
   const one: SeenCharacter = {
-    id, at: level.at, path: folder.join("/"), state: read.state, name: null, summary: null, nature: null, status: null, voice: null,
-    tags: [], documents: [], forms: [], hides: null, problems: read.state === "usable" ? [] : [read.problem],
+    id, at: level.at, path, state: read.state, name: null, summary: null, nature: null, status: null, voice: null,
+    tags: [], documents: [], forms: [], hides: null, problems: [],
   };
-  if (read.state !== "usable") return one;
+  if (read.state !== "usable") {
+    level.reading.note(one.problems, read.problem);
+    return one;
+  }
   const { manifest } = read;
-  Object.assign(one, {
+  return Object.assign(one, {
     name: manifest.name, summary: manifest.summary ?? null, nature: manifest.nature ?? null, status: manifest.status ?? null,
-    voice: manifest.voice?.profile ?? null, tags: manifest.tags ?? [],
+    voice: manifest.voice?.profile ?? null, tags: level.first("tags", manifest.tags ?? [], path),
   });
+}
+
+/** The texts and the forms of a character, put in what the answer says of it. */
+async function describe(level: HeldLevel, one: SeenCharacter, manifest: CharacterManifest): Promise<void> {
+  const folder = [CHARACTERS_DIR, one.id];
   for (const as of ["identity", "backstory", "performance"] as const) {
     const said = manifest.documents?.[as];
     const file = said === undefined ? null : await level.file(folder, said, one.problems);
     if (file) one.documents.push({ as, file });
   }
   const worn = defaultFormOf(manifest);
-  for (const form of level.reading.first("forms", manifest.forms ?? [])) one.forms.push(await describeForm(level, folder, form, form === worn));
-  return one;
+  for (const form of level.first("forms", manifest.forms ?? [], one.path)) {
+    const current = currentReleaseOf(form);
+    const said: FormSeen = {
+      id: form.id, medium: form.medium, mediumNote: form.mediumNote ?? null, title: form.title ?? null, description: form.description ?? null,
+      can: canDo(level, form, one.path), isDefault: form === worn, current: current?.id ?? null, releases: [],
+    };
+    if (!level.reading.room({ at: level.at, path: one.path }, said)) return;
+    one.forms.push(said);
+    for (const release of level.first("releases", form.releases ?? [], one.path)) {
+      await level.reading.breathe();
+      const seen = await describeRelease(level, folder, release, release === current);
+      if (!level.reading.room({ at: level.at, path: seen.path }, seen)) return;
+      said.releases.push(seen);
+    }
+  }
 }
 
-async function describeForm(level: HeldLevel, folder: readonly string[], form: CharacterForm, isDefault: boolean): Promise<FormSeen> {
-  const current = currentReleaseOf(form);
-  const releases: CharacterRelease[] = [];
-  for (const release of level.reading.first("releases", form.releases ?? [])) releases.push(await describeRelease(level, folder, release, release === current));
-  return {
-    id: form.id, medium: form.medium, mediumNote: form.mediumNote ?? null, title: form.title ?? null, description: form.description ?? null,
-    can: form.can ?? null, isDefault, current: current?.id ?? null, releases,
-  };
+/** What a form can do, the first names of each kind. */
+function canDo(level: HeldLevel, form: CharacterForm, path: string): FormSeen["can"] {
+  if (!form.can) return null;
+  const can = { ...form.can };
+  for (const kind of ["actions", "expressions", "mouths", "views"] as const) if (can[kind]) can[kind] = level.first("names", can[kind], path);
+  return can;
 }
 
 // ── A release ───────────────────────────────────────────────────────────────
@@ -179,21 +211,21 @@ async function describeRelease(level: HeldLevel, character: readonly string[], r
   const path = names ? folder.join("/") : character.join("/");
   const one: CharacterRelease = {
     id: release.id, path, current, state: "not-read", tree: release.tree, createdAt: release.createdAt ?? null, note: release.note ?? null,
-    licence: release.licence ?? null, madeWith: release.madeWith ?? [], entry: null, preview: null, clips: [], sheets: [], face: null, record: null, problems: [],
+    licence: release.licence ?? null, madeWith: level.first("makers", release.madeWith ?? [], path), entry: null, preview: null, clips: [], sheets: [], face: null, record: null, problems: [],
   };
   if (!names) {
-    one.problems.push(level.problem("name", path, `the release "${release.id}" is recorded at a path that is not one of the character's folder`));
+    level.note(one.problems, "name", path, `the release "${release.id}" is recorded at a path that is not one of the character's folder`);
     return one;
   }
   const look = await level.look(folder);
   if (look.is !== "folder") {
     if (look.is === "missing") one.state = "missing";
-    one.problems.push(look.is === "file" ? level.problem("not-regular", path, `${path} is a file, where a folder should be`) : level.problemOf(path, look));
+    level.reading.note(one.problems, look.is === "file" ? level.problem("not-regular", path, `${path} is a file, where a folder should be`) : level.problemOf(path, look));
     return one;
   }
   one.state = "there";
   const record = await releasedRecord(level, folder, one.problems);
-  const entry = textOf(record?.["entry"]) ?? release.entry;
+  const entry = record?.text("entry") ?? release.entry;
   if (entry !== undefined) one.entry = await level.file(folder, entry, one.problems);
   if (record) await describeRecord(level, folder, record, one);
   one.preview = await previewOf(level, folder, record, one);
@@ -201,68 +233,69 @@ async function describeRelease(level: HeldLevel, character: readonly string[], r
 }
 
 /** The release's form.json, when it has one that is one: read as pva_release_model's own reader takes it. */
-async function releasedRecord(level: HeldLevel, folder: readonly string[], problems: ReadProblem[]): Promise<Record<string, unknown> | null> {
+async function releasedRecord(level: HeldLevel, folder: readonly string[], problems: ReadProblem[]): Promise<Said | null> {
   const names = [...folder, RELEASED_FORM_FILE];
   const read = await level.json(names);
   if (!read) return null;
   if ("wrong" in read) {
-    problems.push(read.wrong);
+    level.reading.note(problems, read.wrong);
     return null;
   }
-  if (read.doc["version"] === 1 && typeof read.doc["entry"] === "string" && Array.isArray(read.doc["clips"])) return read.doc;
-  problems.push(level.problem("invalid", names.join("/"), `${names.join("/")} is not a released form's record: its version, its entry or its clips are not there`));
+  if (read.doc["version"] === 1 && typeof read.doc["entry"] === "string" && Array.isArray(read.doc["clips"])) return new Said(level, names.join("/"), read.doc, problems);
+  level.note(problems, "invalid", names.join("/"), `${names.join("/")} is not a released form's record: its version, its entry or its clips are not there`);
   return null;
 }
 
-async function describeRecord(level: HeldLevel, folder: readonly string[], record: Record<string, unknown>, one: CharacterRelease): Promise<void> {
+async function describeRecord(level: HeldLevel, folder: readonly string[], record: Said, one: CharacterRelease): Promise<void> {
   const file = (path: unknown): Promise<HeldFile | null> => level.file(folder, path, one.problems);
   const given = (path: unknown): Promise<HeldFile | null> => (path === undefined || path === null ? Promise.resolve(null) : file(path));
-  for (const clip of listOf(record["clips"]).map(recordOf)) {
-    const name = textOf(clip?.["name"]);
-    const at = clip && name ? await file(clip["file"]) : null;
-    if (clip && name && at) one.clips.push({ name, file: at, seconds: numberOf(clip["seconds"]), travel: numberOf(clip["travel"]), made: textOf(clip["made"]), sheet: await given(clip["sheet"]) });
+  for (const clip of record.parts("clips", "clips")) {
+    const name = clip.text("name");
+    const at = name ? await file(clip.raw("file")) : null;
+    if (name && at) one.clips.push({ name, file: at, seconds: clip.number("seconds"), travel: clip.number("travel"), made: clip.text("made"), sheet: await given(clip.raw("sheet")) });
   }
-  const sheet = recordOf(record["sheet"]);
-  for (const path of [sheet?.["poses"], sheet?.["report"]]) {
+  const sheet = record.part("sheet");
+  for (const path of [sheet?.raw("poses"), sheet?.raw("report")]) {
     const at = await given(path);
     if (at) one.sheets.push(at);
   }
-  const face = recordOf(record["face"]);
-  const dir = namesOf(face?.["dir"]);
+  const face = record.part("face");
+  const dir = namesOf(face?.raw("dir"));
   const layer = face && dir ? await file(`${dir.join("/")}/face.json`) : null;
-  if (face && dir && layer) one.face = { path: [...folder, ...dir].join("/"), layer, sheet: await given(face["sheet"]), picture: await given(face["picture"]), found: textOf(face["found"]) };
+  if (face && dir && layer) one.face = { path: [...folder, ...dir].join("/"), layer, sheet: await given(face.raw("sheet")), picture: await given(face.raw("picture")), found: face.text("found") };
 
-  const size = listOf(record["size"]).map(numberOf);
-  const skeleton = recordOf(record["skeleton"]);
-  const from = recordOf(record["from"]);
-  const [channel, series, episode, path] = ["channel", "series", "episode", "path"].map((key) => textOf(from?.[key]));
+  const size = record.raw("size");
+  const skeleton = record.part("skeleton");
+  const from = record.part("from");
+  const [channel, series, episode, path] = ["channel", "series", "episode", "path"].map((key) => from?.text(key));
   one.record = {
-    path: [...folder, RELEASED_FORM_FILE].join("/"), medium: textOf(record["medium"]), faces: textOf(record["faces"]),
-    size: size.length === 3 && size.every((side) => side !== null) ? (size as number[]) : null,
-    skeleton: skeleton && { joints: countOf(skeleton["joints"]), kind: textOf(skeleton["kind"]) },
-    leftOut: listOf(record["leftOut"]).flatMap((left) => {
-      const [name, why] = [textOf(recordOf(left)?.["name"]), textOf(recordOf(left)?.["why"])];
+    path: [...folder, RELEASED_FORM_FILE].join("/"), medium: record.text("medium"), faces: record.text("faces"),
+    size: Array.isArray(size) && size.length === 3 && size.every((side) => typeof side === "number" && Number.isFinite(side)) ? (size as number[]) : null,
+    skeleton: skeleton && { joints: skeleton.count("joints"), kind: skeleton.text("kind") },
+    leftOut: record.parts("leftOut", "left-out").flatMap((left) => {
+      const [name, why] = [left.text("name"), left.text("why")];
       return name && why ? [{ name, why }] : [];
     }),
-    from: channel && series && episode && path ? { channel, series, episode, path } : null, madeAt: textOf(record["madeAt"]),
+    from: channel && series && episode && path ? { channel, series, episode, path } : null, madeAt: record.text("madeAt"),
   };
 }
 
 const isPicture = (file: HeldFile | null): file is HeldFile => file !== null && file.there && (file.contentType ?? "").startsWith("image/");
 
 /** A picture to show a release by: the preview released with it, its poses, the picture it was made from, its entry, or the first picture of its folder. */
-async function previewOf(level: HeldLevel, folder: readonly string[], record: Record<string, unknown> | null, one: CharacterRelease): Promise<HeldFile | null> {
-  const released = listOf(record?.["files"]).map((kept) => textOf(recordOf(kept)?.["file"]) ?? "");
-  const named = (start: string) => released.find((path) => path.startsWith(start));
-  for (const path of [named("reference/preview."), textOf(recordOf(record?.["sheet"])?.["poses"]), named("reference/picture.")]) {
+async function previewOf(level: HeldLevel, folder: readonly string[], record: Said | null, one: CharacterRelease): Promise<HeldFile | null> {
+  const files = record?.raw("files");
+  const named = (start: string): string | undefined => {
+    if (Array.isArray(files)) for (const kept of files) if (typeof kept?.file === "string" && kept.file.startsWith(start)) return kept.file as string;
+    return undefined;
+  };
+  for (const path of [named("reference/preview."), one.sheets.map((sheet) => sheet.path.slice(folder.join("/").length + 1))[0], named("reference/picture.")]) {
     const file = path ? await level.file(folder, path, []) : null;
     if (isPicture(file)) return file;
   }
   if (isPicture(one.entry)) return one.entry;
   if (one.entry !== null) return null;
-  for (const { name, is } of (await level.names(folder)).found) {
-    if (is !== "file" || name.startsWith(".")) continue;
-    if (!/\.(?:png|jpe?g|webp|gif|svg)$/i.test(name)) continue;
+  for (const name of (await level.picturesIn(folder)).slice(0, 10)) {
     const file = await level.file(folder, name, []);
     if (isPicture(file)) return file;
   }
@@ -271,20 +304,27 @@ async function previewOf(level: HeldLevel, folder: readonly string[], record: Re
 
 // ── The cast ────────────────────────────────────────────────────────────────
 
-export interface CastOptions {
+export interface CastOptions extends ReadOptions {
   /** A file's SHA-256, in hexadecimal: remembered by whoever gives it while the file stays the same. */
   hashOf: (file: string) => Promise<string>;
-  ceilings?: Ceilings;
 }
+
+/** What a person is told of a link that stands between a role and what it uses. */
+const FOLLOWED = "The agent's tools follow the link and use what it leads to";
+
+const unknownFor = (level: HeldLevel, path: string, look: Parameters<HeldLevel["problemOf"]>[1]): string => {
+  const { code, message } = level.problemOf(path, look);
+  return code === "link" ? `${message}. ${FOLLOWED}` : message;
+};
 
 /** What of a release's files could be told: their state beside the record, or why it is not known. */
 type FilesRead = { state: ReleaseState } | { unknown: string };
 
 /** Who plays what in a series or a film: CastRead. Null at a channel, which has no cast. */
-export async function castRead(root: string, asked: CastingLevel, { hashOf, ceilings }: CastOptions): Promise<CastRead | null> {
+export async function castRead(root: string, asked: CastingLevel, { hashOf, ceilings, signal }: CastOptions): Promise<CastRead | null> {
   const production = productionAt(root, asked);
   if (!production) return null;
-  const reading = new HeldReading(ceilings);
+  const reading = new HeldReading(ceilings, signal);
   const own = castingOwners(production)[0]!;
   const level = await reading.level(levelOf(root, own), folderOf(root, own));
   const answer: CastRead = { at: level.at, path: CAST_MANIFEST, exists: true, roles: [], problems: reading.problems, limits: reading.limits };
@@ -300,14 +340,24 @@ export async function castRead(root: string, asked: CastingLevel, { hashOf, ceil
     reading.beside(level.problem(text.problem, CAST_MANIFEST, text.message));
     return answer;
   }
-  const { cast, problems } = castFrom(() => text.text);
+  const said = await reading.record({ kind: "cast", id: "", text: text.text });
+  if (typeof said === "string" || said.kind !== "cast") {
+    reading.beside(level.problem("too-costly", CAST_MANIFEST, costly(CAST_MANIFEST, said === "time")));
+    return answer;
+  }
+  const { cast, problems } = said;
   if (!cast) {
-    reading.beside(level.problem("invalid", CAST_MANIFEST, `the cast cannot be read: ${problems.map((p) => `${p.path} ${p.message}`).slice(0, 4).join("; ").slice(0, 1000)}`));
+    reading.beside(level.problem("invalid", CAST_MANIFEST, `the cast cannot be read: ${problems.map((p) => `${p.path} ${p.message}`).slice(0, 4).join("; ")}`));
     return answer;
   }
 
   const casting = new Casting(root, production, reading, hashOf);
-  for (const role of reading.first("roles", cast.roles)) answer.roles.push(await casting.member(role));
+  for (const role of level.first("roles", cast.roles, CAST_MANIFEST)) {
+    await reading.breathe();
+    const member = await casting.member(role);
+    if (!reading.room({ at: level.at, path: CAST_MANIFEST }, member)) break;
+    answer.roles.push(member);
+  }
   return answer;
 }
 
@@ -353,7 +403,7 @@ class Casting {
       if (one?.state === "not-read") unread.problem ??= one.problem;
       return one && one.state !== "not-read" ? one.stored : { manifest: null, exists: false, dir: "", problems: [] };
     });
-    if (unread.problem) return this.said(judgeRole(role, { missing: "" }), null, unread.problem.message);
+    if (unread.problem) return this.said(judgeRole(role, { missing: "" }), null, unread.problem.code === "link" ? `${unread.problem.message}. ${FOLLOWED}` : unread.problem.message);
 
     const judged = judgeRole(role, found);
     if ("missing" in found) return this.said(judged, null);
@@ -389,13 +439,14 @@ class Casting {
   private async lookAtFiles(level: HeldLevel, folder: readonly string[], release: FormRelease): Promise<FilesRead> {
     const look = await level.look(folder);
     if (look.is === "missing" || look.is === "file") return { state: "missing" };
-    if (look.is !== "folder") return { unknown: level.problemOf(folder.join("/"), look).message };
+    if (look.is !== "folder") return { unknown: unknownFor(level, folder.join("/"), look) };
     const files: { names: string[]; bytes: number }[] = [];
     const walk = async (names: readonly string[]): Promise<string | null> => {
       const { found, whole } = await level.names(names);
       if (!whole) return `the names in ${names.join("/")} could not all be read`;
       for (const { name, is } of found) {
         if (!isReleased(name) || is === "not-regular") continue;
+        await this.reading.breathe();
         const here = [...names, name];
         const what = await level.look(here);
         if (what.is === "folder") {
@@ -404,7 +455,7 @@ class Casting {
         } else if (what.is === "file") {
           if (!this.reading.take("hashed-bytes", what.bytes)) return "there is more to compare than one reading compares";
           files.push({ names: here, bytes: what.bytes });
-        } else return level.problemOf(here.join("/"), what).message;
+        } else return unknownFor(level, here.join("/"), what);
       }
       return null;
     };
@@ -416,6 +467,7 @@ class Casting {
       for (const { names, bytes } of files) hashed.push({ path: names.slice(folder.length).join("/"), sha256: await this.hashOf(level.place(names)), bytes });
       return { state: stateOfTree(treeOf(hashed), release) };
     } catch {
+      this.reading.signal?.throwIfAborted();
       return { unknown: `the files of ${folder.join("/")} could not all be read` };
     }
   }

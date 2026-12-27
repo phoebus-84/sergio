@@ -8,8 +8,8 @@ import type { Level } from "./research.js";
 import type { Can, Maker, Licence, Tree } from "./character.js";
 
 export interface ReadProblem {
-  /** `link`: a symbolic link, which is named and not followed. `not-regular`: neither a file nor a folder, or a folder where a file should be, or the other way about. `missing`: named by a record and not there. `too-large`: over the size that is parsed. `unreadable`: neither YAML nor JSON, or the system did not let it be read. `invalid`: read, and not what it should be. `name`: a name or a path that is not held. `not-read`: past a ceiling of the reading. */
-  code: "link" | "not-regular" | "missing" | "too-large" | "unreadable" | "invalid" | "name" | "not-read";
+  /** `link`: a symbolic link, which is named and not followed. `not-regular`: neither a file nor a folder, or a folder where a file should be, or the other way about. `missing`: named by a record and not there. `too-large`: over the size that is parsed. `unreadable`: neither YAML nor JSON, or the system did not let it be read. `invalid`: read, and not what it should be. `name`: a name or a path that is not held. `too-costly`: a record that takes more time or memory to read than one is given. `not-read`: past a ceiling of the reading. */
+  code: "link" | "not-regular" | "missing" | "too-large" | "unreadable" | "invalid" | "name" | "too-costly" | "not-read";
   /** The level whose folder the paths here are relative to: `GET {that level}/file/<path>` serves each. */
   at: Level;
   /** Relative to `at`. */
@@ -19,10 +19,15 @@ export interface ReadProblem {
 }
 
 export interface ReadLimit {
-  /** What there was too much of: `entries` of one folder, `files` looked at, `bytes` of records parsed, `hashed-bytes` of released files compared with what is pinned; the rest by their name. */
-  what: "entries" | "characters" | "forms" | "releases" | "roles" | "places" | "sets" | "views" | "files" | "bytes" | "hashed-bytes" | "problems";
+  /** What there was too much of. In the whole answer: `characters`, `places`, `roles`; names `listed` of its folders; `files` looked at; `bytes` of records read; `time` in milliseconds to read those in YAML; `hashed-bytes` of released files compared with what is pinned; `problems`; and the length of the `answer` itself. In one entry or one folder: the rest by their name, `entries` being the names of one folder and `names` those of one kind that a form can do. */
+  what: "entries" | "listed" | "characters" | "forms" | "releases" | "roles" | "places" | "sets" | "views" | "clips" | "left-out" | "makers" | "tags" | "names" | "pictures" | "posed" | "splats" | "meshes" | "stills" | "pending" | "files" | "bytes" | "time" | "hashed-bytes" | "entry-problems" | "problems" | "answer";
   /** The ceiling. */
   most: number;
+  /** How many were left out, in all the places where it was reached; null when it is not known. Of `characters`, the names not looked into. */
+  left: number | null;
+  at: Level | null;
+  /** The first place where it was reached; null when it is of no one place. */
+  path: string | null;
 }
 
 export interface HeldFile {

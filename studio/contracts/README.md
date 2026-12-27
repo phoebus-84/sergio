@@ -366,7 +366,8 @@ being drawn again, in its `.cache/remotion/` and `.cache/remotion-sections/`.
 
 **The next version** (ADR-NNNN) has what a client reads of characters, casts and places
 (`character-answers.schema.json`), and only adds. Among a unit's generations an asset made of an `.spz` or a `.blend` is
-`model3d`, where it was `unknown`. A path in a `character.yaml` is held to its folder past a line break too.
+`model3d`, where it was `unknown`. A path in a `character.yaml` is held to its
+folder, whatever characters it has.
 
 **0.39.0** (ADR-0115) has what a person pays set by nothing the agent can write. A journal may have a `spend-carried` line
 (`SpendCarried`, `execution-event.schema.json`), what an older production's files said was spent, taken in once; and a

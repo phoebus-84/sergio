@@ -15,7 +15,8 @@
 
 import { lstat, opendir, realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { inTreeOrder } from "@studio/cast";
+import { setImmediate as turn } from "node:timers/promises";
+import { RecordNotRead, inTreeOrder, readRecord, type RecordAsked, type RecordRead } from "@studio/cast";
 import type { HeldFile, ReadLimit, ReadProblem } from "@studio/contracts/bindings/ts/character-answers.ts";
 import { readCheckedFile } from "@studio/contracts/src/read-checked.mjs";
 import type { Level } from "@studio/contracts/src/research.mjs";
@@ -23,26 +24,42 @@ import { contentTypeFor } from "../routes/workspace-files.js";
 
 /** The ceilings of one answer. A test gives smaller ones. */
 export const READ_CEILINGS = {
-  /** Names read of one folder. */
-  entries: 10_000,
+  /** Names read of one folder, and of all of them; a folder is listed once in an answer. */
+  entries: 10_000, listed: 40_000,
   characters: 500, forms: 50, releases: 100, roles: 200, places: 500, sets: 50, views: 50,
+  // Of one entry.
+  clips: 100, "left-out": 100, makers: 50, tags: 100, names: 500, pictures: 200, posed: 500, splats: 10, meshes: 50, stills: 500, pending: 100,
   /** Files and folders looked at, in the whole answer. */
   files: 20_000,
-  /** Bytes of the records parsed, in the whole answer. */
-  bytes: 8 * 1024 * 1024,
+  /** Bytes of the records read, in the whole answer. */
+  bytes: 4 * 1024 * 1024,
+  /** Milliseconds that reading YAML may take, in the whole answer: a record can be written so that it takes its reader seconds. */
+  time: 10_000,
   /** Bytes of released files compared with what a cast pins, in the whole answer. */
   "hashed-bytes": 2 * 1024 * 1024 * 1024,
-  problems: 200,
+  /** Problems of one entry, and in the whole answer. */
+  "entry-problems": 20, problems: 500,
+  /** Characters of the answer itself, as it is sent. */
+  answer: 4 * 1024 * 1024,
 } satisfies Record<ReadLimit["what"], number>;
 export type Ceilings = Record<ReadLimit["what"], number>;
 
 /** The longest record parsed: a character.yaml, a cast.yaml, a form.json, a set.json. */
 export const RECORD_LIMIT = 512 * 1024;
+/** The longest one YAML record may take to read, in milliseconds. */
+const RECORD_MS = 5_000;
+/** The longest text of a form.json or a set.json that an answer says. */
+const TEXT_SAID = 4_000;
+/** How long an answer is made without giving the others their turn, in milliseconds. */
+const TURN_MS = 15;
 
 type Code = ReadProblem["code"];
 
 /** What there is at a path of a level, no link followed. */
 export type Look = { is: "file"; bytes: number } | { is: "folder" } | { is: "missing" } | { is: "link" | "not-regular" | "unreadable" | "not-read"; at: string };
+
+/** What a folder holds. */
+export interface Listed { found: readonly Named[]; whole: boolean }
 
 /** A name in a folder. */
 export interface Named { name: string; is: "file" | "folder" | "link" | "not-regular" }
@@ -66,35 +83,74 @@ export function namesOf(path: unknown): string[] | null {
 export class HeldReading {
   readonly limits: ReadLimit[] = [];
   readonly problems: ReadProblem[] = [];
-  private readonly spent = { files: 0, bytes: 0, "hashed-bytes": 0 };
+  private readonly spent = { files: 0, listed: 0, bytes: 0, time: 0, "hashed-bytes": 0, answer: 0, problems: 0 };
+  private since = performance.now();
 
-  constructor(readonly ceilings: Ceilings = READ_CEILINGS) {}
+  /** `signal` is that of the client that asked: when it has gone, the reading ends with the signal's reason, wherever it is. */
+  constructor(readonly ceilings: Ceilings = READ_CEILINGS, readonly signal?: AbortSignal) {}
 
-  /** Say that a ceiling was reached, once. */
-  reached(what: ReadLimit["what"]): void {
-    if (!this.limits.some((limit) => limit.what === what)) this.limits.push({ what, most: this.ceilings[what] });
-  }
-
-  /** The first of a list, as many as are read; and that there were more. */
-  first<T>(what: ReadLimit["what"], list: readonly T[]): T[] {
-    if (list.length > this.ceilings[what]) this.reached(what);
-    return list.slice(0, this.ceilings[what]);
+  /** Say that a ceiling was reached: once for each, with the first place where it was and how many were left out in all, when that is known. */
+  reached(what: ReadLimit["what"], at: { at: Level; path: string } | null = null, left: number | null = null): void {
+    const said = this.limits.find((limit) => limit.what === what);
+    if (!said) this.limits.push({ what, most: this.ceilings[what], left, at: at?.at ?? null, path: at?.path ?? null });
+    else said.left = said.left === null || left === null ? null : said.left + left;
   }
 
   /** Take from a ceiling of the whole answer; false, and nothing taken, when there is no room. */
-  take(what: "files" | "bytes" | "hashed-bytes", much: number): boolean {
+  take(what: "files" | "listed" | "bytes" | "hashed-bytes" | "answer", much: number, at: { at: Level; path: string } | null = null): boolean {
+    this.signal?.throwIfAborted();
     if (this.spent[what] + much > this.ceilings[what]) {
-      this.reached(what);
+      this.reached(what, at);
       return false;
     }
     this.spent[what] += much;
     return true;
   }
 
+  /** Whether there is room in the answer for one thing more, as it is sent; it is counted when there is. */
+  room(at: { at: Level; path: string }, one: unknown): boolean {
+    return this.take("answer", JSON.stringify(one).length, at);
+  }
+
+  /** Give the others of the process their turn, when this answer has had its own: what it finds already looked at makes it wait for nothing. */
+  async breathe(): Promise<void> {
+    this.signal?.throwIfAborted();
+    if (performance.now() - this.since < TURN_MS) return;
+    await turn();
+    this.since = performance.now();
+  }
+
+  /** Say a problem of an entry, in its list, or beside the list. */
+  note(problems: ReadProblem[], problem: ReadProblem): void {
+    if (problems !== this.problems && problems.length >= this.ceilings["entry-problems"]) return this.reached("entry-problems", problem, 1);
+    if (this.spent.problems >= this.ceilings.problems) return this.reached("problems", problem, 1);
+    this.spent.problems += 1;
+    problems.push({ ...problem, path: cut(problem.path), message: cut(problem.message) });
+  }
+
   /** Say a problem beside the list. */
   beside(problem: ReadProblem): void {
-    if (this.problems.length >= this.ceilings.problems) this.reached("problems");
-    else this.problems.push(problem);
+    this.note(this.problems, problem);
+  }
+
+  /** What a YAML record says, read apart from this process's other work; or why it was not. */
+  async record(asked: RecordAsked): Promise<RecordRead | "time" | "ended"> {
+    const left = this.ceilings.time - this.spent.time;
+    if (left <= 0) return "time";
+    let took = 0;
+    try {
+      const read = await readRecord(asked, { ms: Math.min(left, RECORD_MS), signal: this.signal });
+      took = read.took;
+      return read;
+    } catch (error) {
+      if (!(error instanceof RecordNotRead)) throw error;
+      took = error.took;
+      return error.why;
+    } finally {
+      // Its own reading alone: what others have read meanwhile is not this answer's.
+      this.spent.time += took;
+      if (this.spent.time >= this.ceilings.time) this.reached("time");
+    }
   }
 
   /** A level's folder, to read in. */
@@ -103,10 +159,26 @@ export class HeldReading {
   }
 }
 
+const cut = (text: string): string => (text.length > 1000 ? `${text.slice(0, 1000)}…` : text);
+
 export class HeldLevel {
   private readonly looks = new Map<string, Promise<Look>>();
+  private readonly listings = new Map<string, Promise<Listed>>();
+  private readonly pictures = new Map<string, Promise<readonly string[]>>();
 
   constructor(readonly reading: HeldReading, readonly at: Level, /** The folder's real path. */ private readonly dir: string) {}
+
+  /** The first of a list, as many as are read; how many were left out is said in the answer's limits. */
+  first<T>(what: ReadLimit["what"], list: readonly T[], path: string): T[] {
+    const most = this.reading.ceilings[what];
+    if (list.length > most) this.reading.reached(what, { at: this.at, path }, list.length - most);
+    return list.slice(0, most);
+  }
+
+  /** Say a problem of an entry in its list. */
+  note(problems: ReadProblem[], code: Code, path: string, message: string): void {
+    this.reading.note(problems, this.problem(code, path, message));
+  }
 
   problem(code: Code, path: string, message: string): ReadProblem {
     return { code, at: this.at, path, message };
@@ -130,7 +202,7 @@ export class HeldLevel {
     const around = await this.look(names.slice(0, -1));
     if (around.is === "file") return { is: "missing" };
     if (around.is !== "folder") return around;
-    if (!this.reading.take("files", 1)) return { is: "not-read", at: path };
+    if (!this.reading.take("files", 1, { at: this.at, path })) return { is: "not-read", at: path };
     try {
       const entry = await lstat(join(this.dir, ...names));
       if (entry.isSymbolicLink()) return { is: "link", at: path };
@@ -142,37 +214,55 @@ export class HeldLevel {
     }
   }
 
-  /** The names in a folder that is one, in order. `whole` is false when some are not among them: there were too many, or it could not be listed. */
-  async names(names: readonly string[]): Promise<{ found: Named[]; whole: boolean }> {
+  /** The names in a folder that is one, in order, listed once. `whole` is false when some are not among them: there were too many, or it could not be listed. */
+  names(names: readonly string[]): Promise<Listed> {
+    const path = names.join("/");
+    let listed = this.listings.get(path);
+    if (!listed) this.listings.set(path, listed = this.list(names, path));
+    return listed;
+  }
+
+  private async list(names: readonly string[], path: string): Promise<Listed> {
     const found: Named[] = [];
     let whole = true;
-    const most = this.reading.ceilings.entries;
     try {
       for await (const entry of await opendir(join(this.dir, ...names))) {
-        if (found.length >= most) {
-          this.reading.reached("entries");
+        if (found.length >= this.reading.ceilings.entries) {
+          this.reading.reached("entries", { at: this.at, path });
           whole = false;
-          break;
-        }
+        } else if (!this.reading.take("listed", 1, { at: this.at, path })) whole = false;
+        if (!whole) break;
         found.push({ name: entry.name, is: entry.isSymbolicLink() ? "link" : entry.isDirectory() ? "folder" : entry.isFile() ? "file" : "not-regular" });
       }
     } catch {
-      const path = names.join("/");
+      this.reading.signal?.throwIfAborted();
       this.reading.beside(this.problem("unreadable", path, `${path} could not be listed`));
       whole = false;
     }
     return { found: found.sort((a, b) => inTreeOrder(a.name, b.name)), whole };
   }
 
+  /** The names of the pictures lying in a folder, found once: many entries can name the same one. */
+  picturesIn(names: readonly string[]): Promise<readonly string[]> {
+    const path = names.join("/");
+    let found = this.pictures.get(path);
+    if (!found) {
+      this.pictures.set(path, found = this.names(names).then((listed) => listed.found
+        .filter(({ name, is }) => is !== "folder" && !name.startsWith(".") && /\.(?:png|jpe?g|webp|gif|svg)$/i.test(name)).map(({ name }) => name)));
+    }
+    return found;
+  }
+
   /** The text of a record, when it is a regular file no longer than one is. */
   async text(names: readonly string[], look: { bytes: number }): Promise<TextRead> {
     const path = names.join("/");
     if (look.bytes > RECORD_LIMIT) return { problem: "too-large", message: `${path} is ${look.bytes} bytes: a record is read up to ${RECORD_LIMIT}` };
-    if (!this.reading.take("bytes", look.bytes)) return { problem: "not-read", message: `${path} was not read: the reading reached its ceiling` };
+    if (!this.reading.take("bytes", look.bytes, { at: this.at, path })) return { problem: "not-read", message: `${path} was not read: the reading reached its ceiling` };
     try {
       // The file that was looked at, opened without waiting and held to the level's folder.
       return { text: (await readCheckedFile(this.dir, join(this.dir, ...names), { maxBytes: RECORD_LIMIT })).toString("utf-8") };
     } catch {
+      // What the system says names the machine's own path.
       return { problem: "unreadable", message: `${path} could not be read` };
     }
   }
@@ -203,14 +293,15 @@ export class HeldLevel {
   async file(under: readonly string[], path: unknown, problems: ReadProblem[]): Promise<HeldFile | null> {
     const names = namesOf(path);
     if (!names) {
-      problems.push(this.problem("name", under.join("/"), `a file is named there by a path that is not one of its folder: ${(JSON.stringify(path) ?? "nothing").slice(0, 120)}`));
+      this.note(problems, "name", under.join("/"), `a file is named there by a path that is not one of its folder: ${typeof path === "string" ? JSON.stringify(path.slice(0, 100)) : "it is no text"}`);
       return null;
     }
+    await this.reading.breathe();
     const all = [...under, ...names];
     const full = all.join("/");
     const look = await this.look(all);
     if (look.is === "file") return { path: full, there: true, bytes: look.bytes, contentType: contentTypeFor(full) };
-    problems.push(look.is === "folder" ? this.problem("not-regular", full, `${full} is a folder, where a file should be`) : this.problemOf(full, look));
+    this.reading.note(problems, look.is === "folder" ? this.problem("not-regular", full, `${full} is a folder, where a file should be`) : this.problemOf(full, look));
     return look.is === "missing" ? { path: full, there: false, bytes: null, contentType: contentTypeFor(full) } : null;
   }
 
@@ -220,9 +311,73 @@ export class HeldLevel {
   }
 }
 
-/** What a record says, taken only when it is of the kind it should be: a record is anybody's writing. */
-export const textOf = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
-export const numberOf = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
-export const countOf = (value: unknown): number | null => (Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : null);
+/**
+ * A form.json or a set.json as an entry says it: what is not there is null, and
+ * what is not of the kind it should be is a problem of the entry, never copied out.
+ */
+export class Said {
+  constructor(private readonly level: HeldLevel, private readonly path: string, private readonly doc: Record<string, unknown>, private readonly problems: ReadProblem[]) {}
+
+  private of<T>(key: string, kind: string, is: (value: unknown) => T | null): T | null {
+    const value = this.doc[key];
+    if (value === undefined || value === null) return null;
+    const said = is(value);
+    if (said === null) this.level.note(this.problems, "invalid", this.path, `${this.path}: its ${key} is not ${kind}`);
+    return said;
+  }
+
+  /** As it is, for what is judged where it is used. */
+  raw(key: string): unknown {
+    return this.doc[key];
+  }
+
+  text(key: string): string | null {
+    const text = this.of(key, "a text", (value) => (typeof value === "string" ? value : null));
+    if (text === null || text === "") return null;
+    if (text.length <= TEXT_SAID) return text;
+    this.level.note(this.problems, "too-large", this.path, `${this.path}: its ${key} is ${text.length} characters: one is said up to ${TEXT_SAID}`);
+    return null;
+  }
+
+  number(key: string): number | null {
+    return this.of(key, "a number", (value) => (typeof value === "number" && Number.isFinite(value) ? value : null));
+  }
+
+  count(key: string): number | null {
+    return this.of(key, "a whole number", (value) => (Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : null));
+  }
+
+  flag(key: string): boolean | null {
+    return this.of(key, "true or false", (value) => (typeof value === "boolean" ? value : null));
+  }
+
+  part(key: string): Said | null {
+    const doc = this.of(key, "a mapping", recordOf);
+    return doc && new Said(this.level, this.path, doc, this.problems);
+  }
+
+  /** The first of a list. */
+  list(key: string, what: ReadLimit["what"]): unknown[] {
+    return this.level.first(what, this.of(key, "a list", (value) => (Array.isArray(value) ? (value as unknown[]) : null)) ?? [], this.path);
+  }
+
+  /** The first mappings of a list. */
+  parts(key: string, what: ReadLimit["what"]): Said[] {
+    return this.list(key, what).flatMap((value) => this.each(key, value));
+  }
+
+  /** The first mappings of a mapping, by their names. */
+  named(key: string, what: ReadLimit["what"]): [string, Said][] {
+    const all = this.of(key, "a mapping", recordOf);
+    return all ? this.level.first(what, Object.keys(all), this.path).flatMap((name) => this.each(key, all[name]).map((said) => [name, said] as [string, Said])) : [];
+  }
+
+  private each(key: string, value: unknown): Said[] {
+    const doc = recordOf(value);
+    if (doc) return [new Said(this.level, this.path, doc, this.problems)];
+    this.level.note(this.problems, "invalid", this.path, `${this.path}: one of its ${key} is not a mapping`);
+    return [];
+  }
+}
+
 export const recordOf = (value: unknown): Record<string, unknown> | null => (value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
-export const listOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);

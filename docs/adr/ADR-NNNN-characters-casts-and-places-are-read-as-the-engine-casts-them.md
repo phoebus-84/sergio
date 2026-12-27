@@ -38,11 +38,19 @@ a link, a pipe or 50 MB long, and there may be thousands.
    `not-read`, a role `not-checked`, never `ready`.
 5. **A pin is compared with the files**, at each reading, by the hash of every file of the release. A
    hash is remembered while its file stays the same.
-6. **One answer has one ceiling** for each thing it reads: names in a folder, characters, forms,
-   releases, files looked at, bytes parsed, bytes hashed. One that is reached is in `limits`, and a
-   release past it is `not-checked`. A record over 512 KB is not parsed. What cannot be read is said
-   where it is, and fails nothing around it.
-7. **A path is relative to the level its entry names in `at`**, whose file routes serve it. No answer
+6. **One answer has a ceiling for each thing it reads and for each list it says**: names in a folder and
+   in all of them, characters, forms, releases, the lists of a record, files looked at, bytes read, bytes
+   hashed, problems, and its own length. A folder is listed once in an answer. One that is reached is in
+   `limits`, with where it was first and how many were left out, and a release past it is `not-checked`.
+   What cannot be read, or is not of the kind it should be, is said where it is, and fails nothing around
+   it.
+7. **YAML is read apart from the process that answers.** Some short texts take their parser seconds. A
+   record goes to a thread of `@studio/cast` (`readRecord`), two at once in the process, with a time after
+   which it is given up: 5 s for one, 10 s for an answer. The thread reads as the tools do: the keys of a
+   mapping are looked up where the parser compares each with all, and a table of texts holds that the same
+   is accepted and refused, in the same words. A record given up is `too-costly`: *not known*, like a link.
+8. **The work ends with who asked.** Every look, listing, reading and hash takes the request's signal.
+9. **A path is relative to the level its entry names in `at`**, whose file routes serve it. No answer
    has a path of the machine.
 
 ## Consequences
@@ -54,6 +62,8 @@ a link, a pipe or 50 MB long, and there may be thousands.
   question.
 - The first reading of a cast whose releases are large takes as long as hashing them; the later ones do
   not.
+- A record over 64 KB has a thread begun for it, which takes a fraction of a second; a shorter one shares
+  one that is kept.
 - A character past the ceiling cannot be asked for: there is no paging. 500 a level is far above what a
   library has; a client says that there are more.
 

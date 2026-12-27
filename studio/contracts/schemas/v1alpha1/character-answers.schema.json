@@ -25,9 +25,10 @@
             "unreadable",
             "invalid",
             "name",
+            "too-costly",
             "not-read"
           ],
-          "description": "`link`: a symbolic link, which is named and not followed. `not-regular`: neither a file nor a folder, or a folder where a file should be, or the other way about. `missing`: named by a record and not there. `too-large`: over the size that is parsed. `unreadable`: neither YAML nor JSON, or the system did not let it be read. `invalid`: read, and not what it should be. `name`: a name or a path that is not held. `not-read`: past a ceiling of the reading."
+          "description": "`link`: a symbolic link, which is named and not followed. `not-regular`: neither a file nor a folder, or a folder where a file should be, or the other way about. `missing`: named by a record and not there. `too-large`: over the size that is parsed. `unreadable`: neither YAML nor JSON, or the system did not let it be read. `invalid`: read, and not what it should be. `name`: a name or a path that is not held. `too-costly`: a record that takes more time or memory to read than one is given. `not-read`: past a ceiling of the reading."
         },
         "at": {
           "$ref": "research.schema.json#/$defs/Level",
@@ -48,7 +49,10 @@
       "additionalProperties": false,
       "required": [
         "what",
-        "most"
+        "most",
+        "left",
+        "at",
+        "path"
       ],
       "description": "A ceiling the reading reached.",
       "properties": {
@@ -56,6 +60,7 @@
           "type": "string",
           "enum": [
             "entries",
+            "listed",
             "characters",
             "forms",
             "releases",
@@ -63,17 +68,57 @@
             "places",
             "sets",
             "views",
+            "clips",
+            "left-out",
+            "makers",
+            "tags",
+            "names",
+            "pictures",
+            "posed",
+            "splats",
+            "meshes",
+            "stills",
+            "pending",
             "files",
             "bytes",
+            "time",
             "hashed-bytes",
-            "problems"
+            "entry-problems",
+            "problems",
+            "answer"
           ],
-          "description": "What there was too much of: `entries` of one folder, `files` looked at, `bytes` of records parsed, `hashed-bytes` of released files compared with what is pinned; the rest by their name."
+          "description": "What there was too much of. In the whole answer: `characters`, `places`, `roles`; names `listed` of its folders; `files` looked at; `bytes` of records read; `time` in milliseconds to read those in YAML; `hashed-bytes` of released files compared with what is pinned; `problems`; and the length of the `answer` itself. In one entry or one folder: the rest by their name, `entries` being the names of one folder and `names` those of one kind that a form can do."
         },
         "most": {
           "type": "integer",
           "minimum": 0,
           "description": "The ceiling."
+        },
+        "left": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "How many were left out, in all the places where it was reached; null when it is not known. Of `characters`, the names not looked into."
+        },
+        "at": {
+          "oneOf": [
+            {
+              "$ref": "research.schema.json#/$defs/Level",
+              "description": "The level of `path`."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The first place where it was reached; null when it is of no one place."
         }
       }
     },
