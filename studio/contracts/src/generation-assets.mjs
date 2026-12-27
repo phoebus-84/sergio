@@ -64,7 +64,7 @@ export function kindOfAsset(asset, extensions = []) {
   const found = extensions.map((extension) => extension.toLowerCase());
   if (found.some((extension) => ["png", "jpg", "jpeg", "webp", "gif"].includes(extension))) return "image";
   if (found.some((extension) => ["mp4", "mov", "webm", "mkv"].includes(extension))) return "video";
-  if (found.some((extension) => ["glb", "gltf", "fbx", "obj", "ply"].includes(extension))) return "model3d";
+  if (found.some((extension) => ["glb", "gltf", "fbx", "obj", "ply", "spz", "blend"].includes(extension))) return "model3d";
   if (asset.startsWith("assets/images/")) return "image";
   if (asset.startsWith("assets/video/")) return "video";
   if (asset.startsWith("artifacts/narration/")) return "voice";
