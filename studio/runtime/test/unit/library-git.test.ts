@@ -282,7 +282,8 @@ describe("the commit it makes", () => {
 
   it.each([["a file", "notes/one.md", "one.md"], ["a folder", "notes", ""]])("holds nothing from outside the channel, with a link put in place of %s as the files are read", (_, at, to) => {
     put(join(root, "outside", "one.md"), "not the channel's");
-    for (const name of ["a.md", "notes/one.md", "z.md"]) put(join(channel(), name), name);
+    for (const name of ["notes/one.md", "z.md"]) put(join(channel(), name), name);
+    put(join(channel(), "a.md"), "a".repeat(2 << 20)); // long enough for a git of its own, before the others are read
     beforeGit("hash-object", `[ -e '${root}/aside' ] || { mv '${join(channel(), at)}' '${root}/aside'; ln -s '${join(root, "outside", to)}' '${join(channel(), at)}'; }`);
     let error: Error | null = null;
     try { initChannelRepo(channel(), { commit: true, author: AUTHOR }); } catch (e) { error = e as Error; }
@@ -300,6 +301,19 @@ describe("the commit it makes", () => {
     expect(git(channel(), "status", "--porcelain")).toContain("D  media.lock.jsonl");
     expect(initChannelRepo(channel(), { commit: true, author: AUTHOR }).commit).toBeNull();
     expect(git(channel(), "status", "--porcelain").trim()).toBe("M channel.json");
+  });
+
+  it("takes no lock away but that of a run that ended: another git's stays, and is said", () => {
+    repository();
+    const ended = spawnSync(process.execPath, ["-e", ""]).pid;
+    const mine = join(channel(), ".git", `sergio-${ended}-aaaaaa`, "lock");
+    const theirs = join(channel(), ".git", "index.lock");
+    put(mine, "");
+    put(theirs, ""); // beside the other: never the same file
+    expect(statSync(mine).ino).not.toBe(statSync(theirs).ino);
+    expect(() => initChannelRepo(channel(), { commit: true, author: AUTHOR })).toThrow(/index\.lock is there/);
+    expect(existsSync(theirs)).toBe(true);
+    expect(existsSync(mine)).toBe(false);
   });
 
   it("takes away what a run that ended left in .git, and not what one at work has there", () => {
@@ -587,6 +601,52 @@ describe("a repository is all in the channel's own .git, or is refused as it was
     git(outside(), "init", "-q");
     writeFileSync(inGit("commondir"), `${join(outside(), ".git")}\n`);
     refused(/commondir says that this repository's commits are kept in another.*Nothing was written/);
+  });
+
+  /** Written by hand: a git that does not know the setting does not set it. */
+  const settings = (text: string) => writeFileSync(inGit("config"), `${readFileSync(inGit("config"), "utf-8").replace("repositoryformatversion = 0", "repositoryformatversion = 1")}${text}\n`);
+
+  it.each(["refStorage = files", "refStorage = reftable", "REFSTORAGE = files", "objectStorage = files"])("with a setting that keeps its branches or its objects elsewhere (%s://), by any git", (named) => {
+    git(outside(), "init", "-q");
+    settings(`[extensions]\n\t${named}://${join(outside(), ".git")}`);
+    refused(/config says that this repository's branches or objects are kept elsewhere.*Nothing was written/);
+    settings("[extensions]\n\tnoop = true"); // the one before still counts
+    refused(/kept elsewhere/);
+  });
+
+  /** A newer git keeps its branches where this setting says; an older one refuses the repository by itself. */
+  const [followed, why] = ((): [boolean, string] => {
+    const at = mkdtempSync(join(tmpdir(), "library-git-ref-"));
+    try {
+      const run = (...args: string[]) => spawnSync("git", ["-C", at, ...args], { encoding: "utf-8", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+      run("init", "-q");
+      writeFileSync(join(at, ".git", "config"), `[core]\n\trepositoryformatversion = 1\n[extensions]\n\trefStorage = files://${join(at, ".git")}\n`);
+      return [run("rev-parse", "--git-dir").status === 0, `here ${major}.${minor}`];
+    } finally {
+      rmSync(at, { recursive: true, force: true });
+    }
+  })();
+  it.skipIf(!followed)(`which a git that knows the setting follows (it needs such a git: ${why})`, () => {
+    git(outside(), "init", "-q", "-b", "main");
+    git(outside(), "commit", "-q", "--allow-empty", "-m", "theirs");
+    git(channel(), "branch", "-M", "main");
+    settings(`[extensions]\n\trefStorage = files://${join(outside(), ".git")}`);
+    expect(git(channel(), "for-each-ref", "--format=%(contents:subject)").trim(), "git by itself reads them there").toBe("theirs");
+    refused(/kept elsewhere/);
+  });
+
+  it("but plain names of a kind of storage are let be", () => {
+    settings("[extensions]\n\tnoop = true");
+    if (followed) settings("[extensions]\n\trefStorage = files");
+    expect(initChannelRepo(channel(), { commit: true, author: AUTHOR }).commit).not.toBeNull();
+  });
+
+  it("with objects it takes from another repository; a list of none is let be", () => {
+    writeFileSync(inGit("objects", "info", "alternates"), "# none\n\n");
+    expect(initChannelRepo(channel(), { commit: true, author: AUTHOR }).commit).not.toBeNull();
+    git(outside(), "init", "-q");
+    writeFileSync(inGit("objects", "info", "alternates"), `# one\n${join(outside(), ".git", "objects")}\n`);
+    refused(/alternates says that some of this repository's objects are kept in another.*Nothing was written.*git repack -a -d/);
   });
 
   it.each(["ref: refs/../../../outside/x", "ref: refs/heads/../../../x", "ref: refs/heads//x", "ref: refs/heads/", "ref: refs/tags/x", "ref: refs/heads/x.lock", "ref: refs/heads/.x", "ref: refs/heads/a b", "ref:refs/heads/a\nb", "", "0123"])("with a HEAD that is neither a commit nor a branch: %j", (head) => {

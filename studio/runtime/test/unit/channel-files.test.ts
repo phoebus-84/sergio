@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lutimesSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkMedia, initChannelRepo, readMediaLock, writeMediaLock } from "../../src/channel-repo.js";
@@ -94,6 +94,19 @@ describe("a channel's own files are never links", () => {
     rmSync(join(channel(), "media.lock.jsonl"));
     symlinkSync(join(outside(), "kept.txt"), join(channel(), "media.lock.jsonl"));
     expect(() => checkMedia(channel())).toThrow(/^media\.lock\.jsonl is a link/);
+  });
+
+  it("a link in place of a media file whose hash is kept, as long and as old, is named as a link", () => {
+    const sea = join(channel(), "assets", "sea.png");
+    const to = "abcde"; // as long as the file: "a sea"
+    const when = new Date(1_700_000_000_000);
+    utimesSync(sea, when, when);
+    writeMediaLock(channel());
+    rmSync(sea);
+    symlinkSync(to, sea);
+    lutimesSync(sea, when, when);
+    writeMediaLock(channel());
+    expect(readMediaLock(channel()).get("assets/sea.png")).toEqual([{ link: to }]);
   });
 
   it("on a system where a folder cannot be held open by its path too", () => {
