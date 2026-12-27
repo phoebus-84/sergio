@@ -9,6 +9,11 @@ Before pushing:
 bun run check   # paths + boundaries + typecheck + tests
 ```
 
+`bun.lock` is the only lock ([ADR-0031](adr/0031-bun-is-the-javascript-package-manager.md)).
+After any change to a `package.json`, a workspace's version among them, run
+`bun install` and commit it with the change: `bun install --frozen-lockfile`
+does not see a version that is behind, and `npm run test:tools` does.
+
 ## Adding a reusable package
 
 1. Create `packages/<name>/` with a `package.json` named `@av/<name>`.
