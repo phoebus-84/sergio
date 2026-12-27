@@ -127,7 +127,8 @@ its render as the episode's deliverable.
     (`.cut/pieces/`) are a `render-cache`, as an episode's own renders' are
     (ADR-0117): the engine's too, so that a render shows its cut. To have their
     room back the folder is taken away on the disk, and what it held is drawn
-    again. What a render
+    again. A piece made before this record is not used: a render removes those of
+    its unit as it begins, and draws them anew, once. What a render
     leaves there is what it knows of itself; the journal's line is made from it
     by the engine, of that unit and of its one type. A lock takes its name
     whole, so what says no holder, is no regular file or would hold for longer
@@ -180,7 +181,9 @@ Of a film's units, at the same addresses, since 0.11.0:
   `ENGINE_RECORD`, `cut-work`, to either credential, and anything in `.cut/pieces/`
   is, `render-cache`; and so are a delete and a move of `artifacts` or of `.cut`
   alone while one is there. The pieces' room is had back by taking the folder away
-  on the disk, and no longer from the application.
+  on the disk, and no longer from the application. The first render of each unit's
+  cut after the update draws its pieces again, once: time on this machine, and no
+  money. Those made before go as it begins.
 - **The lock.** One that no writer made is not waited for: the write is made, where
   it was refused 409 `cut-busy` after ten seconds. The gateway answers others while
   a write waits.

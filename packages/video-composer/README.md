@@ -35,7 +35,9 @@ const result = await renderCut(cut, {output: 'out/film.mp4', workDir: '.cut', qu
   clips begin and end; each window's picture and each track's sound is a file
   in `workDir` named by the FFmpeg arguments and the state of the files it
   reads. A second render of a cut that changed in one place renders that
-  place. A feature-length cut never opens more than a window's files at once.
+  place. A piece's name says too which way of keeping them made it: one of an
+  earlier way is not used, and is removed when a render begins. A feature-length
+  cut never opens more than a window's files at once.
 - **Loudness by a static gain.** The mix is measured (EBU R128), moved to the
   target by one gain, and limited only where it would pass the true-peak
   ceiling: its dynamics are kept. `keepMix` writes `<output>.mix.wav`, which a

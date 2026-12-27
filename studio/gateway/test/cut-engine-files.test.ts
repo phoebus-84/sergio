@@ -507,4 +507,29 @@ describe.each(UNITS)("what the renders of a cut are made from, of $what", (unit)
     expect(readdirSync(join(s.dir, ".cut/pieces")).sort()).toEqual(pieces.sort());
     expect(readFileSync(join(s.dir, ".cut/pieces", drawn)).equals(before)).toBe(true);
   }, 120_000);
+
+  it.skipIf(!hasFfmpeg)("is made by this engine: a piece named as an earlier one named it is not taken, and is gone once a render begins", async () => {
+    const s = await studio(unit);
+    expect((await s.ask("person", "PUT", cut, { expectedRevision: 0, ops: [clip("a", { source: { color: "#ff0000" } })] })).status).toBe(200);
+    const shown = ({ type, data }: GatewayEvent) => {
+      expect(type, JSON.stringify(data)).toBe("render.completed");
+      return colourOf(join(s.root, data.path as string));
+    };
+    const red = shown(await s.render("person"));
+    const folder = join(s.dir, ".cut/pieces");
+    const drawn = readdirSync(folder);
+    expect(drawn.length).toBeGreaterThan(0);
+    // By its key alone, as it was named; and none of this engine's own beside it.
+    const earlier = drawn.map((name) => /[0-9a-f]{32}\..*$/.exec(name)![0]);
+    for (const name of drawn) rmSync(join(folder, name));
+    for (const name of [...earlier, "0123456789abcdef0123456789abcdef.partial.mp4"]) spawnSync("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", "color=blue:size=160x90:rate=24:duration=0.5", "-pix_fmt", "yuv420p", join(folder, name)]);
+    writeFileSync(join(folder, "mine.txt"), "not a piece");
+    const begun = s.events.length;
+    expect((await s.ask("person", "POST", `${cut}/render`, { quality: "preview", force: true })).status).toBe(202);
+    const over = () => s.events.slice(begun).find(({ type }) => type === "render.completed" || type === "render.failed");
+    await expect.poll(over, { timeout: 60_000, interval: 50 }).toBeDefined();
+    expect(shown(over()!)).toEqual(red);
+    // Drawn anew, once, by the names it has now; what was no piece is left.
+    expect(readdirSync(folder).sort()).toEqual([...drawn, "mine.txt"].sort());
+  }, 90_000);
 });
