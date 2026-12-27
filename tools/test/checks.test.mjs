@@ -106,12 +106,13 @@ test("the packages a release waits for are counted by the matrix that builds the
   assert.match(publish, /^ {10}SYSTEMS: \$\{\{ needs\.engine\.outputs\.systems \}\}$/m);
 });
 
-for (const [what, count, said, status] of [
+for (const [what, count, said, status, spoil] of [
   ["one for each system the matrix builds is a whole set", systems, String(systems), 0],
   ["a system missing", systems - 1, String(systems), 1],
   ["one too many", systems + 1, String(systems), 1],
   ["a count that did not arrive attaches nothing", systems, "", 1],
   ["no system at all is no set", 0, "0", 1],
+  ["a package that is not what its .sha256 says", systems, String(systems), 1, "cut short"],
 ]) {
   test(`publish: ${what}`, { skip: process.platform === "win32" ? "the job runs on Linux" : false }, (t) => {
     const dir = scratch(t);
@@ -121,8 +122,10 @@ for (const [what, count, said, status] of [
       writeFileSync(join(dir, "assets", name), name);
       writeFileSync(join(dir, "assets", `${name}.sha256`), `${createHash("sha256").update(name).digest("hex")}  ${name}\n`);
     }
+    if (spoil) writeFileSync(join(dir, "assets", names[0]), spoil);
     const run = spawnSync("bash", ["-e", "-c", counting], { cwd: dir, encoding: "utf-8", env: { ...process.env, TAG: "v1.2.3", SYSTEMS: said } });
     assert.equal(run.status, status, run.stdout + run.stderr);
-    if (status) assert.match(run.stdout, /^::error::.*Nothing is attached\.$/m);
+    if (spoil) assert.match(run.stdout, new RegExp(`^${names[0]}: FAILED$`, "m"));
+    else if (status) assert.match(run.stdout, /^::error::.*Nothing is attached\.$/m);
   });
 }
