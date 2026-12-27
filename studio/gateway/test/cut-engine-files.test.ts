@@ -463,3 +463,48 @@ describe.each(UNITS)("what stands in the way of a cut, of $what, is said in word
     expect(existsSync(join(s.dir, "artifacts/cut.json"))).toBe(true);
   });
 });
+
+describe.each(UNITS)("what the renders of a cut are made from, of $what", (unit) => {
+  const { level, cut } = unit;
+  /** The colour a video has in its middle. */
+  const colourOf = (file: string): number[] => [...spawnSync("ffmpeg", ["-loglevel", "error", "-i", file, "-frames:v", "1", "-vf", "scale=1:1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]).stdout];
+
+  it.skipIf(!hasFfmpeg)("is the engine's: what stands there is what it drew, and a render shows the cut", async () => {
+    const s = await studio(unit);
+    expect((await s.ask("person", "PUT", cut, { expectedRevision: 0, ops: [clip("a", { source: { color: "#ff0000" } })] })).status).toBe(200);
+    const first = await s.render("person");
+    const pieces = readdirSync(join(s.dir, ".cut/pieces"));
+    const drawn = pieces.find((name) => name.endsWith(".mp4"))!;
+    const before = readFileSync(join(s.dir, ".cut/pieces", drawn));
+    spawnSync("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", "color=blue:size=160x90:rate=24:duration=0.5", "-pix_fmt", "yuv420p", join(s.dir, "blue.mp4")]);
+    const asks: [string, string, object?][] = [
+      ["DELETE", `files?path=.cut/pieces/${drawn}`], ["POST", "move", { from: "blue.mp4", to: `.cut/pieces/${drawn}` }], ["POST", "move", { from: `.cut/pieces/${drawn}`, to: "taken.mp4" }],
+      ["DELETE", "files?path=.cut/pieces&recursive=true"], ["POST", "move", { from: ".cut/pieces", to: "taken" }], ["DELETE", "files?path=.cut&recursive=true"], ["POST", "move", { from: ".cut", to: "taken" }],
+      ...[`.cut/pieces/${drawn}`, ".cut/pieces/new.mp4", ".cut/pieces/a/b", ".cut/scratch/picture.txt", "assets/../.cut//pieces/new.mp4"].flatMap((path): [string, string, object?][] => [
+        ["PUT", "files", { path, content: "x" }], ["POST", "files", { path, kind: "file", content: "x" }], ["PUT", `file/${path.split("/").map(encodeURIComponent).join("/")}`, { content: "x" }], ["POST", "revisions/restore", { path, id: "2026-01-01T00-00-00-000Z__0123456789abcdef" }],
+      ]),
+    ];
+    const [red] = [first].map(({ data }) => colourOf(join(s.root, data.path as string)));
+    expect([red![0]! > 200, red![2]! < 60]).toEqual([true, true]);
+    /** Rendered anew: what it shows. */
+    const forced = async () => {
+      const begun = s.events.length;
+      expect((await s.ask("person", "POST", `${cut}/render`, { quality: "preview", force: true })).status).toBe(202);
+      const over = () => s.events.slice(begun).find(({ type }) => type === "render.completed" || type === "render.failed");
+      await expect.poll(over, { timeout: 60_000, interval: 50 }).toBeDefined();
+      expect(over()!.type, JSON.stringify(over()!.data)).toBe("render.completed");
+      return colourOf(join(s.root, over()!.data.path as string));
+    };
+    const answered: string[] = [];
+    for (const [n, [method, url, body]] of asks.entries()) for (const who of ["agent", "person"] as const) {
+      const got = await s.ask(who, method, `${level}/${url}`, body);
+      if (got.status !== 403 || got.body.error !== "ENGINE_RECORD") answered.push(`${who} ${method} ${url} ${JSON.stringify(body)}: ${got.status} ${got.body.error}`);
+      if (n === 1 && who === "person") expect(await forced()).toEqual(red);
+    }
+    expect(await forced()).toEqual(red);
+    // Onto what is there, a move is refused as it is for any file.
+    expect(answered.filter((line) => !/POST move \{"from":"blue\.mp4".*: 409/.test(line))).toEqual([]);
+    expect(readdirSync(join(s.dir, ".cut/pieces")).sort()).toEqual(pieces.sort());
+    expect(readFileSync(join(s.dir, ".cut/pieces", drawn)).equals(before)).toBe(true);
+  }, 120_000);
+});

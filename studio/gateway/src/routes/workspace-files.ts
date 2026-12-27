@@ -273,7 +273,7 @@ const RECORD_NAMES: Record<RecordHit["record"], string> = {
   "cut-history": "in the folder of the cuts that a unit's cut replaced, which an undo puts back",
   "cut-work": "what is kept of a unit's cut while it is written or rendered",
   sections: "in the folder where what each file of an episode's sections was made from is recorded",
-  "render-cache": "in the folder of what is kept of an episode's renders, which the next ones are made from",
+  "render-cache": "in the folder of what is kept of a unit's renders, which the next ones are made from",
 };
 
 /** What a person can do instead, where there is something: said after the refusal. */

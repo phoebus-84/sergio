@@ -21,6 +21,9 @@ export declare const CUT_JOURNAL_DIR: ".cut/journal";
 export declare const CUT_LOCK_PATH: "artifacts/cut.json.lock";
 /** The lease of whoever renders a film, or an episode. */
 export declare const RENDER_LEASE_PATH: ".cut/render.lease.json";
+/** The folder of a unit where what its cut's renders are made from is kept, and the one where they are laid out. */
+export declare const CUT_PIECES_DIR: ".cut/pieces";
+export declare const CUT_SCRATCH_DIR: ".cut/scratch";
 /** The folder of an episode where the files of its sections are (ADR-0117). */
 export declare const SECTIONS_DIR: "output/sections";
 /** The folder of an episode where the engine records what each of those was made from. */

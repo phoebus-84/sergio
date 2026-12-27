@@ -9,7 +9,7 @@
 // in a library kept inside it (the gateway starts Pi in an episode's folder).
 // A session started anywhere else in the checkout is its developer's.
 // The same two tools are kept off research's records in the library (ADR-0095),
-// and off the engine's of an episode's sections (ADR-0117).
+// and off what the engine keeps of cuts and renders (ADR-0116, ADR-0117).
 //
 // Bash is not parsed: the brief and the executive producer's skill say the
 // code is not the producer's, and a defect goes to pva_report_issue.
@@ -84,7 +84,7 @@ export function blockedEdit(call: {
     );
   }
   if (libraries.some((library) => inside(target, library) && isSectionRecord(relative(library, target)))) {
-    return `${call.path} is the engine's record of what a section's file was made from, or something kept of an episode's renders (ADR-0117): only the engine writes there. pva_render_sections renders a section again.`;
+    return `${call.path} is what the engine keeps of a cut, of a section's file or of a render (ADR-0116, ADR-0117): only the engine writes there. pva_edit_cut edits a cut, and pva_render_cut and pva_render_sections render again.`;
   }
   const cwd = realpathOr(call.cwd);
   // A session in the checkout is its developer's, unless it runs in a library kept there.

@@ -137,7 +137,9 @@ describe("the engine's records, refused to the file routes (#264)", () => {
         expect(engineRecordAt([".cache", cache, "video"])).toBe("render-cache");
         expect(engineRecordAt([".cache", cache, "a.png"])).toBeNull();
       }
-      expect(engineRecordAt([".cut", "pieces", "3.mp4"])).toBeNull();
+      expect(engineRecordAt([".cut", "pieces", "3.mp4"])).toBe("render-cache");
+      for (const work of [["scratch", "picture.txt"], ["journal", "a.json"], ["render.lease.json"]]) expect(engineRecordAt([".cut", ...work])).toBe("cut-work");
+      expect(engineRecordAt(["artifacts", "cut.json.lock"])).toBe("cut-work");
       expect(engineRecordAt([".cache", "previews", "3.jpg"])).toBeNull();
       expect(engineRecordAt(["journal", "notes.md"])).toBeNull();
       expect(engineRecordAt(["journal"])).toBeNull();
@@ -419,7 +421,7 @@ describe("the engine's records, refused to the file routes (#264)", () => {
   });
 
   it.each([
-    ...["segments", "video", "audio", "loudness", "stills"].flatMap((kind) => [`.cache/remotion/${kind}`, `.cache/remotion-sections/${kind}`]), ".cut/sections",
+    ...["segments", "video", "audio", "loudness", "stills"].flatMap((kind) => [`.cache/remotion/${kind}`, `.cache/remotion-sections/${kind}`]), ".cut/sections", ".cut/pieces", ".cut/scratch",
   ])("holds %s: no route of files makes, writes, moves, uploads, restores or deletes there, for an episode as for a film's units", async (folder) => {
     await fs.mkdir(at("tide", "scenes", "010"), { recursive: true });
     await fs.writeFile(at("tide", "film.yaml"), "title: Tide\n");
