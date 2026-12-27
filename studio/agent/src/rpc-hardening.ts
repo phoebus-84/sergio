@@ -271,10 +271,9 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
   }
 
   /**
-   * Take one event of the gateway's. The gateway sends this Pi only its unit's
-   * once it has read what it subscribes to, and until then every unit's; so an
-   * event is held to the unit here too, one that names no unit included: a turn
-   * is paid, and nobody could say it is this unit's.
+   * Take one event of the gateway's. The gateway sends this Pi its unit's, and
+   * those that name none: an event is held to the unit here too, since a turn is
+   * paid, and nobody could say that one of no unit is this one's.
    */
   function hear(event: { channel: string; type: string; data?: Record<string, unknown>; episodeSlug?: string }): void {
     monitor.markEvent();
@@ -309,6 +308,10 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
 
     const url = new URL(gatewayEvents);
     url.searchParams.set("token", gatewayToken);
+    if (ownUnit) url.searchParams.set("unit", ownUnit);
+    // A thread or a reply of the agent's would wake it to write another. The
+    // event does not say whose it is, so the gateway, which knows, keeps it.
+    url.searchParams.set("notByAgent", "true");
     /** The HTTP status the connection was refused with, when it was answered and never opened. */
     let refusedWith: number | null = null;
     try {
@@ -330,11 +333,7 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
         const subMsg: Record<string, unknown> = {
           type: "subscribe",
           channels: ["pipeline", "review", "workspace", "pi"],
-          // A thread or a reply of the agent's would wake it to write another. The
-          // event does not say whose it is, so the gateway, which knows, keeps it.
-          notByAgent: true,
         };
-        if (ownUnit) subMsg.unit = ownUnit;
         ws?.send(JSON.stringify(subMsg));
         notify({ type: "gateway:connected", message: "Connected to the gateway" });
       });

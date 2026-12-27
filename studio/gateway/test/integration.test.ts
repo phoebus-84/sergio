@@ -285,37 +285,39 @@ describe("Gateway Integration", () => {
       expect(closed.code).not.toBe(4001);
     });
 
-    it("told a unit, sends of the units' events that one's alone, by the whole unit, and what names none; asked, not what the agent wrote", async () => {
-      const socket = new WebSocket(`${wsUrl}/ws?token=${token}`);
-      const got: Array<{ type: string; data?: { n?: number } }> = [];
-      let onPong = () => {};
-      socket.on("message", (raw) => {
-        const message = JSON.parse(String(raw)) as (typeof got)[number];
-        if (message.type === "pong") onPong();
+    it.each([
+      ["nothing more: all there is", "", [1, 2, 3, 4, 5, 6, 7]],
+      ["a unit: of the units' events that one's alone, by the whole unit, and what names none", "&unit=harbour%2Ftides%2Ffirst", [1, 3, 5, 6]],
+      ["not what the agent wrote", "&notByAgent=true", [1, 2, 3, 4, 5]],
+      ["both", "&unit=harbour%2Ftides%2Ffirst&notByAgent=true", [1, 3, 5]],
+    ])("sends, from the first event on, to an address that asks %s", async (_what, asks, sent) => {
+      const before = gateway.events.bus.subscriberCount;
+      const socket = new WebSocket(`${wsUrl}/ws?token=${token}${asks}`);
+      const got: Array<{ data?: { n?: number } }> = [];
+      const read = new Promise<void>((resolve) => socket.on("message", (raw) => {
+        const message = JSON.parse(String(raw)) as { type: string };
+        if (message.type === "pong") resolve();
         else got.push(message);
-      });
-      await new Promise((resolve) => socket.on("open", resolve));
-      /** Resolves once the gateway has read all that was sent to it, and what it sent before is here. */
-      const settled = () => new Promise<void>((resolve) => { onPong = resolve; socket.send(JSON.stringify({ type: "ping" })); });
-      socket.send(JSON.stringify({ type: "subscribe", channels: ["review", "pipeline"], unit: "harbour/tides/first" }));
-      await settled();
-      const say = (n: number, unit: string | undefined, envelope: string | undefined) =>
-        gateway.events.bus.publish(createEvent("pipeline", "stage.changed", { n, ...(unit ? { unit } : {}) }, envelope));
-      say(1, undefined, "harbour/tides/first");
-      say(2, undefined, "harbour/storms/first");
-      say(3, "harbour/tides/first", "first"); // as a stage's event names it
-      say(4, "harbour/storms/first", "first");
-      say(5, undefined, undefined);
-      // What the agent wrote is sent until it is asked not to be.
-      const ofTheAgent = (n: number) => gateway.events.bus.publish(asAgents(createEvent("review", "thread-created", { n })));
-      ofTheAgent(6);
-      socket.send(JSON.stringify({ type: "subscribe", channels: ["review"], notByAgent: true }));
-      await settled();
-      ofTheAgent(7);
-      gateway.events.bus.publish(createEvent("review", "thread-created", { n: 8 }));
-      await settled();
-      expect(got.flatMap((event) => event.data?.n ?? [])).toEqual([1, 3, 5, 6, 8]);
+      }));
+      const opened = new Promise((resolve) => socket.on("open", resolve));
+      // Said the moment the gateway has the connection, whatever the client has said by then.
+      while (gateway.events.bus.subscriberCount === before) await new Promise((resolve) => setImmediate(resolve));
+      const say = (n: number, unit: string | undefined, envelope: string | undefined) => createEvent("pipeline", "stage.changed", { n, ...(unit ? { unit } : {}) }, envelope);
+      for (const event of [
+        say(1, undefined, "harbour/tides/first"),
+        say(2, undefined, "harbour/storms/first"),
+        say(3, "harbour/tides/first", "first"), // as a stage's event names it
+        say(4, "harbour/storms/first", "first"),
+        say(5, undefined, undefined),
+        asAgents(say(6, undefined, "harbour/tides/first")),
+        asAgents(say(7, undefined, "harbour/storms/first")),
+      ]) gateway.events.bus.publish(event);
+      await opened;
+      socket.send(JSON.stringify({ type: "ping" }));
+      await read;
+      expect(got.flatMap((event) => event.data?.n ?? [])).toEqual(sent);
       socket.close();
+      await new Promise((resolve) => socket.on("close", resolve));
     });
   });
 

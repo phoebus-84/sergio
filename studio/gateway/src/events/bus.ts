@@ -327,6 +327,9 @@ export class EventStreamManager {
         }
 
         const sub = createWSSubscriber(socket);
+        // In the address, not in a message: known before the first event is sent.
+        sub.unit = url.searchParams.get("unit") ?? undefined;
+        sub.notByAgent = url.searchParams.get("notByAgent") === "true";
         this.bus.subscribe(sub);
 
         sub.send({
@@ -348,8 +351,6 @@ export class EventStreamManager {
             }
             if (msg.type === "subscribe" && msg.channels) {
               sub.channels = msg.channels as EventChannel[];
-              if (typeof msg.unit === "string") sub.unit = msg.unit;
-              if (msg.notByAgent === true) sub.notByAgent = true;
             }
           } catch { /* ignore */ }
         });

@@ -106,22 +106,19 @@ describe("the link to the gateway", () => {
   /** What the extension did: each turn it asked for, and each thing it told the agent. */
   let acted: string[];
   let onActed: (what: string) => void;
-  /** What it subscribed to, for each connection. */
-  let subscribed: object[];
 
   beforeEach(async () => {
     asked = [];
     shown = [];
     acted = [];
     onActed = () => undefined;
-    subscribed = [];
     refusal = "401 Unauthorized";
     stop = () => undefined;
     server = createServer();
     sockets = new WebSocketServer({ noServer: true });
     server.on("upgrade", (request, socket, head) => {
       asked.push(request.url!);
-      if (new URL(request.url!, "http://x").pathname === "/ws") sockets.handleUpgrade(request, socket, head, (client) => void client.on("message", (said) => void subscribed.push(JSON.parse(String(said)))));
+      if (new URL(request.url!, "http://x").pathname === "/ws") sockets.handleUpgrade(request, socket, head, () => undefined);
       else socket.end(`HTTP/1.1 ${refusal}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
     });
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -168,11 +165,6 @@ describe("the link to the gateway", () => {
   }
   const notices = () => shown.filter((line) => line.startsWith("notice: "));
 
-  /** Resolves once this many connections have said what they subscribe to. */
-  async function subscriptions(count: number): Promise<void> {
-    while (subscribed.length < count) await new Promise((resolve) => setImmediate(resolve));
-  }
-
   it.each(["", "/", "/ws", "/ws/", "?a=1", "?token=another"])("opens, with the token, when the address ends in %j", async (end) => {
     expect(await link(`http://127.0.0.1:${port}${end}`)).toBe("gateway: connected");
     expect(asked).toHaveLength(1);
@@ -204,6 +196,8 @@ describe("the link to the gateway", () => {
     const OWN = "harbour/tides/first";
     const review = (unit: string | undefined, type = "thread-created", data: object = { anchor: "a" }) => ({ channel: "review", type, data, ...(unit ? { episodeSlug: unit } : {}) });
     const stage = (unit: string | undefined, type: string) => ({ channel: "pipeline", type, data: { stageId: "s", ...(unit ? { unit } : {}) }, episodeSlug: "first" });
+    /** What a connection asks to be sent: of which unit, and whether not what the agent wrote. */
+    const narrowed = (address: string) => ["unit", "notByAgent"].map((name) => new URL(address, "http://x").searchParams.get(name));
     /** All that the extension acts on, of a unit or of none. */
     const all = (unit: string | undefined) => [review(unit), review(unit, "message-added", { author: "operator" }), stage(unit, "stage.completed"), stage(unit, "stage.failed")];
 
@@ -223,15 +217,13 @@ describe("the link to the gateway", () => {
       expect(await doneOn(all(OWN))).toBe(4);
       stop();
       expect(await doneOn([...all("harbour/storms/first"), ...all("first"), ...all(undefined)])).toBe(0);
-      await subscriptions(2);
-      expect(subscribed[0]).toEqual({ type: "subscribe", channels: ["pipeline", "review", "workspace", "pi"], unit: OWN, notByAgent: true });
+      expect(asked.map(narrowed)).toEqual([[OWN, "true"], [OWN, "true"]]);
     });
 
     it("a Pi a person started: every unit's", async () => {
       vi.stubEnv("AVG_AGENT_UNIT", undefined);
       expect(await doneOn([...all(OWN), ...all("harbour/storms/first")])).toBe(8);
-      await subscriptions(1);
-      expect(subscribed[0]).toEqual({ type: "subscribe", channels: ["pipeline", "review", "workspace", "pi"], notByAgent: true });
+      expect(asked.map(narrowed)).toEqual([[null, "true"]]);
     });
   });
 
