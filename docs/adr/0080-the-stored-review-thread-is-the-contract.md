@@ -8,7 +8,11 @@ Builds on [ADR-0063](0063-the-answers-a-client-of-the-gateway-reads-are-schemas.
 [ADR-0028](0028-contracts-scope-six-schema-families-with-typescript-bindings.md)
 for the review thread's shape, and says how
 [ADR-0012](0012-feedback-is-anchored-and-revisions-propagate-staleness.md)'s
-anchor to an exact revision is to be added.
+anchor to an exact revision is to be added. Whose a message is, and whose a
+thread's file, points 4 and 5, are proposed after it, and accepted when the change
+that implements them is merged; the last extends to a thread what
+[ADR-0073](0073-the-operator-chooses-how-far-the-agent-is-held-to-the-tools.md)
+says of the files that are a person's.
 
 ## Context
 
@@ -73,7 +77,18 @@ What reads which, at #187:
    refused whole, `403 NOT_THE_AUTHOR`. Where a message stands (`status`,
    `agentStatus`, resolving a thread) is no one's words, and either
    credential says it. No tool of Sergio's writes to a thread: it hears of one
-   and reads how many are open.
+   and reads how many are open. It is called to answer a person, never by a
+   message or a thread of its own.
+
+5. **A thread's file is a person's.** `reviews/<id>.json` of a unit, and where
+   an episode's threads used to be, is a person's file as a cut's record and a
+   reference picture's are (ADR-0073, ADR-0095), by the same doors: every
+   route of files and every tool refuses the agent a change of it, `403
+   operator`, by any name or link that leads to it. A person edits, moves and
+   deletes it as any file. A unit renamed or deleted whole takes its threads
+   with it; one set aside with threads in it, or brought from there, is a
+   person's to move. The review routes write a thread for either credential.
+   What else is in `reviews/`, in folders of its own, stays the tools'.
 
 ## Consequences
 
@@ -85,13 +100,19 @@ What reads which, at #187:
   `apiVersion`, `kind` or thread `status`.
 - **Who loses something by point 4.** A client that holds only the gateway's
   token, the web studio before a person signs in with the operator's key,
-  writes as the agent: its messages are shown as the agent's, and an answer
-  of its does not call the agent. A person signs in once with the key. A
+  writes as the agent: its messages are shown as the agent's, and neither a
+  thread nor an answer of its calls the agent. A person signs in once with the key. A
   client that changed the words of a message of the agent's answers it instead.
-- **What point 4 does not hold.** A message stored before keeps the author it
+- **What the agent asks a person for by point 5.** To set aside, or bring back,
+  a unit that has threads; to move, rename or delete a thread's file, or the
+  `reviews` folder with one in it.
+- **What points 4 and 5 do not hold.** A message stored before keeps the author it
   was stored with, and nothing tells it from one written since. `operator` is
   a credential, not one person of several (ADR-0070). This is held by the
-  review routes, and by them alone.
+  engine's routes and tools: a shell, and an agent's own editor, are not held
+  by them (ADR-0073). Under Pi the agent hears of a thread it opened itself,
+  in words that say there is then nothing to answer: the event does not say
+  who opened it.
 - Not done: identity's `rth_` prefix (`identity.schema.json`) and the
   capability binding's `approvalRef` that uses it still name review threads
   by ids no thread has; the bodies of the review routes are held by the

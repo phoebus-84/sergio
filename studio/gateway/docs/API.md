@@ -990,8 +990,8 @@ nothing is written; where it could not be written after, what was there is back,
 record was not where it could not be put back. A `200` or a `201` says that both are written.
 
 The agent's credential is refused `403 operator` (`FileRefusal`) what is a person's: a film unit's
-`artifacts/cut-record.json`, a reference picture's record, a `settings.yaml` that would change
-`agent.mode`, by any path that leads there; `film.yaml` made or removed in a project that is there; a
+`artifacts/cut-record.json`, a reference picture's record, a unit's review thread
+(`reviews/<id>.json`), a `settings.yaml` that would change `agent.mode`, by any path that leads there; `film.yaml` made or removed in a project that is there; a
 unit that holds a cut's record, or something guarded kept through a link, moved to a place of
 another kind; and a folder moved to where a unit is read with one of these, or a record of the
 engine's, in it. The message says what to do instead.
@@ -1528,9 +1528,11 @@ by a client with `validateReviewThread` from
 A message is of whoever's credential sent it: `operator`, a person, with the
 operator's key; `pi`, the agent, with the gateway's token. A client that has
 only the token writes as the agent, and what it answers does not call the
-agent. The words of a message are changed with its author's credential alone;
+agent, nor does a thread it opens. The words of a message are changed with its author's credential alone;
 `status` and `agentStatus`, and resolving a thread, with either. A message
-stored before keeps the author it was stored with.
+stored before keeps the author it was stored with. The thread's file is a
+person's to change, move or delete by the file routes (`403 operator` for the
+agent's credential); a unit renamed or deleted whole takes its threads with it.
 
 A thread is `{ id, anchor, episodeSlug, messages, createdAt, updatedAt }`:
 `anchor` is a string, `<kind>/<target>` (`render/<file>`, `script/scene-3`,

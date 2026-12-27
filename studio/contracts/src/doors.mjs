@@ -19,7 +19,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import * as path from "node:path";
 import { CONTAINERS } from "./layout.mjs";
-import { PRICE_FILES, REFERENCES_DIR, REFERENCE_SUFFIX, RENDER_DIR, engineRecordAt, guardedName } from "./engine-records.mjs";
+import { PRICE_FILES, REFERENCES_DIR, REFERENCE_SUFFIX, RENDER_DIR, engineRecordAt, guardedName, isThreadPlace } from "./engine-records.mjs";
 import { realPathOf } from "./file-place.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
 import { budgetChange, settingsNow, textHeld } from "./budget-said.mjs";
@@ -231,6 +231,7 @@ const PERSONS = {
   "cut-record": "the record a cut is held to",
   "reference-picture": "the record of a reference picture, which says whether it may be used",
   prices: "where a person says what is paid",
+  "review-thread": "a review thread, with what a person said in it (ADR-0080): it is answered by the review routes",
 };
 
 const refusal = (record, named) => (isPersons(record)
@@ -302,6 +303,7 @@ function byName(look, real) {
   const [outer, inner] = CONTAINERS[film ? "film" : "channel"];
   if (names.at(-1) === "settings.yaml" && (parts.length === 2 || (parts[1] === outer && (parts.length === 4 || (parts.length === 6 && parts[3] === inner))))) return "settings";
   if (parts.length === 2 && names[0] === RENDER_DIR && PRICE_FILES.includes(names[1])) return "prices";
+  if (isThreadPlace(parts, film)) return "review-thread";
   if (film && names.at(-1) === "cut-record.json" && names.at(-2) === "artifacts" && [3, 5, 7].includes(parts.length)) return "cut-record";
   return null;
 }

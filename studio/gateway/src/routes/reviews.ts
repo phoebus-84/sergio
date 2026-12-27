@@ -280,7 +280,7 @@ export function registerReviewRoutes(
     const filePath = threadFilePath(root, channel!, series!, episode!, threadId);
     await workStarts(request);
     if (leadsOut(filePath)) return refuseLinked(reply);
-    await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2)));
+    await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2), { own: "review-thread" }));
 
     if (bus) {
       const event = createEvent("review", "thread-created", { threadId, anchor }, `${channel}/${series}/${episode}`);
@@ -353,7 +353,7 @@ export function registerReviewRoutes(
     thread.messages.push(message);
     thread.updatedAt = new Date().toISOString();
     if (leadsOut(filePath)) return refuseLinked(reply);
-    await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2)));
+    await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2), { own: "review-thread" }));
 
     if (bus) {
       bus.publish(createEvent(
@@ -432,7 +432,7 @@ export function registerReviewRoutes(
     thread.updatedAt = new Date().toISOString();
 
     if (leadsOut(filePath)) return refuseLinked(reply);
-    await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2)));
+    await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2), { own: "review-thread" }));
 
     if (bus) {
       bus.publish(createEvent(
@@ -484,7 +484,7 @@ export function registerReviewRoutes(
     }
     thread.updatedAt = new Date().toISOString();
     if (leadsOut(filePath)) return refuseLinked(reply);
-    await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2)));
+    await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2), { own: "review-thread" }));
 
     if (bus) {
       bus.publish(createEvent("review", "thread-resolved", { threadId }, `${channel}/${series}/${episode}`));
