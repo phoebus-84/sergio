@@ -146,7 +146,7 @@ say by itself that a person put it there.
     or no file, the channel is refused before anything is written.
 14. **The first commit of a channel holds everything, whenever its repository has none**: what
     the person staged, as they staged it, and every other file git does not ignore, but the
-    media that a `.gitignore` kept from before leaves to git, which are named. A later one
+    media not staged that a `.gitignore` kept from before does not leave out, which are named. A later one
     holds the engine's own files alone, and what the person has staged stays staged. Every run
     says which of the engine's files the last commit does not have. The person's index is held
     by git's own lock while the commit is made, and is written before the branch moves, so
