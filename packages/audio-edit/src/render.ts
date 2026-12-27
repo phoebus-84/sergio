@@ -14,7 +14,8 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 import { loudness, scan, silences, type Loudness } from "./analyze.js";
 import { AudioEditError } from "./errors.js";
 import { buildGraph } from "./graph.js";
-import { audioDuration, FFMPEG, run, until } from "./media.js";
+import { ffmpegOf } from "@av/media-input/programs";
+import { audioDuration, run, until } from "./media.js";
 import { place } from "./place.js";
 import { joinReport, type JoinReport } from "./report.js";
 import type { Placement, Recipe } from "./types.js";
@@ -58,7 +59,7 @@ export function sourcePath(root: string, source: string): string {
 
 async function ffmpeg(args: string[]): Promise<string> {
   try {
-    const { stderr } = await run(FFMPEG(), ["-hide_banner", "-nostats", "-y", ...args], { maxBuffer: 64 * 1024 * 1024 });
+    const { stderr } = await run(ffmpegOf(), ["-hide_banner", "-nostats", "-y", ...args], { maxBuffer: 64 * 1024 * 1024 });
     return stderr;
   } catch (error) {
     const text = String((error as { stderr?: string }).stderr ?? (error as Error).message);

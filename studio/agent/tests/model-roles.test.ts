@@ -34,7 +34,12 @@ const speech = (name: string) => comfy(`speech/${name}`);
 const local = (kind: "CustomVoice" | "Base" | "VoiceDesign") => listModels(root, { provider: "local" }).models.map((m) => m.id).filter((id) => id.includes(`-${kind}`));
 const rented = (which: "voice" | "clone") => QWEN_SIZES.map((size) => `local:${qwenPins(size)[which].split("@")[0]}`);
 const picture = (provider: "fal" | "openai-codex") => checkPicture(root, unit, { provider }).plan.model;
-const integrationModel = (name: string) => (INTEGRATIONS as readonly Integration[]).flatMap((i) => i.tools).find((t) => t.name === name)!.price!({})!.model;
+/** An integration's tool is one model's own: each time it asks, it is the one its price is of. */
+const integrationTools = () => Object.fromEntries((INTEGRATIONS as readonly Integration[]).flatMap((i) => i.tools).flatMap((tool) => {
+  if (!tool.modelRoles) return [];
+  const { provider, model } = tool.price!({})!;
+  return [[tool.name, Object.fromEntries(Object.keys(tool.modelRoles.asks).map((when) => [when, [`${provider}:${model}`]]))]];
+}));
 
 /** The models each tool uses today, each time it asks: read from the tool where it has a function or a constant that says so. */
 const used = (): Record<string, Record<string, string[]>> => {
@@ -43,7 +48,6 @@ const used = (): Record<string, Record<string, string[]>> => {
     "with reference pictures": [`codex:${DEFAULT_CODEX_MODEL}`],
   };
   const h3 = (["h3", "h3-max-turbo"]).map((model) => `fal:${h3Price({ model, durationSeconds: 5 }).profile.profileId}`);
-  const wan = [`fal:${integrationModel("pva_generate_wan_video")}`];
   return {
     pva_generate_image: pictures,
     pva_generate_images: pictures,
@@ -53,7 +57,7 @@ const used = (): Record<string, Record<string, string[]>> => {
       "from an opening picture": [`fal:${FLUX3_MAX_IMAGE_PROFILE_ID}`],
       "with a closing picture": [`fal:${FLUX3_MAX_IMAGE_PROFILE_ID}`],
     },
-    pva_generate_wan_video: { "from the opening picture": wan, "with a closing picture": wan, "as a loop": wan },
+    ...integrationTools(),
     pva_generate_avatar_speech: { "from a picture and a recording": [`fal:${AVATAR_PROFILE.profileId}`] },
     pva_synthesize_speech: {
       "in a voice of the model's, or one saved": [...local("CustomVoice"), ...rented("voice"), speech("speaker"), speech("saved-voice"), "elevenlabs:text-to-speech"],

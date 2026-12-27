@@ -198,3 +198,26 @@ function outputs(times: string | undefined, valueOf: ValueOf): number {
   if (typeof count !== "number" || !Number.isInteger(count) || count < 1) throw new NotKnown(`is priced by the output, and ${times} is ${String(count)}`);
   return count;
 }
+
+/** An amount as a person reads it. */
+export const dollars = (amount: number, currency: string): string => (currency === "USD" ? `$${toTheMillionth(amount)}` : `${toTheMillionth(amount)} ${currency}`);
+
+/** The rule as a person reads it, for a tool's description: every amount in it is the profile's, and written nowhere else. */
+export function describePrice(profile: PricedProfile): string {
+  const { rule, currency, unverified } = profile.pricing;
+  const money = (amount: number) => dollars(amount, currency);
+  const amounts = (amount: RuleAmount, each: string) => (typeof amount === "number" ? `${money(amount)} ${each}`
+    : `${Object.entries(amount.amounts).map(([value, one]) => `${money(one)} at ${amount.parameter} ${value}`).join(", ")}, ${each}`);
+  const said = (() => {
+    switch (rule.per) {
+      case "request": return [amounts(rule.amount, rule.times ? "each" : "a call"),
+        ...(rule.extras ?? []).map(({ when, add }) => `+${money(add)} with ${Object.entries(when).map(([name, value]) => `${name} ${String(value)}`).join(" and ")}`)];
+      case "second": return [amounts(rule.amount, "a second"),
+        ...(rule.longer ? [`${rule.longer.multiplier} times as much over ${rule.longer.overSeconds} s`] : []),
+        ...(rule.beyond ? [`+${money(rule.beyond.add)} for each of ${rule.beyond.parameter} past ${rule.beyond.free}`] : [])];
+      case "megapixel": return [`${money(rule.amount)} a megapixel`];
+      case "token": return [rule.reserve === undefined ? "a price known only after the call" : `up to ${money(rule.reserve)} held, and what it used charged`];
+    }
+  })();
+  return [said.join("; "), ...(unverified ? [unverified] : [])].join(". ");
+}

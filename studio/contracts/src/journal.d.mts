@@ -32,6 +32,7 @@ export type JournalEventType =
   | "result-chosen"
   | "step-undone"
   | "step-dropped"
+  | "step-finished"
   | "turn-unrecorded"
   | "pairing-made";
 

@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { registerAudioTools } from "../src/audio-tools.js";
+import { onTestedFfmpeg } from "../../../tools/ffmpeg-version.mjs";
 
 /** Pi's audio tools (avg-8hs.5), in a channel source: a bed under a tone, mastered, then analysed. */
 
@@ -37,7 +38,7 @@ describe("audio tools", () => {
     expect(stopped.content[0].text).toMatch(/ffmpeg-failed: FFmpeg did not end in 0 s and was stopped: nothing was written\. .*allow it more time/);
   });
 
-  it("renders a recipe in a source, with its record and peaks, and analyses the result", async () => {
+  it("renders a recipe in a source, with its record and peaks, and analyses the result", onTestedFfmpeg(async () => {
     const run = tools();
     const made = await run("pva_edit_audio", { channel: "poesia", source: "lampo", recipe: {
       output: { path: "assets/sounds/mix.wav" },
@@ -53,7 +54,7 @@ describe("audio tools", () => {
     expect(existsSync(join(src(), "assets/sounds/mix.wav.peaks.json"))).toBe(true);
     const analysed = await run("pva_analyze_audio", { channel: "poesia", source: "lampo", path: "assets/sounds/mix.wav" });
     expect(analysed.content[0].text).toMatch(/4\.00 s; -18\.\d LUFS/);
-  });
+  }));
 
   it("refuses a recipe that writes outside the workspace's audio folders", async () => {
     const run = tools();

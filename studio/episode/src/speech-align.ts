@@ -10,10 +10,10 @@
 // ---------------------------------------------------------------------------
 
 import { fileInput } from "@av/media-input";
-import { ffmpegOf, ffprobeOf } from "@av/media-measure";
+import { ffmpegOf, ffprobeOf } from "@av/media-input/programs";
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
-import { mkdtemp, open, rm, type FileHandle } from "node:fs/promises";
+import { mkdtemp, open, rm, writeFile, type FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { promisify } from "node:util";
@@ -227,13 +227,13 @@ export function snapToSilences(input: TimedWord[], silences: [number, number][],
   return words.map(round);
 }
 
-/** The silences ffmpeg measures in the audio, the speech between them, and the audio's length. */
-export async function measureSilences(audioPath: string): Promise<{ silences: [number, number][]; speech: [number, number][]; durationSeconds: number }> {
+/** The silences ffmpeg measures in the audio, the speech between them, and the audio's length; none of it past `mostSeconds`. */
+export async function measureSilences(audioPath: string, mostSeconds = Infinity): Promise<{ silences: [number, number][]; speech: [number, number][]; durationSeconds: number }> {
   let stderr: string;
   let durationSeconds: number;
   try {
-    ({ stderr } = await exec("ffmpeg", ["-hide_banner", "-nostats", ...fileInput(audioPath), "-af", `silencedetect=noise=${SILENCE.noise}:d=${SILENCE.seconds}`, "-f", "null", "-"], { maxBuffer: 16 * 1024 * 1024 }));
-    const { stdout } = await exec("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", ...fileInput(audioPath)]);
+    ({ stderr } = await exec(ffmpegOf(), ["-hide_banner", "-nostats", ...fileInput(audioPath), "-af", `silencedetect=noise=${SILENCE.noise}:d=${SILENCE.seconds}`, "-f", "null", "-"], { maxBuffer: 16 * 1024 * 1024 }));
+    const { stdout } = await exec(ffprobeOf(), ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", ...fileInput(audioPath)]);
     durationSeconds = Number(stdout.trim());
   } catch (error) {
     throw new AlignError("bad-audio", `ffmpeg could not read ${audioPath}: ${(error as Error).message}`);
@@ -241,7 +241,10 @@ export async function measureSilences(audioPath: string): Promise<{ silences: [n
   if (!(durationSeconds > 0)) throw new AlignError("bad-audio", `${audioPath} has no duration ffprobe can read`);
   const starts = [...stderr.matchAll(/silence_start: (-?[\d.]+)/g)].map((m) => Math.max(0, Number(m[1])));
   const ends = [...stderr.matchAll(/silence_end: ([\d.]+)/g)].map((m) => Number(m[1]));
-  const silences = starts.map((s, i): [number, number] => [ms(s), ms(ends[i] ?? durationSeconds)]);
+  const whole = starts.map((s, i): [number, number] => [ms(s), ms(ends[i] ?? durationSeconds)]);
+  const isPast = mostSeconds < durationSeconds;
+  if (isPast) durationSeconds = mostSeconds;
+  const silences = isPast ? whole.filter(([s]) => s < mostSeconds).map(([s, e]): [number, number] => [s, Math.min(e, ms(mostSeconds))]) : whole;
   const speech: [number, number][] = [];
   let at = 0;
   for (const [s, e] of silences) {
@@ -405,6 +408,37 @@ export async function ownSound(audioPath: string, { mostSeconds, mostBytes = MOS
   }
 }
 
+/** What a timing holds beside its words: where the sound is silent and where it speaks, its length, and its energy. */
+export interface MeasuredSound extends Awaited<ReturnType<typeof measureSilences>> {
+  energy: { rate: number; values: number[] };
+}
+
+/** A sound measured from the file it is in: its energy for as long as the take is said to last. */
+export async function measureSound(audioPath: string, takeSeconds: number): Promise<MeasuredSound> {
+  return { ...(await measureSilences(audioPath)), energy: await measureEnergy(audioPath, takeSeconds) };
+}
+
+/**
+ * The same of a sound the engine decoded (`ownSound`): its length is the one it
+ * is priced by, never what the file it came from says of itself, and no longer
+ * than the take is said to last, past which a WordTiming holds nothing: what
+ * was paid for would be refused. `audioPath` is that file, for whoever reads
+ * why it could not be measured.
+ */
+export async function measureOwnSound({ wav }: OwnSound, audioPath: string, takeSeconds: number): Promise<MeasuredSound> {
+  const folder = await mkdtemp(join(tmpdir(), "pva-sound-"));
+  const copy = join(folder, "sound.wav");
+  try {
+    await writeFile(copy, wav);
+    return { ...(await measureSilences(copy, takeSeconds)), energy: await measureEnergy(copy, takeSeconds) };
+  } catch (error) {
+    if (error instanceof AlignError) throw new AlignError(error.code, error.message.replaceAll(copy, audioPath));
+    throw error;
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}
+
 /** Samples per second of a take's energy envelope. */
 export const ENERGY_RATE = 30;
 /** Decoded at this sample rate to measure it. */
@@ -424,7 +458,7 @@ const ENERGY_PERCENTILE = 0.95;
 export async function measureEnergy(audioPath: string, durationSeconds: number): Promise<{ rate: number; values: number[] }> {
   let pcm: Buffer;
   try {
-    ({ stdout: pcm } = await exec("ffmpeg", ["-hide_banner", "-loglevel", "error", ...fileInput(audioPath), "-ac", "1", "-ar", String(ENERGY_SAMPLE_RATE), "-f", "s16le", "-"],
+    ({ stdout: pcm } = await exec(ffmpegOf(), ["-hide_banner", "-loglevel", "error", ...fileInput(audioPath), "-ac", "1", "-ar", String(ENERGY_SAMPLE_RATE), "-f", "s16le", "-"],
       { encoding: "buffer", maxBuffer: 1024 * 1024 * 1024 }));
   } catch (error) {
     throw new AlignError("bad-audio", `ffmpeg could not read ${audioPath}: ${(error as Error).message}`);

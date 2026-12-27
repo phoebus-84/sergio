@@ -7,11 +7,12 @@
 // model was added. Never run from here.
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { it } from "vitest";
 import { readLibraryPairings } from "@studio/contracts/src/model-pairings.mjs";
+import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { ExecutionService, JournalReviewGate } from "@studio/runtime";
 import createExtension from "../extensions/index.js";
 import { readModels } from "../src/model-profiles.js";
@@ -41,6 +42,20 @@ const installed = { repository: "acme/Lantern-Voice", revision: "0123456789abcde
 const picture = { role: "still-from-prompt", stage: { pipeline: "narrated-illustrated-video", stage: "illustrations" } };
 const line = { role: "speech-from-text", stage: { pipeline: "series-production", stage: "takes" } };
 
+/** fal's queue for one endpoint: a file is taken, the request is accepted, done at once, and answers this. */
+const queue = (endpoint, result, file) => ({
+  "https://rest.alpha.fal.ai/storage/upload/initiate": () => json({ upload_url: "https://up.example/put", file_url: "https://cdn.example/in.png" }), "https://up.example/put": () => new Response(""),
+  [`https://queue.fal.run/${endpoint}`]: () => json({ request_id: "q1", status_url: `https://queue.fal.run/${endpoint}/requests/q1/status`, response_url: `https://queue.fal.run/${endpoint}/requests/q1` }),
+  [`https://queue.fal.run/${endpoint}/requests/q1/status`]: () => json({ status: "COMPLETED" }),
+  [`https://queue.fal.run/${endpoint}/requests/q1`]: () => json(result),
+  "https://cdn.example/out": () => new Response(file),
+});
+/** The plan's stream, with a picture in it. */
+const drawn = () => new Response(`data: ${JSON.stringify({ type: "response.output_item.done", item: { type: "image_generation_call", id: "i1", status: "completed", result: PNG.toString("base64") } })}\n\ndata: ${JSON.stringify({ type: "response.completed", response: { id: "r1", status: "completed" } })}\n\n`, { headers: { "content-type": "text/event-stream" } });
+/** A login of the plan as Pi keeps it: a token that says its account. */
+const LOGIN = ["e30", Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "an-account" } })).toString("base64url"), "x"].join(".");
+const clipStage = { pipeline: "film-shot", stage: "media" };
+
 /** Each way in: the model, what is chosen in the unit, the call that has it work, its price, and what its provider answers. */
 const WAYS = {
   "A picture model at fal": {
@@ -48,6 +63,27 @@ const WAYS = {
     call: ["pva_generate_image", { sceneId: "s1", prompt: "a lantern", aspectRatio: "1:1", seed: 3 }], makes: "assets/images/s1.jpg", price: { answer: "priced", amount: { currency: "USD", micros: 40_000 } },
     sent: { prompt: "a lantern", aspect_ratio: "1:1", seed: 3 }, spend: { basis: "estimate", currency: "USD", micros: 40_000 },
     answers: { "https://fal.run/acme/paper-lantern": () => json({ images: [{ url: "https://cdn.example/out.jpg" }], seed: 3 }), "https://cdn.example/out.jpg": () => new Response(PNG) },
+  },
+  "A clip at fal": {
+    role: "clip-from-first-frame", stage: clipStage, model: "fal:acme/lantern/clip@v1", revision: "v1", picture: "assets/images/s1.png",
+    call: ["pva_generate_lantern_clip", { name: "s1", prompt: "a lantern sways", imagePath: "assets/images/s1.png", duration: 4, seed: 3 }], makes: "assets/video/lantern/s1.mp4", price: { answer: "priced", amount: { currency: "USD", micros: 240_000 } },
+    sent: { prompt: "a lantern sways", image_url: "https://cdn.example/in.png", duration: 4, seed: 3 }, spend: { basis: "estimate", currency: "USD", micros: 240_000 },
+    answers: queue("acme/lantern/clip", { video: { url: "https://cdn.example/out.mp4", content_type: "video/mp4" } }, Buffer.from("\0\0\0\x18ftypisom a clip", "latin1")),
+    // From the words alone it is another kind of work, by the same tool.
+    also: { params: { name: "s2", prompt: "a lantern sways" }, role: "clip-from-prompt" },
+  },
+  "Music or a voice at fal": {
+    role: "music-from-words", stage: { pipeline: "film-scene", stage: "sound" }, model: "fal:acme/lantern/song@v1", revision: "v1",
+    call: ["pva_generate_lantern_song", { name: "s1", prompt: "a slow waltz", seed: 3 }], makes: "assets/music/s1.mp3", price: { answer: "priced", amount: { currency: "USD", micros: 20_000 } },
+    sent: { prompt: "a slow waltz", seed: 3 }, spend: { basis: "estimate", currency: "USD", micros: 20_000 },
+    answers: queue("acme/lantern/song", { audio: { url: "https://cdn.example/out.mp3", content_type: "audio/mpeg" } }, Buffer.from("ID3 a sound")),
+  },
+  "A 3D model at fal": {
+    // No built-in stage asks it: it is offered for the work, wherever a tool asks.
+    role: "model-from-picture", model: "fal:acme/lantern/model@v1", revision: "v1", picture: "assets/images/s1.png",
+    call: ["pva_generate_lantern_model", { name: "s1", imagePath: "assets/images/s1.png", texture: "none", seed: 3 }], makes: "assets/models/s1.glb", price: { answer: "priced", amount: { currency: "USD", micros: 100_000 } },
+    sent: { image_url: "https://cdn.example/in.png", texture: "none", seed: 3 }, spend: { basis: "estimate", currency: "USD", micros: 100_000 },
+    answers: queue("acme/lantern/model", { model_mesh: { url: "https://cdn.example/out.glb", file_name: "out.glb" } }, Buffer.from("glTF a model")),
   },
   "A ComfyUI workflow": {
     ...picture, model: "comfyui:lantern-local",
@@ -78,6 +114,21 @@ const WAYS = {
       alignment: { characters: [...TEXT], character_start_times_seconds: [...TEXT].map((_, i) => i * 0.05), character_end_times_seconds: [...TEXT].map((_, i) => (i + 1) * 0.05) },
     }) },
   },
+  "A model of the ChatGPT plan": {
+    ...picture, model: "codex:gpt-lantern",
+    call: ["pva_generate_image", { sceneId: "s1", prompt: "a lantern" }], makes: "assets/images/s1.png", price: { answer: "nothing" },
+    sent: { model: "gpt-lantern" }, spend: { basis: "provider", currency: "USD", micros: 0 },
+    answers: { "https://chatgpt.com/backend-api/codex/responses": drawn },
+  },
+  "A task of World Labs Atlas": {
+    ...picture, model: "atlas:atlasLantern",
+    call: ["pva_generate_lantern_sketch", { name: "s1", prompt: "a yard", seed: 3 }], makes: "assets/images/s1.png", price: { answer: "priced", amount: { currency: "USD", micros: 40_000 } },
+    sent: { prompt: "a yard", seed: 3 }, spend: { basis: "estimate", currency: "USD", micros: 40_000 },
+    answers: {
+      "https://api.atlas.worldlabs.ai/api/v2/tasks:atlasLantern": () => json({ id: "op1", done: true, response: { imageAsset: { assetId: "a1", url: "https://cdn.example/out.png" } } }),
+      "https://api.atlas.worldlabs.ai/api/v2/operations/op1:trace": () => json({}), "https://cdn.example/out.png": () => new Response(PNG),
+    },
+  },
 };
 
 const way = WAYS[process.env.WAY_IN];
@@ -98,7 +149,7 @@ put(join(root, "pipelines", "one-stage.yaml"), `pipeline:
       depends_on: []
 `);
 for (const one of [REF, EARLIER]) put(join(unitOf(one), "pipeline.yaml"), `pipeline: one-stage\nmodels:\n  ${way.role}: ${way.chosen ?? way.model}\n`);
-Object.assign(process.env, { AVG_LIBRARY_ROOT: root, FAL_KEY: "a-key-for-tests", ELEVENLABS_API_KEY: "a-key-for-tests", AVG_COMFYUI_URL: "http://comfy.test:8188", AVG_TTS_WORKER_URL: "http://voices.test" });
+Object.assign(process.env, { AVG_LIBRARY_ROOT: root, FAL_KEY: "a-key-for-tests", ELEVENLABS_API_KEY: "a-key-for-tests", WLT_API_KEY: "a-key-for-tests", AVG_COMFYUI_URL: "http://comfy.test:8188", AVG_TTS_WORKER_URL: "http://voices.test" });
 const sent = [];
 globalThis.fetch = async (input, init) => {
   const url = String(input);
@@ -113,7 +164,7 @@ it("is offered on trial, priced, chosen for a unit, and proven by a person's app
     const tools = new Map();
     createExtension(new Proxy({}, { get: (_t, key) => (key === "registerTool" ? (tool) => tools.set(tool.name, tool) : () => undefined) }));
     const call = async (name, params) => {
-      const answer = await tools.get(name).execute("call-1", params, undefined, undefined, { modelRegistry: { getApiKeyForProvider: async () => undefined } });
+      const answer = await tools.get(name).execute("call-1", params, undefined, undefined, { modelRegistry: { getApiKeyForProvider: async (provider) => (provider === "openai-codex" ? LOGIN : undefined) } });
       assert.ok(!answer.isError, answer.content[0].text);
       return answer.details;
     };
@@ -122,7 +173,7 @@ it("is offered on trial, priced, chosen for a unit, and proven by a person's app
     const offered = await call("pva_list_models", { role: way.role, ...way.stage });
     const listed = offered.models.find(({ id }) => id === way.model);
     assert.ok(listed, `${way.model} is offered for ${way.role}`);
-    assert.deepEqual(listed.standing, { standing: "on-trial" });
+    assert.deepEqual(listed.standing, way.stage && { standing: "on-trial" });
     if (way.revision) assert.equal(listed.revision, way.revision);
 
     // Chosen: by the unit's file.
@@ -139,8 +190,19 @@ it("is offered on trial, priced, chosen for a unit, and proven by a person's app
 
     // Made, and approved by a person: proven, and only then.
     const make = (ref) => call(tool, { ...ref, ...params });
+    if (way.picture) put(join(unit, way.picture), PNG);
     if (!way.before) await make(REF);
     if (way.sent) for (const [name, value] of Object.entries(way.sent)) assert.deepEqual(sent.at(-1)[name], value, `${name}, as it is sent`);
+    if (!way.before) assert.ok(existsSync(join(unit, way.makes)), way.makes);
+    if (way.role === "music-from-words") {
+      const saysOf = async (name) => JSON.stringify(await call(name, REF));
+      assert.ok(!(await saysOf("pva_music")).includes(way.makes), "pva_music lists what it did not");
+      assert.ok(readFileSync(join(unit, JOURNAL_RELATIVE_PATH), "utf-8").split("\n").some((line) => line.includes('"file-changed"') && line.includes(way.makes)), "the journal says it was put there");
+    }
+    if (way.also) {
+      const { provenancePath } = await call(tool, { ...REF, ...way.also.params });
+      assert.equal(JSON.parse(readFileSync(provenancePath, "utf-8")).binding.role, way.also.role);
+    }
     const key = "a-key-for-tests";
     const service = new ExecutionService({
       libraryRoot: root, operatorKey: key, review: new JournalReviewGate(key), budget: { maySpend: async () => ({ ok: true, value: { reserveId: "none", estimatedCost: 0 } }) },
@@ -170,7 +232,7 @@ it("is offered on trial, priced, chosen for a unit, and proven by a person's app
     const [{ evidence }] = readLibraryPairings(root).pairings;
     for (const [name, value] of Object.entries(way.spend)) assert.deepEqual(evidence.spend[name], value);
     // In a stage of another pipeline it is on trial still.
-    assert.deepEqual((await readModels(root, { role: way.role, ...way.stage })).models.find(({ id }) => id === way.model).standing, { standing: "on-trial" });
+    assert.deepEqual((await readModels(root, { role: way.role, ...way.stage })).models.find(({ id }) => id === way.model).standing, way.stage && { standing: "on-trial" });
     } finally {
     rmSync(work, { recursive: true, force: true });
   }

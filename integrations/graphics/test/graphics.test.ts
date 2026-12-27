@@ -45,7 +45,7 @@ const callIn = (unit: () => Unit, read = { count: 0 }): UnitToolCall => {
     services: {
       ...fakeUnitCall({ dir: root, label: "unused" }).services,
       paths: { inside: (relative: string) => fake().paths.inside(relative), read: (relative: string) => fake().paths.read(relative) },
-      files: { put: (files) => fake().files.put(files), making: (work) => fake().files.making(work) },
+      files: { put: (files) => fake().files.put(files), alone: (relative, work) => fake().files.alone(relative, work), making: (work) => fake().files.making(work) },
     },
     get unit() { read.count += 1; return unit(); },
   };

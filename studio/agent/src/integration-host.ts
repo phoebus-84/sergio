@@ -33,6 +33,7 @@ import {
   type StudioServices, type ToolCall, type Unit, type UnitKind, type UnitServices, type UnitToolCall,
 } from "@av/integration";
 import { toMicros } from "@studio/contracts/src/budget.mjs";
+import { withNameHeld } from "@studio/contracts/src/file-locks.mjs";
 import type { Apart } from "./apart.js";
 import { EPISODE_PARAMS, WORKSPACE_PARAMS, episodeOf, guardWorkspacePath, workspaceOf, type Workspace, type WorkspaceParams } from "./workspace-target.js";
 import { paidCall, providerCost, type PaidPrice } from "./spend.js";
@@ -133,6 +134,10 @@ export function fileService(libraryRoot: string, workspace: () => Workspace): Fi
         throw await keptElsewhere(workspace().dir, files, by, error);
       }
       await putInUnit(libraryRoot, workspace().dir, outputs, { by });
+    },
+    async alone(relative, work) {
+      const at = await pathService(libraryRoot, workspace).inside(relative);
+      return withNameHeld(libraryRoot, at, work, () => new Error(`${relative} is being made by another call: wait for it, or pick another name`));
     },
     making: (work) => withStaging(workspace().dir, work),
   };

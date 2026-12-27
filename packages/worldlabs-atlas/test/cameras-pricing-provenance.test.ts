@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  ATLAS_TARGET_SIZES, FAILED_RUNS_FREE, PUBLISHED_CREDITS, WIRE, cameraForward, cameraPosition, describePrices, estimate, fovYDegrees, invertRigid, isTargetSize, lookAt,
+  ATLAS_TARGET_SIZES, FAILED_RUNS_FREE, WIRE, cameraForward, cameraPosition, describePrices, estimate, fovYDegrees, invertRigid, isTargetSize, lookAt,
   matrixOf, orbit, pinhole, placed, provenanceOf, push, quaternionOf, redactKey, sceneFocus, withoutSignatures, type AtlasOperation, type TaskRun,
 } from "../src/index.js";
 
@@ -108,7 +108,6 @@ describe("prices", () => {
     for (const task of ["images2PosedRGBD", "splats2Mesh", "atlasGenerate", "atlasChisel", "atlasTextToImage"] as const) {
       expect(estimate(task)).toMatchObject({ priced: false, basis: "unknown", credits: 0 });
     }
-    expect(Object.keys(PUBLISHED_CREDITS)).toEqual(["posedImages2Splats.draft", "posedImages2Splats.refined"]);
   });
 
   it("are the operator's when the operator gives them, per view for a render", () => {
