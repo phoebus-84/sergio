@@ -239,6 +239,17 @@ describe("what stays the agent's", () => {
     }
   });
 
+  it("music is rendered into no thread, whoever asks, at an episode, its series or its channel", async () => {
+    put(`${ONE}/music/a.strudel`, 's("bd")');
+    there(ONE, "harbour/boats/one");
+    const before = library();
+    for (const [route, within] of [[EPISODE, ""], [SERIES, "episodes/one"], [CHANNEL, "series/boats/episodes/one"]] as const) for (const who of ["agent", "person"] as const) {
+      const refused = await ask(who, "POST", `${route}/music/render`, { within, path: "music/a.strudel", cycles: 1, output: "reviews/t1.json" });
+      expect([refused.status, refused.body.message], `${route}, ${who}`).toEqual([400, expect.stringMatching(/^output: reviews\/t1\.json must be under one of /)]);
+    }
+    expect(library()).toEqual(before);
+  });
+
   it("choosing, undoing, finishing and dropping a step of the unit is a person's, whatever is in it", async () => {
     for (const step of ["choose", "undo", "finish", "drop"]) expect((await ask("agent", "POST", `${EPISODE}/generations/${step}`, {})).status).toBe(403);
     // And of the series and the channel above, which have histories too (ADR-0118).
