@@ -6,22 +6,23 @@
 // ---------------------------------------------------------------------------
 
 import * as path from "node:path";
-import { inOneGo, lookedAt } from "./doors.mjs";
+import { lookedAt } from "./doors.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
+import { keptInOneGo } from "./kept-in-one-go.mjs";
 import { whichFolder } from "./move-at-once.mjs";
 import { whereUnitIs } from "./unit-outputs.mjs";
 
 /**
  * The folder of work `dir` as it is now, for what takes a while before it
  * writes in it (`root`, its library, where the caller knows it): the function answered does its `work` in one go, by a look taken
- * then (doors.mjs `inOneGo`), and only while `dir` is the same folder. One that was
+ * then (doors.mjs `inOneGo`; in a channel's or a series' own folder, as its history keeps it: kept-in-one-go.mjs), and only while `dir` is the same folder. One that was
  * renamed, moved or taken away meanwhile is not made again where it was:
  * FILE_BUSY, and nothing is written. Its `isStill` says whether it is the same.
  */
 export function folderNow(dir, root = lookedAt() ?? whereUnitIs(dir).root) {
   const was = whichFolder(dir);
   const isStill = () => whichFolder(dir) === was;
-  const here = (work) => inOneGo(root, () => {
+  const here = (work) => keptInOneGo(root, dir, ["."], () => {
     if (!isStill()) throw new FilesBusyError(`${path.basename(path.resolve(dir))} was renamed, moved or taken away while this was made for it: nothing was written where it was, try again`);
     return work();
   });

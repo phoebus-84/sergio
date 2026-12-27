@@ -21,6 +21,7 @@ import {
 } from "@studio/contracts/src/style.mjs";
 import { channelPath } from "@studio/contracts/src/layout.mjs";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
+import { keptInOneGo } from "@studio/contracts/src/kept-in-one-go.mjs";
 import { moveFolder, placeAsked, putCopy, putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { findStyle, folderFiles, folderHash, readStyleFolder, type StyleFolder, type StyleSummary } from "./catalog.js";
 import {
@@ -103,10 +104,32 @@ export interface ApplyResult {
   problems: StyleProblem[];
 }
 
+/** Where the styles a level replaced are set aside, one folder each. */
+const HISTORY_DIR = ".style-history";
+
+/**
+ * Change a level's style by `work`, which writes at once. A channel's and a
+ * series' are in the level's history, each file kept before it is replaced; a
+ * film's and a scene's are not, as before.
+ */
+export const changeStyle = <T>(root: string, target: StyleTarget, work: () => T): Promise<T> =>
+  inHistoryOf(root, target, [STYLE_DIR, HISTORY_DIR], work);
+
+/** `work`, in the history of the level where it is one of a channel's: a level that is not there is `work`'s to refuse. */
+async function inHistoryOf<T>(root: string, target: StyleTarget, places: readonly string[], work: () => T): Promise<T> {
+  let dir: string;
+  try {
+    dir = targetDir(root, target);
+  } catch {
+    return inOneGo(root, work);
+  }
+  return keptInOneGo(root, dir, places, work, { aside: [HISTORY_DIR] });
+}
+
 /** Move a level's style aside, where nothing reads it. Returns where it went. */
 function setAside(root: string, target: StyleTarget, now: Date): string {
   const from = styleDirOf(root, target);
-  const to = join(targetDir(root, target), ".style-history", now.toISOString().replace(/[:.]/g, "-"));
+  const to = join(targetDir(root, target), HISTORY_DIR, now.toISOString().replace(/[:.]/g, "-"));
   styleWritePlace(root, targetDir(root, target), to);
   moveFolder(from, to, folderFiles(from));
   return to;
@@ -117,8 +140,10 @@ function setAside(root: string, target: StyleTarget, now: Date): string {
  * or a scene: copy it into the level's style/, record where it came from, and
  * pin it for every unit under the level that reads it.
  */
-export async function applyStyle(root: string, target: StyleTarget, input: ApplyInput, now = new Date()): Promise<ApplyResult> {
+export async function applyStyle(root: string, target: StyleTarget, input: ApplyInput, now = new Date(), { withItsLevel = false } = {}): Promise<ApplyResult> {
   const t = normalTarget(target);
+  // Of a level being made with it, it is how the level begins and no change of it: its history starts empty. Its maker says so, never a request.
+  const inHistory = <T>(work: () => T) => (withItsLevel ? inOneGo(root, work) : changeStyle(root, t, work));
   targetDir(root, t);
   const level = targetLevel(root, t);
   const dir = styleDirOf(root, t);
@@ -160,7 +185,7 @@ export async function applyStyle(root: string, target: StyleTarget, input: Apply
     stringify(binding),
   ].join("\n");
   // In one go, and asked for whole before the old one is set aside: a level is never left with half a style, or with none.
-  const replaced = await inOneGo(root, () => {
+  const replaced = await inHistory(() => {
     styleWritePlace(root, targetDir(root, t), dir);
     const there = existsSync(dir);
     if (there && !input.replace) {
@@ -274,6 +299,12 @@ export function saveStyleAsTemplate(root: string, from: StyleTarget, input: Save
   writeAtomically(join(dir, STYLE_MANIFEST), jsonDocument(template));
   return { id: input.id, path: dir, origin: scope };
 }
+
+/** Keep a level's style as a template (`saveStyleAsTemplate`): one of a channel's own `styles/` is in the channel's history. */
+export const keepStyleAsTemplate = (root: string, from: StyleTarget, input: SaveTemplateInput): Promise<ReturnType<typeof saveStyleAsTemplate>> =>
+  (input.scope === "project"
+    ? inHistoryOf(root, { project: from.project }, [PROJECT_STYLES_DIR], () => saveStyleAsTemplate(root, from, input))
+    : inOneGo(root, () => saveStyleAsTemplate(root, from, input)));
 
 /** Pin the style for one unit (after creating it, or when its brief is read). */
 export const pinStyleFor = (root: string, ref: UnitRef) => syncStylePin(root, ref);

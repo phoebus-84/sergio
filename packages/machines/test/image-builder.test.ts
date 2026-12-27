@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
-  buildImage, deleteRetiredImages, ensureImage, installationId, leftovers, parseMachines, readImages, readImagesFile, readRetiredImages, recipeFingerprint, recordImage, warmUp, warmUpCommand,
+  awsImageMaker, buildImage, deleteRetiredImages, ensureImage, installationId, leftovers, parseMachines, readImages, readImagesFile, readRetiredImages, recipeFingerprint, recordImage, warmUp, warmUpCommand,
   type CommandRunner, type Exec, type ImageRecipe, type SignalSource,
 } from "../src/index.js";
 import { fakeAws, fakeRunPod, noSleep, RUNPOD_KEY } from "./cloud-fakes.js";
@@ -473,4 +473,16 @@ test("this computer's installation id is made once, in the user's state director
   const state = mkdtempSync(path.join(tmpdir(), "state-"));
   assert.notEqual(installationId({ env: { XDG_STATE_HOME: state }, home }), first);
   assert.ok(existsSync(path.join(state, "sergio", "installation")));
+});
+
+test("aws: an answer that is not a list of images does not say that one is gone", async () => {
+  const image = { id: "ami-0img000001", place: "eu-north-1", snapshots: ["snap-0a1"] };
+  const block = { provider: "aws", maxPerHour: 1 };
+  const calls: string[] = [];
+  const maker = (stdout: string) => awsImageMaker({ sleep: noSleep, run: async (_program, args) => (calls.push(args[1]!), { code: 0, stdout: args[1] === "describe-images" ? stdout : "", stderr: "" }) });
+  for (const stdout of ["", "{}", "null", "<html>", '{"Images":null}', '{"Images":[', '{"Images":[],"NextToken":"more"}', '{"Images":[],"message":"try later"}', '{"Images":["ami"]}']) {
+    await assert.rejects(maker(stdout).remove(block, image), /AWS did not say whether image ami-0img000001 exists/);
+  }
+  assert.ok(!calls.includes("delete-snapshot"));
+  assert.deepEqual(await maker('{"Images":[]}').remove(block, image), { snapshots: ["snap-0a1"] });
 });

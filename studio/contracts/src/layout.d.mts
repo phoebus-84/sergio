@@ -61,6 +61,12 @@ export declare class UnitNameError extends RangeError {
 export declare function episodePath(root: string, channel: string, series: string, episode: string): string;
 /** The same in a project whose kind is told already: nothing is read. */
 export declare function episodePathAs(kind: ProjectKind, root: string, channel: string, series: string, episode: string): string;
+/** Whether a reference names a channel itself (`<channel>/_/_`) or a series itself (`<channel>/<series>/_`): a history of its own files, and no unit. */
+export declare function isLevelItself(kind: ProjectKind, ref: { episode: string }): boolean;
+/** The folder whose journal a reference names: a unit's, or a channel's or a series' own. Throws UnitNameError as episodePath does. */
+export declare function historyPath(root: string, ref: { channel: string; series: string; episode: string }): string;
+/** The same in a project whose kind is told already: nothing is read. */
+export declare function historyPathAs(kind: ProjectKind, root: string, ref: { channel: string; series: string; episode: string }): string;
 export declare function seriesTemplatePath(root: string, channel: string, series: string, id: string, version: string): string;
 export declare function seriesReferencePath(root: string, channel: string, series: string, templateId: string, referenceId: string): string;
 export declare function seriesReferenceWithdrawalPath(root: string, channel: string, series: string, templateId: string, referenceId: string): string;

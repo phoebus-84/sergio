@@ -56,7 +56,8 @@ const isFolder = (dir) => {
 /**
  * The library a folder of work is in, and the unit it is: null for a folder
  * that is no unit (a channel, a series, a channel's source), whose files are
- * kept and not journaled. Read from the layout, from the folder up; a folder that is in no
+ * said in the journal of the channel or the series they belong to
+ * (file-history.mjs `say`). Read from the layout, from the folder up; a folder that is in no
  * library stands for one of its own.
  */
 export function whereUnitIs(dir) {
@@ -115,7 +116,8 @@ export class OutputRefused extends Error {
 }
 
 function historyFor(dir, by = {}) {
-  const { root, unit } = whereUnitIs(dir);
+  const where = whereUnitIs(dir);
+  const { root, unit } = where.unit || by.library === undefined ? where : { root: path.resolve(by.library), unit: null };
   return {
     root, unit, levelDir: path.resolve(dir),
     origin: by.origin ?? askedBy() ?? "agent", writer: by.writer ?? "pi", correlationId: by.correlationId ?? newStepId(),

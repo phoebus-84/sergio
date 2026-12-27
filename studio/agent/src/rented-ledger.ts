@@ -142,6 +142,8 @@ type Due =
 /** The operator's own word on a machine they saw gone (`sergio machines gone`, theirs alone): what they say was `billed`, in dollars, if they say it. */
 export interface OperatorWord {
   billed?: number;
+  /** That it is gone is their word too: its provider was not asked, or did not say. */
+  gone?: true;
 }
 
 /**
@@ -232,11 +234,11 @@ export async function settleLeftover(libraryRoot: string, lease: Lease, report: 
     const isShared = reservation?.detail?.share !== undefined;
     const result = await settleSpend(due.ledgerDir, {
       episode: spend.episode, actor: word ? "human" : runActor(), correlationId: runStep(), reserveId: spend.reserveId,
-      cost: { currency: "USD", micros: toMicros(due.cost * share) }, basis: note ? "estimate" : "provider", providerRequestId: lease.id,
+      cost: { currency: "USD", micros: toMicros(due.cost * share) }, basis: note || word?.gone ? "estimate" : "provider", providerRequestId: lease.id,
       detail: {
         type: lease.type, ...(lease.region ? { region: lease.region } : {}), seconds: Math.round(due.seconds * 10) / 10,
         pricePerHour: due.pricePerHour, cost: due.cost, lease: lease.id, ok: false, stoppedAfterRun: true,
-        ...(isShared ? { share, batchCost: due.cost } : {}), ...(note ? { heldTo: note } : {}), ...(word?.billed !== undefined ? { billed: "as the operator says" } : {}), ...(worked !== undefined ? { worked } : {}),
+        ...(isShared ? { share, batchCost: due.cost } : {}), ...(note ? { heldTo: note } : {}), ...(word?.billed !== undefined ? { billed: "as the operator says" } : {}), ...(word?.gone ? { gone: "as the operator says: its provider did not" } : {}), ...(worked !== undefined ? { worked } : {}),
       },
     });
     return result.ok

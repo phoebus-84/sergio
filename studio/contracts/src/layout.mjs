@@ -298,6 +298,29 @@ export function episodePathAs(kind, root, channel, series, episode) {
   return join(at, inner, episode);
 }
 
+/**
+ * Whether a reference names a channel itself (`<channel>/_/_`) or a series
+ * itself (`<channel>/<series>/_`), in a project of this kind. Each keeps the
+ * history of its own files, and nothing else a unit has: no stage, no session,
+ * no ledger. So neither is a unit, `episodePath` refuses both, and only what
+ * reads or writes that history asks `historyPath`.
+ */
+export const isLevelItself = (kind, { episode }) => kind !== "film" && episode === SELF;
+
+/** The folder whose journal a reference names: a unit's, or a channel's or a series' own. */
+export function historyPath(root, ref) {
+  return historyPathAs(projectKind(root, ref.channel), root, ref);
+}
+
+/** The same in a project whose kind is told already: nothing is read. */
+export function historyPathAs(kind, root, { channel, series, episode }) {
+  if (!isLevelItself(kind, { episode })) return episodePathAs(kind, root, channel, series, episode);
+  holdLevelName(channel);
+  if (series === SELF) return channelPath(root, channel);
+  holdLevelName(series);
+  return join(channelPath(root, channel), SERIES_CONTAINER, series);
+}
+
 /** `<root>/<film>` */
 export function filmPath(root, film) {
   return join(root, film);

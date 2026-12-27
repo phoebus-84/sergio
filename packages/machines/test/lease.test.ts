@@ -528,7 +528,7 @@ test("a list of pods that is no list does not say that a pod is gone: whether it
   // and nor does a later page that is none
   let pages = 0;
   const paged: typeof t.rp.fetch = async (url, init) => !new URL(url).pathname.endsWith("/pods") ? t.rp.fetch(url, init)
-    : { status: 200, text: async () => (pages++ === 0 ? '{"pods":[],"pagination":{"nextCursor":"2"}}' : "{}") };
+    : { status: 200, text: async () => (pages++ === 0 ? '{"pods":[],"pagination":{"nextCursor":"2","hasNextPage":true}}' : "{}") };
   await assert.rejects(rentedExists(MACHINES, pod.lease, { ...t.options, deps: { ...t.options.deps, fetch: paged } }));
   assert.equal(await rentedExists(MACHINES, pod.lease, t.options), false);
 });

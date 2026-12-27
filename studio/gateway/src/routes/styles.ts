@@ -13,11 +13,10 @@
 // ---------------------------------------------------------------------------
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { STYLE_PIN_ID, type StyleParams } from "@studio/contracts/src/style.mjs";
 import { defaultPipeline, pipelineOf } from "@studio/runtime";
 import {
-  StyleError, applyStyle, dependentsOf, findStyle, inheritedTarget, listStyles, readStyleFolder, readTargetStyle, saveStyleAsTemplate,
+  StyleError, applyStyle, changeStyle, dependentsOf, findStyle, inheritedTarget, keepStyleAsTemplate, listStyles, readStyleFolder, readTargetStyle,
   targetLabel, targetLevel, unitLabel, writeStyleBrief, writeStyleParams,
   type StyleTarget, type TargetStyle, type UnitRef,
 } from "@studio/style";
@@ -134,7 +133,7 @@ export function registerStyleRoutes(app: FastifyInstance, options: StyleRouteOpt
     try {
       const body = request.body as { project: string; series?: string; id: string; title?: string; summary?: string; scope?: "library" | "project" };
       const from = body.series && body.series !== "_" ? { project: body.project, series: body.series } : { project: body.project };
-      return reply.status(201).send(await inOneGo(root, () => saveStyleAsTemplate(root, from, body)));
+      return reply.status(201).send(await keepStyleAsTemplate(root, from, body));
     } catch (error) {
       return sendError(reply, error, root);
     }
@@ -180,7 +179,8 @@ export function registerStyleRoutes(app: FastifyInstance, options: StyleRouteOpt
       const { param } = request.params as { param: string };
       const body = request.body as { doc?: StyleParams };
       if (!body?.doc) throw new StyleError("send the parameter file as `doc`", "bad-input");
-      const change = writeStyleParams(root, target, param, body.doc);
+      const { doc } = body;
+      const change = await changeStyle(root, target, () => writeStyleParams(root, target, param, doc));
       return { path: change.path, ...(await renewAll(target, "human")) };
     } catch (error) {
       return sendError(reply, error, root);
@@ -194,7 +194,8 @@ export function registerStyleRoutes(app: FastifyInstance, options: StyleRouteOpt
       const target = targetFrom(request);
       const body = request.body as { text?: string };
       if (typeof body?.text !== "string") throw new StyleError("send the brief as `text`", "bad-input");
-      const change = writeStyleBrief(root, target, body.text);
+      const { text } = body;
+      const change = await changeStyle(root, target, () => writeStyleBrief(root, target, text));
       return { path: change.path, ...(await renewAll(target, "human")) };
     } catch (error) {
       return sendError(reply, error, root);
