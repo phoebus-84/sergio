@@ -437,7 +437,7 @@ async function walked(base, project, disk) {
     }
     for (const [record, parts] of FOLDERS) await look(record, parts, { folder: true });
     await lookIn("reference-picture", [REFERENCES_DIR], (each) => guardedName(each).endsWith(REFERENCE_SUFFIX));
-    if (isUnit(level) || film) await lookIn("review-thread", [REVIEWS_DIR], isThreadName, { made: true });
+    if (hasCut(kind)) await lookIn("review-thread", [REVIEWS_DIR], isThreadName, { made: true });
     if (there.has("templates") && kind === "series") {
       const templates = await disk.resolve(real, ["templates"]);
       if (linked || templates.linked) {
@@ -744,7 +744,7 @@ const INNER = {
   scene: { kind: "shot", container: CONTAINERS.film[1] },
 };
 
-/** Whether a level of a kind is a unit, which may have a cut: each of a film's, and an episode. */
+/** Whether a level of a kind is a unit, which may have a cut and review threads: each of a film's, and an episode. */
 const hasCut = (kind) => kind === "film" || kind === "scene" || kind === "shot" || kind === "episode";
 
 /**

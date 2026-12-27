@@ -72,7 +72,7 @@ test("the record of an episode's cut is known by any link that leads to it, ther
   link("c/series/t/episodes", join(root, "c/all"));
   put("c/series/t/series.md");
   const names = await guardedNames(root);
-  for (const at of ["c/kept/cut-record.json", "c/later.json", "c/all/new/artifacts/cut-record.json"]) {
+  for (const at of ["c/kept/cut-record.json", "c/later.json", "c/all/new/artifacts/cut-record.json", "c/all/none-yet/artifacts/cut-record.json"]) {
     assert.deepEqual([...new Set(records(guardedAt(names, join(root, at))))], ["cut-record"], at);
   }
   assert.deepEqual(guardedAt(names, join(root, "c/kept/notes.md")), []);
