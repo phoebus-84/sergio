@@ -169,6 +169,8 @@ Any result that is still kept is put back in place with its record, by the agent
   `pva_check_episode`, `pva_propose_reference`.
 - **Timeline and render:** `pva_build_timeline`, `pva_layout_sheet`,
   `pva_record_sheet_reading`, `pva_compose_video`, `pva_compare_versions`,
+  `pva_episode_sections`, `pva_render_sections` (a section alone, to
+  `output/sections/`: [ADR-0117](adr/0117-a-section-of-an-episode-is-rendered-to-a-file-of-its-own.md)),
   `pva_compose_multitrack_video`, `pva_extend_episode`, `pva_probe_media`.
 - **Films:** `pva_create_film`, `pva_create_scene`, `pva_create_shot`,
   `pva_film`, `pva_update_unit`, `pva_ingest_footage`, `pva_footage`,

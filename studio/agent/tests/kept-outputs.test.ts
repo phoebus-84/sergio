@@ -46,6 +46,19 @@ vi.mock("@av/remotion-composer", async (importOriginal) => {
       onProgress?.(0.5);
       return { path: outputPath, durationSeconds: timeline.durationInFrames / timeline.fps, sizeBytes: 8, hash: hash("a render"), kits: [], profile: timeline.profile.id, loudness: null };
     },
+    // The segments of a section, drawn by FFmpeg: they are joined and counted as real ones are.
+    openSegmentDrawer: async ({ timeline, segmentFrames, dir }: { timeline: any; segmentFrames: number; dir: string }) => ({
+      cached: async () => [], close: async () => undefined,
+      draw: async ({ segments }: { segments: number[] }) => {
+        mkdirSync(dir, { recursive: true });
+        return { segments: segments.map((index) => {
+          const file = join(dir, `segment-${index}.mp4`);
+          const frames = Math.min(segmentFrames, timeline.durationInFrames - index * segmentFrames);
+          make("-f", "lavfi", "-i", `color=c=0x${String(20 + Number(process.env.FAKE_TAKE)).padStart(2, "0")}4060:s=64x36:r=${timeline.fps}`, "-frames:v", String(frames), "-pix_fmt", "yuv420p", file);
+          return { index, file, hash: "", bytes: 0 };
+        }), totalSegments: 0, cache: {} };
+      },
+    }),
     renderLayoutSheet: async ({ outDir, picks, timeline }: { outDir: string; picks: { frame: number; label: string }[]; timeline: any }) => {
       mkdirSync(join(outDir, "frames"), { recursive: true });
       const still = `still, take ${process.env.FAKE_TAKE}`;
@@ -154,6 +167,10 @@ const CASES: Record<string, Case> = {
     again: { seed: (dir) => put(dir, "artifacts/vector-animation.json", JSON.stringify({ ...VECTOR, durationInFrames: 2 })) },
   },
   pva_compose_video: {
+    on: ["episode"], seed: (dir) => { put(dir, "assets/images/s1.png", "red"); put(dir, "artifacts/timing.json", JSON.stringify({ scenes: [{ sceneId: "s1", durationSeconds: 2 }] })); }, params: {},
+    again: { seed: (dir) => put(dir, "assets/images/s1.png", "blue") },
+  },
+  pva_render_sections: {
     on: ["episode"], seed: (dir) => { put(dir, "assets/images/s1.png", "red"); put(dir, "artifacts/timing.json", JSON.stringify({ scenes: [{ sceneId: "s1", durationSeconds: 2 }] })); }, params: {},
     again: { seed: (dir) => put(dir, "assets/images/s1.png", "blue") },
   },

@@ -8,7 +8,8 @@
 // tools on files inside the checkout — but only when Pi runs outside it, or
 // in a library kept inside it (the gateway starts Pi in an episode's folder).
 // A session started anywhere else in the checkout is its developer's.
-// The same two tools are kept off research's records in the library (ADR-0095).
+// The same two tools are kept off research's records in the library (ADR-0095),
+// and off the engine's of an episode's sections (ADR-0117).
 //
 // Bash is not parsed: the brief and the executive producer's skill say the
 // code is not the producer's, and a defect goes to pva_report_issue.
@@ -19,7 +20,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { isResearchRecord } from "../cli/code-denials.mjs";
+import { isResearchRecord, isSectionRecord } from "../cli/code-denials.mjs";
 import { PRODUCER_BRIEF } from "./producer-brief.js";
 
 const ROOT = realpathOr(fileURLToPath(new URL("../../../", import.meta.url)));
@@ -81,6 +82,9 @@ export function blockedEdit(call: {
       `${call.path} is a record of research (ADR-0095), and is not written by hand: pva_save_reference_picture keeps a picture, ` +
       "pva_add_research_source a source. Whether a picture may be used is for a person to say, in the studio."
     );
+  }
+  if (libraries.some((library) => inside(target, library) && isSectionRecord(relative(library, target)))) {
+    return `${call.path} is the engine's record of what a section's file was made from (ADR-0117): only the engine writes there. pva_render_sections renders a section again.`;
   }
   const cwd = realpathOr(call.cwd);
   // A session in the checkout is its developer's, unless it runs in a library kept there.
