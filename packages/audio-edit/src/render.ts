@@ -66,6 +66,19 @@ async function ffmpeg(args: string[]): Promise<string> {
   }
 }
 
+/** Seconds a file may be shorter than its recipe: a compressed source often holds a little less sound than its header says. */
+const SHORT_WITHIN = 0.25;
+
+/**
+ * Refuse sound that came out shorter than the recipe. FFmpeg ends well when a
+ * filter drops what it was given, and a mix cut off half way looks whole.
+ */
+export function holdLength(what: string, seconds: number, recipe: number): void {
+  if (seconds >= recipe - SHORT_WITHIN) return;
+  throw new AudioEditError("short-render", `${what} came out ${seconds.toFixed(2)} s long, and the recipe is ${recipe.toFixed(2)} s: part of it is missing, so nothing was written. ` +
+    "If a source holds less sound than it says, set its clip's out to where the sound ends");
+}
+
 /** The shortest stretch EBU R128 can give an integrated loudness for. */
 const MIN_LOUDNESS_SECONDS = 0.4;
 
@@ -91,6 +104,7 @@ export async function renderRecipe(recipe: Recipe, options: { root: string; outp
     writeFileSync(script, `${graph.filter};[${graph.out}]${tail},atrim=end=${graph.duration}[m]`);
     const out = join(work, file);
     await ffmpeg([...graph.inputs.flatMap(fileInput), "-/filter_complex", script, "-map", "[m]", "-ac", String(channels), "-ar", String(sampleRate), "-c:a", "pcm_f32le", out]);
+    holdLength("the mix", await audioDuration(out), graph.duration);
     return out;
   };
   try {
@@ -141,6 +155,7 @@ export async function renderRecipe(recipe: Recipe, options: { root: string; outp
     const partial = join(dirname(options.output), `.${basename(options.output)}.${process.pid}.partial${ext}`);
     try {
       await ffmpeg(["-i", mix, "-af", steps.join(","), "-ac", String(channels), "-ar", String(sampleRate), ...CODECS[ext]!, "-fflags", "+bitexact", "-flags:a", "+bitexact", "-map_metadata", "-1", partial]);
+      holdLength(`the ${ext.slice(1)} file`, await audioDuration(partial), length);
       renameSync(partial, options.output);
     } finally {
       rmSync(partial, { force: true });

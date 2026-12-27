@@ -79,7 +79,9 @@ export function buildGraph(recipe: Recipe, placements: Placement[], resolve: (so
     return inputs.length - 1;
   };
   const chains: string[] = [];
-  const sum = (count: number) => `amix=inputs=${count}:normalize=0:dropout_transition=0`;
+  // Once its first input ends, amix gives its frames no time, and whatever reads one after it (another amix, a trim,
+  // a duck) drops them or takes them for the start: each frame is given its time again, by the samples before it.
+  const sum = (count: number) => `amix=inputs=${count}:normalize=0:dropout_transition=0,asetpts=N/SR/TB`;
   // To the sample: a millisecond delay would leave gaps or overlaps of up to half a millisecond at every join.
   const sampleOf = (p: Placement) => Math.round(p.start * sampleRate);
   // Where each clip's group starts. Every clip delayed from zero makes ffmpeg write the silence before each of

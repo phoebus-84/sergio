@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { rmSync, symlinkSync } from "node:fs";
+import { chmodSync, existsSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { analyzeAudio, place, quietestPoint, renderRecipe, scan, type Recipe } from "../src/index.js";
 import { curveExpression, duckExpression } from "../src/graph.js";
-import { framed, frequency, noise, pcm, rmsDb, tone, workdir } from "./helpers.js";
+import { framed, frequency, noise, pcm, quickTone, rmsDb, tone, toneDb, workdir } from "./helpers.js";
 
 let dir: string;
 beforeEach(() => { dir = workdir(); });
@@ -226,10 +226,10 @@ describe("analysis", () => {
   });
 
   it("renders a bed ducked under a thousand phrases, and a curve of a thousand points", async () => {
-    tone(dir, "voice.wav", 3000, 1, -60);
-    tone(dir, "bed.wav", 440, 101, -12);
+    tone(dir, "voice.wav", 3000, 1, -30);
+    tone(dir, "bed.wav", 500, 101, -12);
     const phrases = 1000;
-    await render({
+    const made = await render({
       output: {},
       tracks: [
         { id: "voice", clips: Array.from({ length: phrases }, (_, k) => ({ id: `v${k}`, source: "voice.wav", in: 0, out: 0.04, at: 0.5 + k * 0.1 })) },
@@ -238,12 +238,92 @@ describe("analysis", () => {
         ] },
       ],
     });
-    // The first, one in the middle and the last: down under the phrase, back up after it.
-    for (const k of [0, 499, phrases - 1]) {
-      const under = rmsDb(pcm(join(dir, "out.wav"), 0.5 + k * 0.1 + 0.01, 0.02));
-      const after = rmsDb(pcm(join(dir, "out.wav"), 0.5 + k * 0.1 + 0.06, 0.02));
-      expect(after - under, `phrase ${k}`).toBeGreaterThan(17);
-      expect(after, `phrase ${k}`).toBeGreaterThan(-16.5);
+    expect(made.durationSeconds).toBeCloseTo(101, 2);
+    const mix = pcm(made.path);
+    // Every phrase is heard, and nothing between two; the bed is down under each, and back up after it.
+    for (let k = 0; k < phrases; k++) {
+      const window = (from: number) => mix.subarray(Math.round((0.5 + k * 0.1 + from) * 48000), Math.round((0.5 + k * 0.1 + from + 0.02) * 48000));
+      const under = window(0.01);
+      const after = window(0.06);
+      expect(Math.abs(toneDb(under, 3000) + 30), `phrase ${k}`).toBeLessThan(1);
+      expect(toneDb(after, 3000), `after phrase ${k}`).toBeLessThan(-60);
+      expect(Math.abs(toneDb(under, 500) + 32), `the bed under phrase ${k}`).toBeLessThan(1);
+      expect(Math.abs(toneDb(after, 500) + 12), `the bed after phrase ${k}`).toBeLessThan(1);
     }
   }, 60_000);
+});
+
+describe("a mix as long as its recipe, whatever ends first", () => {
+  type Clips = Recipe["tracks"][number]["clips"];
+  const clips = (count: number, of: (k: number) => Omit<Clips[number], "id">): Clips => Array.from({ length: count }, (_, k) => ({ id: `c${k}`, ...of(k) }));
+  /** Every clip heard where it was placed, the last one too, and the file as long as the recipe. */
+  const whole = async (recipe: Recipe, seconds: number, freqs: (k: number) => number, track = "t") => {
+    const made = await render(recipe);
+    expect(made.durationSeconds).toBeCloseTo(seconds, 2);
+    const mix = pcm(made.path);
+    made.placements.filter((p) => p.track === track).forEach((p, k) => {
+      const from = Math.round(((p.start + p.end) / 2 - 0.05) * 48000);
+      expect(Math.abs(toneDb(mix.subarray(from, from + 4800), freqs(k)) + 12), `clip ${k} of ${made.placements.length}`).toBeLessThan(1);
+    });
+    return mix;
+  };
+
+  it.each([33, 65, 100])("%i clips of one source", async (count) => {
+    tone(dir, "one.wav", 500, 1);
+    await whole({ output: {}, tracks: [{ id: "t", clips: clips(count, (k) => ({ source: "one.wav", in: 0.2, out: 0.5, at: k * 0.4 })) }] }, (count - 1) * 0.4 + 0.3, () => 500);
+  }, 60_000);
+
+  it.each([33, 65, 100])("%i clips, each of its own file, with gaps between", async (count) => {
+    for (let k = 0; k < count; k++) quickTone(dir, `f${k}.wav`, 300 + k * 10, 0.3);
+    await whole({ output: {}, tracks: [{ id: "t", clips: clips(count, (k) => ({ source: `f${k}.wav`, at: k * 0.4 })) }] }, (count - 1) * 0.4 + 0.3, (k) => 300 + k * 10);
+  }, 60_000);
+
+  it("forty clips, each crossfaded into the next", async () => {
+    for (let k = 0; k < 40; k++) quickTone(dir, `f${k}.wav`, 300 + k * 10, 0.4);
+    await whole({ output: {}, tracks: [{ id: "t", clips: clips(40, (k) => (k === 0 ? { source: "f0.wav", at: 0 } : { source: `f${k}.wav`, at: "after", crossfade: 0.1 })) }] }, 40 * 0.4 - 39 * 0.1, (k) => 300 + k * 10);
+  }, 60_000);
+
+  it("a few lines of one source, and a bed ducked under them that goes on after", async () => {
+    tone(dir, "line.wav", 500, 1);
+    tone(dir, "bed.wav", 200, 12);
+    const mix = await whole({ output: {}, tracks: [
+      { id: "t", clips: clips(5, (k) => ({ source: "line.wav", at: 0.5 + k * 2 })) },
+      { id: "bed", duck: { under: "t", gain: -20, attack: 0.1, release: 0.1 }, clips: [{ id: "b", source: "bed.wav", at: 0 }] },
+    ] }, 12, () => 500);
+    const bed = (from: number) => toneDb(mix.subarray(from * 48000, (from + 0.1) * 48000), 200);
+    expect(bed(8.9)).toBeCloseTo(-32, 0);
+    expect(bed(11.5)).toBeCloseTo(-12, 0);
+  }, 60_000);
+
+  it("a bed made of forty clips, ducked at its end as at its start", async () => {
+    tone(dir, "line.wav", 500, 1);
+    tone(dir, "piece.wav", 200, 0.5);
+    const mix = await whole({ output: {}, tracks: [
+      { id: "t", clips: clips(5, (k) => ({ source: "line.wav", at: 1 + k * 4 })) },
+      { id: "bed", duck: { under: "t", gain: -20, attack: 0.1, release: 0.1 }, clips: clips(40, (k) => ({ source: "piece.wav", at: k * 0.5 })).map((c) => ({ ...c, id: `b${c.id}` })) },
+    ] }, 20, () => 500);
+    const bed = (from: number) => toneDb(mix.subarray(from * 48000, (from + 0.1) * 48000), 200);
+    for (const line of [1, 9, 17]) expect(bed(line + 0.6), `under the line at ${line} s`).toBeCloseTo(-32, 0);
+    for (const between of [3.1, 11.1, 19.1]) expect(bed(between), `at ${between} s`).toBeCloseTo(-12, 0);
+  }, 60_000);
+
+  it.skipIf(process.platform === "win32")("is refused, and nothing written, where FFmpeg ends well having made less", async () => {
+    tone(dir, "a.wav", 500, 3);
+    const recipe: Recipe = { output: {}, tracks: [{ id: "t", clips: clips(1, () => ({ source: "a.wav", at: 0 })) }] };
+    // FFmpeg, made to stop after a second: of the mix, or of the file made from it.
+    const real = spawnSync("sh", ["-c", "command -v ffmpeg"], { encoding: "utf8" }).stdout.trim();
+    const before = process.env.FFMPEG_PATH;
+    try {
+      for (const [at, said] of [["mix.wav", /^the mix came out 1\.00 s long, and the recipe is 3\.00 s/], ["partial.wav", /^the wav file came out 1\.00 s long/]] as const) {
+        const cut = join(dir, "ffmpeg-cut");
+        writeFileSync(cut, `#!/bin/sh\nfor last; do :; done\ncase "$last" in *${at}) n=$#; i=1; for a; do shift; [ $i = $n ] && set -- "$@" -t 1; set -- "$@" "$a"; i=$((i+1)); done;; esac\nexec "${real}" "$@"\n`);
+        chmodSync(cut, 0o755);
+        process.env.FFMPEG_PATH = cut;
+        await expect(render(recipe, `${at}.out.wav`)).rejects.toMatchObject({ code: "short-render", message: expect.stringMatching(said) });
+        expect(existsSync(join(dir, `${at}.out.wav`))).toBe(false);
+      }
+    } finally {
+      if (before === undefined) delete process.env.FFMPEG_PATH; else process.env.FFMPEG_PATH = before;
+    }
+  });
 });
