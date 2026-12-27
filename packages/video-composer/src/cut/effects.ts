@@ -298,8 +298,9 @@ const VIDEO: EffectDefinition[] = [
       similarity: num(0.01, 1, 0.1, "How far from it still counts", { step: 0.005 }),
       blend: num(0, 1, 0.1, "How soft the edge is", { step: 0.005 }),
     },
-    // FFmpeg's works in RGB: the picture is brought back to what the filters after it are given.
-    filters: (p) => [`colorkey=color=${hex(p.color as string)}:similarity=${n(p.similarity as number)}:blend=${n(p.blend as number)}`, "scale=out_range=tv", "format=yuva420p"],
+    // FFmpeg's works in RGB, and version 6 comes back from it with other colours: the key's transparency alone is taken,
+    // and put on the picture as it was. The labels are closed before the next key opens them again.
+    filters: (p) => [`split=2[kept][seen];[seen]colorkey=color=${hex(p.color as string)}:similarity=${n(p.similarity as number)}:blend=${n(p.blend as number)},format=argb,alphaextract[key];[kept][key]alphamerge`],
   },
 ];
 

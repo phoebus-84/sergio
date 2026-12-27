@@ -501,6 +501,28 @@ describe.skipIf(!hasFfmpeg)("rendering with FFmpeg", () => {
     expect(chroma.warnings).toMatchObject([{ code: "key-without-hue", severity: "warning", path: "$.tracks[1].clips[0].effects[0].params.color", message: expect.stringMatching(/color-key/) }]);
   }, 60_000);
 
+  it("leaves every colour a colour key keeps as it was, of a BT.709 clip too, on two clips and twice on one", async () => {
+    // Red and blue on black, tagged as a camera's or a phone's clip is.
+    ffmpeg("-f", "lavfi", "-i", "color=black:s=320x180:r=24:d=1,drawbox=x=40:y=40:w=80:h=60:color=0xdf2020:t=fill,drawbox=x=160:y=40:w=80:h=60:color=0x2040c0:t=fill",
+      "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-c:v", "libx264", "-crf", "10", file("colours.mp4"));
+    const key = (color: string) => ({ type: "color-key", params: { color, similarity: 0.08, blend: 0.1 } });
+    const shown = async (name: string, effects: ReturnType<typeof key>[]) => {
+      const clip = { media: { file: file("colours.mp4") }, at: 0, duration: 24, ...(effects.length > 0 ? { effects } : {}) };
+      const cut = cutOf([{ id: "v1", kind: "video", clips: [{ id: "a", ...clip }] }, { id: "v2", kind: "video", clips: [{ id: "b", ...clip }] }]);
+      const { output } = await renderCut(cut, { output: file(`out/${name}.mp4`), workDir: file("work-colours") });
+      const yuv = execFileSync("ffmpeg", ["-v", "error", "-i", output, "-frames:v", "1", "-pix_fmt", "yuv444p", "-f", "rawvideo", "-"]);
+      const at = (x: number, y: number) => [0, 1, 2].map((plane) => yuv[plane * 320 * 180 + y * 320 + x]!);
+      return { red: at(80, 70), blue: at(200, 70) };
+    };
+    const plain = await shown("colours", []);
+    for (const [name, effects] of [["one-key", [key("#000000")]], ["two-keys", [key("#000000"), key("#ffffff")]]] as const) {
+      const keyed = await shown(name, [...effects]);
+      for (const part of ["red", "blue"] as const) {
+        keyed[part].forEach((v, k) => expect(Math.abs(v - plain[part][k]!), `${name}, ${part}: ${keyed[part].join()} was ${plain[part].join()}`).toBeLessThanOrEqual(2));
+      }
+    }
+  }, 60_000);
+
   it("warns of a chroma key on a colour with no hue, and of no other", () => {
     const said = (type: string, color?: string, enabled = true) => validateCut(cutOf([{ id: "v", kind: "video", clips: [
       { id: "a", media: { color: "#000000" }, at: 0, duration: 24, effects: [{ type, enabled, ...(color ? { params: { color } } : {}) }] },
