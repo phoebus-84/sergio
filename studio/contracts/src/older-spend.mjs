@@ -57,7 +57,9 @@ export function legacyNow(episodeDir) {
     manifest = JSON.parse(readFileSync(file, "utf-8"));
   } catch (e) {
     if (e?.code === "ENOENT" || e?.code === "ENOTDIR") return null;
-    throw new Error(`What was spent before the ledger cannot be told: ${MANIFEST} cannot be read (${e?.message ?? String(e)}); a person mends it, or takes it away if nothing was`);
+    // The system's own message names where the file is on the machine: its code is what is said of it.
+    const why = e?.code ?? e?.message ?? String(e);
+    throw Object.assign(new Error(`What was spent before the ledger cannot be told: ${MANIFEST} cannot be read (${why}); a person mends it, or takes it away if nothing was`), { why });
   }
   return spendOf(manifest);
 }

@@ -25,13 +25,17 @@
 //
 // A run in progress: a person's is in this process's memory; the agent's
 // holds a name while it works (studio/agent/src/generations.ts). One that
-// began, has no end and nobody at work on it is `unknown`.
+// began, has no end and nobody at work on it is `unknown`, but for an asset
+// whose lines say it was put in place whole: its process stopped as it put its
+// files there, or after, and nothing of it is left to finish (#430). The disk is
+// not asked: a result's `inPlace` tells that. It is told by its files' lines, so it holds of those finished before the journal said it, and by the
+// `step-finished` line, which says when and by whom.
 // ---------------------------------------------------------------------------
 
 import { join, posix } from "node:path";
-import { assetsAsked, generates, runName, type AssetAsked } from "@studio/agent/mcp/made-assets.mjs";
+import { assetsAsked, generates, runName, severalOf, type AssetAsked } from "@studio/agent/mcp/made-assets.mjs";
 import type { GeneratedAsset, Generation, GenerationReference, GenerationResult, Generations, ParamLeftOut } from "@studio/contracts/bindings/ts/generations.ts";
-import type { AssetKind, RunAsset, ToolRunData, ToolRunStartedData } from "@studio/contracts/bindings/ts/journal-event.ts";
+import type { AssetKind, RunAsset, StepFinishedData, ToolRunData, ToolRunStartedData } from "@studio/contracts/bindings/ts/journal-event.ts";
 import { revisionOf } from "@studio/contracts/src/file-history.mjs";
 import { isNameHeld } from "@studio/contracts/src/file-locks.mjs";
 import { assetOfFile, assetOfPrompt, assetOfRecord, boundedParams, isAsset, kindOfAsset, moneyOfSpends, promptPathOf } from "@studio/contracts/src/generation-assets.mjs";
@@ -224,13 +228,16 @@ class Run {
   readonly shapes: Shape[] = [];
   private readonly end: JournalEvent | undefined;
   private readonly ended: ToolRunData | undefined;
+  /** What it was stopped in was finished since: the line that says so. */
+  private readonly finished: JournalEvent | undefined;
   private readonly tool: string | null;
   private readonly sent: RunLine | undefined;
   private readonly changed: Changed[];
 
-  constructor(readonly id: string, private readonly lines: readonly JournalEvent[], private readonly live: readonly RunAsset[] | null, private readonly held: boolean) {
+  constructor(readonly id: string, private readonly lines: readonly JournalEvent[], private readonly live: readonly RunAsset[] | null, private readonly held: boolean, private readonly unfinished: boolean) {
     this.end = lines.filter((event) => event.type === "tool-run").at(-1);
     this.ended = this.end?.data as unknown as ToolRunData | undefined;
+    this.finished = lines.filter((event) => event.type === "step-finished").at(-1);
     this.sent = this.ended ?? lines.find((event) => event.type === STARTED)?.data as unknown as ToolRunStartedData | undefined;
     this.tool = this.sent?.tool ?? null;
     this.changed = lines.filter((event) => event.type === "file-changed").map((event) => event.data as unknown as Changed & { change: string })
@@ -306,11 +313,13 @@ class Run {
     }
     const notMade = (one?.notMade ?? []).map(({ outcome, error, reserveId }) => ({ state: outcome, error, ...this.paidOn(reserveId ?? null, spends) }));
     const state = this.state(shape);
+    const stopped = this.isWholeAfterStop(shape);
     return {
       run: this.id, asset, kind: shape.kind, ...(ended?.waitsFor ? { waitsFor: ended.waitsFor } : {}),
       tool: tool ?? (/^pva_[a-z0-9_]+$/.test(String(record?.tool)) ? String(record!.tool) : null),
       by: this.sent?.origin ?? (this.changed.some(({ origin }) => origin === "human") || this.lines.some((event) => event.actor === "human") ? "human" : "agent"),
-      at: begunAt(this.id) ?? this.lines[0]!.at, endedAt: this.end?.at ?? null, state,
+      at: begunAt(this.id) ?? this.lines[0]!.at, endedAt: this.end?.at ?? (stopped ? this.finished?.at ?? this.lines.filter((event) => event.type === "file-changed").at(-1)!.at : null), state,
+      ...(stopped ? { afterStop: { by: (this.finished?.data as unknown as StepFinishedData | undefined)?.origin ?? null, asked: this.askedFor() } } : {}),
       error: one?.error ?? (state === "completed" ? null : ended?.error ?? null),
       prompt: await this.prompt(files, ask, record, shape.prompt),
       params, paramsLeftOut: left, seed: seedOf(record, params), references: referencesOf(record, params),
@@ -337,8 +346,26 @@ class Run {
       return several && ended.outcome === "completed" && !ended.assets ? "unknown" : ended.outcome;
     }
     if (this.live || this.held) return "running";
+    if (this.isWholeAfterStop({ results, record })) return "completed";
     // The agent's, before its runs had a line: its files are put in place last, so it had made them.
     return this.sent ? "unknown" : "completed";
+  }
+
+  /**
+   * Whether its process stopped with no word and its lines say that this asset
+   * was put in place all the same: its file with the record of it, or its file
+   * and that the step was finished; and nothing of the run is left to finish.
+   */
+  private isWholeAfterStop({ results, record }: Pick<Shape, "results" | "record">): boolean {
+    return !this.ended && !!this.sent && !this.live && !this.held && !this.unfinished && results.length > 0 && (record !== undefined || this.finished !== undefined);
+  }
+
+  /** How many results of an asset the run was asked for; null when nothing says it. */
+  private askedFor(): number | null {
+    if (!this.tool || !this.sent) return null;
+    const several = severalOf(this.tool);
+    const count = several ? (this.sent.params as Doc)[several.param] ?? 1 : 1;
+    return Number.isSafeInteger(count) && (count as number) > 0 ? count as number : null;
   }
 
   private async record(files: UnitFiles, { path, revision }: Pick<Changed, "path" | "revision">): Promise<Doc | null> {
@@ -474,7 +501,7 @@ async function listOnce(options: ListingOptions, ref: UnitRef, { asset, kind, li
       if (!held && !over(lines) && line.event.type === STARTED) lines = await linesNow({ run: name, line });
       // An older run met below its newest line was on a page before.
       if (line.event.type !== STARTED && lines.some((one) => one.offset > line.offset && MET_BY.has(one.event.type))) continue;
-      const run = new Run(name, lines.map(({ event }) => event), live, held);
+      const run = new Run(name, lines.map(({ event }) => event), live, held, answer.unfinished.some(({ step }) => step === name));
       const spends = [lines, ...spent.map((ledger) => ledger.get(name)!)].flatMap((each) => each.map(({ event }) => event).filter(isSpend));
       const shapes = run.shapes.filter((one) => (asset === undefined || one.asset === asset) && (kind === undefined || one.kind === kind));
       for (const [nth, shape] of shapes.entries()) {

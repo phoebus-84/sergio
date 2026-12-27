@@ -9,7 +9,7 @@ import path from 'node:path';
 import type {HeadlessBrowser} from '@remotion/renderer';
 import {openBrowser, renderStill, selectComposition} from './browser.js';
 import {stageAssets, sha256} from './assets.js';
-import {ComposerError} from './errors.js';
+import {ComposerError, failedAs} from './errors.js';
 import {timelineKits, type LockedKit} from './kit-lock.js';
 import {libraryEntry, readLibraryKits, type LibraryKit} from './library-kits.js';
 import {bundleInto} from './bundle-cache.js';
@@ -173,7 +173,7 @@ export async function renderLayoutSheet(options: LayoutSheetOptions): Promise<La
       const grid = await selectComposition({serveUrl, id: 'Sheet', inputProps: sheet, puppeteerInstance: browser});
       await timed('sheet: grid', () => renderStill({composition: grid, serveUrl, inputProps: sheet, output: sheetPath, frame: 0, imageFormat: 'jpeg', jpegQuality: 85, puppeteerInstance: browser}));
     } catch (e) {
-      throw new ComposerError('sheet-failed', `Remotion could not render the layout sheet: ${e instanceof Error ? e.message : String(e)}`);
+      throw failedAs('sheet-failed', 'Remotion could not render the layout sheet', e);
     }
     for (const f of frames) f.hash = await sha256(f.path);
     const size = sheetSize(sheet);
