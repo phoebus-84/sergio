@@ -205,6 +205,16 @@ for (const status of ["EXITED", "ERROR", "terminated", "Terminated", "DELETED", 
   });
 }
 
+test("runpod: a listed pod that has only its first API's word for its end is still listed", async () => {
+  const t = setup();
+  const { lease } = await startRented(MACHINES, "cloud-gpu", t.options());
+  const at404 = answering(t.rp.fetch, (url) => url.endsWith(`/${lease.id}`), { status: 404, body: "" });
+  const body = `{"pods":[{"id":"${lease.id}","name":"av-cloud-gpu","desiredStatus":"TERMINATED"}],"pagination":{"nextCursor":null,"hasNextPage":false}}`;
+  const options = t.options({ fetch: answering(at404, isList, { status: 200, body }) });
+  assert.equal(await rentedExists(MACHINES, lease, options), true);
+  assert.deepEqual((await leftovers(MACHINES, options)).leases.map((l) => l.seen), ["listed"]);
+});
+
 test("runpod: the list that confirms a 404 is asked with the lease's own key", async () => {
   const t = setup();
   t.rp.accounts.set("rp_OTHER", "user_two");
