@@ -136,8 +136,10 @@ describe("a decision made on another copy", () => {
       await theirs.complete(REF, PIPELINE, "sound", { leaseId: claim.leaseId!, failed: true, error: "no" });
     }
     expect(value(await theirs.grantRetry(REF, PIPELINE, "sound", { principal: "operator", afterAttempt: 3, note: "Mended." })).status).toBe("retry_granted");
-    s.share();
     const again = async (key: string | null) => value(await s.of(key).claim(REF, PIPELINE, { stage: "sound", dryRun: true })).status;
+    // Not shared, as it was: who holds no key takes nobody's word for it.
+    expect(await again(null)).toBe("blocked");
+    s.share();
     for (const key of [s.bea, null]) expect(await again(key)).toBe("blocked");
     s.rewrite(signedBy(s.ada, s.list));
     for (const key of [s.bea, null]) expect(await again(key)).toBe("would-run");

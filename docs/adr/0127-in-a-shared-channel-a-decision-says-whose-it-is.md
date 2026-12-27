@@ -5,7 +5,7 @@
 Proposed; accepted when the changes that implement it are merged. Builds on
 [ADR-0045](0045-a-channel-is-its-own-repository.md),
 [ADR-0070](0070-what-is-edited-through-the-gateway-is-journaled.md),
-[ADR-0073](0073-a-channel-chooses-how-the-agent-works-with-its-director.md),
+[ADR-0073](0073-the-operator-chooses-how-far-the-agent-is-held-to-the-tools.md),
 [ADR-0080](0080-the-stored-review-thread-is-the-contract.md),
 [ADR-0115](0115-what-a-person-pays-is-set-by-nothing-the-agent-can-write.md) and
 [ADR-0121](0121-a-person-is-a-public-key.md).

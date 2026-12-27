@@ -82,6 +82,9 @@ describe("a stage's review in a shared channel", () => {
       // A later date does not make it more than it is.
       assert.equal((await state(at, [who, "rejected", 9], [at.bea, "approved", 3])).state, "approved");
     }
+    // Nor one whose line was given an approval's type: it is no approval, and what was there does not go on past it.
+    const retyped = { ...review("script", [at.eve, "rejected", 2]), type: "approval-granted" };
+    assert.equal((await deriveGateState([review("script", [at.ada, "approved", 1]), retyped], "script", at.dir, { people: at.people, planHash: PLAN, episode: UNIT })).state, "invalidated");
     const theirs = await state(at, [at.ada, "approved", 1], [at.bea, "rejected", 2]);
     assert.deepEqual([theirs.state, theirs.who.name, theirs.reason], ["rejected", "Bea", undefined]);
   });
