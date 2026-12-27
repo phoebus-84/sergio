@@ -62,6 +62,8 @@ const DECLARATIONS = [
   "packages/comfyui-speech/src/model-profiles.ts",
   // The client of one provider's tasks, whose names are its API's.
   "packages/worldlabs-atlas/src/",
+  // An integration's tool is one model's own and called after it (ADR-0074): it goes when the model goes. What it says of the model's price and values is held to the profile by model-words.test.ts, and an id that is no model's is refused when it runs (`models.own`).
+  "integrations/",
 ];
 
 const SKIPPED = new Set(["node_modules", "dist", "build", "test", "tests", "__tests__", ".svelte-kit", ".venv", "bindings", "fixtures", "docs"]);
