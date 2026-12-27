@@ -241,6 +241,13 @@ Of a film's units, at the same addresses, since 0.11.0:
   next begins. A look's file that is not there passes the check.
   Where a disk has no hard links, a lock can be seen half made and be taken: its
   writer is then refused, and nothing is lost.
+- **Limits.** Nothing bounds a cut's size. A request to a cut's route is 1 MiB at
+  most, and the operations of many make a cut of any number of clips; the file
+  itself is read whole, whatever its bytes. A cut of a hundred thousand clips, each
+  on a file of its own, makes what cites it slow to say, by seconds.
+- **Limits.** The agent's own edit and write in Claude Code and Pi are refused the
+  cut's record, its lock and what is kept beside it, and the unit's journal. Codex
+  takes no such rule, and no host's shell is held (ADR-0095).
 - A file `output/<render>.journal-pending.json` that an earlier engine left is
   not read. The log names it at each render of its unit, the render's report has
   what it says, and an operator can remove it.
