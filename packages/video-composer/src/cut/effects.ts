@@ -384,7 +384,8 @@ const AUDIO: EffectDefinition[] = [
     type: "limiter", domain: "audio", group: "Dynamics", title: "Limiter",
     description: "Nothing passes a ceiling",
     params: { ceiling: num(-24, 0, -1, "The ceiling", { step: 0.1, unit: "dB" }) },
-    filters: (p) => [`alimiter=limit=${linear(p.ceiling as number)}:level=disabled`],
+    // Told to make up for what it looks ahead: else the sound comes 5 ms after the picture, its end cut off.
+    filters: (p) => [`alimiter=limit=${linear(p.ceiling as number)}:level=disabled:latency=1`],
   },
   {
     type: "gate", domain: "audio", group: "Dynamics", title: "Gate",
