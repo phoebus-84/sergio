@@ -2239,9 +2239,11 @@ Uploads are multipart and capped on their own.
   base64url, stored with `0o600` permissions.
 - **Constant-time token comparison.** Prevents timing side-channel attacks
   on the Bearer token.
-- **Log redaction.** Authorization headers, API keys, passwords, tokens,
-  secrets, and provider credentials are replaced with `[REDACTED]` in
-  all log output.
+- **Log redaction.** Every line of the log, at every level and whatever
+  wrote it, is held to one rule as it is written: what a header, a field, a
+  parameter of an address or a variable names as a credential (`Authorization`,
+  a token, a signature, a key, a password) is `[REDACTED]`. An address keeps its
+  path and its other parameters. The audit's entries are held to the same rule.
 - **No credential exposure.** The browser never receives Pi credentials,
   provider secrets, or unrestricted filesystem access.
 - **Library root confinement.** File access is restricted to configured

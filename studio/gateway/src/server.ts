@@ -54,7 +54,7 @@ import { chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, u
 import { Socket } from "node:net";
 import { registerOpenApiRoute } from "./contract/index.js";
 import { registerErrorHandler } from "./errors/middleware.js";
-import { configureLogging, gatewayLoggerOptions } from "./logging/index.js";
+import { gatewayLoggerOptions } from "./logging/index.js";
 import { createAuthMiddleware, createCredentialMatcher } from "./auth/middleware.js";
 import { createLibrarySigner } from "./auth/library-signature.js";
 import { registerLibraryMount } from "./routes/library.js";
@@ -131,6 +131,8 @@ export interface GatewayOptions {
    * agent's extension: tests give fake ones (ADR-0085).
    */
   toolsExtension?: string;
+  /** Where the log is written, in place of the process's output: tests read it. */
+  logTo?: { write(line: string): void };
   /** Where the previews of what a search found are kept, in place of the engine's own cache: tests give a folder of theirs. */
   previewsDir?: string;
 }
@@ -163,9 +165,8 @@ export async function createGateway(
 
   const app = Fastify({
     bodyLimit: DEFAULT_BODY_LIMIT,
-    // Built in logging/index.ts, which also keeps a `?token=` value out of
-    // every logged URL (avg-qr4.3 final review, I2).
-    logger: gatewayLoggerOptions(config.logging),
+    // Built in logging/index.ts, which holds every line to one rule: no credential in it, at any level.
+    logger: { ...gatewayLoggerOptions(config.logging), ...(options.logTo ? { stream: options.logTo } : {}) },
     // Trust only loopback proxies by default
     trustProxy: config.host === "127.0.0.1" || config.host === "::1" || config.host === "localhost",
   });
@@ -218,9 +219,6 @@ export async function createGateway(
     // file's revision, its time, or which bytes of it a range brought.
     exposedHeaders: [...EXPOSED_HEADERS],
   });
-
-  // ── Logging ──────────────────────────────────────────────────────────────
-  configureLogging(app, config.logging);
 
   // ── Auth ─────────────────────────────────────────────────────────────────
   // Every request defaults to "agent" (avg-qr4.3): a route registered on a
