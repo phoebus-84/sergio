@@ -6,7 +6,7 @@
 // It reads text, and does not see: a program after a pipe or another command
 // inside a string (`cat x | ffmpeg`, `cd y && ffmpeg`), one put together from
 // pieces, process.env under another name (`const e = process.env; e.FFMPEG_PATH`),
-// a file of another kind (a job's YAML, a Dockerfile), or what a comment's line
+// Windows' `ffmpeg.cmd`, a file of another kind (a job's YAML, a Dockerfile), or what a comment's line
 // also runs. A test of behaviour is ffmpeg-named.test.mjs, one call site a part.
 import { test } from "node:test";
 import assert from "node:assert/strict";

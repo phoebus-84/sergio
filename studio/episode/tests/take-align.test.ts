@@ -242,8 +242,8 @@ describe("alignTake with ElevenLabs", () => {
     };
     const paidAlign = async (asked: number[] = []) => alignTake(dir(), { take: "light", language: "en", provider: "elevenlabs", elevenlabs: { apiKey: "sk_test", baseUrl, pay: async (minutes, call) => { asked.push(minutes); return call(); } } });
 
-    it.each(["a WAV recorded as 3 s of 5", "an MP3 whose rate falls, reckoned at a third of its sound"])("is refused, unpaid, where the take is recorded shorter than its sound, whose last words would all be put at its end: %s", async (which) => {
-      if (which.startsWith("a WAV")) lyingTake(5, 3, 5); else reckonedTake("160k", "32k");
+    it.each(["a WAV recorded as 3 s of 5", "a WAV recorded 0.2 s short", "an MP3 whose rate falls, reckoned at a third of its sound"])("is refused, unpaid, where the take is recorded shorter than its sound, whose last words would all be put at its end: %s", async (which) => {
+      if (which.startsWith("a WAV")) lyingTake(5, which.includes("0.2") ? 4.8 : 3, 5); else reckonedTake("160k", "32k");
       answers(3.6);
       const before = readFileSync(at("artifacts/narration/takes.json"), "utf-8");
       const asked: number[] = [];
