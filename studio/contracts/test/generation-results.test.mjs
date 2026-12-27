@@ -17,6 +17,7 @@ import { RecordNotKept, putWithRecord } from "../src/guarded-write.mjs";
 import { FilesBusyError, withLibraryLocks, withNameHeld } from "../src/file-locks.mjs";
 import { runName } from "../src/generation-assets.mjs";
 import { chooseResult, dropStep, finishStep, readSteps, resultsOfRun, undoStep, whyNot } from "../src/generation-results.mjs";
+import { validateGenerations } from "../src/generations.mjs";
 import { isJournalEvent } from "../src/journal-answers.mjs";
 import { buildJournalEvent, parseJournal, ulid } from "../src/journal.mjs";
 import { placeIn } from "../src/file-place.mjs";
@@ -733,4 +734,14 @@ test("files given twice, or a record of the engine's, are refused before anythin
   assert.equal((await changeTogether(history, [{ path: "a.txt", put: { content } }, { path: "journal/events.jsonl", put: { content } }])).outcome, "record");
   assert.equal((await changeTogether(history, [{ path: "a.txt", put: { content } }, { path: "../../b.txt", put: { content } }])).outcome, "outside");
   assert.equal(existsSync(path.join(dir, "a.txt")), false);
+});
+
+test("a run whose end no line says reads on the schema as one that says it: `afterStop` is optional, and so is the line of a step finished", async () => {
+  const read = async (name) => JSON.parse(await readFile(new URL(`../fixtures/generations/${name}.json`, import.meta.url), "utf-8"));
+  const { Generations: [page] } = await read("valid");
+  const told = page.generations.filter((one) => one.afterStop);
+  assert.equal(told.length, 1);
+  assert.deepEqual(validateGenerations("Generations", page), []);
+  // As an engine before it answered.
+  assert.deepEqual(validateGenerations("Generations", { ...page, generations: page.generations.map(({ afterStop: _, ...one }) => one) }), []);
 });

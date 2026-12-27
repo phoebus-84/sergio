@@ -61,7 +61,7 @@ place is told by the file's bytes, as before.
   nothing written since is lost. The refusal says which file, and what changed it (`changedBy`: the step, who and when),
   or that the unit's history does not say it. It is the same of a choice, and of a step to finish.
 - **Two lines say what a step is**, after those of its files: `result-chosen` and `step-undone`. A third, `step-dropped`, says
-  that one left undone was given up, and by whom. A fourth, `step-finished`, says that one was made whole after a stop, and by whom (#430).
+  that one left undone was given up, and by whom.
 - **A run may make several results** where its tool can: `pva_generate_image` takes `count`, up to
   four. Each is a draw of its own, with its reservation, its record and its seed, and fails alone. `GET /api/tools`
   says it of each tool (`several`), null for one that makes one.
@@ -172,3 +172,14 @@ where the takes' document or a line's synthesis record should be held the proces
 The codes are those a client knew. **Left**: the history's copies (`copyFile`: a content kept, or made ready) follow a look at the file, and
 wait if it became a pipe in between; and the other readers of a unit's files open them by their path, the takes' document in an audio edit, a take's
 verification, a face's timeline and a series' build among them; a reader that cannot wait has `readRegularFileSync` for it. They are listed in issue 378.
+
+## Amendment: a step finished after a stop is said to be (2026-12-27)
+
+A step a process was stopped in, once finished, had the lines of its files, as whoever began it, and nothing that said it was finished:
+the run it belonged to had no end, and its generation read `unknown` for ever beside the picture it had made (#430). A fourth line says what a
+step is, `step-finished`: that it was made whole after a stop, when, and who finished it, under the step's own id. It is written once, by whoever
+finishes, and is no state of the unit's: the step is undone as any other.
+
+The listing reads a run with no end as made, asset by asset, where the asset is there whole and nothing of the run is left to finish; it says so (`afterStop`),
+with who finished it and how many results were asked. Working that out from the files' lines alone was the other way: it mends the journals written before, and is kept for
+them, but cannot say who finished the step, nor when. So both: the line where there is one, and the files' lines where there is none, `by` being null.
