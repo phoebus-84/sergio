@@ -24,7 +24,7 @@ plugin/hooks/
 !.env.example
 *.token
 .gateway-token
-.operator-key
+.operator-key*
 agent-choice.json
 
 # Beads runtime locks (the database itself is tracked).

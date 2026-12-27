@@ -43,6 +43,8 @@ import { sayLeftFreeing } from "@studio/contracts/src/unit-space.mjs";
 import { registerArchiveRoutes } from "./routes/archives.js";
 import { Previews, previewsDir } from "./previews/previews.js";
 import { registerModelRoutes } from "./routes/models.js";
+import { keyReplacedSaid, noticeKey } from "@studio/runtime";
+import { registerPersonRoutes } from "./routes/person.js";
 import { registerToolRunRoutes } from "./routes/tool-runs.js";
 import { registerGenerationRoutes } from "./routes/generations.js";
 import { moneyOfRun } from "./generations/spends.js";
@@ -50,7 +52,7 @@ import { ToolRuns } from "./tools/tool-runs.js";
 import { RunChoiceFile, runChoiceFilePath } from "./rpc/run-choice.js";
 import { SessionFeed, SessionRecord, unitKeyOf } from "./agent/session-record.js";
 import * as path from "node:path";
-import { chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { Socket } from "node:net";
 import { registerOpenApiRoute } from "./contract/index.js";
 import { registerErrorHandler } from "./errors/middleware.js";
@@ -260,7 +262,15 @@ export async function createGateway(
     // entry, not by where a link there leads: a write renames a file over it.
     { what: "agent choice file", file: runChoiceFilePath(config.agentChoiceFile, operatorKeyFile), entry: true },
   ]);
+  const keyMade = !existsSync(operatorKeyFile);
   const operatorKey = resolveOperatorKey(operatorKeyFile);
+  // Another key than this studio had: what was decided with that one does not count, which is said, and nothing waits for it.
+  try {
+    const replaced = noticeKey({ root: libraryRoot, keyFile: operatorKeyFile, key: operatorKey, made: keyMade });
+    if (replaced) app.log.warn(keyReplacedSaid(replaced));
+  } catch (error) {
+    app.log.warn(`whether the operator key is the one there was could not be told: ${(error as Error).message}`);
+  }
   const authMiddleware = createAuthMiddleware(token, operatorKey, config.token.allowDevToken);
 
   const PUBLIC_PATHS = new Set(["/health", "/openapi.json", "/ws"]);
@@ -595,6 +605,8 @@ export async function createGateway(
   const space = registerSpaceRoutes(app, { root: libraryRoot });
   // The models the studio can reach, whoever runs them (ADR-0091).
   registerModelRoutes(app, { root: libraryRoot });
+  // Who this copy's person is (ADR-0127).
+  registerPersonRoutes(app, { keyFile: operatorKeyFile, operatorKey });
   // The archives a person can search (ADR-0109).
   registerArchiveRoutes(app, { envFile: keysEnvFile });
   registerOpenApiRoute(app);

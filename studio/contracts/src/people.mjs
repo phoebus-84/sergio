@@ -30,7 +30,7 @@ import schema from "../schemas/v1alpha1/people.schema.json" with { type: "json" 
 import { engineFolderSync, makeEngineFolderSync } from "./engine-folder-now.mjs";
 import { PEOPLE_DIR } from "./engine-records.mjs";
 import { placeOfKey } from "./operator-key.mjs";
-import { isPersonKey, personKeyOf, verifyAs, whyNoPersonKeys } from "./person-key.mjs";
+import { isPersonKey, personKeyOf, signAs, verifyAs, whyNoPersonKeys } from "./person-key.mjs";
 import { SIGNED_FIELDS, canonicalJson, verifyReceipt } from "./receipt.mjs";
 import { temporaryFor } from "./write-temporary.mjs";
 
@@ -43,12 +43,18 @@ const MOST = { list: 1 << 20, decisions: 32 << 20, accepted: 16 << 20 };
 
 /** The kind each document is signed as (person-key.mjs). */
 export const SIGNED_AS = Object.freeze({ PeopleList: "people-list", VouchedDecisions: "vouched-decisions", LeftDecisions: "left-decisions" });
-export const PEOPLE_DEFINITIONS = Object.freeze([...Object.keys(SIGNED_AS), "AcceptedLists"]);
+export const PEOPLE_DEFINITIONS = Object.freeze([...Object.keys(SIGNED_AS), "AcceptedLists", "PersonHere", "PersonChange", "PersonRecord"]);
 
 const ajv = new Ajv2020({ allErrors: false, strict: true, ownProperties: true });
 addFormats(ajv);
 ajv.addSchema(schema);
 
+/** Each route's answer, by the definition that describes it. */
+export const PERSON_ROUTES = Object.freeze({ "GET /api/person": "PersonHere", "PUT /api/person": "PersonHere" });
+
+const NO_NAME = "a name that cannot be shown";
+/** Whether a text can be shown as somebody's name: something is seen of it, and nothing in it turns what is around it. */
+const isName = (name) => !/\p{C}/u.test(name) && name.trim() !== "";
 const nameFolded = (name) => name.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ").trim();
 
 /** Problems of a document, as `{ code, path, message }`; none when it is the `definition` named, its signature aside. */
@@ -56,6 +62,7 @@ export function validatePeople(definition, doc) {
   if (!PEOPLE_DEFINITIONS.includes(definition)) throw new Error(`"${definition}" is not a definition of the people: one of ${PEOPLE_DEFINITIONS.join(", ")}`);
   const validate = ajv.getSchema(`${schema.$id}#/$defs/${definition}`);
   if (!validate(doc)) return validate.errors.map((e) => ({ code: e.keyword, path: `$${e.instancePath}`, message: e.message ?? e.keyword }));
+  if (["PersonHere", "PersonChange", "PersonRecord"].includes(definition)) return doc.name === null || isName(doc.name) ? [] : [{ code: "name", path: "$/name", message: NO_NAME }];
   const lists = definition === "PeopleList" ? [[doc, "$"]] : definition === "AcceptedLists" ? doc.accepted.map(({ list }, i) => [list, `$/accepted/${i}/list`]) : [];
   return lists.flatMap(([list, at]) => problemsOfList(list, at));
 }
@@ -68,7 +75,7 @@ function problemsOfList({ owner, people }, at) {
   const names = new Set();
   people.forEach(({ key, name }, i) => {
     const folded = nameFolded(name);
-    if (/\p{C}/u.test(name) || folded === "") say("name", `/people/${i}/name`, "a name that cannot be shown");
+    if (!isName(name)) say("name", `/people/${i}/name`, NO_NAME);
     if (keys.has(key)) say("key-twice", `/people/${i}/key`, "a person is in it twice");
     if (names.has(folded)) say("names-alike", `/people/${i}/name`, "two people have names that are alike");
     keys.add(key);
@@ -137,7 +144,7 @@ function read(folder, name, definition, most, by) {
     const why = whyNoPersonKeys();
     if (why) return { problem: why };
     if (!isSigned(doc, by ?? doc.owner)) return { problem: "its signature is not of whoever it says signed it" };
-  } else if (!whyNoPersonKeys() && doc.accepted.some(({ list }) => !isSigned(list, list.owner))) return { problem: "a list in it is not signed by its owner" };
+  } else if (definition === "AcceptedLists" && !whyNoPersonKeys() && doc.accepted.some(({ list }) => !isSigned(list, list.owner))) return { problem: "a list in it is not signed by its owner" };
   if (good.size >= MOST_GOOD) good.delete(good.keys().next().value);
   good.set(known, doc);
   return { doc };
@@ -161,6 +168,35 @@ function readIn(level, names, definition, most, by) {
 export function acceptedBeside(key) {
   const place = placeOfKey(key);
   return place === null ? null : `${place}.people.json`;
+}
+
+/** What is kept of this copy's person beside the operator key's file, or null when there is nothing that can be used. */
+export const personBeside = (keyFile) => read(path.dirname(keyFile), `${path.basename(keyFile)}.person.json`, "PersonRecord", MOST.list)?.doc ?? null;
+/** Keep it there. */
+export function keepPerson(keyFile, { key, name, replaced }) {
+  put(path.dirname(keyFile), `${path.basename(keyFile)}.person.json`, { apiVersion: "studio.video/v1alpha1", kind: "PersonRecord", key, name, replaced });
+}
+
+/**
+ * Say, signed by whoever holds `key`, that these decisions are theirs, each
+ * `{ unit, where, record }`, on their own copy (`list` null): beside those they said
+ * so of before. Answers how many were not said yet; writes nothing when none.
+ */
+export function vouchFor(root, folder, key, decisions, at = new Date().toISOString()) {
+  const by = personKeyOf(key);
+  const before = readIn(path.join(root, folder), ["vouched", `${by}.json`], "VouchedDecisions", MOST.decisions, by);
+  // What cannot be read is not written over: somebody looks at it first.
+  if (before?.problem) throw new Error(`${folder}/${PEOPLE_DIR}/vouched/${by}.json cannot be added to: ${before.problem}`);
+  const said = before?.doc?.decisions ?? [];
+  const known = new Set(said.map(({ sha256: hash, unit }) => `${hash} ${unit}`));
+  const added = decisions.map(({ unit, where, record }) => ({ unit, where, sha256: decisionHash(record) })).filter(({ sha256: hash, unit }) => {
+    const entry = `${hash} ${unit}`;
+    return !known.has(entry) && known.add(entry);
+  });
+  if (added.length === 0) return 0;
+  const doc = { apiVersion: "studio.video/v1alpha1", kind: "VouchedDecisions", list: before?.doc?.list ?? null, by, at, decisions: [...said, ...added] };
+  put(makeEngineFolderSync(path.join(root, folder), PEOPLE_DIR, "vouched"), `${by}.json`, { ...doc, signature: signAs(key, SIGNED_AS.VouchedDecisions, doc) });
+  return added.length;
 }
 
 /** Write a document whole: to a file beside it, then renamed over it. */

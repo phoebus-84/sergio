@@ -58,6 +58,7 @@ ADR-0090).
 | `level-files.schema.json` | What the gateway answers about the files of a channel, a series and an episode: their listing, a file made, uploaded, moved, written, deleted, its earlier states and their restore, the older `…/file/*` reads and writes, and an episode's assets (#191); `validateLevelFiles` and `LEVEL_FILES_ROUTES` in `src/level-files.mjs` |
 | `media-meaning.schema.json` | What the tools that search, by meaning, the media an episode or a film can use answer in `details`, and how they refuse (ADR-0087); `validateMeaningAnswer` and `MEANING_TOOLS` in `src/media-meaning.mjs` |
 | `model-profile.schema.json` | What a model is, whoever runs it: what it takes and makes, its parameters, its price, where it runs; a kind of work one is asked for (ADR-0092); and the list of both, with the question it is asked (ADR-0091); `validateModelProfile` in `src/model-profile.mjs` |
+| `people.schema.json` | Whose decisions count in a channel that several people decide in (ADR-0127): its list, what each vouches for, what is kept of who left, the lists accepted; this copy's person, as `GET` and `PUT /api/person` answer; `Decider`, whose a decision is, in other answers. `peopleOf`, the one judge of a person's decision, `validatePeople` and `PERSON_ROUTES` in `src/people.mjs` |
 | `archives.schema.json` | The archives of media and of stills a person can search, as `GET /api/archives` lists them; the `details` of the two tools that search them, each result with its preview's address at the gateway, and how a preview is refused (ADR-0109); `validateArchives`, `ARCHIVE_ROUTES`, `ARCHIVE_TOOLS` and `PREVIEW_PREFIX` in `src/archives.mjs` |
 | `research.schema.json` | What informs a production and does not end up in it (ADR-0095): `ResearchSource`, `ReferencePicture`, the citations of a text, and the answers of `GET …/research/sources` and `…/research/references`; `validateResearch` in `src/research.mjs` |
 | `production-answers.schema.json` | What the gateway answers about where a unit's stages stand (`GET …/status`), a claim and its completion (`…/claim`, `…/complete`), a gate's decision (`…/approve`, `…/reject`), the takes (`GET …/takes`) and a selection (`…/select`), and how they refuse when the runtime does (#195); `validateProductionAnswer` and `PRODUCTION_ROUTES` in `src/production-answers.mjs` |
@@ -351,6 +352,15 @@ the `previewUrl` it had, and the `details` of `pva_search_media` have `leftOut`.
 library file's is, by the same recipe: its path begins with `/library/`, and no folder of the library has it. A
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
+
+**NEXT** (ADR-0127) has whose decisions count in a channel that several people decide in, and this copy's person.
+`people.schema.json` is new, with `GET` and `PUT /api/person`. An answer may say whose a decision is, `who`: a stage's
+`review`, a chosen take, an answer to a review in the lists of what waits and in `review.answered`. A `GateReview`, a
+`TakeSelected` and a `StageLeased` may have `by` and `sig`. **What breaks for a client**, the schemas being closed: a
+validator of an earlier version refuses an answer or a line that has them. None has, in a channel that is not shared, and
+nothing shares one yet. In `src/`: `peopleOf` (`people.mjs`) judges a person's decision, and each reader takes it as
+`people` beside the `key` it had; `person-key.mjs` says by `whyNoPersonKeys` when the runtime cannot be used for them, and
+its functions then throw `NoPersonKeys`. `fixtures/signed-bytes.json` has the bytes that are signed, for other programs.
 
 **0.42.0** (ADR-0080, ADR-0121) has a journal say which files a take left as they were. A `stage-completed` and a `take-selected`
 line may have `left` (`StageCompleted`, `TakeSelected`, `execution-event.schema.json`): a person's files and records of the
@@ -815,7 +825,8 @@ public one, the person's id, for an operator key of 43 characters of base64url t
 spell 32 bytes, with more than 10 different ones among them; `signAs(operatorKey, kind, doc)` signs a document whole,
 and `verifyAs(personKey, kind, doc, signature)` checks it with the id alone, and never
 throws. It says which key signed, not whose it is, whether it is trusted, or when.
-Another operator key is another person. Nothing in the engine signs with it yet.
+Another operator key is another person. A runtime that cannot do it (Bun before 1.4.5) is
+refused by a sentence, `whyNoPersonKeys`, and gives no key.
 
 Validators return `{code, path, message}[]`. Instantiation throws on invalid
 bundles or episode identities. Bundle validity alone does not prove its unfilled

@@ -2301,13 +2301,25 @@ the operator key file, so treat that file the way you would treat a password.
   downgrade an unauthenticated gateway caller gets. `vpr reject` of a stage
   under human review is refused (`reasonCode: "operator"`), records nothing
   and exits non-zero (#210): a rejection is not a request to approve.
-- **Rotation:** stop the gateway, delete the key file, start the gateway
-  again, and paste the new key into the studio. This is not a maintenance
-  no-op: every existing signed human decision on every episode now reads
-  `does not verify` and must be re-granted. That is intended — the whole
-  point of signing is that deleting the key is exactly as consequential as it
-  looks. (`unsigned` is a different reason: it is what pre-v2 legacy records,
-  written before approvals were signed, read under any key.)
+- **Another key:** `vpr person replace-key --library <path>` makes a new one and
+  carries over what you decided with the one before, in every channel and film,
+  and says how many decisions that was (ADR-0127); `--dry-run` says it and writes
+  nothing. Start the gateway again and paste the new key into the studio. The key
+  before stays beside the new one, as `.operator-key.replaced-<when>`. Asked
+  again, it replaces nothing and carries over what the key before signed since;
+  `--again` replaces it once more. What is carried over is all that the key
+  before shows: if somebody else had it, look at what was approved.
+- **A key that was deleted, or replaced by another program:** the gateway starts,
+  makes one where there is none, and says how many decisions do not count any
+  more, in its log and by `GET /api/person`: each reads `does not verify`, and a
+  stage approved waits again. If you still have the key before, `vpr person
+  replace-key --old-key-file <file> --library <path>` carries them over.
+  (`unsigned` is a different reason: it is what pre-v2 legacy records, written
+  before approvals were signed, read under any key.)
+- **Who you are:** `vpr person` says your public key, made from the operator key,
+  and `vpr person name <name>` what you are called. An operator key you typed
+  yourself gives none, nor does a gateway run by Bun before 1.4.5; the studio
+  works as before without it.
 - **The limit this does not close:** the key is a file, not a hardware
   secret. Anything running as your own user — a script, another agent, a
   compromised dependency — can read it and sign as you (avg-qr4.8 tracks

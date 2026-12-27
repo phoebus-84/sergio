@@ -98,6 +98,7 @@ const APART: Record<string, readonly [string, string]> = {
   "runtime/src/cli.ts": ["the command line's: the pairings Sergio ships", "writeFileSync"],
   "runtime/src/execution/takes.ts": ["the engine's store of takes, and a copy beside its place before it is asked for (putMade)", "copyFile×2 rename rm×3"],
   "runtime/src/media-remote.ts": ["the command line's: a channel's media", "createWriteStream linkSync rmSync×2 symlinkSync"],
+  "runtime/src/person.ts": ["the operator key, and the one before it: beside it, outside the library", "copyFileSync renameSync rmSync writeFileSync"],
   "runtime/src/ports/file-lock.ts": ["a lock", "unlink×2 writeFile×3"],
   "runtime/src/ports/filesystem.ts": ["the port a new workspace is made by, from the command line, in a folder the route that asks for it has asked for", "rmSync×2 writeFileSync"],
   "runtime/src/references.ts": ["the command line's: a signed reference", "writeFileSync×2"],
@@ -155,6 +156,7 @@ const QUIET = [
   "gateway/src/server.ts",
   "gateway/src/workspace/create-units.ts",
   "runtime/src/execution/takes.ts",
+  "runtime/src/person.ts",
   "runtime/src/ports/file-lock.ts",
   "runtime/src/sheet-review.ts",
 ];

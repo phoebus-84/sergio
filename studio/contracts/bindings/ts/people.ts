@@ -89,3 +89,36 @@ export interface Decider {
   /** What the list calls them. */
   name?: string;
 }
+
+export interface KeyReplaced {
+  /** When it was noticed. */
+  at: string;
+  /** How many decisions of the library do not verify now. */
+  decisions: number;
+  /** Whether there may be more: not all of a large library is read for it. */
+  more: boolean;
+}
+
+export interface PersonHere {
+  /** Who they are; null when a person's key cannot be made here, and `why` says so. */
+  key: PersonKey | null;
+  /** What they call themselves; null when they have not said. */
+  name: string | null;
+  /** Why there is no key: a sentence to show. The studio works without one as it did. */
+  why?: string;
+  replaced: KeyReplaced | null;
+}
+
+export interface PersonChange {
+  /** What they call themselves; null when they have not said. */
+  name: string | null;
+}
+
+export interface PersonRecord {
+  apiVersion: "studio.video/v1alpha1";
+  kind: "PersonRecord";
+  key: PersonKey | null;
+  /** What they call themselves; null when they have not said. */
+  name: string | null;
+  replaced: KeyReplaced | null;
+}

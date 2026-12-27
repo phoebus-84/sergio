@@ -318,6 +318,159 @@
           "description": "What the list calls them."
         }
       }
+    },
+    "KeyReplaced": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "decisions",
+        "more"
+      ],
+      "description": "The operator key is another than the one this studio had, and decisions made with that one do not count any more, until they are carried over (`vpr person replace-key --old-key-file`) or made again.",
+      "properties": {
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When it was noticed."
+        },
+        "decisions": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many decisions of the library do not verify now."
+        },
+        "more": {
+          "type": "boolean",
+          "description": "Whether there may be more: not all of a large library is read for it."
+        }
+      }
+    },
+    "PersonHere": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "name",
+        "replaced"
+      ],
+      "description": "GET and PUT /api/person: the person of this copy, by their operator key. Theirs alone to change; either credential reads it.",
+      "properties": {
+        "key": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/PersonKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who they are; null when a person's key cannot be made here, and `why` says so."
+        },
+        "name": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What they call themselves; null when they have not said."
+        },
+        "why": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why there is no key: a sentence to show. The studio works without one as it did."
+        },
+        "replaced": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/KeyReplaced"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "PersonChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "description": "The body of PUT /api/person.",
+      "properties": {
+        "name": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What they call themselves; null when they have not said."
+        }
+      }
+    },
+    "PersonRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "apiVersion",
+        "kind",
+        "key",
+        "name",
+        "replaced"
+      ],
+      "description": "What is kept of this copy's person beside the operator key, never in a library: whose key it was when the studio last started, so that another is noticed.",
+      "properties": {
+        "apiVersion": {
+          "const": "studio.video/v1alpha1"
+        },
+        "kind": {
+          "const": "PersonRecord"
+        },
+        "key": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/PersonKey"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What they call themselves; null when they have not said."
+        },
+        "replaced": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/KeyReplaced"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
     }
   }
 }

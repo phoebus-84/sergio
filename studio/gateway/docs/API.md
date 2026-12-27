@@ -1695,6 +1695,30 @@ no listing of a unit's files offers it, and the `workspace` channel's
 The web studio's agent bar posts to `/api/intent`, which no gateway mounts
 (nor `/api/ui/pending` and `/api/ui/respond`): they answer 404.
 
+### This copy's person (authenticated)
+
+A person is a public key, made from their operator key (ADR-0121), and what they
+call themselves (ADR-0127). In `people.schema.json`, held with `validatePeople`.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /api/person` | — | `200 PersonHere` |
+| `PUT /api/person` (operator only) | `PersonChange`: `{ name }`, 1 to 80 characters or `null` | `200 PersonHere` |
+
+- `{ key, name, replaced, why? }`. `key` is who they are; `null` with `why`, a sentence
+  to show, where none can be made: an operator key somebody set by hand, or a runtime
+  that lacks what it needs. The studio then works as it did without one.
+- **`replaced`** is `null`, or `{ at, decisions, more }`: the operator key is another
+  than this studio had, and that many decisions of the library do not count with it.
+  `more` says that there may be others: at most 500 units and 64 MB are read, when the
+  gateway starts. It stays until they count again: `vpr person replace-key
+  --old-key-file <file>` carries over what the key before shows, or a person decides
+  again. The gateway says the same in its log.
+- The same `PUT` with the gateway's token is refused `403 OPERATOR_REQUIRED`.
+- In a channel that several people decide in, a stage's `review`, a take's `selected`
+  and a waiting stage's `rejection` have `who`: `{ standing, permits, by?, name? }`. No
+  channel can be shared yet.
+
 ### The agent's model and effort (authenticated)
 
 The studio chooses one model and one effort level for the gateway's agent,

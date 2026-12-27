@@ -1,12 +1,14 @@
 // Type declarations for whose decisions count (ADR-0127).
 // The documents' types are generated from the schema into bindings/ts/people.ts.
-import type { Decider, PeopleList } from "../bindings/ts/people.ts";
+import type { Decider, KeyReplaced, PeopleList, PersonChange, PersonHere, PersonRecord } from "../bindings/ts/people.ts";
 
 /** Whose a decision is, as a client is told it. */
-export type { Decider, PeopleList };
+export type { Decider, KeyReplaced, PeopleList, PersonChange, PersonHere, PersonRecord };
+/** Each route's answer, by the definition that describes it. */
+export declare const PERSON_ROUTES: Readonly<Record<"GET /api/person" | "PUT /api/person", "PersonHere">>;
 export declare const PEOPLE_DIR: ".people";
 export declare const SIGNED_AS: Readonly<{ PeopleList: "people-list"; VouchedDecisions: "vouched-decisions"; LeftDecisions: "left-decisions" }>;
-export type PeopleDefinition = "PeopleList" | "VouchedDecisions" | "LeftDecisions" | "AcceptedLists";
+export type PeopleDefinition = "PeopleList" | "VouchedDecisions" | "LeftDecisions" | "AcceptedLists" | "PersonHere" | "PersonChange" | "PersonRecord";
 export declare const PEOPLE_DEFINITIONS: readonly PeopleDefinition[];
 /** Problems of a document; none when it is the `definition` named, its signature aside. */
 export declare function validatePeople(definition: PeopleDefinition, doc: unknown): { code: string; path: string; message: string }[];
@@ -44,3 +46,10 @@ export declare function decisionBody(record: object, signed: { list: string; by:
 export declare function decisionHash(record: object): string;
 /** A document without its signature: what is signed of it. */
 export declare function unsigned<T extends { signature?: unknown }>(doc: T): Omit<T, "signature">;
+
+/** What is kept of this copy's person beside the operator key's file; null when there is nothing that can be used. */
+export declare function personBeside(keyFile: string): PersonRecord | null;
+/** Keep it there. */
+export declare function keepPerson(keyFile: string, person: Pick<PersonRecord, "key" | "name" | "replaced">): void;
+/** Say, signed by whoever holds `key`, that these decisions are theirs: how many were not said yet. */
+export declare function vouchFor(root: string, folder: string, key: string, decisions: readonly { unit: string; where: string; record: object }[], at?: string): number;

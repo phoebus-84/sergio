@@ -1,0 +1,147 @@
+[
+  {
+    "definition": "PeopleList",
+    "base": 0,
+    "name": "a field nobody knows",
+    "code": "additionalProperties",
+    "patch": [
+      {
+        "op": "add",
+        "path": "/more",
+        "value": 1
+      }
+    ]
+  },
+  {
+    "definition": "PeopleList",
+    "base": 0,
+    "name": "an owner who is not trusted",
+    "code": "owner",
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/people/0/standing",
+        "value": "left"
+      }
+    ]
+  },
+  {
+    "definition": "PeopleList",
+    "base": 0,
+    "name": "two names alike",
+    "code": "names-alike",
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/people/1/name",
+        "value": "ADA"
+      }
+    ]
+  },
+  {
+    "definition": "PeopleList",
+    "base": 0,
+    "name": "a key that is none",
+    "code": "pattern",
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/people/1/key",
+        "value": "short"
+      }
+    ]
+  },
+  {
+    "definition": "PeopleList",
+    "base": 0,
+    "name": "a revision of none",
+    "code": "minimum",
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/revision",
+        "value": 0
+      }
+    ]
+  },
+  {
+    "definition": "VouchedDecisions",
+    "base": 0,
+    "name": "a decision of no unit",
+    "code": "pattern",
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/decisions/0/unit",
+        "value": "one"
+      }
+    ]
+  },
+  {
+    "definition": "LeftDecisions",
+    "base": 0,
+    "name": "of nobody",
+    "code": "required",
+    "patch": [
+      {
+        "op": "remove",
+        "path": "/of"
+      }
+    ]
+  },
+  {
+    "definition": "AcceptedLists",
+    "base": 0,
+    "name": "a folder that leads elsewhere",
+    "code": "pattern",
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/accepted/0/folders/0",
+        "value": "../harbour"
+      }
+    ]
+  },
+  {
+    "definition": "PersonHere",
+    "base": 0,
+    "name": "a count of none",
+    "code": "oneOf",
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/replaced",
+        "value": {
+          "at": "2026-01-01T00:00:00.000Z",
+          "decisions": 0,
+          "more": false
+        }
+      }
+    ]
+  },
+  {
+    "definition": "PersonChange",
+    "base": 0,
+    "name": "a name that cannot be shown",
+    "code": "name",
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/name",
+        "value": "a\nb"
+      }
+    ]
+  },
+  {
+    "definition": "PersonRecord",
+    "base": 0,
+    "name": "with no kind",
+    "code": "required",
+    "patch": [
+      {
+        "op": "remove",
+        "path": "/kind"
+      }
+    ]
+  }
+]
