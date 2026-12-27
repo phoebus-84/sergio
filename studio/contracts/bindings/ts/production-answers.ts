@@ -16,10 +16,10 @@ export type StageReasonCode = "dependencies" | "attendance" | "review" | "budget
 
 export interface BudgetRefusal {
   /** `BUDGET_EXHAUSTED`: it is used up. `BUDGET_UNREADABLE`: a file that says what may be spent, or what was, is there and cannot be read; a person has to mend it, and asking again changes nothing. */
-  code: string;
+  code: "BUDGET_EXHAUSTED" | "BUDGET_UNREADABLE";
   /** Of a `BUDGET_UNREADABLE`: whose file it is. It may be a level above the unit, whose own files are then fine. */
   level?: "episode" | "series" | "channel" | "shot" | "scene" | "film" | "library";
-  /** And which, by its path inside the library. */
+  /** And which, by its path inside the library: never an absolute one, nor one that leads out of it. */
   file?: string;
 }
 

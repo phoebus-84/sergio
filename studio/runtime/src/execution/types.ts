@@ -120,7 +120,7 @@ export interface Reservation {
  */
 export interface BudgetRefusal {
   /** `BUDGET_EXHAUSTED`: it is used up. `BUDGET_UNREADABLE`: a file it is told by cannot be read, and a person has to mend it. */
-  code: string;
+  code: "BUDGET_EXHAUSTED" | "BUDGET_UNREADABLE";
   /** Of a `BUDGET_UNREADABLE`: whose file it is, which may be a level above the unit. */
   level?: BudgetLevel | "library";
   /** And which, by its path inside the library. */
@@ -139,7 +139,7 @@ export interface BudgetRefusal {
  * paid capability once the episode's budget is used up.
  */
 export interface BudgetGuard {
-  maySpend(stage: ResolvedStage, ctx: DispatchContext): Promise<Result<Reservation, BudgetRefusal & { message: string }>>;
+  maySpend(stage: ResolvedStage, ctx: DispatchContext): Promise<Result<Reservation, Omit<BudgetRefusal, "code"> & { code: string; message: string }>>;
 }
 
 /**

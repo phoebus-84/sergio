@@ -123,11 +123,11 @@ export declare const BUDGET_UNAVAILABLE: "BUDGET_UNAVAILABLE";
 /** A file that says what may be spent, or what was, is there and cannot be read. Its message holds no path of the machine. */
 export declare class BudgetUnreadable extends Error {
   code: "BUDGET_UNREADABLE";
-  /** The level whose file it is. */
-  level: BudgetFileAtFault["level"];
+  /** The level whose file it is; absent, as the two below, when who read a ledger did not say which library it is of. */
+  level?: BudgetFileAtFault["level"];
   /** Its path inside the library. */
-  file: string;
-  details: BudgetFileAtFault;
+  file?: string;
+  details?: BudgetFileAtFault;
 }
 /** Take what was spent before the ledger into the journal of the unit at `episodeDir`, where that is not done; with `always`, that there was nothing too. At once. Throws when the file cannot be read. */
 export declare function carryOlder(episodeDir: string, episode: EpisodeRef, options?: { always?: boolean }): void;
@@ -143,18 +143,20 @@ export declare function resolveBudgetEnvelope(
 export declare function budgetLedgerDir(root: string, ref: EpisodeRef, from?: BudgetLevel | null): string;
 
 /** What `assets/manifest.json` says was spent before the ledger; null for nothing. Throws when the file is there and cannot be read. Asked until the journal says it (`spend-carried`, or `older` on the first reservation). */
-export declare function readLegacySpend(episodeDir: string): Promise<LegacySpend | null>;
+export declare function readLegacySpend(episodeDir: string, opts?: { root?: string }): Promise<LegacySpend | null>;
 export declare function deriveBudget(
   events: JournalEvent[],
   opts?: { envelope?: BudgetEnvelope | null; legacy?: LegacySpend | null },
 ): BudgetState;
-export declare function readBudget(episodeDir: string, opts?: { envelope?: BudgetEnvelope | null }): Promise<BudgetState>;
+export declare function readBudget(episodeDir: string, opts?: { envelope?: BudgetEnvelope | null; /** The library the ledger is of: what names a file of it that cannot be read. */ root?: string }): Promise<BudgetState>;
 
 /** A spend's ModelBinding: the model chosen for the call, and why it (ADR-0096). */
 type Bound = ModelBinding | Readonly<Record<string, unknown>>;
 
 export interface ReserveInput {
   episode: EpisodeRef;
+  /** The library the ledger is of: what a refusal names a file of it by. Without it a ledger that cannot be read is refused all the same, with no `details`. */
+  root?: string;
   actor?: JournalActor;
   /** The step the spend is part of: the run that asked for it (ADR-0088). */
   correlationId?: string;
@@ -178,6 +180,8 @@ export interface SpendInput extends ReserveInput {
 
 interface CloseInput {
   episode: EpisodeRef;
+  /** As in `ReserveInput`. */
+  root?: string;
   actor?: JournalActor;
   /** The step the spend is part of: the run that asked for it (ADR-0088). */
   correlationId?: string;

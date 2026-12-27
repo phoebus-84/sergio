@@ -10,7 +10,7 @@
 // Machine names are made up.
 // ---------------------------------------------------------------------------
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -467,6 +467,16 @@ describe("every rented run goes through one door: budget before, real cost after
     writeFileSync(journal, `${whole}{\n`);
     expect(await stopLease(root, pod)).toMatchObject({ alreadyStopped: true, budget: { settled: false, retry: true } });
     writeFileSync(journal, whole);
+    // its journal reads, and the settling does not go: a lock nobody can read
+    mkdirSync(locks);
+    writeFileSync(join(locks, `${Buffer.from("budget").toString("base64url")}.lock`), "half");
+    // its wait passes at once: each look at the clock is a second later
+    let now = Date.now();
+    const passing = vi.spyOn(Date, "now").mockImplementation(() => (now += 1000));
+    const unlocked = await stopLease(root, pod).finally(() => passing.mockRestore());
+    expect(unlocked).toMatchObject({ alreadyStopped: true, budget: { settled: false, retry: true, reason: expect.stringContaining("is a lock that cannot be read") } });
+    expect((await listRented(root)).unsettled).toHaveLength(1);
+    rmSync(locks, { recursive: true });
     writeFileSync(locks, "");
     // the machine is gone and so is its lease; what is left to settle is not
     const listed = await listRented(root);

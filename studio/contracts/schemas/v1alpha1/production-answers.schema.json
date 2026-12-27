@@ -29,9 +29,9 @@
       "required": ["code"],
       "description": "Which refusal of the budget holds a stage: the code a route and a tool answer for the same (#427).",
       "properties": {
-        "code": { "type": "string", "pattern": "^[A-Z][A-Z_]*$", "description": "`BUDGET_EXHAUSTED`: it is used up. `BUDGET_UNREADABLE`: a file that says what may be spent, or what was, is there and cannot be read; a person has to mend it, and asking again changes nothing." },
+        "code": { "enum": ["BUDGET_EXHAUSTED", "BUDGET_UNREADABLE"], "description": "`BUDGET_EXHAUSTED`: it is used up. `BUDGET_UNREADABLE`: a file that says what may be spent, or what was, is there and cannot be read; a person has to mend it, and asking again changes nothing." },
         "level": { "enum": ["episode", "series", "channel", "shot", "scene", "film", "library"], "description": "Of a `BUDGET_UNREADABLE`: whose file it is. It may be a level above the unit, whose own files are then fine." },
-        "file": { "type": "string", "minLength": 1, "description": "And which, by its path inside the library." }
+        "file": { "type": "string", "minLength": 1, "pattern": "^(?![/\\\\]|[A-Za-z]:|(?:.*/)?\\.\\.(?:/|$))", "description": "And which, by its path inside the library: never an absolute one, nor one that leads out of it." }
       }
     },
     "SpecHold": {

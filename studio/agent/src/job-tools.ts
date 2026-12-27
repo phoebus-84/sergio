@@ -413,7 +413,7 @@ async function budgetFits(libraryRoot: string, unit: RentedUnit | undefined, usd
     ? await resolveBudgetEnvelope(libraryRoot, unit, (t) => loadYaml(t))
     : await resolveLibraryBudget(libraryRoot, (t) => loadYaml(t));
   if (!envelope) return;
-  const budget = await readBudget(ledgerDir, { envelope });
+  const budget = await readBudget(ledgerDir, { envelope, root: libraryRoot });
   const micros = toMicros(usd);
   if (budget.committedMicros + micros > envelope.limitMicros) {
     throw new Error(`This run (about ${formatMoney(micros, envelope.currency)}) would take ${unit ? `${unit.channel}/${unit.series}/${unit.episode}` : "the library"} past its ` +

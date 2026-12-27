@@ -171,7 +171,7 @@ async function dueOf(libraryRoot: string, spend: LeaseSpend, lease: Lease, repor
   if (inside.startsWith("..") || isAbsolute(inside)) return { reason: `the lease's ledger ${spend.ledger} is outside the library` };
   let budget: BudgetState;
   try {
-    budget = await readBudget(ledgerDir);
+    budget = await readBudget(ledgerDir, { root: libraryRoot });
   } catch (e) {
     return { reason: `its ledger cannot be read (${e instanceof Error ? e.message : String(e)})`, retry: true };
   }
@@ -238,6 +238,7 @@ export async function settleLeftover(libraryRoot: string, lease: Lease, report: 
     const { reservation, share, note, worked } = due;
     const isShared = reservation?.detail?.share !== undefined;
     const result = await settleSpend(due.ledgerDir, {
+      root: libraryRoot,
       episode: spend.episode, actor: word ? "human" : runActor(), correlationId: runStep(), reserveId: spend.reserveId,
       cost: { currency: "USD", micros: toMicros(due.cost * share) }, basis: note || word?.gone ? "estimate" : "provider", providerRequestId: lease.id,
       detail: {

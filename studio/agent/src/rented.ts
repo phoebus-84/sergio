@@ -217,7 +217,7 @@ async function runApproved<T>(run: RentedRun<T>, approvedUsd: number, entry: InF
   const shared = payers.length > 1;
   const unitName = shared ? payers.map((p) => p.unitName).join(", ") : payers[0]!.unitName;
   // The run's ceiling: the approved cap, within what the budget has left. Reserved, and its time limit at the machine's cap.
-  const ceiling = await rentedCeiling(payers, leastCap(run.estimate), approvedUsd);
+  const ceiling = await rentedCeiling(run.libraryRoot, payers, leastCap(run.estimate), approvedUsd);
   const limitSeconds = rentedTimeLimit(run.estimate, ceiling.usd);
   run.onLog?.(`estimate: ${estimateLine(run.estimate, run.unitName)}${shared ? `; shared by ${payers.length} units by ${run.unitName ?? "units"}` : ""}`);
   const ceilingSaid = formatMoney(toMicros(ceiling.usd), "USD");
@@ -252,6 +252,7 @@ async function runApproved<T>(run: RentedRun<T>, approvedUsd: number, entry: InF
     if (i === payers.length) return perform(spends);
     const p = payers[i]!;
     return withSpend<Whole>(p.ledgerDir, {
+      root: run.libraryRoot,
       episode: p.ref, actor: runActor(), correlationId: runStep(), capability: RENTED_MACHINE_CAPABILITY, provider, profile: run.machine,
       purpose: `${run.job} ×${run.units} ${run.unitName ?? "units"} on ${run.machine}${shared ? ` (${Math.round(p.share * 100)}% of a batch of ${payers.length})` : ""}`,
       estimate: { currency: "USD", micros: toMicros(ceiling.usd * p.share) }, priced: true, envelope: p.envelope,

@@ -19,14 +19,14 @@
 // ---------------------------------------------------------------------------
 
 import { load as loadYaml } from "js-yaml";
-import { err, ok, type Result } from "../result.js";
+import { err, ok } from "../result.js";
 import {
   BUDGET_UNREADABLE, BudgetUnreadable, PAID_CAPABILITIES, budgetSaid, carryOlder, formatMoney, readBudget, resolveBudgetEnvelope,
   type BudgetLevel, type BudgetState,
 } from "@studio/contracts/src/budget.mjs";
 import { readsSettingsBy } from "@studio/contracts/src/budget-said.mjs";
 import type { ResolvedStage } from "../pipeline/types.js";
-import type { BudgetGuard, BudgetRefusal, DispatchContext, EpisodeRef, Reservation } from "./types.js";
+import type { BudgetGuard, DispatchContext, EpisodeRef, Reservation } from "./types.js";
 
 /** An episode's budget, with where its limit came from. */
 export interface BudgetReport extends BudgetState {
@@ -57,7 +57,7 @@ export async function readEpisodeBudget(libraryRoot: string, ref: EpisodeRef): P
   } catch {
     // Read below: what cannot be read is said there, and what cannot be written is read again next time.
   }
-  return { ...(await readBudget(ledgerDir, { envelope })), limitFrom: from };
+  return { ...(await readBudget(ledgerDir, { envelope, root: libraryRoot })), limitFrom: from };
 }
 
 /** Whether a stage declares a capability that costs money. */
@@ -71,7 +71,7 @@ export class JournalBudgetGuard implements BudgetGuard {
   async maySpend(
     stage: ResolvedStage,
     ctx: DispatchContext,
-  ): Promise<Result<Reservation, BudgetRefusal & { message: string }>> {
+  ): ReturnType<BudgetGuard["maySpend"]> {
     // Nothing to reserve: see the header. The value is what the interface
     // has always carried, and says so.
     const none: Reservation = { reserveId: "none", estimatedCost: 0 };

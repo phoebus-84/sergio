@@ -153,6 +153,7 @@ export function registerBudgetRoutes(app: FastifyInstance, root: string): void {
     });
     if (typeof ledger !== "string") return refuse(reply, 500, BUDGET_UNREADABLE, `${ledger.message}. Nothing was recorded`, ledger.details);
     const released = await releaseSpend(ledger, {
+      root,
       episode: p, actor: "human", reserveId,
       reason: note ? `released by the operator: ${note}` : "released by the operator",
     });

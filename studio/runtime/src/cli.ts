@@ -575,6 +575,7 @@ async function cmdBudget(ctx: CliContext, args: string[]): Promise<number> {
     return budgetUnread(ctx, e);
   }
   const released = await releaseSpend(ledger, {
+    root,
     episode: parsed, actor: "human", reserveId,
     reason: note ? `released by the operator: ${note}` : "released by the operator",
   });

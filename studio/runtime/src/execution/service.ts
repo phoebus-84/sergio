@@ -167,8 +167,9 @@ function budgetRefusal(stageId: string, message: string): string {
   return `budget refused "${stageId}": ${message}`;
 }
 
-/** The guard's refusal as an answer carries it, its sentence apart. */
-const budgetRefusalSaid = ({ code, level, file }: BudgetRefusal): BudgetRefusal => ({ code, ...(level ? { level } : {}), ...(file ? { file } : {}) });
+/** The guard's refusal as an answer carries it, its sentence apart: undefined for one by a code an answer has no word for. */
+const budgetRefusalSaid = ({ code, level, file }: Omit<BudgetRefusal, "code"> & { code: string }): BudgetRefusal | undefined =>
+  (code === "BUDGET_EXHAUSTED" || code === "BUDGET_UNREADABLE" ? { code, ...(level ? { level } : {}), ...(file ? { file } : {}) } : undefined);
 
 /** The refusal a stage at its retry limit earns — the same sentence from `claim` and `status`. */
 function retryLimitRefusal(stageId: string, failures: number, limit: number): string {
@@ -595,7 +596,9 @@ export class ExecutionService {
       if (!this.options.budget) return { reason: noBudgetGuardRefusal(stage.definition.id), code: "budget" };
       try {
         const permitted = await this.options.budget.maySpend(stage, { episodeDir, ref, attemptNumber, log: () => {} });
-        return permitted.ok ? null : { reason: budgetRefusal(stage.definition.id, permitted.error.message), code: "budget", budget: budgetRefusalSaid(permitted.error) };
+        if (permitted.ok) return null;
+        const said = budgetRefusalSaid(permitted.error);
+        return { reason: budgetRefusal(stage.definition.id, permitted.error.message), code: "budget", ...(said ? { budget: said } : {}) };
       } catch (e) {
         return { reason: budgetRefusal(stage.definition.id, e instanceof Error ? e.message : String(e)), code: "budget" };
       }

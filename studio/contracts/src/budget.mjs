@@ -30,7 +30,7 @@ import { readLock, reclaimLock, releaseLock, takeLock } from "./lock-file.mjs";
 import { appendJournalEvent, parseJournal, JOURNAL_RELATIVE_PATH, ulid } from "./journal.mjs";
 import { budgetSaid, declaresNothing } from "./budget-said.mjs";
 import { CURRENCY, MANIFEST, carryOlder, isMoney, legacyNow, olderIn } from "./older-spend.mjs";
-import { CONTAINERS, channelPath, seriesPath, episodePath, projectKind, SELF } from "./layout.mjs";
+import { channelPath, seriesPath, episodePath, projectKind, SELF } from "./layout.mjs";
 
 export { budgetSaid, carryOlder };
 
@@ -141,9 +141,7 @@ export class BudgetUnreadable extends Error {
     super(message, { cause });
     this.name = "BudgetUnreadable";
     this.code = BUDGET_UNREADABLE;
-    this.level = level;
-    this.file = file;
-    this.details = { level, file };
+    if (level && file) Object.assign(this, { level, file, details: { level, file } });
   }
 }
 
@@ -240,35 +238,35 @@ export async function resolveBudgetEnvelope(root, ref, parse) {
 // ── What was spent before there was a ledger ───────────────────────────────
 
 /** What was spent before the ledger, as the file of it says now (older-spend.mjs): null when it says nothing of any; throws when it is there and cannot be read. */
-export async function readLegacySpend(episodeDir) {
+export async function readLegacySpend(episodeDir, { root } = {}) {
   try {
     return legacyNow(episodeDir);
   } catch (e) {
-    throw ledgerUnreadable(episodeDir, MANIFEST, `which says what was spent before the ledger, cannot be read (${e.why ?? e.message}); it is taken away if nothing was`, e);
+    throw ledgerUnreadable({ root, dir: episodeDir }, MANIFEST, `which says what was spent before the ledger, cannot be read (${e.why ?? e.message})`, e);
   }
 }
 
 /**
- * Whose ledger a folder holds, and where it is in the library: read from the
- * folders it is in, as the layout names them, since who writes a ledger is
- * handed its folder alone.
+ * Whose ledger the folder `dir` of the library at `root` holds, by its place in
+ * it: the library's own, or that of a level of the project it is in, told by
+ * how deep it is. Null with no `root`, and for a folder that is not in it: what
+ * a path is called above the library says nothing of it.
  */
-function ledgerPlace(dir) {
-  const names = path.resolve(dir).split(path.sep);
-  const last = (count) => names.slice(-count).join("/");
-  for (const [kind, levels] of [["channel", ["series", "episode"]], ["film", ["scene", "shot"]]]) {
-    const [outer, inner] = CONTAINERS[kind];
-    if (names.at(-2) === inner && names.at(-4) === outer) return { level: levels[1], folder: last(5) };
-    if (names.at(-2) === outer) return { level: levels[0], folder: last(3) };
-  }
-  if (names.at(-2) === ".render") return { level: "library", folder: last(2) };
-  return { level: "film", folder: last(1) };
+function ledgerPlace(root, dir) {
+  if (typeof root !== "string") return null;
+  const names = path.relative(root, dir).split(path.sep);
+  if (names[0] === "" || names[0] === ".." || path.isAbsolute(names[0])) return null;
+  const folder = names.join("/");
+  if (path.resolve(dir) === path.resolve(libraryLedgerDir(root))) return { level: "library", folder };
+  const level = projectKind(root, names[0]) === "film" ? { 1: "film", 3: "scene", 5: "shot" }[names.length] : { 5: "episode" }[names.length];
+  return level ? { level, folder } : null;
 }
 
-function ledgerUnreadable(dir, named, why, cause) {
-  const { level, folder } = ledgerPlace(dir);
-  const file = `${folder}/${named}`;
-  return new BudgetUnreadable(`What was spent cannot be told: ${file}, ${whose(level)}, ${why}. Nothing paid is started until a person mends that file`, { level, file, cause });
+/** A file of the ledger at `dir` cannot be read. Of one whose library is not known, only its place in its unit is said. */
+function ledgerUnreadable({ root, dir }, named, why, cause) {
+  const place = ledgerPlace(root, dir);
+  const at = place && { level: place.level, file: `${place.folder}/${named}` };
+  return new BudgetUnreadable(`What was spent cannot be told: ${at ? `${at.file}, ${whose(at.level)}` : `${named}, the unit's`}, ${why}. Nothing paid is started until a person mends that file`, { ...at, cause });
 }
 
 // ── Derivation ──────────────────────────────────────────────────────────────
@@ -407,23 +405,23 @@ export function deriveBudget(events, { envelope = null, legacy: read = null } = 
  * parse might be a reservation, and a budget that silently forgot one would
  * let the next call through.
  */
-export async function readBudget(episodeDir, { envelope = null } = {}) {
-  const events = await readEvents(episodeDir);
-  return deriveBudget(events, { envelope, legacy: olderIn(events) === undefined ? await readLegacySpend(episodeDir) : null });
+export async function readBudget(episodeDir, { envelope = null, root } = {}) {
+  const events = await readEvents(episodeDir, root);
+  return deriveBudget(events, { envelope, legacy: olderIn(events) === undefined ? await readLegacySpend(episodeDir, { root }) : null });
 }
 
-async function readEvents(episodeDir) {
+async function readEvents(episodeDir, root) {
   let text;
   try {
     text = await readFile(path.join(episodeDir, JOURNAL_RELATIVE_PATH), "utf-8");
   } catch (e) {
     if (e?.code === "ENOENT") return [];
-    throw ledgerUnreadable(episodeDir, JOURNAL, notRead(e), e);
+    throw ledgerUnreadable({ root, dir: episodeDir }, JOURNAL, notRead(e), e);
   }
   try {
     return parseJournal(text, { strict: true });
   } catch (e) {
-    throw ledgerUnreadable(episodeDir, JOURNAL, `has a line that does not parse (${e.message})`, e);
+    throw ledgerUnreadable({ root, dir: episodeDir }, JOURNAL, `has a line that does not parse (${e.message})`, e);
   }
 }
 
@@ -438,7 +436,7 @@ async function readEvents(episodeDir) {
  * Waits briefly instead of refusing at once: ledger writes hold the lock for
  * one read and one append, and two tools reserving a second apart is normal.
  */
-async function acquireBudgetLock(episodeDir, now) {
+async function acquireBudgetLock(episodeDir, root, now) {
   const dir = path.join(episodeDir, LOCKS_DIR);
   const file = path.join(dir, `${Buffer.from(BUDGET_LOCK_RESOURCE).toString("base64url")}.lock`);
   await mkdir(dir, { recursive: true });
@@ -455,15 +453,15 @@ async function acquireBudgetLock(episodeDir, now) {
     // An unreadable lock is never reclaimed (its holder may be running), but
     // waited on like a held one: only at the deadline does it become a refusal.
     if (now() >= deadline) {
-      if (Number.isNaN(held.until)) throw ledgerUnreadable(episodeDir, `${LOCKS_DIR}/${path.basename(file)}`, "is a lock that cannot be read, so whether another writer holds the ledger is not known: it is removed once nothing of Sergio's is at work there");
+      if (Number.isNaN(held.until)) throw ledgerUnreadable({ root, dir: episodeDir }, `${LOCKS_DIR}/${path.basename(file)}`, "is a lock that cannot be read, so whether another writer holds the ledger is not known: it is removed once nothing of Sergio's is at work there");
       throw new LedgerBusy(`The ledger is locked by another writer until ${new Date(held.until).toISOString()}: try again in a moment`);
     }
     await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_MS));
   }
 }
 
-async function underBudgetLock(episodeDir, now, fn) {
-  const lock = await acquireBudgetLock(episodeDir, now);
+async function underBudgetLock(episodeDir, root, now, fn) {
+  const lock = await acquireBudgetLock(episodeDir, root, now);
   try {
     return await fn();
   } finally {
@@ -515,7 +513,7 @@ export function reserveNothingHere(why) {
 export async function reserveSpend(episodeDir, input) {
   const {
     episode, actor = "pi", correlationId, capability, provider, profile, purpose,
-    estimate, priced = true, unpricedBecause, envelope = null, now = () => Date.now(), detail,
+    estimate, priced = true, unpricedBecause, envelope = null, now = () => Date.now(), detail, root,
   } = input;
   // Thrown, not refused: a call that is free all the same goes on without its line when it is refused one.
   if (noneHere !== null) throw new Error(noneHere);
@@ -539,13 +537,13 @@ export async function reserveSpend(episodeDir, input) {
   }
 
   try {
-    return await underBudgetLock(episodeDir, now, async () => {
-      let events = await readEvents(episodeDir);
+    return await underBudgetLock(episodeDir, root, now, async () => {
+      let events = await readEvents(episodeDir, root);
       let legacy = null;
       if (olderIn(events) === undefined) {
-        legacy = await readLegacySpend(episodeDir);
+        legacy = await readLegacySpend(episodeDir, { root });
         // Taken in meanwhile, before the file was changed (carryOlder): what the file says now is not it.
-        events = await readEvents(episodeDir);
+        events = await readEvents(episodeDir, root);
       }
       const isAsked = olderIn(events) === undefined;
       if (!isAsked) legacy = null;
@@ -584,15 +582,15 @@ export async function reserveSpend(episodeDir, input) {
 }
 
 async function close(episodeDir, type, input, data) {
-  const { episode, actor = "pi", correlationId, reserveId, binding, now = () => Date.now() } = input;
+  const { episode, actor = "pi", correlationId, reserveId, binding, root, now = () => Date.now() } = input;
   if (typeof reserveId !== "string" || !RESERVE_ID.test(reserveId)) {
     return refuse("BUDGET_INVALID", `"${reserveId}" is not a reservation id`);
   }
   try {
-    return await underBudgetLock(episodeDir, now, async () => {
-      const budget = await readBudget(episodeDir);
+    return await underBudgetLock(episodeDir, root, now, async () => {
+      const budget = await readBudget(episodeDir, { root });
       if (!budget.open.some((r) => r.reserveId === reserveId)) {
-        const events = await readEvents(episodeDir);
+        const events = await readEvents(episodeDir, root);
         const known = events.some((e) => e.type === "spend-reserved" && e.data?.reserveId === reserveId);
         return refuse("BUDGET_NOT_OPEN", known
           ? `Reservation ${reserveId} is already settled or released`
@@ -668,7 +666,7 @@ export class SpendRefused extends Error {
 export async function withSpend(episodeDir, reservation, perform, { onLedgerError } = {}) {
   const reserved = await reserveSpend(episodeDir, reservation);
   if (!reserved.ok) throw new SpendRefused(reserved.reason, reserved.code, reserved.details);
-  const base = { episode: reservation.episode, actor: reservation.actor, correlationId: reservation.correlationId, reserveId: reserved.reserveId, now: reservation.now, binding: reservation.binding };
+  const base = { episode: reservation.episode, actor: reservation.actor, correlationId: reservation.correlationId, reserveId: reserved.reserveId, now: reservation.now, binding: reservation.binding, root: reservation.root };
   const report = (result) => {
     if (!result.ok) onLedgerError?.(new Error(`${reserved.reserveId}: ${result.reason}`));
   };
