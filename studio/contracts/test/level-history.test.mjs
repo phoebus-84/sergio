@@ -4,24 +4,26 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { closeSync, constants, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import fsp, { mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { syncBuiltinESMExports } from "node:module";
 import { parse as parseYaml } from "yaml";
-import { askedThrough } from "../src/doors.mjs";
+import { MovedMeanwhile, askedThrough } from "../src/doors.mjs";
+import { FilesBusyError, fileLockAsked, withLibraryLocks } from "../src/file-locks.mjs";
 import { journalChange, moveFile, writeFiles } from "../src/file-history.mjs";
-import { ownerOf } from "../src/file-place.mjs";
+import { ownerOf, placeIn } from "../src/file-place.mjs";
 import { listRevisions, recordRevision, storedFiles } from "../src/file-revisions.mjs";
 import { finishStep, undoStep } from "../src/generation-results.mjs";
-import { putFile, putMade, takeAway } from "../src/guarded-write.mjs";
+import { putFile, putMade, takeAway, takeFolder } from "../src/guarded-write.mjs";
 import { parseJournal } from "../src/journal.mjs";
 import { keptInOneGo } from "../src/kept-in-one-go.mjs";
 import { UnitNameError, episodePath, historyPath } from "../src/layout.mjs";
 import { LEVEL_EVENTS, appendLevelEvent, levelItself, levelJournal } from "../src/level-journal.mjs";
 import { unfinishedSteps } from "../src/step-record.mjs";
-import { freeSpace, unitSpace } from "../src/unit-space.mjs";
+import { freeSpace, sayLeftFreeing, unitSpace } from "../src/unit-space.mjs";
 import { changeOutputs, placeOutputs } from "../src/unit-outputs.mjs";
 
 const CHANNEL = { channel: "lessons", series: "_", episode: "_" };
@@ -287,4 +289,160 @@ test("what a source's own folder kept, before its files were its channel's, is i
   // The oldest goes, wherever it was kept.
   assert.deepEqual([(await storedFiles(source)).files, (await storedFiles(at.channel)).files], [[], ["sources/storm/a.md"]]);
   assert.deepEqual((await at.lines(at.channel)).filter(({ type }) => type === "space-freed").map(({ data }) => data.keptVersions?.count ?? data), [1]);
+});
+
+/** A change of a level's in one go, its lines the test's. */
+const inOne = (at, dir, places, work, options) => askedThrough({ by: "human", entry: "a test", step: "step_1" }, () => keptInOneGo(at.root, dir, places, work, options));
+
+test("what is written in one go waits for whoever is changing one of its files, and replaces what they wrote", async (t) => {
+  const at = await library(t);
+  await mkdir(path.join(at.series, "style"));
+  const file = path.join(at.series, "style", "a.md");
+  await writeFile(file, "first");
+  const { lock } = await placeIn(at.root, at.series, file);
+  const beside = await placeIn(at.root, at.series, path.join(at.series, "style", "b.md"));
+  const order = [];
+  let going;
+  await withLibraryLocks(at.root, [lock], async () => {
+    let over = false;
+    going = inOne(at, at.series, ["style"], () => { order.push(`over ${readFileSync(file, "utf-8")}`); putFile(file, "ours"); }).finally(() => { over = true; });
+    // Until it asks for the folder, which a file beside this one tells, or is done without.
+    while (!over && !fileLockAsked(beside.lock)) await new Promise((resolve) => setImmediate(resolve));
+    order.push("theirs");
+    await writeFile(file, "theirs");
+  });
+  await going;
+  assert.deepEqual(order, ["theirs", "over theirs"]);
+  assert.equal((await at.lines(at.series)).length, 1);
+});
+
+test("what is written in one go writes nothing once its locks are another's, however long the look at the library took", async (t) => {
+  const at = await library(t);
+  await writeFile(path.join(at.series, "a.md"), "first");
+  let taken = 0;
+  await assert.rejects(inOne(at, at.series, ["a.md"], () => {
+    taken += 1;
+    if (taken > 1) return putFile(path.join(at.series, "a.md"), "ours");
+    // While the library is looked at again, the locks go.
+    for (const name of readdirSync(path.join(at.root, ".locks"))) if (name.endsWith(".lock")) rmSync(path.join(at.root, ".locks", name));
+    throw new MovedMeanwhile();
+  }), FilesBusyError);
+  assert.deepEqual([taken, readFileSync(path.join(at.series, "a.md"), "utf-8"), await at.lines(at.series)], [1, "first", []]);
+});
+
+test("a folder taken away in one go has each of its files kept and said, and is put back whole; what is outside the level is not its history's", async (t) => {
+  const at = await library(t);
+  await mkdir(path.join(at.series, "old", "deep"), { recursive: true });
+  for (const [name, text] of [["old/a.md", "a"], ["old/deep/b.md", "b"]]) await writeFile(path.join(at.series, name), text);
+  await writeFile(path.join(at.channel, "beside.md"), "beside");
+  await inOne(at, at.series, ["old"], () => {
+    takeFolder(path.join(at.series, "old"));
+    putFile(path.join(at.channel, "beside.md"), "anew");
+  });
+  assert.deepEqual((await at.lines(at.series)).map(({ data }) => [data.change, data.path]).sort(), [["deleted", "old/a.md"], ["deleted", "old/deep/b.md"]]);
+  assert.deepEqual([readFileSync(path.join(at.channel, "beside.md"), "utf-8"), await at.lines(at.channel), (await storedFiles(at.series)).files, existsSync(path.join(at.channel, ".revisions"))], ["anew", [], ["old/a.md", "old/deep/b.md"], false]);
+  assert.equal((await undoStep({ ...history(at, at.series), unit: SERIES }, "step_1")).outcome, "undone");
+  assert.deepEqual(["old/a.md", "old/deep/b.md"].map((name) => readFileSync(path.join(at.series, name), "utf-8")), ["a", "b"]);
+});
+
+test("a change made in one go stands whatever stops its lines: whoever asked is answered, and told", async (t) => {
+  const at = await library(t);
+  await writeFile(path.join(at.series, "journal"), "no folder");
+  const told = [];
+  const warn = (message) => {
+    told.push(message);
+    if (told.length === 1) throw new Error("nobody listens");
+  };
+  assert.equal(await inOne(at, at.series, ["a.md"], () => { putFile(path.join(at.series, "a.md"), "made"); return "done"; }, { warn }), "done");
+  assert.equal(readFileSync(path.join(at.series, "a.md"), "utf-8"), "made");
+  assert.deepEqual([told.length, /physics could not all be said in its journal: nobody listens/.test(told[1])], [2, true]);
+});
+
+for (const [what, put] of [
+  ["a link", (file, apart) => symlinkSync(apart, file)],
+  ["a pipe", (file) => execFileSync("mkfifo", [file])],
+  ["a folder", (file) => mkdirSync(file)],
+]) {
+  // One that waited for the pipe's other end would never be answered: the bound is what says so.
+  test(`${what} put in a journal's place once it was looked at is not written through, and the change stands`, { timeout: 60_000 }, async (t) => {
+    let release;
+    t.after(() => release());
+    const at = await library(t);
+    const [file, apart] = [path.join(at.series, "journal/events.jsonl"), path.join(at.root, "apart.jsonl")];
+    await writeFile(apart, "");
+    const real = fsp.mkdir;
+    fsp.mkdir = async (dir, options) => {
+      const made = await real(dir, options);
+      if (dir === path.dirname(file)) put(file, apart);
+      return made;
+    };
+    syncBuiltinESMExports();
+    release = () => {
+      fsp.mkdir = real;
+      syncBuiltinESMExports();
+      if (what === "a pipe") closeSync(openSync(file, constants.O_RDONLY | constants.O_NONBLOCK)); // lets go one that waits
+    };
+    const warned = [];
+    const data = { change: "created", path: "a.md", kind: "file", previous: null, origin: "human" };
+    const said = await journalChange(at.root, SERIES, { type: "file-changed", data }, { warn: (message) => warned.push(message) });
+    assert.deepEqual([said, warned.length, /could not be appended/.test(warned[0])], [false, 1, true]);
+    assert.equal(readFileSync(apart, "utf-8"), "");
+  });
+}
+
+test("a level's journal says nothing of its own folder", async (t) => {
+  const at = await library(t);
+  for (const data of [{ change: "created", path: "journal/notes.md" }, { change: "created", path: "Journal" }, { change: "moved", path: "a.md", to: "journal/a.md" }]) {
+    assert.equal(await journalChange(at.root, SERIES, { type: "file-changed", data: { ...data, kind: "file", previous: null, origin: "human" } }), false);
+  }
+  assert.ok(!existsSync(path.join(at.series, "journal")));
+  assert.equal(await journalChange(at.root, SERIES, { type: "file-changed", data: { change: "created", path: "journals/a.md", kind: "file", previous: null, origin: "human" } }), true);
+});
+
+test("a file is its level's by the library's real place as by a link to it", async (t) => {
+  const at = await library(t);
+  const link = `${at.root}-link`;
+  await symlink(at.root, link);
+  t.after(() => rm(link));
+  await writeFile(path.join(at.series, "a.md"), "a");
+  assert.deepEqual((await ownerOf(link, at.series, "a.md"))?.ref, SERIES);
+  await writeFiles({ ...history(at, at.series), root: link, correlationId: "step_1" }, [{ path: "a.md", content: Buffer.from("b") }]);
+  assert.deepEqual((await at.lines(at.series)).map(({ data }) => data.path), ["a.md"]);
+});
+
+test("what goes between two levels by the channel's address is said by the deepest that holds both", async (t) => {
+  const at = await library(t);
+  for (const [dir, name] of [[at.series, "a.md"], [at.episode, "b.md"], [at.channel, "c.md"], [at.series, "d.md"]]) await writeFile(path.join(dir, name), name);
+  const move = (from, to) => moveFile(history(at, at.channel), { from, to });
+  await move("series/physics/a.md", "series/physics/episodes/tides/a.md");
+  await move("series/physics/episodes/tides/b.md", "series/physics/b.md");
+  await move("c.md", "series/physics/c.md");
+  await move("series/physics/d.md", "d.md");
+  assert.deepEqual((await at.lines(at.series)).map(({ data }) => [data.path, data.to]), [["a.md", "episodes/tides/a.md"], ["episodes/tides/b.md", "b.md"]]);
+  assert.deepEqual((await at.lines(at.channel)).map(({ data }) => [data.path, data.to]), [["c.md", "series/physics/c.md"], ["series/physics/d.md", "d.md"]]);
+});
+
+test("a channel's space has its series' own kept versions and their episodes'; a series' has not the channel's", async (t) => {
+  const at = await library(t);
+  for (const dir of [at.channel, at.series, at.episode]) for (const text of ["1", "22"]) await writeFiles(history(at, dir), [{ path: "a.md", content: Buffer.from(text) }]);
+  const units = async (ref) => (await unitSpace(at.root, ref, { as: "level" })).keptVersions.files.map(({ unit }) => unit);
+  assert.deepEqual(await units(CHANNEL), ["lessons/_/_", "lessons/physics/_", "lessons/physics/tides"]);
+  assert.deepEqual(await units(SERIES), ["lessons/physics/_", "lessons/physics/tides"]);
+});
+
+test("what freed a level's space and could not be said is said once the journal is one, and not taken as said by what is in its place", async (t) => {
+  const at = await library(t);
+  for (const text of ["1", "2", "3"]) await writeFiles(history(at, at.series), [{ path: "a.md", content: Buffer.from(text) }]);
+  const [journal, apart] = [path.join(at.series, "journal/events.jsonl"), path.join(at.root, "apart.jsonl")];
+  await rm(journal);
+  await writeFile(apart, "");
+  await symlink(apart, journal);
+  const freed = await freeSpace(at.root, SERIES, { dryRun: false, olderThanDays: 1, keepLast: 1 }, { as: "level", origin: "human", correlationId: "step_1", now: () => Date.now() + 40 * 24 * 60 * 60 * 1000, parseYaml });
+  assert.deepEqual([freed.keptVersions.count, freed.journaled], [1, false]);
+  // It names the run, and is no journal of the level's.
+  await writeFile(apart, `"${freed.run}"\n`);
+  assert.equal(await sayLeftFreeing(at.root), 1);
+  await rm(journal);
+  assert.equal(await sayLeftFreeing(at.root), 0);
+  assert.deepEqual((await at.lines(at.series)).map(({ type, data }) => [type, data.run]), [["space-freed", freed.run]]);
 });

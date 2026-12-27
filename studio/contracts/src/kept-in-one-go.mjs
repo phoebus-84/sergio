@@ -54,19 +54,20 @@ export async function keptInOneGo(root, dir, places, work, { aside = [], warn = 
     if (found) locks.push(found.lock); // one that leads out is refused as it is written
   }
   return withLibraryLocks(root, [...new Set(locks)], async (held) => {
-    /** Each file first met, by its path: what it is kept under, or null where nothing was. */
+    /** Each file first met, by its path: what it is kept under, or null where nothing was. A folder is told by its files (guarded-write.mjs). */
     const before = new Map();
     const keep = (files) => {
       for (const file of files) {
         if (before.has(file) || !isIn(level, file)) continue;
         const stat = lstatSync(file, { throwIfNoEntry: false });
-        if (stat?.isDirectory()) keep(filesUnder(file));
         before.set(file, stat?.isFile() ? recordRevisionNow(level, path.relative(level, file).split(path.sep).join("/"), file) : null);
       }
     };
-    await held.check();
     try {
-      return await withKeeping(keep, () => inOneGo(root, work));
+      return await withKeeping(keep, () => inOneGo(root, () => {
+        held.checkNow(); // the look taken for the work may take a while
+        return work();
+      }));
     } finally {
       // The change is made, whatever comes of this.
       await sayWritten(history, level, before, aside).catch((error) => warn(`what was changed in ${path.basename(level)} could not all be said in its journal: ${error.message}`));
