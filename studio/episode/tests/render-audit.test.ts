@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { RENDER_CACHE_KINDS } from "@studio/contracts/src/engine-records.mjs";
 import { renderEpisode, RenderAuditError } from "../src/episode-render.js";
 import { sha256, specEpisode } from "../src/testing.js";
 
@@ -167,4 +168,10 @@ it("draws nothing into a render cache that is a link, wherever it leads, and say
   } finally {
     rmSync(outside, { recursive: true, force: true });
   }
+});
+
+it("the engine's record of what is kept of a render names every folder the composer keeps something in", () => {
+  const composer = join(import.meta.dirname, "..", "..", "..", "packages", "remotion-composer", "src");
+  const kept = readdirSync(composer).filter((name) => name.endsWith(".ts")).flatMap((name) => [...readFileSync(join(composer, name), "utf-8").matchAll(/\b(?:options\.)?cacheDir!?, '([a-z-]+)'/g)].map(([, kind]) => kind));
+  expect([...new Set(kept)].sort()).toEqual([...RENDER_CACHE_KINDS].sort());
 });

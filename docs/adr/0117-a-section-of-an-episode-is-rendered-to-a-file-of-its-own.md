@@ -106,10 +106,10 @@ that render still is what the shot would give. A section had neither.
    asks. The engine writes them, and the file, through no link; what is at a
    section's name and is no file of its own is neither written nor replaced, and
    the render says so.
-   **What is kept of a render is the engine's too** (`render-cache`): all of
-   `.cache/remotion/`, where the episode's render and its layout sheet keep their
-   segments, whole picture, sound and stills, and of `.cache/remotion-sections/`.
-   The composer writes them; no route of files writes, moves or deletes there, and
+   **What is kept of a render is the engine's too** (`render-cache`): the
+   `segments/`, `video/`, `audio/`, `loudness/` and `stills/` of `.cache/remotion/`,
+   where the episode's render and its layout sheet keep all they keep, and of
+   `.cache/remotion-sections/`. The composer writes them; no route of files writes, moves or deletes there, and
    no tool of the agent's. None of these folders is written through a link: a
    render, a layout sheet or a section whose own is one is refused, and says
    which, before anything is drawn and before a machine is paid for. A section

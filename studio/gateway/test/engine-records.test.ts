@@ -133,8 +133,9 @@ describe("the engine's records, refused to the file routes (#264)", () => {
       expect(engineRecordAt([".cut", "sections", "opening~0123456789abcdef.json"])).toBe("sections");
       expect(engineRecordAt(["output", "sections", "opening.mp4"])).toBeNull();
       for (const cache of ["remotion", "remotion-sections"]) {
-        for (const kind of ["segments", "video", "audio", "loudness", "stills", "another"]) expect(engineRecordAt([".cache", cache, kind, "a.mp4"])).toBe("render-cache");
-        expect(engineRecordAt([".cache", cache])).toBe("render-cache");
+        for (const kind of ["segments", "video", "audio", "loudness", "stills"]) expect(engineRecordAt([".cache", cache, kind, "a.mp4"])).toBe("render-cache");
+        expect(engineRecordAt([".cache", cache, "video"])).toBe("render-cache");
+        expect(engineRecordAt([".cache", cache, "a.png"])).toBeNull();
       }
       expect(engineRecordAt([".cut", "pieces", "3.mp4"])).toBeNull();
       expect(engineRecordAt([".cache", "previews", "3.jpg"])).toBeNull();
@@ -418,7 +419,7 @@ describe("the engine's records, refused to the file routes (#264)", () => {
   });
 
   it.each([
-    ...["segments", "video", "audio", "loudness", "stills"].flatMap((kind) => [`.cache/remotion/${kind}`, `.cache/remotion-sections/${kind}`]), ".cache/remotion", ".cache/remotion-sections", ".cut/sections",
+    ...["segments", "video", "audio", "loudness", "stills"].flatMap((kind) => [`.cache/remotion/${kind}`, `.cache/remotion-sections/${kind}`]), ".cut/sections",
   ])("holds %s: no route of files makes, writes, moves, uploads, restores or deletes there, for an episode as for a film's units", async (folder) => {
     await fs.mkdir(at("tide", "scenes", "010"), { recursive: true });
     await fs.writeFile(at("tide", "film.yaml"), "title: Tide\n");
@@ -446,7 +447,11 @@ describe("the engine's records, refused to the file routes (#264)", () => {
         await both("POST", `${prefix}/move`, { from: entry, to: "taken.mp4" });
         await both("DELETE", `${prefix}/files?path=${entry}`);
         await both("DELETE", `${prefix}/files?path=${folder}&recursive=true`);
-        await both("DELETE", `${prefix}/files?path=${folder.split("/")[0]}&recursive=true`);
+        for (let above = folder; above.includes("/");) {
+          above = above.slice(0, above.lastIndexOf("/"));
+          await both("DELETE", `${prefix}/files?path=${above}&recursive=true`);
+          await both("POST", `${prefix}/move`, { from: above, to: "elsewhere" });
+        }
         const form = new FormData();
         form.append("dir", folder);
         form.append("file", new Blob(["x"]), `${"b".repeat(64)}.mp4`);
@@ -458,6 +463,14 @@ describe("the engine's records, refused to the file routes (#264)", () => {
         await fs.symlink(join(unit, "kept"), join(unit, folder));
         await both("PUT", `${prefix}/files`, { path: `kept/${"b".repeat(64)}.mp4`, content: "x" });
         await both("DELETE", `${prefix}/files?path=kept&recursive=true`);
+        if (!folder.startsWith(".cache/")) continue;
+        // And where the folder it is in is the link.
+        await fs.rm(join(unit, folder));
+        await fs.rename(join(unit, "kept"), join(unit, folder));
+        const [cache, kind] = [folder.slice(0, folder.lastIndexOf("/")), folder.slice(folder.lastIndexOf("/") + 1)];
+        await fs.rename(join(unit, cache), join(unit, "cached"));
+        await fs.symlink(join(unit, "cached"), join(unit, cache));
+        await both("PUT", `${prefix}/files`, { path: `cached/${kind}/${"b".repeat(64)}.mp4`, content: "x" });
       }
     } finally {
       await fs.rm(at("tide"), { recursive: true, force: true });
