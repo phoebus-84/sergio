@@ -109,7 +109,8 @@ class Reading {
 }
 
 const placed = (file: string): string => file.split("\\").join("/");
-const MOST_NAMED = 1024;
+/** An event's id as the engine makes one, or near it. */
+const EVENT_ID = /^[\x21-\x7e]{1,64}$/;
 
 /** Every record of a project that says a person signed it, wherever one is kept, with where it was read. */
 function* decisionsIn(root: string, project: string, reading: Reading): Generator<Decision> {
@@ -136,9 +137,9 @@ function* decisionsIn(root: string, project: string, reading: Reading): Generato
         reading.leave(journal, "it is no event, so what it said is not known", i + 1);
         continue;
       }
-      // By its id, where it has one; one that has none is told by its place, and counts as it did.
+      // By its id, where it has one; one that has none, or no such one, is told by its place, and counts as it did.
       const { id, data } = event as { id?: unknown; data?: unknown };
-      yield* signed(data, typeof id === "string" && id !== "" && id.length <= MOST_NAMED ? id : `${placed(relative(project, journal))}:${i + 1}`, journal, i + 1);
+      yield* signed(data, typeof id === "string" && EVENT_ID.test(id) ? id : `${placed(relative(project, journal))}:${i + 1}`, journal, i + 1);
     }
     yield* one(join(unit, SHEET_REVIEW_PATH));
   }

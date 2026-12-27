@@ -208,7 +208,7 @@ export function vouching(root, folder, key, decisions, at = new Date().toISOStri
   const rest = { apiVersion: "studio.video/v1alpha1", kind: "VouchedDecisions", list: before?.doc?.list ?? null, by, at, decisions: [...said, ...added] };
   const doc = { ...rest, signature: signAs(key, SIGNED_AS.VouchedDecisions, rest) };
   const text = textOf(doc);
-  const { problem = text.length > MOST.decisions ? `it is longer than ${MOST.decisions} bytes` : null } = checked(text, "VouchedDecisions", by);
+  const { problem = Buffer.byteLength(text) > MOST.decisions ? `it is longer than ${MOST.decisions} bytes` : null } = checked(text, "VouchedDecisions", by);
   if (problem) throw new Error(`${named} would not be taken: ${problem}`);
   return { added: added.length, write: () => put(makeEngineFolderSync(path.join(root, folder), PEOPLE_DIR, "vouched"), `${by}.json`, doc) };
 }

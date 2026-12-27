@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { placeOfKey } from "../src/operator-key.mjs";
-import { acceptedBeside, decisionBody, keepAccepted, peopleOf, validatePeople } from "../src/people.mjs";
+import { acceptedBeside, decisionBody, keepAccepted, peopleOf, validatePeople, vouching } from "../src/people.mjs";
 import { personKeyOf, signAs } from "../src/person-key.mjs";
 import { signReceipt } from "../src/receipt.mjs";
 import { accept, decidedBy, listBy, newKey, putLeft, putList, putVouched, signed } from "./lib/shared-channel.mjs";
@@ -280,6 +280,35 @@ describe("the list", () => {
     assert.equal(at.judge(newKey()).standingOf(decidedBy(RECORD, at.ada, at.list)).permits, false);
   });
 
+  it("under another's name beside the key is not believed", (t) => {
+    const at = shared(t);
+    const beside = acceptedBeside(at.bea);
+    const [name] = readdirSync(beside).filter((each) => each.startsWith("list-"));
+    const other = listBy(at.eve, [{ key: at.eve, name: "Eve" }], { id: "e".repeat(26) });
+    for (const [as, list] of [[name.replace(/1\.json$/, "9.json"), at.list], [name.replace(at.list.id, "z".repeat(26)), other]]) writeFileSync(path.join(beside, as), JSON.stringify(list));
+    putList(at.root, "boats", { ...other });
+    assert.equal(at.judge(at.bea).standingOf(decidedBy(RECORD, at.eve, other)).permits, false);
+    putList(at.root, "boats", at.list);
+    // The one it says it is newer than is not told by it: nobody is trusted until the folder is put right.
+    assert.equal(trusts(at), false);
+  });
+
+  it("put back to an older one in the library, by hand, is mended by the next reading with the key", (t) => {
+    const at = shared(t);
+    const later = listBy(at.ada, at.people.map((one) => (one.key === at.bea ? { ...one, standing: "revoked" } : one)), { revision: 2 });
+    accept(at.root, at.cleo, [["boats", at.list]]);
+    putList(at.root, "boats", later);
+    const record = decidedBy(RECORD, at.bea, at.list);
+    const without = () => at.judge(null).standingOf(record).standing;
+    at.judge(at.cleo);
+    assert.equal(without(), "revoked");
+    putList(at.root, "boats", at.list);
+    accept(at.root, null, [["boats", at.list]]);
+    assert.equal(without(), "trusted"); // a limit: what holds no key has only this to go by
+    at.judge(at.cleo);
+    assert.equal(without(), "revoked");
+  });
+
   it("whose newest cannot be read is not stood for by an older one", (t) => {
     const at = shared(t);
     const beside = acceptedBeside(at.bea);
@@ -316,6 +345,18 @@ describe("the list", () => {
       assert.equal(readFileSync(file, "utf-8"), right);
     }
   });
+});
+
+it("no vouching is made that its reader would not take, told by its bytes", (t) => {
+  const at = library(t);
+  const key = newKey(at.keys);
+  const of = (letter) => Array.from({ length: 2500 }, (_, i) => ({ unit: "boats/reef/one", where: `${letter.repeat(1000)}${i}`, record: { i } }));
+  assert.throws(() => vouching(at.root, "boats", key, of("決")), /boats.+longer than 4194304 bytes/);
+  assert.equal(existsSync(path.join(at.root, "boats/.people")), false);
+  const { added, write } = vouching(at.root, "boats", key, of("a"));
+  write();
+  assert.equal(added, 2500);
+  assert.equal(vouching(at.root, "boats", key, of("a")).added, 0);
 });
 
 it("a signed file that was read is not taken for another person's", (t) => {

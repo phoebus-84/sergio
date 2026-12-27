@@ -2,7 +2,7 @@
 // decided with the key before counts with the one after, on their own copy, the
 // key before is kept and never said, and a run that was stopped goes on.
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -18,6 +18,13 @@ import { signReceipt } from "@studio/contracts/src/receipt.mjs";
 import { accept, listBy, putList, putVouched } from "../../../contracts/test/lib/shared-channel.mjs";
 import { buildTakeSelection } from "@studio/contracts/src/takes.mjs";
 import { keyReplacedSaid, namePerson, noticeKey, personHere, replaceKey, unproven } from "../../src/person.js";
+
+/** A disk that loses what is said of a person's decisions as it is written, when a test says so. */
+const disk = vi.hoisted(() => ({ loses: false }));
+vi.mock("@studio/contracts/src/people.mjs", async (original) => {
+  const people = await original<typeof import("@studio/contracts/src/people.mjs")>();
+  return { ...people, vouching: (...asked: Parameters<typeof people.vouching>) => (disk.loses ? { ...people.vouching(...asked), write: () => {} } : people.vouching(...asked)) };
+});
 
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
@@ -219,6 +226,25 @@ describe("what cannot be carried over", () => {
     const had = files(s.root);
     expect(() => replaceKey({ root: s.root, keyFile: s.keyFile })).toThrow(/harbour .*10000/);
     expect([s.read(), files(s.root), files(s.keys)]).toEqual([s.key, had, [s.keyFile]]);
+  });
+
+  it("ids of any length and any letters are told by their place, and all is carried over", async () => {
+    const s = await studio();
+    add(s, Array.from({ length: 2500 }, (_, i) => JSON.stringify({ id: `${"決".repeat(1000)}${i}`, type: "approval-granted", at: "", data: s.sign(s.review("harbour/boats/one", `stage-${i}`)) })).join("\n"));
+    expect(replaceKey({ root: s.root, keyFile: s.keyFile })).toMatchObject({ replaced: true, carried: 2507, unverified: 0 });
+    holds(s, 2507);
+  });
+
+  it("the key stays when what was written is not there to be read again", async () => {
+    const s = await studio();
+    // Whatever it is that takes it away between the writing and the reading.
+    disk.loses = true;
+    try {
+      expect(() => replaceKey({ root: s.root, keyFile: s.keyFile })).toThrow(/would not count with the other key/);
+    } finally {
+      disk.loses = false;
+    }
+    expect([s.read(), s.asides()]).toEqual([s.key, []]);
   });
 
   it("what a person before vouched for is theirs, and what anybody else did is not", async () => {

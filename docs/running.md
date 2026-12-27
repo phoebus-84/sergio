@@ -2309,7 +2309,8 @@ the operator key file, so treat that file the way you would treat a password.
   again, it replaces nothing and carries over what the key before signed since;
   `--again` replaces it once more. What could not be read is said by its file and
   line: mend it and ask again. An empty `.operator-key.replaced-…` says nothing;
-  move it away. What is carried over is all that the key
+  move it away. With more than 10,000 decisions of yours in one channel nothing is
+  changed. What is carried over is all that the key
   before shows: if somebody else had it, look at what was approved.
 - **A key that was deleted, or replaced by another program:** the gateway starts,
   makes one where there is none, and says how many decisions do not count any
