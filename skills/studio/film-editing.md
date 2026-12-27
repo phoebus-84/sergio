@@ -248,7 +248,8 @@ new revisions. Always read before you write.
   full scale. A film's true peak over its ceiling, with the level on
   target, is a warning too (`true-peak-over`; in the report under
   `audit.reported`): the render holds it under, and says so only where that
-  would have cost the level, so tame the mix's peaks. They stop nothing. A held still or a second of black
+  would have cost the level, so tame the mix's peaks. Holding it can make a
+  final render longer, by up to half an hour for a film of two hours. They stop nothing. A held still or a second of black
   the script asks for is not a fault; one it does not ask for is, at the
   timecode given.
 - A **range** (`from`, `to`) is held to no loudness, and neither is a film

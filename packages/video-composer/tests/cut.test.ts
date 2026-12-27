@@ -3,7 +3,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, existsSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -453,6 +453,38 @@ describe.skipIf(!hasFfmpeg)("rendering with FFmpeg", () => {
     expect(made.limited).toBe(true);
     expect(heard).toEqual([{ samples: 24_000, clicks: [4800, 23_900] }, { samples: 24_000, clicks: [4800, 23_900] }]);
   });
+
+  it.skipIf(process.platform === "win32")("makes a final render's master again up to three times, a preview's never, and keeps only the one it takes", async () => {
+    // FFmpeg, but every encoding measures as far over the ceiling as it is told: its own answer to a loudness, for each in turn.
+    const log = file("asked.log");
+    const standIn = (peaks: number[]) => {
+      rmSync(log, { force: true });
+      writeFileSync(file("ffmpeg-over"), [
+        "#!/bin/sh",
+        `case "$*" in *.m4a*loudnorm*) echo measure >> "${log}"; set -- ${peaks.join(" ")}; shift $(( $(grep -c measure "${log}") - 1 ))`,
+        `  printf '{"input_i":"-18.0","input_tp":"%s","input_lra":"1.0","input_thresh":"-28.0"}\\n' "$1" >&2; exit 0;; esac`,
+        `case "$*" in *pcm_s24le*) echo master >> "${log}";; *"-c:a aac"*) echo encode >> "${log}";; esac`,
+        'exec ffmpeg "$@"', "",
+      ].join("\n"));
+      chmodSync(file("ffmpeg-over"), 0o755);
+      return file("ffmpeg-over");
+    };
+    const cut = cutOf([{ id: "a", kind: "audio", clips: [{ id: "tone", media: { file: file("music.wav") }, at: 0, duration: 48 }] }], { loudness: { integrated: -18, truePeak: -1 } });
+    const render = async (work: string, peaks: number[], quality: "preview" | "final") => {
+      const result = await renderCut(cut, { output: file(`out/${work}.mp4`), workDir: file(work), quality, ffmpegPath: standIn(peaks) });
+      const asked = readFileSync(log, "utf8").trim().split("\n");
+      const count = (what: string) => asked.filter((line) => line === what).length;
+      const masters = readdirSync(file(`${work}/pieces`)).filter((name) => name.endsWith(".wav") && execFileSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0", file(`${work}/pieces/${name}`)]).toString().trim() === "pcm_s24le");
+      return { made: count("master"), encoded: count("encode"), measured: count("measure"), kept: masters.length, truePeak: result.loudness!.after!.truePeak };
+    };
+    // Never under it: the first and three more, and the lowest is delivered.
+    expect(await render("work-over", [0.4, 0.2, -0.5, 0.1, 9, 9, 9, 9], "final")).toEqual({ made: 4, encoded: 4, measured: 4, kept: 1, truePeak: -0.5 });
+    // As soon as it is under it, no more.
+    expect(await render("work-under", [0.4, -1.1, 9, 9], "final")).toEqual({ made: 2, encoded: 2, measured: 2, kept: 1, truePeak: -1.1 });
+    // The same cut again: measured again, and nothing is made or encoded a second time.
+    expect(await render("work-under", [0.4, -1.1, 9, 9], "final")).toEqual({ made: 0, encoded: 0, measured: 2, kept: 1, truePeak: -1.1 });
+    expect(await render("work-look", [0.4, -1.1, 9, 9], "preview")).toEqual({ made: 1, encoded: 1, measured: 1, kept: 1, truePeak: 0.4 });
+  }, 60_000);
 
   it("shows the frame the timeline shows: a dissolve halfway, a fade to black", async () => {
     const cut = film();

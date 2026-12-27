@@ -107,20 +107,22 @@ async function run(runner: Runner, args: string[], what: string): Promise<string
   return result.stderr;
 }
 
-/**
- * A piece of the render, made once: the file named by the job's arguments and
- * the state of the files it reads. Returns the file and whether it was there.
- */
-async function piece(
-  runner: Runner, job: Job, encoding: string[], extension: string, media: ReadonlyMap<string, { identity: string }>, what: string,
-): Promise<{ file: string; reused: boolean }> {
+/** The file a piece is, or will be: named by the job's arguments and the state of the files it reads. */
+async function pieceFile(runner: Runner, job: Job, encoding: string[], extension: string, media: ReadonlyMap<string, { identity: string }>): Promise<string> {
   const states = await Promise.all([...new Set(job.files)].sort().map(async (file) => {
     // A piece is named by what made it: its name is its state, and its date moves each time it is used again.
     if (path.dirname(file) === runner.pieces) return [path.basename(file)];
     return [file, media.get(file)?.identity ?? await fileIdentity(file)];
   }));
   const key = createHash("sha256").update(JSON.stringify([job.args, encoding, states])).digest("hex").slice(0, 32);
-  const file = path.join(runner.pieces, `${key}${extension}`);
+  return path.join(runner.pieces, `${key}${extension}`);
+}
+
+/** A piece of the render, made once. Returns the file and whether it was there. */
+async function piece(
+  runner: Runner, job: Job, encoding: string[], extension: string, media: ReadonlyMap<string, { identity: string }>, what: string,
+): Promise<{ file: string; reused: boolean }> {
+  const file = await pieceFile(runner, job, encoding, extension, media);
   runner.used.add(path.basename(file));
   if (await exists(file)) {
     const now = new Date();
@@ -128,7 +130,7 @@ async function piece(
     return { file, reused: true };
   }
   // Written beside its name and moved into it: a render that stops halfway leaves no piece that looks whole.
-  const partial = path.join(runner.pieces, `${key}.partial${extension}`);
+  const partial = path.join(runner.pieces, `${path.basename(file, extension)}.partial${extension}`);
   try {
     // What the job names is a caller's file, or a piece made here: each is opened alone. Its key is the job's own.
     await run(runner, [...openedAlone(job.args, job.files), ...encoding, partial], what);
@@ -161,7 +163,7 @@ const report = (loudness: { integrated: number | null; truePeak: number | null; 
 /** How the sound is encoded for the file delivered. */
 const soundEncoding = (quality: "preview" | "final"): string[] => ["-c:a", "aac", "-b:a", quality === "preview" ? "128k" : "256k"];
 
-/** Masters made at most to bring the encoded peaks under the ceiling. */
+/** Masters a final render makes at most to bring the encoded peaks under the ceiling: the first, and three more. */
 const PEAK_TRIES = 4;
 /** How far under the ceiling the limiter first aims, dB: the encoder adds about as much. */
 const ENCODE_HEADROOM = 0.5;
@@ -333,22 +335,31 @@ export async function renderCut(cut: Cut, options: RenderCutOptions): Promise<Re
     progress({ phase: "master", done: 0, total: 1 });
     const target = cut.master?.loudness ?? null;
     const before = await measureLoudness(premix.file, tools);
-    const master = (filters: string[]) => piece(
-      runner, { args: ["-i", premix.file, ...(filters.length > 0 ? ["-af", filters.join(",")] : [])], files: [premix.file] },
-      ["-c:a", "pcm_s24le", "-ar", String(SAMPLE_RATE), "-ac", "2", "-rf64", "auto"], ".wav", new Map(), "the master",
-    );
-    const encode = (file: string) => piece(runner, { args: ["-i", file], files: [file] }, soundEncoding(quality), ".m4a", new Map(), "the master's encoding");
+    const masterJob = (filters: string[]): Job => ({ args: ["-i", premix.file, ...(filters.length > 0 ? ["-af", filters.join(",")] : [])], files: [premix.file] });
+    const masterFormat = ["-c:a", "pcm_s24le", "-ar", String(SAMPLE_RATE), "-ac", "2", "-rf64", "auto"];
+    const master = (filters: string[]) => piece(runner, masterJob(filters), masterFormat, ".wav", new Map(), "the master");
+    const encodeJob = (wav: string): Job => ({ args: ["-i", wav], files: [wav] });
+    const encode = (wav: string) => piece(runner, encodeJob(wav), soundEncoding(quality), ".m4a", new Map(), "the master's encoding");
     if (target && before.integrated !== null) {
       const gainDb = Math.round((target.integrated - before.integrated) * 100) / 100;
-      const held = await holdMaster(target, { gainDb, truePeak: before.truePeak }, quality === "final" ? PEAK_TRIES : 1, async (filters) => {
-        const wav = (await master(filters)).file;
-        const encoded = (await encode(wav)).file;
-        // What a viewer gets: the encoder moves the peaks.
-        return { wav, encoded, loudness: await measureLoudness(encoded, tools) };
-      }, (detail) => progress({ phase: "master", done: 0, total: 1, detail }));
-      mixFile = held.wav;
-      soundFile = held.encoded;
-      loudness = { target, before: report(before), after: report(held.loudness), gainDb, limited: held.limited };
+      const tried = new Set<string>();
+      try {
+        const held = await holdMaster(target, { gainDb, truePeak: before.truePeak }, quality === "final" ? PEAK_TRIES : 1, async (filters) => {
+          const wav = await pieceFile(runner, masterJob(filters), masterFormat, ".wav", new Map());
+          tried.add(wav);
+          // A try an earlier render encoded is measured again, and its master is not needed for that.
+          if (!(await exists(await pieceFile(runner, encodeJob(wav), soundEncoding(quality), ".m4a", new Map())))) await master(filters);
+          const encoded = (await encode(wav)).file;
+          // What a viewer gets: the encoder moves the peaks.
+          return { filters, encoded, loudness: await measureLoudness(encoded, tools) };
+        }, (detail) => progress({ phase: "master", done: 0, total: 1, detail }));
+        mixFile = (await master(held.filters)).file;
+        soundFile = held.encoded;
+        loudness = { target, before: report(before), after: report(held.loudness), gainDb, limited: held.limited };
+      } finally {
+        // The masters not taken are as large as the film is long, about 1 GB an hour, and nothing reads them again: their encodings are kept.
+        for (const wav of tried) if (wav !== mixFile) await rm(wav, { force: true });
+      }
     } else {
       mixFile = (await master([])).file;
       soundFile = (await encode(mixFile)).file;
