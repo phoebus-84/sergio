@@ -1,7 +1,11 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync as withoutBound, type ExecFileSyncOptions } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+/** A program a test runs, ended if it is stuck: a test that times out does not end what it started. */
+export const execFileSync = (command: string, args: string[], options: ExecFileSyncOptions = {}): Buffer =>
+  withoutBound(command, args, { timeout: 30_000, killSignal: "SIGKILL", ...options }) as Buffer;
 
 export const workdir = () => mkdtempSync(join(tmpdir(), "audio-edit-test-"));
 

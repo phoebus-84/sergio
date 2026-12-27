@@ -9,7 +9,7 @@ import { noise, pcm, tone, workdir } from "./helpers.js";
 let dir: string;
 beforeEach(() => { dir = workdir(); });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
-const render = (recipe: Recipe, name = "out.wav") => renderRecipe(recipe, { root: dir, output: join(dir, name) });
+const render = (recipe: Recipe, name = "out.wav") => renderRecipe(recipe, { root: dir, output: join(dir, name), timeoutMs: 50_000 });
 
 describe("review fixes", () => {
   it("never gains a mix too short to measure, and says why", async () => {

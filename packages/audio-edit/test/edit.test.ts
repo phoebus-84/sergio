@@ -1,16 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { chmodSync, existsSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, symlinkSync, truncateSync, statSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { analyzeAudio, place, quietestPoint, renderRecipe, scan, type Recipe } from "../src/index.js";
 import { curveExpression, duckExpression } from "../src/graph.js";
-import { framed, frequency, noise, pcm, quickTone, rmsDb, tone, toneDb, workdir } from "./helpers.js";
+import { execFileSync, framed, frequency, noise, pcm, quickTone, rmsDb, tone, toneDb, workdir } from "./helpers.js";
+
+/** A program started here is ended if it is stuck. */
+const BOUND = { timeout: 30_000, killSignal: "SIGKILL" } as const;
 
 let dir: string;
 beforeEach(() => { dir = workdir(); });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
-const render = (recipe: Recipe, name = "out.wav") => renderRecipe(recipe, { root: dir, output: join(dir, name) });
+const render = (recipe: Recipe, name = "out.wav") => renderRecipe(recipe, { root: dir, output: join(dir, name), timeoutMs: 50_000 });
 
 describe("placing clips", () => {
   it("puts a clip after the previous one, overlapped by its crossfade, both faded over it", () => {
@@ -162,10 +165,10 @@ describe("analysis", () => {
   it("ends its FFmpeg on the signal and says it was stopped", async () => {
     // A named pipe no one writes to: FFmpeg waits on it until it is ended.
     const pipe = join(dir, "never-written.wav");
-    expect(spawnSync("mkfifo", [pipe]).status).toBe(0);
+    expect(spawnSync("mkfifo", [pipe], BOUND).status).toBe(0);
     const controller = new AbortController();
     const scanning = scan(pipe, { signal: controller.signal });
-    const running = () => spawnSync("pgrep", ["-f", pipe], { encoding: "utf8" }).stdout.trim();
+    const running = () => spawnSync("pgrep", ["-f", pipe], { encoding: "utf8", ...BOUND }).stdout.trim();
     for (let i = 0; i < 50 && running() === ""; i++) await new Promise((resolve) => setTimeout(resolve, 20));
     expect(running()).not.toBe("");
     controller.abort();
@@ -307,11 +310,51 @@ describe("a mix as long as its recipe, whatever ends first", () => {
     for (const between of [3.1, 11.1, 19.1]) expect(bed(between), `at ${between} s`).toBeCloseTo(-12, 0);
   }, 60_000);
 
+  it("leaves the file there was as it was, when a track comes out short under a longer one", async () => {
+    tone(dir, "line.wav", 500, 1);
+    tone(dir, "bed.wav", 200, 20);
+    // Half of an mp3 whose header says the whole: four seconds, and two of sound.
+    execFileSync("ffmpeg", ["-v", "error", "-i", quickTone(dir, "four.wav", 500, 4), "-c:a", "libmp3lame", "-b:a", "128k", join(dir, "half.mp3")]);
+    truncateSync(join(dir, "half.mp3"), Math.floor(statSync(join(dir, "half.mp3")).size / 2));
+    writeFileSync(join(dir, "out.wav"), "the edit there was");
+    const recipe: Recipe = { output: {}, tracks: [
+      { id: "voice", clips: [{ id: "a", source: "line.wav", at: 0 }, { id: "b", source: "half.mp3", at: 5 }] },
+      { id: "bed", clips: [{ id: "c", source: "bed.wav", at: 0 }] },
+    ] };
+    const refused = await render(recipe).catch((error: unknown) => error);
+    expect(readFileSync(join(dir, "out.wav")).subarray(0, 40).toString("latin1")).toBe("the edit there was");
+    expect(refused).toMatchObject({ code: "short-render", message: expect.stringMatching(/^the track voice came out .* nothing was written/) });
+    expect(readdirSync(dir).filter((name) => name.includes("partial"))).toEqual([]);
+    // Said where its sound ends, it is made.
+    recipe.tracks[0]!.clips[1]!.out = 1.5;
+    expect((await render(recipe)).durationSeconds).toBeCloseTo(20, 2);
+  });
+
+  it.skipIf(process.platform === "win32")("ends an FFmpeg that is stuck, and says so", async () => {
+    tone(dir, "a.wav", 500, 1);
+    const still = join(dir, "ffmpeg-stuck");
+    writeFileSync(still, `#!/bin/sh\necho $$ > "${join(dir, "pid")}"\nexec sleep 600\n`);
+    chmodSync(still, 0o755);
+    const before = process.env.FFMPEG_PATH;
+    process.env.FFMPEG_PATH = still;
+    try {
+      await expect(renderRecipe({ output: {}, tracks: [{ id: "t", clips: [{ id: "a", source: "a.wav", at: 0 }] }] }, { root: dir, output: join(dir, "out.wav"), timeoutMs: 1000 }))
+        .rejects.toMatchObject({ code: "ffmpeg-failed", message: expect.stringMatching(/did not end in \d+ s and was stopped/) });
+    } finally {
+      if (before === undefined) delete process.env.FFMPEG_PATH; else process.env.FFMPEG_PATH = before;
+    }
+    const pid = Number(readFileSync(join(dir, "pid"), "utf8"));
+    const running = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    for (let i = 0; i < 50 && running(); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(running()).toBe(false);
+    expect(existsSync(join(dir, "out.wav"))).toBe(false);
+  });
+
   it.skipIf(process.platform === "win32")("is refused, and nothing written, where FFmpeg ends well having made less", async () => {
     tone(dir, "a.wav", 500, 3);
     const recipe: Recipe = { output: {}, tracks: [{ id: "t", clips: clips(1, () => ({ source: "a.wav", at: 0 })) }] };
     // FFmpeg, made to stop after a second: of the mix, or of the file made from it.
-    const real = spawnSync("sh", ["-c", "command -v ffmpeg"], { encoding: "utf8" }).stdout.trim();
+    const real = spawnSync("sh", ["-c", "command -v ffmpeg"], { encoding: "utf8", ...BOUND }).stdout.trim();
     const before = process.env.FFMPEG_PATH;
     try {
       for (const [at, said] of [["mix.wav", /^the mix came out 1\.00 s long, and the recipe is 3\.00 s/], ["partial.wav", /^the wav file came out 1\.00 s long/]] as const) {
