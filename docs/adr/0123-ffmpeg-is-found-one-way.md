@@ -35,7 +35,7 @@ of `@av/media-input/programs`. Every source that starts either asks it.
 - A tool the gateway runs apart is given only the variables it declares
   (ADR-0093): one that starts FFmpeg declares `PROGRAM_VARIABLES`.
 - A job's final step runs here once its executor is paid. Where its command
-  calls `ffmpeg` or `ffprobe`, they are the named ones.
+  calls `ffmpeg` or `ffprobe`, they are the named ones, first on its PATH.
 - What is paid for and then handed to FFmpeg is refused first where FFmpeg does
   not run (`needsFfmpeg`). One that ran is not asked again in the same process,
   so one taken away later still passes.

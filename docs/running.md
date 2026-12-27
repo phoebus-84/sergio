@@ -633,9 +633,11 @@ final: { command: "…{{final}}", output: "{{id}}.mp4" }   # here, after the uni
   shell: `local` needs bash 4 or later (Git's on Windows, Homebrew's on macOS,
   or `AVG_JOB_SHELL`).
 - **FFmpeg in a final step** is the one the engine starts
-  ([which](install.md#which-ffmpeg)): `ffmpeg` and `ffprobe` in the command, and
-  `$FFMPEG_PATH` and `$FFPROBE_PATH` for a program of the kit's. A job that calls
-  one is refused before anything is rented where it does not run.
+  ([which](install.md#which-ffmpeg)), however the step starts it: `ffmpeg` and
+  `ffprobe` are first on its PATH, and `$FFMPEG_PATH` and `$FFPROBE_PATH` name
+  them (on Windows a program that is not Git's, such as a kit's Python, reads
+  those). A job whose command names one is refused before anything is rented
+  where it does not run.
 - **What runs here.** With `local`, all of the job; with any executor, its final
   step. For a library job (a kit's or a channel's) that is its own bash with the
   operator's rights and no sandbox: the tool first answers what would run here,

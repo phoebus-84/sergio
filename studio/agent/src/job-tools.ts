@@ -54,9 +54,9 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { copyFile } from "node:fs/promises";
-import { hostname } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FFMPEG_VARIABLES, FFPROBE_VARIABLES, ffmpegOf, ffprobeOf } from "@av/media-input/programs";
@@ -426,13 +426,24 @@ const mediaProgramsIn = (command: string) => MEDIA_PROGRAMS.filter(({ name, vari
 
 /**
  * The FFmpeg and the FFprobe the engine starts, for a final step that calls
- * them: `ffmpeg` and `ffprobe` are those in its script, and a program of the
- * kit's finds them in FFMPEG_PATH and FFPROBE_PATH.
+ * them. `ffmpeg` and `ffprobe` are put in a folder of the run's own, first on
+ * the step's PATH, so that whatever starts one by its name (the step's shell,
+ * `timeout`, `xargs`, a script of the kit's) starts the named one; and
+ * FFMPEG_PATH and FFPROBE_PATH say which it is. Each is a line of shell: on
+ * Windows that is Git's, whose programs start it, and a program that is not
+ * Git's (a kit's Python) finds it in the variable alone.
  */
-const namedPrograms = (command: string): string => mediaProgramsIn(command).map(({ name, variable, of }) => {
-  const program = shellQuote(posix(of()));
-  return `export ${variable}=${program}\n${name}() { command ${program} "$@"; }\n`;
-}).join("");
+function namedPrograms(command: string, beside: string): { setup: string; remove: () => void } {
+  const programs = mediaProgramsIn(command).map(({ name, variable, of }) => ({ name, variable, program: posix(of()) }));
+  const variables = programs.map(({ variable, program }) => `export ${variable}=${shellQuote(program)}\n`).join("");
+  // One that is on the PATH by that very name is found there already, and would start itself.
+  const others = programs.filter(({ name, program }) => program !== name);
+  if (others.length === 0) return { setup: variables, remove: () => undefined };
+  // A PATH is divided at its colons: a library whose folder has one keeps them in the system's temporary folder.
+  const folder = mkdtempSync(join(sep === "/" && beside.includes(":") ? tmpdir() : beside, ".programs-"));
+  for (const { name, program } of others) writeFileSync(join(folder, name), `#!/bin/sh\nexec ${shellQuote(program)} "$@"\n`, { mode: 0o755 });
+  return { setup: `${variables}PATH="$(cd ${shellQuote(posix(folder))} && pwd):$PATH"\nexport PATH\n`, remove: () => rmSync(folder, { recursive: true, force: true }) };
+}
 
 /**
  * Runs the job's final step here for one unit: in its staging folder, its
@@ -451,7 +462,8 @@ async function finalStep(libraryRoot: string, job: JobDeclaration, unit: Prepare
   mkdirSync(dirname(file), { recursive: true });
   mkdirSync(staging, { recursive: true });
   const script = finalCommand(job, unit.params, { staging: posix(staging), output: posix(unit.outputDir), final: posix(file), id: unit.id });
-  const r = await localExec()("local", `${namedPrograms(final.command)}${script}`, signal ? { signal } : {});
+  const programs = namedPrograms(final.command, dirname(staging));
+  const r = await localExec()("local", `${programs.setup}${script}`, signal ? { signal } : {}).finally(programs.remove);
   if (r.code !== 0) return { ok: false, error: `the final step failed (exit ${r.code}): ${r.stderr.split("\n").filter((l) => l.trim()).slice(-5).join(" | ")}` };
   return existsSync(file) ? { ok: true, file } : { ok: true };
 }

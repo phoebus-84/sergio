@@ -16,7 +16,7 @@ import { hostname } from "node:os";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import type { Writable } from "node:stream";
 import { load as loadYaml } from "js-yaml";
 import { defaultJobShell, localShellExec, parseJob, rentedProblems } from "@av/jobs";
@@ -356,6 +356,38 @@ describe.skipIf(!usable)("where a batch runs", () => {
         expect(leaseFiles()).toEqual([]);
         expect((await readBudget(episodePath(root, "chan", "ser", "ep1"))).rentedMachines).toEqual([]);
       }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([
+    ["by itself", "ffmpeg -i a b"], ["through timeout", "timeout 20 ffmpeg -i a b"], ["as a command", "command ffmpeg -i a b"], ["through env", "env ffmpeg -i a b"],
+    ["through xargs", "echo b | xargs ffmpeg -i a"], ["in a shell of its own", "sh -c 'ffmpeg -i a b'"], ["from a script of the kit's", "sh ./step.sh"],
+  ])("a final step's FFmpeg is the named one however it is started, with none on the PATH: %s", async (_how, line) => {
+    write("chan/kits/talk/jobs/film.job.yaml", JOB.replace("name: shout", "name: film")
+      .replace('command: "cat part.bin {{output}}/{{id}}.txt > {{final}}"', `command: |\n    echo 'ffmpeg -i a b' > step.sh\n    ${line}\n    cat b > {{final}}\n    ls -a .. >> {{final}}`));
+    // The PATH of this machine without its FFmpeg: everything else, by links.
+    const bare = join(root, "bare");
+    mkdirSync(bare);
+    for (const folder of (process.env.PATH ?? "").split(delimiter).reverse().filter((each) => existsSync(each))) {
+      for (const name of readdirSync(folder)) {
+        if (/^ff(mpeg|probe)/.test(name)) continue;
+        rmSync(join(bare, name), { force: true });
+        symlinkSync(join(folder, name), join(bare, name));
+      }
+    }
+    const named = join(root, "it's named");
+    writeFileSync(named, "#!/bin/sh\nfor last; do :; done\n[ \"$last\" = -version ] || echo 'by the named one' > \"$last\"\n", { mode: 0o755 });
+    vi.stubEnv("FFMPEG_PATH", named);
+    vi.stubEnv("PATH", bare);
+    try {
+      expect(spawnSync("sh", ["-c", "command -v ffmpeg"]).status).not.toBe(0);
+      const answer = await tools().execute("1", { job: "film", units: units(1), executor: "local", wait: true, ...HERE });
+      const { final } = answer.details.outcome.units[0];
+      expect(final).toMatchObject({ ok: true });
+      expect(readFileSync(final.file, "utf-8")).toMatch(/^by the named one\n[^]*\.programs-/);
+      expect(readdirSync(join(root, ".render"), { recursive: true, encoding: "utf-8" }).filter((name) => /\.programs-/.test(name))).toEqual([]);
     } finally {
       vi.unstubAllEnvs();
     }
