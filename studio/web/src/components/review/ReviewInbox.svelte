@@ -112,7 +112,7 @@
       const newMsg = {
         id: data.message?.id ?? `msg-${Date.now()}`,
         // Whose it is the gateway says, by the credential: the agent's, without the operator's key.
-        author: (data.message?.author ?? "operator") as "operator" | "pi",
+        author: (data.message?.author ?? "pi") as "operator" | "pi",
         text: replyText,
         createdAt: new Date().toISOString(),
         agentStatus: undefined as any,
