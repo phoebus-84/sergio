@@ -21,6 +21,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { finished } from "node:stream/promises";
 import type { Writable } from "node:stream";
+import { pathToFileURL } from "node:url";
 import { StringDecoder } from "node:string_decoder";
 import type { DrawSegmentsOptions, DrawSegmentsResult, RenderResult, RenderTimelineOptions, SegmentDrawer } from "@av/remotion-composer";
 // blender-engine.js is loaded by the Blender commands only: `version` and
@@ -588,9 +589,11 @@ export async function engineVersion(repo: string): Promise<EngineVersion> {
     remotion = null;
   }
   const syncedFile = path.join(repo, ".engine", "synced");
+  // From the repository's file, as the pins are: this answers before the commit's dependencies are installed.
+  const { ffmpegOf } = (await import(pathToFileURL(path.join(repo, "packages", "media-input", "src", "programs.mjs")).href)) as typeof import("@av/media-input/programs");
   const found = {
     node: process.version,
-    ffmpeg: firstLine(process.env.FFMPEG_PATH || "ffmpeg", ["-version"]),
+    ffmpeg: firstLine(ffmpegOf(), ["-version"]),
     bun: firstLine(bunProgram(repo), ["--version"]),
   };
   return {

@@ -8,6 +8,7 @@
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileInput } from "@av/media-input";
+import { ffmpegOf, ffprobeOf } from "@av/media-input/programs";
 import { statSync, existsSync, readFileSync } from "node:fs";
 
 // ── Types ───────────────────────────────────────────────────────────────────
@@ -192,8 +193,8 @@ function measureLoudness(
 
 export function runQa(videoPath: string, options: QaOptions = {}): QaReport {
   const checks: QaCheck[] = [];
-  const ffprobePath = options.ffprobePath ?? "ffprobe";
-  const ffmpegPath = options.ffmpegPath ?? "ffmpeg";
+  const ffprobePath = ffprobeOf({ ffprobe: options.ffprobePath });
+  const ffmpegPath = ffmpegOf({ ffmpeg: options.ffmpegPath });
 
   // ── Check 1: File exists ─────────────────────────────────────────────────
   const fileExists = existsSync(videoPath);
@@ -435,8 +436,6 @@ if (process.argv[1]?.includes("qa.ts")) {
   const videoPath = process.argv[2];
   const captionsPath = process.argv[3];
   const narrationPath = process.argv[4];
-  const ffprobePath = process.env.QA_FFPROBE ?? "ffprobe";
-  const ffmpegPath = process.env.QA_FFMPEG ?? "ffmpeg";
 
   if (!videoPath) {
     console.error("Usage: qa <video.mp4> [captions.srt] [narration.wav]");
@@ -444,8 +443,6 @@ if (process.argv[1]?.includes("qa.ts")) {
   }
 
   const report = runQa(videoPath, {
-    ffprobePath,
-    ffmpegPath,
     captionsPath,
     narrationPath,
   });

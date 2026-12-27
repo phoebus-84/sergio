@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile, copyFile, stat, rename } from "node:fs/prom
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { ffmpegOf } from "@av/media-input/programs";
 import { runProcess } from "./process.js";
 
 export interface RenderSettings {
@@ -167,7 +168,7 @@ export async function runBlender(request: BlenderRequest, options: BlenderOption
         await nonempty(join(outputDir, "frames", `${String(f).padStart(6, "0")}.png`));
       }
       mediaPath = join(outputDir, "animation.mp4");
-      await runProcess(options.ffmpegPath ?? process.env.FFMPEG_BIN ?? "ffmpeg", [
+      await runProcess(ffmpegOf({ ffmpeg: options.ffmpegPath }), [
         "-hide_banner", "-nostdin", "-n", "-framerate", String(settings.fps),
         "-start_number", String(settings.frameStart), "-i", join(outputDir, "frames", "%06d.png"),
         "-frames:v", String(frameCount), "-an", "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p",
