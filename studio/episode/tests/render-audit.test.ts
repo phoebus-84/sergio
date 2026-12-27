@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { RENDER_CACHE_KINDS } from "@studio/contracts/src/engine-records.mjs";
 import { renderEpisode, RenderAuditError } from "../src/episode-render.js";
 import { sha256, specEpisode } from "../src/testing.js";
 
@@ -144,4 +145,33 @@ describe("renderEpisode renders through the renderer it is given", () => {
     expect(JSON.parse(readFileSync(render.reportPath, "utf-8")).render.path).toBe(`${render.renderId}.mp4`);
     expect(JSON.parse(readFileSync(at("output/current.json"), "utf-8")).renderId).toBe(render.renderId);
   });
+});
+
+it("draws nothing into a render cache that is a link, wherever it leads, and says so before it is asked to draw", async () => {
+  const outside = `${dir()}-outside`;
+  try {
+    for (const names of [[".cache"], [".cache", "remotion"], ...["segments", "video", "audio", "loudness", "stills"].map((kind) => [".cache", "remotion", kind])]) {
+      rmSync(at(".cache"), { recursive: true, force: true });
+      mkdirSync(outside, { recursive: true });
+      mkdirSync(at(join(...names.slice(0, -1), ".")), { recursive: true });
+      symlinkSync(outside, at(join(...names)), "junction");
+      const drawn: unknown[] = [];
+      for (const work of [
+        () => renderEpisode(dir(), { episodeRef: REF }),
+        () => renderEpisode(dir(), { episodeRef: REF, render: async (options) => { drawn.push(options); throw new Error("drawn"); } }),
+      ]) {
+        const refused = await work().then(() => null, (error: Error & { code?: string }) => error);
+        expect([refused?.code, refused?.message], names.join("/")).toEqual(["ENGINE_FOLDER", expect.stringMatching(new RegExp(`^${names.join("/")} is not a folder of its own`))]);
+      }
+      expect([drawn, rendered, readdirSync(outside), existsSync(at("output"))]).toEqual([[], 0, [], false]);
+    }
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+it("the engine's record of what is kept of a render names every folder the composer keeps something in", () => {
+  const composer = join(import.meta.dirname, "..", "..", "..", "packages", "remotion-composer", "src");
+  const kept = readdirSync(composer).filter((name) => name.endsWith(".ts")).flatMap((name) => [...readFileSync(join(composer, name), "utf-8").matchAll(/\b(?:options\.)?cacheDir!?, '([a-z-]+)'/g)].map(([, kind]) => kind));
+  expect([...new Set(kept)].sort()).toEqual([...RENDER_CACHE_KINDS].sort());
 });

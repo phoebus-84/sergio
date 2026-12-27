@@ -94,6 +94,7 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
   pva_generate_avatar_speech: { kind: "video", why: "makes a person in a picture say a sound file" },
   pva_render_vector_animation: { kind: "video", why: "renders a drawn animation" },
   pva_compose_video: { kind: "video", episodeOnly: true, why: "renders the episode's edit timeline" },
+  pva_render_sections: { kind: "video", episodeOnly: true, why: "renders sections of the episode, each to a file of its own" },
   pva_compose_multitrack_video: { kind: "video", episodeOnly: true, why: "composes a clip with its sound cues" },
   pva_extend_episode: { kind: "video", episodeOnly: true, why: "makes a long version of a finished render" },
   pva_render_cut: { kind: "video", why: "renders the unit's cut" },
@@ -167,6 +168,7 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
   pva_probe_media: { kind: "read", readOnly: true, why: "what a file of the unit is: its size, length and codecs" },
   pva_analyze_audio: { kind: "read", readOnly: true, why: "a sound's loudness and silences, before an edit" },
   pva_kept_versions: { kind: "read", readOnly: true, why: "what the earlier versions of the unit's files take, before a person frees any" },
+  pva_episode_sections: { kind: "read", readOnly: true, episodeOnly: true, why: "which sections of the episode are rendered, and which are to be rendered again" },
   pva_plan_free_space: { kind: "read", readOnly: true, why: "what a person would drop by freeing space, before they do: the drop is a route of its own" },
 });
 

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { decideEditTimeline, SeriesRulesError, writeEditTimeline } from "../src/episode-render.js";
@@ -75,6 +75,14 @@ function pinReleaseWithSheet(sheet: unknown): void {
 describe("makeLayoutSheet", () => {
   it("never asks the composer for more frames than it renders", () => {
     expect(SHEET_MAX_PICKS).toBe(MAX_SHEET_PICKS);
+  });
+
+  it("keeps no still through a link: the sheet is refused, and says which", async () => {
+    mkdirSync(at(".cache/remotion"), { recursive: true });
+    mkdirSync(at("elsewhere"));
+    symlinkSync(at("elsewhere"), at(".cache/remotion/stills"), "junction");
+    await expect(makeLayoutSheet(dir(), { episodeRef: REF })).rejects.toMatchObject({ code: "ENGINE_FOLDER", message: expect.stringMatching(/^\.cache\/remotion\/stills is not a folder of its own/) });
+    expect([readdirSync(at("elsewhere")), existsSync(at("artifacts/layout-sheet"))]).toEqual([[], false]);
   });
 
   it("renders the timeline a render would use, at sheetInstants' frames, and says so in sheet.json", async () => {

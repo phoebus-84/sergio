@@ -133,7 +133,8 @@
             "mediaIndex",
             "proxies",
             "mediaMeasures",
-            "cutHistory"
+            "cutHistory",
+            "sections"
           ],
           "description": "Whose folder it is in."
         },
@@ -162,6 +163,7 @@
         "proxies",
         "mediaMeasures",
         "cutHistory",
+        "sections",
         "turnRecords",
         "recovered",
         "notMeasured",
@@ -303,11 +305,20 @@
             "halfMade": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["files", "bytes"],
+              "required": [
+                "files",
+                "bytes"
+              ],
               "description": "Those being made now, and those a gateway that was killed left: counted in the unit's `bytes` and not in `files` and `bytes` here, never freed by asking. What was left is removed when a gateway starts.",
               "properties": {
-                "files": { "type": "integer", "minimum": 0 },
-                "bytes": { "type": "integer", "minimum": 0 }
+                "files": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                }
               }
             },
             "again": {
@@ -343,11 +354,20 @@
             "halfMade": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["files", "bytes"],
+              "required": [
+                "files",
+                "bytes"
+              ],
               "description": "Those being made now, and those a gateway that was killed left: counted in the unit's `bytes` and not in `files` and `bytes` here, never freed by asking. What was left is removed when a gateway starts.",
               "properties": {
-                "files": { "type": "integer", "minimum": 0 },
-                "bytes": { "type": "integer", "minimum": 0 }
+                "files": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                }
               }
             },
             "again": {
@@ -372,6 +392,42 @@
             "bytes": {
               "type": "integer",
               "minimum": 0
+            },
+            "again": {
+              "$ref": "#/$defs/Again"
+            }
+          }
+        },
+        "sections": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "files",
+            "bytes",
+            "citedByCut",
+            "again"
+          ],
+          "description": "The files the sections of an episode were rendered to (`output/sections/`, ADR-0117), by their bytes: one put there by hand, or written over since, is among `strays`. Those of sections the episode no longer has among them. The records of what each was made from are small, stay, and are not counted. None in a film.",
+          "properties": {
+            "files": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "citedByCut": {
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "How many of them the episode's cut cites, which then has no picture for those until each is rendered again. Null when it is not known: this version of Sergio does not read which an episode's cut cites."
             },
             "again": {
               "$ref": "#/$defs/Again"
@@ -515,6 +571,11 @@
           "type": "boolean",
           "default": false,
           "description": "True: what is measured of the channel's or the film's files goes, posters, sheets and the drawings of sounds, for all its units. Each is made again when the file is shown."
+        },
+        "sections": {
+          "type": "boolean",
+          "default": false,
+          "description": "True: every file the episode's sections were rendered to goes. One put there by hand, or written over since, stays, and is among `strays`. The record of what each was made from stays, and says that it was freed. Each is made again by rendering its section; until then a cut that cites one has no picture for it."
         }
       }
     },
@@ -566,7 +627,8 @@
             "keptVersions",
             "mediaIndex",
             "proxies",
-            "mediaMeasures"
+            "mediaMeasures",
+            "sections"
           ]
         },
         "unit": {
@@ -627,6 +689,7 @@
         "mediaIndex",
         "proxies",
         "mediaMeasures",
+        "sections",
         "note",
         "strays"
       ],
@@ -651,7 +714,8 @@
             "previews",
             "mediaIndex",
             "proxies",
-            "mediaMeasures"
+            "mediaMeasures",
+            "sections"
           ],
           "description": "What was asked, the defaults filled in.",
           "properties": {
@@ -678,6 +742,9 @@
               "type": "boolean"
             },
             "mediaMeasures": {
+              "type": "boolean"
+            },
+            "sections": {
               "type": "boolean"
             }
           }
@@ -840,6 +907,49 @@
                 "bytes": {
                   "type": "integer",
                   "minimum": 0
+                },
+                "again": {
+                  "$ref": "#/$defs/Again"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null when they were not asked to go."
+        },
+        "sections": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "files",
+                "bytes",
+                "citedByCut",
+                "again"
+              ],
+              "properties": {
+                "files": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "citedByCut": {
+                  "oneOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "How many of them the episode's cut cites, which then has no picture for those until each is rendered again. Null when it is not known: this version of Sergio does not read which an episode's cut cites."
                 },
                 "again": {
                   "$ref": "#/$defs/Again"
