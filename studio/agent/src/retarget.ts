@@ -231,21 +231,43 @@ const NEXT: Partial<Record<Limb, Limb>> = { upperArm: "foreArm", foreArm: "hand"
 // A part with nothing below it to point at is brought to rest with the part above it.
 const ABOVE: Partial<Record<Limb, Limb>> = { hand: "foreArm", foot: "shin", toe: "foot" };
 
-/** Add a clip to a rigged binary glTF: the source's motion, on the target's skeleton. */
-export function retargetClip(target: Uint8Array, clip: ClipSample, options: RetargetOptions): { bytes: Buffer; report: RetargetReport } {
+/** Whose bones were not read as a two-legged skeleton. */
+const notBiped = (whose: "the rig's" | "the clip's") =>
+  `${whose} bones could not be read as a two-legged skeleton: its hips and both its legs were looked for by name`;
+
+/** A rigged binary glTF's skeleton, with each bone's part; throws when it is not one, or has none. */
+function readRig(target: Uint8Array, faces: Facing) {
   const glb = readGlb(target);
   if (!glb) throw new Error("the rig is not a binary glTF");
   const gltf = glb.json;
   const nodes = gltf.nodes ?? [];
   const joints = [...new Set((gltf.skins ?? []).flatMap((skin) => skin.joints))].filter((index) => index >= 0 && index < nodes.length);
   if (joints.length === 0) throw new Error("the rig has no skeleton: there is nothing to move");
-  if (clip.times.length < 2) throw new Error("the clip holds no motion: fewer than two frames");
-  const faces = options.faces ?? "+z", sourceFaces = options.sourceFaces ?? "+z";
-  const notes: string[] = [];
 
   const { world, parents } = worldMatrices(gltf);
   const isJoint = new Set(joints);
   const nameOf = (index: number) => nodes[index]?.name || `joint ${index}`;
+  const place = (index: number): Vec3 => [world[index]![12]!, world[index]![13]!, world[index]![14]!];
+  const jointParent = (index: number): string | null => {
+    for (let at = parents[index]!, guard = 0; at >= 0 && guard < 512; at = parents[at]!, guard++) if (isJoint.has(at)) return nameOf(at);
+    return null;
+  };
+  const bones: Bone[] = joints.map((index) => ({ name: nameOf(index), parent: jointParent(index), at: place(index) }));
+  return { glb, gltf, nodes, joints, world, parents, isJoint, nameOf, place, bones, roles: readRoles(bones, faces) };
+}
+
+/** Refuses a rig that no person's motion can be put on, whatever the motion: known before one is paid for. */
+export function holdTwoLegged(target: Uint8Array, faces: Facing = "+z"): void {
+  if (!isBiped(readRig(target, faces).roles)) throw new Error(notBiped("the rig's"));
+}
+
+/** Add a clip to a rigged binary glTF: the source's motion, on the target's skeleton. */
+export function retargetClip(target: Uint8Array, clip: ClipSample, options: RetargetOptions): { bytes: Buffer; report: RetargetReport } {
+  const faces = options.faces ?? "+z", sourceFaces = options.sourceFaces ?? "+z";
+  const { glb, gltf, nodes, joints, world, parents, isJoint, nameOf, place, bones: targetBones, roles: to } = readRig(target, faces);
+  if (clip.times.length < 2) throw new Error("the clip holds no motion: fewer than two frames");
+  const notes: string[] = [];
+
   const seen = new Set<string>();
   for (const index of joints) {
     if (seen.has(nameOf(index))) notes.push(`two joints are named ${nameOf(index)}: the first is used`);
@@ -253,14 +275,8 @@ export function retargetClip(target: Uint8Array, clip: ClipSample, options: Reta
   }
   const indexOf = new Map<string, number>();
   for (const index of joints) if (!indexOf.has(nameOf(index))) indexOf.set(nameOf(index), index);
-  const place = (index: number): Vec3 => [world[index]![12]!, world[index]![13]!, world[index]![14]!];
-  const jointParent = (index: number): string | null => {
-    for (let at = parents[index]!, guard = 0; at >= 0 && guard < 512; at = parents[at]!, guard++) if (isJoint.has(at)) return nameOf(at);
-    return null;
-  };
-  const targetBones: Bone[] = joints.map((index) => ({ name: nameOf(index), parent: jointParent(index), at: place(index) }));
   const sourceBones: Bone[] = clip.bones.map((bone) => ({ name: bone.name, parent: bone.parent, at: bone.rest }));
-  const to = readRoles(targetBones, faces), from = readRoles(sourceBones, sourceFaces);
+  const from = readRoles(sourceBones, sourceFaces);
 
   // The source turned to face the way the target does.
   const yawBy = heading(faces) - heading(sourceFaces);
@@ -308,11 +324,7 @@ export function retargetClip(target: Uint8Array, clip: ClipSample, options: Reta
     pairs.push({ source: s, target: t, settle: NO_TURN });
   }
   if (pairs.length === 0 || (!options.map && !(isBiped(to) && isBiped(from)))) {
-    const which = !isBiped(to) ? "the rig's" : "the clip's";
-    throw new Error(
-      `${which} bones could not be read as a two-legged skeleton: its hips and both its legs were looked for by name. ` +
-        "Give `map`, source bone to target bone, for a body that is not one",
-    );
+    throw new Error(`${notBiped(!isBiped(to) ? "the rig's" : "the clip's")}. Give \`map\`, source bone to target bone, for a body that is not one`);
   }
 
   // Each frame, every joint from the roots down: a paired joint takes the source's turn, the rest keep their own.

@@ -16,7 +16,7 @@ import { HUNYUAN_MOTION, hunyuanMotion } from "@av/fal-media";
 import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { motionGenerationStatus } from "../src/capability-status.js";
-import { readGlb } from "../src/glb.js";
+import { readGlb, writeGlb } from "../src/glb.js";
 import { registerMotionTools } from "../src/motion-tools.js";
 import { SMPL, about, clipOn, walkerGlb } from "./fixtures/walker.js";
 
@@ -230,6 +230,49 @@ describe("motion for a rig", () => {
         expect(journal()).toEqual([]);
         expect(readdirSync(outside)).toEqual([]);
       } finally { rmSync(outside, { recursive: true, force: true }); }
+    });
+
+    describe.each([
+      ["an episode", REF],
+      ["a film's shot", { channel: "tide", series: "010-shore", episode: "010-sky" }],
+    ] as const)("in %s, before it pays", (_what, unit) => {
+      let models: string;
+      beforeEach(() => {
+        budget(1_000_000);
+        const at = unit === REF ? dir : join(root, "tide", "scenes", unit.series, "shots", unit.episode);
+        models = join(at, "assets", "models");
+        if (unit === REF) return;
+        mkdirSync(models, { recursive: true });
+        writeFileSync(join(root, "tide", "film.yaml"), "title: Tide\n");
+        writeFileSync(join(root, "tide", "settings.yaml"), "budget:\n  currency: USD\n  limitMicros: 1000000\n");
+        writeFileSync(join(models, "guide.glb"), walkerGlb());
+      });
+      const refused = async (says: RegExp) => {
+        await expect(generate(unit)).rejects.toThrow(says);
+        // The provider was asked nothing at all: neither the motion nor anything else.
+        expect(vi.mocked(fetch).mock.calls).toEqual([]);
+        expect(existsSync(join(models, "..", "..", JOURNAL_RELATIVE_PATH))).toBe(false);
+      };
+
+      it("refuses where the Blender that puts the motion on the rig is not there, or is of a version not held", async () => {
+        process.env.BLENDER_BIN = join(root, "no-blender");
+        await refused(/put on the rig by Blender, here, and it cannot be used: .*ENOENT.*nothing was spent.*BLENDER_BIN/);
+        const old = join(root, "old-blender.mjs");
+        writeFileSync(old, "#!/usr/bin/env node\nconsole.log('Blender 3.6.0');\n");
+        chmodSync(old, 0o755);
+        process.env.BLENDER_BIN = old;
+        await refused(/it cannot be used: Requires Blender 4\.2–4\.x or 5\.2\.x LTS.*nothing was spent/);
+      });
+
+      it("refuses a rig that no motion can be put on: not readable, with no skeleton, or not two-legged", async () => {
+        writeFileSync(join(models, "guide.glb"), "not a model");
+        await refused(/no motion can be put on assets\/models\/guide\.glb.*nothing was spent: the rig is not a binary glTF/);
+        const glb = readGlb(walkerGlb())!;
+        writeFileSync(join(models, "guide.glb"), writeGlb({ ...glb.json, skins: [] }, glb.bin));
+        await refused(/nothing was spent: the rig has no skeleton/);
+        writeFileSync(join(models, "guide.glb"), writeGlb({ ...glb.json, nodes: glb.json.nodes!.map((node, index) => ({ ...node, name: `bone ${index}` })) }, glb.bin));
+        await refused(/nothing was spent: the rig's bones could not be read as a two-legged skeleton/);
+      });
     });
 
     it("spends nothing on what it would refuse, or cannot afford", async () => {
