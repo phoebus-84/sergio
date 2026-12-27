@@ -103,6 +103,17 @@ describe("a channel's own files are never links", () => {
     expect(names()).toEqual(before);
   });
 
+  it("a folder whose name is no text is refused beside one that is text and reads the same", () => {
+    writeMediaLock(channel());
+    for (const name of [Buffer.from("\uFFFD"), Buffer.from([0xff])]) {
+      const folder = Buffer.concat([Buffer.from(`${channel()}/`), name]);
+      mkdirSync(folder);
+      writeFileSync(Buffer.concat([folder, Buffer.from("/one.png")]), "one");
+    }
+    for (const call of [...Object.values(CALLS), () => checkMedia(channel())]) expect(call).toThrow(/^The channel's folder holds a folder whose name is no text/);
+    expect(existsSync(join(channel(), ".git"))).toBe(false);
+  });
+
   it("a lock that is a link is not read either; hashes that are one are made again", () => {
     writeMediaLock(channel());
     put(join(outside(), "hashes"), "{}");

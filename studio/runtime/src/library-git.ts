@@ -16,9 +16,9 @@
 // ---------------------------------------------------------------------------
 
 import { spawnSync } from "node:child_process";
-import { closeSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, type Dirent } from "node:fs";
+import { closeSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { openIn } from "./channel-files.js";
+import { entriesIn, noText, openIn, textOf } from "./channel-files.js";
 
 /** Settings are given to git by the environment from this version on. */
 const LEAST_GIT = [2, 31] as const;
@@ -79,7 +79,9 @@ function ask(dir: string, settings: Settings, args: readonly string[], { input, 
 function hooks(dir: string, waitMs?: number): [string, string][] {
   const { stdout } = ask(dir, OFF, ["config", "--includes", "--null", "--name-only", "--get-regexp", "^hook\\."], { well: [0, 1], waitMs });
   // hook.<name>.<key>: the name may hold dots, the key does not
-  const names = new Set(stdout.toString("utf-8").split("\0").filter(Boolean).map((key) => key.slice(0, key.lastIndexOf("."))).filter((name) => name.includes(".")));
+  const keys = textOf(stdout);
+  if (keys === null) throw new Error(`git's settings for ${dir} name a hook whose name is no text (UTF-8), and the engine cannot turn it off by that name. Nothing was written. Give it another name, and run this again`);
+  const names = new Set(keys.split("\0").filter(Boolean).map((key) => key.slice(0, key.lastIndexOf("."))).filter((name) => name.includes(".")));
   return [...names].map((name) => [`${name}.enabled`, "false"]);
 }
 
@@ -135,7 +137,7 @@ function requireHere(dir: string, own: string): string {
   const list = join(objects, "info", "alternates");
   // As git reads it: a line of white space names a folder too, one in objects, which may have such a list of its own.
   const elsewhere = existsSync(list) && readFileSync(list, "utf-8").split("\n").some((row) => row !== "" && !row.startsWith("#")) ? list
-    : listing(objects).filter((entry) => entry.isDirectory()).map((entry) => join(objects, entry.name, "info", "alternates")).find((path) => existsSync(path));
+    : listing(objects).filter(({ entry }) => entry.isDirectory()).map(({ name }) => join(objects, name, "info", "alternates")).find((path) => existsSync(path));
   if (elsewhere) {
     throw new Error(`${elsewhere} says that some of this repository's objects are kept in another (it was cloned with --shared or --reference), and the engine runs git only in a channel that holds its own. Nothing was written. ` +
       `Run git repack -a -d in the channel, which brings them in, take that file away, and run this again`);
@@ -143,10 +145,10 @@ function requireHere(dir: string, own: string): string {
   return format;
 }
 
-/** What a folder holds; nothing when it is gone, as git's own upkeep takes away folders and files of .git at any time. */
-function listing(folder: string): Dirent[] {
+/** What a folder of the channel holds; nothing when it is gone, as git's own upkeep takes away folders and files of .git at any time. */
+function listing(folder: string): ReturnType<typeof entriesIn> {
   try {
-    return readdirSync(folder, { withFileTypes: true });
+    return entriesIn(folder);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw error;
@@ -160,9 +162,10 @@ function listing(folder: string): Dirent[] {
  * costs a listing. A socket is let be: git's own monitor has one there.
  */
 function requirePlain(dir: string, folder: string, top = false): void {
-  for (const entry of listing(folder)) {
-    const path = join(folder, entry.name);
-    if (top && NOT_OPENED.has(entry.name)) continue;
+  for (const { name, isText, entry } of listing(folder)) {
+    const path = join(folder, name);
+    if (top && NOT_OPENED.has(name)) continue;
+    if (!isText) throw noText(relative(dir, folder), entry, name, "Give it another name (a branch, with git branch -m) or take it away");
     if (entry.isDirectory()) requirePlain(dir, path);
     else if (!entry.isFile() && !entry.isSocket()) {
       throw new Error(`${relative(dir, path).split(sep).join("/")} is ${entry.isSymbolicLink() ? "a link" : "no file (a pipe or a device)"}, and the engine runs git only in a channel whose repository is all in its own .git. Nothing was written. ` +
@@ -186,7 +189,7 @@ function requireBranch(own: string): string | null {
       const packed = join(own, "packed-refs");
       return existsSync(packed) ? /^([0-9a-f]{40,64}) /m.exec(readFileSync(packed, "utf-8"))?.[1] ?? null : null;
     }
-    const says = readFileSync(file, "utf-8").trim();
+    const says = textOf(readFileSync(file))?.trim() ?? "";
     if (/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(says)) return says;
     const to = /^ref:\s*(.*)$/s.exec(says)?.[1] ?? "";
     // what stands in for HEAD where the branches are kept in tables
@@ -204,15 +207,16 @@ const READ_ANYWHERE = new Set([".gitignore", ".gitattributes"]);
 
 /** The first folder below `dir` that holds a `.git`, whatever it is, by its path in the channel. */
 function nested(channel: string, dir: string): string | null {
-  const name = (path: string) => relative(channel, path).split(sep).join("/");
-  for (const entry of listing(dir)) {
-    if (entry.name.toLowerCase() === ".git") {
-      if (dir !== channel) return name(dir);
+  const said = (path: string) => relative(channel, path).split(sep).join("/");
+  for (const { name, isText, entry } of listing(dir)) {
+    if (name.toLowerCase() === ".git") {
+      if (dir !== channel) return said(dir);
     } else if (entry.isDirectory()) {
-      const found = (LOCAL_FOLDERS as readonly string[]).includes(entry.name) ? null : nested(channel, join(dir, entry.name));
+      if (!isText) throw noText(relative(channel, dir), entry, name);
+      const found = (LOCAL_FOLDERS as readonly string[]).includes(name) ? null : nested(channel, join(dir, name));
       if (found) return found;
-    } else if (READ_ANYWHERE.has(entry.name) && !entry.isFile() && !entry.isSymbolicLink()) {
-      throw new Error(`${name(join(dir, entry.name))} is no file (a pipe or a device), and git would read it. Nothing was written. Move it away, and run this again`);
+    } else if (READ_ANYWHERE.has(name) && !entry.isFile() && !entry.isSymbolicLink()) {
+      throw new Error(`${said(join(dir, name))} is no file (a pipe or a device), and git would read it. Nothing was written. Move it away, and run this again`);
     }
   }
   return null;
@@ -283,7 +287,7 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
       throw /not a git repository/.test(String(error)) ? none("", error) : error;
     }
     if (found !== join(dir, ".git")) throw none(`, and the one at ${found} is not the channel's`);
-  }
+  } else hooks(dir, waitMs); // what the person's own settings hold is known to be read, before a repository is made
   const line = (args: readonly string[], asked: Asked = {}, settings: Settings = []) => git(args, asked, settings).stdout.toString("utf-8").trim();
   /** The person's, of what they stage. */
   const index = join(dir, ".git", "index");

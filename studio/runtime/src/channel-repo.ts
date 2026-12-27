@@ -16,9 +16,9 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, lstatSync, readdirSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, readSync, statSync } from "node:fs";
 import { extname, join, relative, sep } from "node:path";
-import { openIn, ownText, placesOf, putOwn } from "./channel-files.js";
+import { entriesIn, noText, openIn, ownText, placesOf, putOwn } from "./channel-files.js";
 import { libraryGit, LOCAL_FOLDERS } from "./library-git.js";
 
 export const MEDIA_LOCK = "media.lock.jsonl";
@@ -83,14 +83,14 @@ const sameEntry = (a: MediaEntry, b: MediaEntry) =>
 function mediaFiles(channelDir: string): Map<string, string> {
   const out = new Map<string, string>();
   const walk = (dir: string) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const file = join(dir, entry.name);
-      if (entry.name.includes("\uFFFD") && (entry.isDirectory() || isMedia(entry.name)) && !readdirSync(dir, { encoding: "buffer" }).some((name) => name.equals(Buffer.from(entry.name)))) {
-        throw new Error(`${relative(channelDir, dir).split(sep).join("/") || "The channel's folder"} holds ${entry.isDirectory() ? "a folder" : "a file"} whose name is no text (UTF-8), which reads as ${JSON.stringify(entry.name)}. Nothing was written. Give it another name, and run this again`);
+    for (const { name, isText, entry } of entriesIn(dir)) {
+      const file = join(dir, name);
+      if (!isText && (entry.isDirectory() || isMedia(name))) {
+        throw noText(relative(channelDir, dir), entry, name);
       }
       if (entry.isDirectory()) {
-        if (!LOCAL_DIRS.has(entry.name)) walk(file);
-      } else if ((entry.isFile() || entry.isSymbolicLink()) && isMedia(entry.name)) {
+        if (!LOCAL_DIRS.has(name)) walk(file);
+      } else if ((entry.isFile() || entry.isSymbolicLink()) && isMedia(name)) {
         out.set(keyOf(channelDir, file), file);
       }
     }

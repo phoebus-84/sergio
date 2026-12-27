@@ -370,6 +370,16 @@ describe("the commit it makes", () => {
     expect(readdirSync(join(channel(), ".git")).filter((name) => /crash|sergio|lock/.test(name))).toEqual([]);
   });
 
+  it.each([["fewer ids than files", "head -n 1"], ["what is no id", "sed 's/^../xx/'"], ["an id cut short", "sed 's/.$//'"]])("is not made when git answers %s", (_, answer) => {
+    const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf-8" }).trim();
+    put(join(root, "bin", "git"), `#!/bin/sh\ncase " $* " in *" fast-import "*) '${real}' "$@" | ${answer} ;; *) exec '${real}' "$@" ;; esac\n`);
+    chmodSync(join(root, "bin", "git"), 0o755);
+    vi.stubEnv("PATH", `${join(root, "bin")}:${process.env.PATH}`);
+    expect(() => initChannelRepo(channel(), { commit: true, author: AUTHOR })).toThrow(/^git fast-import named .*nothing was committed/);
+    vi.unstubAllEnvs();
+    expect([git(channel(), "for-each-ref"), git(channel(), "ls-files")]).toEqual(["", ""]);
+  });
+
   it("hands many files over in parts, each of 32 MB or a file more", () => {
     for (let i = 0; i < 70; i++) put(join(channel(), "notes", `${i}.txt`), `${i}`.padEnd(1 << 20, " "));
     const times = importing("cat");
@@ -673,6 +683,83 @@ describe("a repository is all in the channel's own .git, or is refused as it was
     const [object] = readdirSync(inGit("objects", folder!));
     elsewhere(`objects/${folder}/${object}`);
     refused(/^\.git\/objects\/\w\w\/\w+ is a link/);
+  });
+
+  /** A path in the repository, some of it of bytes that are no text. */
+  const raw = (...parts: (string | number)[]) => Buffer.concat([Buffer.from(`${inGit()}/`), ...parts.map((part) => (typeof part === "number" ? Buffer.from([part]) : Buffer.from(part)))]);
+  /** Every path below a folder by its bytes, a file with what it holds. */
+  const bytes = (dir: Buffer): string[] => readdirSync(dir, { withFileTypes: true, encoding: "buffer" }).flatMap((entry) => {
+    const path = Buffer.concat([dir, Buffer.from("/"), entry.name]);
+    return [`${path.toString("latin1")}${entry.isFile() ? `: ${readFileSync(path, "latin1")}` : ""}`, ...(entry.isDirectory() ? bytes(path) : [])];
+  }).sort();
+  /** Refused by each command that is of the repository, with everything as it was, by its bytes. */
+  const refusedAsItWas = (says: RegExp) => {
+    const before = bytes(Buffer.from(root));
+    for (const commit of [true, false]) expect(() => initChannelRepo(channel(), { commit, author: AUTHOR })).toThrow(says);
+    expect(bytes(Buffer.from(root))).toEqual(before);
+  };
+  const NO_TEXT = /^\.git\S* holds (a folder|a file) whose name is no text \(UTF-8\).*Nothing was written\. .*git branch -m.*run this again/;
+
+  it("with a branch whose name is no text, whatever is in the folders of that name", () => {
+    writeFileSync(join(outside(), "file"), "outside\n");
+    const id = git(channel(), "rev-parse", "HEAD");
+    for (const at of ["refs/heads/", "logs/refs/heads/"]) mkdirSync(raw(at, 0xff), { recursive: true });
+    writeFileSync(raw("refs/heads/", 0xff, "/main"), id);
+    symlinkSync(join(outside(), "file"), raw("logs/refs/heads/", 0xff, "/main"));
+    writeFileSync(inGit("HEAD"), Buffer.concat([Buffer.from("ref: refs/heads/"), Buffer.from([0xff]), Buffer.from("/main\n")]));
+    refusedAsItWas(NO_TEXT);
+  });
+
+  it("with a HEAD that is no text, where no folder says so", () => {
+    writeFileSync(inGit("HEAD"), Buffer.concat([Buffer.from("ref: refs/heads/"), Buffer.from([0xff]), Buffer.from("\n")]));
+    refusedAsItWas(/HEAD names no branch and no commit/);
+  });
+
+  const INSIDE: Record<string, (at: Buffer) => void> = {
+    "a repository": (at) => { mkdirSync(at); git(outside(), "init", "-q"); renameSync(join(outside(), ".git"), Buffer.concat([at, Buffer.from("/.git")])); },
+    "a pipe": (at) => { mkdirSync(at); execFileSync("mkfifo", [join(root, "pipe")]); renameSync(join(root, "pipe"), Buffer.concat([at, Buffer.from("/pipe")])); },
+    "a list of other objects": (at) => { mkdirSync(Buffer.concat([at, Buffer.from("/info")]), { recursive: true }); writeFileSync(Buffer.concat([at, Buffer.from("/info/alternates")]), join(outside(), "objects")); },
+    "nothing": (at) => { mkdirSync(at); },
+    "itself, a file": (at) => { writeFileSync(at, "x"); },
+  };
+  for (const where of ["objects/", "refs/", "refs/heads/", "logs/refs/heads/", "worktrees/", "rebase-merge/", ""]) {
+    it.each(Object.keys(INSIDE))(`with a name that is no text in .git/${where}, that holds %s`, (what) => {
+      mkdirSync(inGit(where), { recursive: true });
+      INSIDE[what]!(raw(where, 0xff));
+      // bytes(): a pipe is not read
+      refusedAsItWas(NO_TEXT);
+    });
+  }
+
+  it("also beside one that is text and reads the same", () => {
+    mkdirSync(raw("refs/heads/", "\uFFFD"));
+    mkdirSync(raw("refs/heads/", 0xff));
+    refusedAsItWas(NO_TEXT);
+  });
+
+  it("but a name that is text is let be, whatever its letters", () => {
+    git(channel(), "checkout", "-q", "-b", "\uFFFD/é");
+    expect(initChannelRepo(channel(), { commit: true, author: AUTHOR }).commit).not.toBeNull();
+    expect(git(channel(), "branch", "--show-current").trim()).toBe("\uFFFD/é");
+  });
+
+  it("with a hook whose name is no text", () => {
+    writeFileSync(inGit("config"), Buffer.concat([readFileSync(inGit("config")), Buffer.from('[hook "'), Buffer.from([0xff]), Buffer.from(`"]\n\tcommand = ${program}\n`)]));
+    refusedAsItWas(/a hook whose name is no text/);
+  });
+
+  it("nor in a folder of the channel whose name is no text, by the look alone", () => {
+    const kit = Buffer.concat([Buffer.from(`${channel()}/kits/`), Buffer.from([0xff])]);
+    mkdirSync(kit, { recursive: true });
+    git(outside(), "init", "-q");
+    renameSync(join(outside(), ".git"), Buffer.concat([kit, Buffer.from("/.git")]));
+    expect(() => libraryGit(channel())).toThrow(/^kits holds a folder whose name is no text \(UTF-8\)/);
+  });
+
+  it("with such a hook in the person's own settings, and no repository yet", () => {
+    rmSync(inGit(), { recursive: true });
+    writeFileSync(join(root, "home", ".gitconfig"), Buffer.concat([Buffer.from('[hook "'), Buffer.from([0xff]), Buffer.from(`"]\n\tcommand = ${program}\n`)]));
+    refusedAsItWas(/a hook whose name is no text/);
   });
 
   it("but links among its hooks are let be: none is opened", () => {

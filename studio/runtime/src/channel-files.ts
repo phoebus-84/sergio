@@ -12,7 +12,7 @@
 // there the folders are looked at before and after.
 // ---------------------------------------------------------------------------
 
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync, type BigIntStats } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync, type BigIntStats, type Dirent } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { movingIn } from "@studio/contracts/src/move-at-once.mjs";
 import { temporaryFor } from "@studio/contracts/src/write-temporary.mjs";
@@ -33,6 +33,23 @@ const split = (path: Buffer): [folder: Buffer, name: Buffer] => {
   return at < 0 ? [Buffer.alloc(0), path] : [path.subarray(0, at), path.subarray(at + 1)];
 };
 const under = (channel: string, path: Buffer) => (path.length === 0 ? Buffer.from(channel) : Buffer.concat([Buffer.from(`${channel}/`), path]));
+
+/** The text these bytes are, or null when they are none: read as text, they would name something else. */
+export function textOf(content: Buffer): string | null {
+  const text = content.toString("utf-8");
+  return Buffer.from(text, "utf-8").equals(content) ? text : null;
+}
+
+/** What a folder holds, each by its name; `isText` is false for a name that is no text, by which nothing can be opened. */
+export function entriesIn(folder: string): { name: string; isText: boolean; entry: Dirent<Buffer> }[] {
+  return readdirSync(folder, { withFileTypes: true, encoding: "buffer" }).map((entry) => {
+    const name = textOf(entry.name);
+    return { name: name ?? entry.name.toString("utf-8"), isText: name !== null, entry };
+  });
+}
+
+/** What is said, before anything is written, of a name in a folder of the channel by which nothing can be opened. */
+export const noText = (folder: string, entry: Dirent<Buffer>, name: string, mend = "Give it another name") => new Error(`${folder.split(sep).join("/") || "The channel's folder"} holds ${entry.isDirectory() ? "a folder" : "a file"} whose name is no text (UTF-8), which reads as ${JSON.stringify(name)}. Nothing was written. ${mend}, and run this again`);
 
 /** Refuses a path with a link, or what is no folder, on its way. Whether the folder is there. */
 function wayTo(channel: string, folder: Buffer, note = ""): boolean {
