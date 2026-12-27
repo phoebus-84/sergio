@@ -120,7 +120,8 @@ renderer limits between the samples and measures the encoded sound, so an
 ordinary film is under its ceiling. A final render over it is made quieter at
 its peaks and encoded again up to three times, about 27 s each for five minutes
 of film. It stays a report: a mix whose level can
-only be reached past the ceiling keeps its level.)
+only be reached past the ceiling keeps its level, and the render says the peak,
+the ceiling and why.)
 
 A defect never blocks, in an episode or in a film. A held still, a second of
 black and a silence can each be what the script asked for, and the audit is

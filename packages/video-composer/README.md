@@ -44,7 +44,10 @@ const result = await renderCut(cut, {output: 'out/film.mp4', workDir: '.cut', qu
   time takes about 27 s for a film of five minutes with FFmpeg 9, so at most
   half an hour more for one of two hours, and more than twice that with
   FFmpeg 6; most films need none. Never so low that a level on its target
-  leaves it: such a mix keeps its peaks. `keepMix` writes `<output>.mix.wav`, which a
+  leaves it: the level comes before the peaks, and a loud mix can be delivered
+  over its ceiling, by up to 2 dB in the hardest we tried. The render then
+  says so (`true-peak-over`, and `result.loudness.over`): the peak measured, the
+  ceiling, and why. `keepMix` writes `<output>.mix.wav`, which a
   cut that nests this render reads instead of the AAC (`media.audioFile`).
 - `renderCutFrame` gives one frame with every effect; `range` renders part of
   the timeline; `quality: "preview"` renders at most 960 wide.

@@ -269,6 +269,19 @@ describe("a master held under its true-peak ceiling as it is encoded (#117)", ()
     expect(m.aims()).toEqual([null, -1.8, -2.1]);
   });
 
+  it("says why, where what it delivers is over the ceiling, and nothing where it is not", async () => {
+    const mix = { gainDb: 6, truePeak: -2 };
+    const over = async (tries: number, ...measured: [number, number][]) => (await holdMaster(target, mix, tries, maker(...measured).make)).over;
+    expect(await over(4, [-16, -1.2])).toBeUndefined();
+    expect(await over(4, [-16, -0.5], [-16.1, -1])).toBeUndefined();
+    // The next would lose the level; or the first did, and the lighter limiter lets more through.
+    expect(await over(4, [-16.6, -0.5], [-17.1, -1.2])).toBe("level");
+    expect(await over(4, [-17.1, -1.2], [-16.8, 0.9])).toBe("level");
+    expect(await over(4, [-17.1, -1.2], [-16.8, -1.1])).toBeUndefined();
+    expect(await over(4, [-16, 1], [-16, 0.5], [-16, 0.4], [-16, 0.2])).toBe("tries");
+    expect(await over(1, [-16, 1])).toBe("tries");
+  });
+
   it("stops after its tries, with the lowest peaks it made", async () => {
     const m = maker([-16, 1], [-16.1, 0], [-16.2, 0.3], [-16.3, -0.2]);
     expect(await holdMaster(target, { gainDb: 4, truePeak: -5.1 }, 4, m.make)).toMatchObject({ name: 4 });
@@ -435,9 +448,14 @@ describe.skipIf(!hasFfmpeg)("rendering with FFmpeg", () => {
     expect(held.delivered.truePeak!).toBeLessThanOrEqual(-1);
     expect(held.off).toBeLessThanOrEqual(1);
 
+    expect(ordinary.result.warnings).toEqual([]);
+    expect(held.result.warnings).toEqual([]);
+
     // Louder than their peaks let them be: a level an audit let through still is, and one it did not is no further off.
     for (const [name, integrated] of [["bursts", -14], ["struck", -12], ["struck", -9]] as const) {
       const loud = await master(name, integrated);
+      const { truePeak } = loud.delivered;
+      expect(loud.result.warnings.map((w) => w.code), `${name} at ${integrated}: ${truePeak}`).toEqual(truePeak! > -1 ? ["true-peak-over"] : []);
       const was = Math.abs((await measureLoudness(loud.before(loud.result.loudness!.before!.truePeak! + loud.result.loudness!.gainDb > -1))).integrated! - integrated);
       expect(loud.off, `${name} at ${integrated}`).toBeLessThanOrEqual(Math.max(1, was + 0.05));
     }
@@ -467,6 +485,22 @@ describe.skipIf(!hasFfmpeg)("rendering with FFmpeg", () => {
     expect(heard).toEqual([inTime, inTime]);
   });
 
+  it("keeps a clip's, a track's and the master's limiter effect in time, and all of the sound", async () => {
+    // A click at sample 4,800 and one 100 samples before the end of a second.
+    ffmpeg("-f", "lavfi", "-i", "aevalsrc='0.4*(eq(n,4800)+eq(n,47900))':s=48000:d=1", "-ac", "2", "-c:a", "pcm_f32le", file("two-clicks.wav"));
+    const effects = [{ type: "limiter" }];
+    for (const where of ["none", "clip", "track", "master"]) {
+      const cut = cutOf([{ id: "a", kind: "audio", ...(where === "track" ? { effects } : {}), clips: [
+        { id: "clicks", media: { file: file("two-clicks.wav") }, at: 0, duration: 24, ...(where === "clip" ? { effects } : {}) },
+      ] }], where === "master" ? { audio: effects } : {});
+      const { mix } = await renderCut(cut, { output: file(`out/limiter-${where}.mp4`), workDir: file("work-limiter"), keepMix: true });
+      const pcm = execFileSync("ffmpeg", ["-v", "error", "-i", mix!, "-ac", "1", "-f", "f32le", "-"]);
+      const samples = Array.from({ length: pcm.length / 4 }, (_, k) => Math.abs(pcm.readFloatLE(k * 4)));
+      const loudest = (from: number, to: number) => samples.slice(from, to).reduce((best, v, k, all) => (v > all[best]! ? k : best), 0) + from;
+      expect([samples.length, loudest(0, 24_000), loudest(24_000, 48_000)], where).toEqual([48_000, 4800, 47_900]);
+    }
+  }, 60_000);
+
   it.skipIf(process.platform === "win32")("makes a final render's master again up to three times, a preview's never, and keeps only the one it takes", async () => {
     // FFmpeg, but every encoding measures as far over the ceiling as it is told: its own answer to a loudness, for each in turn.
     const log = file("asked.log");
@@ -488,15 +522,16 @@ describe.skipIf(!hasFfmpeg)("rendering with FFmpeg", () => {
       const asked = readFileSync(log, "utf8").trim().split("\n");
       const count = (what: string) => asked.filter((line) => line === what).length;
       const masters = readdirSync(file(`${work}/pieces`)).filter((name) => name.endsWith(".wav") && execFileSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0", file(`${work}/pieces/${name}`)]).toString().trim() === "pcm_s24le");
-      return { made: count("master"), encoded: count("encode"), measured: count("measure"), kept: masters.length, truePeak: result.loudness!.after!.truePeak };
+      return { made: count("master"), encoded: count("encode"), measured: count("measure"), kept: masters.length, truePeak: result.loudness!.after!.truePeak, said: result.warnings.map((w) => w.message) };
     };
+    const over = (peak: number, why: string) => [`the true peak of the file delivered is ${peak} dBTP, over the ceiling of -1 dBTP: ${why}`];
     // Never under it: the first and three more, and the lowest is delivered.
-    expect(await render("work-over", [0.4, 0.2, -0.5, 0.1, 9, 9, 9, 9], "final")).toEqual({ made: 4, encoded: 4, measured: 4, kept: 1, truePeak: -0.5 });
+    expect(await render("work-over", [0.4, 0.2, -0.5, 0.1, 9, 9, 9, 9], "final")).toEqual({ made: 4, encoded: 4, measured: 4, kept: 1, truePeak: -0.5, said: over(-0.5, "limited lower 3 times, the encoded sound still passed it. Tame the mix's peaks, or lower the ceiling") });
     // As soon as it is under it, no more.
-    expect(await render("work-under", [0.4, -1.1, 9, 9], "final")).toEqual({ made: 2, encoded: 2, measured: 2, kept: 1, truePeak: -1.1 });
+    expect(await render("work-under", [0.4, -1.1, 9, 9], "final")).toEqual({ made: 2, encoded: 2, measured: 2, kept: 1, truePeak: -1.1, said: [] });
     // The same cut again: measured again, and nothing is made or encoded a second time.
-    expect(await render("work-under", [0.4, -1.1, 9, 9], "final")).toEqual({ made: 0, encoded: 0, measured: 2, kept: 1, truePeak: -1.1 });
-    expect(await render("work-look", [0.4, -1.1, 9, 9], "preview")).toEqual({ made: 1, encoded: 1, measured: 1, kept: 1, truePeak: 0.4 });
+    expect(await render("work-under", [0.4, -1.1, 9, 9], "final")).toEqual({ made: 0, encoded: 0, measured: 2, kept: 1, truePeak: -1.1, said: [] });
+    expect(await render("work-look", [0.4, -1.1, 9, 9], "preview")).toEqual({ made: 1, encoded: 1, measured: 1, kept: 1, truePeak: 0.4, said: over(0.4, "a preview is not made again to hold it, a final render is") });
   }, 60_000);
 
   it.skipIf(process.platform === "win32")("leaves no master behind when it fails, or is stopped, between two of them", async () => {

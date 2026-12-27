@@ -71,7 +71,8 @@ above is rendered from it. An audit that cannot run fails the same way.
 What else is measured is in the report (`audit.reported`, `defects`) and in
 the render's `warnings`, and stops nothing: a true peak over its ceiling
 with the level on target (the renderer limits the encoded sound under it,
-unless that would take the level off its target), and the file's defects with their times (black, a
+unless that would take the level off its target: the level comes before the
+peaks, and the warning says the peak, the ceiling and why), and the file's defects with their times (black, a
 picture that does not change while the sound goes on, a hole in the sound,
 samples at full scale).
 

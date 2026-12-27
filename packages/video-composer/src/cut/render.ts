@@ -186,6 +186,9 @@ export interface MadeMaster {
   loudness: { integrated: number | null; truePeak: number | null; range: number | null };
 }
 
+/** Why a master is over its ceiling: holding it would have cost the level, or every try was made. Absent: it is not over. */
+export type OverCeiling = "level" | "tries";
+
 /**
  * The master whose encoding is on its level and under its true-peak ceiling.
  *
@@ -199,26 +202,39 @@ export interface MadeMaster {
 export async function holdMaster<T extends MadeMaster>(
   target: { integrated: number; truePeak: number }, mix: { gainDb: number; truePeak: number | null }, tries: number,
   make: (filters: string[]) => Promise<T>, say: (detail: string) => void = () => undefined,
-): Promise<T & { limited: boolean }> {
+): Promise<T & { limited: boolean; over?: OverCeiling }> {
   const gain = `volume=${n(mix.gainDb)}dB`;
   const over = (made: T): number => (made.loudness.truePeak ?? Number.NEGATIVE_INFINITY) - target.truePeak;
   const off = (made: T): number => (made.loudness.integrated === null ? Number.POSITIVE_INFINITY : Math.abs(made.loudness.integrated - target.integrated));
   const limited = mix.truePeak !== null && mix.truePeak + mix.gainDb > target.truePeak;
+  const taken = <M extends T & { limited: boolean }>(made: M, why: OverCeiling) => (over(made) > 0 ? { ...made, over: why } : made);
   let aim = target.truePeak - ENCODE_HEADROOM;
   let best = { ...await make([gain, ...(limited ? limiter(aim) : [])]), limited };
   if (limited && off(best) > LEVEL_WITHIN) {
     const light = { ...await make([gain, ...lightLimiter(target.truePeak)]), limited };
-    return off(light) < off(best) ? light : best;
+    return taken(off(light) < off(best) ? light : best, "level");
   }
   let last = best;
   for (let made = 1; made < tries && over(last) > 0; made++) {
     aim = Math.max(LOWEST_AIM, (last.limited ? aim : target.truePeak) - over(last) - 0.2);
     say(`the encoded sound peaks at ${last.loudness.truePeak} dBTP, over ${target.truePeak}: limited lower`);
     last = { ...await make([gain, ...limiter(aim)]), limited: true };
-    if (off(last) > LEVEL_WITHIN) break;
+    if (off(last) > LEVEL_WITHIN) return taken(best, "level");
     if (over(last) < over(best)) best = last;
   }
-  return best;
+  return taken(best, "tries");
+}
+
+/** What to say of a file delivered over its ceiling. */
+function overCeiling(target: { integrated: number; truePeak: number }, truePeak: number | null, why: OverCeiling, quality: "preview" | "final"): CutProblem {
+  const because = why === "level"
+    ? `the level asked, ${target.integrated} LUFS, does not let it hold. Tame the mix's peaks, or lower the loudness`
+    : quality === "preview" ? "a preview is not made again to hold it, a final render is"
+    : `limited lower ${PEAK_TRIES - 1} times, the encoded sound still passed it. Tame the mix's peaks, or lower the ceiling`;
+  return {
+    code: "true-peak-over", path: "$.master.loudness.truePeak", severity: "warning",
+    message: `the true peak of the file delivered is ${truePeak} dBTP, over the ceiling of ${target.truePeak} dBTP: ${because}`,
+  };
 }
 
 /**
@@ -355,7 +371,8 @@ export async function renderCut(cut: Cut, options: RenderCutOptions): Promise<Re
         }, (detail) => progress({ phase: "master", done: 0, total: 1, detail }));
         mixFile = (await master(held.filters)).file;
         soundFile = held.encoded;
-        loudness = { target, before: report(before), after: report(held.loudness), gainDb, limited: held.limited };
+        loudness = { target, before: report(before), after: report(held.loudness), gainDb, limited: held.limited, ...(held.over ? { over: held.over } : {}) };
+        if (held.over) problems.push(overCeiling(target, held.loudness.truePeak, held.over, quality));
       } finally {
         // The masters not taken are as large as the film is long, about 1 GB an hour, and nothing reads them again: their encodings are kept.
         for (const wav of tried) if (wav !== mixFile) await rm(wav, { force: true });

@@ -248,8 +248,10 @@ new revisions. Always read before you write.
   does not change while the sound goes on, a hole in the sound, samples at
   full scale. A film's true peak over its ceiling, with the level on
   target, is a warning too (`true-peak-over`; in the report under
-  `audit.reported`): the render holds it under, and says so only where that
-  would have cost the level, so tame the mix's peaks. Holding it can make a
+  `audit.reported`): the level comes before the peaks, so a loud mix can
+  be delivered over its ceiling. The warning gives the peak measured, the
+  ceiling and why; tell the person, and tame the mix's peaks or lower its
+  loudness. Holding it can make a
   final render longer, by up to half an hour for a film of two hours. They stop nothing. A held still or a second of black
   the script asks for is not a fault; one it does not ask for is, at the
   timecode given.

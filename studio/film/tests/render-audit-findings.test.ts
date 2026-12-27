@@ -109,16 +109,31 @@ describe("auditCutRender", () => {
     }]);
   });
 
+  it("says a true peak over its ceiling once: as the renderer said it, with why", async () => {
+    delivery = { checks: ["decode", "streams", "duration", "loudness"], findings: [{ code: "loudness-off", part: "true-peak", message: "the loudness is -18 LUFS with a true peak of 0.4 dBTP" }], loudness: { integrated: -18, truePeak: 0.4 } };
+    const said = { code: "true-peak-over", path: "$", severity: "warning" as const, message: "the renderer's own, with why" };
+    const audited = await auditCutRender("/out.mp4", rendered({ warnings: [said] }), "film");
+    expect(audited.warnings).toEqual([]);
+    expect(audited.audit).toMatchObject({ passed: true, reported: [{ code: "loudness-off", part: "true-peak" }] });
+  });
+
+  it("does not say the limiter held the peaks of a film that is off its level and over its ceiling", async () => {
+    (delivery as any).findings = [{ code: "loudness-off", part: "integrated-and-true-peak", message: "the loudness is -20 LUFS with a true peak of 0 dBTP" }];
+    const limited = rendered({ loudness: { target: { integrated: -18, truePeak: -1 }, before: null, after: null, gainDb: 6, limited: true } });
+    expect((await auditCutRender("/out.mp4", limited, "film")).blocking[0]!.message)
+      .toBe("the loudness is -20 LUFS with a true peak of 0 dBTP: the mix's peaks do not let it reach this level under this ceiling, so tame the peaks in the mix or lower the film's loudness");
+  });
+
   it("says what to do when the limiter is why the level is off", async () => {
-    (delivery as any).findings = [{ code: "loudness-off", part: "integrated-and-true-peak", message: "the loudness is -20 LUFS with a true peak of 0 dBTP, not -18 ± 1 LUFS under -1 dBTP" }];
+    (delivery as any).findings = [{ code: "loudness-off", part: "integrated", message: "the loudness is -20 LUFS with a true peak of -1.2 dBTP, not -18 ± 1 LUFS under -1 dBTP" }];
     const limited = rendered({ loudness: { target: { integrated: -18, truePeak: -1 }, before: null, after: null, gainDb: 6, limited: true } });
     const audited = await auditCutRender("/out.mp4", limited, "film");
     expect(audited.blocking).toEqual([{
       code: "loudness-off",
-      message: "the loudness is -20 LUFS with a true peak of 0 dBTP, not -18 ± 1 LUFS under -1 dBTP: the limiter held the mix's peaks under the ceiling and the level came down with them, so tame the peaks in the mix or lower the film's loudness",
+      message: "the loudness is -20 LUFS with a true peak of -1.2 dBTP, not -18 ± 1 LUFS under -1 dBTP: the limiter held the mix's peaks under the ceiling and the level came down with them, so tame the peaks in the mix or lower the film's loudness",
     }]);
     // The report keeps the finding as it was measured.
-    expect((audited.audit as { findings: { message: string }[] }).findings[0]!.message).toBe("the loudness is -20 LUFS with a true peak of 0 dBTP, not -18 ± 1 LUFS under -1 dBTP");
+    expect((audited.audit as { findings: { message: string }[] }).findings[0]!.message).toBe("the loudness is -20 LUFS with a true peak of -1.2 dBTP, not -18 ± 1 LUFS under -1 dBTP");
   });
 
   it("hands the render's signal to both measures, so a cancelled render ends their FFmpeg", async () => {
