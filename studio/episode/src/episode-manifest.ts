@@ -16,13 +16,13 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isMap, parseDocument } from "yaml";
 import { WORKSPACE_DIR, episodePath } from "@studio/contracts/src/layout.mjs";
 import { realPlaceWithin } from "@studio/contracts/src/path-guard.mjs";
 import { unitTitle } from "@studio/contracts/src/unit-title.mjs";
 import { putFiles } from "@studio/contracts/src/guarded-write.mjs";
+import { jsonText, mapping, readFile, said, type Mapping, type ReadFile } from "./manifest-file.js";
 import { episodeYaml } from "./new-episode.js";
 
 export interface EpisodeRef {
@@ -33,7 +33,6 @@ export interface EpisodeRef {
 
 const FILES = ["episode.json", "episode.yaml", ".workspace/metadata.json"] as const;
 type RecordFile = (typeof FILES)[number];
-type Mapping = Record<string, unknown>;
 
 /** What is wrong with a file of the record: contracts' EpisodeManifestProblem. */
 export interface EpisodeManifestProblem {
@@ -67,45 +66,12 @@ export interface EpisodeManifestSet {
   description?: string;
 }
 
-interface Read {
-  bytes: Buffer | null;
-  /** What it holds; null when it is not there or is no mapping that parses. */
-  value: Mapping | null;
-  /** Why it holds nothing, when it is there. */
-  why?: string;
-}
-type Files = Record<RecordFile, Read>;
+type Files = Record<RecordFile, ReadFile>;
 
 const placeOf = (dir: string, file: RecordFile): string => join(dir, ...file.split("/"));
 
-function mapping(value: unknown): Mapping | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Mapping) : null;
-}
-
-function read(file: string, name: RecordFile): Read {
-  let bytes: Buffer;
-  try {
-    bytes = readFileSync(file);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    return code === "ENOENT" ? { bytes: null, value: null } : { bytes: null, value: null, why: `it could not be read (${code ?? "error"})` };
-  }
-  const text = bytes.toString("utf-8");
-  try {
-    let value: Mapping | null;
-    if (name === "episode.yaml") {
-      const document = parseDocument(text);
-      if (document.errors.length > 0) return { bytes, value: null, why: `it does not parse: ${document.errors[0]!.message.split("\n")[0]}` };
-      value = mapping(document.toJS());
-    } else value = mapping(JSON.parse(text));
-    return value ? { bytes, value } : { bytes, value: null, why: "it holds no fields" };
-  } catch (error) {
-    return { bytes, value: null, why: `it does not parse: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}` };
-  }
-}
-
 /** The three files, read at once. */
-const readFiles = (dir: string): Files => Object.fromEntries(FILES.map((name) => [name, read(placeOf(dir, name), name)])) as Files;
+const readFiles = (dir: string): Files => Object.fromEntries(FILES.map((name) => [name, readFile(placeOf(dir, name), name === "episode.yaml" ? "yaml" : "json")])) as Files;
 
 /** One digest of what the three hold, each there or not; null when none is. */
 function stateOf(files: Files): string | null {
@@ -118,8 +84,6 @@ function stateOf(files: Files): string | null {
   }
   return digest.digest("hex");
 }
-
-const said = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value : null);
 
 function answerOf(ref: EpisodeRef, files: Files): EpisodeManifestAnswer {
   const manifest = files["episode.json"].value;
@@ -165,8 +129,6 @@ export async function readEpisodeManifest(root: string, ref: EpisodeRef): Promis
   return answerOf(ref, readFiles(dir));
 }
 
-const text = (value: Mapping): string => `${JSON.stringify(value, null, 2)}\n`;
-
 /**
  * episode.yaml with its title set, its comments and its other fields kept; or
  * null when it cannot be. A bare title, as an earlier version wrote it, may be
@@ -202,18 +164,18 @@ function nextFiles(ref: EpisodeRef, files: Files, set: EpisodeManifestSet): Map<
   const differs = (value: Mapping) => Object.entries(set).some(([key, each]) => value[key] !== each);
 
   const manifest = files["episode.json"].value;
-  if (!manifest) next.set("episode.json", text({ version: 1, channel: ref.channel, series: ref.series, slug: ref.episode, ...set }));
-  else if (differs(manifest)) next.set("episode.json", text({ ...manifest, ...set }));
+  if (!manifest) next.set("episode.json", jsonText({ version: 1, channel: ref.channel, series: ref.series, slug: ref.episode, ...set }));
+  else if (differs(manifest)) next.set("episode.json", jsonText({ ...manifest, ...set }));
 
   const metadata = files[".workspace/metadata.json"];
   if (metadata.value) {
-    if (differs(metadata.value)) next.set(".workspace/metadata.json", text({ ...metadata.value, ...set, updatedAt: now }));
-  } else if (metadata.why === undefined) next.set(".workspace/metadata.json", text({ ...set, createdAt: now, updatedAt: now }));
+    if (differs(metadata.value)) next.set(".workspace/metadata.json", jsonText({ ...metadata.value, ...set, updatedAt: now }));
+  } else if (metadata.why === undefined) next.set(".workspace/metadata.json", jsonText({ ...set, createdAt: now, updatedAt: now }));
 
   const identity = files["episode.yaml"];
   if (set.title !== undefined && identity.value?.title !== set.title) {
     if (identity.bytes) {
-      const titled = yamlTitled(identity.bytes.toString("utf-8"), set.title);
+      const titled = identity.text === null ? null : yamlTitled(identity.text, set.title);
       if (titled !== null) next.set("episode.yaml", titled);
     } else if (identity.why === undefined) next.set("episode.yaml", episodeYaml({ slug: ref.episode, title: set.title }, now));
   }
