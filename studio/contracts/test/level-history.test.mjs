@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -229,4 +229,23 @@ test("the same work in a film, a scene or an episode is as it was: nothing is ke
     await askedThrough({ by: "human", entry: "a test" }, () => keptInOneGo(at.root, dir, ["a.md"], () => putFile(path.join(dir, "a.md"), "b")));
     assert.ok(!existsSync(path.join(dir, ".revisions")) && !existsSync(path.join(dir, "journal")), dir);
   }
+});
+
+test("a channel its owner keeps on another disk, through a link, has one history a level, whichever route changed the file", async (t) => {
+  const at = await library(t);
+  const far = await mkdtemp(path.join(tmpdir(), "level-far-"));
+  t.after(() => rm(far, { recursive: true, force: true }));
+  await rename(at.channel, path.join(far, "lessons"));
+  await symlink(path.join(far, "lessons"), at.channel);
+  const source = path.join(at.channel, "sources", "storm");
+  await writeFile(path.join(at.series, "series.md"), "1");
+  await writeFiles({ ...history(at, at.channel), correlationId: "step_1" }, [{ path: "series/physics/series.md", content: Buffer.from("2") }]);
+  await writeFiles({ ...history(at, at.series), correlationId: "step_2" }, [{ path: "series.md", content: Buffer.from("3") }]);
+  await placeOutputs(source, [{ path: "a.md", content: "one" }], { origin: "agent", correlationId: "run_1" });
+  await placeOutputs(source, [{ path: "a.md", content: "two" }], { origin: "agent", correlationId: "run_2" });
+  assert.deepEqual([(await at.lines(at.series)).map(({ data }) => data.path), (await at.lines(at.channel)).map(({ data }) => data.path)], [["series.md", "series.md"], ["sources/storm/a.md", "sources/storm/a.md"]]);
+  for (const [dir, key, kept] of [[at.series, "series.md", 2], [at.channel, "sources/storm/a.md", 1]]) assert.equal((await listRevisions([{ levelDir: dir, key }])).length, kept, key);
+  for (const step of ["step_2", "step_1"]) assert.equal((await undoStep({ ...history(at, at.series), unit: SERIES }, step)).outcome, "undone", step);
+  assert.equal((await undoStep({ ...history(at, at.channel), unit: CHANNEL }, "run_2")).outcome, "undone");
+  assert.deepEqual([readFileSync(path.join(at.series, "series.md"), "utf-8"), readFileSync(path.join(source, "a.md"), "utf-8")], ["1", "one"]);
 });

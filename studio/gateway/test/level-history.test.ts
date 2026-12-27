@@ -5,7 +5,7 @@
 
 import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFilm } from "@studio/film";
@@ -281,6 +281,27 @@ describe("a series' journal and its episodes'", () => {
     // A file that leaves the series for the channel is said where both are.
     await s.ask("POST", `${CHANNEL}/move`, { from: "series/tides/series.md", to: "kept.md" });
     expect(s.lines(s.channel)).toMatchObject([{ data: { change: "moved", path: "series/tides/series.md", to: "kept.md" } }]);
+  });
+
+  it("are the same in a channel its owner keeps on another disk, through a link: what was changed from the channel is undone at the series", async () => {
+    const far = join(scratch(), "harbour");
+    const s = await studio((root) => {
+      cpSync(join(root, "harbour"), far, { recursive: true });
+      rmSync(join(root, "harbour"), { recursive: true });
+      symlinkSync(far, join(root, "harbour"));
+    });
+    await s.ask("PUT", `${CHANNEL}/files`, { path: "series/tides/series.md", content: "From the channel.\n" });
+    await s.ask("PUT", `${CHANNEL}/files`, { path: "channel.md", content: "Its own.\n" });
+    for (const [level, file, was] of [["series", "series.md", "# Tides\n"], ["channel", "channel.md", "# Harbour\n"]] as const) {
+      const [entry] = (await s.journal(level)).entries;
+      expect(entry, level).toMatchObject({ event: { data: { path: file } }, undo: { kind: "restore" } });
+      await s.undo(entry);
+      expect(readFileSync(join(s[level], file), "utf-8")).toBe(was);
+      // The step itself too: the one that put it back, undone.
+      const [back] = (await s.journal(level)).entries;
+      await s.ask("POST", `${level === "series" ? SERIES : CHANNEL}/generations/undo`, { step: back.event.correlationId });
+      expect(readFileSync(join(s[level], file), "utf-8")).not.toBe(was);
+    }
   });
 
   it("an episode's step is never undone from the series' address", async () => {

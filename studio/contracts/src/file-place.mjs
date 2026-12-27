@@ -365,7 +365,13 @@ export async function placeAt(root, levelDir, real, options = {}) {
   const own = { levelDir: level.dir, key };
   const library = { dir: await realPathOf(path.resolve(root)), folds: level.folds };
   const inLibrary = namesIn(library, real);
-  if (inLibrary === null || inLibrary.length === 0) return { real, key, lock, folds: level.folds, store: [own] };
+  if (inLibrary === null || inLibrary.length === 0) {
+    // A channel kept elsewhere, through a link: a file of its own, or of a series', has the one store its level has, as its lines are in that level's journal.
+    const owner = await ownerOf(root, levelDir, key);
+    const dir = owner && await realPathOf(owner.dir);
+    const store = dir && dir !== level.dir && real.startsWith(dir + path.sep) ? [{ levelDir: dir, key: posixOf(path.relative(dir, real).split(path.sep)) }, own] : [own];
+    return { real, key, lock, folds: level.folds, store };
+  }
   const parts = real.startsWith(library.dir + path.sep) ? real.slice(library.dir.length + 1).split(path.sep) : inLibrary;
   const depths = levelsHolding(await projectKindOf(library.dir, inLibrary[0]), inLibrary, level.folds).filter((depth) => depth < parts.length).reverse();
   const store = depths.map((depth) => ({ levelDir: path.join(library.dir, ...parts.slice(0, depth)), key: posixOf(parts.slice(depth)) }));
