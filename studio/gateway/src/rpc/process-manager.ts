@@ -367,6 +367,9 @@ export class PiProcessManager implements AgentSessionManager {
       piArgs: [...pi.prefix, ...piArguments({ sessionId, sessionDir, agentExtension: this.agentExtension, model: this.runChoice.model, thinking: effort })],
       cwd: sessionDir,
       unit: episodeSlug,
+      // The library this gateway serves, as Claude Code and Codex are given it:
+      // its configuration may name it, which Pi does not read.
+      env: { ...process.env, AVG_LIBRARY_ROOT: this.libraryRoot },
       defaultTimeoutMs: 30_000,
       ...(this.gateway ? { gateway: this.gateway } : {}),
     });

@@ -120,7 +120,7 @@ export function piSpawnEnv(env: NodeJS.ProcessEnv = process.env, gateway?: Agent
     // Every Pi hears one stream, where a person's review of any unit is: without
     // its own unit each would start a turn, which is paid, for each review. The
     // folder Pi starts in does not say it: a project may be a link to another
-    // disk, and Pi is not told where the library is.
+    // disk.
     ...(unit ? { AVG_AGENT_UNIT: unit } : {}),
   };
 }

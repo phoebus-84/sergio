@@ -13,8 +13,6 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { createFilm, createScene, createShot } from "@studio/film";
 import { loadConfig } from "../src/config/index.js";
@@ -22,7 +20,7 @@ import { createEvent, type GatewayEvent } from "../src/events/bus.js";
 import { PiProcessManager } from "../src/rpc/process-manager.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
 import { createChannelWorkspace, createEpisodeWorkspace, createSeriesWorkspace } from "../../agent/src/workspace-authoring.js";
-import { heardFile } from "./support/heard-file.js";
+import { eventsPi, heardFile } from "./support/heard-file.js";
 
 const TOKEN = "made-up-agent-token";
 /** Two episodes whose last part is the same, and a film's shot. */
@@ -96,11 +94,6 @@ beforeAll(async () => {
   createScene(library, { film: "tide", slug: "010-shore", title: "The shore" });
   createShot(library, { film: "tide", scene: "010-shore", slug: "010-sky", title: "The sky", source: "generated" });
 
-  const pi = join(top, "pi");
-  const script = fileURLToPath(new URL("./support/events-pi.ts", import.meta.url));
-  const tsx = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
-  writeFileSync(pi, `#!/bin/sh\n[ "$1" = --version ] && echo 0.84.2 && exit\nexec "${process.execPath}" --import "${tsx}" "${script}" "${top}" "$@"\n`, { mode: 0o755 });
-
   const config = loadConfig();
   Object.assign(config, { port: 0, host: "127.0.0.1", libraryRoots: [library] });
   config.token.file = join(top, "token");
@@ -108,7 +101,7 @@ beforeAll(async () => {
   config.logging.level = "error";
   gateway = await createGateway(config, TOKEN, undefined, {
     // What the gateway hands its manager; only which Pi it starts is this test's.
-    agent: (context) => (manager = new PiProcessManager({ ...context, piCommand: pi, agentExtension: "" })),
+    agent: (context) => (manager = new PiProcessManager({ ...context, piCommand: eventsPi(top), agentExtension: "" })),
   });
   base = await gateway.start();
   person = readFileSync(config.operatorKey.file, "utf-8").trim();

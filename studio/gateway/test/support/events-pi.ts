@@ -7,7 +7,8 @@
 //   events-pi.ts <folder it writes in> [pi's own arguments…]
 //
 // It writes one file, named by `heardFile` of the folder it was started in. A line of it, in JSON: {status}, the status bar; {notice}, what a person
-// is told; {turn}, a turn asked of the model; {said}, what the agent is told.
+// is told; {turn}, a turn asked of the model; {said}, what the agent is told;
+// {library}, first, the library the studio's tools work on in this process.
 //
 // While there is a file `writes-back` in that folder, each turn does what an agent
 // might: with the gateway's token it opens a thread on its unit, and answers it
@@ -18,10 +19,13 @@ import { appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { heardFile } from "./heard-file.js";
 import { createInterface } from "node:readline";
+import { resolveConfig } from "../../../agent/src/config.js";
 import { registerRpcHardening } from "../../../agent/src/rpc-hardening.js";
 
 const file = heardFile(process.argv[2]!, process.argv[process.argv.indexOf("--session-dir") + 1]!);
 const say = (line: object) => appendFileSync(file, `${JSON.stringify(line)}\n`);
+say({ library: (await resolveConfig()).libraryRoot });
+
 let rounds = 0;
 async function writeBack(): Promise<void> {
   if (!existsSync(join(process.argv[2]!, "writes-back")) || ++rounds > 100) return;
