@@ -312,13 +312,16 @@ describe("what a stage names", () => {
     expect([done.status, /a person's|the engine's/.test(done.reason ?? "")]).toEqual(["failed", true]);
   });
 
-  it("a file of the same name that is no unit's is a stage's", async () => {
-    const s = await studio(EPISODE);
-    const files = ["artifacts/episode.json", "artifacts/pipeline.yaml"];
+  it.each([
+    ["an episode", EPISODE, ["artifacts/episode.json", "artifacts/pipeline.yaml", "notes/.workspace/metadata.json"]],
+    // In folders that are no scenes', nor shots'.
+    ["a film", FILM, ["places/shore/scene.yaml", "places/shore/pipeline.yaml", "scenes/shore/drafts/close/shot.yaml", "scenes/shore/drafts/close/pipeline.yaml", "places/shore/shots/close/shot.yaml"]],
+  ])("a file of the same name that is no unit's is a stage's, in %s", async (_what, ref, files) => {
+    const s = await studio(ref);
     for (const n of [1, 2]) {
       for (const file of files) s.write(file, held(file, `take ${n}`));
       s.write("artifacts/upstream.md", `take ${n}`);
-      expect((await s.complete("agent", ["artifacts/upstream.md", ...files])).status).toBe("completed");
+      expect(await s.complete("agent", ["artifacts/upstream.md", ...files])).toMatchObject({ status: "completed" });
     }
     expect((await s.select(1)).status).toBe("selected");
     expect(files.map(s.says)).toEqual(files.map((file) => held(file, "take 1")));
