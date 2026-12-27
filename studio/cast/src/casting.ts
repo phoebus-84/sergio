@@ -15,8 +15,8 @@ import {
   CAST_MANIFEST, CHARACTER_API_VERSION, cannot, currentReleaseOf, defaultFormOf, parseCharacterRef, validateCast,
   type CastManifest, type CastRole, type CharacterForm, type CharacterManifest, type FormCan, type FormRelease, type RoleStanding,
 } from "@studio/contracts/src/character.mjs";
-import { readCharacter, serializeYaml, writeAtomically, type Problem } from "./characters.js";
-import { verifyRelease } from "./forms.js";
+import { readCharacter, serializeYaml, writeAtomically, type Problem, type StoredCharacter } from "./characters.js";
+import { verifyRelease, type ReleaseState } from "./forms.js";
 import { CastError, assertSlug, castWritePlace, castingOwners, ownerLabel, productionDir, productionLabel, productionOwner, type Owner, type Production } from "./owners.js";
 
 export const castPath = (root: string, production: Production): string => join(productionDir(root, production), CAST_MANIFEST);
@@ -31,9 +31,14 @@ export interface StoredCast {
 export function readCast(root: string, production: Production): StoredCast {
   const file = castPath(root, production);
   if (!existsSync(file)) return { cast: null, exists: false, problems: [] };
+  return castFrom(() => readFileSync(file, "utf-8"));
+}
+
+/** What the text of a cast.yaml says, for whoever read it in its own way. */
+export function castFrom(text: () => string): StoredCast {
   let doc: unknown;
   try {
-    doc = parse(readFileSync(file, "utf-8"));
+    doc = parse(text());
   } catch (error) {
     return { cast: null, exists: true, problems: [{ code: "yaml", path: "$", message: `${CAST_MANIFEST} is not YAML: ${error instanceof Error ? error.message : String(error)}` }] };
   }
@@ -60,13 +65,24 @@ export interface FoundCharacter {
  * owners (a series, then its channel; a film), or another owner's as owner/id.
  */
 export function findCharacter(root: string, production: Production, ref: string): FoundCharacter | { missing: string } {
+  return findCharacterBy(production, ref, (owner, id) => readCharacter(root, owner, id));
+}
+
+/** Where a character a production names is looked for, the nearest owner first. */
+export function ownersAsked(production: Production, ref: string): { owners: Owner[]; id: string } {
   const { owner, id } = parseCharacterRef(ref);
-  const owners: Owner[] = owner ? [owner as unknown as Owner] : castingOwners(production);
+  return { owners: owner ? [owner as unknown as Owner] : castingOwners(production), id };
+}
+
+/** The same choice, among characters that `look` gives as they are on disk. A CastError it throws is an owner that is not there. */
+export function findCharacterBy(production: Production, ref: string, look: (owner: Owner, id: string) => StoredCharacter): FoundCharacter | { missing: string } {
+  const { owners, id } = ownersAsked(production, ref);
+  const owner = ref.includes("/");
   let broken: string | null = null;
   for (const candidate of owners) {
     let stored;
     try {
-      stored = readCharacter(root, candidate, id);
+      stored = look(candidate, id);
     } catch (error) {
       if (error instanceof CastError && owner) return { missing: error.message };
       continue;
@@ -192,41 +208,47 @@ export interface ResolveOptions {
 
 /** Every role of a production with the character, the form and the release it resolves to. */
 export function resolveCast(root: string, production: Production, options: ResolveOptions = {}): ResolvedRole[] {
-  return usableCast(root, production).roles.map((role): ResolvedRole => {
-    const none = { owner: null, character: null, dir: null, form: null, release: null, voice: role.voice ?? null };
-    const found = findCharacter(root, production, role.character);
-    if ("missing" in found) return { role, state: "broken", reason: found.missing, ...none };
-    const { owner, manifest, dir } = found;
-    const base = { role, owner, character: manifest, dir, voice: role.voice ?? manifest.voice?.profile ?? null };
+  return usableCast(root, production).roles.map((role) => judgeRole(role, findCharacter(root, production, role.character), options.verify ? (dir, release) => verifyRelease(dir, release).state : undefined));
+}
 
-    const form = role.form ? manifest.forms?.find((entry) => entry.id === role.form) ?? null : defaultFormOf(manifest);
-    if (role.form && !form) return { ...base, state: "broken", reason: `${manifest.name} no longer has the form "${role.form}"`, form: null, release: null };
-    if (!form) {
-      const many = (manifest.forms?.length ?? 0) > 1;
-      return { ...base, state: many ? "unpinned" : "on-paper", reason: many ? `${manifest.name} has several forms: cast the role again and say which it wears` : `${manifest.name} has no form yet`, form: null, release: null };
+/**
+ * What a role resolves to, given the character found for it. `stateOf` says
+ * whether a release's files are what was recorded; without it the records
+ * alone are compared. Reads no file itself.
+ */
+export function judgeRole(role: CastRole, found: FoundCharacter | { missing: string }, stateOf?: (dir: string, release: FormRelease) => ReleaseState): ResolvedRole {
+  const none = { owner: null, character: null, dir: null, form: null, release: null, voice: role.voice ?? null };
+  if ("missing" in found) return { role, state: "broken", reason: found.missing, ...none };
+  const { owner, manifest, dir } = found;
+  const base = { role, owner, character: manifest, dir, voice: role.voice ?? manifest.voice?.profile ?? null };
+
+  const form = role.form ? manifest.forms?.find((entry) => entry.id === role.form) ?? null : defaultFormOf(manifest);
+  if (role.form && !form) return { ...base, state: "broken", reason: `${manifest.name} no longer has the form "${role.form}"`, form: null, release: null };
+  if (!form) {
+    const many = (manifest.forms?.length ?? 0) > 1;
+    return { ...base, state: many ? "unpinned" : "on-paper", reason: many ? `${manifest.name} has several forms: cast the role again and say which it wears` : `${manifest.name} has no form yet`, form: null, release: null };
+  }
+  const current = currentReleaseOf(form);
+  if (!role.release) {
+    return (form.releases?.length ?? 0) === 0
+      ? { ...base, state: "on-paper", reason: `the form "${form.id}" of ${manifest.name} has nothing released yet`, form, release: null }
+      : { ...base, state: "unpinned", reason: `the role pins no release of "${form.id}": cast it again to pin ${current?.id ?? "one"}`, form, release: null };
+  }
+  const release = form.releases?.find((entry) => entry.id === role.release) ?? null;
+  if (!release) return { ...base, state: "broken", reason: `the release "${role.release}" of "${form.id}" is no longer on ${manifest.name}'s record`, form, release: null };
+  if (role.treeSha256 && role.treeSha256 !== release.tree.sha256) {
+    return { ...base, state: "broken", reason: `the release "${release.id}" of "${form.id}" is not the one this role was cast with: its record changed`, form, release };
+  }
+  if (stateOf) {
+    const state = stateOf(dir, release);
+    if (state !== "as-released") {
+      return { ...base, state: "broken", reason: `the files of "${form.id}" ${release.id} ${state === "missing" ? "are not there" : "are not what was released"}`, form, release };
     }
-    const current = currentReleaseOf(form);
-    if (!role.release) {
-      return (form.releases?.length ?? 0) === 0
-        ? { ...base, state: "on-paper", reason: `the form "${form.id}" of ${manifest.name} has nothing released yet`, form, release: null }
-        : { ...base, state: "unpinned", reason: `the role pins no release of "${form.id}": cast it again to pin ${current?.id ?? "one"}`, form, release: null };
-    }
-    const release = form.releases?.find((entry) => entry.id === role.release) ?? null;
-    if (!release) return { ...base, state: "broken", reason: `the release "${role.release}" of "${form.id}" is no longer on ${manifest.name}'s record`, form, release: null };
-    if (role.treeSha256 && role.treeSha256 !== release.tree.sha256) {
-      return { ...base, state: "broken", reason: `the release "${release.id}" of "${form.id}" is not the one this role was cast with: its record changed`, form, release };
-    }
-    if (options.verify) {
-      const { state } = verifyRelease(dir, release);
-      if (state !== "as-released") {
-        return { ...base, state: "broken", reason: `the files of "${form.id}" ${release.id} ${state === "missing" ? "are not there" : "are not what was released"}`, form, release };
-      }
-    }
-    if (current && current.id !== release.id) {
-      return { ...base, state: "behind", reason: `pinned to ${release.id}; ${manifest.name} now has ${current.id}. Cast the role again to take it`, form, release };
-    }
-    return { ...base, state: "ready", reason: `${manifest.name} as "${form.id}" ${release.id}`, form, release };
-  });
+  }
+  if (current && current.id !== release.id) {
+    return { ...base, state: "behind", reason: `pinned to ${release.id}; ${manifest.name} now has ${current.id}. Cast the role again to take it`, form, release };
+  }
+  return { ...base, state: "ready", reason: `${manifest.name} as "${form.id}" ${release.id}`, form, release };
 }
 
 export interface Ask {

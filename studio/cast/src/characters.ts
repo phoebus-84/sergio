@@ -37,9 +37,14 @@ export function readCharacter(root: string, owner: Owner, id: string): StoredCha
   const dir = characterDir(root, owner, id);
   const file = join(dir, CHARACTER_MANIFEST);
   if (!existsSync(file)) return { manifest: null, exists: false, dir, problems: [] };
+  return characterFrom(dir, id, () => readFileSync(file, "utf-8"));
+}
+
+/** What the text of a manifest in the folder `id` says, for whoever read it in its own way. */
+export function characterFrom(dir: string, id: string, text: () => string): StoredCharacter {
   let doc: unknown;
   try {
-    doc = parse(readFileSync(file, "utf-8"));
+    doc = parse(text());
   } catch (error) {
     return { manifest: null, exists: true, dir, problems: [{ code: "yaml", path: "$", message: `${CHARACTER_MANIFEST} is not YAML: ${error instanceof Error ? error.message : String(error)}` }] };
   }
