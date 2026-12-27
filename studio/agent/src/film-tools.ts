@@ -26,7 +26,7 @@ import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { referenceLook } from "@studio/contracts/src/research.mjs";
 import { CUT_TIMELINE_PATH, TRANSITIONS, type CutProblem, type CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
 import {
-  FOOTAGE_ORIGINS, FilmError, annotateFootage, assembleCut, checkUnitCut, createFilm, createScene, createShot, cutPath, cutStatus, editCut, journalCutChange, redoCut, undoCut, type CutLine,
+  FOOTAGE_ORIGINS, FilmError, annotateFootage, assembleCut, checkUnitCut, createFilm, createScene, createShot, cutPath, cutStatus, editCut, journalCutChange, redoCut, undoCut, whenCutIsFree, type CutLine,
   filmTree, ingestFootage, inspectMedia, levelOf, listEffects, listFilms, nextSteps, readCut, renderUnit, renderUnitFrame, searchFootage,
   changeManifest, cutLevelOf, cutUnitDir, projectWord, unitDir, unitKey, unitLabel, unitOf, sceneNode,
   type CutOp, type CutStatus, type FilmTree, type FootageClip, type SceneNode, type UnitNode, type UnitRef, type UnitRender,
@@ -685,7 +685,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
         return await withFileMutationQueue(cutPath(library, ref), async () => {
           const { lines, historyNotKept } = hearHistory();
           if (ops === undefined) {
-            const taken = (params.step === "undo" ? undoCut : redoCut)(library, ref, { by: "agent", ...guard, historyNotKept });
+            const taken = await whenCutIsFree(library, () => (params.step === "undo" ? undoCut : redoCut)(library, ref, { by: "agent", ...guard, historyNotKept }));
             await sayCutStep(library, ref, { change: params.step as "undo" | "redo", cut: taken.cut, step: taken.step });
             const { clips, tracks, markers } = taken.step.change;
             const counted = [
@@ -699,7 +699,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
               describeCut(taken.cut, projectWord(library, ref)), ...describeProblems(taken.problems), ...lines,
             ].join("\n"), { cut: taken.cut, step: taken.step });
           }
-          const result = editCut(library, ref, ops, { editor: "agent", ...guard, historyNotKept });
+          const result = await whenCutIsFree(library, () => editCut(library, ref, ops, { editor: "agent", ...guard, historyNotKept }));
           await sayCutStep(library, ref, { change: "edit", cut: result.cut });
           return ok([`✅ ${unitLabel(ref)}: ${ops.length} operation(s) applied`, describeCut(result.cut, projectWord(library, ref)), ...describeProblems(result.problems), ...lines].join("\n"), { cut: result.cut });
         });

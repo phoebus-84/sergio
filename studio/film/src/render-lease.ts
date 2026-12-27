@@ -27,13 +27,13 @@ import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { engineFolderSync, makeEngineFolderSync } from "@studio/contracts/src/engine-folder-now.mjs";
+import { RENDER_LEASE_PATH } from "@studio/contracts/src/engine-records.mjs";
 import { filmPath, projectKind } from "@studio/contracts/src/layout.mjs";
 import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 import { FilmError, cutUnitDir, unitKey, unitLabel, type UnitRef } from "./units.js";
 
 /** Where a film keeps what a render in progress needs, beside its units' own. */
-const LEASE_DIR = ".cut";
-const LEASE_NAME = "render.lease.json";
+const [LEASE_DIR, LEASE_NAME] = RENDER_LEASE_PATH.split("/") as [string, string];
 const BEAT_MS = 2_000;
 const LAPSE_MS = 20_000;
 
@@ -111,7 +111,8 @@ function held(file: string): Held | null {
   if (typeof lease !== "object" || lease === null) return Date.now() - touched < LAPSE_MS ? { ...TAKING } : null;
   const raw = lease as Record<string, unknown>;
   if (typeof raw.token !== "string" || typeof raw.unit !== "string" || typeof raw.pid !== "number") return null;
-  if (Date.now() - touched >= LAPSE_MS) return null;
+  // Touched long ago, or at a time yet to come, as no holder touches it.
+  if (Math.abs(Date.now() - touched) >= LAPSE_MS) return null;
   if (raw.host === hostname() && !alive(raw.pid)) return null;
   // Held, by a process that is there. What it says of its render is passed on
   // only whole: a lease written by hand, or by an older writer, that lacks a

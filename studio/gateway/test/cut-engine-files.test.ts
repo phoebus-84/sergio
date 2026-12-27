@@ -9,7 +9,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { readBudget, reserveSpend, settleSpend } from "@studio/contracts/src/budget.mjs";
@@ -143,4 +143,92 @@ describe.each(UNITS)("the line of a render that waits for the journal, of $what"
     expect([settled.signal, settled.stdout.trim()], settled.stderr).toEqual([null, "[]"]);
     expect([readdirSync(join(s.dir, ".cut/journal")), readdirSync(join(s.dir, "output")).length]).toEqual([[], 2]);
   }, 90_000);
+});
+
+describe.each(UNITS)("the lock of a cut and the lease of its renders, of $what", (unit) => {
+  const { ref, level, cut } = unit;
+  const LOCK = "artifacts/cut.json.lock";
+  const LEASE = ".cut/render.lease.json";
+
+  it("are written, made, moved, deleted and restored by no route, by either key, whatever the path", async () => {
+    const s = await studio(unit);
+    s.put("notes.json", "{}");
+    s.put(".cut/pieces/a", "x");
+    for (const place of [LOCK, LEASE]) {
+      const asks: [string, string, object?][] = [
+        ...[place, `./${place}`, place.replace("/", "//"), `assets/../${place}`, `${place}/x.json`].flatMap((path): [string, string, object?][] => [
+          ["POST", "files", { path, kind: "file", content: "{}" }], ["POST", "files", { path, kind: "directory" }], ["PUT", "files", { path, content: "{}" }],
+          ["POST", "move", { from: "notes.json", to: path }], ["POST", "revisions/restore", { path, id: "x" }], ["DELETE", `files?path=${encodeURIComponent(path)}`],
+        ]),
+      ];
+      for (const [method, url, body] of asks) for (const who of ["agent", "person"] as const) {
+        const got = await s.ask(who, method, `${level}/${url}`, body);
+        expect([got.status, got.body.error, got.body.details?.record], `${who} ${method} ${url} ${JSON.stringify(body)} ${JSON.stringify(got.body)}`).toEqual([403, "ENGINE_RECORD", "cut-work"]);
+        expect(existsSync(join(s.dir, place))).toBe(false);
+      }
+      s.put(place, "{}");
+      for (const [method, url, body] of [["DELETE", `files?path=${place}`, undefined], ["POST", "move", { from: place, to: "taken.json" }]] as const) {
+        expect((await s.ask("agent", method, `${level}/${url}`, body)).body.error).toBe("ENGINE_RECORD");
+        expect(s.file(place)).toBe("{}");
+      }
+      rmSync(join(s.dir, place));
+    }
+  });
+
+  it("one that no writer of the engine's made is left behind at once, whatever it is, and said to the log", async () => {
+    const s = await studio(unit);
+    const said = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    s.put("held.json", JSON.stringify({ token: "t", pid: 1, expiresAt: Date.now() + 5_000 }));
+    const lock = join(s.dir, LOCK);
+    const left: [string, () => void][] = [
+      ["dated beyond any write", () => writeFileSync(lock, JSON.stringify({ token: "t", pid: 1, expiresAt: 9e15 }))],
+      ["junk", () => writeFileSync(lock, "{")], ["empty", () => writeFileSync(lock, "")], ["no object", () => writeFileSync(lock, "null")],
+      ["a link", () => symlinkSync("../held.json", lock)], ["an empty folder", () => mkdirSync(lock)],
+      ...(process.platform === "win32" ? [] : [["a pipe", () => { spawnSync("mkfifo", [lock]); }] as [string, () => void]]),
+    ];
+    let revision = 0;
+    for (const [what, make] of left) {
+      mkdirSync(dirname(lock), { recursive: true });
+      make();
+      said.mockClear();
+      const got = await s.ask("person", "PUT", cut, { expectedRevision: revision, ops: [clip(`c${revision}`)] });
+      expect([got.status, got.body.cut?.revision], `${what} ${JSON.stringify(got.body)}`).toEqual([200, revision + 1]);
+      expect(said.mock.calls.flat().join("\n"), what).toMatch(/the lock .*cut\.json\.lock.* taken as left behind/);
+      expect(existsSync(lock)).toBe(false);
+      revision += 1;
+    }
+    expect(s.file("held.json")).toContain("token");
+  });
+
+  it("while another process holds the cut, whoever writes it waits, by any route, and the gateway answers everything else", async () => {
+    const s = await studio(unit);
+    expect((await s.ask("person", "PUT", cut, { expectedRevision: 0, ops: [clip("a")] })).status).toBe(200);
+    const lock = join(s.dir, LOCK);
+    const text = () => s.file("artifacts/cut.json");
+    let now = 1;
+    const writes: [string, () => Promise<{ status: number; body: any }>][] = [
+      ["an edit", () => s.ask("person", "PUT", cut, { expectedRevision: now, ops: [clip("b")] })],
+      ["a step back", () => s.ask("person", "POST", `${cut}/undo`, { expectedRevision: now })],
+      ["the file", () => s.ask("person", "PUT", `${level}/files`, { path: "artifacts/cut.json", content: text().replace('"duration": 12', '"duration": 14') })],
+      ["the agent's edit", () => s.ask("agent", "PUT", cut, { expectedRevision: now, ops: [clip("d")] })],
+    ];
+    for (const [what, write] of writes) {
+      writeFileSync(lock, JSON.stringify({ token: "another's", pid: process.pid, expiresAt: Date.now() + 14_000 }));
+      const before = text();
+      let over = false;
+      const written = write().finally(() => { over = true; });
+      // Answered while it waits: the wait holds nobody else, a write of another file least of all, which goes the way the cut's went.
+      for (let i = 0; i < 6; i += 1) {
+        expect((await s.ask("agent", "GET", cut)).status).toBe(200);
+        expect((await s.ask("agent", "PUT", `${level}/files`, { path: "notes.md", content: `${what} ${i}` })).status).toBe(200);
+      }
+      expect([over, text() === before], what).toEqual([false, true]);
+      rmSync(lock);
+      const got = await written;
+      expect(got.status, `${what} ${JSON.stringify(got.body)}`).toBe(200);
+      expect(text() === before, what).toBe(false);
+      expect(existsSync(lock)).toBe(false);
+      now = JSON.parse(text()).revision;
+    }
+  });
 });

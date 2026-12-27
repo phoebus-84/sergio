@@ -29,7 +29,7 @@ import type { FileHistory } from "@studio/contracts/src/file-history.mjs";
 import { FilesBusyError } from "@studio/contracts/src/file-locks.mjs";
 import { CUT_TIMELINE_PATH } from "@studio/contracts/src/cut-timeline.mjs";
 import { realPathOfSync } from "@studio/contracts/src/write-place.mjs";
-import { FilmError, askCutRecord, cutPath, cutUnitDir, putCutWithRecord, type UnitRef } from "@studio/film";
+import { FilmError, askCutRecord, cutPath, cutUnitDir, holdingCut, onceCutIsFree, putCutWithRecord, unitLabel, type UnitRef } from "@studio/film";
 import { unitAt, unitContaining } from "../events/production-watch.js";
 
 /** The unit whose cut file `absolute` is, or null. */
@@ -63,16 +63,22 @@ function asRefused<T>(work: () => T): T {
   try {
     return work();
   } catch (error) {
-    throw error instanceof FilmError && refusals[error.code] ? refusals[error.code]!(error) : error;
+    return rethrown(error);
   }
 }
+const rethrown = (error: unknown): never => {
+  throw error instanceof FilmError && refusals[error.code] ? refusals[error.code]!(error) : error;
+};
 
 /** The records the engine keeps of a cut, for a history whose changes `by` asked for (FileHistory `recordOf`); `warn` is told of a step back that was not kept (ADR-0112). */
-export const cutRecords = (root: string, by: "person" | "agent", warn?: (message: string) => void): NonNullable<FileHistory["recordOf"]> => ({ target, real, folder = false }) => {
+export const cutRecords = (root: string, by: "person" | "agent", warn?: (message: string) => void): NonNullable<FileHistory["recordOf"]> => ({ target, real, folder = false, from }) => {
   const ref = cutUnitAt(root, target) ?? cutUnitReading(root, real);
   // The unit comes with a folder; else, with no unit there, it is nobody's cut.
   if (!ref || (!folder && !existsSync(cutUnitDir(root, ref)))) return null;
+  const label = unitLabel(ref);
   return {
+    // The cut that comes with a folder is let go of by its writers where it was: its lock would come with it.
+    hold: (work) => (folder ? onceCutIsFree(from ?? real, label, work) : holdingCut(cutPath(root, ref), label, work)).catch(rethrown),
     ask: () => asRefused(() => askCutRecord(root, ref)),
     keep: (bytes, put) => asRefused(() => putCutWithRecord(root, ref, by, bytes === null ? null : bytes.toString("utf-8"), put, {
       historyNotKept: (why) => warn?.(`the cut at ${put.named}: ${why}`),

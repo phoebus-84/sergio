@@ -37,6 +37,7 @@ import { episodeLoudness, projectFile, projectWord, type ProjectFile } from "./e
 import { leadsOut } from "./footage.js";
 import { acceptOutsideCut, readCut, revisionOf, serialize, sha256 } from "./cut-store.js";
 import { describeDrift, type CutDrift } from "./cut-record.js";
+import { whenCutIsFree } from "./cut-lock.js";
 import { auditCutRender } from "./render-audit.js";
 import { withRenderLease } from "./render-lease.js";
 import {
@@ -506,7 +507,7 @@ async function renderHeld(root: string, ref: UnitRef, options: RenderUnitOptions
   await settleRenderJournal(dir);
   // A cut changed outside the tools is taken note of before it is rendered,
   // and refused when it goes against a person's lock (cut-record.ts).
-  await inOneGo(root, () => acceptOutsideCut(root, ref, "render"));
+  await whenCutIsFree(root, () => acceptOutsideCut(root, ref, "render"), { looked: true });
   const stored = readCut(root, ref);
   if (!stored.exists || !stored.cut) throw new FilmError(`${unitLabel(ref)} has no cut to render: assemble or write ${CUT_TIMELINE_PATH} first`, "no-cut", stored.problems);
   if (hasCutErrors(stored.problems)) {

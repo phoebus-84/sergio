@@ -19,7 +19,7 @@ import { projectKind } from "@studio/contracts/src/layout.mjs";
 import type { CutAnswer, CutAssemble, CutAssembled, CutCheck, CutRendering, CutRenderStarted, CutStepBack, RenderStopping } from "@studio/contracts/bindings/ts/film-cut.ts";
 import {
   FilmError, acceptOutsideCut, assembleCut, checkUnitCut, cutHistory, cutLevelOf, cutStatus, editCut, existingCutUnitDir, existingUnitDir, journalCutChange, readCut, readRenderLease,
-  redoCut, renderUnit, renderUnitFrame, revisionOf, undoCut, unitKey, unitLabel, unitOf, writeCut,
+  redoCut, renderUnit, renderUnitFrame, revisionOf, undoCut, unitKey, unitLabel, unitOf, whenCutIsFree, writeCut,
   type CutChangeKind, type CutLine, type CutOp, type UnitRef, type UnitRender,
 } from "@studio/film";
 import type { RenderInProgress } from "../contracts/types.js";
@@ -222,7 +222,7 @@ function registerCutRoutes(app: FastifyInstance, { root, bus }: CutRouteOptions,
         throw new FilmError(`the cut of ${unitLabel(ref)} cannot be used, so it is not kept: write a whole cut with PUT …/cut instead`, "invalid-cut", stored.problems);
       }
       const history = keptOf(request, ref);
-      const kept = acceptOutsideCut(root, ref, "person", { historyNotKept: history.historyNotKept });
+      const kept = await whenCutIsFree(root, () => acceptOutsideCut(root, ref, "person", { historyNotKept: history.historyNotKept }));
       const cut = readCut(root, ref).cut;
       if (kept && cut) {
         await journalCut(request, ref, "accept", cut, { previousRevision: kept.recorded.revision, touched: kept.touched });
@@ -249,10 +249,11 @@ function registerCutRoutes(app: FastifyInstance, { root, bus }: CutRouteOptions,
       const editor = originOf(request) === "human" ? "person" : "agent";
       const history = keptOf(request, ref);
       const { historyNotKept } = history;
-      if (Array.isArray(body.ops)) written = editCut(root, ref, body.ops, { editor, expectedRevision: body.expectedRevision, historyNotKept }).cut;
+      const { ops, cut, expectedRevision } = body;
+      if (Array.isArray(ops)) written = await whenCutIsFree(root, () => editCut(root, ref, ops, { editor, expectedRevision, historyNotKept }).cut);
       // The whole cut is written as whose credential sent it: the agent's
       // does not release a cut held for a change against a lock (ADR-0073).
-      else if (body.cut) written = writeCut(root, ref, body.cut, { expectedRevision: body.expectedRevision, by: editor, historyNotKept });
+      else if (cut) written = await whenCutIsFree(root, () => writeCut(root, ref, cut, { expectedRevision, by: editor, historyNotKept }));
       else return refuse(reply, 400, "bad-input", "give cut or ops");
       await journalCut(request, ref, "edit", written);
       // Who wrote it is the request's credential, not a constant (#229).
@@ -283,7 +284,7 @@ function registerCutRoutes(app: FastifyInstance, { root, bus }: CutRouteOptions,
         }
         const by = originOf(request) === "human" ? "person" : "agent";
         const history = keptOf(request, ref);
-        const taken = (way === "undo" ? undoCut : redoCut)(root, ref, { by, expectedRevision: (body as CutStepBack).expectedRevision, historyNotKept: history.historyNotKept });
+        const taken = await whenCutIsFree(root, () => (way === "undo" ? undoCut : redoCut)(root, ref, { by, expectedRevision: (body as CutStepBack).expectedRevision, historyNotKept: history.historyNotKept }));
         await journalCut(request, ref, way, taken.cut, { step: taken.step });
         publish("cut.changed", ref, { by: originOf(request), change: way, revision: taken.cut.revision, previousRevision: taken.cut.revision - 1 });
         return cutView(request, ref, history);

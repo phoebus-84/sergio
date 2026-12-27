@@ -17,6 +17,10 @@ export declare const MEDIA_COPIES_DIR: ".cache/media";
 export declare const CUT_HISTORY_DIR: ".cut/history";
 /** The folder of a unit where the lines of its renders wait for a journal that could not be written. */
 export declare const CUT_JOURNAL_DIR: ".cut/journal";
+/** The lock of whoever writes a unit's cut. */
+export declare const CUT_LOCK_PATH: "artifacts/cut.json.lock";
+/** The lease of whoever renders a film, or an episode. */
+export declare const RENDER_LEASE_PATH: ".cut/render.lease.json";
 /** The folder of a unit where its tools at work make things (unit-outputs.mjs). */
 export declare const STAGING_DIR = ".making";
 /** The folder of the library's proven pairings (model-pairings.mjs, ADR-0102). */

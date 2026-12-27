@@ -75,7 +75,7 @@ const APART: Record<string, readonly [string, string]> = {
   "episode/src/testing.ts": ["what tests make their libraries with", "appendFileSync cpSync×2 renameSync×2 writeFileSync×6"],
   "episode/src/version-compare.ts": ["a comparison's own hidden folders, until it is whole and is asked for; and the one before it, put back", "renameSync×2 rmSync×5 writeFileSync×2"],
   "film/src/cut-history.ts": ["a cut kept that no step names any more, where nobody took a look: the door is asked and the others told (movingIn); else by takeAway", "rmSync"],
-  "film/src/cut-lock.ts": ["a lock", "openSync unlinkSync×2 writeSync"],
+  "film/src/cut-lock.ts": ["a lock", "copyFileSync linkSync rmSync rmdirSync unlinkSync×2 writeFileSync"],
   "film/src/footage.ts": ["a link the person's own file is brought in by, asked for before (placeAsked), and what a stopped making leaves", "rmSync symlinkSync"],
   "film/src/render-lease.ts": ["a lock", "openSync unlinkSync×2 writeSync"],
   "gateway/src/agent/session-record.ts": ["the engine's record of a unit's session, by its own appender", "open×5 ….appendFile"],

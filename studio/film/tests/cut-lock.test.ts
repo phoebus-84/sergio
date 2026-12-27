@@ -1,13 +1,13 @@
 // A cut written from several processes at once: nothing is lost, and of the
 // writers that read the same revision exactly one is accepted.
 
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { FilmError, createFilm, createScene, createShot, cutPath, editCut, readCut, shotUnit, withCutLock } from "../src/index.js";
+import { FilmError, createFilm, createScene, createShot, cutPath, editCut, holdingCut, onceCutIsFree, readCut, shotUnit, whenCutIsFree, withCutLock } from "../src/index.js";
 
 const worker = fileURLToPath(new URL("./cut-writer.worker.ts", import.meta.url));
 
@@ -77,7 +77,7 @@ describe("a cut written by several processes", () => {
   it("waits for a writer that holds the cut, and gives up when it does not come free", () => {
     const lock = `${cutPath(root, ref)}.lock`;
     const revision = readCut(root, ref).cut!.revision;
-    writeFileSync(lock, JSON.stringify({ token: "another", pid: 1, expiresAt: Date.now() + 60_000 }));
+    writeFileSync(lock, JSON.stringify({ token: "another", pid: 1, expiresAt: Date.now() + 14_000 }));
     try {
       expect(() => editCut(root, ref, [{ op: "set-marker", marker: { id: "late", at: 1 } }], { waitMs: 80 })).toThrow(FilmError);
       expect(() => editCut(root, ref, [{ op: "set-marker", marker: { id: "late", at: 1 } }], { waitMs: 80 })).toThrow(/being written by someone else/);
@@ -95,12 +95,38 @@ describe("a cut written by several processes", () => {
     writeFileSync(lock, JSON.stringify({ token: "crashed", pid: 1, expiresAt: Date.now() - 1 }));
     expect(editCut(root, ref, [{ op: "set-marker", marker: { id: "after-crash", at: 2 } }], { waitMs: 80 }).cut.revision).toBe(revision + 1);
 
-    // Half a lockfile: held while it is fresh, taken over once it is old.
-    writeFileSync(lock, "{");
-    expect(() => editCut(root, ref, [{ op: "set-marker", marker: { id: "half", at: 3 } }], { waitMs: 80 })).toThrow(/being written by someone else/);
-    const old = new Date(Date.now() - 60_000);
-    utimesSync(lock, old, old);
-    expect(editCut(root, ref, [{ op: "set-marker", marker: { id: "half", at: 3 } }], { waitMs: 80 }).cut.revision).toBe(revision + 2);
+    // What no writer made is no writer's: a lock takes its name whole, and holds for no longer than any writer asks.
+    const said = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    [() => writeFileSync(lock, "{"), () => writeFileSync(lock, JSON.stringify({ token: "far", pid: 1, expiresAt: Date.now() + 60_000 })), () => mkdirSync(lock)].forEach((make, i) => {
+      make();
+      expect(editCut(root, ref, [{ op: "set-marker", marker: { id: "left", at: 3 + i } }], { waitMs: 0 }).cut.revision).toBe(revision + 2 + i);
+      expect(existsSync(lock)).toBe(false);
+    });
+    expect(said.mock.calls.flat().filter((line) => /cut\.json\.lock, is taken as left behind/.test(line))).toHaveLength(3);
+    said.mockRestore();
+    // A folder that holds something is nobody's here to empty: refused at once, in words.
+    mkdirSync(join(lock, "mine"), { recursive: true });
+    expect(() => editCut(root, ref, [{ op: "set-marker", marker: { id: "left", at: 9 } }])).toThrow(/cut\.json\.lock, in its artifacts folder, .* could not be taken away\. Remove it/);
+    rmSync(lock, { recursive: true });
+  });
+
+  it("waits, where others are answered meanwhile, without holding them, and does the work once: when it is free, or not at all", async () => {
+    const lock = `${cutPath(root, ref)}.lock`;
+    const hold = () => writeFileSync(lock, JSON.stringify({ token: "another", pid: 1, expiresAt: Date.now() + 14_000 }));
+    const revision = readCut(root, ref).cut!.revision;
+    const mark = (id: string) => () => editCut(root, ref, [{ op: "set-marker", marker: { id, at: 1 } }]).cut.revision;
+    hold();
+    await expect(whenCutIsFree(root, mark("late"), { waitMs: 0 })).rejects.toMatchObject({ code: "cut-busy" });
+    await expect(holdingCut(cutPath(root, ref), "a unit", async () => mark("late")(), { waitMs: 0 })).rejects.toMatchObject({ code: "cut-busy" });
+    await expect(onceCutIsFree(cutPath(root, ref), "a unit", async () => "moved", { waitMs: 0 })).rejects.toMatchObject({ code: "cut-busy" });
+    expect(readCut(root, ref).cut!.revision).toBe(revision);
+    const waits = [whenCutIsFree(root, mark("one")), holdingCut(cutPath(root, ref), "a unit", async () => mark("two")()), onceCutIsFree(cutPath(root, ref), "a unit", async () => "moved")];
+    // Whoever else is at work in this process goes on: a wait that held it would never let this line remove the lock.
+    await new Promise((done) => setImmediate(done));
+    expect(readCut(root, ref).cut!.revision).toBe(revision);
+    rmSync(lock);
+    const [one, two, moved] = await Promise.all(waits);
+    expect([[one, two].sort(), moved]).toEqual([[revision + 1, revision + 2], "moved"]);
     expect(existsSync(lock)).toBe(false);
   });
 
