@@ -476,9 +476,15 @@ describe("a tool a person runs", () => {
   it("has its files said once, as the person's, or not at all; and the agent's meanwhile are the agent's", { timeout: 60_000 }, async () => {
     const s = await studio({ agent: quietAgent, toolsExtension: FAKE_TOOLS });
     const found = await during(s, EPISODE, async () => {
-      await s.ask("person", "POST", `${CHANNELS}/tool-runs`, { tool: "pva_synthesize_nonverbal_audio", params: { soundId: "writes" } });
+      const run = await s.ask("person", "POST", `${CHANNELS}/tool-runs`, { tool: "pva_synthesize_nonverbal_audio", params: { soundId: "writes" } }) as { id: string; state: string };
       s.put(s.episode, "beside.md", "the agent's");
-      await pause(300);
+      // Until the run says it ended: how long it takes to load and to write is the machine's.
+      let { state } = run;
+      while (state === "running") {
+        await pause(20);
+        ({ state } = await s.ask("person", "GET", `${CHANNELS}/tool-runs/${run.id}`) as { state: string });
+      }
+      expect(state).toBe("completed");
     });
     expect(found).toEqual({ changed: ["beside.md", "placed.md", "reported.md"], agents: ["beside.md"], unknown: [] });
     const placed = parseJournal(readFileSync(join(s.episode, JOURNAL_RELATIVE_PATH), "utf-8"), { type: "file-changed" }).filter(({ data }) => (data as { path: string }).path === "placed.md");
