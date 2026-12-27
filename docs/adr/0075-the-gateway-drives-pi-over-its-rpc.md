@@ -129,5 +129,9 @@ and were forwarded as Pi sent them.
   running turn is reported, the shape of a retried or compacted run) is read
   from Pi's code and docs, not tested, and is the first place to look when a
   turn reads wrong on Pi.
+- A Pi the gateway starts is given its unit, and acts on that unit's events
+  alone and never on a thread or a reply of the agent's. A Pi a person starts
+  is held to neither: it hears every unit, and one that writes in a unit's
+  threads wakes itself without end.
 - A third backend (Codex) publishes the same vocabulary with its own `backend`,
   and the schema's enum grows by one.

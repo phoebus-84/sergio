@@ -261,6 +261,13 @@ describe("the link to the gateway", () => {
     expect(notices()).toEqual([]);
   });
 
+  it.each(["OFF", "0", "false", "", undefined])("listens, as a Pi or a server a person starts does, when AVG_GATEWAY_EVENTS is %j: only the exact `off` is the gateway's word", async (value) => {
+    vi.stubEnv("AVG_AGENT_UNIT", undefined);
+    vi.stubEnv("AVG_GATEWAY_EVENTS", value);
+    expect(await link(`http://127.0.0.1:${port}`)).toBe("gateway: connected");
+    expect(asked).toHaveLength(1);
+  });
+
   it("asks nobody when the address is not the person's, or is none, and says why once", async () => {
     start.foreign = { name: "AVG_GATEWAY_URL", file: "/start/.env" };
     expect(await link(`http://127.0.0.1:${port}`)).toBe("gateway: offline");

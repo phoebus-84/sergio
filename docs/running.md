@@ -1541,7 +1541,9 @@ The web studio's agent bar does not use them yet: it posts to
 `/api/intent`, which no gateway mounts, and gets 404. Operator review
 activity starts a turn in a unit's live session on its own: with Claude the
 gateway starts it, with Pi the studio extension does, from the gateway's
-event stream. What starts none:
+event stream. For a Pi the gateway started, one comment sent with the
+operator's key is one turn, of the Pi that works on that unit and no other.
+What starts none:
 
 - A comment sent without the operator's key, as from the web studio before you
   enter it, counts as Sergio's own: it does not wake the Pi the gateway
@@ -1553,9 +1555,11 @@ event stream. What starts none:
 The Pi the gateway starts works on the library the gateway serves, given to it
 as a full path in `AVG_LIBRARY_ROOT`.
 
-A Pi you start yourself beside the gateway's hears every unit. A comment on a
-unit whose Pi the gateway also has open starts a turn in each: two turns, both
-paid. Keep one of the two.
+A Pi you start yourself hears every unit, and its own words too: one that
+writes in a unit's threads wakes itself, again and again, until you stop it.
+Beside the gateway's Pi on the same unit, one comment is at least two turns,
+one in each, and more when either writes in the threads. All are paid. Keep
+one of the two.
 
 What the agent does is published on the agent's event channel (`pi`):
 `agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`
