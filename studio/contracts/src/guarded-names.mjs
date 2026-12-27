@@ -24,7 +24,8 @@
 import * as path from "node:path";
 import * as fs from "./disk.mjs";
 import { CONTAINERS, FILM_MANIFEST, isLevelName } from "./layout.mjs";
-import { PAIRINGS_DIR, PRICE_FILES, RECORD_FILES, RECORD_FOLDERS, REFERENCES_DIR, REFERENCE_SUFFIX, RENDER_CACHES, RENDER_DIR, RENTAL_FILES, RENTAL_FOLDERS, REVIEWS_DIR, guardedName, isThreadName, isThreadPlace } from "./engine-records.mjs";
+import { CAST_MANIFEST } from "./character.mjs";
+import { PAIRINGS_DIR, PRICE_FILES, RECORD_FILES, RECORD_FOLDERS, REFERENCES_DIR, REFERENCE_SUFFIX, RENDER_CACHES, RENDER_DIR, RENTAL_FILES, RENTAL_FOLDERS, REVIEWS_DIR, guardedName, isCastName, isThreadName, isThreadPlace } from "./engine-records.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
 import { foldsCaseAt, realPathOf, rendersNamedIn } from "./file-place.mjs";
 import { Lost, Silent, askOf, isSilent, threads } from "./look-threads.mjs";
@@ -428,6 +429,7 @@ async function walked(base, project, disk) {
       }
     };
     if (film) await look("cut-record", CUT_RECORD);
+    if (CASTING.has(kind)) await look("cast", [CAST_MANIFEST]);
     // A unit's own say one thing that is a person's, its budget (ADR-0115); those of what it is in are looked at above.
     if (isUnit(level)) await look("settings", [SETTINGS]);
     for (const [record, parts] of RECORDS) await look(record, parts);
@@ -737,7 +739,9 @@ const LISTED = ["journal", "artifacts", ".cache", ".cut", "reviews", REFERENCES_
 const CACHES = Object.values(RENDER_CACHES).map((place) => place.split("/"));
 /** The folders in those that hold what is guarded too: a link there is looked for as well. */
 const DEEPER = { artifacts: ["layout-sheet"], ".cache": CACHES.map(([, name]) => name) };
-const HEADS = new Set([...LISTED, ...FOLDERS.map(([, parts]) => parts[0])]);
+const HEADS = new Set([...LISTED, CAST_MANIFEST, ...FOLDERS.map(([, parts]) => parts[0])]);
+/** The levels that cast: a series, a film, and its scenes. */
+const CASTING = new Set(["series", "film", "scene"]);
 const INNER = {
   channel: { kind: "series", container: CONTAINERS.channel[0] },
   series: { kind: "episode", container: CONTAINERS.channel[1] },
@@ -753,13 +757,14 @@ const INNER = {
 function ofNewLevel(kind, [level, ...parts]) {
   if (level === undefined || !isLevelName(level)) return null;
   if (parts.length === 1 && parts[0] === SETTINGS) return "settings";
+  if (parts.length === 1 && parts[0] === CAST_MANIFEST && CASTING.has(kind)) return "cast";
   if (INNER[kind] && parts.length > 2 && parts[0] === INNER[kind].container) return ofNewLevel(INNER[kind].kind, parts.slice(1));
   if (kind !== "series" && parts.length === 2 && parts[0] === REVIEWS_DIR && isThreadName(parts[1])) return "review-thread";
   return (kind === "scene" || kind === "shot") && parts.length === 2 && parts[0] === CUT_RECORD[0] && parts[1] === CUT_RECORD[1] ? "cut-record" : null;
 }
 
-/** What of the guarded names is not the engine's: a person's, held to the agent alone. */
-const A_PERSONS = new Set(["settings", "cut-record", "reference-picture", "prices", "review-thread"]);
+/** What of the guarded names is not the engine's: held to the agent alone, and a person's to change, or for `cast` the tool's that says it writes it. */
+const A_PERSONS = new Set(["settings", "cut-record", "reference-picture", "prices", "review-thread", "cast"]);
 export const isPersons = (record) => A_PERSONS.has(record);
 
 /** Whether a level's settings are read from the file at `real`, by whatever name: a move is judged by what they say. */
@@ -798,7 +803,7 @@ export function guardedAt(library, real) {
   }
 }
 
-const REFERENCE_NAMES = new Set([SETTINGS, CUT_RECORD.at(-1), FILM_MANIFEST]);
+const REFERENCE_NAMES = new Set([SETTINGS, CUT_RECORD.at(-1), FILM_MANIFEST, CAST_MANIFEST]);
 
 /** A path with each of its names as the widest of the disks takes it. */
 const wide = (file) => file.split(path.sep).map(guardedName).join(path.sep);
@@ -833,7 +838,7 @@ export const keptThroughLinks = (library, project) =>
   [...library.names.values()].filter((name) => name.linked && name.origin !== null && !isPersons(name.record) && name.level.startsWith(project + path.sep));
 
 /** Names of a file that counts wherever it is written; a film's manifest does by the project it is made in (`madeAt`). */
-const COUNTED_NAMES = new Set([SETTINGS, CUT_RECORD.at(-1)]);
+const COUNTED_NAMES = new Set([SETTINGS, CUT_RECORD.at(-1), CAST_MANIFEST]);
 
 /** Whether what is made at `place` is nothing to anything guarded in the library as `library` has it: no guarded name, no settings, and nothing that makes a level or a person's file of what is not one. `{ quiet: place }` is a settings file made with its unit, which sets nothing: it counts only where a link has it read. */
 export const isUntouchedBy = (library, place) => {
@@ -861,6 +866,7 @@ async function heldIn(library, level) {
   };
   if ((await list([REFERENCES_DIR])).some((name) => guardedName(name).endsWith(REFERENCE_SUFFIX))) return "reference-picture";
   if ((isUnit(level) || level.kind === "film") && (await list([REVIEWS_DIR])).some(isThreadName)) return "review-thread";
+  if (CASTING.has(level.kind) && (await list([])).some(isCastName)) return "cast";
   if (level.kind === "series") {
     for (const id of await list(["templates"])) {
       if ((await list(["templates", id, "references"])).some((name) => guardedName(name).endsWith(".json"))) return "reference";

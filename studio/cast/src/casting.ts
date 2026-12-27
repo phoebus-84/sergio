@@ -237,7 +237,7 @@ export async function writeCast(root: string, production: Production, read: Cast
   const written = await writeFiles({
     root, unit: unitOf(root, production), levelDir: dirname(file),
     origin: by.origin ?? asker.origin, writer: by.writer ?? asker.writer ?? "pi", correlationId: by.correlationId ?? asker.step ?? newStepId(), warn: by.warn ?? ((message) => console.warn(message)),
-  }, [{ path: CAST_MANIFEST, content: Buffer.from(serializeYaml(cast)), expected: read.revision }], {
+  }, [{ path: CAST_MANIFEST, content: Buffer.from(serializeYaml(cast)), expected: read.revision, own: "cast" }], {
     allow: throughLinks ? undefined : async () => ((await isLink(dirname(file))) ? "." : (await isLink(file)) ? CAST_MANIFEST : null),
   });
   if (written.outcome === "written") return written.files[0]!.revision;
