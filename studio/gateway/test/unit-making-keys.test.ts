@@ -33,6 +33,21 @@ vi.mock("@studio/contracts/src/guarded-write.mjs", async (original) => {
     putMade: ((from: string, file: string, ...rest: [never]) => { refused(file); return real.putMade(from, file, ...rest); }) as typeof real.putMade,
   };
 });
+/** Called, once, when a key's file has been read and before what it says is used. */
+const read = vi.hoisted(() => ({ then: null as (() => Promise<unknown>) | null }));
+vi.mock("node:fs/promises", async (original) => {
+  const real = await original<typeof import("node:fs/promises")>();
+  const readFile = async (...asked: Parameters<typeof real.readFile>) => {
+    const text = await real.readFile(...asked);
+    if (/\.requests\/[0-9a-f]{64}\.json$/.test(String(asked[0]))) {
+      const then = read.then;
+      read.then = null;
+      await then?.();
+    }
+    return text;
+  };
+  return { ...real, readFile };
+});
 const made = vi.hoisted(() => async () => {
   step.reached += 1;
   await step.gate;
@@ -113,7 +128,7 @@ afterAll(async () => {
 let release = () => {};
 /** Hold every making once its unit is on the disk, until what this answers is called; a test's end calls it too. */
 const held = () => { step.reached = 0; step.gate = new Promise((resolve) => { release = resolve; }); return () => release(); };
-afterEach(() => { release(); Object.assign(step, { disk: false, after: false, reached: 0, gate: null }); });
+afterEach(() => { release(); Object.assign(step, { disk: false, after: false, reached: 0, gate: null }); read.then = null; });
 
 interface Kind {
   /** Where it is asked for, in one parent and in another; a channel and a film have the library alone. */
@@ -387,6 +402,21 @@ describe("an episode the runtime begins", () => {
 });
 
 describe("the keys of the makings", () => {
+  it("answered in another gateway as they are looked at are answered, not said to be unanswered", { timeout: 60_000 }, async () => {
+    const two = await open();
+    try {
+      const letGo = held();
+      const [key, body] = [newRequestKey(), { slug: "as-looked-at", title: "One" }];
+      const first = post("/api/channels", body, { key });
+      await vi.waitFor(() => expect(step.reached).toBe(1), { timeout: 30_000 });
+      // The other has read that there is no answer; then there is one, before it asks who is at work.
+      read.then = async () => { letGo(); await first; };
+      expect(await post("/api/channels", body, { key, to: two })).toMatchObject({ status: 201, text: (await first).text, replayed: "true" });
+    } finally {
+      await two.gateway.stop();
+    }
+  });
+
   it("are read by no route, at the library's top as at a level's", async () => {
     expect((await post("/api/channels", { slug: "for-its-key", title: "One" }, { key: newRequestKey() })).status).toBe(201);
     const name = keyFiles()[0]!;

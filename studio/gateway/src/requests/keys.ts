@@ -595,6 +595,9 @@ export function registerRequestKeys(app: FastifyInstance, { root }: { root: stri
           void reply.header("retry-after", String(ASK_AGAIN_SECONDS));
           return refuse(reply, 409, "REQUEST_KEY_AT_WORK", `The request with this ${REQUEST_KEY_HEADER} is at work since ${before.takenAt}, in another gateway on this library. Nothing was started now: wait, and send this same request with this same key again for its answer.`, since, { retryable: true });
         }
+        // Its owner may have answered, and ended, since its file was read: what it says now is what holds.
+        const now = before ? await readKept(file) : before;
+        if (before && (now === undefined || now?.answer || now?.done)) continue;
         const started = before ? await whatBecameOf(level, before) : [];
         // Known only where the work is noted before it starts: a record says so, or there is none that it was about to.
         const unit = started.find(({ what }) => what === "unit");

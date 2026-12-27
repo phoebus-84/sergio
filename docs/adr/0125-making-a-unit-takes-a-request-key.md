@@ -74,6 +74,10 @@ answered, the other gives that answer. The limit is ADR-0103's too: on another m
 thought gone five minutes after its last beat. Two requests *without* a key, or with two, are held by
 the rename alone: one has the name, the other is refused.
 
+One defect of ADR-0103's check was found here and mended for every route: a gateway that read a key's
+file just before another wrote the answer in it, and asked just after whether that one was at work,
+said `REQUEST_KEY_UNANSWERED` of a request that had been answered. It reads the file again first.
+
 ## Consequences
 
 - A client sends one key for each press of "New", keeps it until it has an answer, and asks again with
