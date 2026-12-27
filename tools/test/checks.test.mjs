@@ -20,6 +20,30 @@ function scratch(t) {
   return dir;
 }
 
+// ── One Bun ─────────────────────────────────────────────────────────────────
+
+// With whatever Bun is newest that day, the checks run one Bun and every
+// install another, and two builds of one tag could install differently.
+test("every workflow sets up the Bun package.json names, read from it", () => {
+  assert.match(root.packageManager, /^bun@\d+\.\d+\.\d+$/, "packageManager names one Bun release");
+  let found = 0;
+  for (const { name, text } of workflows) {
+    const setups = text.match(/uses: oven-sh\/setup-bun@/g)?.length ?? 0;
+    const files = [...text.matchAll(/^\s*bun-version-file:\s*(\S+)/gm)].map((match) => match[1]);
+    assert.doesNotMatch(text, /^\s*bun-version:/m, `${name} names a Bun of its own`);
+    assert.deepEqual(files, Array(setups).fill("package.json"), `each setup-bun in ${name} reads package.json`);
+    found += setups;
+  }
+  assert.ok(found > 0, "a workflow sets up Bun");
+});
+
+// These two cannot read package.json: mise's file, and the render engines' pins, sourced by a shell.
+test("mise.toml and the render engines' pins name package.json's Bun", () => {
+  const named = root.packageManager.slice("bun@".length);
+  assert.equal(/^bun = "(.+)"$/m.exec(read("mise.toml"))?.[1], named);
+  assert.equal(/^BUN_VERSION=(.+)$/m.exec(read("packages", "render-worker", "engine.env"))?.[1], named);
+});
+
 // ── A package that could not be installed is the step that fails ────────────
 
 test("no workflow calls apt-get itself", () => {
