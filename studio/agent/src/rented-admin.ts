@@ -33,7 +33,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import {
   BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, deleteRetiredImages, forgetLease, leftovers, MachineError, readRetiredImages, rentedExists, shellQuote, stopRented,
-  type EnsureResult, type Lease, type Machines, type RetiredImage,
+  type EnsureResult, type Lease, type Machines, type RetiredImage, type Seen,
 } from "@av/machines";
 import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { leasesDir, rentDeps, studioMachines } from "./machines.js";
@@ -121,8 +121,12 @@ export interface LeaseLine {
   ageSeconds?: number;
   /** Age × price: what it has cost so far, at most. */
   costSoFar?: number;
-  /** Whether the provider lists it as alive now, and its state there; not listed: gone, or in another account. */
+  /** Whether the provider lists it as alive now, and its state there. */
   listed: boolean;
+  /** Whether not listed is what a whole list of the provider's says (absent: gone), or nothing says it (not-known: it may still run and bill). */
+  seen: Seen;
+  /** Why that is not known. */
+  unseen?: string;
   state?: string;
   holder: LeaseHolder;
   /** The open reservations its stop settles, each payer at its share. */
@@ -202,6 +206,10 @@ export interface RentedList {
   retired: RetiredLine[];
   /** Providers that could not be asked, records that could not be read. */
   problems: string[];
+  /** The rented machines whose provider gave no list that can be read: what runs there is not known. */
+  unasked: string[];
+  /** The records of rented machines that are there and cannot be read: what they name may run, or be owed. */
+  unread: string[];
   /** What the leases have cost so far, together. */
   costSoFar: number;
 }
@@ -253,7 +261,7 @@ export async function listRented(libraryRoot: string): Promise<RentedList> {
       id: lease.id, machine: lease.machine, provider: lease.provider, ...(lease.type ? { type: lease.type } : {}), ...(lease.region ? { region: lease.region } : {}),
       ...(lease.owner ? { owner: lease.owner } : {}), started: lease.started, pricePerHour: lease.pricePerHour,
       ...(ageSeconds !== undefined ? { ageSeconds: Math.round(ageSeconds), costSoFar: round((ageSeconds * lease.pricePerHour) / 3600) } : {}),
-      listed: instance !== undefined, ...(instance ? { state: instance.state } : {}),
+      listed: instance !== undefined, seen: lease.seen, ...(lease.unseen ? { unseen: lease.unseen } : {}), ...(instance ? { state: instance.state } : {}),
       holder: leaseHolder(lease, now), reservations: payersOf(lease),
     };
   });
@@ -281,6 +289,7 @@ export async function listRented(libraryRoot: string): Promise<RentedList> {
     leases, instances, unsettled: unsettled.found.map(unsettledLine), images,
     retired: found.images.map((r) => retiredLine(r, machines)),
     problems: [...unread, ...found.problems.filter((problem) => !problem.startsWith(options.stateDir))],
+    unasked: found.unasked, unread,
     costSoFar: round(leases.reduce((n, l) => n + (l.costSoFar ?? 0), 0)),
   };
 }
@@ -330,7 +339,12 @@ export async function stopLease(libraryRoot: string, id: string): Promise<StopDo
     return { stopped: id, machine: record.lease.machine, provider: record.lease.provider, alreadyStopped: true, budget };
   }
   const machines = studioMachines(libraryRoot);
-  const { report, budget } = await stopAndSettle(libraryRoot, lease, () => stopRented(machines, lease, options));
+  const { report, budget } = await stopAndSettle(libraryRoot, lease, () => stopRented(machines, lease, options)).catch((e: unknown) => {
+    // one that names its own way out has it said already
+    if (e instanceof MachineError && (NOT_ASKED.has(e.code) || e.code === "wrong-account")) throw e;
+    throw new Error(`${e instanceof Error ? e.message : String(e)}. ${id} is not known to be gone and may still bill: its lease stays, and nothing was settled. ` +
+      `Run sergio machines stop ${shellQuote(id)} again, or look for it in ${lease.provider}'s console`, { cause: e });
+  });
   return { stopped: lease.id, machine: lease.machine, provider: lease.provider, seconds: Math.round(report.seconds) || 0, cost: round(budget.cost ?? report.cost), leaseRemoved: true, budget };
 }
 
@@ -348,8 +362,7 @@ const NOT_ASKED = new Set(["host-refused", "refused-argument", "unknown-provider
 /**
  * Whether a lease's machine is still there, as its provider says it now: or
  * that it may not be asked (its lease's address is not one a credential goes
- * to, ADR-0114), or that no answer says it.
- */
+ * to, ADR-0114), or that no answer says it. */
 async function stillThere(libraryRoot: string, lease: Lease): Promise<boolean | "not-asked" | "not-said"> {
   try {
     return await rentedExists(studioMachines(libraryRoot), lease, await rentOptions(libraryRoot));
@@ -401,7 +414,7 @@ export async function closeGone(libraryRoot: string, id: string, costUsd?: numbe
   if (above) {
     throw new Error(`${id} would be settled at $${round(above.share)} for ${above.unit}, its price until now, and $${round(above.reserved)} is reserved for it: nothing was settled. ${say}`);
   }
-  let budget = await settleLeftover(libraryRoot, lease, report, { ...(costUsd !== undefined ? { billed: costUsd } : {}) });
+  let budget = await settleLeftover(libraryRoot, lease, report, { ...(costUsd !== undefined ? { billed: costUsd } : {}), ...(still === false ? {} : { gone: true as const }) });
   if (!budget.settled && !budget.before) {
     const then = budget.retry ? "Close it again once that is mended"
       : budget.unpriced ? say
@@ -416,7 +429,7 @@ export async function closeGone(libraryRoot: string, id: string, costUsd?: numbe
     stopped: lease.id, machine: lease.machine, provider: lease.provider, seconds: Math.round(seconds) || 0, cost: round(budget.cost ?? costUsd ?? 0), leaseRemoved: true, budget,
     ...(holder.state === "unknown" ? { mayBeUsed: `Whether a run still uses it cannot be told from here (${holder.why}): one that does settles nothing more when it ends.` } : {}),
     ...(still === false ? { seenGone: `${lease.provider} says ${id} is gone.` } : {
-      notAsked: `${lease.provider} ${still === "not-asked" ? "was not asked" : "did not say"} whether ${id} is gone: if it still runs, it still bills, and sergio machines stop can no longer stop it. Look in ${lease.provider}'s own console, and stop it there.`,
+      notAsked: `${lease.provider} ${still === "not-asked" ? "was not asked" : "did not say"} whether ${id} is gone: its lease is closed on your word. If it still runs, it still bills, and sergio machines stop can no longer stop it. Look in ${lease.provider}'s own console, and stop it there.`,
     }),
   };
 }
