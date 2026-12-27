@@ -31,6 +31,7 @@ import {
 import { MovedMeanwhile, inOneGo, isRefusal } from "@studio/contracts/src/doors.mjs";
 import { placeAsked, putMade, takeAway, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
 import { temporaryFor, temporaryOf } from "@studio/contracts/src/write-temporary.mjs";
+import { validateApproach, writtenApproach, type Approach } from "@studio/contracts/src/film.mjs";
 import { FilmError, assertSlug } from "@studio/film";
 import { PipelineDeclarationError, modelsDeclaredIn, pipelineDeclaredIn } from "@studio/runtime";
 import { listedEntry, listedProject, listedSeries } from "./listed.js";
@@ -57,6 +58,8 @@ export interface UnitInput {
   description?: unknown;
   /** The unit's pipeline.yaml, as text. */
   pipeline?: unknown;
+  /** How a series is meant to be made (ADR-0082); a channel has none. */
+  approach?: unknown;
 }
 
 /** A unit made, and how to take back what this call wrote. */
@@ -134,6 +137,16 @@ export async function pipelineText(value: unknown, root: string, channel?: strin
     : Object.keys(models).length > 0 ? (await import("@studio/agent/mcp/model-choice.mjs")).badModels(root, models, channel) : [];
   if (bad.length > 0) throw refuse(`names models that cannot be used: ${bad.join("; ")}`);
   return `${value.trim()}\n`;
+}
+
+/** The approach a series or an episode is made with, as it is written; one that does not hold is refused with where. */
+export function approachMade(value: unknown): Approach | undefined {
+  if (value === undefined || value === null) return undefined;
+  const written = writtenApproach(value);
+  if (written === undefined) return undefined;
+  const problems = validateApproach(written);
+  if (problems.length === 0) return written as Approach;
+  throw new UnitCreationError(`the approach does not hold: ${problems.map((p) => `${p.path} ${p.message}`).join("; ")}`, "bad-input", { field: "approach", problems });
 }
 
 export function refuseTaken(kind: MadeKind, holder: NameHolder, unit: string, left: string[] = []): never {
@@ -404,6 +417,9 @@ async function makeChannel(root: string, input: UnitInput, beforeWrite?: BeforeW
   const title = text("The channel's title", "title", input.title, limits.title, true);
   const description = text("The channel's description", "description", input.description, limits.description, false);
   const pipeline = await pipelineText(input.pipeline, root);
+  if (input.approach !== undefined && input.approach !== null) {
+    throw new UnitCreationError("a channel has no approach: each of its series says its own", "bad-input", { field: "approach" });
+  }
 
   const dir = channelPath(root, name);
   const holder = projectHolder(root, name);
@@ -438,6 +454,7 @@ async function makeSeries(root: string, channel: string, input: UnitInput, befor
   const title = text("The series' title", "title", input.title, limits.title, true);
   const description = text("The series' description", "description", input.description, limits.description, false);
   const pipeline = await pipelineText(input.pipeline, root, channel);
+  const approach = approachMade(input.approach);
 
   const listed = listedProject(root, channel);
   if (listed !== "channel") {
@@ -461,7 +478,7 @@ async function makeSeries(root: string, channel: string, input: UnitInput, befor
 
   const now = new Date().toISOString();
   const files: [string, string][] = [
-    ["series.json", json({ version: 1, channel, slug: name, title, description })],
+    ["series.json", json({ version: 1, channel, slug: name, title, description, ...(approach ? { approach } : {}) })],
     ["README.md", readme(title, description)],
     ...workspaceFiles("series", title, description, now),
     ["series.md", frontMatter({ seriesId: name, title, createdAt: now })],

@@ -81,6 +81,8 @@ const KEPT_BY_HISTORY: readonly string[] = [CHANNEL, SERIES, UNIT].flatMap((leve
   `POST ${level}/files`, `PUT ${level}/files`, `DELETE ${level}/files`, `PUT ${level}/file/*`, `POST ${level}/upload`, `POST ${level}/move`, `POST ${level}/revisions/restore`,
   `POST ${level}/music/render`,
 ]).concat([
+  // How a series is meant to be made, in its series.json.
+  `PUT ${SERIES}/manifest`,
   `POST ${FILM_UNIT}/cut/render`,
   // A tool a person runs: what it makes is placed so (ADR-0088), and the few that write otherwise report (WRITES_UNJOURNALED, agent operator-tools.ts).
   `POST ${UNIT}/tool-runs`,
@@ -97,6 +99,7 @@ const KEPT_BY_HISTORY: readonly string[] = [CHANNEL, SERIES, UNIT].flatMap((leve
 
 /** The routes that write no file of a unit that a turn could be open on, and why. */
 const WRITES_NOTHING: Record<string, string> = {
+  [`PUT ${CHANNEL}/manifest`]: "refused, always: a channel has no approach",
   "POST /api/channels": "makes a channel, which is new: no turn is open in it",
   "POST /api/channels/:channel/series": "makes a series of a channel: a series' own folder is no unit",
   [`POST ${SERIES}/episodes`]: "makes an episode, which is new: no turn is open in it",
