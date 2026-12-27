@@ -21,6 +21,7 @@ import {
   runsOn,
   sha256,
   unlinkWorkspaces,
+  verify,
   workspaceLinks,
 } from "../package-engine.mjs";
 
@@ -252,5 +253,29 @@ test("and fails for an engine that does not read it, or does not say what is wro
   };
   await assert.rejects(check("throws", [says("Cannot find package 'yaml'", true)]), /pva_characters failed: Cannot find package 'yaml'/);
   await assert.rejects(check("reads-nothing", [says("package-check has no character yet")]), /did not read the character just made/);
+  const told = says(`${whole.content[0].text}\n  ❌ release-changed: its files changed`);
+  await assert.rejects(check("finds-fault", [told, says("❌ missing-document: backstory.md is not there")]), /did not read the character just made/);
   await assert.rejects(check("sees-nothing", [whole, whole]), /did not say that a document of the character is gone/);
+});
+
+test("the whole check of a package asks for the character: an engine that starts and does not read one is refused for that", { skip: process.platform === "win32" }, async () => {
+  const dir = mkdtempSync(join(scratch, "package-"));
+  mkdirSync(join(dir, "app"));
+  writeFileSync(join(dir, "app", "package.json"), "{}");
+  symlinkSync(process.execPath, join(dir, "node"));
+  writeFileSync(join(dir, "engine.json"), JSON.stringify({ version: "1.0.0", commit: "abc", contracts: "1.0.0", platform: "linux", arch: "x64", commands: { sergio: ["node", "sergio.mjs"] } }));
+  writeFileSync(join(dir, "sergio.mjs"), `
+    import { createInterface } from "node:readline";
+    import { mkdirSync } from "node:fs";
+    const [asked, studio] = process.argv.slice(2);
+    if (asked === "version") console.log("sergio 1.0.0 (abc)");
+    else if (asked === "init") mkdirSync(studio + "/library", { recursive: true });
+    else if (asked !== "mcp") process.exit(3);
+    else for await (const line of createInterface({ input: process.stdin })) {
+      const { id, method, params } = JSON.parse(line);
+      const result = method === "tools/list" ? { tools: [{ name: "pva_characters" }] }
+        : params?.name === "pva_characters" ? { isError: true, content: [{ type: "text", text: "no reader of characters" }] } : { content: [] };
+      if (id !== undefined) console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+    }`);
+  await assert.rejects(verify(dir), /pva_characters failed: no reader of characters/);
 });
