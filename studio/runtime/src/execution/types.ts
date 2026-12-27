@@ -2,6 +2,7 @@
 // Execution service types
 // ---------------------------------------------------------------------------
 
+import type { Decider } from "@studio/contracts/src/people.mjs";
 import type { SpecHold } from "./spec-hold.js";
 import type { ResolvedStage } from "../pipeline/types.js";
 import type { Result } from "../result.js";
@@ -518,6 +519,8 @@ export interface StageReviewReport {
   note?: string;
   /** Why it is `changed`, `invalid` or `unverifiable`: a sentence to show. */
   reason?: string;
+  /** Whose the decision is, in a channel that several people decide in. */
+  who?: Decider;
 }
 
 /** A file of a take that is not as its record says (#232). */
@@ -576,6 +579,8 @@ export interface StageTakesReport {
     verified: boolean | null;
     /** True for a completion from before candidates were kept: it cannot be restored. */
     legacy: boolean;
+  /** Whose the selection is, in a channel that several people decide in. */
+  who?: Decider;
   }) | null;
   candidates: CandidateReport[];
   /**

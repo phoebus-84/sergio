@@ -12,6 +12,7 @@
 
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
+import peopleSchema from "../schemas/v1alpha1/people.schema.json" with { type: "json" };
 import schema from "../schemas/v1alpha1/production-answers.schema.json" with { type: "json" };
 
 const UNIT = "/api/channels/:channel/series/:series/episodes/:episode";
@@ -35,6 +36,7 @@ export const PRODUCTION_DEFINITIONS = Object.freeze([...PRODUCTION_ANSWERS, "Sta
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);
+ajv.addSchema(peopleSchema);
 ajv.addSchema(schema);
 
 /** `/data/stages/0/state` as `$.data.stages[0].state`. */

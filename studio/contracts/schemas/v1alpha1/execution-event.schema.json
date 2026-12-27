@@ -9,6 +9,8 @@
       "additionalProperties": false,
       "required": ["stageId", "leaseId", "attemptNumber", "ttlMs", "expiresAt", "holder"],
       "properties": {
+        "by": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The person who decided, by their public key (ADR-0121): in a shared channel, whose people list says who they are (people.schema.json)."},
+        "sig": {"type": "string", "pattern": "^[A-Za-z0-9_-]{86}$", "description": "Their signature of the decision, for that list: any copy of the channel can check it."},
         "stageId": { "type": "string", "minLength": 1 },
         "leaseId": { "type": "string", "minLength": 1 },
         "attemptNumber": { "type": "integer", "minimum": 1 },
@@ -28,7 +30,7 @@
           "description": "Present when the operator took an attended stage for the agent to perform (#216, ADR-0068): the agent's claim of the stage is answered with this lease, and the agent may complete or release it. Only beside attended."
         }
       },
-      "dependentRequired": { "forAgent": ["attended"] }
+      "dependentRequired": { "forAgent": ["attended"], "by": ["sig", "forAgent"], "sig": ["by"] }
     },
     "StageStarted": {
       "type": "object",
@@ -76,10 +78,13 @@
     },
     "TakeSelected": {
       "type": "object",
+      "dependentRequired": { "by": ["sig"], "sig": ["by"] },
       "additionalProperties": false,
       "description": "Which candidate is a stage's take (avg-qr4.6). Shaped like a gate review so an operator's selection is signed by the same receipt and a retyped line reads as tampered.",
       "required": ["stageId", "decision", "origin", "actor", "at", "binding", "episode"],
       "properties": {
+        "by": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The person who decided, by their public key (ADR-0121): in a shared channel, whose people list says who they are (people.schema.json)."},
+        "sig": {"type": "string", "pattern": "^[A-Za-z0-9_-]{86}$", "description": "Their signature of the decision, for that list: any copy of the channel can check it."},
         "stageId": { "type": "string", "minLength": 1 },
         "decision": { "const": "selected" },
         "origin": { "enum": ["human", "agent", "policy"] },

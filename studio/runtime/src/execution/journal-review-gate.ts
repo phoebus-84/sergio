@@ -11,6 +11,8 @@ import { readFile } from "node:fs/promises";
 import * as path from "node:path";
 import { parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { deriveGateState } from "@studio/contracts/src/gate-review.mjs";
+import { peopleOf } from "@studio/contracts/src/people.mjs";
+import { whereUnitIs } from "@studio/contracts/src/unit-outputs.mjs";
 import { planHashOf } from "@studio/contracts/src/receipt.mjs";
 import type { ResolvedStage } from "../pipeline/types.js";
 import type { ReviewContext, ReviewGate, ReviewVerdict } from "./types.js";
@@ -70,7 +72,7 @@ export class JournalReviewGate implements ReviewGate {
     }
 
     const state = await deriveGateState(events, stageId, episodeDir, {
-      key: this.key,
+      people: peopleOf(whereUnitIs(episodeDir).root, ctx.episode.split("/")[0]!, { key: this.key }),
       planHash: planHashOf(stage.definition),
       episode: ctx.episode,
     });

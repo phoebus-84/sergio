@@ -29,7 +29,7 @@
 import path from "node:path";
 import { JOURNAL_ACTORS } from "./journal.mjs";
 import { REVIEW_ORIGINS } from "./gate-review.mjs";
-import { verifyReceipt } from "./receipt.mjs";
+import { byKeyAlone, whoseDecision } from "./by-key.mjs";
 
 /** Where candidates are kept, relative to the episode directory. Named by the layout contract. */
 export const ATTEMPTS_DIR = "attempts";
@@ -94,7 +94,8 @@ export function buildTakeSelection({
 /**
  * Each stage's candidates and selected take, replayed from the journal.
  *
- * `opts.key` verifies an operator's selection; `opts.episode` is the
+ * `opts.people` tells whose an operator's selection is (people.mjs), or
+ * `opts.key` alone does; `opts.episode` is the
  * "channel/series/episode" slug it must have been signed for. A selection is
  * LOCKED when it is the operator's and nothing shows it forged: verified
  * under the key, or — with no key to check against — taken at its word,
@@ -114,6 +115,7 @@ export function buildTakeSelection({
  * already refuses those for the same journal.
  */
 export function deriveTakes(events, stageIds, opts = {}) {
+  const people = opts.people ?? byKeyAlone(opts.key);
   const takes = new Map();
   for (const stageId of stageIds) takes.set(stageId, { stageId, candidates: [], selected: null, refused: [] });
   /** Whether the operator's take stands against this record; if so, the record is listed and skipped. */
@@ -177,9 +179,15 @@ export function deriveTakes(events, stageIds, opts = {}) {
       const binding = data.binding ?? {};
       const origin = data.origin;
       let verified = null;
-      if (origin === "human" && opts.key) {
-        verified = verifyReceipt(data, opts.key) && data.decision === "selected" &&
-          (opts.episode === undefined || data.episode === opts.episode);
+      let who;
+      if (origin === "human") {
+        who = people.standingOf(data);
+        if (who.permits !== null) verified = who.permits && data.decision === "selected" && (opts.episode === undefined || data.episode === opts.episode);
+      }
+      // In a shared channel a selection that nothing shows to be a person's of it changes nothing, whatever was selected.
+      if (people.shared && verified === false) {
+        entry.refused.push({ type: event.type, attemptNumber: binding.attemptNumber, at: data.at ?? event.at, reason: `a selection ${whoseDecision(who)}, so it does not count here` });
+        continue;
       }
       const outputs = Array.isArray(binding.outputs) ? binding.outputs : [];
       const operators = origin === "human" && verified !== false;
@@ -196,6 +204,7 @@ export function deriveTakes(events, stageIds, opts = {}) {
         paths: outputs.map((d) => d.path),
         locked: operators,
         verified,
+        ...(people.shared && who ? { who } : {}),
       };
     }
   }

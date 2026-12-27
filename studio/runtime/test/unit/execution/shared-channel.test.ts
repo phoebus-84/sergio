@@ -1,0 +1,160 @@
+// A channel that several people decide in (ADR-0127), through the service: what
+// one decided on their copy counts on another's when it is signed for the
+// channel's list, and not when nothing shows whose it is. Every program that
+// reads a stage asks the same: the gateway and `vpr`, which hold a key, and
+// the agent's tools, which hold none.
+
+import { afterEach, describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Ajv2020 } from "ajv/dist/2020.js";
+import eventSchema from "@studio/contracts/schemas/v1alpha1/execution-event.schema.json" with { type: "json" };
+import { leaseDecision } from "@studio/contracts/src/by-key.mjs";
+import { JOURNAL_RELATIVE_PATH, parseJournal, type JournalEvent } from "@studio/contracts/src/journal.mjs";
+import { validateProductionAnswer } from "@studio/contracts/src/production-answers.mjs";
+import { decisionBody } from "@studio/contracts/src/people.mjs";
+import { personKeyOf, signAs } from "@studio/contracts/src/person-key.mjs";
+import { accept, decidedBy, listBy, newKey, putList } from "../../../../contracts/test/lib/shared-channel.mjs";
+import { ExecutionService } from "../../../src/execution/service.js";
+import { JournalReviewGate } from "../../../src/execution/journal-review-gate.js";
+import { ok, type Result } from "../../../src/result.js";
+
+const REF = { channel: "harbour", series: "boats", episode: "one" };
+const UNIT = "harbour/boats/one";
+const PIPELINE = "shared-test";
+const dirs: string[] = [];
+afterEach(() => dirs.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+const made = (name: string) => { const dir = mkdtempSync(join(tmpdir(), name)); dirs.push(dir); return dir; };
+function value<T>(result: Result<T, unknown>): T {
+  if (!result.ok) throw new Error(JSON.stringify(result.error));
+  return result.value;
+}
+
+function studio() {
+  const [root, keys] = [made("shared-"), made("shared-keys-")];
+  const dir = join(root, "harbour/series/boats/episodes/one");
+  mkdirSync(join(dir, "artifacts"), { recursive: true });
+  mkdirSync(join(root, "pipelines"));
+  const stage = (id: string, gates: object, depends_on: string[] = []) => ({ id, name: id, type: "editorial", description: id, inputs: [], outputs: [], gates: { autopilot: true, review: "none", retry_on_failure: 0, ...gates }, depends_on });
+  writeFileSync(join(root, "pipelines", `${PIPELINE}.yaml`), JSON.stringify({ pipeline: { id: PIPELINE, version: "1.0.0", description: "For this test.", stages: [
+    stage("draft", { review: "human" }), stage("cut", {}, ["draft"]), stage("sound", {}), stage("grade", { autopilot: false }),
+  ] } }));
+  const [ada, bea, eve] = [newKey(keys), newKey(keys), newKey(keys)];
+  const list = listBy(ada, [{ key: ada, name: "Ada" }, { key: bea, name: "Bea" }]);
+  /** The studio of whoever holds `key`; null, a tool's, which holds none. */
+  const of = (key: string | null) => new ExecutionService({
+    libraryRoot: root, operatorKey: key, review: new JournalReviewGate(key), budget: { maySpend: async () => ok({ reserveId: "none", estimatedCost: 0 }) }, log: () => {},
+  });
+  const share = () => { putList(root, "harbour", list); accept(root, bea, [["harbour", list]]); };
+  const file = join(dir, JOURNAL_RELATIVE_PATH);
+  const lines = () => parseJournal(readFileSync(file, "utf-8"), { strict: true });
+  /** Each line of the journal changed so: as another program would have written it. */
+  const rewrite = (change: (line: JournalEvent) => object) => writeFileSync(file, lines().map((line) => `${JSON.stringify({ ...line, data: change(line) })}\n`).join(""));
+  const make = async (svc: ExecutionService, stageId: string, text: string, rerun = false) => {
+    writeFileSync(join(dir, `artifacts/${stageId}.md`), text);
+    const claim = value(await svc.claim(REF, PIPELINE, { stage: stageId, principal: "operator", ...(rerun ? { rerun } : {}) }));
+    expect(claim.status, claim.reason).toBe("claimed");
+    return value(await svc.complete(REF, PIPELINE, stageId, { leaseId: claim.leaseId!, outputs: [`artifacts/${stageId}.md`], principal: "operator" }));
+  };
+  const stageOf = async (svc: ExecutionService, id: string) => {
+    const status = value(await svc.status(REF, PIPELINE));
+    for (const one of status.stages) expect(validateProductionAnswer("StageStatusReport", one)).toEqual([]);
+    return status.stages.find((one) => one.stageId === id)!;
+  };
+  return { root, dir, ada, bea, eve, list, of, share, lines, rewrite, make, stageOf };
+}
+const ajv = new Ajv2020({ strict: false, formats: { "date-time": true } });
+ajv.addSchema(eventSchema);
+/** Whether a line's data is as the contracts say a chosen take's or a claim's is. */
+const asSaid = (line: JournalEvent) => {
+  const name = { "take-selected": "TakeSelected", "stage-leased": "StageLeased" }[line.type as string];
+  if (name) expect(ajv.validate(`${eventSchema.$id}#/$defs/${name}`, line.data), JSON.stringify(ajv.errors)).toBe(true);
+};
+/** The data of a line as its maker signs it for the list; a line that is no person's decision is left. */
+const signedBy = (key: string, list: ReturnType<typeof listBy>) => (line: JournalEvent) => {
+  const data = line.data as Record<string, unknown>;
+  if (data.forAgent === true) {
+    const by = personKeyOf(key);
+    return { ...data, by, sig: signAs(key, "decision", decisionBody(leaseDecision(data, UNIT), { list: list.id, by })) };
+  }
+  if (typeof data.signature !== "string") return data;
+  const { signature: _signature, ...record } = data;
+  return decidedBy(record, key, list);
+};
+
+describe("a decision made on another copy", () => {
+  it("an approval lets the stages after it begin when it is signed by somebody of the channel, and not otherwise", async () => {
+    const s = studio();
+    await s.make(s.of(s.ada), "draft", "a draft");
+    expect(value(await s.of(s.ada).review(REF, PIPELINE, "draft", { decision: "approved", principal: "operator" })).status).toBe("approved");
+    // Not shared, as it was: another's key tells it false, and none tells nothing.
+    expect((await s.stageOf(s.of(s.bea), "draft")).state).toBe("awaiting_review");
+    s.share();
+    const begins = async (key: string | null) => value(await s.of(key).claim(REF, PIPELINE, { stage: "cut", dryRun: true })).status;
+    for (const [who, does] of [[null, "blocked"], [s.eve, "blocked"], [s.ada, "would-run"]] as const) {
+      if (who) s.rewrite(signedBy(who, s.list));
+      for (const reader of [s.bea, null]) expect(await begins(reader), `${who === s.ada}`).toBe(does);
+    }
+    expect((await s.stageOf(s.of(null), "draft")).state).toBe("completed");
+  });
+
+  it("a rejection holds them whoever's it is, until somebody of the channel approves", async () => {
+    const s = studio();
+    await s.make(s.of(s.eve), "draft", "a draft");
+    expect(value(await s.of(s.eve).review(REF, PIPELINE, "draft", { decision: "rejected", note: "Dull.", principal: "operator" })).status).toBe("rejected");
+    s.share();
+    const draft = await s.stageOf(s.of(s.bea), "draft");
+    expect([draft.state, draft.stateReason]).toEqual(["awaiting_review", expect.stringContaining("Dull.")]);
+    expect(value(await s.of(s.bea).review(REF, PIPELINE, "draft", { decision: "approved", principal: "operator" })).status).toBe("approved");
+    expect((await s.stageOf(s.of(s.bea), "draft")).state).toBe("completed");
+  });
+
+  it("a take they chose stays chosen, and says whose it is", async () => {
+    const s = studio();
+    await s.make(s.of(s.ada), "sound", "take 1");
+    await s.make(s.of(s.ada), "sound", "take 2", true);
+    expect(value(await s.of(s.ada).select(REF, PIPELINE, "sound", { attemptNumber: 1, principal: "operator" })).status).toBe("selected");
+    s.share();
+    const taken = async (key: string | null) => {
+      const takes = value(await s.of(key).takes(REF, PIPELINE));
+      const sound = takes.stages.find((one) => one.stageId === "sound")!;
+      expect(validateProductionAnswer("StageTakesReport", sound)).toEqual([]);
+      return [sound.selected!.attemptNumber, sound.selected!.locked, sound.selected!.who?.name, sound.refused.length];
+    };
+    for (const key of [s.bea, null]) expect(await taken(key)).toEqual([2, false, undefined, 1]);
+    s.rewrite(signedBy(s.ada, s.list));
+    for (const key of [s.bea, null]) expect(await taken(key)).toEqual([1, true, "Ada", 0]);
+    s.lines().forEach(asSaid);
+  });
+
+  it("one more try that they allowed is allowed, once it is shown to be theirs", async () => {
+    const s = studio();
+    const theirs = s.of(s.ada);
+    for (let i = 0; i < 3; i += 1) {
+      const claim = value(await theirs.claim(REF, PIPELINE, { stage: "sound" }));
+      await theirs.complete(REF, PIPELINE, "sound", { leaseId: claim.leaseId!, failed: true, error: "no" });
+    }
+    expect(value(await theirs.grantRetry(REF, PIPELINE, "sound", { principal: "operator", afterAttempt: 3, note: "Mended." })).status).toBe("retry_granted");
+    s.share();
+    const again = async (key: string | null) => value(await s.of(key).claim(REF, PIPELINE, { stage: "sound", dryRun: true })).status;
+    for (const key of [s.bea, null]) expect(await again(key)).toBe("blocked");
+    s.rewrite(signedBy(s.ada, s.list));
+    for (const key of [s.bea, null]) expect(await again(key)).toBe("would-run");
+  });
+
+  it("a stage they took for the agent is the agent's, once it is shown that they did", async () => {
+    const s = studio();
+    const taken = value(await s.of(s.ada).claim(REF, PIPELINE, { stage: "grade", principal: "operator", forAgent: true }));
+    expect(taken.status).toBe("claimed");
+    const asAgent = async () => value(await s.of(null).claim(REF, PIPELINE, { stage: "grade" }));
+    expect(await asAgent()).toMatchObject({ status: "claimed", forAgent: true });
+    s.share();
+    expect((await asAgent()).status).toBe("blocked");
+    const closed = value(await s.of(null).complete(REF, PIPELINE, "grade", { leaseId: taken.leaseId!, outputs: [] }));
+    expect(closed).toMatchObject({ status: "blocked", reasonCode: "holder" });
+    s.rewrite(signedBy(s.ada, s.list));
+    expect(await asAgent()).toMatchObject({ status: "claimed", forAgent: true, leaseId: taken.leaseId });
+    s.lines().forEach(asSaid);
+  });
+});

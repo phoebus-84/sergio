@@ -4,6 +4,8 @@
  * Auto-generated — do not edit directly.
  */
 
+import type { Decider } from "./people.js";
+
 export interface UnitRef {
   channel: string;
   series: string;
@@ -61,6 +63,8 @@ export interface TakeSummary {
 }
 
 export interface StageReview {
+  /** Whose the decision is: only in a channel that several people decide in (ADR-0127). */
+  who?: Decider;
   /** `unreviewed`: nobody asked and nobody decided. `changed`: the files are no longer the ones the decision was made on. `invalid`: the decision on record does not hold for another reason. `unverifiable`: the reader holds no operator key. */
   state: "unreviewed" | "requested" | "approved" | "rejected" | "changed" | "invalid" | "unverifiable";
   /** What a decision made now is about, sent back with it; its attempt is 0 when no claim made the files. Absent when a file cannot be read. */
@@ -75,7 +79,7 @@ export interface StageReview {
   at?: string;
   origin?: "human" | "agent" | "policy";
   note?: string;
-  /** Why it is `changed`, `invalid` or `unverifiable`, a sentence to show. */
+  /** Why it is `changed`, `invalid` or `unverifiable`, or whose a rejection is that holds with nothing to show it is a person's of the channel: a sentence to show. */
   reason?: string;
 }
 
@@ -177,6 +181,8 @@ export interface CandidateReport {
 }
 
 export interface SelectedTake {
+  /** Whose the selection is: only in a channel that several people decide in (ADR-0127). */
+  who?: Decider;
   attemptNumber: number;
   origin: "human" | "agent" | "policy";
   locked: boolean;

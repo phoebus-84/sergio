@@ -23,6 +23,7 @@ import { LAYOUT_SHEET_REPORT } from "@studio/contracts/src/sheet-reviews.mjs";
 import type { SeriesWaiting, WaitingKind, WaitingStage } from "@studio/contracts/bindings/ts/series-answers.ts";
 import { withoutLibraryPlace } from "../errors/index.js";
 import { listedEpisodes } from "../workspace/listed.js";
+import type { Judge } from "@studio/contracts/src/people.mjs";
 import { readEvents, reviewRecordsOf, standingRejectionsOf, type ParsedEvent, type UnitReviewRecord } from "./reviews.js";
 
 /**
@@ -87,12 +88,14 @@ export interface SeriesWaitingInput {
   channel: string;
   series: string;
   service: Pick<ExecutionService, "status">;
+  /** Whose decisions count in the channel. */
+  people: Judge;
   principal: "operator" | "agent";
   limit?: number | undefined;
   after?: string | undefined;
 }
 
-export async function seriesWaiting({ root, channel, series, service, principal, limit = SERIES_WAITING_LIMITS.default, after }: SeriesWaitingInput): Promise<SeriesWaiting> {
+export async function seriesWaiting({ root, channel, series, service, people, principal, limit = SERIES_WAITING_LIMITS.default, after }: SeriesWaitingInput): Promise<SeriesWaiting> {
   const answer: SeriesWaiting = { channel, series, waiting: [], next: null, episodesRead: 0, unread: [] };
   const mark = after?.lastIndexOf("#") ?? -1;
   const from = after === undefined ? null : { episode: after.slice(0, mark), stage: after.slice(mark + 1) };
@@ -112,7 +115,7 @@ export async function seriesWaiting({ root, channel, series, service, principal,
     const ref = { channel, series, episode };
     const unit = `${channel}/${series}/${episode}`;
     try {
-      let stages = await waitingIn(root, ref, unit, service, principal);
+      let stages = await waitingIn(root, ref, unit, service, people, principal);
       // The stages of the cursor's episode given already: those up to the one it names, while it waits still.
       if (from?.stage && episode === from.episode) {
         const given = stages.all.indexOf(from.stage);
@@ -134,12 +137,12 @@ export async function seriesWaiting({ root, channel, series, service, principal,
 }
 
 const recordOf = (record: UnitReviewRecord | undefined) =>
-  record ? { at: record.at, origin: record.origin, note: record.note ?? null } : null;
+  record ? { at: record.at, origin: record.origin, note: record.note ?? null, ...(record.who ? { who: record.who } : {}) } : null;
 
 /** The stages of an episode that wait for a person, and the names of all its stages in their pipeline's order. */
 async function waitingIn(
   root: string, ref: { channel: string; series: string; episode: string }, unit: string,
-  service: Pick<ExecutionService, "status">, principal: "operator" | "agent",
+  service: Pick<ExecutionService, "status">, people: Judge, principal: "operator" | "agent",
 ): Promise<{ all: string[]; waiting: WaitingStage[] }> {
   let pipeline: string;
   try {
@@ -160,8 +163,8 @@ async function waitingIn(
   // Of an episode whose stages follow its files, the journal says something of
   // those a person decides on alone (its spec, ADR-0099): they have a `review`.
   const events = source === "journal" || waits.some(({ stage }) => stage.review) ? await readEvents(root, ref) : [];
-  const records = reviewRecordsOf(events);
-  const rejections = standingRejectionsOf(events);
+  const records = reviewRecordsOf(events, people);
+  const rejections = standingRejectionsOf(events, people);
   const made = source === "files" ? await sheetMade(episodePath(root, ref.channel, ref.series, ref.episode)) : null;
   return {
     all,

@@ -7,6 +7,7 @@
 import type { GatewayError } from "./gateway-error.js";
 import type { FilmFormat, PictureApproach, VoiceSource, SoundSource } from "./film.js";
 import type { AppliedStyle, StyleNotApplied } from "./film-units.js";
+import type { Decider } from "./people.js";
 
 export type Name = string;
 
@@ -512,6 +513,8 @@ export interface FilmTree {
 export type ReviewOrigin = "human" | "agent" | "policy";
 
 export interface ReviewRecord {
+  /** Whose the answer is: only a person's, in a channel that several people decide in (ADR-0127). */
+  who?: Decider;
   /** When it was written, as the record says (ISO-8601). */
   at: string;
   origin: ReviewOrigin;

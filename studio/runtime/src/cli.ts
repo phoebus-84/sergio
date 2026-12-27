@@ -21,6 +21,7 @@ import {
 } from "./pipeline/index.js";
 import type { PipelineLoader, ResolvedPipeline } from "./pipeline/types.js";
 import type { ProviderBinding } from "./pipeline/snapshot.js";
+import { peopleOf } from "@studio/contracts/src/people.mjs";
 import { modelRole } from "@studio/contracts/src/model-roles.mjs";
 import { asShipped, pairingId, readLibraryPairings, type ShippedPairing } from "@studio/contracts/src/model-pairings.mjs";
 import { doctor } from "./workspace/doctor.js";
@@ -984,7 +985,7 @@ async function cmdReference(ctx: CliContext, args: string[]): Promise<number> {
       emit(ctx, { error: usage });
       return EX_USAGE;
     }
-    const verdict = verifySeriesReference({ seriesDir: seriesPath(libraryRoot, series.channel, series.series), templateId: a, referenceId: b, key });
+    const verdict = verifySeriesReference({ seriesDir: seriesPath(libraryRoot, series.channel, series.series), templateId: a, referenceId: b, key, people: peopleOf(libraryRoot, series.channel, { key }) });
     emit(ctx, {
       message: `${a}/${b}: ${verdict.state}${verdict.problems[0] ? ` — ${verdict.problems[0].code} at ${verdict.problems[0].path}: ${verdict.problems[0].message}` : ""}`,
       state: verdict.state,

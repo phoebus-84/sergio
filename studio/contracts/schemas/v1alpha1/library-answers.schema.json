@@ -759,6 +759,7 @@
       "description": "A review record of the unit's journal (`approval-requested`, `approval-rejected`), as it is written there: the gate verifies a person's decision against the operator's key, and the stage's `state` is what it concluded.",
       "required": ["at", "origin", "note"],
       "properties": {
+          "who": { "$ref": "people.schema.json#/$defs/Decider", "description": "Whose the answer is: only a person's, in a channel that several people decide in (ADR-0127)." },
         "at": { "type": "string", "minLength": 1, "description": "When it was written, as the record says (ISO-8601)." },
         "origin": { "$ref": "#/$defs/ReviewOrigin" },
         "note": { "type": ["string", "null"], "description": "What it says to the person or the agent; null when it says nothing." }

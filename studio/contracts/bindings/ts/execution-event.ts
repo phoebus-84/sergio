@@ -5,6 +5,10 @@
  */
 
 export interface StageLeased {
+  /** The person who decided, by their public key (ADR-0121): in a shared channel, whose people list says who they are (people.schema.json). */
+  by?: string;
+  /** Their signature of the decision, for that list: any copy of the channel can check it. */
+  sig?: string;
   stageId: string;
   leaseId: string;
   attemptNumber: number;
@@ -45,6 +49,10 @@ export interface FileDigest {
 }
 
 export interface TakeSelected {
+  /** The person who decided, by their public key (ADR-0121): in a shared channel, whose people list says who they are (people.schema.json). */
+  by?: string;
+  /** Their signature of the decision, for that list: any copy of the channel can check it. */
+  sig?: string;
   stageId: string;
   decision: "selected";
   origin: "human" | "agent" | "policy";
