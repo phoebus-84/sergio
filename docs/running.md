@@ -1550,6 +1550,9 @@ event stream. What starts none:
   not told of it later: it sees how many threads are open when it next gathers
   the unit's state. Send it a message, or answer in the thread.
 
+The Pi the gateway starts works on the library the gateway serves, given to it
+as a full path in `AVG_LIBRARY_ROOT`.
+
 A Pi you start yourself beside the gateway's hears every unit. A comment on a
 unit whose Pi the gateway also has open starts a turn in each: two turns, both
 paid. Keep one of the two.

@@ -289,6 +289,8 @@ describe("Gateway Integration", () => {
       ["nothing more: every unit's, all there is", "", [1, 2, 3, 4, 5, 6, 7, 8]],
       ["a unit: of the units' events that one's alone, by the whole unit, and what names none", "&unit=harbour%2Ftides%2Ffirst", [1, 3, 5, 6]],
       ["not what the agent wrote", "&notByAgent=true", [1, 2, 3, 4, 5, 8]],
+      // Only the exact word is a yes: a client is not left without words it did not say it leaves out.
+      ...["TRUE", "1", "yes", ""].map((no): [string, string, number[]] => [`notByAgent=${no}, which is no yes`, `&notByAgent=${no}`, [1, 2, 3, 4, 5, 6, 7, 8]]),
       ["both", "&unit=harbour%2Ftides%2Ffirst&notByAgent=true", [1, 3, 5]],
     ])("sends, from the first event on, to an address that asks %s", async (_what, asks, sent) => {
       const before = gateway.events.bus.subscriberCount;

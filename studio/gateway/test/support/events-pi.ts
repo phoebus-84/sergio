@@ -8,13 +8,15 @@
 //
 // It writes one file, named by `heardFile` of the folder it was started in. A line of it, in JSON: {status}, the status bar; {notice}, what a person
 // is told; {turn}, a turn asked of the model; {said}, what the agent is told;
-// {library}, first, the library the studio's tools work on in this process.
+// {library, environment}, first, the library the studio's tools work on in this
+// process and its environment, each value as its hash: a developer's keys are in it.
 //
 // While there is a file `writes-back` in that folder, each turn does what an agent
 // might: with the gateway's token it opens a thread on its unit, and answers it
 // under a person's name. {wrote} is the status of the two, once both are answered.
 // It stops by itself after a hundred rounds.
 
+import { createHash } from "node:crypto";
 import { appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { heardFile } from "./heard-file.js";
@@ -24,7 +26,10 @@ import { registerRpcHardening } from "../../../agent/src/rpc-hardening.js";
 
 const file = heardFile(process.argv[2]!, process.argv[process.argv.indexOf("--session-dir") + 1]!);
 const say = (line: object) => appendFileSync(file, `${JSON.stringify(line)}\n`);
-say({ library: (await resolveConfig()).libraryRoot });
+say({
+  library: (await resolveConfig()).libraryRoot,
+  environment: Object.fromEntries(Object.entries(process.env).map(([name, value]) => [name, createHash("sha256").update(value!).digest("hex")])),
+});
 
 let rounds = 0;
 async function writeBack(): Promise<void> {

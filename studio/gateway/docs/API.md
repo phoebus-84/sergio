@@ -319,7 +319,9 @@ Two more parameters of the address narrow what is sent, from the first event on:
   still sent.
 - `notByAgent=true`: not the review threads and replies written with the
   gateway's token, which are the agent's. An agent asks it, so that its own
-  words never wake it.
+  words never wake it. Only `true` is a yes.
+
+The unit named there is in the gateway's log at level `trace`; the token is not.
 
 Client-initiated ping/pong:
 ```json
