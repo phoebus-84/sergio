@@ -146,7 +146,7 @@ export function stepPerCall<T extends object>(api: T, library?: () => string): T
     execute(...args: never[]) {
       const signal = (args as unknown[])[2];
       const run = storage.getStore() ?? { origin: "agent", actor: "pi", correlationId: newStepId() } as const;
-      return asRun({ ...run, ...(signal instanceof AbortSignal ? { signal } : {}) }, () => askedThrough({ by: run.origin, entry: tool.name ?? "a tool" }, () => {
+      return asRun({ ...run, ...(signal instanceof AbortSignal ? { signal } : {}) }, () => askedThrough({ by: run.origin, entry: tool.name ?? "a tool", step: run.correlationId, writer: run.actor }, () => {
         const root = library?.();
         // What the tool writes at once is asked for by the look taken here (contracts doors.mjs).
         return root === undefined || LOOKING_THEMSELVES.has(tool.name ?? "") ? tool.execute(...args) : atTheDoors(root, () => tool.execute(...args));

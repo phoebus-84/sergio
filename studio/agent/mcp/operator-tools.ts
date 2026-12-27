@@ -201,7 +201,7 @@ export const WRITES_UNJOURNALED: Readonly<Record<string, string>> = Object.freez
   pva_derive_media: "publishes the derived file and its record under a name nothing has (publishMedia), as pva_fetch_media does",
   pva_mapillary: "publishes a photograph or a move as pva_fetch_media does, and writes the list of what it found over the last one",
   pva_poly_haven: "@av/blender downloads into a new folder of the unit itself, never over a file",
-  pva_create_source: "makes a channel's source, which is no unit and has no journal",
+  pva_create_source: "makes a channel's source: its README is in the channel's own history, and not in the unit's the run is asked at",
   pva_ingest_footage: "footage is links or copies of a camera's files, gigabytes at a time, with a catalog of its own that says what came in and when",
   pva_footage: "writes a clip's note in the footage's catalog, whose lock and format are @studio/film's",
   pva_index_media_meaning: "writes nothing of a unit's: its index and the stills it shows are a cache of the channel's or the film's (`.cache/media-index/`), made again from the files at no cost",

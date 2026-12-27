@@ -25,7 +25,8 @@ const persons = (place: string | null) => {
   rmSync(join(root, "port/series/kept/settings.yaml"), { force: true });
   if (place) symlinkSync(place, join(root, "port/series/kept/settings.yaml"));
 };
-const files = (dir: string, at = dir): string[] => (existsSync(at) ? readdirSync(at).flatMap((name) => (statSync(join(at, name)).isDirectory() ? files(dir, join(at, name)) : [relative(dir, join(at, name))])) : []);
+/** The files under a folder, but the history the engine keeps of a level's own. */
+const files = (dir: string, at = dir): string[] => (existsSync(at) ? readdirSync(at).filter((name) => ![".revisions", "journal"].includes(name)).flatMap((name) => (statSync(join(at, name)).isDirectory() ? files(dir, join(at, name)) : [relative(dir, join(at, name))])) : []);
 const styleOf = (dir: string) => /id: (\S+)/.exec(readFileSync(join(dir, "style/style.yaml"), "utf-8"))?.[1];
 
 describe.each([
