@@ -88,14 +88,14 @@ const mistakes = all(page, "\\*\\*(.+?)\\*\\* In `([^`]+)`, write `(.+?)` for `(
 const { path: copies, scratch, start, end } = ownFolder("sergio-add-a-model");
 const link = (target, path) => symlinkSync(target, path, process.platform === "win32" ? "junction" : undefined);
 
-/** What no step and no check of the page reads: pages, pictures, and the tests of the other workspaces. */
-const UNREAD = /^(?:packages|studio|integrations)\/[^/]+\/(?:docs|previews)\/|^(?:packages\/(?:voice|remotion-composer|face|blender|machines)|studio\/(?!agent\/)[^/]+|integrations\/[^/]+)\/tests?\/|^tools\/test\//;
+/** What no step and no check of the page reads: pictures, and the tests of the other workspaces. */
+const UNREAD = /^(?:packages|studio|integrations)\/[^/]+\/(?:docs\/.*(?<!\.md)$|previews\/)|^(?:packages\/(?:voice|remotion-composer|face|blender|machines)|studio\/(?!agent\/)[^/]+|integrations\/[^/]+)\/tests?\/|^tools\/test\//;
 
 /** The checkout as it is, built, with a node_modules whose own packages are the copy's and the rest this one's. */
 let made = 0;
 function copy() {
   const to = join(copies, String(made++));
-  const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "package.json", "docs/how-to", "docs/running.md", "packages", "studio", "integrations", "tools", "bin"], { cwd: ROOT, encoding: "utf-8", maxBuffer: 1 << 28 }).split("\0").filter((path) => path && !UNREAD.test(path));
+  const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "package.json", "compose.config.json", "docs", "packages", "studio", "integrations", "tools", "bin"], { cwd: ROOT, encoding: "utf-8", maxBuffer: 1 << 28 }).split("\0").filter((path) => path && !UNREAD.test(path));
   const built = ["packages", "studio"].flatMap((top) => readdirSync(join(ROOT, top)).map((one) => join(top, one, "dist"))).filter((dir) => dir !== join("studio", "web", "dist") && existsSync(join(ROOT, dir)));
   for (const path of [...files, ...built]) if (existsSync(join(ROOT, path))) cpSync(join(ROOT, path), join(to, path), { recursive: true, verbatimSymlinks: true });
   const linked = (dir) => {
@@ -222,7 +222,7 @@ describe(PAGE, { concurrency: Math.max(1, Math.min(4, availableParallelism() - 1
         cpSync(join(import.meta.dirname, "fixtures", "a-model-added.mjs"), join(dir, "studio", "agent", "tests", "a-model-added.test.ts"));
         const made = await run(dir, `cd studio/agent && WAY_IN='${way.title}' npx vitest run tests/a-model-added.test.ts`);
         assert.ok(!made.failed, made.said);
-        for (const command of new Set([...way.steps.flatMap((step) => [step.leftOut?.[0], step.without?.[1]]), "npm run check:pipelines", ...own(way)].filter(Boolean))) {
+        for (const command of new Set([...way.steps.flatMap((step) => [step.leftOut?.[0], step.without?.[1]]), "npm run check:pipelines", "npm run check:integrations", "npm run check:boundaries", "npm run docs:check", ...own(way)].filter(Boolean))) {
           const { failed, said } = await run(dir, command);
           assert.ok(!failed, `${command}:\n${said.slice(-4000)}`);
         }

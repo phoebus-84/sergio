@@ -32,9 +32,10 @@ and `npm run build`.
 | [A checkpoint of the local voice](#a-checkpoint-of-the-local-voice) | 3 | 12 |
 | [A voice model of ElevenLabs](#a-voice-model-of-elevenlabs) | 2 | 2 |
 | [A model of the ChatGPT plan](#a-model-of-the-chatgpt-plan) | 3 | 3 |
-| [A task of World Labs Atlas](#a-task-of-world-labs-atlas) | 9 | 87 |
+| [A task of World Labs Atlas](#a-task-of-world-labs-atlas) | 9 | 90 |
 
-The files that a command writes are not counted: the list of tools, the agent's `package.json`, `bun.lock`.
+The files that a command writes are not counted: the list of tools, the agent's `package.json`, `bun.lock`, `docs/map.md`.
+Whatever the way, `npm run check` is run before pushing.
 [A provider, or a local program](#a-provider-or-a-local-program) is a package, with a list of what it has.
 
 A ComfyUI workflow of one library's own is one file, in the library, and none here.
@@ -139,7 +140,8 @@ For an endpoint that makes a clip, from words, from the picture it opens on, or 
 A picture's request is made by the picture tools, whichever model draws; a clip's model has a
 tool of its own, called after it. That tool is not written: `falWork` reads from the profile
 what it takes, what it costs and what it says of its price, sends the files, and keeps the
-clip beside its record.
+clip beside its record. It looks at what came before it says it is made: an empty file, or one that is no clip, is
+put nowhere, and the request is named, since it may be charged. Of two calls at once for one name, the second is refused.
 
 **Step 1. The profile.** In `packages/fal-media/src/profiles.ts`, above the line `Object.freeze(PROFILES);`, add:
 
@@ -318,6 +320,20 @@ say what each is for in docs/running.md, Tools the agent can call
 pva_generate_lantern_clip
 ```
 
+**Step 10. The code map.** Run:
+
+```bash
+npm run docs:generate
+```
+
+It writes the new package's line in `docs/map.md`, from its `description`: commit it too.
+
+Left out, `npm run docs:check` says:
+
+```text
+docs/map.md is stale: run
+```
+
 The price in the description is the profile's (`work.terms`). A price known only by measuring
 what is given, or after the call, stops `falWork`: that model's tool is written by hand, as
 `avatar-tools.ts` is.
@@ -403,6 +419,10 @@ integrations/lantern-song: its description could not be loaded
 ```
 
 The other steps are those of [A clip at fal](#a-clip-at-fal), with `acme/lantern/song` for `acme/lantern/clip`, `lantern-song` for `lantern-clip`, `pva_generate_lantern_song` for `pva_generate_lantern_clip`, `music from words` for `a clip from words, or from words and the picture it opens on`, `music from words` for `a clip from words, or from the picture it opens on`.
+
+**`pva_music` does not list it.** That tool lists pieces written as code and what a ComfyUI workflow made. A song made this way
+is a file of the unit with its record beside it, in `assets/music/`; the unit's journal, which `pva_journal` reads, says when it
+was put there.
 
 **A voice** is the same with another role: `speech` for the output's, `speech.synthesize` for the
 capability, `speech-from-text` for the kind of work, and a folder such as `assets/voice`. What it says is
@@ -934,32 +954,35 @@ export default defineIntegration({
     },
     price,
     modelRoles: { asks: { "from the prompt": { role: "still-from-prompt" } } },
-    async execute({ name, prompt, seed }: Params, { signal, unit, services }: UnitToolCall) {
+    execute({ name, prompt, seed }: Params, { signal, unit, services }: UnitToolCall) {
       const [picture, record] = [`assets/images/${name}.png`, `assets/images/${name}.provenance.json`];
-      if (existsSync(await services.paths.inside(record))) throw new Error(`${name} already exists: pick another name`);
-      const binding = services.models.own("from the prompt", `atlas:${TASK}`);
-      const client = createAtlasClient({ env: { WLT_API_KEY: await services.keys.get("WLT_API_KEY") } });
-      const body = { prompt, ...(seed === undefined ? {} : { seed }) };
-      const idempotencyKey = sha256(JSON.stringify([unit.label, name, body]));
-      let reserveId = "";
-      const made = await services.money.paid({ ...price(), purpose: `sketch ${name}`, binding }, async (spend) => {
-        reserveId = spend.reserveId;
-        spend.sending();
-        try {
-          const run = await client.run(TASK, body, { idempotencyKey, ...(signal ? { signal } : {}) });
-          return { value: run, providerRequestId: run.operation.id };
-        } catch (e) {
-          // Turned away before it was accepted: nothing ran.
-          if (e instanceof AtlasValidationError || (e instanceof AtlasHttpError && e.notAccepted && client.tasksSubmitted === 0)) spend.refused();
-          throw e;
-        }
+      // The name is held before anything is paid: of two calls at once for it, one is made.
+      return services.files.alone(record, async () => {
+        if (existsSync(await services.paths.inside(record))) throw new Error(`${name} already exists: pick another name`);
+        const binding = services.models.own("from the prompt", `atlas:${TASK}`);
+        const client = createAtlasClient({ env: { WLT_API_KEY: await services.keys.get("WLT_API_KEY") } });
+        const body = { prompt, ...(seed === undefined ? {} : { seed }) };
+        const idempotencyKey = sha256(JSON.stringify([unit.label, name, body]));
+        let reserveId = "";
+        const made = await services.money.paid({ ...price(), purpose: `sketch ${name}`, binding }, async (spend) => {
+          reserveId = spend.reserveId;
+          spend.sending();
+          try {
+            const run = await client.run(TASK, body, { idempotencyKey, ...(signal ? { signal } : {}) });
+            return { value: run, providerRequestId: run.operation.id };
+          } catch (e) {
+            // Turned away before it was accepted: nothing ran.
+            if (e instanceof AtlasValidationError || (e instanceof AtlasHttpError && e.notAccepted && client.tasksSubmitted === 0)) spend.refused();
+            throw e;
+          }
+        });
+        const url = made.files.find((file) => file.kind === "image")?.url;
+        const content = url ? await services.money.fetch(url, signal) : Buffer.alloc(0);
+        if (!content.subarray(1, 4).equals(Buffer.from("PNG"))) throw new Error(`What came is no picture, and may be charged: Atlas's operation ${made.operation.id}`);
+        const said = { version: 1, provider: "atlas", binding, reserveId, requestId: made.operation.id, ...body, estimatedCost: price().estimate, outputSha256: sha256(content), completedAt: new Date().toISOString() };
+        await services.files.put([{ path: picture, content }, { path: record, content: JSON.stringify(said, null, 2) }]);
+        return { content: [{ type: "text" as const, text: `✅ ${picture}` }], details: { outputPath: picture } };
       });
-      const url = made.files.find((file) => file.kind === "image")?.url;
-      if (!url) throw new Error(`Atlas made no picture (operation ${made.operation.id})`);
-      const content = await services.money.fetch(url, signal);
-      const said = { version: 1, provider: "atlas", binding, reserveId, requestId: made.operation.id, ...body, estimatedCost: price().estimate, outputSha256: sha256(content), completedAt: new Date().toISOString() };
-      await services.files.put([{ path: picture, content }, { path: record, content: JSON.stringify(said, null, 2) }]);
-      return { content: [{ type: "text", text: `✅ ${picture}` }], details: { outputPath: picture } };
     },
   }],
 });
@@ -1009,6 +1032,20 @@ Left out, `cd studio/agent && npx vitest run tests/extension.test.ts` says:
 ```text
 say what each is for in docs/running.md, Tools the agent can call
 pva_generate_lantern_sketch
+```
+
+**Step 14. The code map.** Run:
+
+```bash
+npm run docs:generate
+```
+
+It writes the new package's line in `docs/map.md`, from its `description`: commit it too.
+
+Left out, `npm run docs:check` says:
+
+```text
+docs/map.md is stale: run
 ```
 
 ## A provider, or a local program

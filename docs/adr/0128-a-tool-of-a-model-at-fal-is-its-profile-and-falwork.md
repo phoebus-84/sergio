@@ -31,23 +31,31 @@ it did.
 3. **What a fal tool says is held to its profile**: each price in its description and
    its parameters' descriptions, and each value it offers for a parameter the profile
    has by the same name (`studio/agent/tests/model-words.test.ts`).
-4. **`integrations/` is out of the count of places that name a model** (the debt of
-   ADR-0091). An integration's tool is one model's and is called after it, and goes
-   when the model goes: a count that may only go down would have refused every new one.
-   This does loosen the check. An integration that names another model in its code or
-   its text is no longer found; nor is a price or a value written in the text of a
-   tool that is not fal's. What still holds: when a call records its model through
-   `models.own`, an id that nobody declares, or that does other work, is refused.
+4. **An integration may name its own model, and no other** (the debt of ADR-0091). Its
+   tool is one model's and is called after it, and goes when the model goes: a count
+   that may only go down would have refused every new one. Any other model it names, in
+   a sentence, in what it records or by an id, is found as anywhere else. What this
+   does loosen: two models of one family are called the same, so one that names its
+   own's sister by the family's name is not found; and a price or a value written in
+   the text of a tool that is not fal's is held to nothing.
 5. **What a model makes goes under `assets/`**, music too. An approval looks for the
    records of what was made in `artifacts/` and `assets/`, and not in `music/`: a model
    whose file goes there cannot be proven by it.
 6. **A location tool uses only the Atlas models whose requests it sends.** Each took
    any model of Atlas that did its kind of work, and sent its own task all the same:
    the record would have named a model that was never asked. Another is now refused.
+7. **Money for a job fal has taken stays counted.** What was reserved is released only
+   when fal refused the request as it was sent (`madeNothing`). Once it has answered with
+   the request's id, whatever its status or its result answers, the reservation is
+   settled at its estimate and the error names the request. This holds for every tool that
+   asks fal's queue, by one table (`studio/agent/tests/accepted-by-fal.test.ts`).
+8. **What came is looked at, and a name is held before it is paid.** An empty file, or one
+   whose first bytes are not of the kind asked for, is put nowhere. Two calls at once for one
+   name ask fal once (`files.alone`, a service every integration is handed).
 
 ## Consequences
 
-- A new clip is 6 files and 52 lines, and two commands. The page that says them,
+- A new clip is 6 files and 52 lines, and the commands its page names. The page that says them,
   [Adding a model](../how-to/add-a-model.md), is followed by a test on a copy of the code.
 - **What it costs.** Each such model is one more tool the agent is shown. That test
   takes about three minutes on four cores, where it took one. A mistake in `falWork`

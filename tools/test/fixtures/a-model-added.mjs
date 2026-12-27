@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { it } from "vitest";
 import { readLibraryPairings } from "@studio/contracts/src/model-pairings.mjs";
+import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { ExecutionService, JournalReviewGate } from "@studio/runtime";
 import createExtension from "../extensions/index.js";
 import { readModels } from "../src/model-profiles.js";
@@ -67,7 +68,7 @@ const WAYS = {
     role: "clip-from-first-frame", stage: clipStage, model: "fal:acme/lantern/clip@v1", revision: "v1", picture: "assets/images/s1.png",
     call: ["pva_generate_lantern_clip", { name: "s1", prompt: "a lantern sways", imagePath: "assets/images/s1.png", duration: 4, seed: 3 }], makes: "assets/video/lantern/s1.mp4", price: { answer: "priced", amount: { currency: "USD", micros: 240_000 } },
     sent: { prompt: "a lantern sways", image_url: "https://cdn.example/in.png", duration: 4, seed: 3 }, spend: { basis: "estimate", currency: "USD", micros: 240_000 },
-    answers: queue("acme/lantern/clip", { video: { url: "https://cdn.example/out.mp4", content_type: "video/mp4" } }, "a clip"),
+    answers: queue("acme/lantern/clip", { video: { url: "https://cdn.example/out.mp4", content_type: "video/mp4" } }, Buffer.from("\0\0\0\x18ftypisom a clip", "latin1")),
     // From the words alone it is another kind of work, by the same tool.
     also: { params: { name: "s2", prompt: "a lantern sways" }, role: "clip-from-prompt" },
   },
@@ -75,14 +76,14 @@ const WAYS = {
     role: "music-from-words", stage: { pipeline: "film-scene", stage: "sound" }, model: "fal:acme/lantern/song@v1", revision: "v1",
     call: ["pva_generate_lantern_song", { name: "s1", prompt: "a slow waltz", seed: 3 }], makes: "assets/music/s1.mp3", price: { answer: "priced", amount: { currency: "USD", micros: 20_000 } },
     sent: { prompt: "a slow waltz", seed: 3 }, spend: { basis: "estimate", currency: "USD", micros: 20_000 },
-    answers: queue("acme/lantern/song", { audio: { url: "https://cdn.example/out.mp3", content_type: "audio/mpeg" } }, "a sound"),
+    answers: queue("acme/lantern/song", { audio: { url: "https://cdn.example/out.mp3", content_type: "audio/mpeg" } }, Buffer.from("ID3 a sound")),
   },
   "A 3D model at fal": {
     // No built-in stage asks it: it is offered for the work, wherever a tool asks.
     role: "model-from-picture", model: "fal:acme/lantern/model@v1", revision: "v1", picture: "assets/images/s1.png",
     call: ["pva_generate_lantern_model", { name: "s1", imagePath: "assets/images/s1.png", texture: "none", seed: 3 }], makes: "assets/models/s1.glb", price: { answer: "priced", amount: { currency: "USD", micros: 100_000 } },
     sent: { image_url: "https://cdn.example/in.png", texture: "none", seed: 3 }, spend: { basis: "estimate", currency: "USD", micros: 100_000 },
-    answers: queue("acme/lantern/model", { model_mesh: { url: "https://cdn.example/out.glb", file_name: "out.glb" } }, "a model"),
+    answers: queue("acme/lantern/model", { model_mesh: { url: "https://cdn.example/out.glb", file_name: "out.glb" } }, Buffer.from("glTF a model")),
   },
   "A ComfyUI workflow": {
     ...picture, model: "comfyui:lantern-local",
@@ -193,6 +194,11 @@ it("is offered on trial, priced, chosen for a unit, and proven by a person's app
     if (!way.before) await make(REF);
     if (way.sent) for (const [name, value] of Object.entries(way.sent)) assert.deepEqual(sent.at(-1)[name], value, `${name}, as it is sent`);
     if (!way.before) assert.ok(existsSync(join(unit, way.makes)), way.makes);
+    if (way.role === "music-from-words") {
+      const saysOf = async (name) => JSON.stringify(await call(name, REF));
+      assert.ok(!(await saysOf("pva_music")).includes(way.makes), "pva_music lists what it did not");
+      assert.ok(readFileSync(join(unit, JOURNAL_RELATIVE_PATH), "utf-8").split("\n").some((line) => line.includes('"file-changed"') && line.includes(way.makes)), "the journal says it was put there");
+    }
     if (way.also) {
       const { provenancePath } = await call(tool, { ...REF, ...way.also.params });
       assert.equal(JSON.parse(readFileSync(provenancePath, "utf-8")).binding.role, way.also.role);
