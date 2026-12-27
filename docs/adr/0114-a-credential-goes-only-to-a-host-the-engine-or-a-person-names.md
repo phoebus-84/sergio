@@ -123,14 +123,15 @@ say by itself that a person put it there.
     monitor and the hooks are off, nothing is fetched, and a new repository is made from no
     template. The commit is built of the files' own bytes, in an index of its own, by none of
     git's commands that filter or sign, so that no filter runs, whenever it is named: the
-    engine opens each file, following no link, as the one it looked at, and git is handed what
-    is open. Of git's own variables it is handed whose the commit is and where the person's
+    engine opens each file, following no link, as the one it looked at, and git is handed
+    its bytes and no name. Of git's own variables it is handed whose the commit is and where the person's
     settings are, and no other. Each git is waited for ten minutes at the most. It needs git
     2.31.
 12. **git is run only in a channel that holds the whole of its repository.** The channel is
     looked at first, and refused before anything is written, with what to do, when: its `.git`
     is a file or a link; anything git would open in it is a link, a pipe or a device; its
-    commits are kept in another repository; its HEAD is neither a commit nor a branch; git
+    commits, its branches or a part of its objects are kept in another repository or elsewhere,
+    by whatever file or setting of its own; its HEAD is neither a commit nor a branch; git
     itself refuses it, whose it is or a setting it does not know; or another repository is in
     a folder of the channel. The whole of `.git` is walked but `hooks`, `lfs`, `annex` and
     `modules`, which nothing here opens, by the names and kinds its folders list. In `.cache`
@@ -163,7 +164,7 @@ that the person is asked to trust, and what those say of the harness, of its log
 the servers it starts is between the person and it. The engine does not read them. It is
 also no sandbox: what the agent's own process holds, it holds (ADR-0073).
 
-Five limits:
+Seven limits:
 
 - **What the agent is handed, and what it is not.** The gateway looks at the folder, then
   starts the agent. What it hands the agent explicitly, as it has it or as unset, no file of
@@ -180,10 +181,16 @@ Five limits:
 - **What a person's own git does in a channel.** There git follows the settings of that
   repository, as it does in any other: point 11 is of the git the engine runs.
 - **Hooks named in the settings, which a newer git has.** The engine turns them off by event
-  and by name. A test holds it where git has them (2.54 and later); it was run on 2.55.
+  and by name. A test holds it where git has them (2.54 and later), at the two events its commands
+  come to, and is skipped, in words, where git is older.
 - **A folder changed while it is read, on macOS and Windows.** On Linux a folder of the
   channel is held open while a file in it is looked at, opened or written. Node has no such
   way elsewhere: there the folder is looked at before and after.
+- **A repository's own folder is looked at once**, before git is run in it, and not again
+  while it runs.
+- **A library shared by two machines.** Whether a run that left its folder in `.git` has ended
+  is known by its process on this machine. Two machines that run `vpr channel init` in one
+  channel at one time can, rarely, both go on; git's own locks still hold each file it writes.
 
 `sergio init` and `doctor` name a `bunfig.toml`, or a `.env` that names what it may not, in
 the studio folder. They warn, and hold nothing.
