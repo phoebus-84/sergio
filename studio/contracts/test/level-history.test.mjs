@@ -475,3 +475,28 @@ test("the files of an episode's sections are counted and freed from its series a
     assert.deepEqual(await at.lines(at.episode), []);
   }
 });
+
+test("asked of a series or a channel, each episode's sections go by that episode's own mark", async (t) => {
+  const names = ["ebb", "flow", "tides"];
+  for (const [ref, level] of [[SERIES, "series"], [CHANNEL, "channel"]]) {
+    for (const marked of names) {
+      const at = await library(t);
+      const file = (name) => path.join(at.series, "episodes", name, "output/sections/opening.mp4");
+      for (const name of names) {
+        const dir = path.join(at.series, "episodes", name);
+        await mkdir(dir, { recursive: true });
+        if (name === marked) await markCache(at.root, dir);
+        const hash = createHash("sha256").update(name).digest("hex");
+        for (const folder of ["output/sections", ".cut/sections"]) await mkdir(path.join(dir, folder), { recursive: true });
+        await writeFile(file(name), name);
+        await writeFile(path.join(dir, `.cut/sections/opening~${hash.slice(0, 16)}.json`), JSON.stringify({ apiVersion: "studio.video/v1alpha1", kind: "SectionRender", section: "opening", file: { path: "output/sections/opening.mp4", bytes: name.length, hash: `sha256:${hash}` } }));
+      }
+      const others = names.filter((name) => name !== marked);
+      const strays = others.map((name) => `lessons/physics/${name}`);
+      const space = await unitSpace(at.root, ref, { as: "level" });
+      assert.deepEqual([space.sections.files, space.sections.bytes, space.strays.map(({ of }) => of).sort()], [1, marked.length, strays], `${level}, ${marked}`);
+      const freed = await freeSpace(at.root, ref, { dryRun: false, keptVersions: false, sections: true }, { as: "level", origin: "human", correlationId: "step_1", parseYaml });
+      assert.deepEqual([freed.sections.files, freed.strays.map(({ of }) => of).sort(), names.filter((name) => existsSync(file(name)))], [1, strays, others], `${level}, ${marked}`);
+    }
+  }
+});
