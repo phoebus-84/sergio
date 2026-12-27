@@ -18,11 +18,12 @@ import { defaultPipeline, pipelineOf } from "@studio/runtime";
 import {
   StyleError, applyStyle, changeStyle, dependentsOf, findStyle, inheritedTarget, keepStyleAsTemplate, listStyles, readStyleFolder, readTargetStyle,
   targetLabel, targetLevel, unitLabel, writeStyleBrief, writeStyleParams,
-  type StyleTarget, type TargetStyle, type UnitRef,
+  type StyleSummary, type StyleTarget, type TargetStyle, type UnitRef,
 } from "@studio/style";
 import { makeExecutionService } from "../runtime/service.js";
 import { EventBus, createEvent } from "../events/bus.js";
-import { refuseCarried } from "../errors/index.js";
+import { refuseCarried, withoutPlaces } from "../errors/index.js";
+import { placeInLibrary } from "../lib/places.js";
 
 /** Accept a style change for one unit: the stages it makes stale, or why it could not. */
 export type RenewStyle = (unit: UnitRef, actor: "human" | "pi") => Promise<{ affected: string[] } | { message: string }>;
@@ -68,6 +69,9 @@ function defaultRenew(root: string, operatorKey: string | null): RenewStyle {
   };
 }
 
+/** A template as an answer names it: its folder from the library's top, and null for one of the engine's own, which its id and `origin` name. */
+const listed = (root: string, { path, ...summary }: StyleSummary) => ({ ...summary, path: placeInLibrary(path, root) });
+
 /** A level's style as the browser shows it. */
 function styleView(root: string, style: TargetStyle | null) {
   if (!style) return null;
@@ -96,7 +100,7 @@ export function registerStyleRoutes(app: FastifyInstance, options: StyleRouteOpt
     for (const unit of dependentsOf(root, target)) {
       const out = await renew(unit, actor);
       if ("affected" in out) renewed.push({ unit: unitLabel(unit), affected: out.affected });
-      else failed.push({ unit: unitLabel(unit), message: out.message });
+      else failed.push({ unit: unitLabel(unit), message: withoutPlaces(out.message, [root]) });
       bus?.publish(createEvent("pipeline", "style.renewed", { unit: unitLabel(unit), style: targetLabel(target) }, unitLabel(unit)));
     }
     return { renewed, failed };
@@ -110,7 +114,7 @@ export function registerStyleRoutes(app: FastifyInstance, options: StyleRouteOpt
     schema: { description: "The style templates a project can use: the studio's, the library's _styles/ and its own styles/, nearest winning.", tags: ["styles"] } as any,
   }, async (request) => {
     const { project } = request.query as { project?: string };
-    return listStyles(root, { project: project || undefined });
+    return listStyles(root, { project: project || undefined }).map((style) => listed(root, style));
   });
 
   app.get("/api/styles/:id", {
@@ -121,7 +125,7 @@ export function registerStyleRoutes(app: FastifyInstance, options: StyleRouteOpt
       const { project } = request.query as { project?: string };
       const found = findStyle(root, id, { project: project || undefined });
       const folder = readStyleFolder(found.path);
-      return { ...found, template: folder.template, brief: folder.brief, params: folder.params };
+      return { ...listed(root, found), template: folder.template, brief: folder.brief, params: folder.params };
     } catch (error) {
       return sendError(reply, error, root);
     }
@@ -133,7 +137,8 @@ export function registerStyleRoutes(app: FastifyInstance, options: StyleRouteOpt
     try {
       const body = request.body as { project: string; series?: string; id: string; title?: string; summary?: string; scope?: "library" | "project" };
       const from = body.series && body.series !== "_" ? { project: body.project, series: body.series } : { project: body.project };
-      return reply.status(201).send(await keepStyleAsTemplate(root, from, body));
+      const kept = await keepStyleAsTemplate(root, from, body);
+      return reply.status(201).send({ ...kept, path: placeInLibrary(kept.path, root) });
     } catch (error) {
       return sendError(reply, error, root);
     }
@@ -165,7 +170,12 @@ export function registerStyleRoutes(app: FastifyInstance, options: StyleRouteOpt
     try {
       const body = (request.body ?? {}) as { style?: string; fromParent?: boolean; replace?: boolean; note?: string };
       const result = await applyStyle(root, targetFrom(request), body);
-      return reply.status(201).send({ ...result, units: result.units.map((u) => ({ unit: unitLabel(u.unit), outcome: u.outcome })) });
+      return reply.status(201).send({
+        ...result,
+        dir: placeInLibrary(result.dir, root),
+        replaced: result.replaced === null ? null : placeInLibrary(result.replaced, root),
+        units: result.units.map((u) => ({ unit: unitLabel(u.unit), outcome: u.outcome })),
+      });
     } catch (error) {
       return sendError(reply, error, root);
     }
@@ -181,7 +191,7 @@ export function registerStyleRoutes(app: FastifyInstance, options: StyleRouteOpt
       if (!body?.doc) throw new StyleError("send the parameter file as `doc`", "bad-input");
       const { doc } = body;
       const change = await changeStyle(root, target, () => writeStyleParams(root, target, param, doc));
-      return { path: change.path, ...(await renewAll(target, "human")) };
+      return { path: placeInLibrary(change.path, root), ...(await renewAll(target, "human")) };
     } catch (error) {
       return sendError(reply, error, root);
     }
@@ -196,7 +206,7 @@ export function registerStyleRoutes(app: FastifyInstance, options: StyleRouteOpt
       if (typeof body?.text !== "string") throw new StyleError("send the brief as `text`", "bad-input");
       const { text } = body;
       const change = await changeStyle(root, target, () => writeStyleBrief(root, target, text));
-      return { path: change.path, ...(await renewAll(target, "human")) };
+      return { path: placeInLibrary(change.path, root), ...(await renewAll(target, "human")) };
     } catch (error) {
       return sendError(reply, error, root);
     }

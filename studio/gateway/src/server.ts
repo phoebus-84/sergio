@@ -61,7 +61,7 @@ import { registerAnswerHeaders } from "./lib/answer-headers.js";
 import { registerLibraryMount } from "./routes/library.js";
 import { registerProviderKeyRoutes, type ProviderKeyOptions } from "./health/provider-keys.js";
 import { configuredHostNames, hostAllowed } from "./auth/host.js";
-import { ErrorCode, GatewayError, refuse, refuseMisshapenCorrelation, withRequestCorrelation } from "./errors/index.js";
+import { ErrorCode, GatewayError, refuse, refuseMisshapenCorrelation, refusalAsSent, withoutPlaces } from "./errors/index.js";
 import { resolveOperatorKey } from "./auth/token.js";
 import { OPERATOR_KEY_ENV } from "@studio/contracts/src/operator-key.mjs";
 import { createRuntimeClient, type RuntimeClient } from "./runtime/client.js";
@@ -186,8 +186,9 @@ export async function createGateway(
   registerAnswerHeaders(app);
 
   // Every refusal says the id its request sent, or the one made for it,
-  // whatever built it (ADR-0079).
-  app.addHook("onSend", async (request, reply, payload) => withRequestCorrelation(request, reply, payload));
+  // whatever built it (ADR-0079), and no place of the machine (#255).
+  const libraryRoots = [...new Set([libraryRoot, ...config.libraryRoots.map((root) => path.resolve(root))])];
+  app.addHook("onSend", async (request, reply, payload) => refusalAsSent(request, reply, payload, (body) => withoutPlaces(body, libraryRoots)));
 
   // ── Plugins ──────────────────────────────────────────────────────────────
   await app.register(fastifyWebsocket);
@@ -298,7 +299,7 @@ export async function createGateway(
   registerPersonWrites(app, libraryRoot);
 
   // ── Global error handler ─────────────────────────────────────────────────
-  registerErrorHandler(app, { libraryRoots: [...new Set([libraryRoot, ...config.libraryRoots.map((root) => path.resolve(root))])] });
+  registerErrorHandler(app, { libraryRoots });
 
   // ── Event bus ───────────────────────────────────────────────────────────
   const events = new EventStreamManager();

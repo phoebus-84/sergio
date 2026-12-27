@@ -2251,6 +2251,13 @@ Uploads are multipart and capped on their own.
   know as `application/octet-stream`. An SVG is `image/svg+xml`, with a
   `Content-Security-Policy` under which it draws and runs nothing: an `<img>`
   shows it as before.
+- **An answer does not say where things are on the machine.** A file of the
+  library is named from the library's top (a style's `path`, its `dir`, what it
+  `replaced`), or by its unit; a template of the engine's own has `path: null`,
+  and is named by its `id` and `origin`. In a refusal's words, and in what
+  `/health` and the agent's routes say of the program they found, the home
+  folder is `~`. `GET /` says the libraries' real places, to whoever holds the
+  token, and a film, a scene or a shot made says its `path` (`UnitDirectory`).
 - **No credential exposure.** The browser never receives Pi credentials,
   provider secrets, or unrestricted filesystem access.
 - **Library root confinement.** File access is restricted to configured

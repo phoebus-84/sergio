@@ -3,7 +3,7 @@ import type { Config } from "../config/schema.js";
 import type { WorkspaceService } from "../workspace/service.js";
 import type { RuntimeClient } from "../runtime/client.js";
 import { collectHealth, gatewayHealth } from "../health/index.js";
-import { ErrorCode, GatewayError, refuse } from "../errors/index.js";
+import { ErrorCode, GatewayError, refuse, withoutPlaces } from "../errors/index.js";
 import { guardUnitNames } from "@studio/contracts/src/unit-address.mjs";
 import { canonicalizeRoots } from "../lib/roots.js";
 import { engineVersions } from "../lib/versions.js";
@@ -88,7 +88,8 @@ export function registerRoutes(
       },
     },
   }, async (_request, _reply) => {
-    return collectHealth({
+    // Asked without a credential, and in the words of the programs it asks: none says where it is on the machine.
+    return withoutPlaces(await collectHealth({
       gateway: gatewayHealth,
       runtime: async () => {
         const h = await runtime.health();
@@ -107,7 +108,7 @@ export function registerRoutes(
       },
       pi: () => piHealth?.check() ?? { status: "unknown" as const, detail: PI_NOT_WIRED, lastChecked: new Date().toISOString() },
       adapter: () => adapterBridge?.check() ?? { status: "unknown" as const, detail: "Adapter bridge not yet wired (vsg-e57.9)", lastChecked: new Date().toISOString() },
-    });
+    }), [libraryRoot]);
   });
 
   // ── API info ──────────────────────────────────────────────────────────────
