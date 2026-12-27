@@ -63,6 +63,10 @@ const CONTENT_TYPES: Record<string, string> = {
   ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime",
   ".wav": "audio/wav", ".mp3": "audio/mpeg", ".m4a": "audio/mp4",
   ".glb": "model/gltf-binary", ".gltf": "model/gltf+json",
+  // A mesh, its materials, a rig, points and a Gaussian splat: what a page's own 3D code reads.
+  ".obj": "model/obj", ".mtl": "model/mtl", ".fbx": "model/x-fbx", ".ply": "model/x-ply", ".spz": "model/x-spz",
+  // Blender's own file, which no page opens: a type of its own, and not a model's.
+  ".blend": "application/x-blender",
   ".pdf": "application/pdf", ".zip": "application/zip",
 };
 
