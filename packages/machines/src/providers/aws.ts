@@ -552,6 +552,10 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
               id, type, pricePerHour: cost ?? spec.maxPerHour, region,
               ...(account ? { account } : {}), ...(spec.profile ? { credential: spec.profile } : {}),
             };
+            if (!account) {
+              log(`aws: the account could not be read (aws sts get-caller-identity), so the lease of ${id} names none: stop it with these same credentials; ` +
+                "if it is gone before a stop, what is left is to close its lease by hand");
+            }
             let leased = false;
             try {
               await options.onCreated?.(created);

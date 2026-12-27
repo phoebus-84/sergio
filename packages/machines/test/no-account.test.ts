@@ -50,16 +50,24 @@ test("cloud-cpu: an instance this account terminated, and that EC2 then no longe
   const ec2 = fakeAws();
   ec2.spot.set("c8a.24xlarge", { "eu-north-1a": 0.5 });
   ec2.stsFails = true;
+  const said: string[] = [];
   const run: typeof ec2.run = async (program, args, o) => {
     const answer = await ec2.run(program, args, o);
     if (args[1] === "terminate-instances") ec2.instances.clear();
     return answer;
   };
-  const options = { stateDir: path.join(mkdtempSync(path.join(tmpdir(), "account-")), "leases"), publicKey: "k", deps: { run, env: {}, sleep: noSleep } };
+  const options = { stateDir: path.join(mkdtempSync(path.join(tmpdir(), "account-")), "leases"), publicKey: "k", deps: { run, env: {}, sleep: noSleep, log: (line: string) => void said.push(line) } };
   const { lease } = await startRented(MACHINES, "cloud-cpu", options);
   assert.equal(lease.account, undefined, "its account could not be read at its start");
+  const line = /account could not be read .*the lease of i-0\d names none: stop it with these same credentials/;
+  assert.equal(said.filter((l) => line.test(l)).length, 1, "and its start says so, and goes on");
   await stopRented(MACHINES, lease, options);
   assert.ok(!existsSync(lease.file));
+  // an account that is read is nothing to say
+  said.length = 0;
+  ec2.stsFails = false;
+  assert.equal((await startRented(MACHINES, "cloud-cpu", options)).lease.account, ec2.account);
+  assert.ok(!said.some((l) => line.test(l)));
 });
 
 test("a provider that has no accounts to tell apart says by its whole list that a machine is absent", async () => {
