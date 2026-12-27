@@ -130,7 +130,8 @@ that render still is what the shot would give. A section had neither.
    away leaves no mark, is said, and nothing is drawn: the next goes on from there.
    Reading takes nothing away: with no mark, no section's record is believed, by
    the answers (`stale`, for `record`: what its file was made from is not known)
-   nor by the freeing of space, which then leaves its file and names it. A mark
+   nor by the freeing of space, which then leaves its file and names it, asked at the
+   episode or at its series or its channel: each episode is told by its own. A mark
    that is a link, a folder, or cannot be read is none. It is in the folder of the
    episode and goes where that goes: moved, renamed or set aside, it keeps it. An
    episode made by this engine has none until its first render, which finds nothing

@@ -4,10 +4,13 @@
 // credential nor for a person's. A unit moved takes it along.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CACHE_MARK_PATH, isCacheMarked, markCache } from "@studio/contracts/src/cache-mark.mjs";
+import { recordRevision } from "@studio/contracts/src/file-revisions.mjs";
+import { buildJournalEvent } from "@studio/contracts/src/journal.mjs";
 import { resolveToken } from "../src/auth/index.js";
 import { loadConfig } from "../src/config/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
@@ -114,4 +117,59 @@ describe("the mark of what is kept of an episode's renders, at the file routes",
     renameSync(join(root, "acme/aside"), join(root, UNITS.episode[0]));
     expect(await isCacheMarked(join(root, UNITS.episode[0]))).toBe(true);
   });
+
+  // What stands in a level's own journal, or in the record of a step it was stopped in, is believed for the level's files alone.
+  for (const [level, [place, api, episodes]] of Object.entries({
+    series: ["acme/series/s1", "/api/channels/acme/series/s1", "episodes"],
+    channel: ["acme", "/api/channels/acme", "series/s1/episodes"],
+  } as const)) {
+    it(`no step undone or finished at a ${level}'s address puts a mark, a render kept or a section's record in an episode, one set aside included`, async () => {
+      const dir = join(root, place);
+      const { send } = asks("person", api);
+      mkdirSync(join(dir, "journal"), { recursive: true });
+      mkdirSync(join(dir, episodes, "_old"), { recursive: true });
+      let n = 0;
+      const step = async (path: string) => {
+        const id = `run_01KCAW2Q000000000000000${String(n += 1).padStart(3, "0")}`;
+        writeFileSync(join(dir, "held"), `{"n":${n}}`);
+        const kept = (await recordRevision([{ levelDir: dir, key: path }], join(dir, "held")))!;
+        const steps = join(dir, "journal", "steps");
+        mkdirSync(steps, { recursive: true });
+        const name = createHash("sha256").update(id).digest("hex").slice(0, 32);
+        return {
+          undone: async () => {
+            const ref = { channel: "acme", series: level === "series" ? "s1" : "_", episode: "_" };
+            const event = buildJournalEvent({ type: "file-changed", actor: "human", episode: ref, correlationId: id, data: { change: "deleted", path, kind: "file", previous: kept.id, origin: "human" } });
+            writeFileSync(join(dir, "journal", "events.jsonl"), `${JSON.stringify(event)}\n`);
+            return send("POST", "/generations/undo", { step: id });
+          },
+          finished: async () => {
+            writeFileSync(join(steps, `${name}.json`), JSON.stringify({
+              step: id, what: "undo", unit: null, origin: "human", writer: "gateway", lines: [], at: "2026-01-01T00:00:00.000Z", owner: "1@nowhere",
+              files: [{ path, from: null, to: kept.revision, previous: null, restored: kept.id, mode: null, content: null }],
+            }));
+            const answer = await send("POST", "/generations/finish", { step: id });
+            rmSync(steps, { recursive: true });
+            return answer;
+          },
+        };
+      };
+      // A file of the level's own is put back both ways: so what is refused below is, for where it is.
+      for (const how of ["undone", "finished"] as const) {
+        expect((await (await step(`${how}.md`))[how]()).status, how).toBe(200);
+        expect(existsSync(join(dir, `${how}.md`)), how).toBe(true);
+      }
+      for (const episode of ["ep-01", "_old"]) {
+        for (const at of [CACHE_MARK_PATH, ".cache/remotion/segments/x.mp4", ".cache/remotion-sections/stills/x.png", ".cut/sections/opening~0123456789abcdef.json"]) {
+          for (const how of ["undone", "finished"] as const) {
+            const path = `${episodes}/${episode}/${at}`;
+            const { status } = await (await step(path))[how]();
+            expect(status, `${path} ${how}`).toBeGreaterThanOrEqual(400);
+            expect(status, `${path} ${how}`).toBeLessThan(500);
+            expect(existsSync(join(dir, path)), `${path} ${how}`).toBe(false);
+          }
+        }
+      }
+    });
+  }
 });
