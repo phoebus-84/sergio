@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { listWorkspaces } from "../workspaces.mjs";
 
@@ -86,5 +87,42 @@ for (const [what, refresh, install, status] of [
     assert.equal(run.stdout.includes("went on"), status === 0, "a step that could not install stops there");
     assert.equal(run.stdout.includes("::warning::"), refresh !== 0);
     assert.deepEqual(readFileSync(log, "utf-8").trim().split("\n"), ["apt-get update", "apt-get install -y one two"]);
+  });
+}
+
+// ── A release's packages: all that the matrix builds, or none ───────────────
+
+const packaging = read(".github", "workflows", "engine-package.yml");
+/** How many systems the matrix of engine-package.yml builds: its entries, a comment is none. */
+const systems = packaging.slice(packaging.indexOf("include:"), packaging.indexOf("defaults:")).match(/^\s+- \{ name: /gm)?.length ?? 0;
+const publish = packaging.slice(packaging.indexOf("\n  publish:"));
+/** The shell of the step that counts the set, as the workflow has it. */
+const counting = /name: Check that the set is whole\n[\s\S]*?\n {8}run: \|\n((?: {10}.*\n|\n)+)/.exec(publish)?.[1].replace(/^ {10}/gm, "");
+
+test("the packages a release waits for are counted by the matrix that builds them, not written a second time", () => {
+  assert.ok(systems > 0, "the matrix's entries are read");
+  const outputs = /\n {4}outputs:\n((?: {6}.*\n)+)/.exec(packaging.slice(packaging.indexOf("\n  engine:"), packaging.indexOf("\n  contracts:")))?.[1] ?? "";
+  assert.match(outputs, /^ {6}systems: \$\{\{ strategy\.job-total \}\}$/m);
+  assert.match(publish, /^ {10}SYSTEMS: \$\{\{ needs\.engine\.outputs\.systems \}\}$/m);
+});
+
+for (const [what, count, said, status] of [
+  ["one for each system the matrix builds is a whole set", systems, String(systems), 0],
+  ["a system missing", systems - 1, String(systems), 1],
+  ["one too many", systems + 1, String(systems), 1],
+  ["a count that did not arrive attaches nothing", systems, "", 1],
+  ["no system at all is no set", 0, "0", 1],
+]) {
+  test(`publish: ${what}`, { skip: process.platform === "win32" ? "the job runs on Linux" : false }, (t) => {
+    const dir = scratch(t);
+    mkdirSync(join(dir, "assets"));
+    const names = [...Array.from({ length: count }, (_, i) => `sergio-engine-1.2.3-os${i}-x64.tar.gz`), "studio-contracts-0.1.0.tgz"];
+    for (const name of names) {
+      writeFileSync(join(dir, "assets", name), name);
+      writeFileSync(join(dir, "assets", `${name}.sha256`), `${createHash("sha256").update(name).digest("hex")}  ${name}\n`);
+    }
+    const run = spawnSync("bash", ["-e", "-c", counting], { cwd: dir, encoding: "utf-8", env: { ...process.env, TAG: "v1.2.3", SYSTEMS: said } });
+    assert.equal(run.status, status, run.stdout + run.stderr);
+    if (status) assert.match(run.stdout, /^::error::.*Nothing is attached\.$/m);
   });
 }
