@@ -12,7 +12,7 @@ export interface UnitRef {
 
 export type StageState = "pending" | "runnable" | "running" | "blocked" | "failed" | "completed" | "awaiting_review" | "stale";
 
-export type StageReasonCode = "dependencies" | "attendance" | "review" | "budget" | "stale" | "stale-upstream" | "completed" | "retry-limit" | "operator" | "changed" | "holder" | "spec-sent-back";
+export type StageReasonCode = "dependencies" | "attendance" | "review" | "budget" | "stale" | "stale-upstream" | "completed" | "retry-limit" | "operator" | "changed" | "holder" | "spec-sent-back" | "no-browser";
 
 export interface BudgetRefusal {
   /** `BUDGET_EXHAUSTED`: it is used up. `BUDGET_UNREADABLE`: a file that says what may be spent, or what was, is there and cannot be read; a person has to mend it, and asking again changes nothing. */

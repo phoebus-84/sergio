@@ -394,10 +394,13 @@ export type StageState =
  * - `spec-sent-back`: a person sent the unit's spec back, and its timeline
  *   and what is built on it wait for a person's approval (ADR-0107), whoever
  *   asks. See `spec-hold.ts`.
+ * - `no-browser`: on a stage that ran and failed: there was no headless Chrome
+ *   to draw with, and nothing is wrong with the video. The sentence says what
+ *   to do.
  */
 export type StageReasonCode =
   | "dependencies" | "attendance" | "review" | "budget" | "stale" | "stale-upstream" | "completed" | "retry-limit"
-  | "operator" | "changed" | "holder" | "spec-sent-back";
+  | "operator" | "changed" | "holder" | "spec-sent-back" | "no-browser";
 
 /**
  * What a claim of a stage would be, if it is taken (#235): its first run, a

@@ -21,6 +21,7 @@ import { resolveConfig, studioEnvironment, DEFAULT_TTS_WORKER_URL } from "./conf
 import { fileInput, listOfFiles, refusedAsList, regularFile } from "@av/media-input";
 import { guardEpisodePath, guardPath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { inTurn } from "./in-turn.js";
+import { noBrowserDetails } from "./coded-refusal.js";
 import { runBy, runContext, runStep } from "./run-context.js";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import type { ResultNotMade } from "@studio/contracts/bindings/ts/journal-event.ts";
@@ -2212,7 +2213,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         const problems = (e.problems ?? []).map((p) => `  - ${p.code}${p.path ? ` at ${p.path}` : ""}: ${p.message}`);
         return {
           content: [{ type: "text" as const, text: [`❌ ${e.code ? `${e.code}: ` : ""}${e.message ?? String(err)}`, ...problems].join("\n") }],
-          details: { code: e.code ?? null, problems: e.problems ?? [] } as Record<string, unknown>,
+          details: { code: e.code ?? null, problems: e.problems ?? [], ...noBrowserDetails(err) } as Record<string, unknown>,
           isError: true as unknown as boolean,
         };
       }
@@ -2302,7 +2303,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         const problems = (e.problems ?? []).map((p) => `  - ${p.code}${p.path ? ` at ${p.path}` : ""}: ${p.message}`);
         return {
           content: [{ type: "text" as const, text: [`❌ ${e.code ? `${e.code}: ` : ""}${e.message ?? String(err)}`, ...problems].join("\n") }],
-          details: { code: e.code ?? null, problems: e.problems ?? [] } as Record<string, unknown>,
+          details: { code: e.code ?? null, problems: e.problems ?? [], ...noBrowserDetails(err) } as Record<string, unknown>,
           isError: true as unknown as boolean,
         };
       }

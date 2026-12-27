@@ -20,8 +20,8 @@
       "description": "Where a stage stands in its pipeline, as a claim by the caller would see it: what a client switches on."
     },
     "StageReasonCode": {
-      "enum": ["dependencies", "attendance", "review", "budget", "stale", "stale-upstream", "completed", "retry-limit", "operator", "changed", "holder", "spec-sent-back"],
-      "description": "What holds a stage, beside the sentence that says it (#218). `stale-upstream`: a stage it depends on is stale, and the sentence names it; a claim of it is refused, rerun asked or not, taken or running, whoever asks, until that stage has run again or, for a reviewed stage the journal marked stale, been approved as it stands (#169). On a completion: a stage it depends on ran again (or a source pin was renewed) after it was claimed, and the attempt failed. `spec-sent-back`: a person sent the episode's spec back, and its timeline and all that is built on it wait until a person approves it (ADR-0107), whoever asks; the `spec` stage's `hold` says it whole."
+      "enum": ["dependencies", "attendance", "review", "budget", "stale", "stale-upstream", "completed", "retry-limit", "operator", "changed", "holder", "spec-sent-back", "no-browser"],
+      "description": "What holds a stage, beside the sentence that says it (#218). `stale-upstream`: a stage it depends on is stale, and the sentence names it; a claim of it is refused, rerun asked or not, taken or running, whoever asks, until that stage has run again or, for a reviewed stage the journal marked stale, been approved as it stands (#169). On a completion: a stage it depends on ran again (or a source pin was renewed) after it was claimed, and the attempt failed. `spec-sent-back`: a person sent the episode's spec back, and its timeline and all that is built on it wait until a person approves it (ADR-0107), whoever asks; the `spec` stage's `hold` says it whole. `no-browser`: on the outcome of a stage that ran and failed, there was no headless Chrome to draw with; nothing is wrong with the video, and the sentence says what to do."
     },
     "BudgetRefusal": {
       "type": "object",

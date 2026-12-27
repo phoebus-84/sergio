@@ -711,6 +711,15 @@
       },
       "outputs": [],
       "durationMs": 3
+    },
+    {
+      "stageId": "render",
+      "status": "failed",
+      "reason": "the headless Chrome that videos are drawn with is not on this machine",
+      "reasonCode": "no-browser",
+      "outputs": [],
+      "attemptNumber": 1,
+      "durationMs": 3
     }
   ],
   "StageTakesReport": [

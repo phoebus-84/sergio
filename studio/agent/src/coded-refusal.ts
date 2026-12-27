@@ -1,8 +1,8 @@
 // ---------------------------------------------------------------------------
-// A refusal's code, said by every tool the same (#427)
+// A refusal's code, said by every tool the same (#427, #433)
 // ---------------------------------------------------------------------------
 // The budget refuses with a code, and with whose file is at fault, wherever it
-// is asked. A tool that is refused says it in words of its own, in a batch or
+// is asked; what draws, with `no-browser`, when it has none (#433). A tool that is refused says it in words of its own, in a batch or
 // around a longer sentence, and the code would be lost there. So who meets
 // such a refusal notes it here, and the run (run-context.ts) looks for its
 // sentence in what the tool answered: only a failure that says the refusal
@@ -20,8 +20,23 @@ export type RefusalSaid = Record<string, unknown> & { code: string };
 
 const noted = new AsyncLocalStorage<{ message: string; said: RefusalSaid }[]>();
 
-/** What a refusal says of itself, when it is one that has a code of the budget's. */
+/**
+ * Why there is no headless Chrome to draw with, beside its code, when that is
+ * what `error` says (NoBrowserError of @av/remotion-composer): empty for any
+ * other. Where it was looked for is said here, on this process's own output: an
+ * answer names no place of the machine.
+ */
+export function noBrowserDetails(error: unknown): { why?: string } {
+  const { code, details, cause } = (error ?? {}) as { code?: unknown; details?: { why?: unknown }; cause?: unknown };
+  if (code !== "no-browser" || typeof details?.why !== "string") return {};
+  if (cause instanceof Error) console.warn(`no-browser: ${cause.message}`);
+  return { why: details.why };
+}
+
+/** What a refusal says of itself, when it is one that has a code every tool says. */
 function codeOf(error: unknown): { message: string; said: RefusalSaid } | null {
+  const { why } = noBrowserDetails(error);
+  if (why) return { message: (error as Error).message, said: { code: "no-browser", why } };
   if (!(error instanceof BudgetUnreadable || error instanceof SpendRefused)) return null;
   return { message: error.message, said: { code: error.code, ...error.details } };
 }
@@ -50,5 +65,9 @@ export const withCode = (words: string, { code }: RefusalSaid): string => (words
 
 /** Where a thrown failure carries what refused it, to the host that answers with it. */
 const REFUSAL = Symbol.for("@studio/agent/refusal");
-export const carryRefusal = (error: Error, said: RefusalSaid): void => void Object.defineProperty(error, REFUSAL, { value: said, configurable: true });
+/** The failure, saying what refused it: its code before the words, and all of it for the host. */
+export function refusedAs(error: Error, said: RefusalSaid): Error {
+  error.message = withCode(error.message, said);
+  return Object.defineProperty(error, REFUSAL, { value: said, configurable: true });
+}
 export const refusalCarried = (error: unknown): RefusalSaid | null => (error instanceof Error ? (error as { [REFUSAL]?: RefusalSaid })[REFUSAL] ?? null : null);

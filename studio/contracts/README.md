@@ -362,6 +362,9 @@ reader at an earlier version refuses.
   reservation answers `500 BUDGET_UNREADABLE` where it answered `503 BUDGET_UNAVAILABLE` for such a file. In `src/`: `BudgetUnreadable` has
   `code`, `file` and `details`, is what `readBudget` and `resolveLibraryBudget` throw too, and its constructor takes
   `(message, { level, file, cause })`; a refusal of the ledger (`LedgerResult`) and `SpendRefused` may have `details`.
+- **The browser videos are drawn with** (#433). Where there is none, a render, a layout sheet and a section fail with `no-browser`, the
+  code music has for its own, and one sentence that says what to do. A tool's answer, and so a person's run of it, has `details: { code, why }`, `why` being
+  `not-fetched`, `not-writable` or `does-not-start`. It is a `StageReasonCode` too, on the outcome of a stage that failed for it.
 
 **0.41.0** (ADR-0118) has a history of a series' and of a channel's own files, as a film's have one. `GET
 {series}/journal` answers the series' own lines with its episodes', and `own` in its query the series' own alone;

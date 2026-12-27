@@ -2629,7 +2629,7 @@ export class ExecutionService {
         ? message
         : `${failed.value.reason} (it then threw: ${message})`;
       // A stage that builds, whatever its name, refuses a spec a person sent back as it starts (ADR-0107): by the code a claim has.
-      return ok({ ...failed.value, reason, ...(isSpecSentBack(e) ? { reasonCode: e.code } : {}), durationMs: Date.now() - startedAt });
+      return ok({ ...failed.value, reason, ...(isSpecSentBack(e) ? { reasonCode: e.code } : (e as { code?: unknown } | null)?.code === "no-browser" ? { reasonCode: "no-browser" as const } : {}), durationMs: Date.now() - startedAt });
     }
 
     // The claimer closes its own claim: an operator's run of an attended

@@ -20,7 +20,7 @@ import type { JournalActor } from "@studio/contracts/src/journal.mjs";
 import { readsSettingsBy } from "@studio/contracts/src/budget-said.mjs";
 import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
 import { newStepId, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
-import { carryRefusal, hearingRefusals, refusalSaid, withCode } from "./coded-refusal.js";
+import { hearingRefusals, refusalSaid, refusedAs, withCode } from "./coded-refusal.js";
 import { alsoSaying, answeringFor, paidSinks, wordsOf, type Answer } from "./paid-work.js";
 
 // What a tool writes is judged by what it says of a budget (ADR-0115), read as the ledger reads it (./spend.ts): in
@@ -128,10 +128,7 @@ async function asRun(context: RunContext, call: () => unknown): Promise<unknown>
       return left ? alsoSaying(coded, left) : coded;
     } catch (error) {
       const refusal = error instanceof Error ? refusalSaid(error.message, error) : null;
-      if (refusal) {
-        carryRefusal(error as Error, refusal);
-        (error as Error).message = withCode((error as Error).message, refusal);
-      }
+      if (refusal) refusedAs(error as Error, refusal);
       const left = error instanceof Error ? leftInUnit(changed, error.message) : null;
       if (left) (error as Error).message += `. ${left}`;
       throw error;
