@@ -25,6 +25,18 @@ import { MediaProxies } from "../src/workspace/media-proxies.js";
 import { registerSectionRoutes } from "../src/routes/sections.js";
 import { registerWorkspaceFileRoutes } from "../src/routes/workspace-files.js";
 
+/** How often the sections of an episode are read, which compiles it. */
+const reads = vi.hoisted(() => ({ times: 0, last: Promise.resolve() as Promise<unknown> }));
+vi.mock("@studio/episode", async (importOriginal) => {
+  const episode = await importOriginal<typeof import("@studio/episode")>();
+  return { ...episode, readSections: (...asked: Parameters<typeof episode.readSections>) => {
+    reads.times += 1;
+    const read = episode.readSections(...asked);
+    reads.last = read;
+    return read;
+  } };
+});
+
 const UNIT = "/api/channels/:channel/series/:series/episodes/:episode";
 const EPISODE = "/api/channels/sample/series/poetry/episodes/morning";
 const REF = { channel: "sample", series: "poetry", episode: "morning" };
@@ -194,5 +206,26 @@ describe("sections.changed", () => {
     put("output/sections/second.mp4", "a file");
     changed(of("output/sections/second.mp4"));
     expect(await heard(2)).toEqual({ unit: "sample/poetry/morning", sections: [{ id: "second", state: "stale", rendering: false }] });
+  });
+
+  it("are not read again for an edit of the episode's cut, however many; and are for what they are drawn from", async () => {
+    put("output/sections/poem.mp4", "a file");
+    changed(of("output/sections/poem.mp4"));
+    await heard(1);
+    const over = async () => { await reads.last; await new Promise((done) => setImmediate(done)); };
+    await over();
+    reads.times = 0;
+    for (let revision = 1; revision <= 20; revision += 1) {
+      put("artifacts/cut.json", JSON.stringify({ revision, tracks: [] }));
+      for (const file of ["artifacts/cut.json.lock", "artifacts/cut.json", "artifacts/cut-record.json"]) changed(of(file));
+    }
+    expect(reads.times).toBe(0);
+    // Read as the change is heard, once for each file they are drawn from, when none is being read.
+    for (const [n, file] of ["artifacts/edit-timeline.json", "assets/images/cat.png", "episode-spec.json"].entries()) {
+      changed(of(file));
+      expect(reads.times, file).toBe(n + 1);
+      await over();
+      expect(reads.times, `${file}, once it is over`).toBe(n + 1);
+    }
   });
 });
