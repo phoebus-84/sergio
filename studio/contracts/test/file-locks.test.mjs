@@ -5,8 +5,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { deleteFile, writeFiles } from "../src/file-history.mjs";
 import { MOVES_FILE } from "../src/library-moves.mjs";
 import { isNameHeld, withLibraryLocks, withNameHeld } from "../src/file-locks.mjs";
@@ -189,29 +190,86 @@ test("a name held while something is made is refused to a second at once, and no
   assert.equal(await withNameHeld(root, name, async () => "again", taken), "again");
 });
 
-test("a name whose holder's process is gone is free at once, whatever is left of its lease; one that is there keeps it", async (t) => {
-  const root = await mkdtemp(path.join(tmpdir(), "name-gone-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const taken = () => new Error("taken");
+/** A process that holds `name` until it is killed; answers once it does. */
+async function processHolding(root, name, options) {
   const script = `import { withNameHeld } from ${JSON.stringify(new URL("../src/file-locks.mjs", import.meta.url).href)};
-    await withNameHeld(${JSON.stringify(root)}, "a film", () => new Promise(() => { setInterval(() => {}, 1000); process.stdout.write("held"); }), () => new Error("taken"));`;
+    await withNameHeld(${JSON.stringify(root)}, ${JSON.stringify(name)}, () => new Promise(() => { setInterval(() => {}, 1000); process.stdout.write("held"); }), () => new Error("taken"), ${JSON.stringify(options)});`;
   const holder = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: ["ignore", "pipe", "inherit"] });
   const gone = new Promise((ended) => holder.on("exit", ended));
   await new Promise((begun) => holder.stdout.once("data", begun));
-  assert.equal(await isNameHeld(root, "a film"), true);
-  await assert.rejects(withNameHeld(root, "a film", async () => undefined, taken), /taken/);
-  holder.kill("SIGKILL");
-  await gone;
-  assert.equal(await isNameHeld(root, "a film"), false);
-  assert.equal(await withNameHeld(root, "a film", async () => "again", taken), "again");
-  // Renewed, it still says who holds it; one of another machine is held by its lease alone.
-  await withNameHeld(root, "a film", async () => {
-    const [left] = (await readdir(path.join(root, ".locks"))).filter((name) => name.endsWith(".name"));
-    const file = path.join(root, ".locks", left);
-    const said = JSON.parse(await readFile(file, "utf-8"));
-    assert.equal(await renewLock({ file, token: said.token }), true);
-    assert.equal(JSON.parse(await readFile(file, "utf-8")).holder, said.holder);
-    await writeFile(file, JSON.stringify({ ...said, holder: `${holder.pid}@another-machine` }));
-    assert.equal(await isNameHeld(root, "a film"), true);
-  }, taken);
+  return { pid: holder.pid, kill: () => (holder.kill("SIGKILL"), gone) };
+}
+const takenError = () => new Error("taken");
+/** Where the table a process is in can be told; elsewhere a lease is waited for, as ever. */
+const TOLD = process.platform === "linux";
+const GONE = { freedWhenGone: true };
+
+test("a name is held until its lease ends, whatever became of its process: something paid for may be made under it", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "name-paid-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const [name, options] of [["a clip", {}], ["asked by one who frees it", GONE]]) {
+    const holder = await processHolding(root, name, options);
+    await holder.kill();
+    assert.equal(await isNameHeld(root, name), true, name);
+    await assert.rejects(withNameHeld(root, name, async () => undefined, takenError), /taken/, name);
+  }
+  // Nor is one that did not say it may be freed.
+  assert.equal(await isNameHeld(root, "a clip", Date.now, GONE), true);
+  await assert.rejects(withNameHeld(root, "a clip", async () => undefined, takenError, GONE), /taken/);
+});
+
+test("a name that may be is free as soon as its process is surely gone, and only then", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "name-gone-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const isHeld = () => isNameHeld(root, "sections", Date.now, GONE);
+  const taking = () => withNameHeld(root, "sections", async () => "again", takenError, GONE);
+  const holder = await processHolding(root, "sections", GONE);
+  assert.equal(await isHeld(), true);
+  await assert.rejects(taking(), /taken/);
+  const [left] = (await readdir(path.join(root, ".locks"))).filter((name) => name.endsWith(".name"));
+  const file = path.join(root, ".locks", left);
+  const said = JSON.parse(await readFile(file, "utf-8"));
+  // Renewed, it still says who holds it.
+  assert.equal(await renewLock({ file, token: said.token }), true);
+  assert.equal(JSON.parse(await readFile(file, "utf-8")).holder, said.holder);
+  await holder.kill();
+  if (!TOLD) return void assert.equal(said.holder, undefined);
+  const says = (holder) => writeFile(file, JSON.stringify({ ...said, holder }));
+  const [, of] = said.holder.split("@");
+  // The same pid, gone here, of another table: a container, WSL or a computer of the same name; or before the system was started again.
+  const [system, boot, namespace] = [of.slice(0, of.indexOf(":")), of.split(":")[1], of.slice(of.indexOf("pid:"))];
+  for (const other of [`${system}:${boot}:pid:[1]`, `${system}:00000000-0000-0000-0000-000000000000:${namespace}`, `darwin:${boot}:${namespace}`, hostname(), ""]) {
+    await says(`${holder.pid}@${other}`);
+    assert.equal(await isHeld(), true, other);
+    await assert.rejects(taking(), /taken/, other);
+  }
+  // One an earlier Sergio wrote says none.
+  await says(undefined);
+  assert.equal(await isHeld(), true);
+  await assert.rejects(taking(), /taken/);
+  // One that may not be asked for is there: another user's.
+  await says(said.holder);
+  const { kill } = process;
+  t.after(() => { process.kill = kill; });
+  process.kill = () => { throw Object.assign(new Error("kill EPERM"), { code: "EPERM" }); };
+  assert.equal(await isHeld(), true);
+  await assert.rejects(taking(), /taken/);
+  process.kill = kill;
+  assert.equal(await isHeld(), false);
+  assert.equal(await taking(), "again");
+});
+
+test("only the sections' names are freed so: no other source asks for it", async () => {
+  const studio = fileURLToPath(new URL("../../", import.meta.url));
+  const found = [];
+  const walk = async (dir) => {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      if (["node_modules", "dist", "test", "tests"].includes(entry.name)) continue;
+      const at = path.join(dir, entry.name);
+      if (entry.isDirectory()) await walk(at);
+      else if (/\.(m?[jt]s|tsx)$/.test(entry.name) && !entry.name.includes(".d.") && /freedWhenGone|SECTIONS_HELD/.test(await readFile(at, "utf-8"))) found.push(path.relative(studio, at).split(path.sep).join("/"));
+    }
+  };
+  await walk(studio);
+  assert.deepEqual(found.sort(), ["contracts/src/engine-records.mjs", "contracts/src/file-locks.mjs", "contracts/src/unit-space.mjs", "episode/src/sections.ts"]);
 });

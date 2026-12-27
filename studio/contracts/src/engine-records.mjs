@@ -121,8 +121,10 @@ export const CUT_HISTORY_DIR = ".cut/history";
 export const SECTIONS_DIR = "output/sections";
 /** The folder of an episode where the engine records what each of those was made from. */
 export const SECTION_RECORDS_DIR = ".cut/sections";
-/** The name (`withNameHeld`) one process at a time holds to make or free the sections of the episode whose real folder is `dir`. */
+/** The name (`withNameHeld`) one process at a time holds to make or free the sections of the episode whose real folder is `dir`: with `SECTIONS_HELD`, by all who ask. */
 export const sectionsHold = (dir) => `sections of ${dir}`;
+/** How it is held: nothing there is paid for, so it is free as soon as its process is gone. */
+export const SECTIONS_HELD = Object.freeze({ freedWhenGone: true });
 
 /** The folders of an episode where the segments drawn for its render are kept, and those drawn for its sections (the composer's cached-render.ts, episode section-draw.ts). */
 export const SEGMENTS_DIRS = Object.freeze([".cache/remotion/segments", ".cache/remotion-sections/segments"]);

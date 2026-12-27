@@ -628,6 +628,12 @@ describe("a program that is killed, or cannot write", () => {
     const { "sections/cat~attempt.json": tried, ...left } = all();
     expect(tried).toBeDefined();
     expect(left).toEqual(before);
+    // Where the system does not tell that it is gone, it is so once its lease has run out, and a render is refused until then.
+    if (process.platform !== "linux") {
+      expect(await one("cat")).toMatchObject({ rendering: true });
+      await expect(render({ sections: ["cat"], force: true })).rejects.toBeInstanceOf(SectionsBusy);
+      return;
+    }
     expect(await one("cat")).toMatchObject({ state: "current", rendering: false });
     // One that was not current is said to have failed.
     unlinkSync(record("cat"));

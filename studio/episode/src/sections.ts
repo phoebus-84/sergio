@@ -28,7 +28,7 @@ import { hostname } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { drawingCodeHash, EditTimelineSchema, type EditTimeline } from "@av/remotion-composer";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
-import { SECTION_RECORDS_DIR, SECTIONS_DIR, SEGMENTS_DIRS, sectionsHold } from "@studio/contracts/src/engine-records.mjs";
+import { SECTION_RECORDS_DIR, SECTIONS_DIR, SECTIONS_HELD, SEGMENTS_DIRS, sectionsHold } from "@studio/contracts/src/engine-records.mjs";
 import { engineFolder, makeEngineFolder } from "@studio/contracts/src/engine-folder.mjs";
 import { FilesBusyError, isNameHeld, withNameHeld } from "@studio/contracts/src/file-locks.mjs";
 import { putMade, takeAway } from "@studio/contracts/src/guarded-write.mjs";
@@ -169,16 +169,6 @@ function asAttempt(doc: Record<string, unknown> | null | undefined, id: string):
   return doc.failed === null || (isObject(doc.failed) && typeof doc.failed.message === "string") ? doc as unknown as Attempt : null;
 }
 
-function isRunning(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    // EPERM: there is such a process, and it is someone else's.
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
 interface Found {
   /** The file at the section's name: its bytes, or why it is none. */
   file: { bytes: number; hash: string } | { wrong: string } | null;
@@ -263,9 +253,8 @@ async function otherFiles(dir: string, from: MadeFrom): Promise<SectionReason[]>
   return reasons;
 }
 
-/** Whether a part is being made: by a process that is there, and holds the episode's sections. */
-const isUnderWay = (attempt: Attempt | null, held: boolean) =>
-  attempt !== null && attempt.failed === null && held && (attempt.host !== hostname() || isRunning(attempt.pid));
+/** Whether a part is being made: begun, and the episode's sections are held. The same is asked before a render, so that one is refused only while this says so. */
+const isUnderWay = (attempt: Attempt | null, held: boolean) => attempt !== null && attempt.failed === null && held;
 
 function failureOf(attempt: Attempt): SectionReason {
   return attempt.failed
@@ -313,7 +302,7 @@ function idsIn(folder: string | null): string[] {
 /** The sections of the episode at `dir` in order, each with where it stands. Reads only, and says of nothing it cannot tell that it is current. */
 export async function readSections(dir: string, options: Pick<BuildOptions, "episodeRef">): Promise<EpisodeSections> {
   const { root } = whereUnitIs(dir);
-  const held = await isNameHeld(root, holdOf(dir));
+  const held = await isNameHeld(root, holdOf(dir), Date.now, SECTIONS_HELD);
   let now: Now | null = null;
   let problems: EpisodeSections["problems"] = [];
   try {
@@ -526,5 +515,5 @@ export async function renderSections(dir: string, options: RenderSectionsOptions
       options.onProgress?.(1, due.at(-1)!.id);
       return result;
     });
-  }, () => new SectionsBusy(keyOf(episodeRef)));
+  }, () => new SectionsBusy(keyOf(episodeRef)), SECTIONS_HELD);
 }

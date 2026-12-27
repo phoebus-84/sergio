@@ -27,7 +27,7 @@ import * as path from "node:path";
 import { NotAnswering } from "./disk-gate.mjs";
 import * as fs from "./disk.mjs";
 import { EngineFolderRefused, engineFolder, makeEngineFolder } from "./engine-folder.mjs";
-import { CUT_HISTORY_DIR, LOCKS_DIR, MEDIA_COPIES_DIR, REVISIONS_DIR, SECTIONS_DIR, SECTION_RECORDS_DIR, sectionsHold } from "./engine-records.mjs";
+import { CUT_HISTORY_DIR, LOCKS_DIR, MEDIA_COPIES_DIR, REVISIONS_DIR, SECTIONS_DIR, SECTION_RECORDS_DIR, SECTIONS_HELD, sectionsHold } from "./engine-records.mjs";
 import { FilesBusyError, isNameHeld, withLibraryLocks, withNameHeld } from "./file-locks.mjs";
 import { placeAt, projectKindOf, realPathOf } from "./file-place.mjs";
 import { dropVersion, droppedBy, keptOf, revisionOfFile, storedFiles } from "./file-revisions.mjs";
@@ -620,7 +620,7 @@ async function dropInto(result, { root, scope, rule, at, cutoff, parseYaml, remo
       if (stopped()) break;
       // One being made is not taken from under who makes it: the episode's are left, and said.
       if (id && !busy.has(one.dir)) {
-        busy.set(one.dir, await isNameHeld(root, sectionsHold(one.dir)));
+        busy.set(one.dir, await isNameHeld(root, sectionsHold(one.dir), Date.now, SECTIONS_HELD));
         if (busy.get(one.dir)) leave({ what: "sections", unit: scope.units.find((unit) => unit.dir === one.dir).key }, "busy");
       }
       if (busy.get(one.dir)) continue;

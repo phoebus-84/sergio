@@ -55,7 +55,7 @@ function parseLock(text) {
 
 const lease = (token, resource, now, ttlMs, holder) => JSON.stringify({ token, expiresAt: new Date(now() + ttlMs).toISOString(), resource, ...(holder === undefined ? {} : { holder }) });
 
-/** Take the lock if it is free: `{ file, token, resource }`, or null when its file is there. `holder`: the process that takes it, `<pid>@<host>`, where who waits is to know that it is gone. */
+/** Take the lock if it is free: `{ file, token, resource }`, or null when its file is there. `holder`: the process that takes it, and the table it is in, where who waits is to know that it is gone (file-locks.mjs). */
 export async function takeLock(file, resource, now = Date.now, ttlMs = LOCK_TTL_MS, holder = undefined) {
   const token = randomUUID();
   try {

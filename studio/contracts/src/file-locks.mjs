@@ -42,8 +42,8 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
+import { readFileSync, readlinkSync } from "node:fs";
 import * as fs from "node:fs/promises";
-import { hostname } from "node:os";
 import * as path from "node:path";
 import { LOCKS_DIR } from "./engine-records.mjs";
 import { LOCK_TTL_MS, readLock, readLockNow, reclaimLock, releaseLock, renewLock, takeLock } from "./lock-file.mjs";
@@ -337,13 +337,32 @@ export async function withLibraryLocks(root, keys, work, options = {}) {
 const nameFile = async (root, name) => path.join(await fs.realpath(root), LIBRARY_LOCKS_DIR, `${createHash("sha256").update(name).digest("hex")}.name`);
 
 /**
- * Whether the process that holds a name is gone: one of this machine that says
- * which it is, and is not running. Of any other nothing is known, and its lease
- * says how long it holds.
+ * The table of processes this one is in, by the start of the system and the
+ * namespace; null where it cannot be told. A pid says something only in its
+ * own: two containers, Windows and what runs in its WSL, or two computers may
+ * have one host name and not one table. Asked of Linux alone: on macOS and
+ * Windows nothing a file holds tells it, and it is not told.
+ */
+let table;
+const processTable = () => {
+  if (table === undefined) {
+    try {
+      table = process.platform === "linux" ? `linux:${readFileSync("/proc/sys/kernel/random/boot_id", "utf-8").trim()}:${readlinkSync("/proc/self/ns/pid")}` : null;
+    } catch {
+      table = null;
+    }
+  }
+  return table;
+};
+
+/**
+ * Whether who holds a name is surely gone: a process of this very table, that
+ * is not in it. Of any other, of one that does not say, and of one that may not
+ * be asked for, nothing is known, and its lease says how long it holds.
  */
 function isGone(held) {
-  const [, pid, host] = /^(\d+)@(.*)$/.exec(held?.holder ?? "") ?? [];
-  if (pid === undefined || host !== hostname()) return false;
+  const [, pid, of] = /^(\d+)@(.+)$/.exec(held?.holder ?? "") ?? [];
+  if (pid === undefined || processTable() === null || of !== processTable()) return false;
   try {
     process.kill(Number(pid), 0);
     return false;
@@ -354,12 +373,12 @@ function isGone(held) {
 
 /**
  * Whether a name is held now, by any process of the machine (`withNameHeld`):
- * its lease has not run out, and its process is not gone. Only read: one that
- * lapsed is left to whoever takes the name next.
+ * its lease has not run out; with `freedWhenGone`, nor is its process surely
+ * gone. Only read: one that lapsed is left to whoever takes the name next.
  */
-export async function isNameHeld(root, name, now = Date.now) {
+export async function isNameHeld(root, name, now = Date.now, { freedWhenGone = false } = {}) {
   const held = await readLock(await nameFile(root, name));
-  return (held?.until ?? 0) > now() && !isGone(held);
+  return (held?.until ?? 0) > now() && !(freedWhenGone && isGone(held));
 }
 
 /** The names held by this process. */
@@ -372,17 +391,22 @@ const heldNames = new Set();
  * see it. So it can be held for as long as a provider or a program takes, for
  * two runs not to make the same thing at once, and says nothing of what is at
  * the name when the work is put there.
+ *
+ * One whose process ended without letting go is held until its lease runs out.
+ * With `freedWhenGone` it is free as soon as that process is surely gone: never
+ * for a name something paid for is made under, where a second holder that was
+ * wrong would pay for it twice.
  */
-export async function withNameHeld(root, name, work, taken) {
+export async function withNameHeld(root, name, work, taken, { freedWhenGone = false } = {}) {
   const own = await nameFile(root, name);
   if (heldNames.has(own)) throw taken();
   heldNames.add(own);
   try {
     await fs.mkdir(path.dirname(own), { recursive: true });
-    // One that lapsed goes, and one whose process is gone at once: a render killed is asked again then, and not when its lease ends.
-    const held = await isLive(own, { now: Date.now, monotonic: monotonicNow, ttlMs: LOCK_TTL_MS, seen: new Map() });
-    if (isGone(held)) await reclaimLock(own, held);
-    const lock = await takeLock(own, name, Date.now, LOCK_TTL_MS, `${process.pid}@${hostname()}`);
+    const held = await isLive(own, { now: Date.now, monotonic: monotonicNow, ttlMs: LOCK_TTL_MS, seen: new Map() }); // a lapsed one goes
+    if (freedWhenGone && isGone(held)) await reclaimLock(own, held);
+    const holder = freedWhenGone && processTable() !== null ? `${process.pid}@${processTable()}` : undefined;
+    const lock = await takeLock(own, name, Date.now, LOCK_TTL_MS, holder);
     if (!lock) throw taken();
     const renewing = setInterval(() => void renewLock(lock).catch(() => undefined), LOCK_TTL_MS / 3);
     renewing.unref();
