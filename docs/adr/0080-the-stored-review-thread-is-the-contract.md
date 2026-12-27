@@ -65,6 +65,16 @@ What reads which, at #187:
    before. ADR-0012's anchor to an exact revision, range or timecode is to
    come that way, beside the `anchor` string, not in its place.
 
+4. **A message is of whoever's credential sent it.** `author` is `operator`
+   with the operator's key and `pi` with the gateway's token, on a thread
+   opened as on an answer. An `author` in the body is taken, since clients
+   send one, and ignored. The words of a message are changed with its
+   author's credential alone, a person's and the agent's alike: any other is
+   refused whole, `403 NOT_THE_AUTHOR`. Where a message stands (`status`,
+   `agentStatus`, resolving a thread) is no one's words, and either
+   credential says it. No tool of Sergio's writes to a thread: it hears of one
+   and reads how many are open.
+
 ## Consequences
 
 - A client reads every thread with `validateReviewThread` from
@@ -73,6 +83,15 @@ What reads which, at #187:
 - A client written against the old contract changes: `messages` for
   `comments`, the anchor as a string, a status per message, no
   `apiVersion`, `kind` or thread `status`.
+- **Who loses something by point 4.** A client that holds only the gateway's
+  token, the web studio before a person signs in with the operator's key,
+  writes as the agent: its messages are shown as the agent's, and an answer
+  of its does not call the agent. A person signs in once with the key. A
+  client that changed the words of a message of the agent's answers it instead.
+- **What point 4 does not hold.** A message stored before keeps the author it
+  was stored with, and nothing tells it from one written since. `operator` is
+  a credential, not one person of several (ADR-0070). This is held by the
+  review routes, and by them alone.
 - Not done: identity's `rth_` prefix (`identity.schema.json`) and the
   capability binding's `approvalRef` that uses it still name review threads
   by ids no thread has; the bodies of the review routes are held by the
