@@ -15,7 +15,7 @@
 // dependency of the repository: without one installed, it is skipped.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { askVersion, versionAtLeast } from "../src/rpc/agent-choice.js";
@@ -124,6 +124,16 @@ describe.skipIf(!codex)(`the installed Codex (${codex ? `${codex.version ?? "ver
     } finally {
       await configured.shutdown();
     }
+  }, 60_000);
+
+  it("holds the engine's folders of a unit against what its commands write, as the command line says, and nothing else of the unit", async () => {
+    const own = [".locks", ".cut/sections", ".cache/remotion/video", ".cache/remotion-sections/stills"];
+    for (const folder of own) mkdirSync(join(library, folder), { recursive: true });
+    const tried = await client.request("command/exec", { command: ["/bin/sh", "-c", [...own, "."].map((folder) => `echo x > ${folder}/tried.json`).join("; ")], cwd: library }) as { stderr: string };
+    for (const folder of own) expect(existsSync(join(library, folder, "tried.json")), `${folder}: ${tried.stderr}`).toBe(false);
+    expect(existsSync(join(library, "tried.json")), tried.stderr).toBe(true);
+    const { config } = await client.request("config/read", { cwd: library, includeLayers: false }) as { config: Record<string, unknown> };
+    expect(config.default_permissions).toBe("sergio-unit");
   }, 60_000);
 
   it("refuses an interrupt of a thread it does not have, in words, and a line that is not JSON, and goes on", async () => {

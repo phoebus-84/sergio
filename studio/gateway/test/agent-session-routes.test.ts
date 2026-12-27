@@ -11,7 +11,7 @@
 // answer is held to the schema @studio/contracts has for it.
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1479,6 +1479,8 @@ describe("a unit's session with Codex, over its app-server", () => {
         `mcp_servers.pva.default_tools_approval_mode="approve"`,
         "mcp_servers.pva.required=true",
         `mcp_servers.pva.tool_timeout_sec=${PVA_TOOL_TIMEOUT_SEC}`,
+        'default_permissions="sergio-unit"',
+        'permissions.sergio-unit={extends=":workspace",filesystem={":workspace_roots"={".locks"="read",".cut"="read",".cache/remotion"="read",".cache/remotion-sections"="read"}},network={enabled=false}}',
       ]);
       // Codex's own time-out on a tool (300 s unless given) is never the one
       // that ends it: each tool keeps its own bound, and a stop is the person's.
@@ -1499,13 +1501,16 @@ describe("a unit's session with Codex, over its app-server", () => {
       expect(config).toEqual({ cwd: folder, includeLayers: false });
       expect(init!.capabilities).toMatchObject({ experimentalApi: false, optOutNotificationMethods: expect.arrayContaining(["item/agentMessage/delta", "item/commandExecution/outputDelta", "item/mcpToolCall/progress"]) });
       expect(skills).toEqual({ extraRoots: ["/repo/plugin/skills"] });
-      expect(thread).toEqual({ cwd: folder, approvalPolicy: "never", sandbox: "workspace-write" });
+      expect(thread).toEqual({ cwd: folder, approvalPolicy: "never" });
       expect(thread).not.toHaveProperty("model");
       expect(turn).toMatchObject({
         input: [{ type: "text", text: expect.stringMatching(/^Operator guidance for episode .*:\n\nShorter\.$/), text_elements: [] }],
         approvalPolicy: "never",
-        sandboxPolicy: { type: "workspaceWrite", writableRoots: [folder], networkAccess: false },
       });
+      // What it may write is the profile of its command line: a sandbox asked for with the thread or the turn would win over it.
+      for (const asked of [thread, turn]) for (const key of ["sandbox", "sandboxPolicy", "permissions"]) expect(asked).not.toHaveProperty(key);
+      // Each is there before a command runs: one that is not is held by a file at its name, in the engine's way.
+      for (const own of [".locks", ".cut", ".cache/remotion", ".cache/remotion-sections"]) expect(statSync(join(folder, own)).isDirectory(), own).toBe(true);
       expect(steer).toMatchObject({ expectedTurnId: "turn-1", input: [{ type: "text", text: expect.stringMatching(/And brighter\.$/) }] });
       expect(codex.lines("received.jsonl").map((line) => line.via)).toEqual(["start", "steer"]);
 

@@ -77,9 +77,15 @@ generates (`codex app-server generate-json-schema`) and its source at
   the login, and at each session's start in the unit's folder; when the `pva`
   server is not what it gave, Codex is unavailable, saying what and in which
   file, and asked again until it no longer is.
-- **Unattended and confined.** `approvalPolicy: "never"`; the sandbox
-  `workspace-write`, with the unit's folder as the writable root and no
-  network (`sandboxPolicy` on each `turn/start`). What is confined is the
+- **Unattended and confined.** `approvalPolicy: "never"`; a permission profile
+  of the gateway's own, given on the command line (`default_permissions`), over
+  Codex's `:workspace`: the unit's folder can be written, but for the engine's
+  own in it, which are read (`.locks/`, `.cut/`, and the caches of its renders,
+  [ADR-0117](0117-a-section-of-an-episode-is-rendered-to-a-file-of-its-own.md)),
+  and there is no network. No request gives a sandbox, which would win over it; a
+  thread from before it is held by it once resumed. The gateway makes those
+  folders before each turn, since Codex holds one that is not there by a file at
+  its name while a command runs. What is confined is the
   model's own shell commands and file edits; they may still write in `/tmp`
   and `$TMPDIR`, which the sandbox leaves writable. Sergio's tools, and the
   operator's own MCP servers, run outside the sandbox, with the network, as

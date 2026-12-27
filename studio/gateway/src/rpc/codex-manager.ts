@@ -31,6 +31,8 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ownRuntime } from "@av/start-environment/runtime";
+import { makeEngineFolder } from "@studio/contracts/src/engine-folder.mjs";
+import { LOCKS_DIR, RENDER_CACHES } from "@studio/contracts/src/engine-records.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { createEvent, type EventBus, type EventSubscriber } from "../events/bus.js";
 import type { ComponentHealth } from "../health/index.js";
@@ -137,7 +139,11 @@ export function pvaServer(repoRoot: string): { command: string; args: string[] }
  * the variables of Codex's environment it is handed by name (their values
  * stay off the command line), every tool approved, required, so that a
  * server that does not start fails the thread rather than leave it without
- * Sergio's tools, and a time-out no tool reaches (PVA_TOOL_TIMEOUT_SEC).
+ * Sergio's tools, and a time-out no tool reaches (PVA_TOOL_TIMEOUT_SEC). And
+ * what its own commands and edits may write (`PERMISSIONS`): the unit's folder,
+ * which is the thread's, and /tmp and $TMPDIR, with no network, and nothing in
+ * the folders that are the engine's. It is given here, where a thread that is
+ * resumed takes it too, and no request then gives a sandbox, which would win.
  */
 export function codexArguments({ repoRoot, libraryRoot, envNames }: { repoRoot: string; libraryRoot: string; envNames: string[] }): string[] {
   const pva = pvaServer(repoRoot);
@@ -151,7 +157,31 @@ export function codexArguments({ repoRoot, libraryRoot, envNames }: { repoRoot: 
     ...set("default_tools_approval_mode", "approve"),
     ...set("required", true),
     ...set("tool_timeout_sec", PVA_TOOL_TIMEOUT_SEC),
+    // An inline table of TOML: Codex reads the value as that, and not as JSON.
+    "-c", `default_permissions=${JSON.stringify(PERMISSIONS)}`,
+    "-c", `permissions.${PERMISSIONS}={extends=":workspace",filesystem={":workspace_roots"={${ENGINES_FOLDERS.map((folder) => `${JSON.stringify(folder)}="read"`).join(",")}}},network={enabled=false}}`,
   ];
+}
+
+/** The permission profile the gateway's Codex runs under, in Codex's configuration. */
+const PERMISSIONS = "sergio-unit";
+/**
+ * What of a unit's folder Codex's own commands and edits only read (ADR-0117):
+ * the engine's locks, its notes on the cuts and the sections, and what is kept
+ * of an episode's renders.
+ */
+const ENGINES_FOLDERS = [LOCKS_DIR, ".cut", ...Object.values(RENDER_CACHES)];
+
+/**
+ * Each of those there, a folder, before a turn's commands run. One that is not
+ * is held all the same, by a file Codex puts at its name for as long as a
+ * command runs: which the engine, at work beside it, would find in its way.
+ * One that cannot be made, or is a link, is left as it is, and said.
+ */
+async function makeEnginesFolders(folder: string, warn: (line: string) => void): Promise<void> {
+  for (const place of ENGINES_FOLDERS) {
+    await makeEngineFolder(folder, ...place.split("/")).catch((error: unknown) => warn(`${place} could not be made before the turn: ${error instanceof Error ? error.message : String(error)}`));
+  }
 }
 
 /** What the gateway gives the pva server, against which the configuration Codex runs with is read. */
@@ -613,6 +643,7 @@ class CodexSession {
       // The unit's files are noted as they are before Codex has the words (ADR-0090).
       const { stops } = this;
       await this.turns.begin();
+      await makeEnginesFolders(this.folder, this.stderr);
       if (this.stops !== stops) throw new Error(NOT_SENT);
       this.written = true;
       await this.client.request("turn/start", {
@@ -620,11 +651,9 @@ class CodexSession {
         input: this.input(text),
         ...this.overrides(),
         approvalPolicy: "never",
-        // The model's own commands and edits write in the unit's folder (and
-        // in /tmp and $TMPDIR, left writable), with no network; Sergio's tools
-        // and the operator's MCP servers run outside the sandbox, as MCP
-        // servers do, with the network.
-        sandboxPolicy: { type: "workspaceWrite", writableRoots: [this.folder], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false },
+        // What the model's own commands and edits may write is the profile of
+        // codexArguments; Sergio's tools and the operator's MCP servers run
+        // outside it, as MCP servers do, with the network.
       }, {
         onAnswer: (answer) => {
           if (answer.error) return;
@@ -1264,7 +1293,7 @@ export class CodexSessionManager implements AgentSessionManager {
     // The chosen model is the thread's from its start; the effort, which
     // thread/start does not take, is given with each turn (ADR-0078).
     const { model } = this.runChoice.choice;
-    const settings = { cwd: folder, approvalPolicy: "never", sandbox: "workspace-write", ...(model ? { model } : {}) };
+    const settings = { cwd: folder, approvalPolicy: "never", ...(model ? { model } : {}) };
     const before = this.resumable.get(episodeSlug);
     if (before) {
       try {
