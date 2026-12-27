@@ -49,7 +49,7 @@ export function candidatePath(stageId, attemptNumber, relative = "") {
  * against the bytes it claims to have put in place.
  */
 export function buildTakeSelection({
-  stageId, origin, actor, attemptNumber, leaseId, outputs, episode, previous = null, at,
+  stageId, origin, actor, attemptNumber, leaseId, outputs, episode, previous = null, at, left = [],
 }) {
   if (!stageId) throw new Error("A take selection must name its stage");
   if (!REVIEW_ORIGINS.includes(origin)) {
@@ -86,6 +86,8 @@ export function buildTakeSelection({
     episode,
     binding: { attemptNumber, leaseId, outputs: outputs.map(({ path: p, sha256 }) => ({ path: p, sha256 })) },
     previous,
+    // What the attempt had named and is no part of a take: said, and not signed.
+    ...(left.length > 0 ? { left: [...left] } : {}),
   };
 }
 

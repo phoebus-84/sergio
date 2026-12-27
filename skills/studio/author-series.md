@@ -87,6 +87,16 @@ is listed here:
   `@av/remotion-composer/kits/lib/<lib>/<version>`, among them `fonts`,
   `font-metrics`, `stage-math`, `stage-props` and `look`.
 
+## How its episodes are made
+
+A series can say how its episodes are meant to be made, for the most part:
+where their pictures come from, their voice, music, effects and ambience, and the
+person's directing notes. Give what the person said as `approach` to
+`pva_create_series`, or later, with their agreement, `pva_set_approach { channel,
+series, approach }`. Every episode reads it (`pva_approach`) and may say its own
+parts. A template release fixes more than it does: where the release fixes a voice
+or a kind of picture, the two should say the same.
+
 ## 3. Procedure
 
 1. **Agree the format with the person, in writing.** Draft `FORMAT.md` first.
