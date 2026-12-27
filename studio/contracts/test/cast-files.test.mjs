@@ -56,6 +56,22 @@ test("one kept elsewhere through a link is the same cast, by the file it leads t
   }
 });
 
+test("one of a level that is not made yet, where links lead, is held as one that is", async () => {
+  // The folder of the series is kept elsewhere: a new one there is a series.
+  fs.renameSync(at("harbour/series"), at("harbour/kept"));
+  fs.symlinkSync(at("harbour/kept"), at("harbour/series"));
+  fs.renameSync(at("tide/scenes"), at("tide/kept"));
+  fs.symlinkSync(at("tide/kept"), at("tide/scenes"));
+  // A series that is a link to nothing yet.
+  fs.symlinkSync(at("harbour/later/ghost"), at("harbour/kept/ghost"));
+  for (const place of ["harbour/kept/new/cast.yaml", "tide/kept/new/cast.yaml", "harbour/later/ghost/cast.yaml"]) {
+    await assert.rejects(as("agent", () => putFile(at(place), "other")), { code: "operator" }, place);
+    assert.equal(fs.existsSync(at(place)), false);
+  }
+  await as("agent", () => putFile(at("harbour/kept/new/notes.md"), "a note"));
+  await as("human", () => putFile(at("harbour/kept/new/cast.yaml"), "a person's"));
+});
+
 test("what casts writes no other person's file by it", async () => {
   fs.writeFileSync(at("harbour/settings.yaml"), "agent: {mode: guided}\n");
   await assert.rejects(as("agent", () => putFile(at("harbour/settings.yaml"), "agent: {mode: free}\n", { own: "cast" })), { code: "operator" });
