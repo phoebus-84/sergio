@@ -47,7 +47,9 @@ levels are named.
   What moves between two levels is one line, of the level that holds both.
 - **A channel's source is the channel's.** It has no journal of its own, and what
   is replaced in it is kept in the channel's store, where the channel's address
-  finds it. What its own store held before is still read by the source's tools.
+  finds it; a step stopped in one is listed, finished and given up at the
+  channel. What its own store held before is still read by the source's tools, and
+  counted and freed with the channel's space.
 
 **Every door is held where files are written, not one by one.** The routes of
 files and the tools that put files through the history function are journaled
@@ -85,6 +87,13 @@ level in `unread`, the undo is refused, and a change is made with its line lost 
 said in the gateway's log, as any line that cannot be written. A unit's
 `journal/` may be a link inside the unit; nobody keeps one of these so, and none is allowed.
 
+**A channel may be a link to where its owner keeps it**, as a series or an episode
+may: it is served, and its history is in its folder there, one a level, whichever
+address a file was changed by.
+
+**`_` is the name of no series.** Every address of a series refuses it (400), and
+none takes it for the channel, whose addresses are its own.
+
 **A history goes with its folder.** Renamed or set aside, it is there under the new
 name; deleted, it goes. One made again under the name starts empty. The level
 above says each of the three, but for a channel, which has none above it.
@@ -105,7 +114,14 @@ above says each of the three, but for a channel, which has none above it.
   `own` in a series' query, and `channel` and `series` among the levels of an entry
   and of a space. They are closed lists: a client pinned to an earlier version moves
   with the engine.
-- A series' journal answers more lines than it did, once the series has any.
+- A series' journal answers more lines than it did, once the series has any. **A client
+  on contracts 0.39.0 refuses `GET {series}/journal` from the series' first line of its
+  own on**: `level` says `series`, and `undo.path` is an address it does not know.
+- **A film is not reached by these addresses.** Asked by one shaped as a channel's or a
+  series', `generations/undo`, `finish` and `drop`, `space` and `space/free` answer
+  `UNIT_NOT_FOUND`, and `journal` `CHANNEL_NOT_FOUND` (403 to the agent where only a
+  person may ask). They answered `NOT_FOUND` when no such route was there.
+- The listing of a channel's and of a series' files shows `journal` once it is there.
 - **What the agent writes by itself in these folders, with a shell or its harness's own
   tools, is not found.** A turn is told from the files of the unit it is open on
   (ADR-0090), and these are not among them.
