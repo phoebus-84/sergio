@@ -16,10 +16,10 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { resolve, dirname, extname, join, relative, sep } from "node:path";
+import { closeSync, existsSync, lstatSync, readdirSync, readSync, statSync } from "node:fs";
+import { extname, join, relative, sep } from "node:path";
+import { openIn, ownText, placesOf, putOwn } from "./channel-files.js";
 import { libraryGit } from "./library-git.js";
-import { movingIn } from "@studio/contracts/src/move-at-once.mjs";
 
 export const MEDIA_LOCK = "media.lock.jsonl";
 
@@ -37,6 +37,9 @@ const LOCAL_DIRS = new Set([".git", ".cache", "node_modules"]);
 
 /** `*.[pP][nN][gG]`: git's ignore rules are case-sensitive on Linux. */
 const anyCase = (ext: string) => `*${[...ext].map((c) => (/[a-z]/.test(c) ? `[${c}${c.toUpperCase()}]` : c)).join("")}`;
+
+const GITIGNORE_AT = ".gitignore";
+const GITATTRIBUTES_AT = ".gitattributes";
 
 const GITIGNORE = `# A channel's repository (vpr channel init): its text is versioned here; its
 # heavy media are not. ${MEDIA_LOCK} names each of them by hash and size:
@@ -90,18 +93,16 @@ function mediaFiles(channelDir: string): Map<string, string> {
   return new Map([...out].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }
 
-/** sha256 of a file read in chunks: a video of any size, never whole in memory. */
-function hashFile(file: string): string {
+/** sha256 of an open file read in chunks: a video of any size, never whole in memory. */
+function hashOf(fd: number): string {
   const hash = createHash("sha256");
   const buffer = Buffer.allocUnsafe(1 << 20);
-  const fd = openSync(file, "r");
-  try {
-    for (let read; (read = readSync(fd, buffer, 0, buffer.length, null)) > 0;) hash.update(buffer.subarray(0, read));
-  } finally {
-    closeSync(fd);
-  }
+  for (let read; (read = readSync(fd, buffer, 0, buffer.length, null)) > 0;) hash.update(buffer.subarray(0, read));
   return `sha256:${hash.digest("hex")}`;
 }
+
+/** Where the hashes of this machine's files are kept, in the channel. */
+const HASHES = ".cache/media-hashes.json";
 
 /**
  * A file's entry, its hash from this machine's cache when its size and mtime
@@ -110,27 +111,34 @@ function hashFile(file: string): string {
  * `verify` hashes every byte again.
  */
 function hasher(channelDir: string, options: { verify?: boolean } = {}) {
-  const cacheFile = join(channelDir, ".cache", "media-hashes.json");
   let cache: Record<string, { size: number; mtimeMs: number; hash: string }> = {};
   if (!options.verify) {
     try {
-      cache = JSON.parse(readFileSync(cacheFile, "utf-8"));
-    } catch { /* none yet */ }
+      cache = JSON.parse(ownText(channelDir, HASHES) ?? "{}");
+    } catch { /* none that can be read: every file is hashed */ }
   }
   const next: typeof cache = {};
   return {
     entry(key: string, file: string): MediaEntry {
-      const link = lstatSync(file);
-      if (link.isSymbolicLink()) return { link: readlinkSync(file) };
+      const seen = lstatSync(file);
+      const { size, mtimeMs } = seen;
       const hit = cache[key];
-      const hash = hit && hit.size === link.size && hit.mtimeMs === link.mtimeMs ? hit.hash : hashFile(file);
-      next[key] = { size: link.size, mtimeMs: link.mtimeMs, hash };
-      return { hash, size: link.size };
+      if (!seen.isSymbolicLink() && hit && hit.size === size && hit.mtimeMs === mtimeMs) {
+        next[key] = hit;
+        return { hash: hit.hash, size };
+      }
+      const opened = openIn(channelDir, relative(channelDir, file).split(sep).join("/"));
+      if ("link" in opened) return { link: opened.link.toString("utf-8") };
+      try {
+        const entry = { hash: hashOf(opened.fd), size: Number(opened.stat.size) };
+        next[key] = { ...entry, mtimeMs };
+        return entry;
+      } finally {
+        closeSync(opened.fd);
+      }
     },
     save() {
-      mkdirSync(join(channelDir, ".cache"), { recursive: true });
-      writeFileSync(`${cacheFile}.tmp`, JSON.stringify(next));
-      renameSync(`${cacheFile}.tmp`, cacheFile);
+      putOwn(channelDir, HASHES, JSON.stringify(next));
     },
   };
 }
@@ -140,10 +148,8 @@ function hasher(channelDir: string, options: { verify?: boolean } = {}) {
  * of two people's lines; identical lines count once. A missing lock is empty.
  */
 export function readMediaLock(channelDir: string): Map<string, MediaEntry[]> {
-  const file = join(channelDir, MEDIA_LOCK);
   const out = new Map<string, MediaEntry[]>();
-  if (!existsSync(file)) return out;
-  for (const [index, line] of readFileSync(file, "utf-8").split("\n").entries()) {
+  for (const [index, line] of (ownText(channelDir, MEDIA_LOCK) ?? "").split("\n").entries()) {
     if (!line.trim()) continue;
     let row: Record<string, unknown>;
     try {
@@ -172,6 +178,7 @@ export function writeMediaLock(
   channelDir: string,
   options: { prune?: boolean; verify?: boolean } = {},
 ): { files: number; bytes: number; absent: number; pruned: number } {
+  placesOf(channelDir, [HASHES, MEDIA_LOCK]);
   const before = readMediaLock(channelDir);
   const hash = hasher(channelDir, options);
   const lines = new Map<string, MediaEntry[]>();
@@ -194,9 +201,7 @@ export function writeMediaLock(
   }
   const rows = [...lines].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .flatMap(([path, entries]) => entries.map((entry) => JSON.stringify({ path, ...entry })));
-  const target = join(channelDir, MEDIA_LOCK);
-  writeFileSync(`${target}.tmp`, [JSON.stringify(HEADER), ...rows, ""].join("\n"));
-  movingIn(target, () => renameSync(`${target}.tmp`, target), dirname(resolve(channelDir)));
+  putOwn(channelDir, MEDIA_LOCK, [JSON.stringify(HEADER), ...rows, ""].join("\n"));
   return { files: lines.size, bytes, absent, pruned };
 }
 
@@ -258,15 +263,16 @@ export function initChannelRepo(
 ): ChannelRepo {
   if (!existsSync(channelDir) || !statSync(channelDir).isDirectory()) throw new Error(`${channelDir} is not a channel folder`);
   const git = libraryGit(channelDir);
+  placesOf(channelDir, [GITIGNORE_AT, GITATTRIBUTES_AT, HASHES, MEDIA_LOCK]);
   const created: string[] = [];
   const kept: string[] = [];
   const found = existsSync(join(channelDir, ".git"));
   if (found) kept.push(".git");
   else git.init();
-  for (const [name, content] of [[".gitignore", GITIGNORE], [".gitattributes", GITATTRIBUTES]] as const) {
+  for (const [name, content] of [[GITIGNORE_AT, GITIGNORE], [GITATTRIBUTES_AT, GITATTRIBUTES]] as const) {
     if (existsSync(join(channelDir, name))) kept.push(name);
     else {
-      writeFileSync(join(channelDir, name), content);
+      putOwn(channelDir, name, content);
       created.push(name);
     }
   }

@@ -89,7 +89,7 @@ const APART: Record<string, readonly [string, string]> = {
   "gateway/src/workspace/media-measures.ts": ["in a measure's own folder until it is whole: that, and every name given or taken away in the store, is asked for by media-store.ts", "writeFile×2"],
   "gateway/src/workspace/create-units.ts": ["a unit's own hidden folder, until it is whole and is asked for (putMade), and those a gateway that was killed left", "rm rmSync rmdirSync writeFileSync"],
   "integrations/graphics/src/index.ts": ["in a run's staging", "writeFileSync"],
-  "runtime/src/channel-repo.ts": ["the command line's: a channel's repository", "renameSync×2 writeFileSync×3"],
+  "runtime/src/channel-files.ts": ["the command line's: the files the engine keeps in a channel's folder, made there and never through a link", "renameSync rmSync writeFileSync"],
   "runtime/src/cli.ts": ["the command line's: the pairings Sergio ships", "writeFileSync"],
   "runtime/src/execution/takes.ts": ["the engine's store of takes, and a copy beside its place before it is asked for (putMade)", "copyFile×2 rename rm×3"],
   "runtime/src/library-git.ts": ["the command line's: git's own folder of a channel, where a commit has an index and an empty folder of its own", "rmSync rmdirSync"],
@@ -104,7 +104,7 @@ const APART: Record<string, readonly [string, string]> = {
 /** Those that move, take away or link something of a level by a call of their own, and tell the library's other processes. */
 const TELLING = [
   "contracts/src/file-history.mjs", "contracts/src/guarded-write.mjs", "episode/src/version-compare.ts", "film/src/cut-history.ts", "film/src/footage.ts",
-  "runtime/src/channel-repo.ts", "runtime/src/media-remote.ts", "runtime/src/ports/filesystem.ts", "runtime/src/theme-release.ts",
+  "runtime/src/channel-files.ts", "runtime/src/media-remote.ts", "runtime/src/ports/filesystem.ts", "runtime/src/theme-release.ts",
 ];
 /** Those that do it where no level is read: outside the library, in a staging, a cache, a lock, or a store of the engine's own, as said above. */
 const QUIET = [
@@ -332,7 +332,7 @@ it("every source of studio/ and integrations/ that writes files, or runs a progr
     "contracts/src/doors.mjs: undefined",
     "episode/src/version-compare.ts: whereUnitIs(episodeDir).root",
     "film/src/cut-history.ts: root",
-    "runtime/src/channel-repo.ts: dirname(resolve(channelDir))",
+    "runtime/src/channel-files.ts: dirname(resolve(channelDir))",
     "runtime/src/media-remote.ts: dirname(resolve(channelDir))",
     "runtime/src/ports/filesystem.ts: this.library!", "runtime/src/ports/filesystem.ts: this.library!",
     "runtime/src/theme-release.ts: library", "runtime/src/theme-release.ts: whereUnitIs(seriesDir).root",

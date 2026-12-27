@@ -1,0 +1,161 @@
+// ---------------------------------------------------------------------------
+// The files the engine keeps in a channel's folder, and those it reads there
+// ---------------------------------------------------------------------------
+// A channel's own files (.gitignore, .gitattributes, the media lock, the cache
+// of hashes) are files of the channel, never links to one elsewhere: each is
+// written new, under a name of its own beside its place, and then takes its
+// name. A file is read as the one that was looked at.
+//
+// The folder a file is in is held open while it is looked at, opened, made or
+// named, and on Linux all of that is asked of the open folder: what its path
+// leads to by then changes nothing. Other systems have no such way from Node;
+// there the folders are looked at before and after.
+// ---------------------------------------------------------------------------
+
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync, type BigIntStats } from "node:fs";
+import { basename, dirname, join, resolve, sep } from "node:path";
+import { movingIn } from "@studio/contracts/src/move-at-once.mjs";
+import { temporaryFor } from "@studio/contracts/src/write-temporary.mjs";
+
+/** A path in the channel, `/`-separated: bytes, for a name that is no text. */
+type Path = string | Buffer;
+const bytes = (path: Path) => (typeof path === "string" ? Buffer.from(path, "utf-8") : path);
+const said = (path: Path) => path.toString("utf-8") || "The channel's folder";
+
+const linked = (path: Path, note = "") => new Error(`${said(path)} is a link, and the engine reads and writes a channel's own files in the channel alone. ${note}Take the link away, or put what it leads to in its place, and run this again`);
+const noFile = (path: Path, note = "") => new Error(`${said(path)} is no file (a folder, a pipe or a device). ${note}Move it away, and run this again`);
+const moved = (path: Path) => new Error(`${said(path)} was changed for something else while it was read or written: run this again when nothing else is at work in the channel`);
+
+const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
+const lookedAt = (path: Path): BigIntStats | undefined => lstatSync(path, { bigint: true, throwIfNoEntry: false });
+const split = (path: Buffer): [folder: Buffer, name: Buffer] => {
+  const at = path.lastIndexOf(0x2f);
+  return at < 0 ? [Buffer.alloc(0), path] : [path.subarray(0, at), path.subarray(at + 1)];
+};
+const under = (channel: string, path: Buffer) => (path.length === 0 ? Buffer.from(channel) : Buffer.concat([Buffer.from(`${channel}/`), path]));
+
+/** Refuses a path with a link, or what is no folder, on its way. Whether the folder is there. */
+function wayTo(channel: string, folder: Buffer, note = ""): boolean {
+  for (let end = folder.indexOf(0x2f); folder.length > 0; end = folder.indexOf(0x2f, end + 1)) {
+    const part = end < 0 ? folder : folder.subarray(0, end);
+    const there = lookedAt(under(channel, part));
+    if (!there) return false;
+    if (there.isSymbolicLink()) throw linked(part, note);
+    if (!there.isDirectory()) throw new Error(`${said(part)} is no folder. ${note}Move it away, and run this again`);
+    if (end < 0) break;
+  }
+  return true;
+}
+
+/**
+ * Refuses, before anything is written, a channel where one of `paths` is a
+ * link or no file, or has a link on its way. What is not there yet is right.
+ */
+export function placesOf(channelDir: string, paths: readonly string[]): void {
+  const channel = realpathSync(channelDir);
+  for (const path of paths) {
+    const note = "Nothing was written. ";
+    const there = wayTo(channel, split(bytes(path))[0], note) ? lookedAt(join(channel, path)) : undefined;
+    if (there?.isSymbolicLink()) throw linked(path, note);
+    if (there && !there.isFile()) throw noFile(path, note);
+  }
+}
+
+/** Do `work` in a folder of the channel, held; `at` is where a name of that folder is. */
+function inFolder<T>(channel: string, folder: Buffer, work: (at: (name: Path) => Buffer) => T): T {
+  const place = under(channel, folder);
+  if (!wayTo(channel, folder)) throw Object.assign(new Error(`${said(folder)} is not there`), { code: "ENOENT" });
+  if (process.platform === "linux") {
+    const fd = openSync(place, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    try {
+      let real: Buffer | null = null;
+      try {
+        real = readlinkSync(`/proc/self/fd/${fd}`, { encoding: "buffer" });
+      } catch { /* no /proc here: as on other systems */ }
+      if (real) {
+        if (!real.equals(place)) throw moved(folder);
+        return work((name) => Buffer.concat([Buffer.from(`/proc/self/fd/${fd}/`), bytes(name)]));
+      }
+    } finally {
+      closeSync(fd);
+    }
+  }
+  const before = lookedAt(place);
+  const done = work((name) => Buffer.concat([place, Buffer.from("/"), bytes(name)]));
+  const after = wayTo(channel, folder) ? lookedAt(place) : undefined;
+  if (!before || after?.dev !== before.dev || after.ino !== before.ino) throw moved(folder);
+  return done;
+}
+
+/** What is at a path of the channel: a link, by the bytes it holds, or a file, open. Whoever asked closes it. */
+export type Opened = { stat: BigIntStats; link: Buffer } | { stat: BigIntStats; fd: number };
+
+/** Look at a path of the channel and open it, following no link: the file opened is the one looked at. The disk's ENOENT when nothing is there. */
+export function openIn(channelDir: string, path: Path): Opened {
+  const [folder, name] = split(bytes(path));
+  let fd: number | undefined;
+  try {
+    return inFolder(realpathSync(channelDir), folder, (at) => {
+      const seen = lstatSync(at(name), { bigint: true });
+      if (seen.isSymbolicLink()) return { stat: seen, link: readlinkSync(at(name), { encoding: "buffer" }) };
+      if (!seen.isFile()) throw noFile(path);
+      try {
+        fd = openSync(at(name), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+      } catch (error) {
+        if (["ELOOP", "ENXIO", "ENOENT"].includes(code(error)!)) throw moved(path);
+        throw error;
+      }
+      const stat = fstatSync(fd, { bigint: true });
+      if (!stat.isFile() || stat.dev !== seen.dev || stat.ino !== seen.ino) throw moved(path);
+      return { stat, fd };
+    });
+  } catch (error) {
+    if (fd !== undefined) closeSync(fd);
+    throw error;
+  }
+}
+
+/** The text of one of the engine's own files in the channel; null when there is none. A link is refused, and what is no file. */
+export function ownText(channelDir: string, path: string): string | null {
+  let opened: Opened;
+  try {
+    opened = openIn(channelDir, path);
+  } catch (error) {
+    if (code(error) === "ENOENT") return null;
+    throw error;
+  }
+  if ("link" in opened) throw linked(path);
+  try {
+    return readFileSync(opened.fd, "utf-8");
+  } finally {
+    closeSync(opened.fd);
+  }
+}
+
+/** Write one of the engine's own files in the channel, new, making the folder it is in. */
+export function putOwn(channelDir: string, path: string, content: string): void {
+  const channel = realpathSync(channelDir);
+  const [folder, name] = split(bytes(path));
+  if (folder.length > 0 && !wayTo(channel, folder)) {
+    const [above, last] = split(folder);
+    inFolder(channel, above, (at) => {
+      try {
+        mkdirSync(at(last));
+      } catch (error) {
+        if (code(error) !== "EEXIST") throw error;
+      }
+    });
+  }
+  inFolder(channel, folder, (at) => {
+    const there = lookedAt(at(name));
+    if (there?.isSymbolicLink()) throw linked(path);
+    if (there && !there.isFile()) throw noFile(path);
+    const temporary = at(basename(temporaryFor(join(sep, name.toString("utf-8")))));
+    try {
+      writeFileSync(temporary, content, { flag: "wx" });
+      movingIn(path, () => renameSync(temporary, at(name)), dirname(resolve(channelDir)));
+    } finally {
+      rmSync(temporary, { force: true });
+    }
+  });
+}
