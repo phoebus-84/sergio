@@ -70,7 +70,7 @@ else if (script === 'worker.py') {
 const real = (ffmpeg: string) => `#!/usr/bin/env node
 import { readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-if (process.argv.some((arg) => arg.includes('%06d') || arg.includes('adelay='))) {
+if (process.argv.some((arg) => arg.includes('%06d') || arg.includes(':all=1[a'))) {
   if (process.env.FAKE_FFMPEG_FAILS) { console.error('Unknown encoder libx264'); process.exit(1); }
   writeFileSync(process.argv.at(-1), 'a film, take ' + process.env.FAKE_TAKE);
   process.exit(0);
