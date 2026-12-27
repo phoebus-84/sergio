@@ -146,6 +146,19 @@ test("a step stopped in a source is its channel's to list and to finish, and unt
   assert.deepEqual(told, ["b.md"]);
 });
 
+test("a step given up in a source, over which another is made, is said to be, by whoever made the other", async (t) => {
+  const at = await library(t);
+  const source = path.join(at.channel, "sources", "storm");
+  await placeOutputs(source, [{ path: "a.md", content: "a0" }, { path: "b.md", content: "b0" }], { origin: "agent", correlationId: "run_1" });
+  await stopped(at, source, [{ path: "a.md", put: { content: "a1" } }, { path: "b.md", put: { content: "b1" } }], 2);
+  // The file it had made was changed since: it can be finished no more.
+  const [name] = ["a.md", "b.md"].filter((one) => readFileSync(path.join(source, one), "utf-8").endsWith("1"));
+  await writeFile(path.join(source, name), "theirs");
+  await changeOutputs(source, [{ path: name, put: { content: Buffer.from("anew") } }], { origin: "human", correlationId: "run_2" }, "result");
+  assert.deepEqual(await unfinishedSteps(at.root, at.channel), []);
+  assert.deepEqual((await at.lines(at.channel)).slice(2).map(({ type, actor, correlationId, data }) => [type, actor, correlationId, data.step ?? data.path]), [["step-dropped", "human", "run_2", "run_killed"], ["file-changed", "human", "run_2", `sources/storm/${name}`]]);
+});
+
 test("a folder of a level's that says no library is told one, and its files are the level's", async (t) => {
   const at = await library(t);
   await mkdir(path.join(at.series, "music", "themes"), { recursive: true });

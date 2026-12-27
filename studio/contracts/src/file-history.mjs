@@ -1054,7 +1054,9 @@ async function giveUp(history, levelDir, { left, states, name }) {
   }
   const step = left?.step ?? name;
   await dropStep(levelDir, step);
-  if (history.unit) await journalChange(history.root, history.unit, { type: "step-dropped", data: { origin: history.origin, step } }, history);
+  // Made in a folder of a channel's or a series' own, it is of no unit: said where its files are.
+  const ref = history.unit ?? (await ownerOf(history.root, levelDir, "x"))?.ref;
+  if (ref) await journalChange(history.root, ref, { type: "step-dropped", data: { origin: history.origin, step } }, history);
 }
 
 /** A step that stopped, and could not be put back whole: `left`, what stayed of it. Said to whoever asked, whatever stopped it. */
