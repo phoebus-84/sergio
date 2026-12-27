@@ -1,57 +1,50 @@
 <script lang="ts">
   /**
-   * Steer Pi about whatever is on screen.
+   * Write to the agent about whatever is on screen.
    *
    * The anchor chip is the point: the message carries what it is about, so
    * "make it slower" does not have to be re-explained. Suggestions fill the
    * input rather than firing immediately — they are openings, not commands, and
    * an accidental click should not start work that costs money.
    */
-  import { agent, suggestionsFor } from "$lib/agent-store.svelte.ts";
+  import { agent, suggestionsFor, type Anchor } from "$lib/agent-store.svelte.ts";
   import { studio } from "$lib/studio-store.svelte.ts";
   import { library } from "$lib/library-store.svelte.ts";
   import { episode } from "$lib/episode-store.svelte.ts";
   import { files } from "$lib/files-store.svelte.ts";
 
-  /** What the message is about, in words and as a slug Pi can route on. */
-  const anchor = $derived.by(() => {
-    const slug = library.selectedEpisode;
+  /** What the message is about: the unit whose session takes it, what of it, and the words the chip shows. */
+  const anchor = $derived.by((): Anchor => {
+    /* In a film every level is a unit the agent can be written to about: the
+       film and a scene are addressed like a shot, with `_` for the level itself. */
+    const film = library.filmUnit;
+    const unit = film ? `${film.film}/${film.scene}/${film.shot}` : library.selectedEpisode;
     if (studio.view === "files" && files.selectedPath) {
-      return {
-        episodeSlug: slug,
-        stageId: episode.selectedStageId,
-        label: files.selectedPath,
-      };
+      return { unit, path: files.selectedPath, label: files.selectedPath };
     }
-    /* In a film every level is a unit the agent can be steered about: the film
-       and a scene are addressed like a shot, with `_` for the level itself. */
-    const unit = library.filmUnit;
-    if (unit) {
-      const name = unit.level === "film" ? unit.film : unit.level === "scene" ? unit.scene : unit.shot;
+    if (film) {
+      const name = film.level === "film" ? film.film : film.level === "scene" ? film.scene : film.shot;
       const stage = studio.view === "stages" ? episode.selectedStageId : null;
       const what = studio.view === "cut" ? "cut" : stage;
       return {
-        episodeSlug: `${unit.film}/${unit.scene}/${unit.shot}`,
-        stageId: stage,
-        label: `${unit.level} · ${name}${what ? ` · ${what}` : ""}`,
+        unit,
+        ...(what ? { about: studio.view === "cut" ? "the cut" : `the stage ${what}` } : {}),
+        label: `${film.level} · ${name}${what ? ` · ${what}` : ""}`,
       };
     }
-    if (slug) {
+    if (unit) {
       const stage = episode.selectedStageId;
-      return {
-        episodeSlug: slug,
-        stageId: stage,
-        label: stage ? `${slug.split("/").pop()} · ${stage}` : (slug.split("/").pop() ?? slug),
-      };
+      const name = unit.split("/").pop() ?? unit;
+      return { unit, ...(stage ? { about: `the stage ${stage}` } : {}), label: stage ? `${name} · ${stage}` : name };
     }
     if (library.selectedSeries) {
       const { channel, series } = library.selectedSeries;
-      return { episodeSlug: null, stageId: null, label: `series · ${channel}/${series}` };
+      return { unit: null, label: `series · ${channel}/${series}` };
     }
     if (library.selectedChannel) {
-      return { episodeSlug: null, stageId: null, label: `channel · ${library.selectedChannel}` };
+      return { unit: null, label: `channel · ${library.selectedChannel}` };
     }
-    return { episodeSlug: null, stageId: null, label: "nothing selected" };
+    return { unit: null, label: "nothing selected" };
   });
 
   const suggestions = $derived(
@@ -72,16 +65,18 @@
     const text = studio.agentDraft;
     studio.agentStatus = { kind: "working", text: "Sending…" };
     const result = await agent.steer(text, anchor);
+    if (!result) return;
     studio.agentStatus = result;
     /* Only clear the draft when it actually went somewhere — otherwise the
        message the creator typed would vanish along with the failure. */
-    if (result.kind === "working") studio.agentDraft = "";
+    if (result.kind === "working" && studio.agentDraft === text) studio.agentDraft = "";
   }
 
   function onKeydown(event: KeyboardEvent) {
-    if (event.key === "Enter" && !event.shiftKey) {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
-      void send();
+      /* A key held down is one press: a message is paid work. */
+      if (!event.repeat) void send();
     }
   }
 </script>

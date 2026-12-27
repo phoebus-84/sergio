@@ -1,41 +1,31 @@
 /**
- * Steering Pi from the agent bar.
+ * Writing to the agent from the agent bar.
  *
- * The bar is not a chat window. It sends one intent about one anchored subject
- * — the open file, the selected stage, or the level you are looking at — and
- * reports what came back. Conversation is not the primary representation of
- * production here; the workbench is, and this is a way to act on it in words.
+ * The bar is not a chat window. It sends one message about one anchored
+ * subject — the open file, the selected stage, or the level you are looking
+ * at — and reports what came back. Conversation is not the primary
+ * representation of production here; the workbench is, and this is a way to
+ * act on it in words.
  *
- * Every send goes to the gateway's `/api/intent` route, which forwards to Pi.
- * When that route is unreachable the bar says so instead of showing an
- * encouraging "Pi is working on it…" that nothing is behind.
+ * Every send is one `POST …/agent/messages` of the unit's session with the
+ * agent (ADR-0064): the gateway records it and hands it over, and says so, or
+ * says why the agent did not take it. The bar shows what it said.
  */
 
+import type { AgentMessage, HandedOver, NotHandedOver } from "@studio/contracts/bindings/ts/agent-session.ts";
+import { REQUEST_KEY_HEADER, newRequestKey } from "@studio/contracts/src/request-key.mjs";
+import { GatewayClientError } from "$contracts/client";
 import { getGatewayClient } from "./gateway.svelte.ts";
 import type { AgentStatus } from "./studio-store.svelte.ts";
 
-export type Intent =
-  | "prompt"
-  | "steer"
-  | "follow-up"
-  | "approve"
-  | "rerun"
-  | "edit"
-  | "review"
-  | "cancel";
-
-export interface IntentResult {
-  success: boolean;
-  action: string;
-  status: "accepted" | "rejected" | "queued" | "error";
-  data: Record<string, unknown>;
-}
-
-/** What the message is about, so Pi is not guessing which artifact you mean. */
+/** What the message is about, so the agent is not guessing which artifact you mean. */
 export interface Anchor {
-  /** `channel/series/episode`, the slug the intent router expects. */
-  episodeSlug: string | null;
-  stageId?: string | null;
+  /** The unit's key, `channel/series/episode`, `_` for a film's level itself; null where there is no unit. */
+  unit: string | null;
+  /** The open file, relative to the unit's folder. */
+  path?: string;
+  /** What of the unit, when it is no file: "the cut", "the stage script". */
+  about?: string;
   /** Human label shown on the bar's anchor chip. */
   label: string;
 }
@@ -45,6 +35,8 @@ class AgentStore {
   /** The agent's name as the gateway reports it: Pi, or Claude (AVG_AGENT_BACKEND). */
   name = $state("Pi");
   #named = false;
+  /** The last message sent that had no answer, and the key it was sent with. */
+  #unanswered: { path: string; body: string; key: string } | null = null;
 
   /** Ask the gateway which agent it runs. Once; Pi until it answers. */
   async loadName(): Promise<string> {
@@ -54,61 +46,66 @@ class AgentStore {
         const root = await getGatewayClient().fetchJSON<{ agent?: { label?: string } | null }>("/");
         if (root.agent?.label) this.name = root.agent.label;
       } catch {
-        /* An unreachable gateway is reported when a message is sent. */
+        /* An unreachable gateway is reported when a message is sent; asked again next time. */
+        this.#named = false;
       }
     }
     return this.name;
   }
 
   /**
-   * Send guidance about the current anchor.
+   * Send a message about the current anchor: one request, however often it is
+   * pressed while that one is out (null, then: nothing was sent).
    *
    * Returns the status the bar should display, so the caller does not have to
    * duplicate the success and failure wording.
    */
-  async steer(text: string, anchor: Anchor): Promise<AgentStatus> {
+  async steer(text: string, anchor: Anchor): Promise<AgentStatus | null> {
+    if (this.sending) return null;
     const guidance = text.trim();
     if (!guidance) return { kind: "idle", text: "Nothing to send" };
 
-    /* Pi works per episode. Channel- and series-level guidance has nowhere to
-       go yet, and saying so beats dropping the message silently. */
-    if (!anchor.episodeSlug) {
+    /* The agent has a session per unit. A channel and a series have none, and
+       saying so beats dropping the message silently. */
+    if (!anchor.unit) {
       return {
         kind: "unavailable",
-        text: `${this.name} takes guidance per episode — open one to steer it`,
+        text: `${this.name} is written to about a unit: open an episode, a film, a scene or a shot`,
       };
     }
 
+    const message: AgentMessage = {
+      text: anchor.about ? `${guidance}\n\n(About ${anchor.about}.)` : guidance,
+      ...(anchor.path ? { references: [{ path: anchor.path }] } : {}),
+    };
+    const [channel, series, episode] = anchor.unit.split("/").map(encodeURIComponent);
+    const path = `/api/channels/${channel}/series/${series}/episodes/${episode}/agent/messages`;
+    const body = JSON.stringify(message);
+    /* The same message sent again after an answer that never came keeps its
+       key: the gateway then gives the first one's answer, and the agent does
+       not have the work twice (ADR-0103). */
+    const key = this.#unanswered?.path === path && this.#unanswered.body === body ? this.#unanswered.key : newRequestKey();
+    this.#unanswered = null;
+
     this.sending = true;
     try {
-      const result = await getGatewayClient().fetchJSON<IntentResult>(
-        "/api/intent",
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            intent: "steer" satisfies Intent,
-            episodeSlug: anchor.episodeSlug,
-            ...(anchor.stageId ? { stageId: anchor.stageId } : {}),
-            payload: { guidance, about: anchor.label },
-          }),
-        },
-      );
-
-      if (result.status === "accepted" || result.status === "queued") {
-        return { kind: "working", text: `${this.name} ${result.action} · about ${anchor.label}` };
-      }
-      return {
-        kind: "error",
-        text: `${this.name} rejected that: ${String(result.data?.["reason"] ?? result.action)}`,
-      };
+      await getGatewayClient().fetchJSON<HandedOver>(path, {
+        method: "POST",
+        headers: { "content-type": "application/json", [REQUEST_KEY_HEADER]: key },
+        body,
+      });
+      return { kind: "working", text: `Handed to ${this.name} · about ${anchor.label}` };
     } catch (err) {
+      if (err instanceof GatewayClientError) {
+        /* Recorded, and not taken by the agent: the answer says why. */
+        const failure = (err.answer as Partial<NotHandedOver> | undefined)?.failure;
+        if (failure) return { kind: "error", text: failure.error ?? `${this.name} did not take the message` };
+        return { kind: err.status === 503 ? "unavailable" : "error", text: err.message };
+      }
+      this.#unanswered = { path, body, key };
       return {
         kind: "unavailable",
-        text:
-          err instanceof Error
-            ? `Could not reach ${this.name} — ${err.message}`
-            : `Could not reach ${this.name}`,
+        text: `The gateway did not answer (${err instanceof Error ? err.message : String(err)}). Send it again: ${this.name} will not have it twice`,
       };
     } finally {
       this.sending = false;

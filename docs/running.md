@@ -1540,8 +1540,9 @@ stop is Pi's `abort`. Nobody is there to answer a dialog an extension opens
 (`select`, `confirm`, `input`, `editor`): the gateway refuses it at once, and
 says so on the `adapter` channel as `pi-stderr`.
 
-The web studio's agent bar does not use them yet: it posts to
-`/api/intent`, which no gateway mounts, and gets 404. Operator review
+The web studio's agent bar sends its messages through `POST messages`, about
+the unit that is open, and says what the gateway answered; what the agent then
+says is in `GET session`, which the bar does not show. Operator review
 activity starts a turn in a unit's live session on its own: with Claude the
 gateway starts it, with Pi the studio extension does, from the gateway's
 event stream.

@@ -1694,8 +1694,9 @@ recorded. Each entry, once written, is published on the event stream's
 no listing of a unit's files offers it, and the `workspace` channel's
 `file-changed` never names it.
 
-The web studio's agent bar posts to `/api/intent`, which no gateway mounts
-(nor `/api/ui/pending` and `/api/ui/respond`): they answer 404.
+The web studio's agent bar sends its message here. `/api/intent`,
+`/api/ui/pending` and `/api/ui/respond` are mounted by no gateway: they
+answer 404.
 
 ### The agent's model and effort (authenticated)
 
