@@ -1,4 +1,4 @@
-# ADR-NEXT: What of a channel travels, and what stays on each machine
+# ADR-0129: What of a channel travels, and what stays on each machine
 
 ## Status
 
@@ -60,6 +60,10 @@ they pull; then each keeps their files, and the pull merges by itself. The comma
 it commits, the commit's subject says it, and the media check says it in a copy that has not run
 it. Whoever pulls first loses the files that were shared, what undoes a change among them. They
 are still in the commits before.
+
+**The history is not rewritten.** What was shared before, conversations with Sergio included, is
+still in the earlier commits and in every clone. To take it out of the history is a person's own
+act, outside the engine.
 
 ## Left open
 

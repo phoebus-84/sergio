@@ -21,7 +21,7 @@ test("every kind of record says whether it travels, and no other name does", () 
   for (const [kind, travels] of Object.entries(RECORD_TRAVELS)) assert.equal(typeof travels, "boolean", kind);
 });
 
-test("which kinds stay is the decision of ADR-NEXT: another answer is another decision", () => {
+test("which kinds stay is the decision of ADR-0129: another answer is another decision", () => {
   assert.deepEqual(Object.entries(RECORD_TRAVELS).filter(([, travels]) => !travels).map(([kind]) => kind).sort(), [
     "agent-session", "cut-history", "locks", "media-copies", "pairings", "render-cache", "rentals", "requests", "revisions", "sections", "staging", "steps"]);
   assert.deepEqual(LOCAL_FOLDERS, [".cache", ".cut"]);

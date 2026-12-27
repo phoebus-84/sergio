@@ -1992,6 +1992,8 @@ them from the disk of whoever pulls that change:
 
 Whoever pulls first loses those files from their disk, undo among them. They are
 still in the commits before it: `git restore --source=<commit> -- <file>` brings one back.
+So is all that was shared before, your conversations with Sergio included, in every
+copy of the channel: this takes nothing out of the history.
 
 **A channel's sources** (ADR-0035) are material made once and pinned by the
 episodes that use it: a poem's text, recital, timing and pictures, shared by a
