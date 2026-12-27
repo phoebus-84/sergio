@@ -394,6 +394,35 @@ describe("a series' journal and its episodes'", () => {
     expect(readFileSync(join(s.channel, "channel.md"), "utf-8")).toBe("Its own.\n");
   });
 
+  it("`_` in a style's own addresses is the channel, by design, and never a series: each does the channel's", async () => {
+    const s = await studio();
+    const style = listStyles(s.root, {}).find((one) => !one.levels || one.levels.includes("channel"))!;
+    const LEVEL = "/api/style/:project/:series";
+    const at = LEVEL.replace(":project", "harbour").replace(":series", "_");
+    const given = () => s.ask("GET", at);
+    // In an order in which each finds what it changes; what each answers, and the files of the channel its lines are of.
+    const TABLE: [string, () => Promise<Doc>, (answer: Doc) => unknown, unknown, RegExp | null][] = [
+      [`POST ${LEVEL}`, () => s.ask("POST", at, { style: style.id }, { status: 201 }), (answer) => answer.target, { project: "harbour" }, /^style\//],
+      [`GET ${LEVEL}`, () => s.ask("GET", at), (answer) => [answer.target, answer.level, answer.own !== null], [{ project: "harbour" }, "channel", true], null],
+      [`PUT ${LEVEL}/brief`, () => s.ask("PUT", `${at}/brief`, { text: "Plain.\n" }), (answer) => answer.failed, [], /^style\/STYLE\.md$/],
+      [`PUT ${LEVEL}/params/:param`, async () => {
+        const [param, doc] = Object.entries((await given()).own.params as Record<string, Doc>)[0]!;
+        return s.ask("PUT", `${at}/params/${param}`, { doc: { ...doc, title: "Anew" } });
+      }, (answer) => answer.failed, [], /^style\/params\//],
+      [`POST ${LEVEL}/renew`, () => s.ask("POST", `${at}/renew`, {}), (answer) => answer.failed, [], null],
+    ];
+    const routes = s.gateway.routes.filter(({ method, url }) => !["HEAD", "OPTIONS"].includes(method) && url.startsWith(LEVEL)).map(({ method, url }) => `${method} ${url}`);
+    expect(TABLE.map(([route]) => route).sort()).toEqual(routes.sort());
+    for (const [route, ask, said, expected, lines] of TABLE) {
+      const had = s.lines(s.channel).length;
+      expect.soft(said(await ask()), route).toEqual(expected);
+      const paths = s.lines(s.channel).slice(had).map(({ data }) => data.path as string);
+      if (lines === null) expect.soft(paths, route).toEqual([]);
+      else expect.soft(paths.length > 0 && paths.every((path) => lines.test(path)), `${route}: ${paths.join(", ")}`).toBe(true);
+    }
+    expect([s.lines(s.series), existsSync(join(s.series, "style")), existsSync(join(s.channel, "series", "_"))]).toEqual([[], false, false]);
+  });
+
   it("a film has no such address: it has the film's", async () => {
     const s = await studio((root) => createFilm(root, { slug: "shore", title: "Shore" }) as never);
     for (const route of ["journal", "space"]) await s.ask("GET", `/api/channels/shore/${route}`, undefined, { status: 404 });

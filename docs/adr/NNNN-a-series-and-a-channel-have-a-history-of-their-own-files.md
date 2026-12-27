@@ -91,8 +91,11 @@ said in the gateway's log, as any line that cannot be written. A unit's
 may: it is served, and its history is in its folder there, one a level, whichever
 address a file was changed by.
 
-**`_` is the name of no series.** Every address of a series refuses it (400), and
-none takes it for the channel, whose addresses are its own.
+**`_` is the name of no series.** Every address under
+`/api/channels/:channel/series/:series` refuses it (400), and none takes it for the
+channel, whose addresses are its own. A style's own, `/api/style/:project/:series`,
+have one shape for both levels: `_` there means the channel or the film itself, as
+it did.
 
 **A history goes with its folder.** Renamed or set aside, it is there under the new
 name; deleted, it goes. One made again under the name starts empty. The level
@@ -132,5 +135,13 @@ above says each of the three, but for a channel, which has none above it.
 - A style kept as a template of the library (`_styles/`) belongs to no channel, and is
   written with no line. One kept in a channel's own `styles/` has its lines.
 - A move between levels is not undone, as no move is.
+- An episode's file changed through its series' or its channel's address, where one of
+  those is a link to another place, is kept in the store of the level that was asked,
+  and not found from the episode.
+- What a source's own store held before is counted and freed with the channel's space,
+  and is not in what the channel's `revisions` list. That of a source set aside, or
+  that is a link out of its channel, is neither counted nor named in `notMeasured`.
+- A step that an earlier version left stopped in a source is not listed at the
+  channel, and freeing space may drop the versions it names.
 - A channel's journal without `own=true` reads the journals of every episode. They are
   indexed once and paged, as a film's.
