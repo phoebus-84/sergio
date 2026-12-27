@@ -37,6 +37,7 @@ ADR-0090).
 | `cue.schema.json` | When something happens in terms of the voice: a whole word (or `*` prefix), seconds, or a word / line / take / mark object with `at` and `offset`; resolved to an absolute frame, never by fallback, by `src/cues.mjs` |
 | `narration-takes.schema.json` | Every accepted voice take of an episode, from any tool (text as written, `spokenText` exactly as the tool received it, voice provenance, its word timing), and what each unit plays: takes in order with pauses and declared scene pauses; laid out and mapped from the Qwen narration manifest by `src/narration-takes.mjs` |
 | `source-pin.schema.json` | An episode's pin on shared material — a channel source (`<channel>/sources/<name>`) or another episode of the channel — with an inventory (hash, size, mtime per file); verified cheaply by `src/source-pins.mjs` (ADR-0035) |
+| `episode-sections.schema.json` | The sections of an episode and the file each was rendered to, as the gateway and the agent's tool answer them (`GET {unit}/sections`, ADR-0117); `validateEpisodeSections` and `EPISODE_SECTIONS_ROUTES` in `src/episode-sections.mjs` |
 | `source-answers.schema.json` | A channel's sources and a unit's pins as the gateway answers them, and what makes, renews and removes a pin (ADR-0099); `validateSourceAnswer`, `SOURCE_ROUTES` and `SOURCE_BODIES` in `src/source-answers.mjs` |
 | `footage-answers.schema.json` | The footage log of a film and of an episode as the gateway answers it, and what brings a clip in and notes it (ADR-0099); `validateFootage`, `FOOTAGE_ROUTES` and `FOOTAGE_BODIES` in `src/footage-answers.mjs` |
 | `series-template.schema.json` | Immutable series-template releases (optionally pinning a channel theme), pinned editable episode specs, and hash-backed golden reference descriptors with human approval evidence (ADR-0037); pure helpers in `src/series-templates.mjs` |
@@ -359,6 +360,17 @@ client that switches on `ApproachOrigin` meets `series` and `episode` there, and
 `EpisodeCreation`, in `EpisodeManifestChange` and in the body that makes a series. A channel's `/manifest` refuses always, `bad-unit`. A film's answers do not
 change. In `src/`: `episodeApproachInForce`, `validateApproach`, `writtenApproach` and `changedApproach` (`film.mjs`); `maxBytes` of
 `readRegularFileSync` (`read-checked.mjs`).
+
+**0.40.0** (ADR-0117) has the sections of an episode, each rendered to a file of its own. `EpisodeSections`
+(`episode-sections.schema.json`) is what `GET {unit}/sections` answers: each part of the episode with its place, its
+length, its `state` (`current`, `stale`, `failed`, `missing`), whether it is being made, why it is not current, and its
+file, by the path a cut cites. The stream has `pipeline` `sections.changed`, which says those that are no longer as they
+were last said. An `EngineRecord` may be `sections`: no route of files writes in an episode's `.cut/sections/`, where
+what each file was made from is recorded. A unit's
+space counts them, a `SpaceFreeRequest` takes `sections`, and a `space-freed` line may say them. **What breaks for a
+client**, the schemas being closed: a `UnitSpace`, a `SpaceFreed` and its `rule` have `sections`, required; a `Stray` and
+what was `skipped` may be of `sections`; the event stream has one kind more, and `EngineRecord` two values more: `render-cache` is what an episode's renders are made from without
+being drawn again, in its `.cache/remotion/` and `.cache/remotion-sections/`.
 
 **0.39.0** (ADR-0115) has what a person pays set by nothing the agent can write. A journal may have a `spend-carried` line
 (`SpendCarried`, `execution-event.schema.json`), what an older production's files said was spent, taken in once; and a

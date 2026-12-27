@@ -6,7 +6,7 @@ its `episode-spec.json` by its series template's compiler — checked against it
 series' rules, shown on a layout sheet and rendered with `@av/remotion-composer`.
 
 The agent's tools (`pva_init_spec`, `pva_build_timeline`, `pva_check_episode`,
-`pva_layout_sheet`, `pva_compose_video`, `pva_compare_versions`, `pva_align_take`, the narration tools) and the `series-production` stage
+`pva_layout_sheet`, `pva_compose_video`, `pva_compare_versions`, `pva_render_sections`, `pva_align_take`, the narration tools) and the `series-production` stage
 adapters both call this package, so a tool and a stage never disagree.
 
 ## What it offers
@@ -19,6 +19,7 @@ adapters both call this package, so a tool and a stage never disagree.
 | `edit-timeline-builder.ts` | `buildEditTimeline`: the timeline of an episode without a spec |
 | `series-compile.ts` | `loadEpisode`, `compileEpisode`, `checkEpisode`: a spec-driven episode, read, checked, compiled, held to its series' rules; offers `assets/images/*` as `image-<name>` and `assets/sounds/*` as `sound-<name>`, video clips in `assets/video/*` as `video-<name>` (also `source-<pin>-video-<name>` for pinned clips); reads the channel theme the release pins (ADR-0040), every file inside that release, held to the hashes a sealed release lists (`theme-mismatch`; an unsealed one loads with a `theme-unsealed` warning), and offers its rooms as `theme-<room>`; reads the episodes it pins (`source/pins/<id>.json`, ADR-0035), held to each pin's inventory (`pin-mismatch`), and offers their pictures as `source-<pin>-image-<name>`, their takes as `source-<pin>-narration-<take>` and their takes and timings as `sources`; `sharedRootsOf`: that theme release and the pinned episodes, which renders and layout sheets may take assets from |
 | `episode-render.ts` | `writeEditTimeline`, `decideEditTimeline`, `currentEditTimeline`, `renderEpisode` |
+| `sections.ts` | `readSections`, `renderSections`: each section of the timeline rendered to `output/sections/<id>.mp4` with a record of what it was made from, and whether it still is what would be drawn (ADR-0117). `section-parts.ts`: which stretch is which part, and why one is stale (pure). `section-draw.ts`: a stretch drawn by the segments of the episode's render |
 | `spec-init.ts` | `initEpisodeSpec`: a draft spec pinned to an exact template release; never replaces one. `upgradeEpisodeSpec`: the spec moved to a newer release of its template, its data kept and checked against the new schema |
 | `references.ts` | `proposeReference`: freeze an episode as a proposed golden reference |
 | `sheet-instants.ts` | `sheetInstants`: the frames a layout sheet shows, from the timeline and the release's `sheet` rules (pure) |

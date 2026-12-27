@@ -24,6 +24,7 @@ import { EDIT_TIMELINE_PATH, type BuildOptions } from "./edit-timeline-builder.j
 import { requireNotSentBack } from "@studio/contracts/src/spec-hold.mjs";
 import { isSpecDriven, libraryKitsOf, loadEpisode, sharedRootsOf } from "./series-compile.js";
 import { sheetInstants, type SheetRules } from "./sheet-instants.js";
+import { renderCacheOf } from "./render-cache.js";
 
 export const LAYOUT_SHEET_DIR = "artifacts/layout-sheet";
 export const LAYOUT_SHEET_REPORT = `${LAYOUT_SHEET_DIR}/sheet.json`;
@@ -121,12 +122,13 @@ export async function makeLayoutSheet(episodeDir: string, options: BuildOptions 
   const { picks, warnings } = sheetInstants(decision.timeline as never, { instants: inputs.rules.instants });
 
   const final = join(episodeDir, LAYOUT_SHEET_DIR);
+  const cacheDir = renderCacheOf(episodeDir);
   return withStaging(episodeDir, async (staging) => {
     const temp = join(staging, "sheet");
     // Stills come from the render cache when what draws them is unchanged.
     const result = await renderLayoutSheet({
       timeline: decision.timeline, assetRoot: episodeDir, sharedRoots: sharedRootsOf(episodeDir), picks, outDir: temp, scale: SHEET_SCALE,
-      kits: libraryKitsOf(episodeDir, options), cacheDir: join(episodeDir, ".cache", "remotion"),
+      kits: libraryKitsOf(episodeDir, options), cacheDir,
     });
     const report: LayoutSheetReport = {
       createdAt: new Date().toISOString(),
