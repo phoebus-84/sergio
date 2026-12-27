@@ -1,5 +1,5 @@
-// Running FFmpeg and FFprobe: the ones every other step uses (FFMPEG_PATH,
-// FFPROBE_PATH, else on the PATH), their output whole or as it arrives. A
+// Running FFmpeg and FFprobe: the ones every other step uses
+// (@av/media-input/programs), their output whole or as it arrives. A
 // caller's signal ends them: on it the child is killed, and the measure is
 // refused as `aborted` once the child is gone. A time-out is a signal too
 // (`AbortSignal.timeout(ms)`).
@@ -31,9 +31,8 @@ export interface Tools {
   signal?: AbortSignal;
 }
 
-/** The program to run: the one the caller names, else the environment's variable, else, that being unset or empty, the one on the PATH. */
-export const ffmpegOf = (tools: Tools = {}): string => tools.ffmpeg ?? (process.env.FFMPEG_PATH || "ffmpeg");
-export const ffprobeOf = (tools: Tools = {}): string => tools.ffprobe ?? (process.env.FFPROBE_PATH || "ffprobe");
+// Which program that is, @av/media-input says, for the whole engine.
+export { ffmpegOf, ffprobeOf } from "@av/media-input/programs";
 
 export interface Ran {
   code: number;

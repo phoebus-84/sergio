@@ -7,7 +7,7 @@
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { FILE_NAMES, HARNESS_NAMES, holdStart, isHeld, ownAddress, shownAddress, StartFolderError } from "@av/start-environment";
+import { FILE_NAMES, HARNESS_NAMES, holdStart, isHeld, otherCaseIn, otherCaseWords, ownAddress, shownAddress, StartFolderError } from "@av/start-environment";
 import { ARCHIVE_KEY_NAMES, ATLAS_KEY_NAME, besideEnvironment, parseEnvFile } from "@studio/contracts/src/provider-keys.mjs";
 
 // ── Configuration types ─────────────────────────────────────────────────────
@@ -108,7 +108,8 @@ export interface ServiceHealth {
 // ── Configuration resolution ────────────────────────────────────────────────
 
 const DEFAULT_LIBRARY_ROOT = path.resolve(process.cwd(), "library");
-const DEFAULT_GATEWAY_URL = "http://127.0.0.1:5198";
+/** Where the gateway listens when nothing says another address. */
+export const DEFAULT_GATEWAY_URL = "http://127.0.0.1:5198";
 /**
  * Where the voice worker listens.
  *
@@ -124,16 +125,21 @@ export const DEFAULT_TTS_WORKER_URL = "http://127.0.0.1:5197";
 /** The file the studio's keys are read from beside the environment: `envFile`, else the .env of the folder the studio runs in. */
 export const envFilePath = (envFile = process.env.SERGIO_ENV_FILE): string => (envFile ? path.resolve(envFile) : path.resolve(process.cwd(), ".env"));
 
-/** What that file gives the names in `names`; nothing without one. Never log it. */
-export async function readEnvFile(names: Iterable<string>, envFile = process.env.SERGIO_ENV_FILE): Promise<Map<string, string>> {
+/** That file's text; empty without one. Never log it. */
+async function envFileText(envFile = process.env.SERGIO_ENV_FILE): Promise<string> {
   // Nothing is asked with what a start folder that is held gives, and what is there may not be a file to read at all.
-  if (!envFile && isHeld()) return new Map();
+  if (!envFile && isHeld()) return "";
   try {
-    return parseEnvFile(await fs.readFile(envFilePath(envFile), "utf-8"), names);
+    return await fs.readFile(envFilePath(envFile), "utf-8");
   } catch {
     // A project-local .env is optional. Environment variables remain primary.
-    return new Map();
+    return "";
   }
+}
+
+/** What that file gives the names in `names`; nothing without one. Never log it. */
+export async function readEnvFile(names: Iterable<string>, envFile = process.env.SERGIO_ENV_FILE): Promise<Map<string, string>> {
+  return parseEnvFile(await envFileText(envFile), names);
 }
 
 /**
@@ -212,7 +218,8 @@ export function gatewayOf(config: StudioConfig): { url: string; token: string } 
 export async function resolveConfig(): Promise<StudioConfig> {
   // one read of the file, for the keys and for what it names that is not taken
   const NOT_TAKEN = ["AVG_LIBRARY_ROOT", "AVG_TTS_WORKER_URL"];
-  const inFile = await readEnvFile([...TAKEN_FROM_FILE, ...NOT_TAKEN, "AVG_GATEWAY_URL"]);
+  const text = await envFileText();
+  const inFile = parseEnvFile(text, [...TAKEN_FROM_FILE, ...NOT_TAKEN, "AVG_GATEWAY_URL"]);
   const env = overridesOf(beside(inFile));
   const diagnostics: ConfigDiagnostic[] = [];
 
@@ -239,6 +246,8 @@ export async function resolveConfig(): Promise<StudioConfig> {
       diagnostics.push({ level: "warning", key: name, message: `${envFilePath()} names ${name}, which is taken only from the environment: it is not followed. Read the line, take it out of that file, and if it is yours set it in the environment you start from` });
     }
   }
+
+  for (const one of otherCaseIn(text)) diagnostics.push({ level: "warning", key: one.written, message: `${envFilePath()} ${otherCaseWords(one)}` });
 
   // Gateway token
   let gatewayUrl = DEFAULT_GATEWAY_URL;

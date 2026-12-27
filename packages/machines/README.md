@@ -506,6 +506,9 @@ streamed to a file, stderr handed over line by line. The ssh program is
 run the other machine in-process (`test/helpers.ts` runs it in a local `sh`, so
 `flock` is real). render-worker re-exports this transport.
 
+A test that hangs ends after 60 s (`--test-timeout`). When it hangs without failing first, the
+output may name only its file: run that file alone to see the last test that ended.
+
 ## Errors
 
 `MachineError` with a `code`:

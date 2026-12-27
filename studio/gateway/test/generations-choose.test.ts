@@ -20,6 +20,7 @@ import { validateGenerations, type GenerationsDefinition } from "@studio/contrac
 import type { UnfinishedStep, UnitJournal } from "@studio/contracts/bindings/ts/journal-answers.ts";
 import { isJournalEvent, validateJournalAnswer } from "@studio/contracts/src/journal-answers.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal, ulid } from "@studio/contracts/src/journal.mjs";
+import { reserveSpend } from "@studio/contracts/src/budget.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { validateNarrationTakes } from "@studio/contracts/src/narration-takes.mjs";
 import { validateSeriesAnswer } from "@studio/contracts/src/series-answers.mjs";
@@ -298,6 +299,51 @@ describe.each(BOTH)("of %s", (_what, ref) => {
     const [stuck] = (await list(ref)).unfinished;
     writeFileSync(at(ref, PICTURE), "by hand");
     expect(await twice(() => post(ref, "drop", { step: stuck!.step }))).toEqual([404, "STEP_NOT_FOUND"]);
+  });
+
+  it("a run stopped as it put its files in place reads as made once it is finished, with its end and by whom, and not as lost", async () => {
+    const STEP = "run_killed";
+    const begin = (params: Record<string, unknown>) => journalChange(library, ref, { type: "tool-run-started", data: { tool: "pva_generate_image", origin: "agent", params: { sceneId: "s1", prompt: "a lamp", ...params }, assets: [{ asset: ASSET, kind: "image" }] } }, { correlationId: STEP, writer: "pi" });
+    const put = [{ path: PICTURE, put: { content: "a lamp" } }, { path: RECORD, put: { content: JSON.stringify({ kind: "ImageProvenance", prompt: "a lamp" }) } }];
+    const kill = () => expect(spawnSync(process.execPath, [KILLED_STEP, library, JSON.stringify(ref), JSON.stringify({ dir: at(ref), put }), "2"]).signal).toBe("SIGKILL");
+    const one = async () => {
+      const answer = await list(ref);
+      expect(validateGenerations("Generations", answer)).toEqual([]);
+      return answer.generations.find(({ run }) => run === STEP)!;
+    };
+    // Its files take the place of an earlier run's.
+    await person(ref, { sceneId: "s1", prompt: "a pier" });
+    await begin({ count: 3 });
+    await reserveSpend(ref === SHOT ? join(library, ref.channel) : at(ref), { episode: ref, correlationId: STEP, capability: "image.generate", provider: "fal", estimate: { currency: "USD", micros: 25_000 } });
+    kill();
+    // Also while its lines say an earlier put of both: what is left to finish is not made.
+    const journal = at(ref, JOURNAL_RELATIVE_PATH);
+    const before = readFileSync(journal, "utf-8");
+    for (const path of [PICTURE, RECORD]) await journalChange(library, ref, { type: "file-changed", data: { change: "written", path, kind: "file", revision: revisionOf(path), previous: null, origin: "agent" } }, { correlationId: STEP, writer: "pi" });
+    expect(await one()).toMatchObject({ state: "unknown", endedAt: null });
+    writeFileSync(journal, before);
+    expect(await one()).toMatchObject({ state: "unknown", endedAt: null });
+    expect((await one()).afterStop).toBeUndefined();
+    const [left] = (await list(ref)).unfinished;
+    expect((await post(ref, "finish", left!.finish!.body)).status).toBe(200);
+    const end = lines(ref).at(-1)!;
+    expect([end.type, end.data]).toEqual(["step-finished", { origin: "human", step: STEP }]);
+    // One of the three it was asked for, and what it cost not learned: neither is made up.
+    expect(await one()).toMatchObject({ by: "agent", state: "completed", endedAt: end.at, error: null, afterStop: { by: "human", asked: 3 }, results: [{ path: PICTURE, inPlace: true }], notMade: [], reserved: { micros: 25_000 }, settled: null });
+
+    // Taken away by hand since: it was made, and its result says that it is not there.
+    const picture = readFileSync(at(ref, PICTURE));
+    rmSync(at(ref, PICTURE));
+    expect(await one()).toMatchObject({ state: "completed", results: [{ path: PICTURE, inPlace: false }] });
+    writeFileSync(at(ref, PICTURE), picture);
+
+    // The same journal as an engine before this left it: made all the same, at its files' last line.
+    writeFileSync(journal, readFileSync(journal, "utf-8").split("\n").filter((line) => !line.includes('"step-finished"')).join("\n"));
+    const files = lines(ref).filter(({ type, correlationId }) => type === "file-changed" && correlationId === STEP);
+    expect(await one()).toMatchObject({ state: "completed", endedAt: files.at(-1)!.at, afterStop: { by: null, asked: 3 } });
+    // One of whose files nothing says is whole, its record: not known.
+    writeFileSync(journal, readFileSync(journal, "utf-8").split("\n").filter((line) => !(line.includes('"file-changed"') && line.includes(RECORD))).join("\n"));
+    expect(await one()).toMatchObject({ state: "unknown", endedAt: null });
   });
 
   it("the budget holds for each of several, and none made is a run that failed", async () => {

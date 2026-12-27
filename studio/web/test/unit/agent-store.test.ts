@@ -80,7 +80,7 @@ test("nothing is sent for a blank text, or where there is no unit", async () => 
 
 test("an agent that takes no message is said in the gateway's own sentence", async () => {
   const message = "Codex is not logged in, so it cannot take a message. Run `codex login`.";
-  answer = () => Response.json({ error: "AGENT_NOT_WIRED", message, correlationId: "c" }, { status: 503 });
+  answer = () => Response.json({ error: "AGENT_NOT_WIRED", message, correlationId: "c", details: { requestKey: "freed" } }, { status: 503 });
   expect(await agent.steer("Slower.", EPISODE)).toEqual({ kind: "unavailable", text: message });
 });
 

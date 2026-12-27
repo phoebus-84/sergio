@@ -1,0 +1,515 @@
+{
+ "CharacterList": [
+  {
+   "at": {
+    "level": "series",
+    "channel": "lessons",
+    "series": "physics"
+   },
+   "characters": [
+    {
+     "id": "fox",
+     "at": {
+      "level": "series",
+      "channel": "lessons",
+      "series": "physics"
+     },
+     "path": "characters/fox",
+     "state": "usable",
+     "name": "Fox",
+     "summary": null,
+     "nature": null,
+     "status": "draft",
+     "voice": null,
+     "tags": [],
+     "documents": [
+      {
+       "as": "identity",
+       "file": {
+        "path": "characters/fox/character.md",
+        "there": true,
+        "bytes": 93,
+        "contentType": "text/markdown"
+       }
+      },
+      {
+       "as": "backstory",
+       "file": {
+        "path": "characters/fox/backstory.md",
+        "there": true,
+        "bytes": 74,
+        "contentType": "text/markdown"
+       }
+      },
+      {
+       "as": "performance",
+       "file": {
+        "path": "characters/fox/performance.md",
+        "there": true,
+        "bytes": 76,
+        "contentType": "text/markdown"
+       }
+      }
+     ],
+     "forms": [
+      {
+       "id": "rig",
+       "medium": "rig-3d",
+       "mediumNote": null,
+       "title": null,
+       "description": null,
+       "can": {
+        "actions": [
+         "walk"
+        ]
+       },
+       "isDefault": true,
+       "current": "v1",
+       "releases": [
+        {
+         "id": "v1",
+         "path": "characters/fox/forms/rig/v1",
+         "current": true,
+         "state": "there",
+         "tree": {
+          "sha256": "208b8be455f5cc43449281802aa002b454d673dea9d765635f8a2382e1cf9411",
+          "files": 9,
+          "bytes": 747
+         },
+         "createdAt": "2026-01-10T10:00:00.000Z",
+         "note": null,
+         "licence": {
+          "id": "CC0-1.0"
+         },
+         "madeWith": [
+          {
+           "tool": "pva_rig_model"
+          }
+         ],
+         "entry": {
+          "path": "characters/fox/forms/rig/v1/rig.glb",
+          "there": true,
+          "bytes": 7,
+          "contentType": "model/gltf-binary"
+         },
+         "preview": {
+          "path": "characters/fox/forms/rig/v1/sheets/poses.png",
+          "there": true,
+          "bytes": 16,
+          "contentType": "image/png"
+         },
+         "clips": [
+          {
+           "name": "walk",
+           "file": {
+            "path": "characters/fox/forms/rig/v1/clips/walk.glb",
+            "there": true,
+            "bytes": 14,
+            "contentType": "model/gltf-binary"
+           },
+           "seconds": 1.5,
+           "travel": 0.8,
+           "made": "came with the rig",
+           "sheet": {
+            "path": "characters/fox/forms/rig/v1/sheets/clip.walk.png",
+            "there": true,
+            "bytes": 20,
+            "contentType": "image/png"
+           }
+          }
+         ],
+         "sheets": [
+          {
+           "path": "characters/fox/forms/rig/v1/sheets/poses.png",
+           "there": true,
+           "bytes": 16,
+           "contentType": "image/png"
+          },
+          {
+           "path": "characters/fox/forms/rig/v1/sheets/sheet.json",
+           "there": true,
+           "bytes": 17,
+           "contentType": "application/json"
+          }
+         ],
+         "face": {
+          "path": "characters/fox/forms/rig/v1/face",
+          "layer": {
+           "path": "characters/fox/forms/rig/v1/face/face.json",
+           "there": true,
+           "bytes": 14,
+           "contentType": "application/json"
+          },
+          "sheet": {
+           "path": "characters/fox/forms/rig/v1/sheets/face.json",
+           "there": true,
+           "bytes": 16,
+           "contentType": "application/json"
+          },
+          "picture": {
+           "path": "characters/fox/forms/rig/v1/sheets/face.png",
+           "there": true,
+           "bytes": 15,
+           "contentType": "image/png"
+          },
+          "found": "painted"
+         },
+         "record": {
+          "path": "characters/fox/forms/rig/v1/form.json",
+          "medium": "rig-3d",
+          "faces": "+z",
+          "size": [
+           0.5,
+           1.2,
+           0.4
+          ],
+          "skeleton": {
+           "joints": 24,
+           "kind": "biped"
+          },
+          "leftOut": [
+           {
+            "name": "run",
+            "why": "not played on the rig's sheet"
+           }
+          ],
+          "from": {
+           "channel": "lessons",
+           "series": "physics",
+           "episode": "tides",
+           "path": "assets/models/fox.glb"
+          },
+          "madeAt": "2026-01-10T10:00:00.000Z"
+         },
+         "problems": []
+        }
+       ]
+      }
+     ],
+     "hides": {
+      "at": {
+       "level": "channel",
+       "channel": "lessons"
+      },
+      "path": "characters/fox"
+     },
+     "problems": []
+    },
+    {
+     "id": "broken",
+     "at": {
+      "level": "channel",
+      "channel": "lessons"
+     },
+     "path": "characters/broken",
+     "state": "broken",
+     "name": null,
+     "summary": null,
+     "nature": null,
+     "status": null,
+     "voice": null,
+     "tags": [],
+     "documents": [],
+     "forms": [],
+     "hides": null,
+     "problems": [
+      {
+       "code": "invalid",
+       "at": {
+        "level": "channel",
+        "channel": "lessons"
+       },
+       "path": "characters/broken/character.yaml",
+       "message": "it cannot be used: $ character.yaml is not YAML: Flow sequence in block collection must be sufficiently indented and end with a ] at line 2, column 1:\n\nid: [\n\n^\n"
+      }
+     ]
+    },
+    {
+     "id": "owl",
+     "at": {
+      "level": "channel",
+      "channel": "lessons"
+     },
+     "path": "characters/owl",
+     "state": "usable",
+     "name": "Owl",
+     "summary": null,
+     "nature": null,
+     "status": "draft",
+     "voice": null,
+     "tags": [],
+     "documents": [
+      {
+       "as": "identity",
+       "file": {
+        "path": "characters/owl/character.md",
+        "there": true,
+        "bytes": 93,
+        "contentType": "text/markdown"
+       }
+      },
+      {
+       "as": "backstory",
+       "file": {
+        "path": "characters/owl/backstory.md",
+        "there": true,
+        "bytes": 74,
+        "contentType": "text/markdown"
+       }
+      },
+      {
+       "as": "performance",
+       "file": {
+        "path": "characters/owl/performance.md",
+        "there": true,
+        "bytes": 76,
+        "contentType": "text/markdown"
+       }
+      }
+     ],
+     "forms": [],
+     "hides": null,
+     "problems": []
+    }
+   ],
+   "problems": [],
+   "limits": []
+  },
+  {
+   "at": {
+    "level": "channel",
+    "channel": "lessons"
+   },
+   "characters": [
+    {
+     "id": "broken",
+     "at": {
+      "level": "channel",
+      "channel": "lessons"
+     },
+     "path": "characters/broken",
+     "state": "broken",
+     "name": null,
+     "summary": null,
+     "nature": null,
+     "status": null,
+     "voice": null,
+     "tags": [],
+     "documents": [],
+     "forms": [],
+     "hides": null,
+     "problems": [
+      {
+       "code": "invalid",
+       "at": {
+        "level": "channel",
+        "channel": "lessons"
+       },
+       "path": "characters/broken/character.yaml",
+       "message": "it cannot be used: $ character.yaml is not YAML: Flow sequence in block collection must be sufficiently indented and end with a ] at line 2, column 1:\n\nid: [\n\n^\n"
+      }
+     ]
+    }
+   ],
+   "problems": [],
+   "limits": [
+    {
+     "what": "characters",
+     "most": 1,
+     "left": 2,
+     "at": {
+      "level": "channel",
+      "channel": "lessons"
+     },
+     "path": "characters/fox"
+    }
+   ]
+  },
+  {
+   "at": {
+    "level": "film",
+    "channel": "tide"
+   },
+   "characters": [],
+   "problems": [],
+   "limits": [
+    {
+     "what": "time",
+     "most": 10000,
+     "left": null,
+     "at": null,
+     "path": null
+    }
+   ]
+  }
+ ],
+ "CastRead": [
+  {
+   "at": {
+    "level": "series",
+    "channel": "lessons",
+    "series": "physics"
+   },
+   "path": "cast.yaml",
+   "exists": true,
+   "roles": [
+    {
+     "role": "guide",
+     "name": null,
+     "standing": "lead",
+     "voice": null,
+     "note": null,
+     "character": "fox",
+     "pinned": {
+      "form": "rig",
+      "release": "v1",
+      "treeSha256": "208b8be455f5cc43449281802aa002b454d673dea9d765635f8a2382e1cf9411"
+     },
+     "state": "ready",
+     "reason": "Fox as \"rig\" v1",
+     "found": {
+      "id": "fox",
+      "name": "Fox",
+      "at": {
+       "level": "series",
+       "channel": "lessons",
+       "series": "physics"
+      },
+      "path": "characters/fox"
+     },
+     "medium": "rig-3d",
+     "releasePath": "characters/fox/forms/rig/v1",
+     "current": "v1"
+    }
+   ],
+   "problems": [],
+   "limits": []
+  },
+  {
+   "at": {
+    "level": "film",
+    "channel": "tide"
+   },
+   "path": "cast.yaml",
+   "exists": false,
+   "roles": [],
+   "problems": [],
+   "limits": []
+  }
+ ],
+ "PlaceList": [
+  {
+   "at": {
+    "level": "film",
+    "channel": "tide"
+   },
+   "places": [
+    {
+     "name": "harbour",
+     "path": "locations/harbour",
+     "description": {
+      "path": "locations/harbour.md",
+      "there": true,
+      "bytes": 10,
+      "contentType": "text/markdown"
+     },
+     "sets": [
+      {
+       "name": "dusk",
+       "path": "locations/harbour/sets/dusk",
+       "state": "there",
+       "provider": "worldlabs-atlas",
+       "createdAt": "2026-01-10T10:00:00.000Z",
+       "size": "1280x720",
+       "prompt": "a quay at dusk",
+       "pictures": [
+        {
+         "path": "references/quay.png",
+         "there": true,
+         "bytes": 1,
+         "contentType": "image/png"
+        }
+       ],
+       "posed": {
+        "at": "2026-01-10T10:05:00.000Z",
+        "frames": 1,
+        "files": [
+         {
+          "path": "locations/harbour/sets/dusk/posed/depth-000001.exr",
+          "there": true,
+          "bytes": 1,
+          "contentType": null
+         }
+        ]
+       },
+       "splats": [
+        {
+         "quality": "draft",
+         "file": {
+          "path": "locations/harbour/sets/dusk/draft.spz",
+          "there": true,
+          "bytes": 1,
+          "contentType": "model/x-spz"
+         },
+         "at": "2026-01-10T12:00:00.000Z",
+         "frames": 3,
+         "splats": 40000,
+         "approvedBy": null
+        }
+       ],
+       "meshes": [
+        {
+         "id": "draft",
+         "file": {
+          "path": "locations/harbour/sets/dusk/draft.glb",
+          "there": true,
+          "bytes": 1,
+          "contentType": "model/gltf-binary"
+         },
+         "from": "draft",
+         "at": "2026-01-10T13:00:00.000Z",
+         "texture": "baked",
+         "targetFaces": 20000
+        }
+       ],
+       "views": [
+        {
+         "id": "around",
+         "path": "locations/harbour/sets/dusk/views/around",
+         "at": "2026-01-10T11:00:00.000Z",
+         "along": "an orbit",
+         "width": 1280,
+         "height": 720,
+         "depth": true,
+         "stills": [
+          {
+           "path": "locations/harbour/sets/dusk/views/around/000001.jpg",
+           "there": true,
+           "bytes": 1,
+           "contentType": "image/jpeg"
+          }
+         ],
+         "plate": {
+          "path": "locations/harbour/sets/dusk/views/around/plate.mp4",
+          "there": true,
+          "bytes": 1,
+          "contentType": "video/mp4"
+         }
+        }
+       ],
+       "licence": {
+        "plan": "paid",
+        "commercialUse": true
+       },
+       "pending": [],
+       "problems": []
+      }
+     ],
+     "problems": []
+    }
+   ],
+   "problems": [],
+   "limits": []
+  }
+ ]
+}

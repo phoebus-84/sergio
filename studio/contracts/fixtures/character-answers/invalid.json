@@ -1,0 +1,15 @@
+[
+  {"name":"a character that does not say its level","definition":"CharacterList","base":0,"code":"required","patch":[{"op":"remove","path":"/characters/0/at"}]},
+  {"name":"a character hidden with no path to it","definition":"CharacterList","base":0,"code":"required","patch":[{"op":"remove","path":"/characters/0/hides/path"}]},
+  {"name":"a form of a medium there is not","definition":"CharacterList","base":0,"code":"enum","patch":[{"op":"replace","path":"/characters/0/forms/0/medium","value":"hologram"}]},
+  {"name":"a release in a state there is not","definition":"CharacterList","base":0,"code":"enum","patch":[{"op":"replace","path":"/characters/0/forms/0/releases/0/state","value":"changed"}]},
+  {"name":"a file that says where it is on the machine","definition":"CharacterList","base":0,"code":"additionalProperties","patch":[{"op":"add","path":"/characters/0/forms/0/releases/0/entry/absolute","value":"x"}]},
+  {"name":"a size of two sides","definition":"CharacterList","base":0,"code":"minItems","patch":[{"op":"remove","path":"/characters/0/forms/0/releases/0/record/size/2"}]},
+  {"name":"a ceiling with no name","definition":"CharacterList","base":1,"code":"enum","patch":[{"op":"replace","path":"/limits/0/what","value":"patience"}]},
+  {"name":"a ceiling that does not say how many it left out","definition":"CharacterList","base":1,"code":"required","patch":[{"op":"remove","path":"/limits/0/left"}]},
+  {"name":"a role with no state","definition":"CastRead","base":0,"code":"required","patch":[{"op":"remove","path":"/roles/0/state"}]},
+  {"name":"a role in a state there is not","definition":"CastRead","base":0,"code":"enum","patch":[{"op":"replace","path":"/roles/0/state","value":"fine"}]},
+  {"name":"a cast that does not say whether there is one","definition":"CastRead","base":1,"code":"required","patch":[{"op":"remove","path":"/exists"}]},
+  {"name":"a set with no list of its views","definition":"PlaceList","base":0,"code":"required","patch":[{"op":"remove","path":"/places/0/sets/0/views"}]},
+  {"name":"a problem of a kind there is not","definition":"PlaceList","base":0,"code":"enum","patch":[{"op":"add","path":"/problems/-","value":{"code":"odd","at":{"level":"film","channel":"tide"},"path":"x","message":"x"}}]}
+]

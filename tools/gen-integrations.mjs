@@ -16,7 +16,7 @@
 //   node tools/gen-integrations.mjs [--check] [--root=<checkout>]
 // ---------------------------------------------------------------------------
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -46,6 +46,11 @@ export function findIntegrations(root = ROOT) {
     if (pkg.name !== name) problems.push(`${where}/package.json: name must be ${name}, not ${JSON.stringify(pkg.name)}`);
     if (typeof pkg.version !== "string" || !SEMVER.test(pkg.version)) problems.push(`${where}/package.json: version must be semver`);
     found.push({ id: folder, name, path: where, version: pkg.version });
+  }
+  // One that has its code and not its package.json would be left out without a word.
+  const parent = join(root, "integrations");
+  for (const folder of existsSync(parent) ? readdirSync(parent) : []) {
+    if (existsSync(join(parent, folder, "src")) && !existsSync(join(parent, folder, "package.json"))) problems.push(`integrations/${folder}: it has its code in src/ and no package.json, so it is no integration`);
   }
   if (problems.length > 0) throw new Error(problems.join("\n"));
   return found;

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { analyzeAudio, place, quietestPoint, renderRecipe, scan, type Recipe } from "../src/index.js";
 import { duckExpression } from "../src/graph.js";
 import { framed, frequency, noise, pcm, rmsDb, tone, workdir } from "./helpers.js";
+import { onTestedFfmpeg } from "../../../tools/ffmpeg-version.mjs";
 
 let dir: string;
 beforeEach(() => { dir = workdir(); });
@@ -36,7 +37,7 @@ describe("placing clips", () => {
 });
 
 describe("rendering", () => {
-  it("joins the start of one take to the end of another, without a click", async () => {
+  it("joins the start of one take to the end of another, without a click", onTestedFfmpeg(async () => {
     tone(dir, "a.wav", 440, 2);
     tone(dir, "b.wav", 660, 2);
     const result = await render({ output: {}, tracks: [{ id: "voice", clips: [
@@ -49,9 +50,9 @@ describe("rendering", () => {
     expect(result.joins).toEqual([{ track: "voice", before: "a", after: "b", at: 1.47, click: false, jumpDb: expect.any(Number) }]);
     expect(Math.abs(result.joins[0]!.jumpDb!)).toBeLessThan(1);
     expect(result.concerns).toEqual([]);
-  });
+  }));
 
-  it("hears the click of a hard cut in the middle of a wave, and says where", async () => {
+  it("hears the click of a hard cut in the middle of a wave, and says where", onTestedFfmpeg(async () => {
     tone(dir, "a.wav", 440, 2, -6);
     const result = await render({ output: {}, tracks: [{ id: "voice", clips: [
       // Cut on the wave's crest (440 Hz: 1.000568 s is a quarter period past a zero), then start at a zero: a step of the full amplitude.
@@ -60,9 +61,9 @@ describe("rendering", () => {
     ] }] });
     expect(result.joins[0]!.click).toBe(true);
     expect(result.concerns.join("\n")).toMatch(/a click at 1\.001 s \(voice: a → b\): lengthen the crossfade/);
-  });
+  }));
 
-  it("applies a clip's gain, and an automation curve over it", async () => {
+  it("applies a clip's gain, and an automation curve over it", onTestedFfmpeg(async () => {
     tone(dir, "a.wav", 440, 3);
     const flat = await render({ output: {}, tracks: [{ id: "t", clips: [{ id: "a", source: "a.wav", at: 0 }] }] }, "flat.wav");
     const lower = await render({ output: {}, tracks: [{ id: "t", clips: [{ id: "a", source: "a.wav", at: 0, gain: -6 }] }] }, "lower.wav");
@@ -71,9 +72,9 @@ describe("rendering", () => {
     const early = rmsDb(pcm(ramp.path, 0, 0.02));
     const late = rmsDb(pcm(ramp.path, 1.5, 0.5));
     expect(early - late).toBeCloseTo(20, 0);
-  });
+  }));
 
-  it("layers tracks and ducks the bed under the voice by what it says", async () => {
+  it("layers tracks and ducks the bed under the voice by what it says", onTestedFfmpeg(async () => {
     tone(dir, "voice.wav", 880, 1);
     noise(dir, "bed.wav", 4);
     const tracks = (duck: boolean): Recipe["tracks"] => [
@@ -85,25 +86,25 @@ describe("rendering", () => {
     // The same bed, the same window: only the duck differs.
     expect(rmsDb(pcm(plain.path, 1.7, 0.6)) - rmsDb(pcm(ducked.path, 1.7, 0.6))).toBeCloseTo(12, 0);
     expect(rmsDb(pcm(plain.path, 0.2, 0.8)) - rmsDb(pcm(ducked.path, 0.2, 0.8))).toBeCloseTo(0, 0);
-  });
+  }));
 
-  it("brings the mix to its loudness with a gain, and keeps the true peak under the ceiling", async () => {
+  it("brings the mix to its loudness with a gain, and keeps the true peak under the ceiling", onTestedFfmpeg(async () => {
     tone(dir, "a.wav", 440, 4, -30);
     const result = await render({ output: {}, tracks: [{ id: "t", clips: [{ id: "a", source: "a.wav", at: 0 }] }], master: { loudness: -16, truePeak: -1 } });
     expect(result.loudness.integrated).toBeCloseTo(-16, 0);
     expect(result.loudness.truePeak).toBeLessThanOrEqual(-0.8);
     expect(result.normalization).toBe("gain");
-  });
+  }));
 
-  it("trims the head and the tail to the silence it keeps, and says by how much", async () => {
+  it("trims the head and the tail to the silence it keeps, and says by how much", onTestedFfmpeg(async () => {
     framed(dir, "f.wav", 1, 2, 1.5);
     const result = await render({ output: {}, tracks: [{ id: "t", clips: [{ id: "f", source: "f.wav", at: 0 }] }], master: { trim: { head: 0.1, tail: 0.25 }, fadeOut: 0.1 } });
     expect(result.headTrim).toBeCloseTo(0.9, 1);
     expect(result.durationSeconds).toBeCloseTo(2.35, 1);
     expect(result.placements[0]!.start).toBeCloseTo(-0.9, 1);
-  });
+  }));
 
-  it("holds the true peak with a limiter when the gain alone would pass it, and says so", async () => {
+  it("holds the true peak with a limiter when the gain alone would pass it, and says so", onTestedFfmpeg(async () => {
     // A spiky signal: loud peaks, low average.
     tone(dir, "a.wav", 440, 4, -40);
     tone(dir, "spike.wav", 2000, 0.02, -6);
@@ -111,9 +112,9 @@ describe("rendering", () => {
     expect(result.normalization).toBe("gain+limiter");
     expect(result.loudness.truePeak).toBeLessThanOrEqual(-0.5);
     expect(result.concerns.join("\n")).toContain("needed a limiter");
-  });
+  }));
 
-  it("makes the same file from the same recipe", async () => {
+  it("makes the same file from the same recipe", onTestedFfmpeg(async () => {
     tone(dir, "a.wav", 440, 2);
     noise(dir, "n.wav", 2);
     const recipe: Recipe = { output: {}, tracks: [
@@ -121,7 +122,7 @@ describe("rendering", () => {
       { id: "n", gain: -10, clips: [{ id: "n", source: "n.wav", at: 0.5 }] },
     ], master: { loudness: -20 } };
     expect((await render(recipe, "one.flac")).sha256).toBe((await render(recipe, "two.flac")).sha256);
-  });
+  }));
 
   it("refuses a source outside its root and a format it does not write", async () => {
     tone(dir, "a.wav", 440, 1);

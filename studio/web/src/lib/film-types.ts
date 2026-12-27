@@ -8,9 +8,13 @@
 
 import { unitName } from "@studio/contracts/src/unit-title.mjs";
 import type { FilmManifest, ManifestProblem, SceneManifest, ShotManifest } from "@studio/contracts/src/film.mjs";
+import type { FootageRefused } from "@studio/contracts/bindings/ts/footage-answers.ts";
 import type { CutProblem, CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
 
 export type { FilmManifest, SceneManifest, ShotManifest, ManifestProblem, CutTimeline, CutProblem };
+
+/** A file that was not brought in, and where it is on this machine, as it was asked. */
+export type NotBroughtIn = FootageRefused & { path: string };
 
 export type FilmLevel = "film" | "scene" | "shot";
 

@@ -41,6 +41,7 @@ async function page() {
   return loaded;
 }
 
+let manager: { unavailable: string | null };
 let dir: string;
 let base: string;
 let token: string;
@@ -65,7 +66,7 @@ beforeAll(async () => {
   config.logging.level = "silent";
   token = resolveToken(config.token);
   gateway = await createGateway(config, token, undefined, {
-    agent: ({ libraryRoot, bus }: { libraryRoot: string; bus: unknown }) => new ClaudeSessionManager({ libraryRoot, bus, repoRoot: "/repo", queryFn: query, env: {} }),
+    agent: ({ libraryRoot, bus }: { libraryRoot: string; bus: unknown }) => (manager = new ClaudeSessionManager({ libraryRoot, bus, repoRoot: "/repo", queryFn: query, env: {} })),
   });
   base = (await gateway.start()).replace(/\/$/, "");
 }, 60_000);
@@ -182,9 +183,41 @@ test("a server's error whose work may have begun keeps the key; a refusal that s
   expect((await agent.steer("Broke.", about()))?.text).toMatch(/will not have it twice/);
   expect(agent.unanswered(ONE)).toHaveLength(1);
   agent.forget(agent.unanswered(ONE)[0]!.key);
-  next = [() => Response.json({ error: "AGENT_NOT_WIRED", message: "log in", correlationId: "c" }, { status: 503 })];
+  next = [() => Response.json({ error: "AGENT_NOT_WIRED", message: "log in", correlationId: "c", details: { requestKey: "freed" } }, { status: 503 })];
   expect(await agent.steer("Broke.", about())).toEqual({ kind: "unavailable", text: "log in" });
   expect(agent.unanswered(ONE)).toEqual([]);
+
+  // The gateway's own word that it holds the key: sent again it gives the same error, so it is not offered.
+  next = [() => Response.json({ error: "INTERNAL", message: "broke", correlationId: "c", details: { requestKey: "kept" } }, { status: 500 })];
+  expect((await agent.steer("Held here.", about()))?.text).toMatch(/not known whether Claude has this message/);
+  expect(agent.unanswered(ONE)).toMatchObject([{ state: "unknown" }]);
+  agent.forget(agent.unanswered(ONE)[0]!.key);
+});
+
+test("a refusal before the key is looked at does not lose the key of a message whose answer was lost", async () => {
+  const { agent } = await page();
+  const unauthorized = () => Response.json({ error: "UNAUTHORIZED", message: "who?", correlationId: "c", details: { requestKey: "not-taken" } }, { status: 401 });
+  next = ["lose", unauthorized];
+  await agent.steer("Signed out.", about());
+  expect(await agent.steer("Signed out.", about())).toEqual({ kind: "error", text: "who?" });
+  expect((await agent.steer("Signed out.", about()))?.kind).toBe("working");
+  await times("Signed out.", 1);
+  next = [unauthorized];
+  await agent.steer("Never looked at.", about());
+  expect(agent.unanswered(ONE)).toEqual([]);
+});
+
+test("one the gateway refused, its answer lost, and let go: said as never had, and sent by the explicit act", async () => {
+  const { agent } = await page();
+  manager.unavailable = "Log in first.";
+  next = ["lose"];
+  await agent.steer("Let go.", about());
+  manager.unavailable = null;
+  expect((await agent.steer("Let go.", about()))?.text).toMatch(/Claude never had this message/);
+  await times("Let go.", 0);
+  expect(agent.unanswered(ONE)).toMatchObject([{ state: "not-begun" }]);
+  await agent.sendAsNew(agent.unanswered(ONE)[0]!.key);
+  await times("Let go.", 1);
 });
 
 test("twenty presses, and Enter held down, are one message", async () => {

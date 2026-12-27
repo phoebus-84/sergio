@@ -11,7 +11,10 @@ import { readFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
+import { specsWithoutWords } from "./infographic-words.mjs";
 import { checkRequirements, resolveBinary } from "./requirements.mjs";
+import { olderThanTested, versionLine } from "./ffmpeg-version.mjs";
+import { FFMPEG_VARIABLES, FFPROBE_VARIABLES, ffmpegOf, ffprobeOf } from "../packages/media-input/src/programs.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -84,11 +87,23 @@ async function meaningModel() {
   }
 }
 
+/** FFmpeg or FFprobe, the one the engine starts: its version, and whether it is older than the one the engine is tested with. */
+function mediaProgram(programOf, [variable]) {
+  let program;
+  try {
+    program = programOf();
+  } catch (error) {
+    return { detail: null, required: false, missing: error.message }; // a relative path, which the engine refuses
+  }
+  const detail = versionLine(program);
+  return { detail, required: false, older: olderThanTested(detail), missing: `${program} not found: install FFmpeg, or name the program in ${variable}` };
+}
+
 const checks = [
   { name: "node", detail: probe("node"), required: true },
   { name: "bun", detail: probe("bun"), required: true },
-  { name: "ffmpeg", detail: probe("ffmpeg", ["-version"]), required: false },
-  { name: "ffprobe", detail: probe("ffprobe", ["-version"]), required: false },
+  { name: "ffmpeg", ...mediaProgram(ffmpegOf, FFMPEG_VARIABLES) },
+  { name: "ffprobe", ...mediaProgram(ffprobeOf, FFPROBE_VARIABLES) },
   { name: "python3", detail: probe("python3"), required: false },
   { name: "blender", detail: probe("blender"), required: false },
   {
@@ -115,7 +130,7 @@ console.log(`\nProfile: ${composed.profile}\n`);
 console.log("Toolchain:");
 let fatal = 0;
 for (const c of checks) {
-  if (c.detail) console.log(`  ✓ ${c.name.padEnd(10)} ${c.detail}`);
+  if (c.detail) console.log(`  ${c.older ? "!" : "✓"} ${c.name.padEnd(10)} ${c.detail}${c.older ? `\n${" ".repeat(15)}${c.older}` : ""}`);
   else {
     console.log(`  ${c.required ? "✗" : "!"} ${c.name.padEnd(10)} ${c.missing ?? "not found"}`);
     if (c.required) fatal++;
@@ -145,6 +160,16 @@ if (shells?.isAsked()) {
   const { aliases, failed } = started ? shells.aliasedAway() : shells.aliasesWritten();
   if (failed) console.log(`  ! your shell did not say its aliases: ${failed}. Look with \`alias ls\` in a terminal`);
   for (const line of shells.aliasWarnings(aliases)) console.log(`  ! ${line}`);
+}
+
+// The library's infographic specs that were drawn with words no spec says any more.
+const library = process.env.AVG_LIBRARY_ROOT ?? [join(resolve(studio), "library"), join(ROOT, "library")].find((dir) => existsSync(dir));
+if (library && existsSync(library)) {
+  const { specs, unread } = specsWithoutWords(library);
+  if (specs.length || unread.length) console.log(`\nInfographic specs in ${library}:`);
+  for (const spec of specs) console.log(`  ! ${spec.path}: ${spec.scenes.map((s) => `scene "${s.id}" (${s.template}) says no \`${s.field}\``).join(", ")}`);
+  if (specs.length) console.log("  Rendered again, these scenes lose words they were drawn with up to 0.11.0: packages/infographics/README.md says how to put them in the spec.");
+  for (const path of unread) console.log(`  ! ${path === "." ? "that folder" : path} could not be read: whether it is or holds such a spec is not known`);
 }
 
 console.log("\nCapabilities:");

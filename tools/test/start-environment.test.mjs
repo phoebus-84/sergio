@@ -123,6 +123,7 @@ const ENVIRONMENT_ALONE = {
     "AVG_JOB_SHELL", "AVG_PI_COMMAND", "AVG_RENDER_SSH", "AVG_TAILSCALE", "BLENDER_BIN", "CLAUDECODE", "FFMPEG_BIN", "FFMPEG_PATH", "FFPROBE_BIN", "FFPROBE_PATH", "QA_FFMPEG", "QA_FFPROBE",
     "STRUDEL_CHROME_PATH", "PATH", "PROGRAMFILES", "PROGRAMW6432", "SYSTEMROOT",
   ],
+  "the unit an agent the gateway starts works on, and whether it listens to its events, which the gateway says": ["AVG_AGENT_UNIT", "AVG_GATEWAY_EVENTS"],
   "how long an agent may hold a stage, which a person says to the gateway and to vpr": ["AVG_CLAIM_TTL_MS", "AVG_AGENT_CLAIM_MAX_TTL_MS"],
   "read by no tool: @av/fal-media's own configuration": ["FAL_DEFAULT_TIMEOUT_MS", "FAL_MAX_RETRIES"],
   "not a setting: a variable of a pod's, a test's own, a word of a sentence, a name left out": ["AV_CREATE", "SLOW_FOLDER", "SLOW_MS", "X", "_OPERATORKEYFILE"],
@@ -170,6 +171,14 @@ const RUNTIMES = {
   "packages/start-environment/src/runtime.mjs": "the place itself",
   "studio/gateway/src/runtime/client.ts": "npx, for a cliPath that is TypeScript, which a test names: the gateway's own is the built one, started with ownRuntime",
   "studio/contracts/scripts/moves-trial.mjs": "a developer's trial, in the folder they are in",
+  // Threads: each is of the process it is in, with the environment that has, and bun reads no settings again for one.
+  "packages/archive-media/src/draw-child.mjs": "a thread, of the program itself",
+  "packages/media-index/src/media-index.ts": "a thread, of a text of the module's own",
+  "packages/media-index/src/siglip-process.ts": "a thread, of a text of the module's own",
+  "packages/remotion-composer/src/bundle-cache.ts": "a thread, of a file of the package",
+  "studio/agent/mcp/apart-child.mjs": "a thread, of a file beside it",
+  "studio/cast/src/record-reader.ts": "a thread, of a file beside it",
+  "studio/contracts/src/look-threads.mjs": "a thread, of a file beside it",
   "tools/gen-integrations.mjs": "a developer's, started in this repository",
   "tools/package-engine.mjs": "copies this Node into a package, and installs in the folder it made",
   "tools/plugin.mjs": "names the Node of the plugin's hooks, which reads nothing of a folder",
@@ -178,16 +187,20 @@ const RUNTIMES = {
 /**
  * Whether a source starts a runtime by itself, or names the one this process is
  * run by: `execPath`, `argv0`, `process.argv[0]`; `fork`, under another name too;
- * `Bun.spawn`; and a runtime's name as the program of a call, or as the first
+ * `Bun.spawn`; a thread (`new Worker`, or `Worker` under another name, taken from
+ * a module as it is loaded, or extended), which is the runtime again with options
+ * of its own; and a runtime's name as the program of a call, or as the first
  * word of a line for a shell, after `env` or not. It does not see a program held
  * in a variable (`argv[0]` of a list called so among them), a name put together,
  * a line of a shell that does something else first, npm or a package's own
- * script, nor what a library starts: those are read by whoever reviews the change.
+ * script, a thread begun by `Reflect.construct` or by a class handed on in a
+ * variable, nor what a library starts: those are read by whoever reviews the change.
  */
 const startsARuntime = (text) => {
   const program = String.raw`(?:/usr/bin/)?(?:env\s+(?:-\S+\s+)*)?(?:node|bun|bunx|npx|tsx)(?=["'\`\s])`;
   const call = String.raw`\b(?:spawn|spawnSync|execFile|execFileSync|execFileAsync|execSync|run|exec|exec[A-Z]\w*)\(\s*`;
   return /\bexecPath\b|\bargv0\b|\bprocess\.argv(?:\?\.)?\[\s*0\s*\]|\bfork\s*(?:\(|as\b|:|,[^)]*\}\s*(?:=|from))|\{[^{}]*\bfork\b[^{}]*\}\s*(?:=|from)|\bBun\s*(?:\?\.|\.)\s*(?:spawn|spawnSync|\$)/.test(text)
+    || /\bnew\s+(?:\w+\s*\.\s*)*Worker\s*(?:<[^()]*>)?\s*\(|\bWorker\s+as\b|\{[^{}]*\bWorker\b[^{}]*\}\s*=|\)\s*\.\s*Worker\b|\bextends\s+(?:\w+\s*\.\s*)*Worker\b/.test(text)
     || new RegExp(`${call}["'\`]${program}`).test(text)
     || new RegExp(`${call}["'\`](?:/usr/bin/)?env["'\`]\\s*,\\s*\\[\\s*["'\`]${program}`).test(text)
     || new RegExp(`${call}["'\`](?:/bin/)?(?:sh|bash)["'\`]\\s*,\\s*\\[\\s*["'\`]-c["'\`]\\s*,\\s*["'\`]${program}`).test(text);
@@ -197,10 +210,12 @@ test("it sees a runtime however it is started, but in what it says it does not",
   for (const text of [
     "spawn(process.execPath, [a])", "const { execPath } = process", "spawn(process.argv0, [])", "spawn(process.argv[0], [])", "const [p] = [process.argv[ 0 ]]",
     "fork(file)", 'import { fork } from "node:child_process"', 'import { spawn, fork as start } from "node:child_process"', "const { fork: start } = childProcess", "childProcess.fork(file)",
-    "Bun.spawn([a])", "Bun.spawnSync({ cmd })", "Bun.$`x`", 'spawn("node", [a])', 'execFile("bun", [a])', 'exec("node x.mjs")', "execSync(`npx tsx ${file}`)", 'spawn("env", ["node", a])', 'spawn("/usr/bin/env", ["bun", a])',
+    "Bun.spawn([a])", "Bun.spawnSync({ cmd })", "Bun.$`x`", "new Worker(file)", "new Worker(`${code}`, { eval: true })", "new threads.Worker(new URL(a))",
+    "new Worker<string>(file)", "new Worker<Map<string, number>>(file)", 'import { Worker as Thread } from "node:worker_threads"', 'const { Worker } = await import("node:worker_threads")', 'const { isMainThread, Worker: Thread } = await import("node:worker_threads")',
+    'new (await import("node:worker_threads")).Worker(file)', 'const Thread = (await import("node:worker_threads")).Worker', "class Apart extends Worker {}", 'spawn("node", [a])', 'execFile("bun", [a])', 'exec("node x.mjs")', "execSync(`npx tsx ${file}`)", 'spawn("env", ["node", a])', 'spawn("/usr/bin/env", ["bun", a])',
     'spawn("sh", ["-c", "node x"])', 'execSync("env bun x")', 'execFileAsync("tsx", [a])',
   ]) assert.ok(startsARuntime(text), text);
-  for (const text of ['spawn("git", ["node"])', "process.argv.slice(2)", 'const args = process.argv[2]', 'exec("nodemon-like x")', 'spawn("ffmpeg", args)', "a forked path", 'import { spawn } from "node:child_process"']) assert.ok(!startsARuntime(text), text);
+  for (const text of ['spawn("git", ["node"])', "process.argv.slice(2)", 'const args = process.argv[2]', 'exec("nodemon-like x")', 'spawn("ffmpeg", args)', "a forked path", 'import { Worker } from "node:worker_threads"', "new WorkerPool(2)", "the TTS Worker (local)", "class Pool extends WorkerPool {}", 'import { spawn } from "node:child_process"']) assert.ok(!startsARuntime(text), text);
 });
 
 test("a runtime of the engine's own is started with ownRuntime, so that nothing of a folder decides what it runs", () => {

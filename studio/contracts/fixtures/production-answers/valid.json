@@ -19,6 +19,9 @@
             },
             "dependenciesMet": true,
             "state": "completed",
+            "acceptance": {
+              "by": "nobody"
+            },
             "dependsOn": [],
             "produces": [
               "brief"
@@ -42,6 +45,9 @@
             },
             "dependenciesMet": true,
             "state": "awaiting_review",
+            "acceptance": {
+              "by": "person"
+            },
             "stateReason": "script waits for its review",
             "stateReasonCode": "review",
             "claimKind": "rerun",
@@ -82,6 +88,9 @@
             },
             "dependenciesMet": true,
             "state": "running",
+            "acceptance": {
+              "by": "nobody"
+            },
             "attended": true,
             "dependsOn": [
               "script"
@@ -101,6 +110,9 @@
             },
             "dependenciesMet": false,
             "state": "pending",
+            "acceptance": {
+              "by": "nobody"
+            },
             "stateReason": "waits for art-direction",
             "stateReasonCode": "dependencies",
             "claimKind": "first",
@@ -131,6 +143,9 @@
             },
             "dependenciesMet": true,
             "state": "stale",
+            "acceptance": {
+              "by": "files"
+            },
             "stateReason": "the brief changed after the script was written",
             "dependsOn": [],
             "produces": [
@@ -165,6 +180,9 @@
             },
             "dependenciesMet": true,
             "state": "stale",
+            "acceptance": {
+              "by": "files"
+            },
             "stateReason": "the brief changed after the script was written",
             "dependsOn": [],
             "produces": [
@@ -365,6 +383,9 @@
       },
       "dependenciesMet": true,
       "state": "completed",
+      "acceptance": {
+        "by": "nobody"
+      },
       "dependsOn": [],
       "produces": [
         "brief"
@@ -388,6 +409,9 @@
       },
       "dependenciesMet": true,
       "state": "awaiting_review",
+      "acceptance": {
+        "by": "person"
+      },
       "stateReason": "script waits for its review",
       "stateReasonCode": "review",
       "claimKind": "rerun",
@@ -428,6 +452,9 @@
       },
       "dependenciesMet": true,
       "state": "running",
+      "acceptance": {
+        "by": "nobody"
+      },
       "attended": true,
       "dependsOn": [
         "script"
@@ -447,6 +474,9 @@
       },
       "dependenciesMet": false,
       "state": "pending",
+      "acceptance": {
+        "by": "nobody"
+      },
       "stateReason": "waits for art-direction",
       "stateReasonCode": "dependencies",
       "claimKind": "first",
@@ -468,6 +498,9 @@
       },
       "dependenciesMet": true,
       "state": "stale",
+      "acceptance": {
+        "by": "nobody"
+      },
       "stateReason": "the brief changed after the script was written",
       "dependsOn": [],
       "produces": [
@@ -487,6 +520,9 @@
       },
       "dependenciesMet": true,
       "state": "stale",
+      "acceptance": {
+        "by": "nobody"
+      },
       "stateReason": "\"illustrations\" is stale: an upstream stage changed after it ran",
       "stateReasonCode": "stale",
       "claimKind": "rerun",
@@ -511,6 +547,9 @@
       },
       "dependenciesMet": true,
       "state": "blocked",
+      "acceptance": {
+        "by": "nobody"
+      },
       "stateReason": "\"compose\" cannot run: \"illustrations\" is stale: an upstream stage changed after it ran; run \"illustrations\" again first",
       "stateReasonCode": "stale-upstream",
       "claimKind": "first",
@@ -532,6 +571,9 @@
       },
       "dependenciesMet": true,
       "state": "awaiting_review",
+      "acceptance": {
+        "by": "person"
+      },
       "stateReason": "\"spec\" changed since it was approved: it is to be read again",
       "stateReasonCode": "review",
       "review": {
@@ -564,6 +606,9 @@
       },
       "dependenciesMet": true,
       "state": "awaiting_review",
+      "acceptance": {
+        "by": "person"
+      },
       "stateReason": "\"spec\" was sent back: Shorter.",
       "stateReasonCode": "review",
       "review": {
@@ -605,6 +650,137 @@
         ],
         "message": "the spec of sample/poetry/morning was sent back (\"Shorter.\"), so nothing is built from it"
       }
+    },
+    {
+      "stageId": "illustrations",
+      "name": "Illustrations",
+      "status": "pending",
+      "attempts": 0,
+      "outputArtifacts": [],
+      "lease": {
+        "state": "none"
+      },
+      "dependenciesMet": true,
+      "state": "blocked",
+      "acceptance": {
+        "by": "nobody"
+      },
+      "dependsOn": [],
+      "produces": [
+        "brief"
+      ],
+      "stateReason": "budget refused \"illustrations\": the channel's settings cannot be read",
+      "stateReasonCode": "budget",
+      "budgetRefusal": {
+        "code": "BUDGET_UNREADABLE",
+        "level": "channel",
+        "file": "acme/settings.yaml"
+      },
+      "claimKind": "first"
+    },
+    {
+      "stageId": "spec",
+      "name": "Episode Spec",
+      "status": "completed",
+      "attempts": 0,
+      "outputArtifacts": [],
+      "lease": {
+        "state": "none"
+      },
+      "dependenciesMet": true,
+      "state": "awaiting_review",
+      "acceptance": {
+        "by": "person"
+      },
+      "stateReason": "\"spec\" changed since it was approved: it is to be read again",
+      "stateReasonCode": "review",
+      "review": {
+        "state": "unverifiable",
+        "reviewOf": "0:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "files": [
+          {
+            "path": "episode-spec.json",
+            "revision": "cccccccccccccccc"
+          }
+        ],
+        "decision": "approved",
+        "at": "2026-12-10T10:01:00.000Z",
+        "origin": "human",
+        "reason": "has a decision that cannot be verified: this reader holds no operator key",
+        "reasonCode": "no-operator-key",
+        "detail": "this reader holds no operator key"
+      },
+      "dependsOn": [],
+      "produces": [
+        "episode-spec.json"
+      ]
+    },
+    {
+      "stageId": "check",
+      "name": "Series Check",
+      "status": "pending",
+      "attempts": 0,
+      "outputArtifacts": [],
+      "lease": {
+        "state": "none"
+      },
+      "dependenciesMet": false,
+      "state": "pending",
+      "stateReason": "waiting on timeline",
+      "acceptance": {
+        "by": "rule",
+        "rule": "a-template@1.0.0"
+      },
+      "dependsOn": [
+        "timeline"
+      ],
+      "produces": [
+        "series-check.json"
+      ]
+    },
+    {
+      "stageId": "sheet",
+      "name": "Layout Sheet",
+      "status": "pending",
+      "attempts": 0,
+      "outputArtifacts": [],
+      "lease": {
+        "state": "none"
+      },
+      "dependenciesMet": false,
+      "state": "pending",
+      "stateReason": "waiting on check",
+      "acceptance": {
+        "by": "agent"
+      },
+      "dependsOn": [
+        "check"
+      ],
+      "produces": [
+        "layout-sheet.json"
+      ]
+    },
+    {
+      "stageId": "check",
+      "name": "Series Check",
+      "status": "pending",
+      "attempts": 0,
+      "outputArtifacts": [],
+      "lease": {
+        "state": "none"
+      },
+      "dependenciesMet": false,
+      "state": "pending",
+      "stateReason": "waiting on timeline",
+      "acceptance": {
+        "by": "unknown"
+      },
+      "dependsOn": [
+        "timeline"
+      ],
+      "produces": [
+        "series-check.json"
+      ]
     }
   ],
   "StageOutcome": [
@@ -676,6 +852,34 @@
       "reasonCode": "spec-sent-back",
       "outputs": [],
       "durationMs": 3
+    },
+    {
+      "stageId": "illustrations",
+      "status": "blocked",
+      "reason": "budget refused \"illustrations\": it is used up",
+      "reasonCode": "budget",
+      "budgetRefusal": {
+        "code": "BUDGET_EXHAUSTED"
+      },
+      "outputs": [],
+      "durationMs": 3
+    },
+    {
+      "stageId": "render",
+      "status": "failed",
+      "reason": "the headless Chrome that videos are drawn with is not on this machine",
+      "reasonCode": "no-browser",
+      "outputs": [],
+      "attemptNumber": 1,
+      "durationMs": 3
+    },
+    {
+      "stageId": "spec",
+      "status": "blocked",
+      "reason": "\"spec\" is held by a run; try again when it finishes",
+      "reasonCode": "stage-held",
+      "outputs": [],
+      "durationMs": 2
     }
   ],
   "StageTakesReport": [
@@ -859,6 +1063,57 @@
         "pva_compose_videos"
       ],
       "message": "the spec of sample/poetry/morning was sent back (\"Shorter.\"), so nothing is built from it"
+    },
+    {
+      "code": "spec-sent-back",
+      "unit": "sample/poetry/morning",
+      "stage": "spec",
+      "origin": "human",
+      "at": "2026-12-10T10:01:00.000Z",
+      "note": "Shorter.",
+      "stages": [
+        "timeline",
+        "check",
+        "sheet",
+        "render"
+      ],
+      "tools": [
+        "pva_build_timeline",
+        "pva_layout_sheet",
+        "pva_compose_video",
+        "pva_compose_videos"
+      ],
+      "message": "the spec of sample/poetry/morning was sent back (\"Shorter.\"), so nothing is built from it",
+      "reviewOf": "0:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "lapsed": {
+        "why": "unverified"
+      }
+    },
+    {
+      "code": "spec-sent-back",
+      "unit": "sample/poetry/morning",
+      "stage": "spec",
+      "origin": "human",
+      "at": "2026-12-10T10:01:00.000Z",
+      "note": "Shorter.",
+      "stages": [
+        "timeline",
+        "check",
+        "sheet",
+        "render"
+      ],
+      "tools": [
+        "pva_build_timeline",
+        "pva_layout_sheet",
+        "pva_compose_video",
+        "pva_compose_videos"
+      ],
+      "message": "the spec of sample/poetry/morning was sent back (\"Shorter.\"), so nothing is built from it",
+      "reviewOf": "0:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "lapsed": {
+        "why": "renamed",
+        "as": "sample/poetry/dawn"
+      }
     }
   ]
 }

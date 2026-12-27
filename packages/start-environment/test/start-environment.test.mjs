@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { ENV_FILES, FILE_NAMES, folderProblem, isAddress, mayBeInAFile, foreignIn, namesIn, OPEN_ADDRESSES, ownAddress, shownAddress, shownIn, StartFolderError } from "../src/index.mjs";
+import { ENV_FILES, FILE_NAMES, folderProblem, isAddress, mayBeInAFile, foreignIn, namesIn, OPEN_ADDRESSES, ownAddress, shownAddress, shownIn, StartFolderError, folderWarning, otherCaseIn } from "../src/index.mjs";
 import { ask, bun, dice, folder } from "./bun.mjs";
 import { made, NOT_PLAIN } from "./not-plain.mjs";
 
@@ -18,6 +18,19 @@ const FOREIGN = [
 test("a file may name what is listed, in any case, and nothing else", () => {
   for (const [name] of FILE_NAMES) assert.ok(mayBeInAFile(name) && mayBeInAFile(name.toLowerCase()), name);
   for (const name of [...FOREIGN, "FAL_KEY_2", "MY_FAL_KEY", ""]) assert.ok(!mayBeInAFile(name), name);
+});
+
+test("a name written in other letters is said, with how it is written, and never its value", (t) => {
+  for (const [name] of FILE_NAMES) {
+    assert.deepEqual(otherCaseIn(`${name}=made-up\n`), [], name);
+    assert.deepEqual(otherCaseIn(`# ${name.toLowerCase()}=made-up\n${name.toLowerCase()}=made-up\n`), [{ name: name.toLowerCase(), written: name.toUpperCase() }]);
+  }
+  const dir = folder(t, { ".env": "FAL_KEY=made-up\nFal_Api_Key=made-up\nexport pexels_api_key=made-up\n" });
+  assert.equal(folderProblem(dir), null);
+  assert.equal(folderWarning(dir), `${join(dir, ".env")} names Fal_Api_Key, which is read only as FAL_API_KEY: in other letters nothing takes it. Write it FAL_API_KEY. ` +
+    `${join(dir, ".env")} names pexels_api_key, which is read only as PEXELS_API_KEY: in other letters nothing takes it. Write it PEXELS_API_KEY`);
+  assert.equal(folderWarning(folder(t, { ".env": "FAL_KEY=made-up\nRunpod_Api_Key=made-up\nRUNPOD_API_KEY=made-up\n" })), null);
+  assert.equal(folderWarning(folder(t)), null);
 });
 
 test("an address is known by the shape of its name", () => {

@@ -1,11 +1,12 @@
 /**
  * FFmpeg/ffprobe discovery and version parsing.
  *
- * Searches PATH for ffmpeg, then finds ffprobe alongside it.
+ * They are the ones the engine starts (@av/media-input/programs): by the
+ * path the environment names, else found on the PATH.
  * Parses `ffmpeg -version`, `ffmpeg -codecs`, and `ffmpeg -filters`.
  */
 
-import { join, normalize } from "node:path";
+import { ffmpegOf, ffprobeOf } from "@av/media-input/programs";
 import { getSpawn } from "./process-factory.js";
 import type {
   CodecCapability,
@@ -18,21 +19,14 @@ import type {
 import { FfmpegNotFoundError } from "./types.js";
 import { runProcess } from "./process-runner.js";
 
-const FFMPEG_BIN = process.platform === "win32" ? "ffmpeg.EXE" : "ffmpeg";
-const FFPROBE_BIN = process.platform === "win32" ? "ffprobe.EXE" : "ffprobe";
-
 /**
- * Discover ffmpeg (and sibling ffprobe) by searching PATH.
- * Returns null if not found.
+ * Discover the ffmpeg and the ffprobe the engine starts.
+ * Returns null when there is no ffmpeg.
  */
 export async function discoverFfmpeg(): Promise<FfmpegInfo | null> {
-  const ffmpegPath = await findOnPath(FFMPEG_BIN);
+  const ffmpegPath = await whereIs(ffmpegOf());
   if (!ffmpegPath) return null;
-
-  const dir = normalize(join(ffmpegPath, ".."));
-  const ffprobePath = join(dir, FFPROBE_BIN);
-
-  return buildFfmpegInfo(ffmpegPath, ffprobePath);
+  return buildFfmpegInfo(ffmpegPath, (await whereIs(ffprobeOf())) ?? ffprobeOf());
 }
 
 /**
@@ -195,21 +189,19 @@ function parseFilterLine(line: string): FilterEntry | null {
 }
 
 /**
- * Search for a binary on PATH using `which`/`where` semantics.
- * Returns absolute path or null.
+ * Where a program is: a path is that path, and a name is searched for on the
+ * PATH, with `which`/`where` semantics. Null when it is not there.
  */
-async function findOnPath(bin: string): Promise<string | null> {
-  // On all platforms, `command -v` gives the path
-  const result = await tryRun(
-    process.platform === "win32" ? "cmd" : "/bin/sh",
-    process.platform === "win32"
-      ? ["/c", `where ${bin}`]
-      : ["-c", `command -v ${bin}`],
-  );
+async function whereIs(bin: string): Promise<string | null> {
+  if (/[\\/]/.test(bin)) return bin;
+  // The name is an argument, never a part of the shell's line: the environment may give it.
+  const result = await (process.platform === "win32"
+    ? tryRun("where", [bin])
+    : tryRun("/bin/sh", ["-c", 'command -v -- "$1"', "sh", bin]));
   if (!result) return null;
 
   const firstLine = result.trim().split("\n")[0].trim();
-  if (!firstLine || firstLine.startsWith("where ")) return null;
+  if (!firstLine) return null;
 
   // `command -v` is authoritative; skip fs.access to allow testing with fakes
   return firstLine;

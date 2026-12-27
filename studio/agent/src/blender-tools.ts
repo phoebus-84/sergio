@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { mkdir, realpath, readFile, stat } from "node:fs/promises";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { ffmpegOf } from "@av/media-input/programs";
 import { runBlender, probe } from "@av/blender";
 import { searchAssets, assetFiles, downloadAsset } from "@av/blender/poly-haven";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
@@ -14,6 +15,7 @@ import { resolveConfig } from "./config.js";
 import { guardEpisodePath, PATH_LINK_ESCAPE } from "./trust-guards.js";
 import { blenderApprovalAnswer, blenderKey, MACHINE_PARAM, placeBlender, placeLines, renderFrames, runBlenderBatch, type BlenderJobSpec } from "./blender-place.js";
 import { APPROVED_USD_PARAM } from "./rented.js";
+import { guardWorkspacePath, WORKSPACE_PARAMS, workspaceOf, type WorkspaceParams } from "./workspace-target.js";
 import { jsonText, putInUnit, stagedFiles, withStaging, type Output } from "./unit-writes.js";
 
 const identity = {
@@ -73,20 +75,35 @@ async function requireComposition(capability: string): Promise<void> {
 }
 export async function blenderCapabilityStatus(): Promise<Record<string, { available: boolean; detail: string }>> {
   const health = probe();
-  const ffmpeg = spawnSync(process.env.FFMPEG_BIN ?? "ffmpeg", ["-version"], { timeout: 5000, stdio: "ignore" });
-  const encodingReady = !ffmpeg.error && ffmpeg.status === 0;
+  let noEncoding: string | null = null;
+  try {
+    const ffmpeg = spawnSync(ffmpegOf(), ["-version"], { timeout: 5000, stdio: "ignore" });
+    if (ffmpeg.error || ffmpeg.status !== 0) noEncoding = "FFmpeg unavailable for animation encoding";
+  } catch (error) {
+    noEncoding = (error as Error).message;
+  }
   const result: Record<string, { available: boolean; detail: string }> = {};
   for (const capability of ["scene.create", "scene.render"]) {
     try {
       await requireComposition(capability);
-      result[capability] = capability === "scene.render" && !encodingReady
-        ? { available: false, detail: `${health.detail}; FFmpeg unavailable for animation encoding` }
+      result[capability] = capability === "scene.render" && noEncoding
+        ? { available: false, detail: `${health.detail}; ${noEncoding}` }
         : health;
     } catch (err) {
       result[capability] = { available: false, detail: err instanceof Error ? err.message : String(err) };
     }
   }
   return result;
+}
+/** A new folder for a download, in an episode or in a channel's source; an error saying what to give when the names are of neither. */
+async function downloadDir(params: WorkspaceParams): Promise<string> {
+  const { libraryRoot } = await resolveConfig();
+  const unit = workspaceOf(libraryRoot, params);
+  const made = `assets/blender/downloads/${randomUUID()}`;
+  if (unit.kind === "episode") return blenderEpisodePath(libraryRoot, unit, made);
+  const guard = await guardWorkspacePath(libraryRoot, unit, made);
+  if (!guard.allowed) throw new Error(guard.reason);
+  return guard.resolved!;
 }
 async function attempt(ref: Episode, scene: string) {
   if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(scene)) throw new Error("Invalid sceneId");
@@ -259,8 +276,8 @@ export function registerBlenderTools(pi: ExtensionAPI): void {
   });
   pi.registerTool({
     name: "pva_poly_haven", label: "Poly Haven assets",
-    description: "Search CC0 Poly Haven assets, list explicit file/resolution keys, or download one selected file with checksum/provenance and byte budget. Models may need separate dependencies; does not install add-ons or run downloaded code. Output is limited to 100 file entries.",
-    parameters: Type.Object({ ...identity,
+    description: "Search CC0 Poly Haven assets, list explicit file/resolution keys, or download one selected file with checksum/provenance and byte budget. Models may need separate dependencies; does not install add-ons or run downloaded code. Output is limited to 100 file entries. A download goes in an episode (series and episode) or in a channel's source (source).",
+    parameters: Type.Object({ ...WORKSPACE_PARAMS,
       action: StringEnum(["search", "files", "download"] as const),
       assetType: Type.Optional(StringEnum(["hdris", "textures", "models"] as const)),
       query: Type.Optional(Type.String()), assetId: Type.Optional(Type.String()),
@@ -280,7 +297,7 @@ export function registerBlenderTools(pi: ExtensionAPI): void {
         return { content: text({ files: files.slice(0, 100), total: files.length }), details: {} };
       }
       if (!params.fileKey) throw new Error("fileKey required; list files first");
-      const { outputDir } = await attempt(params, "downloads");
+      const outputDir = await downloadDir(params);
       await mkdir(dirname(outputDir), { recursive: true });
       const { assetId, fileKey } = params;
       const result = await reportMaking(outputDir, () => downloadAsset(assetId, fileKey, outputDir, { maxBytes: params.maxBytes, signal: networkSignal }), {

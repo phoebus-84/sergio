@@ -1,5 +1,7 @@
 [
   {"name":"a run that waits for what there is not","definition":"Generations","base":0,"code":"enum","patch":[{"op":"replace","path":"/generations/0/waitsFor","value":"an answer"}]},
+  {"name": "one finished after a stop that does not say how many it was asked for", "definition": "Generations", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/generations/5/afterStop/asked"}]},
+  {"name": "one that runs, finished after a stop", "definition": "Generations", "base": 0, "code": "const", "patch": [{"op": "replace", "path": "/generations/5/state", "value": "running"}]},
   {"name": "a state there is not", "definition": "Generations", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/generations/0/state", "value": "queued"}]},
   {"name": "a result that does not say whether it is in place", "definition": "Generations", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/generations/2/results/0/inPlace"}]},
   {"name": "a field the gateway does not send", "definition": "Generations", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/generations/0/changed", "value": true}]},

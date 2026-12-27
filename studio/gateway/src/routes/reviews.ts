@@ -11,7 +11,7 @@ import * as fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import * as path from "node:path";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
-import { EventBus, asAgents, createEvent } from "../events/bus.js";
+import { EventBus, asAgents, createEvent, type GatewayEvent } from "../events/bus.js";
 import { ErrorCode, refuse } from "../errors/index.js";
 import { workStarts } from "../requests/keys.js";
 import { missingIn } from "../workspace/filesystem-service.js";
@@ -123,6 +123,9 @@ const refuseLinked = (reply: FastifyReply) => refuse(reply, 409, "outside", "the
  * agent's with the gateway's token. What the body says of it is not read.
  */
 const authorOf = (request: Pick<FastifyRequest, "principal">): ReviewMessage["author"] => (request.principal === "operator" ? "operator" : "pi");
+
+/** The event of what a request wrote, marked as the agent's when it is: a thread, which does not say it, and a reply alike. */
+const eventOf = (request: Pick<FastifyRequest, "principal">, event: GatewayEvent): GatewayEvent => (authorOf(request) === "pi" ? asAgents(event) : event);
 
 function makeId(): string {
   return `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -283,8 +286,12 @@ export function registerReviewRoutes(
     await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2), { own: "review-thread" }));
 
     if (bus) {
-      const event = createEvent("review", "thread-created", { threadId, anchor }, `${channel}/${series}/${episode}`);
-      bus.publish(authorOf(request) === "pi" ? asAgents(event) : event);
+      bus.publish(eventOf(request, createEvent(
+        "review",
+        "thread-created",
+        { threadId, anchor },
+        `${channel}/${series}/${episode}`,
+      )));
     }
 
     return reply.status(201).send(served(thread));
@@ -356,12 +363,12 @@ export function registerReviewRoutes(
     await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2), { own: "review-thread" }));
 
     if (bus) {
-      bus.publish(createEvent(
+      bus.publish(eventOf(request, createEvent(
         "review",
         "message-added",
         { threadId, messageId: message.id, author },
         `${channel}/${series}/${episode}`,
-      ));
+      )));
     }
 
     const answer: ReviewMessageAdded = { thread: served(thread)!, message: messageOf(message) as ReviewMessage };

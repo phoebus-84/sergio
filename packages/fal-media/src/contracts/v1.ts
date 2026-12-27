@@ -381,6 +381,29 @@ export class VideoProfileContract extends ProfileContract {
   }
 }
 
+// ── Sound-producing endpoints ───────────────────────────────────────────────
+
+/**
+ * A profile-backed contract whose endpoint returns one sound, speech or music.
+ * The file is `audio` or `audio_file`, by the endpoint: which is on its page
+ * (test/work.test.ts names those read). The file name is kept,
+ * since the type fal gives is not always the file's.
+ */
+export class SoundProfileContract extends ProfileContract {
+  protected override parseOutputs(result: Record<string, unknown>): OutputAsset[] {
+    const audio = result["audio"] ?? result["audio_file"];
+    if (!audio || typeof audio !== "object" || Array.isArray(audio)) throw new FalContractError("audio", "object", typeof audio);
+    const file = audio as Record<string, unknown>;
+    return [{
+      url: asString(file["url"], "audio.url"),
+      contentType: asString(file["content_type"] ?? "application/octet-stream", "audio.content_type"),
+      contentLength: optionalNumber(file["file_size"]),
+      sha256: optionalString(file["sha256"]),
+      ...(typeof file["file_name"] === "string" && file["file_name"] ? { fileName: file["file_name"] } : {}),
+    }];
+  }
+}
+
 // ── 3D-model-producing endpoints ────────────────────────────────────────────
 
 /**

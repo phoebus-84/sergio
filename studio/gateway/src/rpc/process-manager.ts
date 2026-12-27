@@ -18,6 +18,7 @@
 
 import { GatewayError } from "../errors/index.js";
 import { MAX_PI_LINE_BYTES, PiRpcClient } from "../rpc/client.js";
+import { holdStartFolder } from "./start-folder.js";
 import { boundWords, unreadWords } from "./lines.js";
 import { OneAtATime } from "./one-at-a-time.js";
 import type { AgentGateway, PiExit, PiUiRequest, RpcState, RpcEvent } from "../rpc/client.js";
@@ -199,6 +200,8 @@ export class PiProcessManager implements AgentSessionManager {
   private startFailure: string | null = null;
   /** The Pi started only to say its models, while it is asked. */
   private asked: PiRpcClient | null = null;
+  /** The folder it was refused in before it was started, for what is there. */
+  private refusedIn: string | null = null;
   private libraryRoot: string;
   private bus: EventBus;
   private idleTimeoutMs: number;
@@ -307,7 +310,9 @@ export class PiProcessManager implements AgentSessionManager {
     if (!last) return { status: "unknown", detail: "Choosing which Pi to start: each one found is asked its version." };
     const { chosen, unavailable } = last;
     if (!chosen) return { status: "down", detail: unavailable ?? "No Pi can be driven." };
-    if (this.startFailure) return { status: "down", detail: "The last Pi session did not start: the unit's session says why." };
+    if (this.refusedIn !== null) this.askFolderAgain(this.refusedIn);
+    // A refusal's words are the gateway's own; what Pi printed is not said here.
+    if (this.startFailure) return { status: "down", detail: `The last Pi session did not start: ${this.refusedIn !== null ? this.startFailure : "the unit's session says why."}` };
     const n = this.activeSessions;
     const which = `Pi ${chosen.version ?? "(version unknown)"} (${chosen.name})`;
     const live = `${which}: ${n} live session${n === 1 ? "" : "s"}`;
@@ -325,6 +330,17 @@ export class PiProcessManager implements AgentSessionManager {
   /** When Pi last said its models, or, with none to ask, when it was last looked for. */
   get askedAt(): string | null {
     return this.runChoice.last?.askedAt ?? this.chooser.heldAt;
+  }
+
+  /** What refused the last start may be gone, or be another file by now. */
+  private askFolderAgain(folder: string): void {
+    try {
+      holdStartFolder("Pi", folder);
+      this.startFailure = null;
+      this.refusedIn = null;
+    } catch (error) {
+      this.startFailure = error instanceof Error ? error.message : String(error);
+    }
   }
 
   /** Start the idle eviction scanner, choose the Pi, and ask it its models once: a gateway's start is a person's act. */
@@ -396,6 +412,10 @@ export class PiProcessManager implements AgentSessionManager {
       piCommand: pi.command,
       piArgs: [...pi.prefix, ...piArguments({ sessionId, sessionDir, agentExtension: this.agentExtension, model: this.runChoice.model, thinking: effort })],
       cwd: sessionDir,
+      unit: episodeSlug,
+      // The library this gateway serves, as Claude Code and Codex are given it:
+      // its configuration may name it, which Pi does not read.
+      env: { ...process.env, AVG_LIBRARY_ROOT: this.libraryRoot },
       defaultTimeoutMs: 30_000,
       ...(this.gateway ? { gateway: this.gateway } : {}),
     });
@@ -493,15 +513,18 @@ export class PiProcessManager implements AgentSessionManager {
       const reason = err instanceof Error ? err.message : String(err);
       const said = client.lastStderr;
       await client.shutdown().catch(() => {});
+      this.refusedIn = null;
       // refused before it was started, in the gateway's own words
       if (err instanceof GatewayError) {
         this.startFailure = reason;
+        this.refusedIn = sessionDir;
         throw err;
       }
       this.startFailure = `Pi did not start: ${reason}${said && !reason.includes(said) ? `; Pi said last on stderr: ${said}` : ""}`;
       throw new Error(this.startFailure);
     }
     this.startFailure = null;
+    this.refusedIn = null;
 
     this.sessions.set(episodeSlug, instance);
 

@@ -117,7 +117,10 @@ Any result that is still kept is put back in place with its record, by the agent
 - **Workspace:** `pva_channels`, `pva_series`, `pva_episodes`,
   `pva_episode_detail`, `pva_create_channel`, `pva_create_series`,
   `pva_create_episode`, `pva_create_source`, `pva_sources`,
-  `pva_gather_context`.
+  `pva_gather_context`; `pva_approach`, how an episode, or its series, is
+  meant to be made, and `pva_set_approach`, which changes it: an `episode` or a `series` that is no name is refused,
+  `bad-unit` (`UNIT_NAME` where the name could be a path), and one that is not there, `no-unit`
+  ([ADR-0119](adr/0119-a-series-says-how-it-is-made-and-an-episode-corrects-it.md)).
 - **Research:** `pva_add_research_source`, `pva_research_sources`,
   `pva_citations`, `pva_search_reference_pictures`,
   `pva_save_reference_picture`, `pva_reference_pictures`: what informs a film
@@ -151,6 +154,7 @@ Any result that is still kept is put back in place with its record, by the agent
 - **Pictures and clips:** `pva_generate_image`, `pva_generate_images`
   (several at once, drawn concurrently), `pva_generate_wan_video`,
   `pva_generate_minimax_h3_video`, `pva_generate_flux3_max_video`,
+  `pva_generate_avatar_speech` (a person in a picture says a recording),
   `pva_stitch_video_clips`, `pva_render_graphics`, `pva_render_terminal`,
   `pva_render_vector_animation`, `pva_derive_media`.
 - **An earlier result put back:** `pva_choose_generation`.
@@ -632,6 +636,12 @@ final: { command: "…{{final}}", output: "{{id}}.mp4" }   # here, after the uni
   is removed; on a rented machine `runRented` deletes it. Commands are POSIX
   shell: `local` needs bash 4 or later (Git's on Windows, Homebrew's on macOS,
   or `AVG_JOB_SHELL`).
+- **FFmpeg in a final step** is the one the engine starts
+  ([which](install.md#which-ffmpeg)), however the step starts it: `ffmpeg` and
+  `ffprobe` are first on its PATH, and `$FFMPEG_PATH` and `$FFPROBE_PATH` name
+  them (on Windows a program that is not Git's, such as a kit's Python, reads
+  those). A job whose command names one is refused before anything is rented
+  where it does not run.
 - **What runs here.** With `local`, all of the job; with any executor, its final
   step. For a library job (a kit's or a channel's) that is its own bash with the
   operator's rights and no sandbox: the tool first answers what would run here,
@@ -1299,7 +1309,7 @@ committed to this repository.
   same idempotency key.
 - **720p.** Views and plates are references and backgrounds, not a film's
   final picture.
-- **By hand**: `bun run cli --workspace @av/worldlabs-atlas -- health`
+- **By hand**: `npm run cli --workspace @av/worldlabs-atlas -- health`
   (no key, no charge), `prices`, `operations`, `operation <id>`,
   `wait <id>`, `cancel <id>`, `trace <id>`.
 
@@ -1502,7 +1512,8 @@ bun run dev            # http://localhost:5173
 ```
 
 The agent finds the gateway at `http://127.0.0.1:5198`; `AVG_GATEWAY_URL`
-overrides it. The gateway writes its token to `.gateway-token` in its own
+overrides it, with the same kind of address; the events are heard at its `/ws`,
+which need not be named. The gateway writes its token to `.gateway-token` in its own
 working directory (`studio/gateway/` with the commands above). The pipeline
 tools look for `.gateway-token` only in the agent's working directory, so set
 `AVG_GATEWAY_TOKEN` to the gateway's token (or copy the file there).
@@ -1555,7 +1566,25 @@ answer is offered again there, and is not taken twice; only in the tab that sent
 says is in `GET session`, which the bar does not show. Operator review
 activity starts a turn in a unit's live session on its own: with Claude the
 gateway starts it, with Pi the studio extension does, from the gateway's
-event stream.
+event stream. For a Pi the gateway started, one comment sent with the
+operator's key is one turn, of the Pi that works on that unit and no other.
+What starts none:
+
+- A comment sent without the operator's key, as from the web studio before you
+  enter it, counts as Sergio's own: it does not wake the agent the
+  gateway started. Enter the key.
+- A comment made while Pi is not connected to the gateway is kept, and Pi is
+  not told of it later: it sees how many threads are open when it next gathers
+  the unit's state. Send it a message, or answer in the thread.
+
+The Pi the gateway starts works on the library the gateway serves, given to it
+as a full path in `AVG_LIBRARY_ROOT`.
+
+A Pi you start yourself hears every unit, and the threads it opens too: one
+that opens a thread each time it is woken goes on until you stop it.
+Beside the gateway's Pi on the same unit, one comment is at least two turns,
+one in each, and more when either opens a thread. All are paid. Keep
+one of the two.
 
 What the agent does is published on the agent's event channel (`pi`):
 `agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`
@@ -1940,6 +1969,23 @@ this machine lacks it: `--prune` forgets the files deleted on purpose. An
 optional [media remote](#channel-media-backup-and-restore) backs up and restores
 the named bytes with `channel media push` and `channel media pull`.
 
+`vpr channel init` runs git (2.31 or later) with your name and settings, but
+runs nothing the channel's own repository names: no hook, no filter, no signing.
+Your own filters (git-lfs, line endings) and your signing do not run in its one
+commit either: each file is in it as it is on the disk. Sign or amend it yourself if
+you want them. The first commit of a repository holds everything: what you have
+staged, as you staged it, and every file git does not ignore. Heavy media you have
+not staged stay out of it even where your own `.gitignore` does not name them, and
+the run says which: they stay files git does not know, so a `git clean` of yours
+would delete them. A later one holds only the files Sergio keeps there
+(`.gitignore`, `.gitattributes`, `media.lock.jsonl`), and what you have staged stays
+staged. Each run says which of those files the last commit lacks. A channel is
+refused, before anything is written and with what to do, when its repository is not
+all inside its own `.git` (a link, a file, commits, branches or objects kept
+elsewhere, as after `git clone --shared` or `--reference`), when it holds
+another repository outside `.cache` and `node_modules`, or when one of the files
+Sergio keeps there is a link.
+
 ```bash
 node studio/runtime/dist/src/cli.js channel init my-channel --commit --library "$PWD/library"
 node studio/runtime/dist/src/cli.js channel media my-channel --check --library "$PWD/library"
@@ -2211,7 +2257,11 @@ budget:
   a `settings.yaml`, but not its `budget`
   ([ADR-0115](adr/0115-what-a-person-pays-is-set-by-nothing-the-agent-can-write.md)).
   Settings that cannot be read, or a budget with no whole `limitMicros`, stop
-  every paid call until they are mended.
+  every paid call until they are mended. The refusal's code is
+  `BUDGET_UNREADABLE`, from a route, a stage and a tool alike, and it says whose
+  file it is and which: it may be the series' or the channel's, above an episode
+  whose own is fine. `BUDGET_UNAVAILABLE` is another thing, a ledger that
+  another writer holds for a moment: ask again.
 - **No `budget:` means no cap, not no record.** Every call is still recorded.
 - **A model with no known price** is refused under a budget, because there is
   nothing to check it against; the refusal says why it is not known. Without a budget it is recorded as unpriced.
@@ -2354,6 +2404,8 @@ the same absolute path for every process that needs to be the operator.
 | `AVG_CLAIM_TTL_MS` | 900000 (15 min) | How long a `vpr run` claim holds its lease. Read from the environment only, as the next |
 | `AVG_AGENT_CLAIM_MAX_TTL_MS` | 28800000 (8 h) | The longest a claim the operator takes for the agent may last (gateway and `vpr`); such a claim lasts two hours unless it says, at least a minute. A value that is not a whole number of milliseconds between 60000 and 2147483647 (about 24.8 days) is said once, at the start, and the default used |
 | `AVG_GATEWAY_URL` | `http://127.0.0.1:5198` | Gateway to stream events to. Read from the environment only: one in a `.env` is refused (ADR-0114) |
+| `AVG_AGENT_UNIT` | unset (the gateway sets it for each Pi it starts) | The unit whose events alone, a person's reviews among them, the Pi package acts on, as `channel/series/episode`, `film/scene/shot` or `film/_/_`. Unset, as in a Pi you start yourself, it acts on every unit's |
+| `AVG_GATEWAY_EVENTS` | unset (the gateway sets `off` for each Claude Code and Codex it starts) | `off`: Sergio's tools do not listen to the gateway's events, since the gateway wakes that agent itself |
 | `AVG_GATEWAY_TOKEN` | `library/.gateway-token` | Gateway auth |
 | `AVG_OPERATOR_KEY_FILE` | gateway: `.operator-key` in its cwd; `vpr`: `studio/gateway/.operator-key` | Which file makes a caller the operator — see "The operator key" above |
 | `AVG_BUILTIN_PIPELINES` | `@studio/pipelines`' `pipelines/` | Where `vpr` finds the built-in pipelines |
@@ -2365,7 +2417,8 @@ the same absolute path for every process that needs to be the operator.
 | `FAL_BASE_URL` | `https://fal.run` | Another API root for fal. Read from the environment only, as the two above |
 | `AVG_TTS_WORKER_URL` | local worker | Speech synthesis endpoint. Read from the environment only: a `.env` that names it is refused ([how to move it](#moving-a-setting-out-of-env)) |
 | `AVG_MACHINES` | `library/.render/machines.json` | The machines file ([Your other machines](#your-other-machines)); a file named here must exist |
-| `SERGIO_BROWSER_DIR` | the engine's folder; `~/.cache/sergio/browser` where that cannot be written | Where the Chrome videos are drawn with is kept and downloaded, by its whole path. The one in your cache is used only while the folder is yours alone (0700). Read from the environment only |
+| `SERGIO_BROWSER_DIR` | the engine's folder; `~/.cache/sergio/browser` where that cannot be written | Where the Chrome videos are drawn with is kept and downloaded, by its whole path. The one in your cache is used only while the folder is yours alone (0700). A render, a layout sheet or a section that has none to draw with fails with `no-browser` and says what to do. Read from the environment only |
+| `FFMPEG_PATH`, `FFPROBE_PATH` | `ffmpeg` and `ffprobe` on the PATH | The FFmpeg and the FFprobe the engine starts ([which FFmpeg](install.md#which-ffmpeg), with the older names). Read from the environment only |
 | `STRUDEL_CHROME_PATH` | the engine's Chrome, else Playwright's or the machine's | The Chrome music is rendered with |
 | `AVG_AGENT_BACKEND` | `pi` | Which agent the gateway runs per episode: `pi`, `claude` or `codex` |
 | `AVG_CODEX_COMMAND` | the install folders, else PATH | The `codex` the gateway runs for a Codex session |
@@ -2382,7 +2435,7 @@ untracked `.env`, never in a committed file. A `.env` in the folder you start in
 may name [keys and a few settings](packages/start-environment.md) and nothing
 else; an address, a folder or a program goes in the environment. The tools read
 each of them from there, whichever runtime runs them, and the environment comes
-first. A name is written as it is there: in other letters (`fal_key`) nothing takes it. `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` may be there too, and nothing of
+first. A name is written as it is there: in other letters (`fal_key`) nothing takes it, and `sergio init`, `doctor` and `pva_config` say so. `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` may be there too, and nothing of
 Sergio's takes them: the harness reads its key from the environment. It is plain text:
 no `$`, no backtick and no `\` anywhere in it, in a comment neither ("it costs $5"
 counts), since programs do not read them alike. And it is a plain file of at most

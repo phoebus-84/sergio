@@ -13,17 +13,22 @@
 // it is compared in the same step as the write, with nothing of this process
 // between: as a film's manifest (@studio/film changeManifest), it guards from
 // this process alone, not from another that writes the same files.
+//
+// episode.json also says how the episode is meant to be made (`approach`,
+// ADR-0082), as far as it corrects its series': what it does not say is read
+// from the series' series.json, which is no file of this record.
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isMap, parseDocument } from "yaml";
+import { episodeApproachInForce, type EpisodeApproachInForce, type ManifestProblem } from "@studio/contracts/src/film.mjs";
 import { WORKSPACE_DIR, episodePath } from "@studio/contracts/src/layout.mjs";
-import { realPlaceWithin } from "@studio/contracts/src/path-guard.mjs";
 import { unitTitle } from "@studio/contracts/src/unit-title.mjs";
 import { putFiles } from "@studio/contracts/src/guarded-write.mjs";
+import { approachFlaws, doesNotHold, jsonText, leftOf, mapping, readFile, said, saidOf, type Mapping, type ReadFile } from "./manifest-file.js";
 import { episodeYaml } from "./new-episode.js";
+import { readSeriesFile, seriesFileProblems, withApproach } from "./series-manifest.js";
 
 export interface EpisodeRef {
   channel: string;
@@ -33,13 +38,13 @@ export interface EpisodeRef {
 
 const FILES = ["episode.json", "episode.yaml", ".workspace/metadata.json"] as const;
 type RecordFile = (typeof FILES)[number];
-type Mapping = Record<string, unknown>;
 
-/** What is wrong with a file of the record: contracts' EpisodeManifestProblem. */
+/** What is wrong with a file of the record, or with its series': contracts' EpisodeManifestProblem. */
 export interface EpisodeManifestProblem {
-  file: RecordFile;
-  code: "missing" | "unreadable" | "differs";
+  file: RecordFile | "series.json";
+  code: "missing" | "unreadable" | "differs" | "invalid";
   message: string;
+  path?: string;
 }
 
 /** An episode's record, whole: contracts' EpisodeManifestAnswer (series-answers.schema.json), to which the gateway holds it. */
@@ -50,12 +55,15 @@ export interface EpisodeManifestAnswer {
   description: string | null;
   manifest: Mapping | null;
   identity: Mapping | null;
+  approach: EpisodeApproachInForce;
+  approachUnread: ("episode" | "series")[];
   problems: EpisodeManifestProblem[];
+  problemsLeft: number;
   hash: string | null;
 }
 
 export class EpisodeManifestError extends Error {
-  constructor(message: string, readonly code: "bad-manifest" | "revision-conflict", readonly details?: Record<string, unknown>) {
+  constructor(message: string, readonly code: "bad-manifest" | "revision-conflict", readonly details?: Record<string, unknown>, readonly problems: readonly ManifestProblem[] = []) {
     super(message);
     this.name = "EpisodeManifestError";
   }
@@ -65,47 +73,16 @@ export class EpisodeManifestError extends Error {
 export interface EpisodeManifestSet {
   title?: string;
   description?: string;
+  /** How it is meant to be made: merged part by part, null taking back what the episode says of it. */
+  approach?: unknown;
 }
 
-interface Read {
-  bytes: Buffer | null;
-  /** What it holds; null when it is not there or is no mapping that parses. */
-  value: Mapping | null;
-  /** Why it holds nothing, when it is there. */
-  why?: string;
-}
-type Files = Record<RecordFile, Read>;
+type Files = Record<RecordFile, ReadFile>;
 
 const placeOf = (dir: string, file: RecordFile): string => join(dir, ...file.split("/"));
 
-function mapping(value: unknown): Mapping | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Mapping) : null;
-}
-
-function read(file: string, name: RecordFile): Read {
-  let bytes: Buffer;
-  try {
-    bytes = readFileSync(file);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    return code === "ENOENT" ? { bytes: null, value: null } : { bytes: null, value: null, why: `it could not be read (${code ?? "error"})` };
-  }
-  const text = bytes.toString("utf-8");
-  try {
-    let value: Mapping | null;
-    if (name === "episode.yaml") {
-      const document = parseDocument(text);
-      if (document.errors.length > 0) return { bytes, value: null, why: `it does not parse: ${document.errors[0]!.message.split("\n")[0]}` };
-      value = mapping(document.toJS());
-    } else value = mapping(JSON.parse(text));
-    return value ? { bytes, value } : { bytes, value: null, why: "it holds no fields" };
-  } catch (error) {
-    return { bytes, value: null, why: `it does not parse: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}` };
-  }
-}
-
 /** The three files, read at once. */
-const readFiles = (dir: string): Files => Object.fromEntries(FILES.map((name) => [name, read(placeOf(dir, name), name)])) as Files;
+const readFiles = (dir: string): Files => Object.fromEntries(FILES.map((name) => [name, readFile(dir, name, name === "episode.yaml" ? "yaml" : "json")])) as Files;
 
 /** One digest of what the three hold, each there or not; null when none is. */
 function stateOf(files: Files): string | null {
@@ -119,9 +96,7 @@ function stateOf(files: Files): string | null {
   return digest.digest("hex");
 }
 
-const said = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value : null);
-
-function answerOf(ref: EpisodeRef, files: Files): EpisodeManifestAnswer {
+function answerOf(ref: EpisodeRef, files: Files, series: ReadFile): EpisodeManifestAnswer {
   const manifest = files["episode.json"].value;
   const identity = files["episode.yaml"].value;
   const metadata = files[".workspace/metadata.json"].value;
@@ -140,32 +115,33 @@ function answerOf(ref: EpisodeRef, files: Files): EpisodeManifestAnswer {
     if (metadata && unitTitle(metadata) !== title) differs(".workspace/metadata.json", "title");
     if (metadata && said(metadata.description) !== description) differs(".workspace/metadata.json", "description");
   }
-  return { unit: { ...ref }, level: "episode", title, description, manifest, identity, problems, hash: stateOf(files) };
+  const [own, above] = [approachFlaws("episode.json", files["episode.json"]), seriesFileProblems(series)];
+  return {
+    unit: { ...ref }, level: "episode", title, description, manifest, identity,
+    approach: episodeApproachInForce(series.value, manifest),
+    approachUnread: [...(files["episode.json"].why === undefined ? [] : ["episode" as const]), ...(series.why === undefined ? [] : ["series" as const])],
+    ...saidOf([...problems, ...own.problems, ...above.problems], own.left + above.left), hash: stateOf(files),
+  };
 }
 
 /**
- * Refuse a file of the record whose real place is outside the episode: neither
- * what it holds is served, nor is it written through. The episode itself may be
- * a link its owner made, to another disk (ADR-0097).
+ * Refuse a file of the record that is outside the episode: neither what it
+ * holds is served, nor is it written through. The episode itself may be a
+ * link its owner made, to another disk (ADR-0097).
  */
-async function refuseOutside(dir: string): Promise<void> {
-  for (const file of FILES) {
-    if (!(await realPlaceWithin(dir, placeOf(dir, file))).inside) {
-      throw new EpisodeManifestError(`${file} leads out of the episode: it is neither read nor written`, "bad-manifest", { file });
-    }
-  }
+function refuseOutside(files: Files): void {
+  const file = FILES.find((name) => files[name].outside);
+  if (file) throw new EpisodeManifestError(`${file} leads out of the episode: it is neither read nor written`, "bad-manifest", { file });
 }
 
 const folderOf = (root: string, ref: EpisodeRef) => episodePath(root, ref.channel, ref.series, ref.episode);
 
 /** An episode's record as its files hold it, with what is wrong with them. The episode's folder is there. */
 export async function readEpisodeManifest(root: string, ref: EpisodeRef): Promise<EpisodeManifestAnswer> {
-  const dir = folderOf(root, ref);
-  await refuseOutside(dir);
-  return answerOf(ref, readFiles(dir));
+  const files = readFiles(folderOf(root, ref));
+  refuseOutside(files);
+  return answerOf(ref, files, readSeriesFile(root, ref));
 }
-
-const text = (value: Mapping): string => `${JSON.stringify(value, null, 2)}\n`;
 
 /**
  * episode.yaml with its title set, its comments and its other fields kept; or
@@ -196,24 +172,30 @@ function yamlTitled(source: string, title: string): string | null {
  * not there is made when it has some of that to say, and says no more; one
  * that is as it should be, or that cannot be brought in step, is not among them.
  */
-function nextFiles(ref: EpisodeRef, files: Files, set: EpisodeManifestSet): Map<RecordFile, string> {
+function nextFiles(ref: EpisodeRef, files: Files, asked: EpisodeManifestSet): Map<RecordFile, string> {
+  const { approach, ...set } = asked;
   const now = new Date().toISOString();
   const next = new Map<RecordFile, string>();
   const differs = (value: Mapping) => Object.entries(set).some(([key, each]) => value[key] !== each);
 
   const manifest = files["episode.json"].value;
-  if (!manifest) next.set("episode.json", text({ version: 1, channel: ref.channel, series: ref.series, slug: ref.episode, ...set }));
-  else if (differs(manifest)) next.set("episode.json", text({ ...manifest, ...set }));
+  const made = "approach" in asked ? withApproach(manifest, approach) : { next: { ...manifest }, changed: false };
+  if ("problems" in made) throw new EpisodeManifestError(doesNotHold(`${ref.channel}/${ref.series}/${ref.episode}`, made), "bad-manifest", leftOf(made), made.problems);
+  if (made.changed || (manifest ? differs(manifest) : Object.keys(set).length > 0)) {
+    next.set("episode.json", jsonText({ ...(manifest ? {} : { version: 1, channel: ref.channel, series: ref.series, slug: ref.episode }), ...made.next, ...set }));
+  }
+  // The approach is episode.json's alone: the other files say what the episode is called, and are not made for it.
+  if (Object.keys(set).length === 0) return next;
 
   const metadata = files[".workspace/metadata.json"];
   if (metadata.value) {
-    if (differs(metadata.value)) next.set(".workspace/metadata.json", text({ ...metadata.value, ...set, updatedAt: now }));
-  } else if (metadata.why === undefined) next.set(".workspace/metadata.json", text({ ...set, createdAt: now, updatedAt: now }));
+    if (differs(metadata.value)) next.set(".workspace/metadata.json", jsonText({ ...metadata.value, ...set, updatedAt: now }));
+  } else if (metadata.why === undefined) next.set(".workspace/metadata.json", jsonText({ ...set, createdAt: now, updatedAt: now }));
 
   const identity = files["episode.yaml"];
   if (set.title !== undefined && identity.value?.title !== set.title) {
     if (identity.bytes) {
-      const titled = yamlTitled(identity.bytes.toString("utf-8"), set.title);
+      const titled = identity.text === null ? null : yamlTitled(identity.text, set.title);
       if (titled !== null) next.set("episode.yaml", titled);
     } else if (identity.why === undefined) next.set("episode.yaml", episodeYaml({ slug: ref.episode, title: set.title }, now));
   }
@@ -225,7 +207,7 @@ const writeAll = (dir: string, next: Map<RecordFile, string>): void => putFiles(
 
 /**
  * Change what an episode is called or what it is about, in every file that
- * says so. With `expectedHash`, only when the record is in that state still,
+ * says so; or how it is meant to be made, in episode.json. With `expectedHash`, only when the record is in that state still,
  * else `revision-conflict` and nothing written. A file of it that is missing
  * is made when it has some of what was asked to say; an episode.json that does not parse is left as it is and refused
  * (`bad-manifest`), and an episode.yaml or a metadata.json that does not is
@@ -236,11 +218,12 @@ export async function changeEpisodeManifest(
   root: string, ref: EpisodeRef, set: EpisodeManifestSet, options: { expectedHash?: string | null | undefined } = {},
 ): Promise<{ answer: EpisodeManifestAnswer; keys: string[]; written: boolean }> {
   const dir = folderOf(root, ref);
-  await refuseOutside(dir);
   // From here to the end nothing else of this process runs: the state compared is the one written over.
   const files = readFiles(dir);
+  refuseOutside(files);
+  const series = readSeriesFile(root, ref);
   const { expectedHash } = options;
-  const before = answerOf(ref, files);
+  const before = answerOf(ref, files, series);
   if (expectedHash !== undefined && expectedHash !== before.hash) {
     throw new EpisodeManifestError(
       `the record of ${ref.channel}/${ref.series}/${ref.episode} changed since it was read: read it again and repeat the change`,
@@ -253,7 +236,8 @@ export async function changeEpisodeManifest(
   if (why !== undefined) throw new EpisodeManifestError(`episode.json cannot be changed: ${why}`, "bad-manifest", { file: "episode.json" });
   const next = nextFiles(ref, files, set);
   if (next.size > 0) writeAll(dir, next);
-  const answer = answerOf(ref, readFiles(dir));
-  const keys = (["description", "title"] as const).filter((key) => before[key] !== answer[key]);
+  const answer = answerOf(ref, readFiles(dir), series);
+  const keys: string[] = (["description", "title"] as const).filter((key) => before[key] !== answer[key]);
+  if (JSON.stringify(before.manifest?.approach) !== JSON.stringify(answer.manifest?.approach)) keys.unshift("approach");
   return { answer, keys, written: next.size > 0 };
 }

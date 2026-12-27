@@ -25,9 +25,7 @@ import { createHash, randomInt } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { extname, join } from "node:path";
 import {
-  createFalClient,
-  FalHttpError,
-  FalValidationError,
+  createFalClient, madeNothing,
   TRIPO_H31,
   tripoH31ImageTo3d,
   type TripoTexture,
@@ -352,7 +350,7 @@ export function registerModelTools(pi: ExtensionAPI): void {
               return { value: generated, cost: providerCost(generated.cost), providerRequestId: generated.providerRequestId };
             } catch (e) {
               // Refused before submit, or by fal with a 4xx: nothing generated. Anything else may have been billed and stays reserved.
-              if (e instanceof FalValidationError || (e instanceof FalHttpError && e.status >= 400 && e.status < 500 && e.status !== 429)) spend.refused();
+              if (madeNothing(e)) spend.refused();
               throw e;
             }
           },

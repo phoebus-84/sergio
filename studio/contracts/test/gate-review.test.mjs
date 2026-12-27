@@ -450,6 +450,7 @@ describe("gate review records", () => {
 
           const copied = await deriveGateState([event], "s", dir, { key: KEY, planHash: PLAN, episode: "chan/series/ep2" });
           assert.equal(copied.state, "invalidated");
+          assert.equal(copied.code, "other-episode");
           assert.match(copied.reason, /chan\/series\/ep1.*chan\/series\/ep2|another episode/);
         });
 

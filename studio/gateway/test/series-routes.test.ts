@@ -4,6 +4,7 @@
 // series-answers.schema.json.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { execFileSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -325,6 +326,21 @@ describe("…/episodes/:episode/manifest", () => {
     }
   });
 
+  it("is read without waiting on a file that is not a regular file, and another request is answered meanwhile", async () => {
+    const s = await studio();
+    await s.make({ title: "Spring" });
+    await s.make({ title: "Neap" });
+    const files = ["episode.json", "episode.yaml", join(".workspace", "metadata.json")];
+    for (const file of files) {
+      rmSync(join(s.dir("spring"), file));
+      execFileSync("mkfifo", [join(s.dir("spring"), file)]);
+    }
+    const [read, other] = await Promise.all([s.ask("read", at("spring")), s.ask("read", at("neap"))]);
+    expect(read).toMatchObject({ title: null, manifest: null, identity: null, problems: files.map((file) => ({ file, code: "unreadable", message: expect.stringContaining("not a regular file") })) });
+    expect(other).toMatchObject({ title: "Neap", problems: [] });
+    expect(await s.ask("change", at("spring"), { body: { set: { title: "Ebb" } }, status: 422 })).toMatchObject({ error: "bad-manifest" });
+  });
+
   it("writes what was asked and no more: a title nobody gave stays missing", async () => {
     const s = await studio();
     mkdirSync(s.dir("bare"));
@@ -601,7 +617,7 @@ describe("GET …/series/:series/waiting", () => {
     const dir = join(root, "harbour", "series", "tides", "episodes", "one");
     mkdirSync(join(dir, "artifacts", "layout-sheet"), { recursive: true });
     writeFileSync(join(dir, "artifacts", "layout-sheet", "sheet.json"), JSON.stringify({ createdAt: "2026-10-08T18:24:18.796Z" }));
-    const sheet = { stageId: "sheet", name: "Sheet", status: "completed", attempts: 0, outputArtifacts: [], lease: { state: "none" }, dependenciesMet: true, state: "awaiting_review", stateReason: "nobody has reviewed this sheet", dependsOn: ["check"], produces: [] };
+    const sheet = { stageId: "sheet", name: "Sheet", status: "completed", attempts: 0, outputArtifacts: [], lease: { state: "none" }, dependenciesMet: true, acceptance: { by: "person" as const }, state: "awaiting_review", stateReason: "nobody has reviewed this sheet", dependsOn: ["check"], produces: [] };
     const service = { status: async (ref: object, pipeline: string) => ({ ok: true as const, value: { ref, pipeline, stages: [sheet], source: "files" } }) } as never;
     const answer = await seriesWaiting({ root, channel: "harbour", series: "tides", service, principal: "operator" });
     expect(validateSeriesAnswer("SeriesWaiting", answer)).toEqual([]);

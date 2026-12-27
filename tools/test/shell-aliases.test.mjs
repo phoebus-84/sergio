@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { aliasedAway, aliasesWritten, aliasWarnings, programOf } from "../shell-aliases.mjs";
 
 const SHELLS = [["/bin/bash", ".bashrc"], ["/bin/zsh", ".zshrc"], ["/usr/bin/zsh", ".zshrc"]].filter(([shell]) => existsSync(shell));
@@ -67,8 +67,10 @@ test("the warning names the alias and what to do", () => {
 
 test("doctor prints it, and exits as before", { skip: !existsSync("/bin/bash") }, (t) => {
   const { dir, env } = home(t, ".bashrc", "echo said by the start file\nif [ -e ~/ran ]; then touch ~/ran-2; fi\ntouch ~/ran\nalias ls='eza'\n");
-  mkdirSync(join(dir, "tools"));
-  for (const name of ["doctor.mjs", "requirements.mjs", "shell-aliases.mjs"]) copyFileSync(new URL(`../${name}`, import.meta.url), join(dir, "tools", name));
+  for (const name of ["tools/doctor.mjs", "tools/requirements.mjs", "tools/ffmpeg-version.mjs", "tools/infographic-words.mjs", "tools/shell-aliases.mjs", "packages/media-input/src/programs.mjs"]) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true });
+    copyFileSync(new URL(`../../${name}`, import.meta.url), join(dir, name));
+  }
   writeFileSync(join(dir, "composed.json"), JSON.stringify({ profile: "test", components: [], capabilities: {} }));
   writeFileSync(join(dir, "compose.config.json"), JSON.stringify({ components: {} }));
   const ask = (...args) => spawnSync(process.execPath, [join(dir, "tools", "doctor.mjs"), ...args], { encoding: "utf-8", cwd: dir, env: { ...env, SHELL: "/bin/bash" } });

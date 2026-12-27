@@ -27,7 +27,7 @@ bypass in this integration.
 - A working scripting connection. Discover the installed MCP tools and query
   the **live Resolve version, edition and current project** before any edit.
   An MCP handshake or a running Resolve process is not a scripting readiness test.
-- Node 22+ and `ffprobe` for local preflight. Set `FFPROBE_BIN` if it is not on PATH.
+- Node 22+ and `ffprobe` for local preflight. Name it in `FFPROBE_PATH` if it is not on PATH.
 
 Resolve edition/build, Python compatibility and in-app bridge requirements
 change upstream. A missing Python script menu or `SCRIPTING_UNAVAILABLE` is a

@@ -11,6 +11,7 @@ import { CodexSessionManager } from "./rpc/codex-manager.js";
 import { agentGatewayUrl, type AgentGateway } from "./rpc/client.js";
 import { agentBackendFrom, type AgentSessionManager } from "./rpc/agent-sessions.js";
 import { registerRequestKeys } from "./requests/keys.js";
+import { registerOneAnswer } from "./requests/one-answer.js";
 import { registerPersonWrites } from "./journal/person-writes.js";
 import { TurnKeeper, type TurnFiles } from "./rpc/turn-files.js";
 import { WorkspaceWatcher } from "./events/watcher.js";
@@ -40,6 +41,7 @@ import { registerSectionRoutes } from "./routes/sections.js";
 import { registerSpaceRoutes } from "./routes/space.js";
 import { LOCK_TTL_MS } from "@studio/contracts/src/lock-file.mjs";
 import { sayLeftFreeing } from "@studio/contracts/src/unit-space.mjs";
+import { registerCharacterRoutes } from "./routes/characters.js";
 import { registerArchiveRoutes } from "./routes/archives.js";
 import { Previews, previewsDir } from "./previews/previews.js";
 import { registerModelRoutes } from "./routes/models.js";
@@ -178,6 +180,8 @@ export async function createGateway(
     for (const method of [route.method].flat()) routes.push({ method, url: route.url, ...(body ? { body } : {}) });
   });
 
+  // One answer to a request, its connection there or not: before any other hook of an answer (ADR-0124).
+  registerOneAnswer(app);
   // Every refusal says the id its request sent, or the one made for it,
   // whatever built it (ADR-0079).
   app.addHook("onSend", async (request, reply, payload) => withRequestCorrelation(request, reply, payload));
@@ -608,6 +612,8 @@ export async function createGateway(
   registerToolRunRoutes(app, { root: libraryRoot, runs: toolRuns });
   // How a unit's assets were made, each time, whoever asked (ADR-0105).
   registerGenerationRoutes(app, { root: libraryRoot, reader: journals, hashOf: (file) => measures.hashOf(file), live: (run) => toolRuns.assetsOf(run) });
+  // The characters a level sees, a production's cast and a film's places (ADR-0120).
+  registerCharacterRoutes(app, { root: libraryRoot, hashOf: (file, signal) => measures.hashOf(file, signal) });
   // What a unit takes on disk, and freeing it (ADR-0094).
   registerSectionRoutes(app, { root: libraryRoot });
   const space = registerSpaceRoutes(app, { root: libraryRoot });

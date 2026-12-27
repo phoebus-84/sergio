@@ -513,7 +513,7 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
           const { readBudget, resolveLibraryBudget } = await import("@studio/contracts/src/budget.mjs");
           const { load } = await import("js-yaml");
           const { envelope, ledgerDir } = await resolveLibraryBudget(libraryRoot, (t) => load(t));
-          const result = { scope: "library", ledger: ledgerDir, ...(await readBudget(ledgerDir, { envelope })), ...(await machines()) };
+          const result = { scope: "library", ledger: ledgerDir, ...(await readBudget(ledgerDir, { envelope, root: libraryRoot })), ...(await machines()) };
           return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], details: { budget: result } };
         }
         if (!params.channel || !params.series || !params.episode) throw new Error("give channel, series and episode for a unit's budget, or none of them for the library's ledger");

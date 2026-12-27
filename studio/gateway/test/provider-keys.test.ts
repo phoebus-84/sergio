@@ -276,8 +276,9 @@ describe("the list of keys cannot go stale (#238)", () => {
   // web studio's dev server reads it.
   const OWN = new Set(["AVG_GATEWAY_TOKEN", "VITE_GATEWAY_TOKEN"]);
   // Names of the shape that are no variable read: the jobs package's
-  // pattern of a variable's name.
-  const NOT_READ = new Set(["ENV_KEY"]);
+  // pattern of a variable's name, and the YAML parser's code for a key of a
+  // mapping said twice.
+  const NOT_READ = new Set(["ENV_KEY", "DUPLICATE_KEY"]);
   const NAME = /\b([A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)*_(?:KEY|TOKEN|SECRET|CLIENT_ID))\b/gi;
 
   async function sources(dirPath: string): Promise<string[]> {

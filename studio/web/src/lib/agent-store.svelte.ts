@@ -165,7 +165,8 @@ class AgentStore {
     this.sending = true;
     this.#out = key;
     /* Kept before it goes: a page reloaded meanwhile still has its key. */
-    if (!this.#kept.some((one) => one.key === key)) this.#keep([...this.#kept, message]);
+    const sentBefore = this.#kept.some((one) => one.key === key);
+    if (!sentBefore) this.#keep([...this.#kept, message]);
     try {
       await getGatewayClient().fetchJSON<HandedOver>(`/api/channels/${channel}/series/${series}/episodes/${episode}/agent/messages`, {
         method: "POST",
@@ -182,24 +183,27 @@ class AgentStore {
         this.forget(key);
         return { kind: "error", text: failure.error ?? `${this.name} did not take the message` };
       }
-      if (refusal?.code === "REQUEST_KEY_UNANSWERED") {
-        if (refusal.details?.work === "not-begun") {
-          known("not-begun");
-          return { kind: "error", text: `${this.name} never had this message: the gateway stopped before handing it over. Send it as a new message` };
-        }
-        known("unknown");
-        return {
-          kind: "error",
-          text: `It is not known whether ${this.name} has this message: the gateway stopped before it answered. Look at the conversation, and at what changed here, before you send it as a new message: ${this.name} may then have it twice`,
-        };
+      /* What became of the key (ADR-0124); a gateway that does not say it holds it. */
+      const held = refusal?.details?.requestKey;
+      if (refusal?.code === "REQUEST_KEY_LET_GO" || (refusal?.code === "REQUEST_KEY_UNANSWERED" && (held === "freed" || refusal.details?.work === "not-begun"))) {
+        known("not-begun");
+        return { kind: "error", text: `${this.name} never had this message: the gateway let it go before handing it over. Send it as a new message` };
       }
       if (refusal?.code === "REQUEST_KEY_ANSWER_NOT_KEPT") {
         this.forget(key);
         return { kind: "working", text: `${this.name} already has this message · about ${label}` };
       }
-      /* Refused with nothing started: the next press is a new message. */
-      if (refusal && refusal.code !== "REQUEST_KEY_AT_WORK" && (refusal.status < 500 || refusal.status === 503)) {
-        this.forget(key);
+      if (refusal?.code === "REQUEST_KEY_UNANSWERED" || (held === "kept" && refusal?.code !== "REQUEST_KEY_AT_WORK")) {
+        known("unknown");
+        return {
+          kind: "error",
+          text: `It is not known whether ${this.name} has this message: the gateway failed before it could say. Look at the conversation, and at what changed here, before you send it as a new message: ${this.name} may then have it twice`,
+        };
+      }
+      /* Refused with nothing started: the next press is a new message. One the gateway did not look at (a
+         credential) says nothing of a first sending whose answer was lost: that keeps its key. */
+      if (refusal && (held === "freed" || held === "not-taken")) {
+        if (held === "freed" || !sentBefore) this.forget(key);
         return { kind: refusal.status === 503 ? "unavailable" : "error", text: refusal.message };
       }
       known("lost");
