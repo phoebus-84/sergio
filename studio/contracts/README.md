@@ -381,7 +381,8 @@ A cut that was recorded and is gone says so, a film's too: a `CutDrift`'s `hash`
 when a person took the cut away. An `EngineRecord` may be `cut-work`: a render's line that waits for the journal, the lock of
 a cut's writers, the lease of its renders, what one lays out. A `render-cache` may be a unit's `.cache/media/cut-pieces/` too. **What breaks for a client**, the schemas being closed: those three. In `src/`:
 `recordGone` of a `FileHistory`, for a file the engine keeps a record of that is taken away, and `hold` of its records, by
-which a change waits for whoever else writes one; `askForCut` (`doors.mjs`).
+which a change waits for whoever else writes one; `askForCut` (`doors.mjs`). `heldFiles` answers `kept-cut` for a cut
+that has a record, and a take's `left` may name it.
 
 An episode's sections say which its cut cites: `citedByCut` on each of them and of `leftOver` (`episode-sections.schema.json`),
 true, false, or null where the cut is there and cannot be read; and in `unit-space.schema.json` `sections.cited`, their episodes

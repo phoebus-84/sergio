@@ -1879,7 +1879,7 @@ export class ExecutionService {
     const lockedTake = current?.locked && current.outputs ? current : null;
     // What the take displaced had, and is not a stage's to take away: a take recorded before this was so.
     const going = !lockedTake && current?.outputs ? current.paths.filter((file) => !digests.some((d) => d.path === file)) : [];
-    const left = [...valid.left, ...await notAStages(episodeDir, going, { golden: true })];
+    const left = [...valid.left, ...await notAStages(episodeDir, going, { going: true })];
 
     // The journal is written before the lease is released. If this process
     // dies in between, the record says what happened and the lease expires on

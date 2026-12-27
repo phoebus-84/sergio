@@ -146,7 +146,8 @@ its render as the episode's deliverable.
     that waits for another holds up nothing else that is answered.
 
 12. **A cut that was recorded does not go away unsaid**, a film's as an
-    episode's. The agent takes away none that has a record or a history. A
+    episode's. The agent takes away none that has a record or a history, and a
+    stage's take without one leaves it, whoever asks, and says so. A
     person may: the journal has it as theirs, and the record says it. One that
     is gone with no such word is held for what was locked in it, as a change
     made outside the tools is. What comes after goes on from the recorded

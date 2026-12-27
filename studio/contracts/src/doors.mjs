@@ -327,7 +327,8 @@ function byName(look, real) {
  * (`byName`, `guardedAt`): the engine's record or the person's file it is, by
  * its own name or by a link that leads to it;
  * `film-manifest` for what makes a project a film, and `reference-source` for a
- * render that a golden reference of its series names. Null for any other. For
+ * render that a golden reference of its series names, and `kept-cut` for a cut
+ * that the engine keeps a record of (ADR-0116). Null for any other. For
  * what puts in place, or takes away, files that somebody else named: a stage's
  * takes. Nothing is refused here, and nothing written.
  */
@@ -347,6 +348,7 @@ export async function heldFiles(root, files) {
     for (const place of new Set([entry, await realPathOf(asked)])) {
       const record = byName(look, place) ?? guardedAt(look, place)[0]?.record;
       if (record) return record;
+      if (takesKeptCut(place)) return "kept-cut";
       const parts = disk.holds(look.root, place) ? place.split(path.sep).slice(look.root.split(path.sep).length) : [];
       // Of any folder of a project, as for the agent's budget (askForBudget): one set aside is a level's again when it is renamed.
       if (parts.length > 1 && guardedName(parts.at(-1)) === "settings.yaml") return "settings";

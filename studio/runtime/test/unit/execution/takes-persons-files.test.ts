@@ -317,3 +317,37 @@ describe("what a stage names", () => {
     expect([s.says(GOLD), s.says("output/new.mp4")]).toEqual(["gold 1", "new"]);
   });
 });
+
+describe.each([["an episode", EPISODE], ["a shot", SHOT]] as const)("the cut of %s, once the engine keeps a record of it", (_what, ref) => {
+  const cut = JSON.stringify({ tracks: [] });
+  it.each(["agent", "operator"] as const)("is not taken away for a take without it that is chosen: %s", async (principal) => {
+    const s = await studio(ref);
+    await s.before({ "artifacts/upstream.md": "one" });
+    await s.before({ "artifacts/upstream.md": "two", "artifacts/cut.json": cut });
+    // With no record it is a file as another, and goes with its take.
+    await s.select(1, principal);
+    expect(s.says("artifacts/cut.json")).toBeNull();
+    await s.select(2, principal);
+    expect(s.says("artifacts/cut.json")).toBe(cut);
+    for (const kept of ["artifacts/cut-record.json", ".cut/history/index.json"]) {
+      s.write(kept, "{}");
+      const chosen = await s.select(1, principal);
+      expect([chosen.reason, s.last("take-selected")!.left, s.says("artifacts/upstream.md"), s.says("artifacts/cut.json")], kept).toEqual([expect.stringMatching(/artifacts\/cut\.json was left as it is: a cut that the engine keeps a record of/), ["artifacts/cut.json"], "one", cut]);
+      await s.select(2, principal);
+      rmSync(join(s.dir, kept));
+    }
+  });
+
+  it.each(["agent", "operator"] as const)("nor for one completed without it, and a stage that makes one makes it still: %s", async (principal) => {
+    const s = await studio(ref);
+    await s.before({ "artifacts/upstream.md": "two", "artifacts/cut.json": cut });
+    s.write("artifacts/cut-record.json", "{}");
+    s.write("artifacts/upstream.md", "three");
+    const done = await s.complete(principal, ["artifacts/upstream.md"]);
+    expect([done.reason, s.last("stage-completed")!.left, s.says("artifacts/cut.json")]).toEqual([expect.stringMatching(/artifacts\/cut\.json was left as it is/), ["artifacts/cut.json"], cut]);
+    // A stage that makes one makes it still.
+    s.write("artifacts/cut.json", JSON.stringify({ tracks: [], more: true }));
+    const made = await s.complete(principal, ["artifacts/upstream.md", "artifacts/cut.json"]);
+    expect([made.status, s.last("stage-completed")!.left]).toEqual(["completed", undefined]);
+  });
+});
