@@ -79,7 +79,7 @@ describe("a tool's work, from the profile", () => {
     const { price } = falWork(clip, at);
     expect(price({}).estimate).toEqual({ amount: 0.3, currency: "USD" });
     expect(price({ duration: 10, referenceImagePaths: ["a.png", "b.png"] })).toEqual({ capability: "video.generate", provider: "fal", model: "acme/clip@v1", estimate: { amount: 0.61, currency: "USD" } });
-    expect(() => price({ size: "2K" })).toThrow("there is no parameter size");
+    expect(price({ channel: "a", episode: "b" }).estimate.amount).toBe(0.3);
     expect(() => price({ name: "../x" })).toThrow("name must contain only");
     expect(() => price({ imagePath: "a.txt" })).toThrow("a.txt is not one of .png");
   });
@@ -92,7 +92,7 @@ describe("a tool's work, from the profile", () => {
     expect(seen.paid).toEqual([{ capability: "video.generate", provider: "fal", model: "acme/clip@v1", estimate: { amount: 0.3, currency: "USD" }, purpose: "video s1", binding: { model: "fal:acme/clip@v1" } }]);
     expect(Object.keys(seen.put)).toEqual(["assets/video/x/s1.webm", "assets/video/x/s1.provenance.json"]);
     expect(JSON.parse(seen.put["assets/video/x/s1.provenance.json"]!)).toMatchObject({
-      endpointId: "acme/clip", binding: { model: "fal:acme/clip@v1" }, reserveId: "r1", prompt: "a lantern", parameters: { seed: 7 }, inputs: [{ parameter: "image_url", path: "a/s1.jpg" }, { path: "r.png" }],
+      endpointId: "acme/clip", binding: { model: "fal:acme/clip@v1" }, reserveId: "r1", prompt: "a lantern", parameters: { seed: 7 }, references: [{ parameter: "image_url", path: "a/s1.jpg", sha256: expect.stringMatching(/^[a-f0-9]{64}$/) }, { path: "r.png" }], outputSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
     });
     expect(answer.content[0]!.text).toContain("✅ assets/video/x/s1.webm");
   });
@@ -109,6 +109,7 @@ describe("a tool's work, from the profile", () => {
     const { make } = falWork(clip, { ...at, client });
     await expect(make("w", { name: "s1", prompt: "x", duration: 99, imagePath: "a.png" }, call)).rejects.toThrow("Parameter validation failed");
     await expect(make("w", { name: "s1" }, call)).rejects.toThrow("Parameter validation failed");
+    await expect(make("w", { name: "s1", prompt: "x", size: "2K" }, call)).rejects.toThrow("there is no parameter size");
     const taken = join(dir, "assets/video/x/S1.mp4");
     mkdirSync(dirname(taken), { recursive: true });
     writeFileSync(taken, "");

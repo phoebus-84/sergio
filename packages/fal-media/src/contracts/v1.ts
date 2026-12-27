@@ -385,7 +385,8 @@ export class VideoProfileContract extends ProfileContract {
 
 /**
  * A profile-backed contract whose endpoint returns one sound, speech or music.
- * fal's endpoints name the file `audio` or `audio_file`; the file name is kept,
+ * The file is read as `audio` or `audio_file`: no endpoint here is asked by it
+ * yet, and which one a new one has is on its page. The file name is kept,
  * since the type fal gives is not always the file's.
  */
 export class SoundProfileContract extends ProfileContract {

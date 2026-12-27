@@ -58,7 +58,7 @@ export interface FalWork {
   parameters: { type: "object"; properties: Record<string, unknown>; required: string[] };
   /** The price in words, from the profile: for the tool's description. */
   terms: string;
-  /** What a call is reserved at. Throws on what the endpoint would refuse; what is missing is let through. */
+  /** What a call is reserved at. Throws on a name or a file it would refuse; what is missing, and what is not the endpoint's, is let through. */
   price(params: Record<string, unknown>): WorkPrice;
   /** The call: `when` is the kind of work it is asked for, as the tool declares it. */
   make(when: string, params: Record<string, unknown>, call: WorkCall): Promise<WorkResult>;
@@ -136,7 +136,8 @@ export function falWork(
   };
 
   const price = (params: Record<string, unknown>): WorkPrice => {
-    const { settings, files } = read(params);
+    // Asked beforehand, a call comes with what its host adds to say where it works: that is not the endpoint's.
+    const { settings, files } = read(Object.fromEntries(Object.entries(params).filter(([asked]) => asked === "name" || own.has(asked))));
     return {
       capability, provider: "fal", model: profile.profileId,
       // A price may turn on how many files there are: a list counts as it will be sent.
@@ -222,7 +223,7 @@ export function falWork(
       version: 1, provider: "fal.ai", endpointId: profile.endpointId, profileId: result.profileId, binding, schemaFingerprint: result.schemaFingerprint,
       providerRequestId: result.providerRequestId, reserveId, idempotencyKey: result.idempotencyKey,
       ...(typeof seeded["prompt"] === "string" ? { prompt: seeded["prompt"] } : {}),
-      parameters: seeded, inputs, ...(result.details ? { said: result.details } : {}),
+      parameters: seeded, references: inputs, ...(result.details ? { said: result.details } : {}),
       estimatedCost: request.estimate, cost: result.cost, outputUrl: main.url, outputSha256: sha256(data), files: put.map((file) => file.path),
       completedAt: result.completedAt.toISOString(),
     };
