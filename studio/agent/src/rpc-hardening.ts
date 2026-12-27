@@ -425,6 +425,8 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
     }
     if (ws) {
       ws.removeAllListeners();
+      // Closed before it opened, it says so as an error: with nobody listening, one that ends Pi.
+      ws.on("error", () => undefined);
       ws.close();
       ws = null;
     }

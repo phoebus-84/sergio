@@ -235,6 +235,32 @@ describe("the link to the gateway", () => {
     });
   });
 
+  it("a session that ends while the connection is being made ends quietly", async () => {
+    const uncaught: unknown[] = [];
+    const seen = (error: unknown) => void uncaught.push(error);
+    process.on("uncaughtException", seen);
+    try {
+      let left!: Promise<void>;
+      const reached = new Promise<void>((resolve) => {
+        server.removeAllListeners("upgrade");
+        server.on("upgrade", (_request, socket) => { // never answered
+          left = new Promise((gone) => socket.on("close", () => gone()));
+          for (const over of ["error", "end"]) socket.on(over, () => socket.destroy());
+          socket.resume();
+          resolve();
+        });
+      });
+      void link(`http://127.0.0.1:${port}`);
+      await reached;
+      stop();
+      await left;
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(uncaught).toEqual([]);
+    } finally {
+      process.off("uncaughtException", seen);
+    }
+  });
+
   it("asks nobody when the address is not the person's, or is none, and says why once", async () => {
     start.foreign = { name: "AVG_GATEWAY_URL", file: "/start/.env" };
     expect(await link(`http://127.0.0.1:${port}`)).toBe("gateway: offline");
