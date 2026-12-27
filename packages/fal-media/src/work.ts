@@ -14,11 +14,11 @@ import { createHash, randomInt } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { dirname, extname } from "node:path";
 import { createFalClient, type FalClientImpl } from "./client.js";
-import { FalHttpError, FalValidationError } from "./errors.js";
+import { FalValidationError, madeNothing } from "./errors.js";
 import { modelProfileOf } from "./model-profiles.js";
-import { describePrice, requirePrice } from "./pricing.js";
+import { describePrice, dollars, requirePrice } from "./pricing.js";
 import { requireValidParameters } from "./profiles.js";
-import type { CostBreakdown, EndpointProfile, GenerationResult, MediaKind, OutputAsset } from "./types.js";
+import type { CostBreakdown, EndpointProfile, GenerationResult, MediaKind } from "./types.js";
 
 /** What a paid call is expected to cost, and who is paid for what. */
 export interface WorkPrice {
@@ -37,7 +37,11 @@ export interface WorkCall {
     keys: { get(name: string): Promise<string> };
     models: { own(when: string, model: string): Readonly<Record<string, unknown>> };
     paths: { inside(relative: string): Promise<string>; read(relative: string): Promise<Buffer> };
-    files: { put(files: readonly { path: string; content: Uint8Array | string }[]): Promise<void> };
+    files: {
+      put(files: readonly { path: string; content: Uint8Array | string }[]): Promise<void>;
+      /** Do the work while nobody else makes what goes at `path`: a second call at once is refused, and never waits. */
+      alone<T>(path: string, work: () => Promise<T>): Promise<T>;
+    };
     money: {
       paid<T>(
         request: WorkPrice & { purpose: string; binding: Readonly<Record<string, unknown>> },
@@ -68,7 +72,7 @@ const NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
 const HEARTBEAT_MS = 15_000;
 const MAX_WAIT_MS = 900_000;
 
-/** The files a medium comes in, each with its type: what is sent, and by what name what came back is kept. The first is what is taken for granted. */
+/** The files a medium comes in, each with the type it is sent as. */
 const FILES: Readonly<Partial<Record<MediaKind, Readonly<Record<string, string>>>>> = {
   image: { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" },
   video: { ".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm" },
@@ -81,11 +85,30 @@ const camel = (name: string) => name.replace(/_([a-z0-9])/g, (_, letter: string)
 const sha256 = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
 const sentence = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** What a file that came back is called: by its own name, else its address, else its type, else its kind's usual one. */
-function extensionOf(output: OutputAsset, kind: MediaKind): string {
-  const known = FILES[kind] ?? {};
-  const named = [output.fileName ?? "", URL.canParse(output.url) ? new URL(output.url).pathname : ""].map((name) => extname(name).toLowerCase()).find((extension) => extension in known);
-  return named ?? Object.entries(known).find(([, type]) => type === output.contentType)?.[0] ?? Object.keys(known)[0] ?? ".bin";
+/**
+ * What a file that came back is, by its first bytes: its extension, or null
+ * when it is not of the kind asked for. Neither the name nor the type a
+ * provider gives is read for it: an error's page comes with the name of a clip.
+ */
+export function extensionOf(bytes: Uint8Array, kind: MediaKind): string | null {
+  const head = Buffer.from(bytes.buffer, bytes.byteOffset, Math.min(24, bytes.byteLength)).toString("latin1");
+  const riff = head.startsWith("RIFF") ? head.slice(8, 12) : "";
+  /** The boxes a film or a sound of the MPEG-4 family opens with. */
+  const boxes = /^(?:ftyp|moov|mdat|wide|free|skip)$/.test(head.slice(4, 8));
+  switch (kind) {
+    case "image": return head.startsWith("\x89PNG\r\n\x1a\n") ? ".png" : head.startsWith("\xff\xd8\xff") ? ".jpg" : riff === "WEBP" ? ".webp" : null;
+    case "video": return head.startsWith("\x1a\x45\xdf\xa3") ? ".webm" : !boxes ? null : head.slice(4, 8) !== "ftyp" || head.slice(8, 12) === "qt  " ? ".mov" : ".mp4";
+    case "audio":
+      if (riff === "WAVE") return ".wav";
+      if (head.startsWith("fLaC")) return ".flac";
+      if (head.startsWith("OggS")) return ".ogg";
+      if (head.startsWith("ID3")) return ".mp3";
+      if (head.slice(4, 8) === "ftyp") return ".m4a";
+      // The first frame of an MPEG sound: eleven bits set, and a layer (none is an AAC stream's).
+      return head.charCodeAt(0) !== 0xff || (head.charCodeAt(1) & 0xe0) !== 0xe0 ? null : (head.charCodeAt(1) & 0x06) === 0 ? ".aac" : ".mp3";
+    case "model3d": case "motion": return head.startsWith("glTF") ? ".glb" : head.startsWith("Kaydara FBX Binary") ? ".fbx" : null;
+    default: return null;
+  }
 }
 
 /** `client` is for a test: a call asks fal through the package's own. */
@@ -152,87 +175,98 @@ export function falWork(
     if (typeof name !== "string") throw new Error("name is needed: what is made is kept by it");
     // fal does not always say the seed it picked: picked here, the record says how to ask for the same again.
     const seeded = profile.parameterSchema.some((field) => field.name === "seed") ? { seed: randomInt(0, 2 ** 31 - 1), ...settings } : settings;
-    // Refused for free: every parameter, before a file is sent.
-    requireValidParameters(profile, { ...seeded, ...Object.fromEntries(files.map(({ parameter, list, paths }) => [parameter, list ? paths : paths[0]])) });
+    // Refused for free: every parameter, before a file is sent. With the defaults that are sent, but for the files.
+    const checked = requireValidParameters(profile, { ...seeded, ...Object.fromEntries(files.map(({ parameter, list, paths }) => [parameter, list ? paths : paths[0]])) });
+    const parameters = Object.fromEntries(Object.entries(checked).filter(([parameter]) => !files.some((file) => file.parameter === parameter)));
     const provenancePath = await services.paths.inside(`${folder}/${name}.provenance.json`);
-    // What was made is not replaced: another attempt has another name (ADR-0021). By letters alone, as some file systems tell names.
-    const there = await readdir(dirname(provenancePath)).catch(() => [] as string[]);
-    if (there.some((file) => file.toLowerCase().startsWith(`${name.toLowerCase()}.`))) throw new Error(`${folder}/${name} already exists: pick another name`);
-    const sent: { parameter: string; list: boolean; read: { path: string; bytes: Buffer; type: string }[] }[] = [];
-    for (const { parameter, list, medium, paths } of files) {
-      const read: (typeof sent)[number]["read"] = [];
-      for (const path of paths) read.push({ path, bytes: await services.paths.read(path), type: FILES[medium]?.[extname(path).toLowerCase()] ?? "application/octet-stream" });
-      sent.push({ parameter, list, read });
-    }
-    const inputs = sent.flatMap(({ parameter, read }) => read.map(({ path, bytes }) => ({ parameter, path, sha256: sha256(bytes) })));
-    const binding = services.models.own(when, `fal:${profile.profileId}`);
-    const client = clientFor(await services.keys.get("FAL_KEY"));
+    // Held before anything is paid: of two calls at once for one name, by letters alone, one is made.
+    return services.files.alone(`${folder}/${name.toLowerCase()}`, async () => {
+      // What was made is not replaced: another attempt has another name (ADR-0021). By letters alone, as some file systems tell names.
+      const there = await readdir(dirname(provenancePath)).catch(() => [] as string[]);
+      if (there.some((file) => file.toLowerCase().startsWith(`${name.toLowerCase()}.`))) throw new Error(`${folder}/${name} already exists: pick another name`);
+      const sent: { parameter: string; list: boolean; read: { path: string; bytes: Buffer; type: string }[] }[] = [];
+      for (const { parameter, list, medium, paths } of files) {
+        const read: (typeof sent)[number]["read"] = [];
+        for (const path of paths) read.push({ path, bytes: await services.paths.read(path), type: FILES[medium]?.[extname(path).toLowerCase()] ?? "application/octet-stream" });
+        sent.push({ parameter, list, read });
+      }
+      const inputs = sent.flatMap(({ parameter, read }) => read.map(({ path, bytes }) => ({ parameter, path, sha256: sha256(bytes) })));
+      const binding = services.models.own(when, `fal:${profile.profileId}`);
+      const client = clientFor(await services.keys.get("FAL_KEY"));
 
-    const say = (text: string) => onUpdate?.({ content: [{ type: "text", text }], details: { name, profileId: profile.profileId } });
-    say(`Submitting ${name} to ${profile.endpointId} (~$${request.estimate.amount})…`);
-    const startedMs = Date.now();
-    const heartbeat = setInterval(() => say(`${name}: waiting on fal… ${Math.round((Date.now() - startedMs) / 1000)}s`), HEARTBEAT_MS);
-    heartbeat.unref?.();
-    let reserveId = "";
-    let result: GenerationResult;
-    try {
-      result = await services.money.paid({ ...request, purpose: `${kind} ${name}`, binding }, async (spend) => {
-        reserveId = spend.reserveId;
-        try {
-          // The upload is free and comes first: if it fails, nothing was generated.
-          const addresses: Record<string, unknown> = {};
-          for (const { parameter, list, read } of sent) {
-            const urls: string[] = [];
-            for (const { path, bytes, type } of read) urls.push(await client.uploadFile({ bytes, fileName: `input${extname(path).toLowerCase()}`, contentType: type }, signal));
-            addresses[parameter] = list ? urls : urls[0];
+      const say = (text: string) => onUpdate?.({ content: [{ type: "text", text }], details: { name, profileId: profile.profileId } });
+      say(`Submitting ${name} to ${profile.endpointId} (~${dollars(request.estimate.amount, request.estimate.currency)})…`);
+      const startedMs = Date.now();
+      const heartbeat = setInterval(() => say(`${name}: waiting on fal… ${Math.round((Date.now() - startedMs) / 1000)}s`), HEARTBEAT_MS);
+      heartbeat.unref?.();
+      let reserveId = "";
+      let result: GenerationResult;
+      try {
+        result = await services.money.paid({ ...request, purpose: `${kind} ${name}`, binding }, async (spend) => {
+          reserveId = spend.reserveId;
+          try {
+            // The upload is free and comes first: if it fails, nothing was generated.
+            const addresses: Record<string, unknown> = {};
+            for (const { parameter, list, read } of sent) {
+              const urls: string[] = [];
+              for (const { path, bytes, type } of read) urls.push(await client.uploadFile({ bytes, fileName: `input${extname(path).toLowerCase()}`, contentType: type }, signal));
+              addresses[parameter] = list ? urls : urls[0];
+            }
+            spend.sending();
+            const made = await client.submitAndWait({
+              idempotencyKey: `${unit.label.replaceAll("/", "-")}-${name}-${sha256(JSON.stringify([seeded, inputs])).slice(0, 20)}`,
+              binding: { endpointId: profile.endpointId, contractVersion: profile.contractVersion, baseUrl: "" },
+              parameters: { ...seeded, ...addresses },
+              timeoutMs: MAX_WAIT_MS,
+            }, signal, { maxWaitMs: MAX_WAIT_MS });
+            return { value: made, cost: made.cost, providerRequestId: made.providerRequestId };
+          } catch (e) {
+            if (madeNothing(e)) spend.refused();
+            throw e;
           }
-          spend.sending();
-          const made = await client.submitAndWait({
-            idempotencyKey: `${unit.label.replaceAll("/", "-")}-${name}-${sha256(JSON.stringify([seeded, inputs])).slice(0, 20)}`,
-            binding: { endpointId: profile.endpointId, contractVersion: profile.contractVersion, baseUrl: "" },
-            parameters: { ...seeded, ...addresses },
-            timeoutMs: MAX_WAIT_MS,
-          }, signal, { maxWaitMs: MAX_WAIT_MS });
-          return { value: made, cost: made.cost, providerRequestId: made.providerRequestId };
-        } catch (e) {
-          // Refused before it was sent, or by fal with a 4xx: nothing was made. Anything else may have been billed, and stays reserved.
-          if (e instanceof FalValidationError || (e instanceof FalHttpError && e.status >= 400 && e.status < 500 && e.status !== 429)) spend.refused();
-          throw e;
-        }
-      });
-    } finally {
-      clearInterval(heartbeat);
-    }
+        });
+      } finally {
+        clearInterval(heartbeat);
+      }
 
-    const [main, ...others] = result.outputs;
-    if (!main) throw new Error(`${profile.endpointId} completed and made nothing (fal request ${result.providerRequestId})`);
-    const data = await services.money.fetch(main.url, signal).catch((e: unknown) => {
-      throw new Error(`Failed to download what ${profile.endpointId} made, which is paid for (fal request ${result.providerRequestId}): ${sentence(e)}`, { cause: e });
+      const [main, ...others] = result.outputs;
+      if (!main) throw new Error(`${profile.endpointId} completed and made nothing (fal request ${result.providerRequestId})`);
+      const data = await services.money.fetch(main.url, signal).catch((e: unknown) => {
+        throw new Error(`Failed to download what ${profile.endpointId} made, which is paid for (fal request ${result.providerRequestId}): ${sentence(e)}`, { cause: e });
+      });
+      const extension = extensionOf(data, kind);
+      if (extension === null) {
+        throw new Error(`What came from ${profile.endpointId} is no ${kind} (${data.length === 0 ? "an empty file" : `${data.length} bytes`}): it is not put in ${folder}/. It is paid for, or may be: ask fal for request ${result.providerRequestId}`);
+      }
+      const path = `${folder}/${name}${extension}`;
+      const put: { path: string; content: Uint8Array | string }[] = [{ path, content: data }];
+      const missing: string[] = [];
+      for (const [i, other] of others.entries()) {
+        const role = (other.role ?? String(i + 2)).replace(/[^a-zA-Z0-9_-]+/g, "-");
+        const medium = profile.outputs.find((one) => one.role === other.role)?.kind ?? kind;
+        // What comes beside is a convenience: without it what was asked for is still there.
+        try {
+          const content = await services.money.fetch(other.url, signal);
+          const extension = extensionOf(content, medium);
+          if (extension === null) missing.push(`${role} is no ${medium}, and is not kept`);
+          else put.push({ path: `${folder}/${name}.${role}${extension}`, content });
+        } catch (e) { missing.push(`${role} did not come: ${sentence(e)}`); }
+      }
+      const provenance = {
+        version: 1, provider: "fal.ai", endpointId: profile.endpointId, profileId: result.profileId, binding, schemaFingerprint: result.schemaFingerprint,
+        providerRequestId: result.providerRequestId, reserveId, idempotencyKey: result.idempotencyKey,
+        ...(typeof seeded["prompt"] === "string" ? { prompt: seeded["prompt"] } : {}),
+        parameters, references: inputs, ...(result.details ? { said: result.details } : {}),
+        estimatedCost: request.estimate, cost: result.cost, outputUrl: main.url, outputSha256: sha256(data), files: put.map((file) => file.path),
+        completedAt: result.completedAt.toISOString(),
+      };
+      await services.files.put([...put, { path: `${folder}/${name}.provenance.json`, content: `${JSON.stringify(provenance, null, 2)}\n` }]);
+      const cost = result.cost ? dollars(result.cost.amount, result.cost.currency) : `~${dollars(request.estimate.amount, request.estimate.currency)}`;
+      return {
+        content: [{ type: "text", text: [`✅ ${put.map((file) => file.path).join(", ")} — ${(data.length / 1024 / 1024).toFixed(1)}MB, ${cost} (${result.profileId})`, ...missing.map((one) => `⚠️ ${one}`)].join("\n") }],
+        details: { outputPath: path, provenancePath, size: data.length, profileId: result.profileId, providerRequestId: result.providerRequestId, cost: result.cost, estimatedCost: request.estimate },
+      };
     });
-    const path = `${folder}/${name}${extensionOf(main, kind)}`;
-    const put: { path: string; content: Uint8Array | string }[] = [{ path, content: data }];
-    const missing: string[] = [];
-    for (const [i, other] of others.entries()) {
-      const role = (other.role ?? String(i + 2)).replace(/[^a-zA-Z0-9_-]+/g, "-");
-      const medium = profile.outputs.find((one) => one.role === other.role)?.kind ?? kind;
-      // What comes beside is a convenience: without it what was asked for is still there.
-      try { put.push({ path: `${folder}/${name}.${role}${extensionOf(other, medium)}`, content: await services.money.fetch(other.url, signal) }); }
-      catch (e) { missing.push(`${role} did not come: ${sentence(e)}`); }
-    }
-    const provenance = {
-      version: 1, provider: "fal.ai", endpointId: profile.endpointId, profileId: result.profileId, binding, schemaFingerprint: result.schemaFingerprint,
-      providerRequestId: result.providerRequestId, reserveId, idempotencyKey: result.idempotencyKey,
-      ...(typeof seeded["prompt"] === "string" ? { prompt: seeded["prompt"] } : {}),
-      parameters: seeded, references: inputs, ...(result.details ? { said: result.details } : {}),
-      estimatedCost: request.estimate, cost: result.cost, outputUrl: main.url, outputSha256: sha256(data), files: put.map((file) => file.path),
-      completedAt: result.completedAt.toISOString(),
-    };
-    await services.files.put([...put, { path: `${folder}/${name}.provenance.json`, content: `${JSON.stringify(provenance, null, 2)}\n` }]);
-    const cost = result.cost ? `$${result.cost.amount}` : `~$${request.estimate.amount}`;
-    return {
-      content: [{ type: "text", text: [`✅ ${put.map((file) => file.path).join(", ")} — ${(data.length / 1024 / 1024).toFixed(1)}MB, ${cost} (${result.profileId})`, ...missing.map((one) => `⚠️ ${one}`)].join("\n") }],
-      details: { outputPath: path, provenancePath, size: data.length, profileId: result.profileId, providerRequestId: result.providerRequestId, cost: result.cost, estimatedCostUsd: request.estimate.amount },
-    };
   };
 
   return {

@@ -199,7 +199,8 @@ function outputs(times: string | undefined, valueOf: ValueOf): number {
   return count;
 }
 
-const dollars = (amount: number, currency: string): string => (currency === "USD" ? `$${toTheMillionth(amount)}` : `${toTheMillionth(amount)} ${currency}`);
+/** An amount as a person reads it. */
+export const dollars = (amount: number, currency: string): string => (currency === "USD" ? `$${toTheMillionth(amount)}` : `${toTheMillionth(amount)} ${currency}`);
 
 /** The rule as a person reads it, for a tool's description: every amount in it is the profile's, and written nowhere else. */
 export function describePrice(profile: PricedProfile): string {

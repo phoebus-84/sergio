@@ -48,6 +48,7 @@ export {
   FalValidationError,
   FalDeprecatedProfileError,
   FalDownloadError,
+  madeNothing,
 } from "./errors.js";
 
 // Configuration

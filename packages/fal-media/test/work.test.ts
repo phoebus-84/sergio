@@ -1,16 +1,17 @@
 // A tool's work read from a profile: what it takes, what it costs, what it
 // sends and what it keeps, with every service and fal itself made up.
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { SoundProfileContract } from "../src/contracts/v1.js";
-import { FalHttpError } from "../src/errors.js";
+import { FalClientImpl } from "../src/client.js";
+import { SoundProfileContract, VideoProfileContract } from "../src/contracts/v1.js";
+import { NoopSleeper } from "../src/sleeper.js";
 import { describePrice } from "../src/pricing.js";
 import { defineProfile, minimaxH3MaxLipSync, tripoH31ImageTo3d, wan22TurboImageToVideo } from "../src/profiles.js";
-import type { GenerationInput, OutputAsset, PriceRule } from "../src/types.js";
-import { falWork, type WorkCall } from "../src/work.js";
+import type { CostBreakdown, GenerationInput, OutputAsset, PriceRule } from "../src/types.js";
+import { extensionOf, falWork, type WorkCall } from "../src/work.js";
 
 const CAPABILITIES = { supportedAspectRatios: [], supportsSeed: true, supportsReferenceImages: true, maxReferenceImages: 1, supportsNegativePrompt: false, defaultImageSize: "auto" };
 const priced = (rule: PriceRule) => ({ rule, currency: "USD", source: { readOn: "2026-12-24", from: "made up" } });
@@ -31,25 +32,38 @@ const clip = defineProfile({
 });
 
 let dir: string;
+const making = new Set<string>();
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "fal-work-")); });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 /** A call whose services are in memory, and what each was asked. */
-function called(outputs: OutputAsset[], { fails, lost }: { fails?: Error; lost?: string } = {}) {
-  const seen = { uploads: [] as string[], asked: [] as GenerationInput[], put: {} as Record<string, string>, paid: [] as unknown[], spend: [] as string[], own: [] as string[] };
+const BYTES: Record<string, Buffer> = {
+  "out.webm": Buffer.from("\x1a\x45\xdf\xa3 a clip", "latin1"), "out.mp4": Buffer.from("\0\0\0\x18ftypisom a clip", "latin1"), m: Buffer.from("Kaydara FBX Binary  "), p: Buffer.from("RIFF\0\0\0\0WEBPVP8 ", "latin1"),
+};
+function called(outputs: OutputAsset[], { lost, gives, cost = null }: { lost?: string; gives?: Buffer; cost?: CostBreakdown | null } = {}) {
+  const seen = { uploads: [] as string[], asked: [] as GenerationInput[], put: {} as Record<string, string>, paid: [] as unknown[], spend: [] as string[], outcome: [] as unknown[], own: [] as string[] };
   const call: WorkCall = {
     signal: undefined, onUpdate: undefined, unit: { label: "a/b/c" },
     services: {
       keys: { get: async () => "a-key" },
       models: { own: (when, model) => { seen.own.push(`${when}: ${model}`); return { model }; } },
       paths: { inside: async (relative) => join(dir, relative), read: async (relative) => Buffer.from(`bytes of ${relative}`) },
-      files: { put: async (files) => { for (const { path, content } of files) seen.put[path] = Buffer.from(content).toString(); } },
+      files: {
+        alone: async (path, work) => {
+          if (making.has(path)) throw new Error(`${path} is being made by another call`);
+          making.add(path);
+          try { return await work(); } finally { making.delete(path); }
+        },
+        put: async (files) => { for (const { path, content } of files) seen.put[path] = Buffer.from(content).toString(); },
+      },
       money: {
         paid: async (request, perform) => {
           seen.paid.push(request);
-          return (await perform({ reserveId: "r1", sending: () => { seen.spend.push("sending"); }, refused: () => { seen.spend.push("refused"); } })).value;
+          const { value, ...outcome } = await perform({ reserveId: "r1", sending: () => { seen.spend.push("sending"); }, refused: () => { seen.spend.push("refused"); } });
+          seen.outcome.push(outcome);
+          return value;
         },
-        fetch: async (address) => { if (address === lost) throw new Error("HTTP 404"); return Buffer.from(`file at ${address}`); },
+        fetch: async (address) => { if (address === lost) throw new Error("HTTP 404"); return gives ?? BYTES[address.split("/").at(-1)!]!; },
       },
     },
   };
@@ -57,8 +71,7 @@ function called(outputs: OutputAsset[], { fails, lost }: { fails?: Error; lost?:
     uploadFile: async ({ fileName, contentType }: { fileName: string; contentType: string }) => { seen.uploads.push(`${fileName} ${contentType}`); return `https://up.example/${seen.uploads.length}`; },
     submitAndWait: async (input: GenerationInput) => {
       seen.asked.push(input);
-      if (fails) throw fails;
-      return { idempotencyKey: input.idempotencyKey, status: "completed" as const, outputs, providerRequestId: "q1", profileId: "p", schemaFingerprint: "f", cost: null, startedAt: new Date(0), completedAt: new Date(0) };
+      return { idempotencyKey: input.idempotencyKey, status: "completed" as const, outputs, providerRequestId: "q1", profileId: "the-one-that-ran@v1", schemaFingerprint: "f", cost, startedAt: new Date(0), completedAt: new Date(0) };
     },
   });
   return { call, seen, client };
@@ -117,12 +130,75 @@ describe("a tool's work, from the profile", () => {
     expect([seen.uploads, seen.asked, seen.paid]).toEqual([[], [], []]);
   });
 
-  it("releases what fal refused, and leaves reserved what may have been billed", async () => {
-    for (const [status, said] of [[422, ["sending", "refused"]], [500, ["sending"]], [429, ["sending"]]] as const) {
-      const { call, seen, client } = called([], { fails: new FalHttpError(status, "no", false) });
+  describe("asked of fal's queue", () => {
+    afterEach(() => vi.unstubAllGlobals());
+    const queue = "https://queue.fal.run/acme/clip";
+    /** fal, which answers `status` at one place, and the clip's own client: the endpoint is not in the registry, so its contract is found by no name. */
+    const fal = (where: "sent" | "status" | "result", status: number) => vi.fn(async (input: string | URL) => {
+      const at = String(input).endsWith("/status") ? "status" : String(input).includes("/requests/") ? "result" : "sent";
+      if (at === where) return Response.json({ detail: "no" }, { status });
+      return Response.json(at === "sent" ? { request_id: "q7", status_url: `${queue}/requests/q7/status`, response_url: `${queue}/requests/q7` } : { status: "COMPLETED" });
+    });
+    const client = () => new FalClientImpl({ config: { falKey: "k", baseUrl: "https://fal.run", defaultTimeoutMs: 1000, maxRetries: 0 }, contracts: [new VideoProfileContract(clip)], sleeper: new NoopSleeper() });
+
+    it.each([401, 404, 422].flatMap((status) => (["status", "result"] as const).map((where) => [status, where] as const)))("and taken, then %i at its %s: the money stays counted, and the request is named", async (status, where) => {
+      const { call, seen } = called([]);
+      vi.stubGlobal("fetch", fal(where, status));
+      await expect(falWork(clip, { ...at, client }).make("w", { name: "s1", prompt: "x" }, call)).rejects.toThrow(/fal has the job.*request q7/);
+      expect(seen.spend).toEqual(["sending"]);
+    });
+
+    it.each([[422, ["sending", "refused"]], [401, ["sending", "refused"]], [429, ["sending"]], [500, ["sending"]]])("and answered %i as it is sent: %j", async (status, said) => {
+      const { call, seen } = called([]);
+      vi.stubGlobal("fetch", fal("sent", status));
       await expect(falWork(clip, { ...at, client }).make("w", { name: "s1", prompt: "x" }, call)).rejects.toThrow();
-      expect(seen.spend, String(status)).toEqual(said);
+      expect(seen.spend).toEqual(said);
+    });
+  });
+
+  it("puts nothing where a clip goes when what came is none: an empty file, a page, another kind; the money stays counted and the request is named", async () => {
+    for (const gives of [Buffer.alloc(0), Buffer.from("<!DOCTYPE html><html>Not found</html>"), Buffer.from("{\"detail\":\"expired\"}"), Buffer.from("\x89PNG\r\n\x1a\n", "latin1")]) {
+      const { call, seen, client } = called([file("https://cdn.example/out.mp4", { contentType: "video/mp4", fileName: "out.mp4" })], { gives });
+      await expect(falWork(clip, { ...at, client }).make("w", { name: "s1", prompt: "x" }, call)).rejects.toThrow(/no video.*request q1/);
+      expect([seen.put, seen.spend, seen.outcome]).toEqual([{}, ["sending"], [{ cost: null, providerRequestId: "q1" }]]);
     }
+  });
+
+  it("is made once for one name: a second call at once is refused, and fal is asked once", async () => {
+    const { call, seen, client } = called([file("https://cdn.example/out.mp4")]);
+    const { make } = falWork(clip, { ...at, client });
+    const both = await Promise.allSettled([make("w", { name: "s1", prompt: "x" }, call), make("w", { name: "S1", prompt: "y" }, call)]);
+    expect(both.map(({ status }) => status)).toEqual(["fulfilled", "rejected"]);
+    expect([seen.asked.length, seen.paid.length]).toEqual([1, 1]);
+  });
+
+  it("hands on what fal says it charged, in fal's own currency, and records the model that ran", async () => {
+    const cost = { amount: 0.42, currency: "EUR", breakdown: {} };
+    const { call, seen, client } = called([file("https://cdn.example/out.mp4")], { cost });
+    const answer = await falWork(clip, { ...at, client }).make("w", { name: "s1", prompt: "x" }, call);
+    expect(seen.outcome).toEqual([{ cost, providerRequestId: "q1" }]);
+    expect(JSON.parse(seen.put["assets/video/x/s1.provenance.json"]!)).toMatchObject({ cost, profileId: "the-one-that-ran@v1", schemaFingerprint: "f" });
+    expect(answer.details).toMatchObject({ profileId: "the-one-that-ran@v1" });
+    expect(answer.content[0]!.text).toContain("0.42 EUR");
+  });
+
+  it("reserves in the currency of the profile", () => {
+    const euro = defineProfile({ ...clip, parameterSchema: [...clip.parameterSchema], deprecation: undefined, pricing: { ...priced({ per: "request", amount: 2 }), currency: "EUR" } } as unknown as Parameters<typeof defineProfile>[0]);
+    expect(falWork(euro, at).price({}).estimate).toEqual({ amount: 2, currency: "EUR" });
+  });
+
+  it("records what was sent: a default nobody asked for too, and a file by what it was", async () => {
+    const { call, seen, client } = called([file("https://cdn.example/out.mp4")]);
+    await falWork(clip, { ...at, client }).make("w", { name: "s1", prompt: "x", imagePath: "a.png", seed: 7 }, call);
+    expect(JSON.parse(seen.put["assets/video/x/s1.provenance.json"]!).parameters).toEqual({ prompt: "x", duration: 5, seed: 7 });
+  });
+
+  it("has a key of its own for each name, and the same one for the same call", async () => {
+    const { call, seen, client } = called([file("https://cdn.example/out.mp4")]);
+    for (const [name, prompt] of [["s1", "x"], ["s2", "x"], ["s1", "x"], ["s1", "y"]]) await falWork(clip, { ...at, client }).make("w", { name, prompt, seed: 7 }, call);
+    const [one, other, again, changed] = seen.asked.map(({ idempotencyKey }) => idempotencyKey);
+    expect(again).toBe(one);
+    expect(new Set([one, other, changed]).size).toBe(3);
   });
 
   it("keeps a 3D model with its preview, by the names fal gave them; and without the preview when it does not come", async () => {
@@ -139,6 +215,17 @@ describe("a tool's work, from the profile", () => {
 
   it("is not made for a price nobody knows from the call", () => {
     expect(() => falWork(minimaxH3MaxLipSync, at)).toThrow("its tool has to be written");
+  });
+});
+
+describe("what came back", () => {
+  it.each([
+    ["video", "\0\0\0\x18ftypisom", ".mp4"], ["video", "\0\0\0\x14ftypqt  ", ".mov"], ["video", "\x1a\x45\xdf\xa3", ".webm"], ["video", "<html>", null], ["video", "", null],
+    ["audio", "RIFF\0\0\0\0WAVEfmt ", ".wav"], ["audio", "ID3\x04", ".mp3"], ["audio", "\xff\xfb\x90", ".mp3"], ["audio", "\xff\xf1\x50", ".aac"], ["audio", "fLaC", ".flac"], ["audio", "OggS", ".ogg"], ["audio", "\0\0\0\x18ftypM4A ", ".m4a"], ["audio", "RIFF\0\0\0\0WEBP", null],
+    ["image", "\x89PNG\r\n\x1a\n", ".png"], ["image", "\xff\xd8\xff", ".jpg"], ["image", "RIFF\0\0\0\0WEBP", ".webp"], ["image", "GIF8", null],
+    ["model3d", "glTF\x02", ".glb"], ["model3d", "Kaydara FBX Binary", ".fbx"], ["model3d", "{\"detail\"", null],
+  ] as const)("asked for a %s, %j is %s", (kind, head, extension) => {
+    expect(extensionOf(Buffer.from(head, "latin1"), kind)).toBe(extension);
   });
 });
 

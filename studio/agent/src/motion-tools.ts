@@ -27,7 +27,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { sampleClip } from "@av/blender/clip-sample";
 import {
-  createFalClient, FalHttpError, FalValidationError, HUNYUAN_MOTION, hunyuanMotion,
+  createFalClient, madeNothing, HUNYUAN_MOTION, hunyuanMotion,
   HYPER3D_CLIP_CATEGORIES, HYPER3D_CLIPS_ENDPOINT, readStockClips, type Hyper3dClipCategory, type StockClip,
 } from "@av/fal-media";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
@@ -348,7 +348,7 @@ export function registerMotionTools(pi: ExtensionAPI): void {
               return { value: made, cost: providerCost(made.cost), providerRequestId: made.providerRequestId };
             } catch (e) {
               // Refused before it ran: nothing was made. Anything else may have been billed and stays reserved.
-              if (e instanceof FalValidationError || (e instanceof FalHttpError && e.status >= 400 && e.status < 500 && e.status !== 429)) spend.refused();
+              if (madeNothing(e)) spend.refused();
               throw e;
             }
           },

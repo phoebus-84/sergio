@@ -442,8 +442,8 @@ export class FalClientImpl implements FalClient {
       this.logError(timeout, input);
       throw timeout;
     } catch (error) {
-      // Refused for its address, not for the job: say how to have what was paid for.
-      if (error instanceof FalHostRefusedError) {
+      // Not the job's own failure: say how to have what was paid for.
+      if (error instanceof FalHostRefusedError || error instanceof FalHttpError) {
         error.message += `. fal has the job: it may finish, and be charged. Its result can be asked of fal, with the key, as request ${requestId} of ${input.binding.endpointId}`;
       }
       // The job is fal's by now, whatever broke the wait: whoever asked can still have it by its id.
