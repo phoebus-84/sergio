@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createFilm } from "@studio/film";
+import { createFilm, createScene } from "@studio/film";
 import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
 import { registerApproachTools } from "../src/approach-tools.js";
 import { registerWorkspaceTools } from "../src/workspace-tools.js";
@@ -120,8 +120,11 @@ describe("how it is made, changed by the agent", () => {
     }
     expect(json("series.json").approach).toEqual(APPROACH);
     createFilm(root, { slug: "tide", title: "Tide" });
+    createScene(root, { film: "tide", slug: "010-shore", title: "Shore" });
     for (const name of ["pva_approach", "pva_set_approach"]) {
-      expect(await run(name, { channel: "tide", series: "_", approach: {} })).toMatchObject({ isError: true, details: { code: "bad-unit" } });
+      for (const series of ["_", "010-shore"]) {
+        expect(await run(name, { channel: "tide", series, approach: {} })).toMatchObject({ isError: true, text: expect.stringContaining("pva_film"), details: { code: "bad-unit" } });
+      }
       expect(await run(name, { ...SERIES, series: "fog", approach: {} })).toMatchObject({ isError: true, details: { code: "no-unit" } });
       expect(await run(name, { ...SERIES, episode: "fog", approach: {} })).toMatchObject({ isError: true, details: { code: "no-unit" } });
     }
