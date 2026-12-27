@@ -296,9 +296,11 @@ the repository now names Bun 1.5.0.
 - **You use the packaged engine:** nothing to do. It carries its own Node and
   needs no Bun.
 - **You installed with `install.sh`:** `sergio update` brings it where Bun comes
-  from mise. Without mise, run `bun upgrade`.
-- **You work on the code:** run `mise install` in the checkout, or `bun upgrade`
-  without mise. `bun --version` says which you have.
+  from mise. Without mise, put that release on your machine yourself:
+  `curl -fsSL https://bun.sh/install | bash -s "bun-v1.5.0"` (`bun upgrade`
+  brings the newest one instead, which Sergio's checks may not have run on).
+- **You work on the code:** run `mise install` in the checkout, or the same line
+  as above without mise. `bun --version` says which you have.
 - **You have a render engine** (a machine that renders for another over SSH):
   run its `packages/render-worker/setup.sh` again. Until then it still renders,
   and each render warns that its Bun is not the one `engine.env` pins.
