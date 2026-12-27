@@ -38,7 +38,10 @@ const result = await renderCut(cut, {output: 'out/film.mp4', workDir: '.cut', qu
   place. A feature-length cut never opens more than a window's files at once.
 - **Loudness by a static gain.** The mix is measured (EBU R128), moved to the
   target by one gain, and limited only where it would pass the true-peak
-  ceiling: its dynamics are kept. `keepMix` writes `<output>.mix.wav`, which a
+  ceiling: its dynamics are kept. The ceiling is the encoded sound's: it is
+  measured after the AAC encoding (`result.loudness.after`), and a final render
+  that passes it is limited lower and encoded again, three times at most. Never
+  so low that a level on its target leaves it: such a mix keeps its peaks. `keepMix` writes `<output>.mix.wav`, which a
   cut that nests this render reads instead of the AAC (`media.audioFile`).
 - `renderCutFrame` gives one frame with every effect; `range` renders part of
   the timeline; `quality: "preview"` renders at most 960 wide.

@@ -13,6 +13,7 @@ import {
 } from "../src/index.js";
 import { duckExpression, pictureEncoding, pictureJob, soundJob } from "../src/cut/graph.js";
 import { buses, cutFiles } from "../src/cut/plan.js";
+import { holdMaster } from "../src/cut/render.js";
 import { effectFilters, tempoFilters } from "../src/cut/effects.js";
 import type { MediaInfo } from "../src/cut/types.js";
 
@@ -225,6 +226,65 @@ describe("a bed ducked under many phrases", () => {
   }, 60_000);
 });
 
+describe("a master held under its true-peak ceiling as it is encoded (#117)", () => {
+  const target = { integrated: -16, truePeak: -1 };
+  /** A maker whose masters measure what `measured` says, in the order they are made. */
+  const maker = (...measured: [integrated: number | null, truePeak: number | null][]) => {
+    const made: string[][] = [];
+    const make = async (filters: string[]) => {
+      made.push(filters);
+      const [integrated, truePeak] = measured[made.length - 1]!;
+      return { name: made.length, loudness: { integrated, truePeak, range: 1 } };
+    };
+    /** Where each master's limiter aimed, dB; null for a gain alone. */
+    const aims = () => made.map((filters) => {
+      const limit = /limit=([0-9.]+)/.exec(filters.join())?.[1];
+      return limit ? Math.round(200 * Math.log10(Number(limit))) / 10 : null;
+    });
+    return { make, made, aims };
+  };
+
+  it("is one gain where the peaks stay under it", async () => {
+    const m = maker([-16, -3]);
+    expect(await holdMaster(target, { gainDb: 4, truePeak: -7 }, 4, m.make)).toMatchObject({ name: 1, limited: false });
+    expect(m.made).toEqual([["volume=4dB"]]);
+  });
+
+  it("limits what the gain puts over it, between the samples too", async () => {
+    const m = maker([-16.2, -1.1]);
+    expect(await holdMaster(target, { gainDb: 6, truePeak: -2 }, 4, m.make)).toMatchObject({ name: 1, limited: true });
+    expect(m.made[0]!.slice(1).map((f) => f.split("=")[0])).toEqual(["aresample", "alimiter", "aresample"]);
+    expect(m.made[0]![1]).toBe("aresample=192000");
+    expect(m.aims()).toEqual([-1.5]);
+  });
+
+  it("aims lower by what the encoder added, until it holds", async () => {
+    const m = maker([-16, -0.4], [-16.1, -0.9], [-16.2, -1.2]);
+    expect(await holdMaster(target, { gainDb: 4, truePeak: -5.1 }, 4, m.make)).toMatchObject({ name: 3, limited: true });
+    expect(m.aims()).toEqual([null, -1.8, -2.1]);
+  });
+
+  it("stops after its tries, with the lowest peaks it made", async () => {
+    const m = maker([-16, 1], [-16.1, 0], [-16.2, 0.3], [-16.3, -0.2]);
+    expect(await holdMaster(target, { gainDb: 4, truePeak: -5.1 }, 4, m.make)).toMatchObject({ name: 4 });
+    expect(m.made).toHaveLength(4);
+    const once = maker([-16, 1]);
+    expect(await holdMaster(target, { gainDb: 4, truePeak: -5.1 }, 1, once.make)).toMatchObject({ name: 1, limited: false });
+  });
+
+  it("never takes a level that was on its target off it", async () => {
+    // A try that lost the level: the one before it.
+    const lower = maker([-16.6, -0.5], [-17.1, -1.2]);
+    expect(await holdMaster(target, { gainDb: 6, truePeak: -2 }, 4, lower.make)).toMatchObject({ name: 1 });
+    expect(lower.made).toHaveLength(2);
+    // The first one lost it: the limiter that takes the least, as every master was before this one.
+    const light = maker([-17.1, -1.2], [-16.8, -0.3]);
+    expect(await holdMaster(target, { gainDb: 6, truePeak: -2 }, 4, light.make)).toMatchObject({ name: 2, limited: true });
+    expect(light.made).toHaveLength(2);
+    expect(light.made[1]).toEqual(["volume=6dB", "alimiter=limit=0.891251:level=disabled:attack=5:release=80", "aresample=48000"]);
+  });
+});
+
 describe.skipIf(!hasFfmpeg)("rendering with FFmpeg", () => {
   let dir: string;
   const file = (name: string) => join(dir, name);
@@ -323,6 +383,53 @@ describe.skipIf(!hasFfmpeg)("rendering with FFmpeg", () => {
     expect(third.work).toMatchObject({ pictureChunks: 2, pictureReused: 1, soundReused: 2 });
     expect(third.sha256).not.toBe(result.sha256);
   }, 180_000);
+
+  it("delivers its peaks under the ceiling, its level where it was, and an ordinary mix's samples as they were (#117)", async () => {
+    const sounds: Record<string, string> = {
+      // Peaks a gain leaves far under the ceiling.
+      ordinary: "aevalsrc='0.3*sin(2*PI*180*t)*(0.4+0.6*sin(2*PI*2.3*t))+0.1*sin(2*PI*1300*t)*sin(2*PI*3.1*t)':s=48000:d=10",
+      // Noise in bursts: its level is reached only past the ceiling.
+      bursts: "anoisesrc=color=pink:seed=3:r=48000:d=10,volume=2,aeval='val(0)*(0.2+0.8*exp(-mod(t,0.5)*12))':c=same",
+      // High tones struck hard, whose peaks are between the samples.
+      struck: "aevalsrc='0.9*sin(2*PI*11025*t+0.7)*exp(-mod(t,0.5)*20)+0.12*sin(2*PI*330*t)|0.9*sin(2*PI*9000*t)*exp(-mod(t,0.37)*20)+0.12*sin(2*PI*331*t)':s=48000:d=10",
+    };
+    for (const [name, source] of Object.entries(sounds)) ffmpeg("-f", "lavfi", "-i", source, "-ac", "2", "-c:a", "pcm_f32le", file(`${name}.wav`));
+    const samples = (path: string) => execFileSync("ffmpeg", ["-v", "error", "-i", path, "-vn", "-f", "md5", "-"]).toString();
+    const master = async (name: string, integrated: number) => {
+      const cut = cutOf([
+        { id: "v", kind: "video", clips: [{ id: "black", media: { color: "#000000" }, at: 0, duration: 240 }] },
+        { id: "a", kind: "audio", clips: [{ id: "sound", media: { file: file(`${name}.wav`) }, at: 0, duration: 240 }] },
+      ], { loudness: { integrated, truePeak: -1 } });
+      const result = await renderCut(cut, { output: file(`out/${name}${integrated}.mp4`), workDir: file("work-master") });
+      const delivered = await measureLoudness(result.output);
+      // What the render says is what the file holds.
+      expect(result.loudness!.after).toEqual({ integrated: delivered.integrated, truePeak: delivered.truePeak, range: delivered.range });
+      // The master as every one was made before: a gain, and a limiter of the samples at the ceiling.
+      const before = (limited: boolean) => {
+        ffmpeg("-i", file(`${name}.wav`), "-af", `volume=${result.loudness!.gainDb}dB${limited ? ",alimiter=limit=0.891251:level=disabled:attack=5:release=80,aresample=48000" : ""}`, "-c:a", "pcm_s24le", file("was.wav"));
+        ffmpeg("-i", file("was.wav"), "-c:a", "aac", "-b:a", "256k", file("was.mp4"));
+        return file("was.mp4");
+      };
+      return { result, delivered, before, off: Math.abs(delivered.integrated! - integrated) };
+    };
+
+    const ordinary = await master("ordinary", -16);
+    expect(ordinary.result.loudness!.limited).toBe(false);
+    expect(samples(ordinary.result.output)).toBe(samples(ordinary.before(false)));
+
+    const held = await master("bursts", -16);
+    expect(held.result.loudness!.limited).toBe(true);
+    expect((await measureLoudness(held.before(true))).truePeak!).toBeGreaterThan(-1);
+    expect(held.delivered.truePeak!).toBeLessThanOrEqual(-1);
+    expect(held.off).toBeLessThanOrEqual(1);
+
+    // Louder than their peaks let them be: a level an audit let through still is, and one it did not is no further off.
+    for (const [name, integrated] of [["bursts", -14], ["struck", -12], ["struck", -9]] as const) {
+      const loud = await master(name, integrated);
+      const was = Math.abs((await measureLoudness(loud.before(loud.result.loudness!.before!.truePeak! + loud.result.loudness!.gainDb > -1))).integrated! - integrated);
+      expect(loud.off, `${name} at ${integrated}`).toBeLessThanOrEqual(Math.max(1, was + 0.05));
+    }
+  }, 120_000);
 
   it("shows the frame the timeline shows: a dissolve halfway, a fade to black", async () => {
     const cut = film();

@@ -158,6 +158,61 @@ async function removeStale(pieces: string, used: ReadonlySet<string>): Promise<v
 const report = (loudness: { integrated: number | null; truePeak: number | null; range: number | null }): LoudnessReport =>
   ({ integrated: loudness.integrated, truePeak: loudness.truePeak, range: loudness.range });
 
+/** How the sound is encoded for the file delivered. */
+const soundEncoding = (quality: "preview" | "final"): string[] => ["-c:a", "aac", "-b:a", quality === "preview" ? "128k" : "256k"];
+
+/** Masters made at most to bring the encoded peaks under the ceiling. */
+const PEAK_TRIES = 4;
+/** How far under the ceiling the limiter first aims, dB: the encoder adds about as much. */
+const ENCODE_HEADROOM = 0.5;
+/** How far from its target a level may be, LU: an audit allows one, and reads it with its own rounding. */
+const LEVEL_WITHIN = 0.9;
+
+const amplitude = (db: number): string => n(Math.pow(10, db / 20));
+/** Holds peaks between the samples too: at four times the rate they are samples. */
+const limiter = (ceiling: number): string[] => ["aresample=192000", `alimiter=limit=${amplitude(ceiling)}:level=disabled:attack=5:release=80`, `aresample=${SAMPLE_RATE}`];
+/** Holds sample peaks alone, at the ceiling itself: the least that is taken from a mix that needs a limiter. */
+const lightLimiter = (ceiling: number): string[] => [`alimiter=limit=${amplitude(ceiling)}:level=disabled:attack=5:release=80`, `aresample=${SAMPLE_RATE}`];
+
+export interface MadeMaster {
+  loudness: { integrated: number | null; truePeak: number | null; range: number | null };
+}
+
+/**
+ * The master whose encoding is on its level and under its true-peak ceiling.
+ *
+ * One gain, which keeps the mix's dynamics; a limiter only where the peaks
+ * would pass the ceiling, as measured on the encoding. Where the encoding still
+ * passes it, the limiter aims lower by as much and a little more, a few times.
+ * A limiter takes level with the peaks: never so much that a level that was on
+ * its target is off it. Then the peaks stay as low as the level allows, and
+ * what they are is in the result.
+ */
+export async function holdMaster<T extends MadeMaster>(
+  target: { integrated: number; truePeak: number }, mix: { gainDb: number; truePeak: number | null }, tries: number,
+  make: (filters: string[]) => Promise<T>, say: (detail: string) => void = () => undefined,
+): Promise<T & { limited: boolean }> {
+  const gain = `volume=${n(mix.gainDb)}dB`;
+  const over = (made: T): number => (made.loudness.truePeak ?? Number.NEGATIVE_INFINITY) - target.truePeak;
+  const off = (made: T): number => (made.loudness.integrated === null ? Number.POSITIVE_INFINITY : Math.abs(made.loudness.integrated - target.integrated));
+  const limited = mix.truePeak !== null && mix.truePeak + mix.gainDb > target.truePeak;
+  let aim = target.truePeak - ENCODE_HEADROOM;
+  let best = { ...await make([gain, ...(limited ? limiter(aim) : [])]), limited };
+  if (limited && off(best) > LEVEL_WITHIN) {
+    const light = { ...await make([gain, ...lightLimiter(target.truePeak)]), limited };
+    return off(light) < off(best) ? light : best;
+  }
+  let last = best;
+  for (let made = 1; made < tries && over(last) > 0; made++) {
+    aim = (last.limited ? aim : target.truePeak) - over(last) - 0.2;
+    say(`the encoded sound peaks at ${last.loudness.truePeak} dBTP, over ${target.truePeak}: limited lower`);
+    last = { ...await make([gain, ...limiter(aim)]), limited: true };
+    if (off(last) > LEVEL_WITHIN) break;
+    if (over(last) < over(best)) best = last;
+  }
+  return best;
+}
+
 /**
  * Render a cut to an H.264/AAC MP4.
  *
@@ -262,6 +317,7 @@ export async function renderCut(cut: Cut, options: RenderCutOptions): Promise<Re
 
   // ── Mix and master ─────────────────────────────────────────────────────
   let mixFile: string | null = null;
+  let soundFile: string | null = null;
   let loudness: RenderCutResult["loudness"] = null;
   if (stems.length > 0) {
     progress({ phase: "mix", done: 0, total: 1 });
@@ -271,25 +327,27 @@ export async function renderCut(cut: Cut, options: RenderCutOptions): Promise<Re
     progress({ phase: "master", done: 0, total: 1 });
     const target = cut.master?.loudness ?? null;
     const before = await measureLoudness(premix.file, tools);
-    let gainDb = 0;
-    let limited = false;
-    const filters: string[] = [];
-    if (target && before.integrated !== null) {
-      gainDb = Math.round((target.integrated - before.integrated) * 100) / 100;
-      filters.push(`volume=${n(gainDb)}dB`);
-      // A static gain keeps the mix's dynamics. Only what would pass the ceiling is held back.
-      if (before.truePeak !== null && before.truePeak + gainDb > target.truePeak) {
-        limited = true;
-        filters.push(`alimiter=limit=${n(Math.pow(10, target.truePeak / 20))}:level=disabled:attack=5:release=80`, `aresample=${SAMPLE_RATE}`);
-      }
-    }
-    const mastered = await piece(
+    const master = (filters: string[]) => piece(
       runner, { args: ["-i", premix.file, ...(filters.length > 0 ? ["-af", filters.join(",")] : [])], files: [premix.file] },
       ["-c:a", "pcm_s24le", "-ar", String(SAMPLE_RATE), "-ac", "2", "-rf64", "auto"], ".wav", new Map(), "the master",
     );
-    mixFile = mastered.file;
-    const after = filters.length > 0 ? await measureLoudness(mixFile, tools) : before;
-    loudness = { target, before: report(before), after: report(after), gainDb, limited };
+    const encode = (file: string) => piece(runner, { args: ["-i", file], files: [file] }, soundEncoding(quality), ".m4a", new Map(), "the master's encoding");
+    if (target && before.integrated !== null) {
+      const gainDb = Math.round((target.integrated - before.integrated) * 100) / 100;
+      const held = await holdMaster(target, { gainDb, truePeak: before.truePeak }, quality === "final" ? PEAK_TRIES : 1, async (filters) => {
+        const wav = (await master(filters)).file;
+        const encoded = (await encode(wav)).file;
+        // What a viewer gets: the encoder moves the peaks.
+        return { wav, encoded, loudness: await measureLoudness(encoded, tools) };
+      }, (detail) => progress({ phase: "master", done: 0, total: 1, detail }));
+      mixFile = held.wav;
+      soundFile = held.encoded;
+      loudness = { target, before: report(before), after: report(held.loudness), gainDb, limited: held.limited };
+    } else {
+      mixFile = (await master([])).file;
+      soundFile = (await encode(mixFile)).file;
+      loudness = { target, before: report(before), after: report(before), gainDb: 0, limited: false };
+    }
     progress({ phase: "master", done: 1, total: 1 });
   }
 
@@ -299,7 +357,7 @@ export async function renderCut(cut: Cut, options: RenderCutOptions): Promise<Re
   await writeFile(list, concatList(chunks));
   const partial = `${options.output}.partial.mp4`;
   const muxArgs = ["-f", "concat", "-safe", "0", "-i", list];
-  if (mixFile) muxArgs.push("-i", mixFile, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", quality === "preview" ? "128k" : "256k");
+  if (soundFile) muxArgs.push("-i", soundFile, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "copy");
   else muxArgs.push("-map", "0:v:0", "-c:v", "copy", "-an");
   muxArgs.push("-movflags", "+faststart", partial);
   try {
