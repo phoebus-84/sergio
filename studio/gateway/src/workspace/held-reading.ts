@@ -16,7 +16,7 @@
 import { lstat, opendir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { setImmediate as turn } from "node:timers/promises";
-import { RECORD_LONGEST, RecordNotRead, inTreeOrder, readRecord, type NotReadWhy, type RecordAsked, type RecordCost, type RecordRead } from "@studio/cast";
+import { RECORD_LONGEST, RECORD_MS, RecordNotRead, inTreeOrder, readRecord, type NotReadWhy, type RecordAsked, type RecordCost, type RecordRead } from "@studio/cast";
 import type { HeldFile, ReadLimit, ReadProblem } from "@studio/contracts/bindings/ts/character-answers.ts";
 import { readCheckedFile } from "@studio/contracts/src/read-checked.mjs";
 import type { Level } from "@studio/contracts/src/research.mjs";
@@ -49,8 +49,6 @@ export type Ceilings = Record<ReadLimit["what"], number>;
 /** The longest record parsed: a form.json or a set.json; and a character.yaml or a cast.yaml, whose reading costs far more. */
 export const RECORD_LIMIT = 512 * 1024;
 export const YAML_LIMIT = RECORD_LONGEST;
-/** The longest one YAML record may take to read, in milliseconds. */
-const RECORD_MS = 5_000;
 /** The longest text of a form.json or a set.json that an answer says. */
 const TEXT_SAID = 4_000;
 /** How long an answer is made without giving the others their turn, in milliseconds. */

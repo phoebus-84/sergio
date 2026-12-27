@@ -3,6 +3,7 @@
 import { expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { parseLinear } from "../src/linear-yaml.js";
+import { writtenLength } from "../src/written-length.js";
 
 const outcome = (read: (text: string) => unknown, text: string): unknown => {
   try {
@@ -44,4 +45,17 @@ it("a mapping's keys are looked up, not held against each other", () => {
   } finally {
     has.mockRestore();
   }
+});
+
+it("a document's length is that of its JSON, each alias written out, and is worked out once for each thing", () => {
+  for (const text of ["a: 1\nb: [x, true, null, 1.5]\nc: {d: {}}\n", "a: &a [x, y, z]\nb: [*a, *a, *a]\n", "[]", "x"]) {
+    const doc: unknown = parse(text);
+    expect(Math.abs(writtenLength(doc) - JSON.stringify(doc).length)).toBeLessThan(10);
+  }
+  expect(writtenLength(parse("a: 1\nmetadata: {b: 1}\nc: {metadata: 1}\n"), "metadata")).toBe(writtenLength({ a: 1, c: { metadata: 1 } }));
+  expect(writtenLength(parse("a: &a [*a]\n"))).toBe(Infinity);
+  // Twenty times ten times over: written out, more than there is room for anywhere.
+  let doc: unknown = "x";
+  for (let i = 0; i < 20; i++) doc = Array(10).fill(doc);
+  expect(writtenLength(doc)).toBeGreaterThan(1e20);
 });

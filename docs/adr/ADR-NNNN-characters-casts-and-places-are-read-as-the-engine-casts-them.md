@@ -47,11 +47,16 @@ a link, a pipe or 50 MB long, and there may be thousands.
 7. **YAML is read apart from the process that answers.** Some short texts take their parser seconds. A
    record goes to a thread of `@studio/cast` (`readRecord`), which reads as the tools do: the keys of a
    mapping are looked up where the parser compares each with all, and a table of texts holds that the
-   same is accepted and refused, in the same words. Short records of an answer that has had no slow one go
-   to a thread of their own, half a second each; one that takes longer is begun again among the slow ones,
-   two at once, and the answer's next ones go there too. So an ordinary list does not wait behind
-   another's slow records. An answer waits 10 s for its turns, and reads for 10 s, 5 s for one record.
-   A thread that does not begin, or ends, is one record not read.
+   same is accepted and refused, in the same words. There are three lines. A record of up to 16 KB has a
+   thread for its like, half a second each; a longer one, or one of an answer that has had a slow one, two
+   others, and a time by its length; what is slow in either is begun again in the last line, one thread.
+   A text that was slow is remembered by its hash, the latest 500 of them, and goes to the last line at
+   once; one found broken there is answered from that memory, and one that could not be read is for a
+   minute. So an ordinary list is read whatever else is asked over and over. An answer waits 10 s for its
+   turns, and reads for 10 s, 5 s for one record. A thread that does not begin, or ends, is one record not
+   read. A thread has 512 MB; the dearest text known of the longest that is read takes under 400 MB in its
+   5 seconds. The length with every alias written out is measured before a record is held to its schema,
+   which looks at what an alias stands for each time.
 
    **Where this is not what the tools say.** They have no such limits, so for a record past one of them
    the answer is *not known* where a tool goes on, or calls it broken: a `character.yaml` or a `cast.yaml`

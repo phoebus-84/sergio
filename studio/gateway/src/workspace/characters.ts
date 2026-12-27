@@ -10,7 +10,7 @@
 // ---------------------------------------------------------------------------
 
 import {
-  CastError, castingOwners, findCharacterBy, isReleased, judgeRole, ownerDir, ownersAsked, stateOfTree, treeOf,
+  CastError, RECORD_WRITTEN_MOST, castingOwners, findCharacterBy, isReleased, judgeRole, ownerDir, ownersAsked, stateOfTree, treeOf,
   type FoundCharacter, type Owner, type Production, type ReleaseState, type ResolvedRole, type StoredCharacter,
 } from "@studio/cast";
 import type {
@@ -22,7 +22,7 @@ import {
 } from "@studio/contracts/src/character.mjs";
 import { SELF, channelPath, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
 import type { Level } from "@studio/contracts/src/research.mjs";
-import { HeldLevel, HeldReading, RECORD_LIMIT, Said, namesOf, type Ceilings } from "./held-reading.js";
+import { HeldLevel, HeldReading, Said, namesOf, type Ceilings } from "./held-reading.js";
 
 /** How an answer is read: its ceilings, and the signal of the client that asked. */
 export interface ReadOptions { ceilings?: Ceilings | undefined; signal?: AbortSignal | undefined }
@@ -75,13 +75,11 @@ async function readOne(level: HeldLevel, id: string): Promise<Read | null> {
   const said = await level.reading.record({ kind: "character", id, text: read.text }, { at: level.at, path });
   if (!("kind" in said)) return { state: "not-read", problem: said };
   if (said.kind !== "character") throw new Error("a character was asked for, and a cast was read");
+  // What YAML says once and points at many times is written out each time in an answer.
+  if (said.written > RECORD_WRITTEN_MOST) return { state: "not-read", problem: level.problem("too-large", path, `${path} says more, written out, than a record may`) };
   const stored: StoredCharacter = { manifest: said.manifest, exists: true, dir: level.place(folder), problems: said.problems };
   if (!stored.manifest || stored.problems.length > 0) {
     return { state: "broken", stored, problem: level.problem("invalid", path, `it cannot be used: ${stored.problems.map((p) => `${p.path} ${p.message}`).slice(0, 3).join("; ")}`) };
-  }
-  // What YAML says once and points at many times is written out each time in an answer.
-  if (said.written > 2 * RECORD_LIMIT) {
-    return { state: "not-read", problem: level.problem("too-large", path, `${path} says more, written out, than a record may`) };
   }
   return { state: "usable", stored, manifest: stored.manifest };
 }
@@ -344,6 +342,10 @@ export async function castRead(root: string, asked: CastingLevel, { hashOf, ceil
     return answer;
   }
   if (said.kind !== "cast") throw new Error("a cast was asked for, and a character was read");
+  if (said.written > RECORD_WRITTEN_MOST) {
+    reading.beside(level.problem("too-large", CAST_MANIFEST, `${CAST_MANIFEST} says more, written out, than a record may`));
+    return answer;
+  }
   const { cast, problems } = said;
   if (!cast) {
     reading.beside(level.problem("invalid", CAST_MANIFEST, `the cast cannot be read: ${problems.map((p) => `${p.path} ${p.message}`).slice(0, 4).join("; ")}`));
