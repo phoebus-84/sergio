@@ -180,11 +180,21 @@
         "lastChecked": { "type": "string", "format": "date-time" }
       }
     },
+    "HealthAgent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["backend", "label"],
+      "description": "The agent a health report speaks of: which one, and its name as people read it. The model and effort chosen for it are GET /'s, which needs the token.",
+      "properties": {
+        "backend": { "$ref": "#/$defs/AgentBackend" },
+        "label": { "type": "string", "minLength": 1 }
+      }
+    },
     "HealthReport": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["overall", "timestamp", "gateway", "runtime", "pi", "adapter"],
-      "description": "GET /health, which needs no token: how the gateway, the runtime, the agent and the providers' adapters are.",
+      "required": ["overall", "timestamp", "gateway", "runtime", "agent", "pi", "adapter"],
+      "description": "GET /health, which needs no token: how the gateway, the runtime, the agent and the providers' adapters are. No `detail` in it names a place of the machine.",
       "properties": {
         "overall": {
           "type": "string",
@@ -194,7 +204,11 @@
         "timestamp": { "type": "string", "format": "date-time" },
         "gateway": { "$ref": "#/$defs/ComponentHealth" },
         "runtime": { "$ref": "#/$defs/ComponentHealth", "description": "The pipeline runtime: `ready` when it answers, its detail naming its release and what its doctor finds in the library." },
-        "pi": { "$ref": "#/$defs/ComponentHealth", "description": "The agent the gateway runs." },
+        "agent": {
+          "oneOf": [{ "$ref": "#/$defs/HealthAgent" }, { "type": "null" }],
+          "description": "Which agent the `pi` part speaks of; null when the gateway runs none."
+        },
+        "pi": { "$ref": "#/$defs/ComponentHealth", "description": "How the agent the gateway runs is, whichever it is (`agent` says): `ready` when it can converse as far as is known without a turn; `degraded` when it was found and has nothing to converse with (no model, a refused login); `down` when none can be used, the last session did not start, or a person stopped it; `unknown` while that is being asked, or when only a turn would say. `detail` says why and what to do." },
         "adapter": { "$ref": "#/$defs/ComponentHealth", "description": "The providers the stages call: fal, the speech worker, ffmpeg. Of fal it says whether its key is set, never whether fal accepts it: /health sends no key anywhere (#238); POST /api/keys/fal/check asks." }
       }
     },

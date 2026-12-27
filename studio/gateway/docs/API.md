@@ -175,6 +175,7 @@ Reports independent readiness of four components:
     "detail": "Runtime connection not yet wired",
     "lastChecked": "2024-01-01T00:00:00.000Z"
   },
+  "agent": { "backend": "pi", "label": "Pi" },
   "pi": {
     "status": "ready",
     "detail": "Pi 0.84.2 (pi on PATH): 0 live sessions",
@@ -192,16 +193,32 @@ Reports independent readiness of four components:
 
 **Overall:** `healthy` when no component is `down`, otherwise `unhealthy`.
 
-The `pi` part is the agent's. On Pi it says which Pi the gateway starts, its
-version and the sessions live, from the gateway's start; it is `down` with why
+The `pi` part is the agent's, whichever the gateway runs: `agent` names it
+(`backend`, `label`; `null` when there is none). It starts no turn. It is
+`ready` when the agent can converse as far as is known without one,
+`degraded` when it was found and has nothing to converse with, `down` when none
+can be used or the last session did not start, `unknown` while that is being
+asked or when only a turn would say; `detail` says why and what to do. No
+part's `detail` names a place of the machine: the route needs no token.
+
+On Pi it says which Pi the gateway starts, its version and the sessions live.
+With no session live, that Pi is asked its models (a Pi started only for the
+question, offline, with no prompt; the answer is kept as `GET /api/agent/models`
+keeps it): with none it can run, for want of a provider's key or a login, the
+part is `degraded`. It is `down` with why
 when no Pi can be used (none found, or none of 0.80.4 or later, each named with
 its version, or that it did not say one within 5 s) or when the last session
 did not start (with what Pi said), until one does. A choice that found no Pi to
 drive is made again when next asked for, 10 s or more after it settled, so a Pi
 slow to answer or installed meanwhile is taken without a restart; until the new
-choice settles, the part says the last one. Codex is chosen the same way. On Claude it is what it was before Pi was driven: `unknown` until
-`POST /api/pi/start`, then `Claude agent connected (N sessions)`. On either,
-`POST /api/pi/stop` or a failed `POST /api/pi/start` makes it `down` with that.
+choice settles, the part says the last one. Codex is chosen the same way, and is `down`
+when it is not logged in. On Claude the part is `down` when this installation
+holds no Claude Code; `ready` once a turn was taken, or when the gateway's
+environment holds what logs it in (`ANTHROPIC_API_KEY`…, set, not checked);
+`degraded` when the last turn was refused for the account; else `unknown`: a
+login Claude Code keeps itself is not looked for, and is known at the first turn.
+On any of them, `POST /api/pi/stop` of every session or a failed
+`POST /api/pi/start` makes it `down` with that, until a session is live.
 
 Both this answer and `GET /`'s have a schema in `@studio/contracts`,
 `gateway-info.schema.json` (#185): `HealthReport` and `GatewayInfo`, held to
@@ -1704,8 +1721,11 @@ generated again.
   from a query started without a message and closed once it answers; Pi's
   `get_available_models`, from a Pi started only for the question (a Pi
   with no provider's key lists none); Codex's `model/list`, from a live
-  app-server or one started for it, without a login. It is kept ten
-  minutes, a failure ten seconds. Each question is bounded (a live Claude
+  app-server or one started for it, without a login. So a read of this
+  route can cost the start of a process, and under Claude one that reaches
+  Anthropic's servers and writes Claude Code's own files in its home, logged in
+  or not. The answer is kept ten minutes; a failure, or a list with no model,
+  ten seconds. Each question is bounded (a live Claude
   session 10 s, a query started for it 30 s). When the backend cannot be
   asked, or does not answer in time, `known` is `false`, `models` is empty
   and `reason` says why.

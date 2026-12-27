@@ -19,6 +19,8 @@ export interface HealthReport {
   timestamp: string;
   gateway: ComponentHealth;
   runtime: ComponentHealth;
+  /** Which agent the `pi` part speaks of; null when the gateway runs none. */
+  agent: { backend: "pi" | "claude" | "codex"; label: string } | null;
   pi: ComponentHealth;
   adapter: ComponentHealth;
 }

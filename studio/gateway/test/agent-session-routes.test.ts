@@ -402,6 +402,9 @@ async function until(running: Running, unit: string, state: AgentSessionPage["st
   throw new Error(`${unit} never became ${state}`);
 }
 
+/** What the page says, as /health says it to whoever asks: each file under `dir` by its name alone (#308). */
+const placeless = (text: string, dir: string) => text.replace(new RegExp(`${dir}/(?:[^\\s()/]+/)*`, "g"), "");
+
 /** Waits until the gateway has chosen its Pi: health says it, the agent's part no longer `unknown`. */
 async function piChosen(running: Running): Promise<void> {
   for (let i = 0; i < 400; i++) {
@@ -907,12 +910,12 @@ describe("the agent's health", () => {
   afterAll(() => { rmSync(root, { recursive: true, force: true }); });
   const health = async (running: Running) => (await running.request("/health")).body.pi as { status: string; detail: string };
 
-  it("is, on Claude, what it was before Pi was driven: not wired until /api/pi/start, then connected with its sessions", async () => {
+  it("speaks, on Claude, of Claude: its sessions, and that a turn says whether it is logged in", async () => {
     const running = await gatewayOver(root, claudeAgent());
     try {
-      expect(await health(running)).toMatchObject({ status: "unknown", detail: "Pi cannot take messages or be stopped from here yet. To talk to the agent here, start the gateway with AVG_AGENT_BACKEND=claude." });
+      expect(await health(running)).toMatchObject({ status: "unknown", detail: expect.stringMatching(/^Claude Code: 0 live sessions\. Whether it is logged in is known at its first turn/) });
       expect((await running.request("/api/pi/start", { method: "POST", body: { episode: `${CHANNEL}/${SERIES}/${EPISODE}` } })).status).toBe(200);
-      expect(await health(running)).toMatchObject({ status: "ready", detail: "Claude agent connected (1 session)" });
+      expect(await health(running)).toMatchObject({ status: "unknown", detail: expect.stringMatching(/^Claude Code: 1 live session\./) });
     } finally {
       await running.stop();
     }
@@ -923,7 +926,7 @@ describe("the agent's health", () => {
     const running = await gatewayOver(root, pi);
     try {
       await piChosen(running);
-      expect(await health(running)).toEqual(expect.objectContaining({ status: "ready", detail: `Pi 0.84.2 (${join(pi.dir, "pi")}): 0 live sessions` }));
+      expect(await health(running)).toEqual(expect.objectContaining({ status: "ready", detail: "Pi 0.84.2 (pi): 0 live sessions" }));
       expect((await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Hello." } })).status).toBe(202);
       expect((await health(running)).detail).toMatch(/: 1 live session$/);
     } finally {
@@ -1253,7 +1256,7 @@ describe("a unit's session with Codex, over its app-server", () => {
       refused(sent.body, "AGENT_NOT_WIRED");
       expect(sent.body.message).toBe(page.agent.unavailable);
       expect(codex.lines("starts.jsonl")).toEqual([]);
-      expect((await running.request("/health")).body.pi).toMatchObject({ status: "down", detail: page.agent.unavailable });
+      expect((await running.request("/health")).body.pi).toMatchObject({ status: "down", detail: placeless(page.agent.unavailable!, codex.dir) });
     } finally {
       await running.stop();
     }
@@ -1267,7 +1270,7 @@ describe("a unit's session with Codex, over its app-server", () => {
       await codexKnown(running);
       const page = await read(running, EPISODE_UNIT);
       expect(page.agent.unavailable).toMatch(/^Codex is not logged in, so it cannot take a message\. Run `codex login` as the user who runs the gateway/);
-      expect((await running.request("/health")).body.pi).toMatchObject({ status: "down", detail: page.agent.unavailable });
+      expect((await running.request("/health")).body.pi).toMatchObject({ status: "down", detail: placeless(page.agent.unavailable!, codex.dir) });
       for (const [path, body] of [["messages", { text: "Hello." }], ["stop", undefined]] as const) {
         const answer = await running.request(`${EPISODE_UNIT}/${path}`, { method: "POST", body });
         expect(answer.status, path).toBe(503);
@@ -1288,7 +1291,7 @@ describe("a unit's session with Codex, over its app-server", () => {
       expect((await read(running, EPISODE_UNIT)).agent.unavailable).toBeNull();
       expect((await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Now?" } })).status).toBe(202);
       await until(running, EPISODE_UNIT, "idle");
-      expect((await running.request("/health")).body.pi).toMatchObject({ status: "ready", detail: `Codex 0.179.0 (${codex.command}): 1 live session` });
+      expect((await running.request("/health")).body.pi).toMatchObject({ status: "ready", detail: "Codex 0.179.0 (codex): 1 live session" });
     } finally {
       await running.stop();
     }
@@ -1320,7 +1323,7 @@ describe("a unit's session with Codex, over its app-server", () => {
         health = await get("/health");
       }
       expect(validateGatewayInfo(GATEWAY_INFO_ROUTES["GET /health"], health)).toEqual([]);
-      expect(health.pi).toMatchObject({ status: "ready", detail: `Codex 0.179.0 (${codex.command}): 0 live sessions` });
+      expect(health.pi).toMatchObject({ status: "ready", detail: "Codex 0.179.0 (the one AVG_CODEX_COMMAND names): 0 live sessions" });
     } finally {
       await gateway.stop();
       vi.unstubAllEnvs();
@@ -1344,7 +1347,7 @@ describe("a unit's session with Codex, over its app-server", () => {
         expect(page.agent.unavailable).toMatch(/^Codex's configuration changes the pva server the gateway gives it/);
         expect(page.agent.unavailable).toMatch(said);
         expect(page.agent.unavailable).toContain(`(in ${join(codex.dir, ".codex", "config.toml")})`);
-        expect((await running.request("/health")).body.pi).toMatchObject({ status: "down", detail: page.agent.unavailable });
+        expect((await running.request("/health")).body.pi).toMatchObject({ status: "down", detail: placeless(page.agent.unavailable!, codex.dir) });
         const sent = await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Hello?" } });
         expect(sent.status).toBe(503);
         expect(sent.body.message).toBe(page.agent.unavailable);

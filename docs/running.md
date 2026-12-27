@@ -1469,10 +1469,14 @@ curl -s http://127.0.0.1:5198/health
 
 Expect `"overall":"healthy"` with `gateway: ready` and `runtime: ready`.
 
-`pi` says which Pi the gateway starts, its version and how many sessions it
-has live (`Pi 0.84.2 (pi on PATH): 0 live sessions`); `pi: down` says why no
-Pi can be used (the gateway needs Pi 0.80.4 or later) or why the last session
-did not start. One entry is *expected* not to be ready
+`pi` is the agent the gateway runs, and `agent` says which: Pi, Claude or
+Codex. For Pi it says which one the gateway starts, its version and how many
+sessions it has live (`Pi 0.84.2 (pi on PATH): 0 live sessions`); `degraded`
+says that it was found but has no model to converse with (no provider's key, no
+login) and what to do; `down` says why none can be used (the gateway needs Pi
+0.80.4 or later) or why the last session did not start. For Claude it is
+`unknown` until the first turn when the gateway's environment holds no key:
+whether Claude Code is logged in is known only then. One entry is *expected* not to be ready
 yet, and is not your setup being wrong:
 
 - `adapter: degraded` — a provider whose requirement is unmet. `FAL_KEY` unset

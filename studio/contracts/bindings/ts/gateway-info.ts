@@ -116,6 +116,11 @@ export interface ComponentHealth {
   lastChecked: string;
 }
 
+export interface HealthAgent {
+  backend: AgentBackend;
+  label: string;
+}
+
 export interface HealthReport {
   /** `unhealthy` when a part is `down`; `healthy` otherwise, `unknown` and `degraded` parts included. */
   overall: "healthy" | "unhealthy";
@@ -123,7 +128,9 @@ export interface HealthReport {
   gateway: ComponentHealth;
   /** The pipeline runtime: `ready` when it answers, its detail naming its release and what its doctor finds in the library. */
   runtime: ComponentHealth;
-  /** The agent the gateway runs. */
+  /** Which agent the `pi` part speaks of; null when the gateway runs none. */
+  agent: HealthAgent | null;
+  /** How the agent the gateway runs is, whichever it is (`agent` says): `ready` when it can converse as far as is known without a turn; `degraded` when it was found and has nothing to converse with (no model, a refused login); `down` when none can be used, the last session did not start, or a person stopped it; `unknown` while that is being asked, or when only a turn would say. `detail` says why and what to do. */
   pi: ComponentHealth;
   /** The providers the stages call: fal, the speech worker, ffmpeg. Of fal it says whether its key is set, never whether fal accepts it: /health sends no key anywhere (#238); POST /api/keys/fal/check asks. */
   adapter: ComponentHealth;

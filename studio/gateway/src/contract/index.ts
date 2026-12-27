@@ -80,6 +80,13 @@ function buildBaseSpec(info: OpenApiInfo): Record<string, unknown> {
             timestamp: { type: "string", format: "date-time" },
             gateway: { $ref: "#/components/schemas/ComponentHealth" },
             runtime: { $ref: "#/components/schemas/ComponentHealth" },
+            agent: {
+              type: "object",
+              nullable: true,
+              description: "The agent the `pi` part speaks of; null when the gateway runs none.",
+              properties: { backend: { type: "string", enum: ["pi", "claude", "codex"] }, label: { type: "string" } },
+              required: ["backend", "label"],
+            },
             pi: { $ref: "#/components/schemas/ComponentHealth" },
             adapter: { $ref: "#/components/schemas/ComponentHealth" },
           },

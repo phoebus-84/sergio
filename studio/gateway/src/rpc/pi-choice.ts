@@ -73,7 +73,7 @@ export function piCandidates(given?: string): PiCandidate[] {
     "/opt/homebrew/bin/pi",
   ].filter((path) => existsSync(path)).map((path) => ({ command: path, prefix: [], name: path }));
   const installed = installedPi();
-  const repository = installed ? [{ ...startedByUs(installed.cli), name: `the Pi installed with the repository (${installed.cli})` }] : [];
+  const repository = installed ? [{ ...startedByUs(installed.cli), name: "the Pi that comes with Sergio" }] : [];
   return [...folders, ...repository, { command: "pi", prefix: [], name: "pi on PATH", onPath: true }];
 }
 

@@ -52,6 +52,8 @@ export interface ProcessManagerOptions {
   piCommand?: string;
   /** How a Pi found is asked its version; `pi --version` when omitted. Injected by tests. */
   versionOf?: PiVersionProbe;
+  /** What asks the chosen Pi its models; a Pi started only for that when omitted. Injected by tests. */
+  askModels?: () => Promise<ModelsSaid>;
   /** How long a choice that found no Pi to drive is kept before it is made again (RECHOOSE_MS). */
   rechooseMs?: number;
   /** Studio extension Pi loads, giving it the production tools. */
@@ -195,6 +197,8 @@ export class PiProcessManager implements AgentSessionManager {
   private readonly chooser: AgentChooser;
   /** Why the last session did not start, until one does. */
   private startFailure: string | null = null;
+  /** The Pi started only to say its models, while it is asked. */
+  private asked: PiRpcClient | null = null;
   private libraryRoot: string;
   private bus: EventBus;
   private idleTimeoutMs: number;
@@ -229,7 +233,7 @@ export class PiProcessManager implements AgentSessionManager {
     this.idleTimeoutMs = options.idleTimeoutMs ?? 300_000; // 5 minutes
     this.maxProcesses = options.maxProcesses ?? 4;
     this.evictionScanMs = options.evictionScanMs ?? 60_000; // 1 minute
-    this.runChoice = new RunChoiceKeeper("pi", "next-session", null, () => this.askModels());
+    this.runChoice = new RunChoiceKeeper("pi", "next-session", null, options.askModels ?? (() => this.askModels()));
   }
 
   /**
@@ -249,6 +253,7 @@ export class PiProcessManager implements AgentSessionManager {
       cwd: this.libraryRoot,
       defaultTimeoutMs: START_TIMEOUT_MS,
     });
+    this.asked = client;
     try {
       await client.connect();
       const state = await client.request({ type: "get_state" }, START_TIMEOUT_MS) as { model?: PiModel | null } | undefined;
@@ -261,6 +266,7 @@ export class PiProcessManager implements AgentSessionManager {
       const said = client.lastStderr;
       return { reason: `Pi (${pi.name}) did not say its models: ${reason}${said && !reason.includes(said) ? `; Pi said last on stderr: ${said}` : ""}` };
     } finally {
+      this.asked = null;
       await client.shutdown().catch(() => {});
     }
   }
@@ -288,8 +294,11 @@ export class PiProcessManager implements AgentSessionManager {
 
   /**
    * Health, as GET /health says it: unknown while the Pi is first chosen;
-   * down with why no Pi can be used, or why the last session did not start;
-   * else which Pi, its version, and the sessions live.
+   * and asked its models; down with why no Pi can be used, or why the last
+   * session did not start; degraded when the Pi found has no model it can run
+   * (no provider's key and no login, #308), or could not say; else which Pi,
+   * its version, and the sessions live. The question starts a Pi of its own,
+   * offline and with no prompt (PI_MODELS_ARGUMENTS), and its answer is kept.
    */
   health(): Omit<ComponentHealth, "lastChecked"> {
     const last = this.chooser.last;
@@ -298,7 +307,18 @@ export class PiProcessManager implements AgentSessionManager {
     if (!chosen) return { status: "down", detail: unavailable ?? "No Pi can be driven." };
     if (this.startFailure) return { status: "down", detail: `The last Pi session did not start: ${this.startFailure}` };
     const n = this.activeSessions;
-    return { status: "ready", detail: `Pi ${chosen.version ?? "(version unknown)"} (${chosen.name}): ${n} live session${n === 1 ? "" : "s"}` };
+    const which = `Pi ${chosen.version ?? "(version unknown)"} (${chosen.name})`;
+    const ready = { status: "ready" as const, detail: `${which}: ${n} live session${n === 1 ? "" : "s"}` };
+    if (n > 0) return ready;
+    void this.runChoice.models(); // asked when what is kept has run out; it never fails
+    const said = this.runChoice.last;
+    if (!said) return { status: "unknown", detail: `Asking ${which} which models it can run.` };
+    if (!said.known) return { status: "degraded", detail: `${which} was found, but whether it has a model to converse with is not known: ${said.reason}` };
+    if (said.models.length === 0) {
+      return { status: "degraded", detail: `${which} was found, but it has no model to converse with: no provider's key is set and Pi is not logged in to one. ` +
+        "Run `pi` as the user who runs the gateway and log in with /login, or start the gateway with a provider's key in its environment." };
+    }
+    return ready;
   }
 
   /** Start the idle eviction scanner. */
@@ -314,6 +334,7 @@ export class PiProcessManager implements AgentSessionManager {
       clearInterval(this.evictionTimer);
       this.evictionTimer = null;
     }
+    await this.asked?.shutdown().catch(() => { /* ignore */ });
 
     const sessions = [...this.sessions.values()];
     this.sessions.clear();

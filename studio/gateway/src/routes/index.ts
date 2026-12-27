@@ -15,7 +15,8 @@ import { registerSeriesEpisodeRoutes } from "./series-episode.js";
 import type { PiRpcHealth } from "../rpc/health.js";
 import type { AdapterBridge } from "../rpc/adapter-bridge.js";
 import type { AgentSessionManager } from "../rpc/agent-sessions.js";
-import { PI_NOT_WIRED } from "../rpc/health.js";
+import { withoutMachinePlaces } from "../health/shown.js";
+import { resolveRepoRoot } from "../rpc/claude-manager.js";
 import type { GatewayInfo } from "../contracts/types.js";
 import { agentRun } from "./agent-run.js";
 
@@ -61,7 +62,7 @@ export function registerRoutes(
   // ── Health ────────────────────────────────────────────────────────────────
   app.get("/health", {
     schema: {
-      description: "Gateway health check. Reports gateway, runtime, Pi, and adapter readiness: HealthReport in gateway-info.schema.json.",
+      description: "Gateway health check. Reports gateway, runtime, agent, and adapter readiness: HealthReport in gateway-info.schema.json.",
       tags: ["health"],
       response: {
         200: {
@@ -71,6 +72,7 @@ export function registerRoutes(
             timestamp: { type: "string" },
             gateway: { $ref: "#/$defs/ComponentHealth" },
             runtime: { $ref: "#/$defs/ComponentHealth" },
+            agent: { type: ["object", "null"], properties: { backend: { type: "string" }, label: { type: "string" } } },
             pi: { $ref: "#/$defs/ComponentHealth" },
             adapter: { $ref: "#/$defs/ComponentHealth" },
           },
@@ -105,8 +107,12 @@ export function registerRoutes(
           lastChecked: new Date().toISOString(),
         };
       },
-      pi: () => piHealth?.check() ?? { status: "unknown" as const, detail: PI_NOT_WIRED, lastChecked: new Date().toISOString() },
+      pi: () => piHealth?.check() ?? { status: "unknown" as const, detail: "This gateway runs no agent.", lastChecked: new Date().toISOString() },
       adapter: () => adapterBridge?.check() ?? { status: "unknown" as const, detail: "Adapter bridge not yet wired (vsg-e57.9)", lastChecked: new Date().toISOString() },
+    }, {
+      agent: piManager ? { backend: piManager.backend, label: piManager.label } : null,
+      // No token is asked here: what a part says names no place of this machine (#308).
+      shown: (detail) => withoutMachinePlaces(detail, { libraryRoot, engineRoot: resolveRepoRoot() }),
     });
   });
 
@@ -180,7 +186,7 @@ export function registerRoutes(
 
       try {
         const session = await piManager.session(body.episode);
-        piHealth.setManager(piManager);
+        piHealth.started();
         return reply.send({
           status: "started",
           episode: body.episode,
@@ -214,7 +220,8 @@ export function registerRoutes(
         else await piManager.stop();
       }
 
-      piHealth.setError("Pi stopped by operator.");
+      // One unit's session stopped is not the agent stopped.
+      if (!body.episode) piHealth.setError(`${piManager?.label ?? "The agent"} was stopped by the operator: the next message starts it again.`);
       return reply.send({ status: "stopped", episode: body.episode ?? "all" });
     });
 

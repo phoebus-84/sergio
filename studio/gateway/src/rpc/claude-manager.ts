@@ -27,6 +27,7 @@ import { dirname, join, resolve } from "node:path";
 import { ownRuntime } from "@av/start-environment/runtime";
 import type { EffortLevel, ModelInfo, Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { codeDenials, recordDenials } from "@studio/agent/cli/code-denials.mjs";
+import type { ComponentHealth } from "../health/index.js";
 import { createEvent, type EventBus, type EventSubscriber, type GatewayEvent } from "../events/bus.js";
 import type { AgentSessionManager, LiveSessionView } from "./agent-sessions.js";
 import { piSpawnEnv, type AgentGateway } from "./client.js";
@@ -100,6 +101,36 @@ export const INHERITED_SESSION_ENV = ["CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_REM
  * read, and it loads neither.
  */
 const LISTING_LEAVES_OUT = ["AVG_GATEWAY_URL", "AVG_GATEWAY_TOKEN", "SERGIO_ENV_FILE", "AVG_LIBRARY_ROOT", "AVG_CLAUDE_STATE_DIR"];
+
+/**
+ * What logs Claude Code in from the environment alone, by name: with one of
+ * these a turn needs no login kept on the machine. Set is said, never that
+ * the provider takes it.
+ */
+const LOGIN_NAMES = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"] as const;
+
+/** The refusals of a turn that say the account cannot converse, until a person does something about it (sdk.d.ts, SDKAssistantMessageError). */
+const ACCOUNT_REFUSALS = new Set(["authentication_failed", "oauth_org_not_allowed", "cloud_credential_error", "account_on_hold", "verification_required", "billing_error"]);
+
+const LOG_IN = "run `claude` as the user who runs the gateway and log in with /login, or start the gateway with ANTHROPIC_API_KEY in its environment.";
+
+/** Whether the Claude Code the Agent SDK starts is here: the binary of this system, an optional package an install can leave out. */
+export function claudeCodeHere(from: string = import.meta.url): boolean {
+  try {
+    const sdk = createRequire(createRequire(from).resolve("@anthropic-ai/claude-agent-sdk"));
+    const system = `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}`;
+    const binary = process.platform === "win32" ? "claude.exe" : "claude";
+    return [system, `${system}-musl`].some((name) => {
+      try {
+        return existsSync(sdk.resolve(`${name}/${binary}`));
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
 
 /** The repository root, found through the agent package the MCP server ships in. */
 /**
@@ -281,6 +312,8 @@ class ClaudeSession {
     private readonly stderr: (line: string) => void = () => {},
     private readonly choiceTimeoutMs: number = CHOICE_CALL_TIMEOUT_MS,
     private readonly turns: UnitTurns = NO_TURN_FILES.session(episodeSlug),
+    /** Told what each of the agent's own replies says of the account: null when it was taken, else why not. */
+    private readonly onAccount: (refusal: string | null) => void = () => {},
   ) {
     const now = new Date().toISOString();
     this.identity = {
@@ -477,6 +510,8 @@ class ClaudeSession {
       }
       case "assistant": {
         this.speaking();
+        if (!message.error) this.onAccount(null);
+        else if (ACCOUNT_REFUSALS.has(message.error)) this.onAccount(message.error);
         // The reply names the model that wrote it.
         if (message.parent_tool_use_id === null && typeof message.message.model === "string" && message.message.model) {
           this.said = { ...this.said, model: message.message.model };
@@ -555,6 +590,11 @@ export class ClaudeSessionManager implements AgentSessionManager {
   private readonly maxProcesses: number;
   private readonly evictionScanMs: number;
 
+  /** What the last reply said of the account: null before the first one. */
+  private account: { refusal: string | null } | null = null;
+  /** Why the last session did not start, until one does. */
+  private startFailure: string | null = null;
+
   /** Who leaves a question about the models when the manager stops. */
   private readonly leaving = new Set<() => void>();
 
@@ -565,6 +605,28 @@ export class ClaudeSessionManager implements AgentSessionManager {
     this.maxProcesses = options.maxProcesses ?? 4;
     this.evictionScanMs = options.evictionScanMs ?? 60_000;
     this.runChoice = new RunChoiceKeeper("claude", "next-turn", options.model ?? (this.env.AVG_CLAUDE_MODEL || null), () => this.askModels());
+  }
+
+  /**
+   * Health, as GET /health says it, from what is known without a turn (#308):
+   * down when Claude Code is not here or the last session did not start;
+   * degraded when the last reply was a refusal of the account; ready when a
+   * reply was taken, or the environment holds what logs it in; else unknown:
+   * a login kept by Claude Code itself (a file, the system's keychain) is not
+   * looked for, and is known at the first turn.
+   */
+  health(): Omit<ComponentHealth, "lastChecked"> {
+    if (!this.queryFn && !claudeCodeHere()) {
+      return { status: "down", detail: "Claude Code is not in this installation of Sergio: run `bun install` in Sergio's folder without leaving out optional packages, or install Sergio again." };
+    }
+    if (this.startFailure) return { status: "down", detail: `The last Claude session did not start: ${this.startFailure}` };
+    if (this.account?.refusal) return { status: "degraded", detail: `Claude Code was found, but its last turn was refused for the account (${this.account.refusal}): ${LOG_IN}` };
+    const n = this.activeSessions;
+    const live = `Claude Code: ${n} live session${n === 1 ? "" : "s"}`;
+    if (this.account) return { status: "ready", detail: live };
+    const name = LOGIN_NAMES.find((key) => this.env[key]);
+    if (name) return { status: "ready", detail: `${live}; ${name} is set (not checked here)` };
+    return { status: "unknown", detail: `${live}. Whether it is logged in is known at its first turn. If that is refused, ${LOG_IN}` };
   }
 
   /** The SDK's query(), imported when first needed. */
@@ -689,6 +751,7 @@ export class ClaudeSessionManager implements AgentSessionManager {
       (line) => this.options.bus.publish(createEvent("adapter", "pi-stderr", { episodeSlug, sessionId: session.identity.sessionId, line }, episodeSlug)),
       this.options.choiceTimeoutMs ?? CHOICE_CALL_TIMEOUT_MS,
       (this.options.turnFiles ?? NO_TURN_FILES).session(episodeSlug),
+      (refusal) => { this.account = { refusal }; },
     );
     this.sessions.set(episodeSlug, session);
 
@@ -701,11 +764,13 @@ export class ClaudeSessionManager implements AgentSessionManager {
         }
       });
     } catch (err) {
+      this.startFailure = err instanceof Error ? err.message : String(err);
       // A session that never started is not left behind looking alive.
       this.sessions.delete(episodeSlug);
       session.close();
       throw err;
     }
+    this.startFailure = null;
 
     this.options.bus.publish(createEvent("pi", "session-created", {
       backend: "claude",

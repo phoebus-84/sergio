@@ -1,93 +1,45 @@
 // ---------------------------------------------------------------------------
-// Pi RPC health manager
+// The agent's part of GET /health
 // ---------------------------------------------------------------------------
-// Reports health status for the Pi RPC component.
-// Wires into AgentSessionManager when available.
+// The gateway runs one agent (AVG_AGENT_BACKEND: Pi, Claude or Codex), and its
+// manager says its own health: whether it was found, whether it has what a
+// conversation needs, and why not. Here is added what only the routes know:
+// that a person stopped it, or that POST /api/pi/start could not start it.
 // ---------------------------------------------------------------------------
 
 import type { AgentSessionManager } from "./agent-sessions.js";
 import type { ComponentHealth } from "../health/index.js";
-import { existsSync } from "node:fs";
-import { resolve, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-
-/**
- * What health said of the agent before a manager was wired, as it said it
- * before Pi was driven over its RPC; the Claude backend still says it, word
- * for word, until POST /api/pi/start, for the clients that read it.
- */
-export const PI_NOT_WIRED = "Pi cannot take messages or be stopped from here yet. To talk to the agent here, start the gateway with AVG_AGENT_BACKEND=claude.";
 
 export class PiRpcHealth {
-  private manager: AgentSessionManager | null = null;
-  /** The gateway's agent, when it says its own health (Pi): asked from the gateway's start. */
   private agent: AgentSessionManager | null = null;
-  private _connected = false;
-  private _error: string | null = null;
-  private _agentPackageFound: boolean;
+  private error: string | null = null;
 
-  constructor() {
-    // Detect if pi-video-agent package exists
-    const pkgPath = resolve(__dirname, "..", "..", "..", "pi-video-agent", "package.json");
-    this._agentPackageFound = existsSync(pkgPath);
-  }
-
-  /**
-   * The gateway's agent, asked for its health from the start when it says
-   * one (Pi: which Pi, its version, or why none can be used, and a failed
-   * start). An agent that says none (Claude) is reported as before.
-   */
+  /** The gateway's agent, asked for its health from the gateway's start. */
   watch(agent: AgentSessionManager): void {
-    this.agent = agent.health ? agent : null;
+    this.agent = agent;
   }
 
-  /** Wire to a running AgentSessionManager. */
-  setManager(manager: AgentSessionManager): void {
-    this.manager = manager;
-    this._connected = true;
-    this._error = null;
+  /** A session was started: what was wrong before no longer is. */
+  started(): void {
+    this.error = null;
   }
 
   /** Report health for the gateway /health endpoint. */
   check(): ComponentHealth {
-    const now = new Date().toISOString();
+    const lastChecked = new Date().toISOString();
+    if (!this.agent) return { status: "unknown", detail: "This gateway runs no agent.", lastChecked };
 
-    if (this._error) {
-      return { status: "down", detail: this._error, lastChecked: now };
-    }
+    // A message starts a session as POST /api/pi/start does: one that is live is not stopped, nor failed.
+    if (this.agent.activeSessions > 0) this.error = null;
+    if (this.error) return { status: "down", detail: this.error, lastChecked };
 
-    const own = this.agent?.health?.();
-    if (own) return { ...own, lastChecked: now };
-
-    if (this._connected && this.manager) {
-      const sessions = this.manager.activeSessions;
-      return {
-        status: "ready",
-        detail: `${this.manager.backend === "pi" ? "Pi RPC" : `${this.manager.label} agent`} connected (${sessions} session${sessions !== 1 ? "s" : ""})`,
-        lastChecked: now,
-      };
-    }
-
-    if (this._agentPackageFound) {
-      return {
-        status: "degraded",
-        detail: "Pi agent package found. Start with POST /api/pi/start.",
-        lastChecked: now,
-      };
-    }
-
-    return {
-      status: "unknown",
-      detail: PI_NOT_WIRED,
-      lastChecked: now,
-    };
+    const own = this.agent.health?.();
+    if (own) return { ...own, lastChecked };
+    return { status: "unknown", detail: `${this.agent.label} does not say whether it can take a message.`, lastChecked };
   }
 
   /** Mark as errored. */
   setError(message: string): void {
-    this._error = message;
-    this._connected = false;
+    this.error = message;
   }
 }

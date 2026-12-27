@@ -12,6 +12,9 @@ import { askVersionOrSilence } from "../src/rpc/agent-choice.js";
 import { PiProcessManager } from "../src/rpc/process-manager.js";
 import { EventBus } from "../src/events/bus.js";
 
+/** A Pi's one model, said without starting a Pi. */
+const askModels = async () => ({ models: [{ id: "local/tiny", label: "Tiny", isDefault: true, takesEffort: false, efforts: [] }] });
+
 const at = (name: string) => ({ command: name, prefix: [], name });
 
 describe("which Pi the gateway starts", () => {
@@ -90,7 +93,7 @@ describe("asking a Pi its version", () => {
   it("chooses again, a short while after, when the choice found no Pi it can drive: no restart once a newer Pi is there", async () => {
     let version: string | null = "0.74.0";
     let asked = 0;
-    const manager = new PiProcessManager({ libraryRoot: tmpdir(), bus: new EventBus(), piCommand: "/opt/pi", rechooseMs: 100, versionOf: () => { asked += 1; return version; } });
+    const manager = new PiProcessManager({ libraryRoot: tmpdir(), bus: new EventBus(), piCommand: "/opt/pi", askModels, rechooseMs: 100, versionOf: () => { asked += 1; return version; } });
     await manager.choosing();
     expect(manager.health()).toMatchObject({ status: "down" });
     expect(manager.unavailable).toMatch(/\/opt\/pi \(0\.74\.0\)/);
@@ -104,6 +107,7 @@ describe("asking a Pi its version", () => {
     await manager.choosing();
     expect(asked).toBe(2);
     expect(manager.unavailable).toBeNull();
+    await manager.runChoice.models();
     expect(manager.health()).toMatchObject({ status: "ready", detail: "Pi 0.84.2 (/opt/pi): 0 live sessions" });
     // A Pi it can drive is kept: never asked again.
     await new Promise((resolve) => setTimeout(resolve, 120));
@@ -114,11 +118,12 @@ describe("asking a Pi its version", () => {
 
   it("leaves the gateway answering while it chooses: health says the choice is being made", async () => {
     let answer!: (version: string) => void;
-    const manager = new PiProcessManager({ libraryRoot: tmpdir(), bus: new EventBus(), piCommand: "/opt/pi", versionOf: () => new Promise<string>((resolve) => { answer = resolve; }) });
+    const manager = new PiProcessManager({ libraryRoot: tmpdir(), bus: new EventBus(), piCommand: "/opt/pi", askModels, versionOf: () => new Promise<string>((resolve) => { answer = resolve; }) });
     expect(manager.health()).toMatchObject({ status: "unknown", detail: expect.stringMatching(/^Choosing which Pi to start/) });
     expect(manager.unavailable).toBeNull();
     answer("0.84.2");
     await manager.choosing();
+    await manager.runChoice.models();
     expect(manager.health()).toMatchObject({ status: "ready", detail: "Pi 0.84.2 (/opt/pi): 0 live sessions" });
   });
 });
