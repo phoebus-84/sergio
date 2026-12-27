@@ -13,6 +13,7 @@ import { candidatePath } from "@studio/contracts/src/takes.mjs";
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
+import { NO_AGENT } from "./support/no-agent.js";
 
 const savedRoot = process.env.AVG_LIBRARY_ROOT;
 const REF = { channel: "harbour", series: "boats", episode: "one" };
@@ -46,7 +47,7 @@ beforeAll(async () => {
   config.libraryRoots = [root];
   config.logging.level = "fatal";
   tokens.agent = resolveToken(config.token);
-  gateway = await createGateway(config, tokens.agent);
+  gateway = await createGateway(config, tokens.agent, undefined, NO_AGENT);
   await gateway.app.ready();
 }, 60_000);
 afterAll(async () => {

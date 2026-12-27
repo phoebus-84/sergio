@@ -15,6 +15,7 @@ import { signReceipt } from "@studio/contracts/src/receipt.mjs";
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway } from "../src/server.js";
+import { NO_AGENT } from "./support/no-agent.js";
 
 const savedRoot = process.env.AVG_LIBRARY_ROOT;
 const cleanups: (() => unknown)[] = [];
@@ -37,7 +38,7 @@ function studio() {
     config.libraryRoots = [root];
     config.logging.level = "fatal";
     const token = resolveToken(config.token);
-    const gateway = await createGateway(config, token);
+    const gateway = await createGateway(config, token, undefined, NO_AGENT);
     await gateway.app.ready();
     const stop = () => gateway.app.close();
     cleanups.push(stop);
