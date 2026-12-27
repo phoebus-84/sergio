@@ -12,6 +12,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { emptyCut } from "@studio/contracts/src/cut-timeline.mjs";
 import { validateFilmCut } from "@studio/contracts/src/film-cut.mjs";
 import { readBudget, reserveSpend, settleSpend } from "@studio/contracts/src/budget.mjs";
 import { createFilm, editCut, filmUnit, type UnitRef } from "@studio/film";
@@ -389,6 +390,39 @@ describe.each(UNITS)("what stands in the way of a cut, of $what, is said in word
     }
     expect(s.events.filter(({ type }) => type.startsWith("render."))).toEqual([]);
   });
+
+  it("a file where the folder of the cut goes", async () => {
+    const s = await studio(unit);
+    if (unit.what === "an episode") expect((await s.ask("person", "POST", `${level}/move`, { from: "artifacts/edit-timeline.json", to: "timeline.json" })).status).toBe(200);
+    rmSync(join(s.dir, "artifacts"), { recursive: true, force: true });
+    expect((await s.ask("agent", "POST", `${level}/files`, { path: "artifacts", kind: "file", content: "x" })).status).toBe(201);
+    const whole = { ...emptyCut(ref, { width: 160, height: 90, fps: 24 }), revision: 0 };
+    for (const [method, tail, body] of [["PUT", "", put], ["PUT", "", { expectedRevision: 0, cut: whole }]] as const) for (const who of ["agent", "person"] as const) {
+      const got = await s.ask(who, method, cut + tail, body);
+      expect([got.status, got.body.error], JSON.stringify(got.body)).toEqual([409, "blocked"]);
+      expect(got.body.message).toMatch(/a file stands where its artifacts folder goes/);
+      expect(JSON.stringify(got.body)).not.toContain(s.root);
+    }
+    expect((await s.ask("person", "GET", cut)).status).toBe(200);
+    for (const [method, path] of [["PUT", "files"], ["POST", "files"]] as const) expect((await s.ask("person", method, `${level}/${path}`, { path: "artifacts/cut.json", kind: "file", content: "{}" })).status).toBe(400);
+    expect(s.file("artifacts")).toBe("x");
+  });
+
+  it.skipIf(!hasFfmpeg)("a file where a folder of its render goes", async () => {
+    const s = await studio(unit);
+    for (const at of [".cut", ".cut/pieces", ".cut/scratch", "output"]) {
+      rmSync(join(s.dir, "output"), { recursive: true, force: true });
+      rmSync(join(s.dir, ".cut"), { recursive: true, force: true });
+      rmSync(join(s.dir, "artifacts/cut.json"), { force: true });
+      rmSync(join(s.dir, "artifacts/cut-record.json"), { force: true });
+      expect((await s.ask("person", "PUT", cut, put)).status).toBe(200);
+      rmSync(join(s.dir, at), { recursive: true, force: true });
+      s.put(at, "x");
+      const failed = await s.render("person");
+      expect([failed.type, typeof failed.data.code], `${at} ${JSON.stringify(failed.data)}`).toEqual(["render.failed", "string"]);
+      expect(JSON.stringify(failed.data)).not.toContain(s.root);
+    }
+  }, 90_000);
 
   it("a file that is no cut, whatever its shape: read as one that cannot be used, and refused as one to write", async () => {
     const s = await studio(unit);

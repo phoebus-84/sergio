@@ -21,8 +21,8 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, statSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import {
   CUT_TIMELINE_PATH, clipEnd, cutDuration, emptyCut, hasCutErrors, validateCutTimeline,
   type CutClip, type CutFormat, type CutMarker, type CutMaster, type CutProblem, type CutTimeline, type CutTrack,
@@ -133,6 +133,9 @@ function cutToWrite(root: string, ref: UnitRef): string {
   } catch (error) {
     if (!(error instanceof PathRefused)) throw error;
     throw new FilmError(`the cut of ${unitLabel(ref)} was not written: a symbolic link leads it out of the unit`, "bad-input");
+  }
+  if (statSync(dirname(path), { throwIfNoEntry: false })?.isDirectory() === false) {
+    throw new FilmError(`the cut of ${unitLabel(ref)} was not written: a file stands where its ${basename(dirname(path))} folder goes. Take it away, or give it another name, and ask again`, "blocked");
   }
   return path;
 }
