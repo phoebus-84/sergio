@@ -53,7 +53,7 @@ const APART: Record<string, readonly [string, string]> = {
   "contracts/src/guarded-write.mjs": ["the helper", "copyFileSync×2 linkSync renameSync×7 rmSync×8 rmdirSync writeFileSync×3"],
   "contracts/src/journal.mjs": ["the journal's own appender", "appendFile"],
   "contracts/src/library-moves.mjs": ["the engine's count of the library's moves", "appendFile"],
-  "contracts/src/lock-file.mjs": ["locks", "open unlink×4 writeFile×2"],
+  "contracts/src/lock-file.mjs": ["locks", "open unlink×5 writeFile×2"],
   "contracts/src/model-pairings.mjs": ["the engine's record of proven pairings", "renameSync rmSync×2 writeFileSync"],
   "contracts/src/move-at-once.mjs": ["the same, for what cannot wait", "appendFileSync×2"],
   "contracts/src/read-checked.mjs": ["opens to read, by flags it is given", "open"],

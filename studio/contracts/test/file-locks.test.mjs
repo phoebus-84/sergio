@@ -286,6 +286,44 @@ test("where the start of the system or the namespace cannot be read whole, no pr
   }
 });
 
+// Every lock of the library is taken so: the spend ledger's, a file's, and a name something paid for is made under.
+test("a lock that could not be written is not there: the next to ask has it, and nothing was begun under it", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "lock-full-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { writeFile: real } = fs.promises;
+  const as = (writeFile) => { fs.promises.writeFile = writeFile; syncBuiltinESMExports(); };
+  t.after(() => as(real));
+  /** As a full disk answers: the file is made, and nothing is written in it. */
+  const full = async (at, _text, options) => {
+    await real(at, "", options);
+    throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC", syscall: "write" });
+  };
+  let begun = 0;
+  const work = async () => { begun += 1; return "done"; };
+  for (const [what, take] of [
+    ["a name something paid for is made under", () => withNameHeld(root, "a clip", work, takenError)],
+    ["the sections'", () => withNameHeld(root, "sections", work, takenError, GONE)],
+    ["a file's", () => withLibraryLocks(root, [path.join(root, "film")], work, { waitMs: 0 })],
+  ]) {
+    begun = 0;
+    as(full);
+    await assert.rejects(take(), { code: "ENOSPC" }, what);
+    as(real);
+    assert.deepEqual([begun, await locksIn(root)], [0, []], what);
+    assert.equal(await take(), "done", what);
+  }
+  // One that is there is another's, and is left as it is.
+  const file = path.join(root, ".locks", "x.lock");
+  const theirs = await takeLock(file, "x");
+  as(full);
+  assert.equal(await takeLock(file, "x"), null);
+  // Nor where it could not be opened at all.
+  as(async () => { throw Object.assign(new Error("EMFILE: too many open files, open"), { code: "EMFILE", syscall: "open" }); });
+  await assert.rejects(takeLock(file, "x"), { code: "EMFILE" });
+  as(real);
+  assert.equal((await readLock(file)).token, theirs.token);
+});
+
 test("only the sections' names are freed so: no other source asks for it", async () => {
   const studio = fileURLToPath(new URL("../../", import.meta.url));
   const found = [];

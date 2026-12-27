@@ -63,6 +63,8 @@ export async function takeLock(file, resource, now = Date.now, ttlMs = LOCK_TTL_
     return { file, token, resource };
   } catch (error) {
     if (error.code === "EEXIST") return null;
+    // Made, and not written: a full disk does so, and an empty one would hold for a whole lease what nobody does. One that could not be opened may be another's.
+    if (error.syscall !== undefined && error.syscall !== "open") await unlink(file).catch(() => undefined);
     throw error;
   }
 }
