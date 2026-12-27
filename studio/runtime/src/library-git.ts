@@ -17,7 +17,7 @@
 
 import { spawnSync } from "node:child_process";
 import { closeSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, type Dirent } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { openIn } from "./channel-files.js";
 
 /** Settings are given to git by the environment from this version on. */
@@ -227,8 +227,12 @@ export interface LibraryGit {
   init(): void;
   /** Ask git what it says of paths there; it throws, in git's words, for a status not in `well` (0 when not said). */
   ask(args: readonly string[], options?: { input?: string; well?: readonly number[] }): string;
-  /** What the last commit has of these paths of the channel, each with its id: nothing before there is one. */
-  committed(files: readonly string[]): Map<string, string>;
+  /** Every path the last commit has, in NFC, each with its id: nothing before there is one. */
+  committed(): Map<string, string>;
+  /** Every path the person's index has, in NFC. */
+  staged(): Set<string>;
+  /** Of these paths of the channel, those a .gitignore leaves out, staged or not, in NFC. */
+  ignored(paths: readonly string[]): Set<string>;
   /**
    * A commit on the one there is, of `files`, paths in the channel: what the
    * person has staged stays staged, and is not in it. Or the first, whenever the
@@ -254,7 +258,11 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
   /** With its files the channel's, whatever folder its settings say. */
   const git = (args: readonly string[], asked: Asked = {}, settings: Settings = []) => ask(dir, [...settings, ...OFF, ...hooks(dir, waitMs)], [...(asked.over ? ["-C", asked.over, `--git-dir=${join(dir, ".git")}`, `--work-tree=${asked.over}`] : [`--work-tree=${dir}`]), ...args], { waitMs, ...asked });
   // git's own refusals (whose it is, a setting it does not know) come before a word is written
-  if (existsSync(join(dir, ".git"))) git(["rev-parse", "--git-dir"]);
+  if (existsSync(join(dir, ".git"))) {
+    // a folder that holds no repository: git would say one above, whose path the ceiling does not stop when it has a colon
+    const found = resolve(dir, git(["rev-parse", "--git-dir"]).stdout.toString("utf-8").replace(/\n$/, ""));
+    if (found !== join(dir, ".git")) throw new Error(`${join(dir, ".git")} is not a git repository, and the one at ${found} is not the channel's. Nothing was written. Take that folder away, and run this again`);
+  }
   const line = (args: readonly string[], asked: Asked = {}, settings: Settings = []) => git(args, asked, settings).stdout.toString("utf-8").trim();
   /** The person's, of what they stage. */
   const index = join(dir, ".git", "index");
@@ -371,7 +379,7 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      throw new Error(`${lock} is there: another git is at work in this channel, or one ended before it took its lock away. Nothing was committed. When no git is at work there, take that file away, and run this again`);
+      throw new Error(`${lock} is there: another git is at work in this channel, or one ended before it took its lock away. Nothing was committed. When no git is at work there, take that file away, and run this again`, { cause: error });
     }
     return () => rmSync(lock, { force: true });
   }
@@ -392,15 +400,19 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
   return {
     init: () => void ask(dir, OFF, ["init", "-q", "--template="], { waitMs }),
     ask: (args, asked) => git(args, asked).stdout.toString("utf-8"),
-    committed: (files) => new Map(last() === null ? [] : listed(git(["ls-tree", "-z", "HEAD", "--", ...files]).stdout).map((row) => {
+    committed: () => new Map(last() === null ? [] : listed(git(["ls-tree", "-r", "-z", "HEAD"]).stdout).map((row) => {
       const [what = "", ...path] = row.toString("utf-8").split("\t");
-      return [path.join("\t"), what.split(" ")[2] ?? ""];
+      return [path.join("\t").normalize("NFC"), what.split(" ")[2] ?? ""];
     })),
+    staged: () => new Set(listed(git(["ls-files", "-z", "--cached"]).stdout).map((path) => path.toString("utf-8").normalize("NFC"))),
+    // each after ./ and back without: a name of its own could be read as a rule
+    ignored: (paths) => new Set(listed(git(["check-ignore", "-z", "--no-index", "--stdin"], { input: paths.map((path) => `./${path}\0`).join(""), well: [0, 1] }).stdout)
+      .map((path) => path.toString("utf-8").slice(2).normalize("NFC"))),
     commit(message, files, { author, leaving = [], own: engines = [], telling = () => undefined } = {}) {
       clearLeft();
       const work = mkdtempSync(join(dir, ".git", `sergio-${process.pid}-`));
       const [own, next, was, over] = ["index", "next", "was", "nothing"].map((name) => join(work, name)) as [string, string, string, string];
-      let letGo = () => {};
+      let letGo: () => void = () => undefined;
       try {
         mkdirSync(over);
         letGo = hold(work);

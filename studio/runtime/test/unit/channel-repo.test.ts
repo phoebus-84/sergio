@@ -115,7 +115,7 @@ describe("initChannelRepo", () => {
     const said = warnings.find((warning) => warning.includes("not in this commit"));
     expect(said).toMatch(/^10 media files are not in this commit/);
     expect(said).not.toContain("sea.png");
-    expect(said).toContain("and 5 more");
+    expect(said).toMatch(/out: ([^,]+, ){4}[^,]+ and 5 more\. media/);
     expect(initChannelRepo(channel()).warnings).toContainEqual(expect.stringMatching(/^your \.gitignore leaves 10 media files to git: .* and 5 more\. Add them to \.gitignore before you commit$/));
   });
 
@@ -130,6 +130,57 @@ describe("initChannelRepo", () => {
     expect(warnings.join()).toMatch(/^3 media files are not in this commit/);
     expect(warnings.join()).not.toContain(".wav");
     expect(warnings.join()).toContain("git clean");
+  });
+
+  /** Names git could read as a rule, an option or a pattern, or would write in quotes. */
+  const ODD = [":x.png", ":(take 2) sea.png", ":!no.png", "-n.png", "--stdin.png", "a\nb.png", '"q".png', "b\\c.png", "*.png", "[a].png", "!x.png", "#x.png", " lead.png", "tab\t.png", "é.png", "e\u0301e.png"];
+
+  it.each([["with its own .gitignore", null], ["with one that leaves out no media", "my-notes/\n"]])("takes media of any name, %s", (_, ignore) => {
+    if (ignore) put(".gitignore", ignore);
+    for (const name of [...ODD, ...ODD.map((odd) => `odd/${odd}`)]) put(name, name);
+    for (const name of ODD) put(name.replace(".png", ".md"), name);
+    const lock = (made: { media: { files: number } }) => { expect(made.media.files).toBe(ODD.length * 2 + 3); for (const name of ODD) expect(readMediaLock(channel()).has(name.normalize("NFC")), name).toBe(true); };
+    const plain = initChannelRepo(channel());
+    lock(plain);
+    expect(plain.notIgnored).toHaveLength(ignore ? ODD.length * 2 + 3 : 0);
+    const made = initChannelRepo(channel(), { commit: true, author: AUTHOR });
+    lock(made);
+    const names = git("ls-tree", "-r", "-z", "--name-only", "HEAD").split("\0");
+    for (const name of ODD) expect(names, name).toContain(name.replace(".png", ".md"));
+    expect(names.filter((name) => name.endsWith(".png"))).toEqual([]);
+    expect(checkMedia(channel()).ok).toBe(true);
+    // staged, they are in git, and not said to be out of it
+    git("--literal-pathspecs", "add", "-f", "--", ...ODD);
+    git("commit", "-qm", "with media");
+    const after = initChannelRepo(channel());
+    expect(after.warnings.filter((said) => said.includes("media files"))).toHaveLength(ignore ? 1 : 0);
+    if (ignore) expect(after.warnings[0]).toMatch(new RegExp(`^your \\.gitignore leaves ${ODD.length + 3} media files to git`));
+  });
+
+  it("says of media the person staged that they stay staged, and are not in a later commit", () => {
+    initChannelRepo(channel(), { commit: true, author: AUTHOR });
+    git("add", "-f", `${EP}/assets/images/sea.png`);
+    put(`${EP}/assets/images/sky.png`, "a sky");
+    const staged = `1 media file you staged is not in this commit, which holds Sergio's own files alone: ${EP}/assets/images/sea.png. It stays staged`;
+    const made = initChannelRepo(channel(), { commit: true, author: AUTHOR });
+    expect([made.warnings, made.notIgnored]).toEqual([[staged], []]);
+    expect(git("diff", "--cached", "--name-only").trim()).toBe(`${EP}/assets/images/sea.png`);
+    // and the same where the .gitignore leaves none out: each is said once
+    put(".gitignore", "my-notes/\n");
+    put(`${EP}/assets/images/moon.png`, "a moon");
+    const { warnings } = initChannelRepo(channel(), { commit: true, author: AUTHOR });
+    expect(warnings).toEqual([expect.stringMatching(/^4 media files are not in this commit, because/), staged]);
+    expect(warnings[0]).not.toContain("sea.png");
+  });
+
+  it("knows each of many media files that is in the last commit", () => {
+    git("init", "-q");
+    put(".gitignore", "my-notes/\n");
+    for (let i = 0; i < 450; i++) put(`many/${String(i).padStart(3, "0")}.png`, `${i}`);
+    git("add", "many");
+    git("reset", "-q", "--", "many/449.png");
+    const { warnings } = initChannelRepo(channel(), { commit: true, author: AUTHOR });
+    expect(warnings.join()).toMatch(/^4 media files are not in this commit.*: many\/449\.png, series/);
   });
 
   it("commits nothing, and says so, when there is nothing new", () => {
