@@ -5,3 +5,4 @@ export * from "./owners.js";
 export * from "./characters.js";
 export * from "./forms.js";
 export * from "./casting.js";
+export { RecordNotRead, readRecord, type RecordAsked, type RecordRead } from "./record-reader.js";

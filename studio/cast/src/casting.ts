@@ -34,11 +34,11 @@ export function readCast(root: string, production: Production): StoredCast {
   return castFrom(() => readFileSync(file, "utf-8"));
 }
 
-/** What the text of a cast.yaml says, for whoever read it in its own way. */
-export function castFrom(text: () => string): StoredCast {
+/** What the text of a cast.yaml says, for whoever read it in its own way; `read`, a reading of YAML that gives what `parse` does. */
+export function castFrom(text: () => string, read: (text: string) => unknown = parse): StoredCast {
   let doc: unknown;
   try {
-    doc = parse(text());
+    doc = read(text());
   } catch (error) {
     return { cast: null, exists: true, problems: [{ code: "yaml", path: "$", message: `${CAST_MANIFEST} is not YAML: ${error instanceof Error ? error.message : String(error)}` }] };
   }

@@ -40,11 +40,11 @@ export function readCharacter(root: string, owner: Owner, id: string): StoredCha
   return characterFrom(dir, id, () => readFileSync(file, "utf-8"));
 }
 
-/** What the text of a manifest in the folder `id` says, for whoever read it in its own way. */
-export function characterFrom(dir: string, id: string, text: () => string): StoredCharacter {
+/** What the text of a manifest in the folder `id` says, for whoever read it in its own way; `read`, a reading of YAML that gives what `parse` does. */
+export function characterFrom(dir: string, id: string, text: () => string, read: (text: string) => unknown = parse): StoredCharacter {
   let doc: unknown;
   try {
-    doc = parse(text());
+    doc = read(text());
   } catch (error) {
     return { manifest: null, exists: true, dir, problems: [{ code: "yaml", path: "$", message: `${CHARACTER_MANIFEST} is not YAML: ${error instanceof Error ? error.message : String(error)}` }] };
   }
