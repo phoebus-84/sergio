@@ -20,7 +20,7 @@ import {
   type ApproachInForce, type EpisodeApproachInForce,
 } from "@studio/contracts/src/film.mjs";
 import { journalChange } from "@studio/contracts/src/file-history.mjs";
-import { SELF, episodePath, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
+import { episodePath, isLevelName, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
 import {
   changeEpisodeManifest, changeSeriesManifest, readEpisodeManifest, readSeriesManifest, type EpisodeManifestAnswer, type SeriesManifestAnswer,
 } from "@studio/episode";
@@ -52,8 +52,8 @@ export const approachParam = (description: string) => Type.Optional(Type.Object(
 /** An approach a unit is created with, as it is written; one that does not hold throws, saying where. */
 export function approachMade(approach: unknown): unknown {
   const written = writtenApproach(approach);
-  const problems = written === undefined ? [] : validateApproach(written);
-  if (problems.length > 0) throw new Error(`the approach does not hold: ${problems.map((p) => `${p.code} at ${p.path}: ${p.message}`).join("; ")}`);
+  const { problems, left } = written === undefined ? { problems: [], left: 0 } : validateApproach(written);
+  if (problems.length > 0) throw new Error(`the approach does not hold: ${problems.map((p) => `${p.code} at ${p.path}: ${p.message}`).join("; ")}${left > 0 ? `; and ${left} more` : ""}`);
   return written;
 }
 
@@ -72,17 +72,22 @@ export function approachWords<From extends string>(approach: ApproachInForce<Fro
   return words;
 }
 
-type Answer = { approach: EpisodeApproachInForce; approachUnread: ("episode" | "series")[]; problems: readonly { file: string; code: string; message: string }[] };
+type Answer = { approach: EpisodeApproachInForce; approachUnread: ("episode" | "series")[]; problems: readonly { file: string; code: string; message: string }[]; problemsLeft: number };
+
+/** How many of a record's problems the agent is told: it has the count of the others. */
+const FLAWS_TOLD = 3;
 
 /** An episode's approach, or its series', as lines: who says what, and what could not be read. None when nobody says any and all was read. */
-export function approachLines({ approach, approachUnread, problems }: Answer): string[] {
+export function approachLines({ approach, approachUnread, problems, problemsLeft }: Answer): string[] {
   const own = approachWords(approach, "episode");
   const series = approachWords(approach, "series");
   const flaws = problems.filter(({ file, code }) => code === "invalid" || (code === "unreadable" && (file === "series.json" || file === "episode.json")));
+  const more = flaws.length - Math.min(flaws.length, FLAWS_TOLD) + problemsLeft;
   return [
     ...(own.length > 0 ? [`the episode's own: ${own.join(" · ")}`] : []),
     ...(series.length > 0 ? [`the series': ${series.join(" · ")}`] : []),
-    ...flaws.map(({ message }) => `⚠️ ${message}`),
+    ...flaws.slice(0, FLAWS_TOLD).map(({ message }) => `⚠️ ${message}`),
+    ...(more > 0 ? [`⚠️ and ${more} more that do not hold in it`] : []),
     ...(approachUnread.length > 0 ? [`⚠️ What the ${approachUnread.join(" and the ")} says of it is not known: do not take it as unsaid. Tell the person which file cannot be read.`] : []),
   ];
 }
@@ -101,6 +106,8 @@ function fail(error: unknown): ToolResult {
 
 const refused = (code: string, message: string) => Object.assign(new Error(message), { code });
 
+const FILMS = (film: string) => `${film} is a film: pva_film says how it and its scenes are meant to be made, and pva_update_unit changes it`;
+
 interface Level { channel: string; series: string; episode?: string }
 
 const isFolder = (dir: string): boolean => statSync(dir, { throwIfNoEntry: false })?.isDirectory() ?? false;
@@ -108,9 +115,11 @@ const isFolder = (dir: string): boolean => statSync(dir, { throwIfNoEntry: false
 /** The series, or the episode, a call names: there, and a channel's. */
 function levelOf(root: string, params: Level): Level {
   const { channel, series } = params;
-  const episode = params.episode && params.episode !== SELF ? params.episode : undefined;
-  if (projectKind(root, channel) === "film") {
-    throw refused("bad-unit", `${channel} is a film: pva_film says how it and its scenes are meant to be made, and pva_update_unit changes it`);
+  const { episode } = params;
+  if (projectKind(root, channel) === "film") throw refused("bad-unit", FILMS(channel));
+  // Taken as left out, a name that is none would have the whole series changed for one episode.
+  for (const [what, name] of [["a series", series], ["an episode", episode]] as [string, string | undefined][]) {
+    if (name !== undefined && !isLevelName(name as string)) throw refused("bad-unit", `${JSON.stringify(String(name).slice(0, 80))} is no name of ${what}: give its own, or, for the series itself, leave \`episode\` out`);
   }
   if (!isFolder(seriesPath(root, channel, series))) throw refused("no-unit", `there is no series ${channel}/${series}`);
   if (episode && !isFolder(episodePath(root, channel, series, episode))) throw refused("no-unit", `there is no episode ${channel}/${series}/${episode}`);

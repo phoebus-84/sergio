@@ -4,7 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFilm } from "@studio/film";
@@ -129,6 +129,62 @@ describe("how it is made, changed by the agent", () => {
     await expect(run("pva_create_episode", { ...SERIES, slug: "ebb", title: "Ebb", description: "x", approach: bad })).rejects.toThrow(/mostly-not-a-source/);
     expect(existsSync(join(root, "harbour", "series", "ebb"))).toBe(false);
     expect(existsSync(at("episodes", "ebb"))).toBe(false);
+  });
+});
+
+describe("what the agent may not have done by a word", () => {
+  it("is refused for a name that is no episode's, and never changes the series instead", async () => {
+    await make(APPROACH);
+    const before = readFileSync(at("series.json"), "utf-8");
+    for (const episode of ["", "_", ".", "..", "_drafts", "a/b", " /"]) {
+      for (const name of ["pva_set_approach", "pva_approach"]) {
+        expect(await run(name, { ...SERIES, episode, approach: { direction: "Over." } }), JSON.stringify(episode)).toMatchObject({ isError: true, details: { code: "bad-unit" } });
+      }
+    }
+    for (const series of ["", "_"]) expect(await run("pva_set_approach", { channel: "harbour", series, approach: null })).toMatchObject({ isError: true, details: { code: "bad-unit" } });
+    expect(readFileSync(at("series.json"), "utf-8")).toBe(before);
+  });
+
+  it("is written as the agent's: not through a link to a file that is a person's, of a series or of an episode", async () => {
+    await make(APPROACH);
+    const settings = at("settings.yaml");
+    writeFileSync(settings, "{}\n");
+    rmSync(at("series.json"));
+    symlinkSync("settings.yaml", at("series.json"));
+    writeFileSync(at("episodes", "spring", "settings.yaml"), "{}\n");
+    rmSync(at("episodes", "spring", "episode.json"));
+    symlinkSync("settings.yaml", at("episodes", "spring", "episode.json"));
+    for (const level of [SERIES, SPRING]) expect(await run("pva_set_approach", { ...level, approach: { direction: "Over." } }), JSON.stringify(level)).toMatchObject({ isError: true, details: { code: "operator" } });
+    for (const file of [settings, at("episodes", "spring", "settings.yaml")]) expect(readFileSync(file, "utf-8")).toBe("{}\n");
+  });
+});
+
+describe("what does not hold, to the agent", () => {
+  it("is said, the first few and how many more, by the tool and in the context", async () => {
+    await make(APPROACH);
+    writeFileSync(at("series.json"), JSON.stringify({ approach: { picture: { sources: Array(5_000).fill("x") }, sound: { voice: "none" } } }));
+    for (const text of [(await run("pva_approach", SPRING)).text, (await gatherContext("harbour", "tides", "spring")).summary]) {
+      expect(text).toContain("series.json: $.approach.picture.sources");
+      expect(text.match(/series\.json:/g)).toHaveLength(3);
+      expect(text).toMatch(/and 9996 more that do not hold/);
+      expect(text).toContain("voice none");
+    }
+  });
+
+  it("is said in the context when the record cannot be read at all, and a film's unit has nothing of it there", async () => {
+    await make(APPROACH);
+    rmSync(at("episodes", "spring", "episode.json"));
+    const out = mkdtempSync(join(tmpdir(), "approach-out-"));
+    try {
+      writeFileSync(join(out, "e.json"), "{}");
+      symlinkSync(join(out, "e.json"), at("episodes", "spring", "episode.json"));
+      expect((await gatherContext("harbour", "tides", "spring")).summary).toMatch(/It could not be read: episode\.json leads out of the episode/);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+    createFilm(root, { slug: "tide", title: "Tide", approach: { direction: "The film's." } });
+    writeFileSync(join(root, "tide", "episode.json"), '{"approach":{"direction":"No episode\'s."}}');
+    expect((await gatherContext("tide", "_", "_")).summary).not.toContain("meant to be made");
   });
 });
 
