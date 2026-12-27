@@ -18,16 +18,13 @@ export interface Part {
   title: string | null;
   from: number;
   duration: number;
+  /** Why no file can have its name, in words: it is neither looked for nor rendered, and the others are. */
+  refused?: string;
 }
 
-/** Two parts whose files would be one file. */
-export class PartNamesClash extends Error {
-  readonly code = "section-names-clash";
-  constructor(readonly parts: [string, string]) {
-    super(`the sections "${parts[0]}" and "${parts[1]}" cannot each have a file: their names are one name on a disk that does not tell capitals apart. Rename one of them`);
-    this.name = "PartNamesClash";
-  }
-}
+/** The longest name of a part: with what the engine adds to it for a record, a kept version or a file being written, a disk still takes it (255). */
+export const MOST_NAME = 128;
+const shown = (id: string) => (id.length > 60 ? `${id.slice(0, 40)}…` : id);
 
 /** The timeline's sections in order, and the frames that are in none, named after the section beside them; one part, `whole`, of a timeline with no sections. */
 export function partsOf(timeline: Pick<EditTimeline, "sections" | "durationInFrames">): Part[] {
@@ -35,20 +32,28 @@ export function partsOf(timeline: Pick<EditTimeline, "sections" | "durationInFra
   const total = timeline.durationInFrames;
   if (sections.length === 0) return [{ id: "whole", title: null, from: 0, duration: total }];
   const parts: Part[] = [];
+  /** What each part is, as a person would name it. */
+  const called: string[] = [];
   let at = 0;
   for (const { id, from, duration, chapter } of sections) {
-    if (from > at) parts.push({ id: `before-${id}`, title: null, from: at, duration: from - at });
+    if (from > at) {
+      parts.push({ id: `before-${id}`, title: null, from: at, duration: from - at });
+      called.push(`the frames before the section "${shown(id)}"`);
+    }
     parts.push({ id, title: chapter?.title ?? null, from, duration });
+    called.push(`the section "${shown(id)}"`);
     at = from + duration;
   }
-  if (at < total) parts.push({ id: `after-${sections.at(-1)!.id}`, title: null, from: at, duration: total - at });
-  const names = new Map<string, string>();
-  for (const { id } of parts) {
-    const other = names.get(guardedName(id));
-    if (other !== undefined) throw new PartNamesClash([other, id]);
-    names.set(guardedName(id), id);
+  if (at < total) {
+    parts.push({ id: `after-${sections.at(-1)!.id}`, title: null, from: at, duration: total - at });
+    called.push(`the frames after the section "${shown(sections.at(-1)!.id)}"`);
   }
-  return parts;
+  const names = parts.map(({ id }) => guardedName(id));
+  return parts.map((part, i) => {
+    if (part.id.length > MOST_NAME) return { ...part, refused: `its name has ${part.id.length} characters, and a file's here has ${MOST_NAME} at most: give the section a shorter id` };
+    const other = names.findIndex((name, j) => j !== i && name === names[i]);
+    return other < 0 ? part : { ...part, refused: `${called[i]} and ${called[other]} would have one file, "${shown(part.id)}.mp4", on a disk that does not tell capitals apart: give one of the sections another id` };
+  });
 }
 
 export interface UsedFile { path: string; hash: string }
@@ -140,7 +145,7 @@ export function ownSound(timeline: EditTimeline, part: Part, kits: readonly KitV
 
 export type SectionReasonCode =
   | "not-rendered" | "spec" | "style" | "picture" | "narration" | "kit" | "format" | "engine"
-  | "file" | "record" | "timeline" | "interrupted" | "error";
+  | "name" | "file" | "record" | "timeline" | "interrupted" | "error";
 export interface SectionReason { code: SectionReasonCode; message: string }
 
 const same = (a: unknown, b: unknown) => canonicalJson(a) === canonicalJson(b);

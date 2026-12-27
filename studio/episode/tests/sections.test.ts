@@ -3,6 +3,7 @@ import { closeSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, openSync
 import { join } from "node:path";
 import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
 import { putFile, putMade, takeAway } from "@studio/contracts/src/guarded-write.mjs";
+import { validateEpisodeSections } from "@studio/contracts/src/episode-sections.mjs";
 import { withNameHeld } from "@studio/contracts/src/file-locks.mjs";
 import { NoSuchSection, readSections, renderSections, SectionsBusy, type SectionStatus } from "../src/sections.js";
 import { approveSheet, decideSpec, editSpec, sha256 } from "../src/testing.js";
@@ -208,8 +209,9 @@ describe("a section whose inputs changed is not current, and says why", () => {
     const before = identity();
     anHourOn();
     expect(await states()).toEqual(CURRENT);
-    writeFileSync(picture, "y".repeat(size));
-    utimesSync(picture, atime, mtime);
+    writeFileSync(picture, "y".repeat(Number(before[0])));
+    utimesSync(picture, 1_700_000_000, 1_700_000_000);
+    expect(identity()).toEqual(before);
     expect(await states()).toEqual({ opening: "current", cup: "stale", cat: "stale" });
   });
 
@@ -259,8 +261,6 @@ describe("a section whose inputs changed is not current, and says why", () => {
     writeFileSync(path, JSON.stringify(doc));
     expect((await read()).map(({ state }) => state)).toEqual(["stale", "current", "current"]);
   });
-});
-
 
   it("a file a person put in the timeline by hand, which the spec names nowhere: a picture, a sound, or one kept outside the library", async () => {
     const { writeEditTimeline } = await import("../src/episode-render.js");
@@ -293,6 +293,8 @@ describe("a section whose inputs changed is not current, and says why", () => {
       rmSync(outside);
     }
   });
+});
+
 describe("a section's record is the engine's, and its name is of a file of its own", () => {
   it("no tool of the agent's, and no person's route, writes, links, moves or takes away in the folder", async () => {
     const before = all();
@@ -367,9 +369,9 @@ describe("a section's record is the engine's, and its name is of a file of its o
       "a record that is a link": () => { renameSync(place, at("record.json")); symlinkSync(at("record.json"), place); },
       "a record of nothing": () => writeFileSync(place, JSON.stringify({ ...doc, madeFrom: {} })),
       "a record of other bytes": () => writeFileSync(place, JSON.stringify({ ...doc, file: { ...doc.file, hash: `sha256:${"0".repeat(64)}` } })),
+      "a record of another section, of these bytes": () => writeFileSync(place, JSON.stringify({ ...doc, section: "opening" })),
       "a second name of another file": () => { unlinkSync(file("cat")); linkSync(file("opening"), file("cat")); },
     })) {
-      "a record of another section, of these bytes": () => writeFileSync(place, JSON.stringify({ ...doc, section: "opening" })),
       cpSync(join(dirOf(made), "output"), at("output"), { recursive: true, force: true });
       rmSync(at(".cut"), { recursive: true });
       cpSync(join(dirOf(made), ".cut"), at(".cut"), { recursive: true });
@@ -476,6 +478,75 @@ describe("a render that does not end well", () => {
   });
 });
 
+describe("a section no file can be named after", () => {
+  /** The episode with the sections `edit` makes of its own, as a person writes them in its timeline. */
+  const withSections = async (edit: (sections: { id: string; from: number; duration: number }[]) => void) => {
+    const { writeEditTimeline } = await import("../src/episode-render.js");
+    writeEditTimeline(dir(), opts);
+    const path = at("artifacts", "edit-timeline.json");
+    const doc = JSON.parse(readFileSync(path, "utf-8"));
+    edit(doc.sections);
+    writeFileSync(path, JSON.stringify(doc));
+  };
+
+  it("for its length is refused in words, and the others are answered and rendered", async () => {
+    const long = "x".repeat(260);
+    await withSections((sections) => { sections[1]!.id = long; sections[2]!.duration -= 5; });
+    const answer = await readSections(dir(), opts);
+    expect(validateEpisodeSections("EpisodeSections", answer)).toEqual([]);
+    expect(answer.sections).toMatchObject([
+      { id: "opening", state: "current" },
+      { id: long, state: "missing", file: null, reasons: [{ code: "name", message: "its name has 260 characters, and a file's here has 128 at most: give the section a shorter id" }] },
+      { id: "cat", state: "stale" }, { id: "after-cat", state: "missing", reasons: [{ code: "not-rendered" }] },
+    ]);
+    const made = await render();
+    expect(made).toMatchObject({ rendered: [{ id: "cat" }, { id: "after-cat" }], kept: ["opening"], failed: [{ id: long, message: expect.stringMatching(/^its name has 260 characters/) }] });
+    expect(JSON.stringify([answer, made])).not.toContain(root);
+  });
+
+  it("the longest that is taken is rendered, replaced and kept", async () => {
+    const longest = "y".repeat(128);
+    await withSections((sections) => { sections[1]!.id = longest; });
+    expect(await render({ sections: [longest] })).toMatchObject({ rendered: [{ id: longest }], failed: [] });
+    expect(await render({ sections: [longest], force: true })).toMatchObject({ rendered: [{ id: longest }], failed: [] });
+    expect((await one(longest)).state).toBe("current");
+  });
+
+  it("because it is another's is refused with what the two are, and the others are answered and rendered", async () => {
+    await withSections((sections) => { sections[0]!.id = "before-cat"; sections[1]!.duration -= 10; });
+    const [real, cup, gap, cat] = await read();
+    expect([real!.id, gap!.id, cup!.state, cat!.state]).toEqual(["before-cat", "before-cat", "stale", "current"]);
+    expect(real!.reasons).toEqual([{ code: "name", message: 'the section "before-cat" and the frames before the section "cat" would have one file, "before-cat.mp4", on a disk that does not tell capitals apart: give one of the sections another id' }]);
+    expect(gap!.reasons[0]!.message).toMatch(/^the frames before the section "cat" and the section "before-cat" would have one file/);
+    expect(await render()).toMatchObject({ rendered: [{ id: "cup" }], kept: ["cat"], failed: [{ id: "before-cat" }, { id: "before-cat" }] });
+  });
+});
+
+it("draws nothing into a cache that is a link, wherever it leads", async () => {
+  const outside = `${root}-outside`;
+  try {
+    for (const names of [[".cache"], [".cache", "remotion-sections"], [".cache", "remotion-sections", "segments"]]) {
+      rmSync(at(".cache"), { recursive: true, force: true });
+      mkdirSync(join(outside, "segments"), { recursive: true });
+      mkdirSync(at(...names.slice(0, -1)), { recursive: true });
+      symlinkSync(outside, at(...names), "junction");
+      const before = all();
+      await expect(render({ sections: ["cat"], force: true }), names.join("/")).rejects.toMatchObject({ code: "ENGINE_FOLDER" });
+      expect(filesBelow(outside)).toEqual({});
+      expect(all()).toEqual(before);
+    }
+    // The render's own is only read: one that is a link is not, and what is needed is drawn.
+    rmSync(at(".cache"), { recursive: true, force: true });
+    mkdirSync(at(".cache"));
+    put(join(outside, "segments", `${"a".repeat(64)}.mp4`), "someone's");
+    symlinkSync(outside, at(".cache", "remotion"), "junction");
+    expect(await render({ sections: ["cat"], force: true })).toMatchObject({ rendered: [{ id: "cat" }] });
+    expect(filesBelow(at(".cache", "remotion-sections"))).toEqual({});
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
 describe("what holds a render of the episode holds this one", () => {
   it("a spec sent back", async () => {
     decideSpec(dir(), REF, "rejected", "another ending");
@@ -561,6 +632,9 @@ describe("a program that is killed, or cannot write", () => {
     // One that was not current is said to have failed.
     unlinkSync(record("cat"));
     expect(await one("cat")).toMatchObject({ state: "failed", rendering: false, file: { bytes: statSync(file("cat")).size }, reasons: [{ code: "interrupted" }, { code: "record" }] });
+    // Nobody holds the episode's sections any more: the next render begins at once.
+    expect(await render({ sections: ["cat"] })).toMatchObject({ rendered: [{ id: "cat" }], failed: [] });
+    expect(await states()).toEqual(CURRENT);
   });
 
   it("a disk with no room for the new file: the old one stays, and why is said", async () => {
@@ -573,6 +647,3 @@ describe("a program that is killed, or cannot write", () => {
     expect(await one("cat")).toMatchObject({ state: "failed", reasons: [{ code: "error", message: expect.stringMatching(/No space left on device/) }, { code: "picture" }] });
   });
 });
-    // Nobody holds the episode's sections any more: the next render begins at once.
-    expect(await render({ sections: ["cat"] })).toMatchObject({ rendered: [{ id: "cat" }], failed: [] });
-    expect(await states()).toEqual(CURRENT);

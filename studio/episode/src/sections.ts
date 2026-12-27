@@ -40,9 +40,9 @@ import { hashAsItReads } from "./file-hash.js";
 import { defaultRenderConcurrency, renderBrowsers, renderSegmentFrames } from "./render-concurrency.js";
 import { isSpecDriven, loadEpisode, sharedRootsOf } from "./series-compile.js";
 import { openStretchDrawer, wrongPicture, type DrawOptions } from "./section-draw.js";
-import { madeFrom, ownSound, PartNamesClash, partsOf, whyStale, type MadeFrom, type MadeUnder, type Part, type PartInputs, type SectionReason } from "./section-parts.js";
+import { madeFrom, ownSound, partsOf, whyStale, type MadeFrom, type MadeUnder, type Part, type PartInputs, type SectionReason } from "./section-parts.js";
 
-export { PartNamesClash, partsOf, type Part, type SectionReason, type SectionReasonCode } from "./section-parts.js";
+export { partsOf, type Part, type SectionReason, type SectionReasonCode } from "./section-parts.js";
 
 /** What a record is, and how what it says is compared: another is of another engine, and stands for nothing here. */
 const API_VERSION = "studio.video/v1alpha1";
@@ -237,10 +237,9 @@ function nowOf(dir: string, options: BuildOptions): Now {
   };
 }
 
-const problemsOf = (error: unknown): EpisodeSections["problems"] => {
+const problemsOf = (error: unknown, places: readonly string[]): EpisodeSections["problems"] => {
   if (error instanceof TimelineBuildError) return error.problems.map(({ code, message, path }) => ({ code, message, path: path ?? null }));
-  if (error instanceof PartNamesClash) return [{ code: error.code, message: error.message, path: null }];
-  return [{ code: "timeline", message: said(error), path: null }];
+  return [{ code: "timeline", message: saidOf(error, places), path: null }];
 };
 
 /** What the files a part names are, on the disk, against what its timeline says: those that are other files, or none. */
@@ -320,7 +319,7 @@ export async function readSections(dir: string, options: Pick<BuildOptions, "epi
   try {
     now = nowOf(dir, options);
   } catch (error) {
-    problems = problemsOf(error);
+    problems = problemsOf(error, [dir, realpathSync(dir), root]);
   }
   // Nothing is read through a link: whatever one leads to is no section's file, and no record.
   let linked: string | null = null;
@@ -330,7 +329,8 @@ export async function readSections(dir: string, options: Pick<BuildOptions, "epi
   });
   const [folder, records] = [await own(FOLDER), await own(RECORDS)];
   const refused: Found | null = linked === null ? null : { file: { wrong: linked }, record: null, otherRecord: false, attempt: null };
-  const lookAt = async (id: string) => refused ?? look(folder, records, id);
+  const lookAt = async (id: string): Promise<Found> => refused ?? look(folder, records, id)
+    .catch((error: NodeJS.ErrnoException) => ({ file: { wrong: `its file cannot be looked at (${error.code ?? "it was refused"})` }, record: null, otherRecord: false, attempt: null }));
   const there = idsIn(folder);
   const answer = { unit: keyOf(options.episodeRef), problems };
   if (!now) {
@@ -341,7 +341,18 @@ export async function readSections(dir: string, options: Pick<BuildOptions, "epi
   const { timeline, parts, inputs, under } = now;
   const sections: SectionStatus[] = [];
   for (const part of parts) {
-    const from = madeFrom(timeline, part, inputs);
+    const place = { id: part.id, title: part.title, from: part.from, duration: part.duration, rendering: false, file: null, ownSound: [] };
+    if (part.refused) {
+      sections.push({ ...place, state: "missing", reasons: [{ code: "name", message: part.refused }] });
+      continue;
+    }
+    let from: MadeFrom;
+    try {
+      from = madeFrom(timeline, part, inputs);
+    } catch (error) {
+      sections.push({ ...statusOf(part.id, await lookAt(part.id), held, null), ...place, reasons: [{ code: "timeline", message: `what it would be made from cannot be told: ${saidOf(error, [dir, realpathSync(dir), root])}` }] });
+      continue;
+    }
     sections.push(statusOf(part.id, await lookAt(part.id), held, { part, from, under, other: await otherFiles(dir, from), ownSound: ownSound(timeline, part, inputs.kits) }));
   }
   const ids = new Set(parts.map((part) => part.id));
@@ -413,8 +424,9 @@ export async function renderSections(dir: string, options: RenderSectionsOptions
     if (unknown.length > 0) throw new NoSuchSection(unknown, parts.map((part) => part.id));
     const status = new Map((await readSections(dir, { episodeRef })).sections.map((section) => [section.id, section]));
     const result: RenderedSections = { rendered: [], kept: [], failed: [], warnings: [...now.decision.warnings] };
-    const due = parts.filter((part) => asked.includes(part.id) && (options.force || status.get(part.id)?.state !== "current"));
-    result.kept = asked.filter((id) => !due.some((part) => part.id === id));
+    result.failed.push(...parts.filter((part) => part.refused && asked.includes(part.id)).map(({ id, refused }) => ({ id, message: refused! })));
+    const due = parts.filter((part) => !part.refused && asked.includes(part.id) && (options.force || status.get(part.id)?.state !== "current"));
+    result.kept = asked.filter((id) => !due.some((part) => part.id === id) && !result.failed.some((failed) => failed.id === id));
     if (due.length === 0) return result;
     // Asked only of what is to be drawn: sections that are current are answered whatever holds a new one.
     result.warnings.push(...requireRenderable(dir, options, now.decision));
@@ -428,6 +440,9 @@ export async function renderSections(dir: string, options: RenderSectionsOptions
       // Both asked for before anything is drawn: neither is a link, nor gone through one.
       const records = await makeEngineFolder(dir, ...RECORDS);
       await makeEngineFolder(dir, ...FOLDER);
+      // The segments drawn for the sections, and the render's, which are read: neither through a link.
+      const cacheDir = dirname(await makeEngineFolder(dir, ...CACHES.sections));
+      const renderSegments = await engineFolder(dir, ...CACHES.render).catch(() => null);
       const drawer = openStretchDrawer({
         timeline, assetRoot: dir, sharedRoots: sharedRootsOf(dir), kits: library, renderCache: renderSegments && dirname(renderSegments), cacheDir,
         step: renderSegmentFrames({ fps: timeline.fps, env }) ?? timeline.fps, concurrency, browsers: renderBrowsers({ concurrency, env }), ...(options.open ? { open: options.open } : {}),
@@ -440,9 +455,6 @@ export async function renderSections(dir: string, options: RenderSectionsOptions
           for (const name of away) takeAway(join(records, name), { own: "sections" });
         });
       };
-      // The segments drawn for the sections, and the render's, which are read: neither through a link.
-      const cacheDir = dirname(await makeEngineFolder(dir, ...CACHES.sections));
-      const renderSegments = await engineFolder(dir, ...CACHES.render).catch(() => null);
       /** The file, put in place as what any tool makes is: what it replaces is kept, and the journal says who asked. */
       const place = async (id: string, temporary: string) => {
         const folder = await engineFolder(dir, ...FOLDER);
@@ -460,7 +472,13 @@ export async function renderSections(dir: string, options: RenderSectionsOptions
           signal?.throwIfAborted();
           const { id } = part;
           const started = Date.now();
-          const from = madeFrom(timeline, part, inputs);
+          let from: MadeFrom;
+          try {
+            from = madeFrom(timeline, part, inputs);
+          } catch (error) {
+            result.failed.push({ id, message: `what it is made from cannot be told: ${saidOf(error, [dir, realpathSync(dir), root])}` });
+            continue;
+          }
           const attempt: Attempt = {
             apiVersion: API_VERSION, kind: "SectionAttempt", section: id, startedAt: new Date().toISOString(), by, pid: process.pid, host: hostname(), makes: digestOf(from), failed: null,
           };

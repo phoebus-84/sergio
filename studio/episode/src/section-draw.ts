@@ -107,7 +107,10 @@ async function takeSegments(renderCache: string, cacheDir: string): Promise<void
 
 /** Pieces already evened, one after the other in one file. The one place where they are joined. */
 async function joined(files: string[], pieces: readonly Stretch[], file: string, work: string): Promise<void> {
-  await checkJoinable(files, files.map((_, i) => i), (i) => pieces[i]!.duration);
+  // The composer asks it of what other machines drew, and says so; all of these were drawn here.
+  await checkJoinable(files, files.map((_, i) => i), (i) => pieces[i]!.duration).catch((error: Error) => {
+    throw new Error(`its pieces cannot be put together: ${error.message.replaceAll(", drawn on another machine,", "").replace(/^segment/, "piece")}`, { cause: error });
+  });
   await joinSegments(files, file, work);
 }
 
@@ -134,7 +137,7 @@ export function openStretchDrawer(options: DrawOptions): StretchDrawer {
   const open = options.open ?? openSegmentDrawer;
   const picture = pictureOf(options.timeline);
   // Segments shorter than a piece can be do not join one: the cache is then not the render's.
-  const step = options.step >= SHORTEST_PIECE ? options.step : picture.fps;
+  const step = options.step * Math.ceil(SHORTEST_PIECE / options.step);
   const shared = { assetRoot: options.assetRoot, sharedRoots: options.sharedRoots, kits: options.kits, cacheDir: options.cacheDir };
   let whole: Promise<SegmentDrawer> | undefined;
   let taken: Promise<void> | undefined;

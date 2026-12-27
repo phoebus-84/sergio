@@ -32,13 +32,14 @@
             "kit",
             "format",
             "engine",
+            "name",
             "file",
             "record",
             "timeline",
             "interrupted",
             "error"
           ],
-          "description": "`not-rendered`: it has no file; `spec`: what is shown in it changed; `style`: another release of the series' template draws it otherwise; `picture`: a picture or a clip under it is another file; `narration`: the narration under it was made again, moved or cut; `kit`: the code of a kit changed; `format`: the size or the frame rate of the picture changed; `engine`: the code of Sergio that draws changed; `file`: the file at its name is not the one that was rendered, or is no file of its own; `record`: nothing that can be read says what its file was made from; `timeline`: the episode cannot be compiled as it is; `interrupted`: its last render was cut short; `error`: its last render failed."
+          "description": "`not-rendered`: it has no file; `spec`: what is shown in it changed; `style`: another release of the series' template draws it otherwise; `picture`: a picture or a clip under it is another file; `narration`: the narration under it was made again, moved or cut; `kit`: the code of a kit changed; `format`: the size or the frame rate of the picture changed; `engine`: the code of Sergio that draws changed; `name`: no file can have its name, which is too long or is another's, and it is not rendered until its id is another; `file`: the file at its name is not the one that was rendered, or is no file of its own; `record`: nothing that can be read says what its file was made from; `timeline`: the episode cannot be compiled as it is; `interrupted`: its last render was cut short; `error`: its last render failed."
         },
         "message": {
           "type": "string",

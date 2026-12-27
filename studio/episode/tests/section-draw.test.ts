@@ -68,7 +68,7 @@ describe("where a stretch is cut", () => {
 });
 
 describe("the parts of an episode, laid end to end", () => {
-  it.each([["its render's segments", {}], ["two browsers", { browsers: 2 }], ["half-second segments", { step: 15 }], ["segments too short to join", { step: 2 }]] as const)(
+  it.each([["its render's segments", {}], ["two browsers", { browsers: 2 }], ["half-second segments", { step: 15 }], ["segments too short to join", { step: 3 }]] as const)(
     "are its frames, each once, the one that is there and at its time: %s", async (name, options) => {
       const { parts, files, fake } = await drawAll(name.replaceAll(" ", "-").replace("'", ""), options);
       expect(parts.map(({ id, duration }) => [id, duration])).toEqual([["one", 47], ["two", 75], ["before-three", 2], ["three", 27], ["four", 20]]);

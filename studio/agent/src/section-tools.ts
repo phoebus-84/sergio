@@ -96,7 +96,7 @@ export function registerSectionTools(pi: ExtensionAPI): void {
       "The episode's deliverable stays pva_compose_video's render: this neither makes it nor moves output/current.json.",
     parameters: Type.Object({
       ...UNIT,
-      sections: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { minItems: 1, description: "The sections to render, by the names pva_episode_sections gives. Default: every one that is not current" })),
+      sections: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { minItems: 1, description: "The sections to render, by the names pva_episode_sections gives. Default: every one that is not current" })),
       force: Type.Optional(Type.Boolean({ description: "Draw those that are current too. Default false" })),
     }),
     async execute(_id, params, signal, onUpdate) {
