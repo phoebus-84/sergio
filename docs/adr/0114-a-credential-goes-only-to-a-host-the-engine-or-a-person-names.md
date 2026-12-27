@@ -167,7 +167,7 @@ that the person is asked to trust, and what those say of the harness, of its log
 the servers it starts is between the person and it. The engine does not read them. It is
 also no sandbox: what the agent's own process holds, it holds (ADR-0073).
 
-Ten limits:
+Eleven limits:
 
 - **What the agent is handed, and what it is not.** The gateway looks at the folder, then
   starts the agent. What it hands the agent explicitly, as it has it or as unset, no file of
@@ -201,6 +201,9 @@ Ten limits:
   lose an object of a commit being made, as it can of one made by hand.
 - **Two media files whose names differ only in how an accent is written.** The lock names one of
   them, and with one staged the other is not named as left out of the commit.
+- **A library kept under a folder whose name is no text (UTF-8).** No channel of it is found,
+  by that path or through a link to it: `vpr channel` ends with "no such file" or "there is no
+  channel", and writes nothing. Rename the folder, and set right any link that led through it.
 
 `sergio init` and `doctor` name a `bunfig.toml`, or a `.env` that names what it may not, in
 the studio folder. They warn, and hold nothing.
