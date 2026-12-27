@@ -25,8 +25,9 @@ afterEach(() => roots.splice(0).forEach((root) => rmSync(root, { recursive: true
 type Ref = { channel: string; series: string; episode: string };
 const EPISODE: Ref = { channel: "harbour", series: "boats", episode: "one" };
 const SHOT: Ref = { channel: "tide", series: "shore", episode: "close" };
+const SCENE: Ref = { channel: "tide", series: "shore", episode: "_" };
 const FILM: Ref = { channel: "tide", series: "_", episode: "_" };
-const DIRS = new Map([[EPISODE, "harbour/series/boats/episodes/one"], [SHOT, "tide/scenes/shore/shots/close"], [FILM, "tide"]]);
+const DIRS = new Map([[EPISODE, "harbour/series/boats/episodes/one"], [SHOT, "tide/scenes/shore/shots/close"], [SCENE, "tide/scenes/shore"], [FILM, "tide"]]);
 
 /** Each row of the table that a unit can hold: what it is, the unit, the file. */
 const ROWS: [what: string, ref: Ref, file: string][] = [
@@ -38,6 +39,18 @@ const ROWS: [what: string, ref: Ref, file: string][] = [
   ["a film's settings", FILM, "settings.yaml"],
   ["the settings of a folder set aside", EPISODE, "notes/settings.yaml"],
   ["what makes a film one", FILM, "film.yaml"],
+  ["a scene's settings", SCENE, "settings.yaml"],
+  ["a shot's settings", SHOT, "settings.yaml"],
+  ["what a scene is", SCENE, "scene.yaml"],
+  ["what a shot is", SHOT, "shot.yaml"],
+  ["what a scene is, to its film", FILM, "scenes/shore/scene.yaml"],
+  ["what an episode is", EPISODE, "episode.json"],
+  ["an episode's identity", EPISODE, "episode.yaml"],
+  ["what an episode's folder says of it", EPISODE, ".workspace/metadata.json"],
+  ["the pipeline an episode names", EPISODE, "pipeline.yaml"],
+  ["the pipeline a shot names", SHOT, "pipeline.yaml"],
+  ["the pipeline a scene names", SCENE, "pipeline.yaml"],
+  ["the pipeline a film names", FILM, "pipeline.yaml"],
   ["a cut's record", SHOT, "artifacts/cut-record.json"],
   ["a reference picture's record", EPISODE, "references/ferry.reference.json"],
   ["the record of a session", EPISODE, "journal/agent-session.jsonl"],
@@ -238,6 +251,18 @@ describe("what a stage names", () => {
     symlinkSync(join(s.dir, "mine/set.yaml"), join(s.dir, "settings.yaml"));
     const done = await s.complete("agent", ["artifacts/upstream.md", path]);
     expect([done.status, /a person's|the engine's/.test(done.reason ?? "")]).toEqual(["failed", true]);
+  });
+
+  it("a file of the same name that is no unit's is a stage's", async () => {
+    const s = await studio(EPISODE);
+    const files = ["artifacts/episode.json", "artifacts/pipeline.yaml"];
+    for (const n of [1, 2]) {
+      for (const file of files) s.write(file, held(file, `take ${n}`));
+      s.write("artifacts/upstream.md", `take ${n}`);
+      expect((await s.complete("agent", ["artifacts/upstream.md", ...files])).status).toBe("completed");
+    }
+    expect((await s.select(1)).status).toBe("selected");
+    expect(files.map(s.says)).toEqual(files.map((file) => held(file, "take 1")));
   });
 
   it("a stage of the usual files completes, and is chosen, with nothing said of any left", async () => {

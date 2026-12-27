@@ -18,7 +18,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import * as path from "node:path";
-import { CONTAINERS, FILM_MANIFEST } from "./layout.mjs";
+import { CONTAINERS, FILM_MANIFEST, SCENE_MANIFEST, SHOT_MANIFEST, WORKSPACE_DIR } from "./layout.mjs";
 import { PRICE_FILES, REFERENCES_DIR, REFERENCE_SUFFIX, RENDER_DIR, engineRecordAt, guardedName, isThreadPlace } from "./engine-records.mjs";
 import { realPathOf, rendersNamedIn } from "./file-place.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
@@ -314,11 +314,25 @@ function byName(look, real) {
   return null;
 }
 
+/** What says what a unit is, and which pipeline it runs, directly in its folder; `metadata.json` in its workspace folder says it too. */
+const UNIT_MANIFESTS = { film: [SCENE_MANIFEST, SHOT_MANIFEST, "pipeline.yaml"], channel: ["episode.json", "episode.yaml", "pipeline.yaml"] };
+
+/** Whether a file, by its names in the library, says what a level is: a film, a scene, a shot, an episode, or a series or a channel over it. */
+function isUnitManifest(parts, film) {
+  const names = parts.map(guardedName);
+  const metadata = names.at(-2) === guardedName(WORKSPACE_DIR) && names.at(-1) === "metadata.json";
+  if (!metadata && !UNIT_MANIFESTS[film ? "film" : "channel"].includes(names.at(-1))) return false;
+  const [outer, inner] = CONTAINERS[film ? "film" : "channel"];
+  const level = names.slice(0, metadata ? -2 : -1);
+  return level.length === 1 || (level[1] === outer && (level.length === 3 || (level.length === 5 && level[3] === inner)));
+}
+
 /**
  * What each of `files` is, whoever asks, by the same names a door goes by
  * (`byName`, `guardedAt`): the engine's record or the person's file it is, by
  * its own name or by a link that leads to it;
- * `film-manifest` for what makes a project a film, and `reference-source` for a
+ * `film-manifest` for what makes a project a film, `unit-manifest` for what
+ * says what a unit is or which pipeline it runs, and `reference-source` for a
  * render that a golden reference of its series names. Null for any other. For
  * what puts in place, or takes away, files that somebody else named: a stage's
  * takes. Nothing is refused here, and nothing written.
@@ -343,6 +357,7 @@ export async function heldFiles(root, files) {
       // Of any folder of a project, as for the agent's budget (askForBudget): one set aside is a level's again when it is renamed.
       if (parts.length > 1 && guardedName(parts.at(-1)) === "settings.yaml") return "settings";
       if (parts.length === 2 && guardedName(parts[1]) === FILM_MANIFEST) return "film-manifest";
+      if (parts.length > 1 && isUnitManifest(parts, look.levels.get(path.join(look.root, parts[0]))?.kind === "film")) return "unit-manifest";
       if (parts.length === 7 && spelled(parts[5]) === "output" && (await named(path.join(look.root, ...parts.slice(0, 3)))).get(spelled(parts[4]))?.includes(spelled(parts[6]))) return "reference-source";
     }
     return null;

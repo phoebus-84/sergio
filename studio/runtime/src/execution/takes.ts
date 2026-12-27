@@ -49,7 +49,8 @@ export interface Left {
 
 /**
  * Those of `files`, relative to the episode, that are not a stage's to make,
- * replace or take away, whoever asks: a person's files and the engine's records
+ * replace or take away, whoever asks: a person's files, what says what a unit
+ * is (`scene.yaml`, `episode.json`, `pipeline.yaml`), and the engine's records
  * (contracts doors.mjs `heldFiles`). With `golden`, also the renders that a
  * golden reference names: a stage makes one and its take puts it back, and
  * another take, which does not have it, does not take it away.
