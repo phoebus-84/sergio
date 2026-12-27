@@ -190,6 +190,33 @@ describe("the commit it makes", () => {
     expect(mine).not.toContain("secret/key");
   });
 
+  const FIRST = [".gitattributes", ".gitignore", "channel.json", "media.lock.jsonl", "notes.md"];
+  const names = () => git(channel(), "ls-tree", "-r", "--name-only", "HEAD").trim().split("\n").sort();
+
+  it("holds everything when it is the first, also after a run that made none", () => {
+    put(join(channel(), "notes.md"), "notes");
+    put(join(root, "global"), "[user]\n\tuseConfigOnly = true\n");
+    vi.stubEnv("GIT_CONFIG_GLOBAL", join(root, "global"));
+    expect(() => initChannelRepo(channel(), { commit: true })).toThrow(/Please tell me who you are|user\.useConfigOnly|no email was given/);
+    git(root, "config", "-f", join(root, "global"), "user.name", "Ada");
+    git(root, "config", "-f", join(root, "global"), "user.email", "ada@example.invalid");
+    const made = initChannelRepo(channel(), { commit: true });
+    expect(made.commit).not.toBeNull();
+    expect(names()).toEqual(FIRST);
+    expect(git(channel(), "status", "--porcelain")).toBe("");
+    expect(made.uncommitted).toEqual([]);
+  });
+
+  it("and what it does not hold of the engine's own files is said, in every run", () => {
+    repository();
+    put(join(channel(), ".gitattributes"), "*.x text\n");
+    expect(initChannelRepo(channel()).uncommitted).toEqual([".gitignore", ".gitattributes", "media.lock.jsonl"]);
+    // .gitignore is the engine's, word for word; .gitattributes is the person's to commit
+    expect(initChannelRepo(channel(), { commit: true, author: AUTHOR }).uncommitted).toEqual([".gitattributes"]);
+    put(join(channel(), "assets", "sky.png"), "a sky");
+    expect(initChannelRepo(channel()).uncommitted).toEqual([".gitattributes", "media.lock.jsonl"]);
+  });
+
   it("of a repository that was there is its own files alone, on the last commit; what the person staged stays staged", () => {
     repository();
     git(channel(), "rm", "-q", "--cached", "assets/sea.png");

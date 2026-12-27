@@ -65,6 +65,9 @@ ${MEDIA_LOCK} merge=union
 *.cjs -diff linguist-generated
 `;
 
+/** What the engine writes in a channel for git, where there is none. */
+const OWN = [[GITIGNORE_AT, GITIGNORE], [GITATTRIBUTES_AT, GITATTRIBUTES]] as const;
+
 /** A file by its bytes, or a symlink by where it points (never followed). */
 export type MediaEntry = { hash: string; size: number } | { link: string };
 
@@ -246,14 +249,17 @@ export interface ChannelRepo {
   notIgnored: string[];
   /** What the kept .gitattributes lacks for merging by union. */
   warnings: string[];
+  /** Of the engine's own files, those the last commit does not have as they are. */
+  uncommitted: string[];
   commit: string | null;
 }
 
 /**
  * Make `channelDir` a git repository: .gitignore and .gitattributes as above
  * (a repository or a file already there is kept as it is), the lock written,
- * and with `commit` a commit — of everything in a repository it just made, of
- * only its own files in one it found — or none when nothing changed. git runs
+ * and with `commit` a commit — the first of a repository holds everything
+ * (but media that a kept .gitignore does not leave out: it says which), a later
+ * one only the engine's own files — or none when nothing changed. git runs
  * as library-git.ts says: nothing the repository's settings name, nor the
  * person's own filters and signing.
  */
@@ -266,10 +272,9 @@ export function initChannelRepo(
   placesOf(channelDir, [GITIGNORE_AT, GITATTRIBUTES_AT, HASHES, MEDIA_LOCK]);
   const created: string[] = [];
   const kept: string[] = [];
-  const found = existsSync(join(channelDir, ".git"));
-  if (found) kept.push(".git");
+  if (existsSync(join(channelDir, ".git"))) kept.push(".git");
   else git.init();
-  for (const [name, content] of [[GITIGNORE_AT, GITIGNORE], [GITATTRIBUTES_AT, GITATTRIBUTES]] as const) {
+  for (const [name, content] of OWN) {
     if (existsSync(join(channelDir, name))) kept.push(name);
     else {
       putOwn(channelDir, name, content);
@@ -293,7 +298,13 @@ export function initChannelRepo(
   let commit: string | null = null;
   if (options.commit) {
     const name = channelDir.split(sep).filter(Boolean).pop();
-    commit = git.commit(`The ${name} channel as a repository: its media named in ${MEDIA_LOCK}`, found ? created : "all", options.author);
+    // one that was kept, but that no commit has and that is word for word the engine's, is of a run that did not end
+    const before = git.committed(OWN.map(([path]) => path));
+    const mine = OWN.filter(([path, content]) => created.includes(path) || (!before.has(path) && ownText(channelDir, path) === content)).map(([path]) => path);
+    commit = git.commit(`The ${name} channel as a repository: its media named in ${MEDIA_LOCK}`, [...mine, MEDIA_LOCK], { author: options.author, leaving: notIgnored });
   }
-  return { created, kept, media, notIgnored, warnings, commit };
+  const committed = git.committed([...OWN.map(([path]) => path), MEDIA_LOCK]);
+  const lock = git.ask(["hash-object", "--no-filters", "--stdin"], { input: ownText(channelDir, MEDIA_LOCK) ?? "" }).trim();
+  const uncommitted = [...OWN.map(([path]) => path).filter((path) => !committed.has(path)), ...(committed.get(MEDIA_LOCK) === lock ? [] : [MEDIA_LOCK])];
+  return { created, kept, media, notIgnored, warnings, uncommitted, commit };
 }

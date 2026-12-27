@@ -74,9 +74,11 @@ describe("initChannelRepo", () => {
     expect(checkMedia(channel()).ok).toBe(true);
   });
 
-  it("keeps a repository and a .gitignore it finds, warns of media they would commit, and commits only its own files", () => {
+  it("keeps a repository and a .gitignore it finds, warns of media they would commit, and commits only its own files on what was there", () => {
     git("init", "-q");
     put(".gitignore", "my-notes/\n");
+    git("add", "channel.json", ".gitignore");
+    git("commit", "-qm", "before");
     put("draft.md", "work in progress");
     const made = initChannelRepo(channel(), { commit: true, author: AUTHOR });
     expect(made.created).toEqual([".gitattributes", MEDIA_LOCK]);
@@ -85,6 +87,22 @@ describe("initChannelRepo", () => {
     expect(readFileSync(join(channel(), ".gitignore"), "utf-8")).toBe("my-notes/\n");
     // Its own three files, never the person's other work.
     expect(git("show", "--name-only", "--format=").trim().split("\n").sort()).toEqual([".gitattributes", MEDIA_LOCK]);
+  });
+
+  it("makes the first commit of a repository it finds of everything, but the media its .gitignore does not leave out", () => {
+    git("init", "-q");
+    put(".gitignore", "my-notes/\n");
+    put("my-notes/one.md", "ignored");
+    put("draft.md", "work in progress");
+    put("staged.md", "as staged");
+    git("add", "staged.md");
+    put("staged.md", "changed since");
+    const made = initChannelRepo(channel(), { commit: true, author: AUTHOR });
+    expect(made.uncommitted).toEqual([]);
+    expect(git("ls-tree", "-r", "--name-only", "HEAD").trim().split("\n").sort()).toEqual([
+      ".gitattributes", ".gitignore", "channel.json", "draft.md", MEDIA_LOCK, `${EP}/artifacts/edit-timeline.1a2b3c4d.bak.json`, `${EP}/episode-spec.json`, `${EP}/journal/events.jsonl`, "staged.md"]);
+    expect(git("show", "HEAD:staged.md")).toBe("as staged");
+    expect(git("status", "--porcelain").trimEnd().split("\n").sort()).toEqual([" M staged.md", "?? .cache/", `?? ${EP}/.cache/`, `?? ${EP}/assets/`, `?? ${EP}/output/`]);
   });
 
   it("commits nothing, and says so, when there is nothing new", () => {

@@ -16,7 +16,7 @@
 // ---------------------------------------------------------------------------
 
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmdirSync, rmSync, statSync, utimesSync, type Stats } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmdirSync, rmSync, statSync, utimesSync, type Stats } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 
 /** Settings are given to git by the environment from this version on. */
@@ -183,14 +183,18 @@ export interface LibraryGit {
   init(): void;
   /** Ask git what it says of paths there; it throws, in git's words, for a status not in `well` (0 when not said). */
   ask(args: readonly string[], options?: { input?: string; well?: readonly number[] }): string;
+  /** What the last commit has of these paths of the channel, each with its id: nothing before there is one. */
+  committed(files: readonly string[]): Map<string, string>;
   /**
-   * A commit on the one there is: of `files`, paths in the channel, or of every
-   * file it does not ignore when the repository has none yet. Each is as it is,
-   * byte for byte: a link as a link, a program as a program. What the person has
-   * staged stays staged, and is not in it. Its short id, or null when all is
+   * A commit on the one there is, of `files`, paths in the channel: what the
+   * person has staged stays staged, and is not in it. Or the first, whenever the
+   * repository has none: of all the person has staged, as they staged it, and of
+   * every other file it does not ignore, but those of `leaving` (their paths in
+   * NFC). Each file is as it is, byte for byte: a
+   * link as a link, a program as a program. Its short id, or null when all is
    * committed already.
    */
-  commit(message: string, files: readonly string[] | "all", author?: { name: string; email: string }): string | null;
+  commit(message: string, files: readonly string[], { author, leaving }?: { author?: { name: string; email: string }; leaving?: readonly string[] }): string | null;
 }
 
 /** git in the repository `channelDir` is, or is to be. Throws where the engine does not run it, or git does not: nothing is written yet. */
@@ -207,13 +211,23 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
   // git's own refusals (whose it is, a setting it does not know) come before a word is written
   if (existsSync(join(dir, ".git"))) git(["rev-parse", "--git-dir"]);
   const line = (args: readonly string[], asked: Asked = {}, settings: Settings = []) => git(args, asked, settings).stdout.toString("utf-8").trim();
+  /** The person's, of what they stage. */
+  const index = join(dir, ".git", "index");
   const at = (path: Buffer) => Buffer.concat([Buffer.from(`${dir}/`), path]);
+
+  /** The last commit's id, or null before there is one. */
+  const last = () => git(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { well: [0, 1] }).stdout.toString("utf-8").trim() || null;
+
+  /** What git lists, each ended by a zero byte. */
+  function listed(stdout: Buffer): Buffer[] {
+    const paths: Buffer[] = [];
+    for (let from = 0, to = stdout.indexOf(0); to >= 0; from = to + 1, to = stdout.indexOf(0, from)) paths.push(stdout.subarray(from, to));
+    return paths;
+  }
 
   /** Every file git does not know and does not ignore, by its path; none of a machine's own folders, nor one half written. */
   function others(): Buffer[] {
-    const { stdout } = git(["ls-files", "-z", "--others", "--exclude-standard", ...LOCAL_FOLDERS.map((name) => `--exclude=${name}/`), "--exclude=.*.sergio-write"]);
-    const paths: Buffer[] = [];
-    for (let from = 0, to = stdout.indexOf(0); to >= 0; from = to + 1, to = stdout.indexOf(0, from)) paths.push(stdout.subarray(from, to));
+    const paths = listed(git(["ls-files", "-z", "--others", "--exclude-standard", ...LOCAL_FOLDERS.map((name) => `--exclude=${name}/`), "--exclude=.*.sergio-write"]).stdout);
     const repository = paths.find((path) => path.at(-1) === 0x2f);
     if (repository) throw new Error(`${repository.toString("utf-8")} is a repository of its own inside this channel: nothing was committed`);
     return paths;
@@ -249,12 +263,16 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
    * person asks it something, and sees what they changed.
    */
   function alsoStaged(lines: Buffer): void {
-    const index = join(dir, ".git", "index");
     const before = existsSync(index) ? Math.floor(statSync(index).mtimeMs / 1000) : null;
+    nowhere((over) => git(["update-index", "-z", "--add", "--index-info"], { input: lines, over }));
+    if (before !== null) utimesSync(index, before, before);
+  }
+
+  /** Do `work` with a folder that has no files. */
+  function nowhere<T>(work: (over: string) => T): T {
     const empty = mkdtempSync(join(dir, ".git", "no-files-"));
     try {
-      git(["update-index", "-z", "--add", "--index-info"], { input: lines, over: empty });
-      if (before !== null) utimesSync(index, before, before);
+      return work(empty);
     } finally {
       rmdirSync(empty);
     }
@@ -263,14 +281,24 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
   return {
     init: () => void ask(dir, OFF, ["init", "-q", "--template="], { waitMs }),
     ask: (args, asked) => git(args, asked).stdout.toString("utf-8"),
-    commit(message, files, author) {
-      const head = git(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { well: [0, 1] }).stdout.toString("utf-8").trim() || null;
-      const lines = kept(files === "all" ? others() : files.map((file) => Buffer.from(file, "utf-8")));
-      // The commit's own index: the last commit's files, and these.
-      const index = join(dir, ".git", `index-of-sergio-${process.pid}`);
-      const more = { GIT_INDEX_FILE: index };
+    committed: (files) => new Map(last() === null ? [] : listed(git(["ls-tree", "-z", "HEAD", "--", ...files]).stdout).map((row) => {
+      const [what = "", ...path] = row.toString("utf-8").split("\t");
+      return [path.join("\t"), what.split(" ")[2] ?? ""];
+    })),
+    commit(message, files, { author, leaving = [] } = {}) {
+      const head = last();
+      const left = new Set(leaving);
+      const lines = kept(head ? files.map((file) => Buffer.from(file, "utf-8")) : [...others().filter((path) => !left.has(path.toString("utf-8").normalize("NFC"))), ...listed(git(["ls-files", "-z", "--cached", "--", ...files]).stdout)]);
+      // The commit's own index: the last commit's files, or what is staged for the first, and these.
+      const own = join(dir, ".git", `index-of-sergio-${process.pid}`);
+      const more = { GIT_INDEX_FILE: own };
       try {
-        git(["read-tree", head ?? "--empty"], { more });
+        let on = head ?? "--empty";
+        if (!head && existsSync(index)) {
+          copyFileSync(index, own);
+          on = nowhere((over) => line(["write-tree"], { more, over }));
+        }
+        git(["read-tree", on], { more });
         git(["update-index", "-z", "--add", "--index-info"], { input: lines, more });
         const tree = line(["write-tree"], { more });
         if (head && tree === line(["rev-parse", `${head}^{tree}`])) return null;
@@ -281,7 +309,7 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
         alsoStaged(lines);
         return line(["rev-parse", "--short", made]);
       } finally {
-        for (const file of [index, `${index}.lock`]) rmSync(file, { force: true });
+        for (const file of [own, `${own}.lock`]) rmSync(file, { force: true });
       }
     },
   };
