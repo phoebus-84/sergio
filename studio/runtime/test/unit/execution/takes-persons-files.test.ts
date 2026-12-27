@@ -148,6 +148,16 @@ describe.each(ROWS)("%s", (_what, ref, path) => {
 
 describe("a take with a thread in it, from before", () => {
   const THREAD = "reviews/t1.json";
+  it("is said once to have left a thread that the take before it has too", async () => {
+    const s = await studio(EPISODE);
+    await s.before({ "artifacts/upstream.md": "take 1", [THREAD]: held(THREAD, "one") });
+    await s.before({ "artifacts/upstream.md": "take 2", [THREAD]: held(THREAD, "two") });
+    const first = await s.select(1);
+    expect(first.reason!.split(THREAD)).toHaveLength(2);
+    expect(s.last("take-selected")!.left).toEqual([THREAD]);
+    expect([s.says("artifacts/upstream.md"), s.says(THREAD)]).toEqual(["take 1", held(THREAD, "two")]);
+  });
+
   it("is kept by its copy, which is no thread, and stays out of the way of what a person says since", async () => {
     const s = await studio(EPISODE);
     await s.before({ "artifacts/upstream.md": "take 1", [THREAD]: "first words" });
@@ -237,25 +247,70 @@ describe("what a stage names", () => {
     for (const event of s.events()) expect(event.data).not.toHaveProperty("left");
   });
 
-  it("a render that a golden reference names is a stage's to have made, and no other take takes it away or writes over it", async () => {
+  const GOLD = "output/gold.mp4";
+  /** An episode whose first take holds a render that a golden reference of its series names. */
+  const withGold = async () => {
     const s = await studio(EPISODE);
     s.write("artifacts/upstream.md", "take 1");
-    s.write("output/gold.mp4", "gold");
-    s.write("../../templates/look/references/r.json", JSON.stringify({ episodeRef: { episode: "one" }, render: { path: "output/gold.mp4" } }));
-    expect((await s.complete("operator", ["artifacts/upstream.md", "output/gold.mp4"])).status).toBe("completed");
+    s.write(GOLD, "gold 1");
+    s.write("../../templates/look/references/r.json", JSON.stringify({ episodeRef: { episode: "one" }, render: { path: GOLD } }));
+    expect((await s.complete("operator", ["artifacts/upstream.md", GOLD])).status).toBe("completed");
+    return s;
+  };
+  const both = (s: Awaited<ReturnType<typeof withGold>>) => [s.says("artifacts/upstream.md"), s.says(GOLD)];
+
+  it.each(["agent", "operator"] as const)("a golden render of the take a person chose is put back over what the stage wrote again: %s", async (principal) => {
+    const s = await withGold();
+    expect((await s.select(1)).status).toBe("selected");
     s.write("artifacts/upstream.md", "take 2");
-    expect((await s.complete("operator", ["artifacts/upstream.md"])).status).toBe("completed");
-    expect(s.says("output/gold.mp4")).toBe("gold");
-    expect(s.last("stage-completed")!.left).toEqual(["output/gold.mp4"]);
-    // The take it is of is chosen with it, in place already, and put back where it is gone.
-    const first = await s.select(1);
-    expect(first).toMatchObject({ status: "selected", outputs: ["artifacts/upstream.md", "output/gold.mp4"] });
-    expect(first).not.toHaveProperty("reason");
-    rmSync(join(s.dir, "output/gold.mp4"));
+    s.write(GOLD, "gold 2");
+    const beside = await s.complete(principal, ["artifacts/upstream.md", GOLD]);
+    expect(beside.reason).toContain("the operator's take, attempt 1, stays selected");
+    expect(both(s)).toEqual(["take 1", "gold 1"]);
+    expect(beside.reason).not.toContain(GOLD);
+    const takes = await s.svc.takes(EPISODE, "review-chain");
+    const upstream = takes.ok && takes.value.stages.find((stage) => stage.stageId === "upstream");
+    expect(upstream && upstream.drift).toEqual([]);
+  });
+
+  it("a take chosen brings back all of its files, a golden render with them, and nothing is said to be left", async () => {
+    const s = await withGold();
+    s.write("artifacts/upstream.md", "take 2");
+    s.write(GOLD, "gold 2");
+    await s.complete("operator", ["artifacts/upstream.md", GOLD]);
+    for (const [attempt, files] of [[1, ["take 1", "gold 1"]], [2, ["take 2", "gold 2"]], [1, ["take 1", "gold 1"]]] as const) {
+      const chosen = await s.select(attempt);
+      expect(chosen).toMatchObject({ status: "selected", outputs: ["artifacts/upstream.md", GOLD] });
+      expect(chosen).not.toHaveProperty("reason");
+      expect(both(s)).toEqual(files);
+      expect(s.last("take-selected")).not.toHaveProperty("left");
+    }
+    // Other bytes there, or none: the take's own are put back.
+    s.write(GOLD, "other bytes");
     await s.select(1);
-    expect(s.says("output/gold.mp4")).toBe("gold");
-    s.write("output/gold.mp4", "other bytes");
-    expect((await s.select(1)).reason).toContain("output/gold.mp4");
-    expect(s.says("output/gold.mp4")).toBe("other bytes");
+    expect(both(s)).toEqual(["take 1", "gold 1"]);
+    rmSync(join(s.dir, GOLD));
+    await s.select(1);
+    expect(both(s)).toEqual(["take 1", "gold 1"]);
+  });
+
+  it("a golden render that another take does not have is not taken away, and is called what it is", async () => {
+    const s = await withGold();
+    s.write("artifacts/upstream.md", "take 2");
+    s.write("output/new.mp4", "new");
+    const again = await s.complete("operator", ["artifacts/upstream.md", "output/new.mp4"]);
+    const words = (reason: string | undefined) => {
+      expect(reason).toContain(GOLD);
+      expect(reason).toContain("golden reference");
+      expect(reason).not.toMatch(/a person's file|a record of the engine's/);
+    };
+    words(again.reason);
+    expect(s.last("stage-completed")!.left).toEqual([GOLD]);
+    expect(s.says(GOLD)).toBe("gold 1");
+    await s.select(1);
+    const second = await s.select(2);
+    words(second.reason);
+    expect(s.last("take-selected")!.left).toEqual([GOLD]);
+    expect([s.says(GOLD), s.says("output/new.mp4")]).toEqual(["gold 1", "new"]);
   });
 });

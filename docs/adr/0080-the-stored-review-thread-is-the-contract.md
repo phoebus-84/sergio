@@ -94,7 +94,9 @@ What reads which, at #187:
    stage names is no part of its take, and a take put in place, or taken away for
    another, leaves it as it is, whoever chooses. The journal's line (`left`) and
    the answer say which were left. Which files they are is the doors' one table
-   (contracts `guarded-names.mjs`, asked by `heldFiles`).
+   (contracts `guarded-names.mjs`, asked by `heldFiles`). A render that a golden
+   reference names is a stage's: its take puts it back as any of its files, and
+   another take, which does not have it, does not take it away.
 
 ## Consequences
 
@@ -124,7 +126,8 @@ What reads which, at #187:
   who opened it. A take recorded before point 5 may hold a copy of a thread, under
   the unit's `attempts/`: it stays there, is no thread, and is put nowhere; where
   such a take is the stage's, the thread answered since reads as a file of it that
-  changed, until the stage is made again or another take is chosen.
+  changed, until the stage is made again or another take is chosen. A take that
+  has a file of a golden render's name, with other bytes, still replaces it.
 - Not done: identity's `rth_` prefix (`identity.schema.json`) and the
   capability binding's `approvalRef` that uses it still name review threads
   by ids no thread has; the bodies of the review routes are held by the

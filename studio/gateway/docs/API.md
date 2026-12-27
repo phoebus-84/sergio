@@ -1540,7 +1540,9 @@ agent's credential); a unit renamed or deleted whole takes its threads with it.
 No stage makes one, nor any other person's file or record of the engine's: a
 completion that names one among its `outputs` fails with the reason, and one in a
 folder it names is left out of the take. A take chosen or replaced leaves such a
-file as it is, and the outcome's `reason` says which.
+file as it is, and the outcome's `reason` says which. A render that a golden
+reference names is put back with its take as any file of it, and is not taken away
+for a take that does not have it.
 
 A thread is `{ id, anchor, episodeSlug, messages, createdAt, updatedAt }`:
 `anchor` is a string, `<kind>/<target>` (`render/<file>`, `script/scene-3`,

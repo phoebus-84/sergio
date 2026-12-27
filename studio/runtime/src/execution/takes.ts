@@ -38,20 +38,36 @@ function insideToWrite(episodeDir: string, relative: string): string {
   return file;
 }
 
+/** A file that a take left as it was; `golden`, a render that a golden reference of the series names. */
+export interface Left {
+  path: string;
+  golden: boolean;
+}
+
 /**
  * Those of `files`, relative to the episode, that are not a stage's to make,
  * replace or take away, whoever asks: a person's files and the engine's records
- * (contracts doors.mjs `heldFiles`). A render that a golden reference names is a
- * stage's to have made, and no other take's to change: left out with `made`.
+ * (contracts doors.mjs `heldFiles`). With `golden`, also the renders that a
+ * golden reference names: a stage makes one and its take puts it back, and
+ * another take, which does not have it, does not take it away.
  */
-export async function notAStages(episodeDir: string, files: readonly string[], { made = false } = {}): Promise<string[]> {
+export async function notAStages(episodeDir: string, files: readonly string[], { golden = false } = {}): Promise<Left[]> {
   const held = await heldFiles(whereUnitIs(episodeDir).root, files.map((file) => path.resolve(episodeDir, file)));
-  return files.filter((_file, i) => held[i] !== null && !(made && held[i] === "reference-source"));
+  return files.map((file, i) => ({ path: file, record: held[i] })).filter(({ record }) => record !== null && (golden || record !== "reference-source"))
+    .map(({ path: file, record }) => ({ path: file, golden: record === "reference-source" }));
 }
 
-/** Said of what a take left as it was. */
-export const leftAsTheyWere = (left: readonly string[]): string =>
-  `${left.join(", ")} ${left.length === 1 ? "was" : "were"} left as ${left.length === 1 ? "it is" : "they are"}: a person's file, or a record of the engine's, is no part of a take`;
+export const pathsOf = (left: readonly Left[]): string[] => left.map((file) => file.path);
+
+/** Said of what a take left as it was: which, and what they are. Nothing when there is none. */
+export function leftAsTheyWere(left: readonly Left[]): string {
+  const said = (files: readonly Left[], what: string) =>
+    (files.length === 0 ? [] : [`${pathsOf(files).join(", ")} ${files.length === 1 ? "was" : "were"} left as ${files.length === 1 ? "it is" : "they are"}: ${what}`]);
+  return [
+    ...said(left.filter((file) => !file.golden), "a person's file, or a record of the engine's, is no part of a take"),
+    ...said(left.filter((file) => file.golden), "a render that a golden reference names is not taken away for another take"),
+  ].join("; ");
+}
 
 /** sha256 of a file, streamed: a take can be a rendered video. */
 export function digestFile(absolute: string): Promise<string> {
@@ -158,25 +174,15 @@ export async function verifyCandidate(
  * between is noticed. Callers verify the candidate first.
  *
  * What is not a stage's (`notAStages`) is neither written nor removed: a take
- * recorded before this was so may name it. Answers which those are.
+ * recorded before this was so may name it. A render that a golden reference
+ * names is written as any file, and not removed. Answers which were left.
  */
 export async function materialize(
   episodeDir: string, stageId: string, attemptNumber: number, outputs: ArtifactHash[], displaced: string[] = [],
-): Promise<string[]> {
-  const paths = outputs.map((o) => o.path);
-  const left = await notAStages(episodeDir, paths, { made: true });
-  // A render that a golden reference names is put back when it is gone, and is never written over by other bytes.
-  const golden = (await notAStages(episodeDir, paths)).filter((file) => !left.includes(file));
-  for (const { path: relative, sha256 } of outputs) {
-    if (left.includes(relative)) continue;
-    if (golden.includes(relative)) {
-      const there = await digestFile(inside(episodeDir, relative)).catch(() => null);
-      if (there === sha256) continue;
-      if (there !== null) {
-        left.push(relative);
-        continue;
-      }
-    }
+): Promise<Left[]> {
+  const left = await notAStages(episodeDir, outputs.map((o) => o.path));
+  for (const { path: relative } of outputs) {
+    if (left.some((file) => file.path === relative)) continue;
     const destination = insideToWrite(episodeDir, relative);
     const source = inside(episodeDir, candidatePath(stageId, attemptNumber, relative));
     const temporary = `${destination}.${randomUUID()}.tmp`;
@@ -202,12 +208,12 @@ export async function materialize(
  * files are not lost: their take keeps its own copy under `attempts/`. What is
  * not a stage's stays, and is answered.
  */
-export async function removeDisplaced(episodeDir: string, incoming: string[], displaced: string[]): Promise<string[]> {
+export async function removeDisplaced(episodeDir: string, incoming: string[], displaced: string[]): Promise<Left[]> {
   const keep = new Set(incoming.map((p) => path.normalize(p)));
   const going = displaced.filter((relative) => !keep.has(path.normalize(relative)));
-  const left = await notAStages(episodeDir, going);
+  const left = await notAStages(episodeDir, going, { golden: true });
   for (const relative of going) {
-    if (left.includes(relative)) continue;
+    if (left.some((file) => file.path === relative)) continue;
     const file = insideToWrite(episodeDir, relative);
     await inOneGo(whereUnitIs(episodeDir).root, () => takeAway(file));
   }
