@@ -18,6 +18,7 @@ import { ENVIRONMENT_ONLY, readEnv, resolveConfig, studioEnvironment } from "../
 import { atlasEnv } from "../src/location-tools.js";
 import { setMachineDeps } from "../src/machines.js";
 import { listRented } from "../src/rented-admin.js";
+import { environmentFor } from "../mcp/apart.js";
 import { createModelRegistry } from "../mcp/credentials.js";
 import { createPvaServer } from "../mcp/server.js";
 
@@ -111,6 +112,13 @@ describe("a name a .env may hold, set there alone", () => {
     expect(await runpodAskedWith()).toBe("person");
     expect((await readEnv()).FREESOUND_API_KEY).toBe("person");
     expect((await studioEnvironment()).ELEVENLABS_API_KEY).toBe("");
+  });
+
+  it("a tool run apart is given the key its other name holds, when its own is set to nothing", async () => {
+    onlyIn("PEXELS_API_KEY=file");
+    vi.stubEnv("FAL_KEY", "");
+    vi.stubEnv("FAL_API_KEY", "person");
+    expect(await environmentFor({ why: "a test", keys: ["FAL_KEY", "PEXELS_API_KEY"] })).toMatchObject({ FAL_KEY: "person", PEXELS_API_KEY: "file" });
   });
 });
 

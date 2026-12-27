@@ -44,14 +44,21 @@ function probe(bin, args = ["--version"]) {
   }
 }
 
+const { whereBrowserIs, keptIn } = await import("../packages/remotion-composer/browser/places.mjs").catch(() => ({ whereBrowserIs: () => null })); // an engine that is not whole
+
 /**
  * Remotion's headless Chrome, which the Remotion composer renders with. It is
- * not a system binary: it is downloaded into that package's node_modules, so
- * its absence only means no render ran yet.
+ * not a system binary: it is downloaded where that package keeps it, so its
+ * absence only means no render ran yet.
  */
 function headlessChrome() {
-  const version = join(ROOT, "packages/remotion-composer/node_modules/.remotion/chrome-headless-shell/VERSION");
-  return existsSync(version) ? `chrome-headless-shell ${readFileSync(version, "utf-8").trim()}` : null;
+  let place = null;
+  try {
+    place = whereBrowserIs();
+  } catch {
+    // SERGIO_BROWSER_DIR is no whole path: a render says it
+  }
+  return place ? `chrome-headless-shell ${readFileSync(join(keptIn(place), "chrome-headless-shell", "VERSION"), "utf-8").trim()}` : null;
 }
 
 /**
@@ -61,7 +68,7 @@ function headlessChrome() {
 async function musicChrome() {
   try {
     const { findChrome } = await import("@av/strudel");
-    return findChrome({ searchDirs: ["packages/remotion-composer", "studio/agent"].map((dir) => join(ROOT, dir, "node_modules", ".remotion")) });
+    return findChrome();
   } catch {
     return null;
   }

@@ -312,6 +312,20 @@ describe("a batch of episodes on one rented machine start", () => {
     expect((await ledger("ep-empty")).rentedMachines).toHaveLength(0);
   });
 
+  it("an episode whose render cache is a link is refused before a machine is paid for", async () => {
+    episode("ep-a");
+    const dir = episodePath(root, CH, SER, "ep-a");
+    mkdirSync(join(dir, "elsewhere"));
+    mkdirSync(join(dir, ".cache"), { recursive: true });
+    symlinkSync(join(dir, "elsewhere"), join(dir, ".cache", "remotion"), "junction");
+    const result = await batchTool({ channel: CH, series: SER, machine: "cloud-render" });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toMatch(/ep-a: ❌ not rendered \(nothing started for it\): ENGINE_FOLDER: \.cache\/remotion is not a folder of its own/);
+    expect(runs()).toHaveLength(0);
+    expect(readdirSync(join(dir, "elsewhere"))).toEqual([]);
+    expect((await ledger("ep-a")).rentedMachines).toHaveLength(0);
+  });
+
   it("an episode whose spec was sent back is refused before a machine is paid for, and the others render; one sent back while it renders ends (ADR-0107)", async () => {
     for (const name of ["ep-a", "ep-b"]) episode(name);
     sendBack("ep-a");

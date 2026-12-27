@@ -1,5 +1,5 @@
 import {execFile} from 'node:child_process';
-import {copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile} from 'node:fs/promises';
+import {copyFile, mkdir, open, readFile, readdir, rename, rm, stat, writeFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {availableParallelism} from 'node:os';
 import path from 'node:path';
@@ -171,8 +171,9 @@ function keyframesEverySegment({args}: {args: string[]}): string[] {
 }
 
 // What must be the same in two segments for the concat demuxer to join them
-// with -c copy: the stream's parameters and its SPS/PPS (extradata).
-const joinFields = ['codec_name', 'profile', 'level', 'width', 'height', 'pix_fmt', 'r_frame_rate', 'time_base',
+// with -c copy: the stream's parameters and its SPS/PPS (extradata). Not the
+// time base: joinSegments gives its pieces one (checkJoinable says which it can).
+const joinFields = ['codec_name', 'profile', 'level', 'width', 'height', 'pix_fmt', 'r_frame_rate',
   'color_space', 'color_transfer', 'color_primaries', 'color_range', 'has_b_frames', 'refs', 'extradata_hash'] as const;
 
 async function describeSegment(file: string): Promise<Record<string, unknown>> {
@@ -187,12 +188,17 @@ async function describeSegment(file: string): Promise<Record<string, unknown>> {
  * Segments another machine drew join this machine's only when their streams
  * agree: the same parameters and SPS/PPS, and each segment its own frames.
  * Windows and Linux agree (same x264 settings, identical SPS/PPS), so their
- * segments join; the check catches an engine whose encoder drifted.
+ * segments join; the check catches an engine whose encoder drifted. A time
+ * base may differ, for the join evens it out, when it holds the video's
+ * frames: a whole number of parts each, and no coarser than 1/1000, below
+ * which FFmpeg 6 copies a piece's last frame too short.
  */
 export async function checkJoinable(files: string[], provided: number[], frames: (index: number) => number): Promise<void> {
   const others = new Set(provided);
   const reference = files.findIndex((_, i) => !others.has(i));
   const base = await describeSegment(files[reference < 0 ? provided[0]! : reference]!);
+  const timescales = await timescalesOf(files);
+  const mixed = new Set(timescales).size > 1;
   for (let at = 0; at < provided.length; at += 8) {
     await Promise.all(provided.slice(at, at + 8).map(async (index) => {
       const stream = await describeSegment(files[index]!);
@@ -202,6 +208,11 @@ export async function checkJoinable(files: string[], provided: number[], frames:
       }
       if (Number(stream.nb_read_packets) !== frames(index)) {
         throw new Error(`segment ${index}, drawn on another machine, has ${String(stream.nb_read_packets)} frames, not ${frames(index)}`);
+      }
+      const [rate, per] = String(stream.r_frame_rate).split('/').map(Number) as [number, number];
+      const timescale = timescales[index]!;
+      if (mixed && (timescale < 1000 || (timescale * per) % rate !== 0)) {
+        throw new Error(`segment ${index}, drawn on another machine, cannot be joined with the others: its time base, 1/${timescale}, ${timescale < 1000 ? 'is coarser than 1/1000' : `holds no whole number of parts for each of ${rate / per} frames a second`}`);
       }
     }));
   }
@@ -478,6 +489,117 @@ export async function renderWithCache(options: {
   }
 }
 
+/** Boxes looked at to find a piece's time base: the engine's own pieces have about twenty. */
+const MOST_BOXES = 1000;
+
+/**
+ * How many parts of a second the picture of an MP4 counts in (its time base
+ * is 1/<timescale>), read from the file's index. Not asked of FFprobe: a join
+ * reads every segment of the video, and a process each took twice as long as
+ * the join itself (180 segments: 2.7 s beside 1.2 s). The boxes are walked by
+ * their offsets and only their heads are read, whatever they hold. A file it
+ * cannot be read from is refused by name; what is not a file is not opened.
+ */
+async function timescaleOf(file: string): Promise<number> {
+  const name = path.basename(file);
+  const found = await stat(file).catch((error: NodeJS.ErrnoException) => {
+    throw error.code === 'ENOENT' ? new Error(`${name} is not there to join`, {cause: error}) : error;
+  });
+  if (!found.isFile()) throw new Error(`${name} is not a file to join`);
+  const handle = await open(file);
+  try {
+    type Box = {type: string; from: number; to: number};
+    const bytesAt = async (from: number, to: number) => {
+      const bytes = Buffer.alloc(Math.max(0, to - from));
+      return bytes.subarray(0, (await handle.read(bytes, 0, bytes.length, from)).bytesRead);
+    };
+    let looked = 0;
+    async function* boxes({from, to}: {from: number; to: number}): AsyncGenerator<Box> {
+      for (let at = from; at + 8 <= to;) {
+        if (++looked > MOST_BOXES) throw new Error(`${name} cannot be joined: its time base is not within its first ${MOST_BOXES} boxes`);
+        const head = await bytesAt(at, Math.min(at + 16, to));
+        if (head.length < 8) return;
+        // A size of 1 says the real one follows in 64 bits, 0 that the box is the last.
+        const short = head.readUInt32BE(0);
+        const wide = short === 1 && head.length === 16;
+        const size = wide ? Number(head.readBigUInt64BE(8)) : short === 0 ? to - at : short;
+        const content = wide ? 16 : 8;
+        if (size < content || at + size > to) return;
+        yield {type: head.toString('latin1', 4, 8), from: at + content, to: at + size};
+        at += size;
+      }
+    }
+    const inside = async (box: Box | undefined, type: string): Promise<Box | undefined> => {
+      if (box) for await (const found of boxes(box)) if (found.type === type) return found;
+      return undefined;
+    };
+    const index = await inside({type: 'file', from: 0, to: (await handle.stat()).size}, 'moov');
+    if (index) for await (const track of boxes(index)) {
+      const media = track.type === 'trak' ? await inside(track, 'mdia') : undefined;
+      const kind = await inside(media, 'hdlr');
+      if (!kind || (await bytesAt(kind.from, Math.min(kind.from + 12, kind.to))).toString('latin1', 8) !== 'vide') continue;
+      const times = await inside(media, 'mdhd');
+      if (!times) throw new Error(`${name} cannot be joined: it says no time base`);
+      const said = await bytesAt(times.from, Math.min(times.from + 24, times.to));
+      // Version 1 writes its two dates in 64 bits before the timescale, version 0 in 32.
+      const at = said[0] === 1 ? 20 : 12;
+      if (said.length < at + 4) throw new Error(`${name} cannot be joined: its time base is cut short`);
+      const timescale = said.readUInt32BE(at);
+      if (timescale === 0) throw new Error(`${name} cannot be joined: it says no time base`);
+      return timescale;
+    }
+  } finally {
+    await handle.close();
+  }
+  throw new Error(`${name} has no video to join`);
+}
+
+/** Pieces read or rewritten at once before a join. */
+const JOIN_READERS = 8;
+
+/** `act` on each item, a few at once. When one fails, those under way end first: nothing still writes when the caller cleans up. */
+async function eachOf<T>(items: readonly T[], act: (item: T, index: number) => Promise<void>): Promise<void> {
+  let next = 0;
+  const reader = async () => { for (let i = next++; i < items.length; i = next++) await act(items[i]!, i); };
+  const ended = await Promise.allSettled(Array.from({length: Math.min(JOIN_READERS, items.length)}, reader));
+  const failure = ended.find((e): e is PromiseRejectedResult => e.status === 'rejected');
+  if (failure) throw failure.reason;
+}
+
+async function timescalesOf(files: readonly string[]): Promise<number[]> {
+  const timescales = new Array<number>(files.length);
+  await eachOf(files, async (file, index) => { timescales[index] = await timescaleOf(file); });
+  return timescales;
+}
+
+/**
+ * The pieces, all in one time base: concat reads every file's timestamps in
+ * the first one's, so a mix plays some pieces too slow and jumps back after
+ * them (#416). Remotion writes a segment drawn alone at 1/90000, FFmpeg's
+ * split those of a run at 1/15360. The pieces outside the commonest time base
+ * (the finest of those as common) are rewritten in it beside the others
+ * (`rewritten`), their packets copied; the pieces themselves are left as they are.
+ */
+async function inOneTimeBase(files: readonly string[], work: string): Promise<{files: string[]; rewritten: string[]}> {
+  const timescales = await timescalesOf(files);
+  const counts = new Map<number, number>();
+  for (const timescale of timescales) counts.set(timescale, (counts.get(timescale) ?? 0) + 1);
+  if (counts.size <= 1) return {files: [...files], rewritten: []};
+  const [common] = [...counts].reduce((a, b) => (b[1] > a[1] || (b[1] === a[1] && b[0] > a[0]) ? b : a));
+  const others = timescales.flatMap((timescale, index) => (timescale === common ? [] : [index]));
+  const even = files.map((file, index) => (timescales[index] === common ? file : path.join(work, `rebased-${index}.mp4`)));
+  const rewritten = others.map((index) => even[index]!);
+  try {
+    await eachOf(others, async (index) => {
+      await run(['-i', files[index]!, '-map', '0:v:0', '-c:v', 'copy', '-an', '-video_track_timescale', String(common), even[index]!]);
+    });
+  } catch (error) {
+    await Promise.all(rewritten.map((file) => rm(file, {force: true})));
+    throw error;
+  }
+  return {files: even, rewritten};
+}
+
 /** Segments one FFmpeg joins, at least, before its part is joined with the others'. */
 export const JOIN_GROUP = 12;
 
@@ -486,7 +608,9 @@ export const JOIN_GROUP = 12;
  * file and decodes its first frame, one after another, on one core: 90
  * one-second files took 7 s, an hour's 3600 would take minutes. Many are
  * joined in groups side by side, then the groups' files are joined: the
- * same packets, the same timestamps.
+ * same packets, the same timestamps. Pieces of several time bases are first
+ * put in one (inOneTimeBase). Segments are picture only (rendered muted, cut
+ * with -an): the soundtrack is muxed after, and nothing here touches it.
  */
 export async function joinSegments(
   files: readonly string[], output: string, work: string,
@@ -498,15 +622,16 @@ export async function joinSegments(
     await writeFile(path.join(work, list), names.map((file) => `file '${path.basename(file)}'`).join('\n'));
     await run(['-f', 'concat', '-safe', '1', '-i', path.join(work, list), '-map', '0:v:0', '-c:v', 'copy', '-an', target]);
   };
-  if (groups <= 1) return join(files, 'segments.txt', output);
-  const size = Math.ceil(files.length / groups);
-  const parts = Array.from({length: Math.ceil(files.length / size)}, (_, g) => files.slice(g * size, (g + 1) * size));
+  const even = await timed('concat: time bases', () => inOneTimeBase(files, work));
+  const size = Math.ceil(files.length / Math.max(1, groups));
+  const parts = Array.from({length: Math.ceil(files.length / size)}, (_, g) => even.files.slice(g * size, (g + 1) * size));
   const pieces = parts.map((_, g) => path.join(work, `joined-${g}.mp4`));
   try {
+    if (groups <= 1) return await join(even.files, 'segments.txt', output);
     await Promise.all(parts.map((part, g) => join(part, `segments-${g}.txt`, pieces[g]!)));
     await join(pieces, 'segments.txt', output);
   } finally {
-    await Promise.all(pieces.map((piece) => rm(piece, {force: true})));
+    await Promise.all([...pieces, ...even.rewritten].map((file) => rm(file, {force: true})));
   }
 }
 

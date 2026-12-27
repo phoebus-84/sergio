@@ -41,7 +41,7 @@ export interface NotMeasured {
 
 export interface Stray {
   /** Whose folder it is in. */
-  what: "keptVersions" | "previews" | "mediaIndex" | "proxies" | "mediaMeasures" | "cutHistory";
+  what: "keptVersions" | "previews" | "mediaIndex" | "proxies" | "mediaMeasures" | "cutHistory" | "sections";
   /** The unit, by its key; or the channel or the film, or another folder of the library, whose folder it is. */
   of: string;
   /** The file, from there. */
@@ -108,6 +108,14 @@ export interface UnitSpace {
     bytes: number;
     again: Again;
   };
+  /** The files the sections of an episode were rendered to (`output/sections/`, ADR-0117), by their bytes: one put there by hand, or written over since, is among `strays`. Those of sections the episode no longer has among them. The records of what each was made from are small, stay, and are not counted. None in a film. */
+  sections: {
+    files: number;
+    bytes: number;
+    /** How many of them the episode's cut cites, which then has no picture for those until each is rendered again. Null when it is not known: this version of Sergio does not read which an episode's cut cites. */
+    citedByCut: number | null;
+    again: Again;
+  };
   /** The whole lists of what the agent's turns touched and could not record (`journal/turns/`). Never freed. */
   turnRecords: {
     files: number;
@@ -145,6 +153,8 @@ export interface SpaceFreeRequest {
   proxies?: boolean;
   /** True: what is measured of the channel's or the film's files goes, posters, sheets and the drawings of sounds, for all its units. Each is made again when the file is shown. */
   mediaMeasures?: boolean;
+  /** True: every file the episode's sections were rendered to goes. One put there by hand, or written over since, stays, and is among `strays`. The record of what each was made from stays, and says that it was freed. Each is made again by rendering its section; until then a cut that cites one has no picture for it. */
+  sections?: boolean;
 }
 
 export interface Spared {
@@ -155,7 +165,7 @@ export interface Spared {
 }
 
 export interface Skipped {
-  what: "unit" | "keptVersions" | "mediaIndex" | "proxies" | "mediaMeasures";
+  what: "unit" | "keptVersions" | "mediaIndex" | "proxies" | "mediaMeasures" | "sections";
   unit?: SpaceKey;
   path?: string;
   /** `busy`: it was being changed at that moment; `failed`: the system refused, and the gateway's log says why: ask again. `elsewhere`: the `unit`, or the channel or film whose media index it is, is a link out of the library, and nothing of it is ever freed from here. */
@@ -175,6 +185,7 @@ export interface SpaceFreed {
     mediaIndex: boolean;
     proxies: boolean;
     mediaMeasures: boolean;
+    sections: boolean;
   };
   /** All that went, or would. */
   bytes: number;
@@ -212,6 +223,14 @@ export interface SpaceFreed {
   mediaMeasures: {
     files: number;
     bytes: number;
+    again: Again;
+  } | null;
+  /** Null when they were not asked to go. */
+  sections: {
+    files: number;
+    bytes: number;
+    /** How many of them the episode's cut cites, which then has no picture for those until each is rendered again. Null when it is not known: this version of Sergio does not read which an episode's cut cites. */
+    citedByCut: number | null;
     again: Again;
   } | null;
   /** That it cannot be undone. */

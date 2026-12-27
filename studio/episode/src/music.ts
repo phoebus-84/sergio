@@ -13,7 +13,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   analyzeAudio, encodeWav, findChrome, levelAudio, StrudelError, StrudelRenderer, strudelVersion,
   type AudioAnalysis, type Inspection, type Leveled, type Problem, type Rendering,
@@ -99,16 +98,10 @@ export interface MusicOptions {
 const sha256 = (bytes: Buffer | string) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
-/** Where Remotion keeps the Chrome it downloads in this repository, beside the places @av/strudel looks in by itself. */
-function chromeDirs(): string[] {
-  const root = fileURLToPath(new URL("../../../", import.meta.url));
-  return ["packages/remotion-composer", "studio/agent"].map((workspace) => join(root, workspace, "node_modules", ".remotion"));
-}
-
 /** Whether this machine can render music, and with which Chrome. */
 export function musicReadiness(): { available: boolean; detail: string } {
   try {
-    return { available: true, detail: `Strudel ${strudelVersion()}, rendered offline in ${findChrome({ searchDirs: chromeDirs() })}` };
+    return { available: true, detail: `Strudel ${strudelVersion()}, rendered offline in ${findChrome()}` };
   } catch (error) {
     return { available: false, detail: error instanceof Error ? error.message : String(error) };
   }
@@ -117,7 +110,7 @@ export function musicReadiness(): { available: boolean; detail: string } {
 async function withRenderer<T>(options: MusicOptions, work: (renderer: StrudelRenderer) => Promise<T>): Promise<T> {
   if (options.renderer) return translate(() => work(options.renderer!));
   return translate(async () => {
-    const renderer = await StrudelRenderer.launch({ searchDirs: chromeDirs() });
+    const renderer = await StrudelRenderer.launch();
     try {
       return await work(renderer);
     } finally {

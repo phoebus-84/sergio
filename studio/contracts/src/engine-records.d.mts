@@ -2,7 +2,7 @@
 // Kept alongside engine-records.mjs so TypeScript consumers get the same contract.
 
 /** Which record a path is. */
-export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions" | "locks" | "steps" | "staging" | "turns" | "pairings" | "rentals" | "requests" | "media-copies" | "cut-history" | "cut-work";
+export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions" | "locks" | "steps" | "staging" | "turns" | "pairings" | "rentals" | "requests" | "media-copies" | "cut-history" | "cut-work" | "sections" | "render-cache";
 /** The folder of a level's earlier contents (file-revisions.mjs). */
 export declare const REVISIONS_DIR = ".revisions";
 /** The folder of a unit's lock files, and of the library's (file-locks.mjs). */
@@ -21,6 +21,15 @@ export declare const CUT_JOURNAL_DIR: ".cut/journal";
 export declare const CUT_LOCK_PATH: "artifacts/cut.json.lock";
 /** The lease of whoever renders a film, or an episode. */
 export declare const RENDER_LEASE_PATH: ".cut/render.lease.json";
+/** The folder of an episode where the files of its sections are (ADR-0117). */
+export declare const SECTIONS_DIR: "output/sections";
+/** The folder of an episode where the engine records what each of those was made from. */
+export declare const SECTIONS_HELD: Readonly<{ freedWhenGone: true }>;
+export declare const RENDER_CACHES: Readonly<{ render: string; sections: string }>;
+export declare const RENDER_CACHE_KINDS: readonly string[];
+export declare const SECTION_RECORDS_DIR: ".cut/sections";
+/** The name one process at a time holds to make or free the sections of the episode whose real folder is `dir`. */
+export declare const sectionsHold: (dir: string) => string;
 /** The folder of a unit where its tools at work make things (unit-outputs.mjs). */
 export declare const STAGING_DIR = ".making";
 /** The folder of the library's proven pairings (model-pairings.mjs, ADR-0102). */

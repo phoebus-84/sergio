@@ -141,11 +141,15 @@ is.**
 - **Not in it, found or fetched on the machine as today:** git (a channel is a
   repository, [ADR-0045](0045-a-channel-is-its-own-repository.md)), FFmpeg, Blender,
   the voice's Python, a ComfyUI server. `doctor` reports them; none is new.
-- **The folder has to be writable.** Remotion downloads its browser into
-  `app/node_modules` at the first render, and on Windows `sergio` makes the
-  workspaces' links there at its first start; where they cannot be made, only
-  `sergio version` and `sergio --help` answer. An application whose own bundle is
-  signed or read-only unpacks the engine outside it.
+- **On Windows the folder has to be writable.** `sergio` makes the workspaces' links
+  there at its first start; where they cannot be made, only `sergio version` and
+  `sergio --help` answer. An application whose own bundle is signed or read-only
+  unpacks the engine outside it.
+  *Amended, December 2026:* elsewhere a package that cannot be written runs and
+  renders. The browser is downloaded at the first render into
+  `app/packages/remotion-composer/node_modules/.remotion`, and, where that cannot be
+  written, into `~/.cache/sergio/browser`; `SERGIO_BROWSER_DIR`, in the environment,
+  names another folder.
 - **From a package, the gateway's agent is Claude.** `AVG_AGENT_BACKEND=claude` starts
   the Claude Code binary the Agent SDK brings, with the package's Node. The default
   backend looks for a `pi` installed on the machine: the Pi in `node_modules` is not

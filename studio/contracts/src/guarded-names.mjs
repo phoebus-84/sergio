@@ -24,7 +24,7 @@
 import * as path from "node:path";
 import * as fs from "./disk.mjs";
 import { CONTAINERS, FILM_MANIFEST, isLevelName } from "./layout.mjs";
-import { PAIRINGS_DIR, PRICE_FILES, RECORD_FILES, RECORD_FOLDERS, REFERENCES_DIR, REFERENCE_SUFFIX, RENDER_DIR, RENTAL_FILES, RENTAL_FOLDERS, guardedName } from "./engine-records.mjs";
+import { PAIRINGS_DIR, PRICE_FILES, RECORD_FILES, RECORD_FOLDERS, REFERENCES_DIR, REFERENCE_SUFFIX, RENDER_CACHES, RENDER_DIR, RENTAL_FILES, RENTAL_FOLDERS, guardedName } from "./engine-records.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
 import { foldsCaseAt, realPathOf, rendersNamedIn } from "./file-place.mjs";
 import { Lost, Silent, askOf, isSilent, threads } from "./look-threads.mjs";
@@ -249,7 +249,10 @@ class Disk {
         continue;
       }
       const next = path.join(at, name);
-      if ((await this.kind(next)) !== "link") {
+      const is = await this.kind(next);
+      // Nothing is below what is not there: no more is asked.
+      if (is === null && !left.includes("..")) return { real: path.join(next, ...left), kind: null, linked: hops.length > 0, hops };
+      if (is !== "link") {
         at = next;
         continue;
       }
@@ -339,7 +342,7 @@ async function walked(base, project, disk) {
       const of = rest.map((level, i) => ((name === "output" && !level.golden) || (name === "templates" && level.kind !== "series") ? null : reals[i]));
       const folders = await listIn(of, name);
       note(folders);
-      if (name === "artifacts") note(await listIn(folders, "layout-sheet"));
+      for (const below of DEEPER[name] ?? []) note(await listIn(folders, below));
       if (name !== "templates") continue;
       const each = folders.flatMap((folder, i) => (folder === null ? [] : [...disk.listed.get(folder)].filter(([, kind]) => kind === "folder").map(([id]) => ({ i, at: path.join(folder, id) }))));
       await disk.list(each.map(({ at }) => at));
@@ -426,6 +429,11 @@ async function walked(base, project, disk) {
     // A unit's own say one thing that is a person's, its budget (ADR-0115); those of what it is in are looked at above.
     if (isUnit(level)) await look("settings", [SETTINGS]);
     for (const [record, parts] of RECORDS) await look(record, parts);
+    // A render's cache is listed first, when there is one: what it has of each kind is then told by that, and only a link is asked more of.
+    for (const parts of CACHES) {
+      const cache = there.has(parts[0]) ? await disk.resolve(real, parts) : null;
+      if (cache?.kind === "folder") await disk.list([cache.real]);
+    }
     for (const [record, parts] of FOLDERS) await look(record, parts, { folder: true });
     await lookIn("reference-picture", [REFERENCES_DIR], (each) => guardedName(each).endsWith(REFERENCE_SUFFIX));
     if (there.has("templates") && kind === "series") {
@@ -722,6 +730,10 @@ const RECORDS = Object.entries(RECORD_FILES).map(([record, place]) => [record, p
 const FOLDERS = RECORD_FOLDERS.map(([record, place]) => [record, place.split(/[\\/]/)]);
 /** The entries of a level that are guarded, or hold what is; and those of them to look into for a link. */
 const LISTED = ["journal", "artifacts", ".cache", ".cut", "reviews", REFERENCES_DIR, "templates", "output"];
+/** Where what is drawn for an episode is kept (the composer's render cache), by its names. */
+const CACHES = Object.values(RENDER_CACHES).map((place) => place.split("/"));
+/** The folders in those that hold what is guarded too: a link there is looked for as well. */
+const DEEPER = { artifacts: ["layout-sheet"], ".cache": CACHES.map(([, name]) => name) };
 const HEADS = new Set([...LISTED, ...FOLDERS.map(([, parts]) => parts[0])]);
 const INNER = {
   channel: { kind: "series", container: CONTAINERS.channel[0] },

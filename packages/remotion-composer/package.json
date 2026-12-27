@@ -15,6 +15,18 @@
   "exports": {
     ".": "./dist/index.js",
     "./browser": "./dist/browser.js",
+    "./layers": {
+      "types": "./dist/layers.d.ts",
+      "default": "./dist/layers.js"
+    },
+    "./segments": {
+      "types": "./dist/cached-render.d.ts",
+      "default": "./dist/cached-render.js"
+    },
+    "./browser-places": {
+      "types": "./browser/places.d.mts",
+      "default": "./browser/places.mjs"
+    },
     "./kits/lib/*": {
       "types": "./dist/kits/lib/*.d.ts",
       "default": "./dist/kits/lib/*.js"

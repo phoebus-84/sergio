@@ -32,7 +32,7 @@ const SRC = fileURLToPath(new URL("../src/", import.meta.url));
  */
 const APART = {
   "disk.mjs": ["the wrapper", "close×2 createReadStream×2 fstat open read readdir"],
-  "file-locks.mjs": ["only the library's own .locks/: a lock is renewed and let go whatever another disk does", "mkdir×2 readdir realpath×2 stat"],
+  "file-locks.mjs": ["only the library's own .locks/: a lock is renewed and let go whatever another disk does; and Linux's /proc, which is no disk", "mkdir×2 readFileSync readdir readlinkSync realpath×2 stat"],
   "lock-file.mjs": ["the same", "open readFile readFileSync stat unlink×4 writeFile×2"],
   // Not called by the step, as the test below that runs it holds.
   "move-at-once.mjs": ["of doors.mjs, for what writes beside the history and cannot wait", "accessSync appendFileSync×2 existsSync×2 lstatSync×2 mkdirSync realpathSync statSync"],
