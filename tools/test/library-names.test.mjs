@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { libraryNames, findNames, applicationFiles } from "../check-library-names.mjs";
@@ -69,4 +70,24 @@ test("a vendored tree is never read; tests are read only with --all", () => {
   ];
   assert.deepEqual(applicationFiles(listed), ["skills/shared/ours.md"]);
   assert.deepEqual(applicationFiles(listed, { all: true }), ["skills/shared/ours.md", "studio/agent/tests/a.test.ts"]);
+});
+
+test("the check, as `npm run check` runs it: nothing to compare without a library, green on one the application does not name, red on one it does", async (t) => {
+  const root = join(import.meta.dirname, "..", "..");
+  const { scripts } = JSON.parse(await readFile(join(root, "package.json"), "utf-8"));
+  assert.match(scripts.check, /npm run check:library-names/);
+  const check = (library) => spawnSync(process.execPath, [join(root, "tools", "check-library-names.mjs")], { encoding: "utf-8", env: { ...process.env, AVG_LIBRARY_ROOT: library } });
+  const dir = await mkdtemp(join(tmpdir(), "library-names-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  assert.equal(check(join(dir, "none")).status, 0);
+  await mkdir(join(dir, "zq-unsaid-channel", "series", "zq-unsaid-series"), { recursive: true });
+  const green = check(dir);
+  assert.equal(green.status, 0, green.stderr);
+  // "ffmpeg" is a word the application cannot do without: as a series' name, it is found, until it is allowed.
+  await mkdir(join(dir, "zq-unsaid-channel", "series", "ffmpeg"));
+  const red = check(dir);
+  assert.equal(red.status, 1);
+  assert.match(red.stderr, /series "ffmpeg"/);
+  await writeFile(join(dir, ".app-names-allowed"), "ffmpeg\n");
+  assert.equal(check(dir).status, 0);
 });

@@ -9,8 +9,8 @@
 // at check time, and looks for them in the application's tracked files.
 //
 // With no library here (CI, a fresh clone) it has nothing to compare and
-// passes. On the operator's machine, run it by hand before a push (#89 puts it
-// back in `npm run check` once the library's names are out).
+// passes. Where there is one (AVG_LIBRARY_ROOT, else `library/` here), it is
+// only read. `npm run check` runs it.
 //
 //   node tools/check-library-names.mjs [--library <dir>] [--all]
 //

@@ -200,8 +200,9 @@ fixtures, evaluation records and sealed kits are left out unless you pass
 `--all`; a vendored tree (one with a `VENDORED.md`) is never read. A name that
 is an ordinary word goes in `library/.app-names-allowed`.
 
-It is not yet part of `bun run check`: against the operator's library it still
-reports names to move (#88, #89). Run it by hand until #89 puts it back.
+`bun run check` runs it, against the library `AVG_LIBRARY_ROOT` names, or `library/`
+in the checkout. If it fails there on ordinary words (a series called "long"), list
+them in that file.
 
 ## Documentation
 
