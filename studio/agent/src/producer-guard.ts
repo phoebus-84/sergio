@@ -9,7 +9,8 @@
 // in a library kept inside it (the gateway starts Pi in an episode's folder).
 // A session started anywhere else in the checkout is its developer's.
 // The same two tools are kept off research's records in the library (ADR-0095),
-// and off the engine's of an episode's sections (ADR-0117).
+// off the engine's of an episode's sections (ADR-0117), and off who decides in a
+// channel (ADR-0127).
 //
 // Bash is not parsed: the brief and the executive producer's skill say the
 // code is not the producer's, and a defect goes to pva_report_issue.
@@ -20,7 +21,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { isResearchRecord, isSectionRecord } from "../cli/code-denials.mjs";
+import { isPeopleFile, isResearchRecord, isSectionRecord } from "../cli/code-denials.mjs";
 import { PRODUCER_BRIEF } from "./producer-brief.js";
 
 const ROOT = realpathOr(fileURLToPath(new URL("../../../", import.meta.url)));
@@ -85,6 +86,9 @@ export function blockedEdit(call: {
   }
   if (libraries.some((library) => inside(target, library) && isSectionRecord(relative(library, target)))) {
     return `${call.path} is the engine's record of what a section's file was made from, or something kept of an episode's renders (ADR-0117): only the engine writes there. pva_render_sections renders a section again.`;
+  }
+  if (libraries.some((library) => inside(target, library) && isPeopleFile(relative(library, target)))) {
+    return `${call.path} is where a person says whose decisions count (ADR-0127): it is a person's to change, not yours. Ask them.`;
   }
   const cwd = realpathOr(call.cwd);
   // A session in the checkout is its developer's, unless it runs in a library kept there.

@@ -50,9 +50,12 @@ const RESEARCH_RECORDS = ["references/*.reference.json", "research/sources/*.jso
  */
 const SECTION_RECORDS = [".cut/sections/**", ".cache/remotion/**", ".cache/remotion-sections/**"];
 
-/** Permission rules that keep the host's own edit tools off research's records, and off the sections'. A shell is not held by them. */
+/** Where a person says whose decisions count (ADR-0127): of a channel, a film and the library. A person's alone to write. */
+const PEOPLE = [".people/**"];
+
+/** Permission rules that keep the host's own edit tools off research's records, off the sections' and off who decides. A shell is not held by them. */
 export function recordDenials(library) {
-  return [...RESEARCH_RECORDS, ...SECTION_RECORDS].map((record) => `Edit(/${library}/**/${record})`);
+  return [...RESEARCH_RECORDS, ...SECTION_RECORDS, ...PEOPLE].map((record) => `Edit(/${library}/**/${record})`);
 }
 
 const RECORD = new RegExp(`(^|/)(${RESEARCH_RECORDS.map((record) => record.replace(/\./g, "\\.").replace(/\*\*/g, ".+").replace(/(^|[^.])\*/g, "$1[^/]*")).join("|")})$`, "i");
@@ -65,6 +68,11 @@ export function isResearchRecord(path) {
 /** Whether a path relative to a library is one of the records of an episode's sections, or of what is kept of its renders. */
 export function isSectionRecord(path) {
   return /(^|\/)(\.cut\/sections|\.cache\/remotion(-sections)?)\/./i.test(path.replaceAll("\\", "/"));
+}
+
+/** Whether a path relative to a library is one of the files that say whose decisions count. */
+export function isPeopleFile(path) {
+  return /(^|\/)\.people(\/|$)/i.test(path.replaceAll("\\", "/"));
 }
 
 function isDirectory(path) {
