@@ -366,6 +366,56 @@ describe("the whole gateway", () => {
   });
 });
 
+describe("a client that leaves while a cast is compared", () => {
+  /** A gateway that listens, whose hashing goes on until its signal ends it or `finish` is called. */
+  const listening = async () => {
+    await app.close();
+    app = Fastify();
+    const calls: { signal: AbortSignal; finish: () => void }[] = [];
+    let first!: () => void;
+    const begun = new Promise<void>((resolve) => { first = resolve; });
+    registerCharacterRoutes(app, {
+      root,
+      hashOf: (file, signal) => new Promise((resolve, reject) => {
+        calls.push({ signal, finish: () => resolve(createHash("sha256").update(readFileSync(file)).digest("hex")) });
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        first();
+      }),
+    });
+    const url = `${await app.listen({ port: 0, host: "127.0.0.1" })}${AT.series}/cast`;
+    return { calls, begun, url };
+  };
+
+  it("ends the hashing under way, and no other file of the release is begun", async () => {
+    castRole(root, PRODUCTION, { role: "guide", character: "fox" });
+    const { calls, begun, url } = await listening();
+    const leaving = new AbortController();
+    const asked = fetch(url, { signal: leaving.signal }).catch((error: Error) => error.name);
+    await begun;
+    expect(calls[0]!.signal.aborted).toBe(false);
+    const ended = new Promise<void>((resolve) => { calls[0]!.signal.addEventListener("abort", () => resolve(), { once: true }); });
+    leaving.abort();
+    expect(await asked).toBe("AbortError");
+    await ended;
+    await app.close();
+    expect(calls).toHaveLength(1);
+  });
+
+  it("ends nobody else's", async () => {
+    castRole(root, PRODUCTION, { role: "guide", character: "fox" });
+    const { calls, begun, url } = await listening();
+    const asked = fetch(url);
+    await begun;
+    // Each file is begun once the one before it is done.
+    for (let done = 0; done < 11; done++) {
+      await vi.waitUntil(() => calls.length > done, { timeout: 30_000 });
+      calls[done]!.finish();
+    }
+    expect((await (await asked).json() as CastRead).roles[0]!.state).toBe("ready");
+    expect(calls.every(({ signal }) => !signal.aborted)).toBe(true);
+  });
+});
+
 describe("a link is named and not followed", () => {
   it.each<[string, string, () => Promise<[string, string][] | string[][]>]>([
     ["characters/", "lessons/characters", async () => codes((await characters(AT.channel)).problems)],
