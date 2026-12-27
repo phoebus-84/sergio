@@ -1607,14 +1607,24 @@ agent's credential); a unit renamed or deleted whole takes its threads with it.
 No stage makes one, nor any other person's file or record of the engine's, nor
 what says what a unit is (`film.yaml`, `scene.yaml`, `shot.yaml`,
 `episode.json`, `episode.yaml`, `.workspace/metadata.json`) or its
-`pipeline.yaml`: a completion that names one among its `outputs` fails with the reason, and one in a
+`pipeline.yaml`, nor `.workspace/contract.json` and `reviews/threads.jsonl`,
+wherever the unit is kept (a link its owner made, ADR-0097): a completion that names one among its `outputs` fails with the reason, and one in a
 folder it names is left out of the take. A take chosen or replaced leaves such a
 file as it is, and the outcome's `reason` says which. A render that a golden
 reference names is put back with its take as any file of it, and is not taken away
 for a take that does not have it. A take that could not be put in place answers
 `blocked`: its `reason` names what is in the way, of which attempt the files in
 place are, and which take is still selected; it says to select it again only
-where that alone can finish it.
+where that alone can finish it. So does the `reason` of a completion beside a take
+a person chose, when that take could not be put back.
+
+What somebody changed of a take's file is in no take. Before a selection, a
+completion or the claim of a rerun lets it be replaced or removed, it is kept in the
+unit's file history as the file routes keep what they replace: the journal says it
+(`file-changed`, with the id in `previous`; `kept` at a claim, when the file is not
+changed yet), and the outcome's `reason` names the file and the id, which `POST
+…/revisions/restore` takes. Where it cannot be kept the file is not touched, and
+the answer says so.
 
 A thread is `{ id, anchor, episodeSlug, messages, createdAt, updatedAt }`:
 `anchor` is a string, `<kind>/<target>` (`render/<file>`, `script/scene-3`,

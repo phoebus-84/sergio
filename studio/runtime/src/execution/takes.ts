@@ -11,14 +11,18 @@
 // checked to stay inside the episode before it is read or written.
 // ---------------------------------------------------------------------------
 
-import { createReadStream, lstatSync } from "node:fs";
-import { chmod, copyFile, mkdir, readdir, rename, rm, stat, constants } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { access, chmod, copyFile, lstat, mkdir, readdir, rename, rm, rmdir, stat, constants } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import * as path from "node:path";
 import { candidatePath } from "@studio/contracts/src/takes.mjs";
 import type { ArtifactHash } from "@studio/contracts/src/gate-review.mjs";
 import { LibraryGone, heldFiles, inOneGo, isRefusal, reasonOf } from "@studio/contracts/src/doors.mjs";
-import { FilesBusyError } from "@studio/contracts/src/file-locks.mjs";
+import { say, type FileHistory } from "@studio/contracts/src/file-history.mjs";
+import { FilesBusyError, withLibraryLocks } from "@studio/contracts/src/file-locks.mjs";
+import { entryPathOf, placeAt } from "@studio/contracts/src/file-place.mjs";
+import { recordRevision } from "@studio/contracts/src/file-revisions.mjs";
+import type { EpisodeRef } from "@studio/contracts/src/journal.mjs";
 import { putMade, takeAway } from "@studio/contracts/src/guarded-write.mjs";
 import { whereUnitIs } from "@studio/contracts/src/unit-outputs.mjs";
 import { writePlaceSync } from "@studio/contracts/src/write-place.mjs";
@@ -167,13 +171,105 @@ export async function verifyCandidate(
   return null;
 }
 
+/** Who has the files of a unit replaced, and which contents are kept already: each file as a take kept under `attempts/` has it. */
+export interface Replacing {
+  ref: EpisodeRef;
+  origin: "human" | "agent";
+  known: readonly (readonly ArtifactHash[])[];
+}
+
+/** What a file held that is in no take, somebody having changed it since: kept in the unit's history, by the id a restore takes. */
+export interface KeptEdit {
+  path: string;
+  id: string;
+}
+
+/** Said of the files somebody had changed: each is kept, and by which id it is put back. */
+export const saidKept = (kept: readonly KeptEdit[]): string =>
+  kept.map(({ path: file, id }) => `${file} had been changed since its take was made: what it held is kept in its history, as ${id}`).join("; ");
+
+/** What a change replaces, once it is certain what that is: `change` is told of it, and is done under the file's lock. */
+class Edits {
+  /** By path: the content kept last, so that it is not copied again as it is replaced. */
+  private readonly kept = new Map<string, { sha256: string; id: string }>();
+  private readonly root: string;
+  private readonly history: FileHistory;
+
+  constructor(private readonly episodeDir: string, private readonly by: Replacing, warn?: (message: string) => void) {
+    this.root = whereUnitIs(episodeDir).root;
+    this.history = { root: this.root, unit: by.ref, levelDir: episodeDir, origin: by.origin, writer: "runtime", ...(warn ? { warn } : {}) };
+  }
+
+  /**
+   * Do `change` with what the file holds kept first, unless a take has it, or
+   * it is `next`, what it is to hold: under the lock the file routes take, so
+   * that a person's save is before it, and kept, or after it. Throws, and
+   * nothing is changed, where it cannot be kept.
+   */
+  async around(relative: string, next: string | null, change: (edit: KeptEdit | null) => Promise<void> | void): Promise<KeptEdit | null> {
+    const entry = await entryPathOf(insideToWrite(this.episodeDir, relative));
+    const place = await placeAt(this.root, this.episodeDir, entry);
+    if (!place) throw new Error(`"${relative}" is not a path inside the episode`);
+    return withLibraryLocks(this.root, [place.lock], async (held) => {
+      const edit = await this.keep(relative, entry, place.store, next);
+      await held.check(place.lock);
+      await change(edit);
+      return edit;
+    });
+  }
+
+  private async keep(relative: string, entry: string, store: Parameters<typeof recordRevision>[0], next: string | null): Promise<KeptEdit | null> {
+    const info = await lstat(entry).catch(() => null);
+    // A link is replaced, or removed, as a link: what it leads to stays as it is.
+    if (!info?.isFile()) return null;
+    const sha256 = await rememberedDigest(entry, info);
+    if (sha256 === next || this.by.known.some((files) => files.some((file) => path.normalize(file.path) === path.normalize(relative) && file.sha256 === sha256))) return null;
+    const before = this.kept.get(relative);
+    if (before?.sha256 === sha256) return { path: relative, id: before.id };
+    let id: string | undefined;
+    try {
+      id = (await recordRevision(store, entry, next === null ? "delete" : "edit"))?.id;
+    } catch (error) {
+      throw new Error(`${relative} was changed since its take was made, and what it holds could not be kept, so it was not touched: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+    }
+    if (id === undefined) return null; // gone meanwhile
+    this.kept.set(relative, { sha256, id });
+    return { path: relative, id };
+  }
+
+  /** The journal's line of a change that replaced what was kept: as the file routes say one. */
+  async say(edit: KeptEdit, change: { change: "written" | "kept"; revision: string } | { change: "deleted" }): Promise<void> {
+    await say(this.history, { ...change, path: edit.path.split(path.sep).join("/"), kind: "file", previous: edit.id });
+  }
+}
+
+/**
+ * Keep what somebody changed of a take's files, before its stage is performed
+ * again: the performer writes over them, and nothing of the engine's is there
+ * then. Answers what was kept; `sayKept` says it in the journal.
+ */
+export async function keepEdits(episodeDir: string, outputs: ArtifactHash[], by: Replacing): Promise<{ kept: KeptEdit[]; sayKept: () => Promise<void> }> {
+  const edits = new Edits(episodeDir, by);
+  const persons = pathsOf(await notAStages(episodeDir, outputs.map((o) => o.path)));
+  const kept: KeptEdit[] = [];
+  for (const { path: relative } of outputs) {
+    if (persons.includes(relative)) continue;
+    const edit = await edits.around(relative, "", () => undefined);
+    if (edit) kept.push(edit);
+  }
+  return { kept, sayKept: async () => { for (const edit of kept) await edits.say(edit, { change: "kept", revision: revisionIn(edit) }); } };
+}
+
+/** The revision of a kept content, which its id ends with. */
+export const revisionIn = ({ id }: KeptEdit): string => id.slice(-16);
+
 /**
  * Put a candidate's files at their canonical paths, and remove the files of
  * the take it displaces that it does not have itself.
  *
- * Each file is copied next to its destination and renamed over it, so a
+ * Each file is copied beside its destination and renamed over it, so a
  * reader sees the old file or the new one, never half of either. The set as a
- * whole is not atomic — no filesystem offers that — which is why the journal
+ * whole is not atomic (no filesystem offers that), which is why the journal
  * append that follows is the commit point, and `driftOf` is how a crash in
  * between is noticed. Callers verify the candidate first.
  *
@@ -181,42 +277,94 @@ export async function verifyCandidate(
  * recorded before this was so may name it. A render that a golden reference
  * names is written as any file, and not removed. Answers which were left.
  *
- * The place of every file is asked for before the first is touched: a take
- * that cannot be put in place whole leaves the one there as it was.
+ * What a file holds that no take has, since somebody changed it, is kept in the
+ * unit's history before it is replaced or removed, and answered.
+ *
+ * Before the first file is replaced, the place of each is asked for, what was
+ * changed is kept, and each new file is whole beside its place, so that a link
+ * that leads out, a folder or a file in the way, a folder that cannot be
+ * written and a full disk leave every file as it was. What can still stop it
+ * between two files is the renames themselves: another process that moves
+ * something in the library, or changes one of these places, meanwhile. Then
+ * `whoseInPlace` says which files are of which take.
  */
 export async function materialize(
-  episodeDir: string, stageId: string, attemptNumber: number, outputs: ArtifactHash[], displaced: string[] = [],
-): Promise<Left[]> {
+  episodeDir: string, stageId: string, attemptNumber: number, outputs: ArtifactHash[], displaced: string[], by: Replacing,
+): Promise<{ left: Left[]; kept: KeptEdit[] }> {
+  const root = whereUnitIs(episodeDir).root;
+  const edits = new Edits(episodeDir, by);
   const left = await notAStages(episodeDir, outputs.map((o) => o.path));
   const going = onlyIn(displaced, outputs.map((o) => o.path));
-  const touched = [...outputs.map((o) => o.path), ...going];
-  const staying = pathsOf([...left, ...await notAStages(episodeDir, going, { golden: true })]);
-  for (const relative of touched) if (!staying.includes(relative)) refuseFolderAt(insideToWrite(episodeDir, relative), relative);
-  for (const { path: relative } of outputs) {
-    if (left.some((file) => file.path === relative)) continue;
-    const destination = insideToWrite(episodeDir, relative);
-    const source = inside(episodeDir, candidatePath(stageId, attemptNumber, relative));
-    const temporary = `${destination}.${randomUUID()}.tmp`;
-    // Copied before it is asked for and put in place: a render is long to copy, and nothing waits for it at once.
-    try {
-      await mkdir(path.dirname(destination), { recursive: true });
-      await copyFile(source, temporary, constants.COPYFILE_FICLONE);
+  const stays = await notAStages(episodeDir, going, { golden: true });
+  const put = outputs.filter((o) => !pathsOf(left).includes(o.path));
+  const remove = going.filter((file) => !pathsOf(stays).includes(file));
+  for (const { path: relative } of put) await askPlace(episodeDir, relative);
+  // One that is gone already is in nobody's way.
+  for (const relative of remove) if (await lstat(insideToWrite(episodeDir, relative)).catch(() => null)) await askPlace(episodeDir, relative);
+  for (const { path: relative, sha256 } of put) await edits.around(relative, sha256, () => undefined);
+  for (const relative of remove) await edits.around(relative, null, () => undefined);
+
+  const kept: KeptEdit[] = [];
+  const ready: { relative: string; sha256: string; destination: string; temporary: string }[] = [];
+  const made: string[] = [];
+  let isWhole = false;
+  try {
+    for (const { path: relative, sha256 } of put) {
+      const destination = insideToWrite(episodeDir, relative);
+      made.push(...await makeFolders(path.dirname(destination)));
+      // A name of its own: the file's may be as long as a name can be.
+      const temporary = path.join(path.dirname(destination), `.${randomUUID()}.tmp`);
+      ready.push({ relative, sha256, destination, temporary });
+      await copyFile(inside(episodeDir, candidatePath(stageId, attemptNumber, relative)), temporary, constants.COPYFILE_FICLONE);
       await chmod(temporary, 0o644);
-      await inOneGo(whereUnitIs(episodeDir).root, () => putMade(temporary, destination));
-    } finally {
-      await rm(temporary, { force: true }).catch(() => undefined);
     }
+    for (const { relative, sha256, destination, temporary } of ready) {
+      const edit = await edits.around(relative, sha256, () => {
+        insideToWrite(episodeDir, relative);
+        return inOneGo(root, () => putMade(temporary, destination));
+      });
+      if (!edit) continue;
+      kept.push(edit);
+      await edits.say(edit, { change: "written", revision: sha256.slice(0, 16) });
+    }
+    isWhole = true;
+  } finally {
+    for (const { temporary } of ready) await rm(temporary, { force: true }).catch(() => undefined);
+    // The folders made for them that hold nothing.
+    if (!isWhole) for (const folder of made.reverse()) await rmdir(folder).catch(() => undefined);
   }
-  return [...left, ...await removeDisplaced(episodeDir, outputs.map((o) => o.path), displaced)];
+  const removed = await removeEach(episodeDir, remove, edits);
+  if (removed.stuck.length > 0) throw removed.stuck[0]!.error;
+  return { left: [...left, ...stays], kept: [...kept, ...removed.kept] };
 }
 
-/** Throw where a folder is at the place of a take's file: it is not replaced, nor taken away, as a file is. */
-function refuseFolderAt(file: string, relative: string): void {
-  let folder = false;
-  try {
-    folder = lstatSync(file).isDirectory();
-  } catch { /* nothing there, or nothing that can be looked at: the write answers it */ }
-  if (folder) throw new Error(`a folder is at "${relative}", where the take has a file`);
+/** Make a folder and those it is in; which were made, the outermost first. */
+async function makeFolders(folder: string): Promise<string[]> {
+  const first = await mkdir(folder, { recursive: true });
+  if (first === undefined) return [];
+  const made: string[] = [];
+  for (let at = folder; ; at = path.dirname(at)) {
+    made.unshift(at);
+    if (at === first || path.dirname(at) === at) return made;
+  }
+}
+
+/** Throw where a take's file cannot be put, or taken away: its folder is out of the episode, a file, or cannot be written, or a folder has its name. */
+async function askPlace(episodeDir: string, relative: string): Promise<void> {
+  const file = insideToWrite(episodeDir, relative);
+  if ((await lstat(file).catch(() => null))?.isDirectory()) throw new Error(`a folder is at "${relative}", where the take has a file`);
+  const parts = path.normalize(relative).split(path.sep).slice(0, -1);
+  let folder = path.resolve(episodeDir);
+  for (const [i, name] of parts.entries()) {
+    const next = path.join(folder, name);
+    const info = await stat(next).catch(() => null);
+    if (!info) break; // it is made
+    if (!info.isDirectory()) throw new Error(`a file is at "${parts.slice(0, i + 1).join("/")}", where the take has a folder`);
+    folder = next;
+  }
+  await access(folder, constants.W_OK | constants.X_OK).catch((error: NodeJS.ErrnoException) => {
+    throw new Error(`the folder of "${relative}" cannot be written (${error.code})`, { cause: error });
+  });
 }
 
 /** The files of a displaced take that the incoming one does not have. */
@@ -225,24 +373,51 @@ function onlyIn(displaced: string[], incoming: string[]): string[] {
   return displaced.filter((relative) => !keep.has(path.normalize(relative)));
 }
 
+/** A file that could not be removed, and why. */
+export interface Stuck {
+  path: string;
+  error: unknown;
+}
+
+/** Remove each of `files`, what somebody changed of it kept first; one that cannot be stays, and is answered. */
+async function removeEach(episodeDir: string, files: string[], edits: Edits): Promise<{ kept: KeptEdit[]; stuck: Stuck[] }> {
+  const root = whereUnitIs(episodeDir).root;
+  const kept: KeptEdit[] = [];
+  const stuck: Stuck[] = [];
+  for (const relative of files) {
+    try {
+      const file = insideToWrite(episodeDir, relative);
+      const edit = await edits.around(relative, null, () => inOneGo(root, () => takeAway(file)));
+      if (!edit) continue;
+      kept.push(edit);
+      await edits.say(edit, { change: "deleted" });
+    } catch (error) {
+      stuck.push({ path: relative, error });
+    }
+  }
+  return { kept, stuck };
+}
+
 /**
  * Remove the files of a displaced take that the incoming take does not have.
  *
  * A stage whose output is a directory — frames, say — can produce fewer
  * files on one attempt than on another, and a reader that lists the
  * directory would otherwise build on frames nobody selected. The displaced
- * files are not lost: their take keeps its own copy under `attempts/`. What is
- * not a stage's stays, and is answered.
+ * files are not lost: their take keeps its own copy under `attempts/`, and
+ * what somebody changed since is kept in the unit's history. What is
+ * not a stage's stays, and is answered; so is each that could not be removed.
  */
-export async function removeDisplaced(episodeDir: string, incoming: string[], displaced: string[]): Promise<Left[]> {
+export async function removeDisplaced(episodeDir: string, incoming: string[], displaced: string[], by: Replacing): Promise<{ left: Left[]; kept: KeptEdit[]; stuck: Stuck[] }> {
   const going = onlyIn(displaced, incoming);
   const left = await notAStages(episodeDir, going, { golden: true });
-  for (const relative of going) {
-    if (left.some((file) => file.path === relative)) continue;
-    const file = insideToWrite(episodeDir, relative);
-    await inOneGo(whereUnitIs(episodeDir).root, () => takeAway(file));
-  }
-  return left;
+  return { left, ...await removeEach(episodeDir, going.filter((file) => !pathsOf(left).includes(file)), new Edits(episodeDir, by)) };
+}
+
+/** Why something of a take could not be done, as a person reads it: a path as the unit has it, and nothing of what else was changed, which is not known here. */
+export function whyNot(episodeDir: string, error: unknown): string {
+  const said = error instanceof Error ? error.message : String(error);
+  return (isRefusal(error) && !(error instanceof LibraryGone) ? reasonOf(said) : said).replaceAll(`${path.resolve(episodeDir)}${path.sep}`, "");
 }
 
 /** The system's errors that pass by themselves. */
@@ -251,9 +426,7 @@ const PASSING = new Set(["EAGAIN", "EBUSY", "EMFILE", "ENFILE", "ETXTBSY"]);
 /** Why a take could not be put in place, and whether choosing it again, with nothing else done, can finish it. */
 export function whyNotInPlace(episodeDir: string, error: unknown): string {
   const passes = (error instanceof FilesBusyError && !(error instanceof LibraryGone)) || PASSING.has((error as NodeJS.ErrnoException | null)?.code ?? "");
-  const said = error instanceof Error ? error.message : String(error);
-  // A path is said as the unit has it. That nothing was changed is not known here: `whoseInPlace` looks.
-  const why = (isRefusal(error) && !(error instanceof LibraryGone) ? reasonOf(said) : said).replaceAll(`${path.resolve(episodeDir)}${path.sep}`, "");
+  const why = whyNot(episodeDir, error);
   return passes ? `${why}; select it again to finish` : `${why}; selecting it again answers the same until that is mended`;
 }
 

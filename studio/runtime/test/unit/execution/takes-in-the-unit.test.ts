@@ -4,7 +4,7 @@
 // not be finished says what is in the way, and whose files are in place.
 
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { askedThrough, atTheDoors, looks } from "@studio/contracts/src/doors.mjs";
@@ -140,20 +140,71 @@ describe.each(UNITS.slice(0, 2))("a selection that could not be finished, in %s"
     expect([s.says("script.md"), s.says(`${at}/mine.md`)]).toEqual(["take 2", "a person's"]);
   });
 
-  it("halfway says which files are of which take, and the takes show the selected one changed", async () => {
+  it("for a file where a folder goes names it and changes nothing", async () => {
     const s = await studio(ref, unit);
-    await s.attempt({ "a.md": "a 1", "same.md": "the same", "z/late.md": "late" });
-    await s.attempt({ "a.md": "a 2", "b.md": "b 2", "same.md": "the same" });
+    await s.attempt({ "a.md": "a 1", "z/late.md": "late" });
+    await s.attempt({ "a.md": "a 2" });
     rmSync(join(s.dir, "z"), { recursive: true, force: true });
     s.write("z", "a file where the folder goes");
     const reason = await said(s, 1);
-    expect(reason).toContain("the files in place are not all of one take: of attempt 2, b.md, z/late.md (not there); of attempt 1, a.md; the selected take is still attempt 2");
+    expect(reason).toContain(`a file is at "z", where the take has a folder`);
     expect(reason).not.toContain("select it again");
-    expect([s.says("a.md"), s.says("b.md")]).toEqual(["a 1", "b 2"]);
-    expect(await s.upstream()).toMatchObject({ selected: { attemptNumber: 2 }, drifted: ["a.md"] });
+    expect(reason).toContain("the files in place are those of attempt 2");
+    expect([s.says("a.md"), s.says("z")]).toEqual(["a 2", "a file where the folder goes"]);
     rmSync(join(s.dir, "z"));
     expect((await s.select(1)).status).toBe("selected");
-    expect((await s.upstream()).drifted).toEqual([]);
+  });
+
+  it("whose file has as long a name as there can be is chosen as any other", async () => {
+    const s = await studio(ref, unit);
+    const long = `${"n".repeat(252)}.md`;
+    await s.attempt({ [long]: "take 1" });
+    await s.attempt({ [long]: "take 2" });
+    expect((await s.select(1)).status).toBe("selected");
+    expect(s.says(long)).toBe("take 1");
+  });
+
+  // A folder that cannot be written is one to anybody but the machine's administrator, who can write all.
+  it.skipIf(process.getuid?.() === 0)("for a folder that cannot be written names it and changes nothing", async () => {
+    const s = await studio(ref, unit);
+    await s.attempt({ "a.md": "a 1", "shut/b.md": "b 1" });
+    await s.attempt({ "a.md": "a 2", "shut/b.md": "b 2" });
+    chmodSync(join(s.dir, "shut"), 0o555);
+    try {
+      const reason = await said(s, 1);
+      expect(reason).toContain(`the folder of "shut/b.md" cannot be written`);
+      expect(reason).not.toContain("select it again");
+      expect(s.says("a.md")).toBe("a 2");
+    } finally {
+      chmodSync(join(s.dir, "shut"), 0o755);
+    }
+  });
+
+  it("halfway says which files are of which take, and the takes show the selected one changed", async () => {
+    const s = await studio(ref, unit);
+    await s.attempt({ "a.md": "a 1", "same.md": "the same", "z.md": "z 1" });
+    await s.attempt({ "a.md": "a 2", "b.md": "b 2", "same.md": "the same", "z.md": "z 2" });
+    beside = s.root;
+    const most = looks.most;
+    try {
+      looks.most = 2;
+      // Others move things without end once the first file is in place.
+      moves.when = () => s.says("a.md") === "a 1";
+      moves.left = Infinity;
+      const asked = () => askedThrough({ by: "agent", entry: "a test" }, () => atTheDoors(s.root, () => s.select(1)));
+      const { status, reason } = await asked();
+      expect(status).toBe("blocked");
+      expect(reason).toContain("the files in place are not all of one take: of attempt 2, b.md, z.md; of attempt 1, a.md; the selected take is still attempt 2");
+      expect(reason).toContain("select it again to finish");
+      expect(await s.upstream()).toMatchObject({ selected: { attemptNumber: 2 }, drifted: ["a.md"] });
+      moves.left = 0;
+      expect((await asked()).status).toBe("selected");
+      expect((await s.upstream()).drifted).toEqual([]);
+    } finally {
+      looks.most = most;
+      moves.left = 0;
+      moves.when = () => true;
+    }
   });
 
   it("for what is moved beside it says to select it again, which finishes it", async () => {

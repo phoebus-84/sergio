@@ -124,7 +124,7 @@
       "required": ["change", "path", "kind", "previous", "origin"],
       "description": "`file-changed` (ADR-0070, #229): a file or a folder of the unit was changed, through the gateway's file routes of the level that is the unit's folder or by a tool that made it (ADR-0088). Or the agent changed a file of it by itself in a turn, found when the turn ended (ADR-0090): `origin` is `agent`, and the line's `correlationId` the turn's id, which all its lines share. Paths are relative to the unit's folder and forward-slashed.",
       "properties": {
-        "change": { "enum": ["created", "written", "uploaded", "moved", "deleted", "restored", "kept"], "description": "`kept` (ADR-0106): a content a run made for the file, one of several results, was put among its kept versions and not in place: no file changed, and `revision` is the content's." },
+        "change": { "enum": ["created", "written", "uploaded", "moved", "deleted", "restored", "kept"], "description": "`kept` (ADR-0106): a content a run made for the file, one of several results, was put among its kept versions and not in place: no file changed, and `revision` is the content's. Or what somebody had changed of a take's file, kept before its stage is performed again: `previous` is then the id it is kept under." },
         "path": { "type": "string", "minLength": 1, "description": "The file or folder changed; for a move, where it was." },
         "kind": { "enum": ["file", "directory"] },
         "to": { "type": "string", "minLength": 1, "description": "Where it was moved to; only on `moved`." },

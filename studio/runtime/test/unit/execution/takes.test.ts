@@ -243,8 +243,9 @@ describe("ExecutionService.select", () => {
 
     const before = (await journal(dir)).length;
     const out = await svc.select(REF, "review-chain", "upstream", { attemptNumber: 1, principal: "agent" });
-    expect(out.ok && out.value.reason).toMatch(/already selected; its files are in place/);
-    expect((await journal(dir)).length).toBe(before);
+    expect(out.ok && out.value.reason).toMatch(/already selected; its files are in place; artifacts\/upstream\.md had been changed/);
+    // Nothing of the take: only what the edit was kept as.
+    expect((await journal(dir)).slice(before).map(({ type }) => type)).toEqual(["file-changed"]);
     expect(await read(dir, "artifacts/upstream.md")).toBe("take 1");
   });
 
@@ -393,8 +394,9 @@ describe("a take put in place", () => {
       const kept = join(dir, candidatePath("brief", 1, "away/new.md"));
       await mkdir(join(kept, ".."), { recursive: true });
       await writeFile(kept, "mine");
-      await expect(materialize(dir, "brief", 1, [{ path: "away/new.md", sha256: "x" }])).rejects.toThrow(/symbolic link/);
-      await expect(removeDisplaced(dir, [], ["away/old.md"])).rejects.toThrow(/symbolic link/);
+      const by = { ref: REF, origin: "agent", known: [] } as const;
+      await expect(materialize(dir, "brief", 1, [{ path: "away/new.md", sha256: "x" }], [], by)).rejects.toThrow(/symbolic link/);
+      expect(String((await removeDisplaced(dir, [], ["away/old.md"], by)).stuck[0]?.error)).toMatch(/symbolic link/);
       expect(await readdir(outside)).toEqual(["old.md"]);
     } finally {
       for (const each of [dir, outside]) await rm(each, { recursive: true, force: true });

@@ -2,6 +2,7 @@
 // stops it from being put there later (contracts doors.mjs `inOneGo`).
 
 import { afterAll, expect, it } from "vitest";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -22,9 +23,14 @@ const make = () => {
   return root;
 };
 
+const BY = {
+  ref: { channel: "chan", series: "s", episode: "e" }, origin: "agent" as const,
+  known: [["artifacts/old.md", "displaced"], ["artifacts/brief.md", "before"]].map(([path, says]) => [{ path: path!, sha256: createHash("sha256").update(says!).digest("hex") }]),
+};
+
 it.each<[string, (root: string) => Promise<unknown>]>([
-  ["put in place", (root) => materialize(dir(root), "brief", 1, [{ path: "artifacts/brief.md", sha256: "x" }] as never)],
-  ["one it displaces, removed", (root) => removeDisplaced(dir(root), [], ["artifacts/old.md"])],
+  ["put in place", (root) => materialize(dir(root), "brief", 1, [{ path: "artifacts/brief.md", sha256: "x" }] as never, [], BY)],
+  ["one it displaces, removed", (root) => removeDisplaced(dir(root), [], ["artifacts/old.md"], BY).then(({ stuck }) => { if (stuck[0]) throw stuck[0].error; })],
 ])("%s", async (_what, run) => {
   expect(await refusedBeside({ make, run })).toEqual({ code: "FILE_BUSY", left: [], again: null });
   expect(existsSync(join(dir(roots.at(-1)!), "artifacts/old.md"))).toBe(!_what.startsWith("one"));
