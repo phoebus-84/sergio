@@ -271,6 +271,7 @@ const RECORD_NAMES: Record<RecordHit["record"], string> = {
   requests: "in the folder of the keys of the requests that started work here",
   "media-copies": "in the folder of what is measured of the files and of their light copies",
   "cut-history": "in the folder of the cuts that a unit's cut replaced, which an undo puts back",
+  sections: "in the folder where what each file of an episode's sections was made from is recorded",
 };
 
 /** What a person can do instead, where there is something: said after the refusal. */

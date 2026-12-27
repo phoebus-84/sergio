@@ -130,6 +130,8 @@ describe("the engine's records, refused to the file routes (#264)", () => {
       expect(engineRecordAt([".cut", "history", "3.json"])).toBe("cut-history");
       expect(engineRecordAt(["scenes", "010", ".cut", "history"])).toBe("cut-history");
       expect(engineRecordAt([".cache", "media", "ab", "proxy.mp4"])).toBe("media-copies");
+      expect(engineRecordAt([".cut", "sections", "opening~0123456789abcdef.json"])).toBe("sections");
+      expect(engineRecordAt(["output", "sections", "opening.mp4"])).toBeNull();
       expect(engineRecordAt([".cut", "pieces", "3.mp4"])).toBeNull();
       expect(engineRecordAt([".cache", "previews", "3.jpg"])).toBeNull();
       expect(engineRecordAt(["journal", "notes.md"])).toBeNull();
