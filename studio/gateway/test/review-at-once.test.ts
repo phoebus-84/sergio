@@ -175,6 +175,29 @@ it("a thread removed among the replies: those answered after it 404, it is not m
   }
 });
 
+it("each change moves when the thread was changed, and one refused changes and says nothing", async () => {
+  kept(DIR, "stamped");
+  const thread = `${UNIT}/reviews/stamped`;
+  for (const [method, tail, body] of [["POST", "/messages", { body: "b" }], ["PATCH", "/messages/msg-first", { status: "acknowledged" }], ["PATCH", "/resolve", undefined]] as const) {
+    // As it was long ago.
+    writeFileSync(fileOf(DIR, "stamped"), JSON.stringify({ ...onDisk(DIR, "stamped"), updatedAt: "2026-01-01T00:00:00.000Z" }));
+    const { body: answer } = await ask(method, `${thread}${tail}`, body);
+    const { updatedAt } = onDisk(DIR, "stamped");
+    expect(updatedAt > "2026-01-01T00:00:00.000Z", `${method} ${tail}`).toBe(true);
+    expect((answer.thread ?? answer).updatedAt).toBe(updatedAt);
+  }
+  const theirs = onDisk(DIR, "stamped");
+  writeFileSync(fileOf(DIR, "stamped"), JSON.stringify({ ...theirs, messages: [{ ...theirs.messages[0], author: "pi" }] }));
+  const before = readFileSync(fileOf(DIR, "stamped"), "utf-8");
+  heard = [];
+  expect((await ask("PATCH", `${thread}/messages/msg-first`, { body: "Other words.", status: "open" })).status).toBe(403);
+  expect((await ask("PATCH", `${thread}/messages/none`, { status: "open" })).status).toBe(404);
+  expect((await ask("PATCH", `${UNIT}/reviews/none/resolve`)).status).toBe(404);
+  expect((await ask("PATCH", `${UNIT}/reviews/none/messages/msg-first`, { status: "open" })).status).toBe(404);
+  expect(readFileSync(fileOf(DIR, "stamped"), "utf-8")).toBe(before);
+  expect(heard).toEqual([]);
+});
+
 it("a thread opened on a unit removed meanwhile is refused 404, and the unit is not made again", async () => {
   const unit = (n: number) => join(root, "harbour/series/boats/episodes", `leaving-${n}`);
   const answers: { status: number; body: { error?: string } }[] = [];
