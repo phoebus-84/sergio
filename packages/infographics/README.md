@@ -64,4 +64,7 @@ is drawn as it was once it says them: `bun run doctor` lists the specs of your l
 with the field each scene lacks. The words are in the video already rendered from the spec, and in
 `git show v0.11.0:packages/infographics/src/InfographicVideo.tsx`.
 
+In `badges`, keep the tag where a column's first item has one: that is what was drawn. So
+`["THEIRS", "OURS"]` where neither has, and `["its tag", "OURS"]` where only the first has.
+
 See `src/schema.ts` for the canonical runtime validation.
