@@ -28,6 +28,9 @@
 // what is under it, so a move changes it too: the agent's is refused where a level
 // with a budget of its own would go, or where a unit would be held to another than
 // it is, or to none (`refusedByBudget`).
+// So is a review thread (ADR-0080), `reviews/<id>.json` of a unit: it holds what a
+// person said, and the review routes alone tell who says what. A unit renamed or
+// deleted whole takes its own with it; the agent answers by those routes.
 // So are the prices a person writes in the library's `.render`, where a link
 // has a level's route reach them.
 // Which file a change is of is told by where it is, not by how it is named: the
@@ -44,7 +47,7 @@ import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { agentModeOfFiles } from "@studio/contracts/src/agent-mode.mjs";
 import { EPISODES_CONTAINER, SCENES_CONTAINER, SERIES_CONTAINER, SHOTS_CONTAINER, channelPath, isLevelName, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
-import { REVISIONS_DIR, guardedName } from "@studio/contracts/src/engine-records.mjs";
+import { REVIEWS_DIR, REVISIONS_DIR, guardedName, isThreadName, isThreadPlace } from "@studio/contracts/src/engine-records.mjs";
 import { REFERENCES_DIR, REFERENCE_SUFFIX } from "@studio/contracts/src/research.mjs";
 import { changedNames, guardedAt, guardedNames, type GuardedLibrary, type Looks } from "@studio/contracts/src/guarded-names.mjs";
 import { refusedToMake } from "@studio/contracts/src/doors.mjs";
@@ -192,6 +195,12 @@ function isReferenceRecord(root: string, place: string): boolean {
   return parts !== null && parts.length > 2 && namesReference(parts.at(-1)!) && guardedName(parts.at(-2)!) === REFERENCES_DIR;
 }
 
+/** Whether `place` is where a unit's review thread is read (ADR-0080). */
+function isThread(root: string, place: string): boolean {
+  const parts = partsOf(root, place);
+  return parts !== null && isThreadPlace(parts, projectKind(root, parts[0]!) === "film");
+}
+
 /**
  * The settings files the mode is read from when `place` is one of them,
  * nearest first, `place` first; null when it is not: a channel's or a
@@ -236,6 +245,7 @@ function modeWith(files: string[], file: string | null, text: string | null): st
 const refusals = {
   "cut-record": (named: string) => `${named} is the record a cut is held to (ADR-0073): it is a person's to change, not the agent's. Nothing was changed`,
   "reference-picture": (named: string) => `${named} is the record of a reference picture, which says whether the picture may be used (ADR-0095): it is a person's to change, not the agent's. The agent keeps one with pva_save_reference_picture. Nothing was changed`,
+  "review-thread": (named: string) => `${named} is a review thread, with what a person said in it (ADR-0080): the file is a person's to change, not the agent's. The agent reads it, and answers the person in the conversation. Nothing was changed`,
   place: (named: string) => `${named} is where the operator's settings are read (ADR-0073): no folder is made there by the agent. Nothing was changed`,
   prices: (named: string) => `${named} is where a person says what is paid (ADR-0115): it is a person's to change, not the agent's. Nothing was changed`,
   settings: (named: string, before: string, after: string) => `${named} would change the operator's agent.mode from ${before} to ${after} (ADR-0073): that is a person's to choose, not the agent's. Nothing was changed`,
@@ -250,6 +260,7 @@ function refusedByName(root: string, change: FileChange, named: string): string 
   const places = placesOf(library, root, change);
   if (places.some((place) => isCutRecord(library, place))) return refusals["cut-record"](named);
   if (places.some((place) => isReferenceRecord(library, place))) return refusals["reference-picture"](named);
+  if (places.some((place) => isThread(library, place))) return refusals["review-thread"](named);
   for (const files of places.map((place) => modeSettingsAt(library, place)).filter((each) => each !== null)) {
     if (change.folder) return refusals.place(named);
     const before = modeWith(files, null, null);
@@ -274,7 +285,7 @@ function refusedByLink(names: GuardedLibrary, change: FileChange, named: string)
   const real = realPathOfSync(path.resolve(change.absolute));
   const settings: string[] = [];
   for (const { record, place } of guardedAt(names, real)) {
-    if (record === "cut-record" || record === "reference-picture" || record === "prices") return refusals[record](named);
+    if (record === "cut-record" || record === "reference-picture" || record === "prices" || record === "review-thread") return refusals[record](named);
     if (record === "settings") settings.push(place);
   }
   for (const place of settings) {
@@ -348,7 +359,7 @@ export async function refusedMove(
       return { path: named(from), message: `${named(from)} would leave ${inLibrary(change.left)} where it is not read as what it is, with a person's file in it that the agent may not change (ADR-0073). Ask the person to set it aside; the agent may rename it, or move it to another place of the same kind. Nothing was changed` };
     }
     const as = change.before || to === null ? named(from) : named(to);
-    if (record === "cut-record" || record === "reference-picture" || record === "prices") return { path: as, message: refusals[record](as) };
+    if (record === "cut-record" || record === "reference-picture" || record === "prices" || record === "review-thread") return { path: as, message: refusals[record](as) };
   }
   // A level that comes or goes has a mode too: that of what it is in, where it has no settings.
   for (const [place, { record }] of [...before.names, ...after.names]) if (record === "settings") settings.add(place);
@@ -447,6 +458,10 @@ export function refuseToAgent(reply: FastifyReply, refusal: OperatorRefusal): Fa
  * away, it leaves a cut with nothing to compare; brought into another unit,
  * a cut with a record the agent chose.
  *
+ * A review thread is one unless the unit it is of is renamed, to a unit's place
+ * of the same kind, or deleted, whole: set aside with its folder, or brought from
+ * there, what is said in it could have been changed meanwhile.
+ *
  * A reference picture's record is no change only when its level is renamed:
  * `from` and `to` are both the folder of a series, or of an episode, a scene
  * or a shot, and the record is that level's or one's inside it. It is read
@@ -481,6 +496,16 @@ async function changesOfTree(root: string, from: string, to: string | null): Pro
     const holder = path.dirname(path.dirname(file));
     return levelOf(path.basename(holder) === REVISIONS_DIR ? path.dirname(holder) : holder) !== null;
   };
+  /** Whether the unit whose review thread `file` is goes with it: renamed, or deleted, whole. */
+  const goesWithItsUnit = (file: string): boolean => {
+    const inside = path.relative(path.resolve(from), path.dirname(path.dirname(path.resolve(file))));
+    return (to === null || renamed) && !inside.startsWith("..") && !path.isAbsolute(inside);
+  };
+  /** A review thread where it is, or where it would be. */
+  const isThreadHere = (file: string): boolean =>
+    [file, ...(to === null ? [] : [path.join(to, path.relative(from, file))])]
+      // Asked of the disk only where the names say it may be one: a unit holds many files.
+      .some((each) => isThreadName(path.basename(each)) && guardedName(path.basename(path.dirname(entryAt(each)))) === REVIEWS_DIR && isThread(library, entryAt(each)));
   const stat = await fs.lstat(from).catch(() => null);
   if (!stat) return changes;
   if (!stat.isDirectory()) {
@@ -497,6 +522,9 @@ async function changesOfTree(root: string, from: string, to: string | null): Pro
       else if (guardedName(entry.name) === SETTINGS) await add(file);
       else if (namesReference(entry.name)) {
         if (!travelsWithItsLevel(file)) await add(file);
+      }
+      else if (isThreadHere(file)) {
+        if (!goesWithItsUnit(file)) await add(file);
       }
       else if (guardedName(entry.name) === path.basename(CUT_RECORD_PATH) && !travelsWithItsUnit(file)) await add(file);
     }

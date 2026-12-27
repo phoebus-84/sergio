@@ -70,6 +70,8 @@ export declare function buildTakeSelection(input: {
   episode: string;
   previous?: number | null;
   at?: string;
+  /** Files the attempt named that were left as they were: a person's, or the engine's records. */
+  left?: readonly string[];
 }): TakeSelection;
 
 export declare function deriveTakes(
