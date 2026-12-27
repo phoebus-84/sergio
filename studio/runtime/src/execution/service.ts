@@ -40,7 +40,7 @@ import { FileLock } from "../ports/file-lock.js";
 import { currentRetryGrant, retryBinding } from "./retry-grant.js";
 import { declaredOutputsProblem } from "./declared-outputs.js";
 import { provenBy } from "./pairings.js";
-import { REVIEW_SATISFIED_BY } from "./journal-review-gate.js";
+import { acceptanceOf, REVIEW_SATISFIED_BY } from "./journal-review-gate.js";
 import { decisionTime, isSpecSentBack, journalLines, personsRejection } from "@studio/contracts/src/spec-hold.mjs";
 import { attemptDecided, SPEC_STAGE, specHold, specUnderReview, type SpecHold } from "./spec-hold.js";
 import { stalenessOf } from "./staleness-report.js";
@@ -51,7 +51,7 @@ import type {
   EpisodeRef, EpisodeStatus, ExecutionError, ExecutionServiceOptions, StageStatusReport,
   StageState, CompleteInput, DispatchContext, StageOutcome, ReviewVerdict, ReviewInput, Principal, ReviewContext,
   OutcomeStatus, SelectInput, EpisodeTakes, StageTakesReport, StageReasonCode, ClaimKind, ClaimOptions,
-  StageEvidenceVerdict, StageReviewReport,
+  StageAcceptance, StageEvidenceVerdict, StageReviewReport,
 } from "./types.js";
 
 /** Why a stage may not run: the sentence, and its code (#218). */
@@ -285,6 +285,10 @@ async function reviewOfNow(
   return reviewOfTake(take.attemptNumber, files);
 }
 
+/** Who accepts a stage: what its manifest asks, or a person for a spec one of them sent back, whatever it asks (ADR-0107). */
+const acceptedNow = (stage: ResolvedStage, hold: SpecHold | null): StageAcceptance =>
+  hold && stage.definition.id === SPEC_STAGE ? { by: "person" } : acceptanceOf(stage.definition.gates.review);
+
 export class ExecutionService {
   constructor(private readonly options: ExecutionServiceOptions) {}
 
@@ -321,6 +325,7 @@ export class ExecutionService {
         dependenciesMet: dependsOn.every((d) => of(d).state === "completed"),
         state: verdict.state,
         stateReason: verdict.reason,
+        acceptance: this.options.stageEvidence!.acceptance?.({ stageId: id, episodeDir }) ?? { by: "files" },
         dependsOn,
         produces: (stage.definition.produces ?? []).map((artifact) => artifact.label),
       };
@@ -351,6 +356,8 @@ export class ExecutionService {
         ? await this.reviewOfFiles(ref, stage, stages.map((s) => s.definition.id), episodeDir, paths, events.value)
         : { state: "invalid" as const, files: [], reason: events.error.message };
       report.review = review;
+      // Nobody asked and nobody decided: its files alone complete it.
+      if (sentBack || review.state !== "unreviewed") report.acceptance = acceptedNow(stage, sentBack);
       // Said whatever the files show of the spec: one sent back, then half rewritten, holds all the same.
       if (sentBack) report.hold = sentBack;
       if (report.state !== "completed" || (!sentBack && (review.state === "unreviewed" || review.state === "approved"))) continue;
@@ -770,6 +777,7 @@ export class ExecutionService {
         ...(stateReason ? { stateReason } : {}),
         ...(stateReason && stateReasonCode ? { stateReasonCode } : {}),
         ...(stage.definition.gates.autopilot ? {} : { attended: true as const }),
+        acceptance: acceptedNow(stage, hold),
         ...(claimKind ? { claimKind } : {}),
         ...(reviewOf ? { reviewOf } : {}),
         ...(take ? {

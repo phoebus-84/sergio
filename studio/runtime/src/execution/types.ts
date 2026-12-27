@@ -389,6 +389,22 @@ export type StageReasonCode =
  */
 export type ClaimKind = "first" | "retry" | "rerun";
 
+/**
+ * Who accepts what a stage makes (ADR-0126): said before it runs, while it
+ * waits and after, beside `attended`, which is who may do it.
+ *
+ * - `nobody`: it is done when its work is done.
+ * - `person`: only a decision signed by a person accepts it.
+ * - `agent`: the agent's own approval is enough, and a person's counts too.
+ * - `rule`: a check the engine runs, by its name.
+ * - `files`: the stage follows the unit's files, and no gate is on it.
+ * - `unknown`: the engine cannot say: the manifest asks for a review no
+ *   approval satisfies, or what names the rule cannot be read.
+ */
+export type StageAcceptance =
+  | { by: "nobody" | "person" | "agent" | "files" | "unknown" }
+  | { by: "rule"; rule: string };
+
 /** One stage's place in the episode, as the journal records it. */
 export interface StageStatusReport {
   stageId: string;
@@ -433,6 +449,8 @@ export interface StageStatusReport {
    * has to take it, whoever asks (#218). Absent otherwise.
    */
   attended?: true;
+  /** Who accepts what it makes, whatever its state (ADR-0126). */
+  acceptance: StageAcceptance;
   /**
    * What a claim of this stage would be if it were taken (#235): `first`,
    * `retry` (it failed, or its claim lapsed) or `rerun` (it completed, waits
@@ -678,6 +696,13 @@ export interface StageEvidence {
    * null for one that has none, or whose review is a file of its own.
    */
   reviewed?(stageId: string): string[] | null;
+  /**
+   * What accepts a stage as `stages` reads it (ADR-0126), whatever its state
+   * now. Absent, nothing but its files. A stage of `reviewed` is a person's,
+   * or the agent's, by its manifest, once somebody asked for its review or
+   * decided on it: the service says so.
+   */
+  acceptance?(input: { stageId: string; episodeDir: string }): StageAcceptance;
 }
 
 export interface ExecutionServiceOptions {
