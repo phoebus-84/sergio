@@ -3,10 +3,12 @@
 // takes it away, as any other of its files (#435). And a selection that could
 // not be finished says what is in the way, and whose files are in place.
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { askedThrough, atTheDoors, looks } from "@studio/contracts/src/doors.mjs";
+import { movesBeside } from "../../../../contracts/scripts/lib/moves-beside.mjs";
 import { ExecutionService } from "../../../src/execution/service.js";
 import { JournalReviewGate } from "../../../src/execution/journal-review-gate.js";
 import { ok } from "../../../src/result.js";
@@ -16,7 +18,12 @@ const KEY = "operator-key-for-tests";
 const roots: string[] = [];
 afterEach(() => roots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true })));
 
-type Ref = { channel: string; series: string; episode: string };
+// Before the first look at a library: what answers them is kept for all. None is told of but where a test says.
+let beside = "";
+const moves = movesBeside(() => beside);
+afterAll(() => moves.end());
+
+interface Ref { channel: string; series: string; episode: string }
 const UNITS: [what: string, ref: Ref, dir: string][] = [
   ["a series' episode", { channel: "harbour", series: "boats", episode: "one" }, "harbour/series/boats/episodes/one"],
   ["a film's shot", { channel: "tide", series: "shore", episode: "close" }, "tide/scenes/shore/shots/close"],
@@ -93,3 +100,82 @@ describe.each(UNITS)("a file directly in the folder of %s", (_what, ref, unit) =
   });
 });
 
+describe.each(UNITS.slice(0, 2))("a selection that could not be finished, in %s", (_what, ref, unit) => {
+  const said = async (s: Awaited<ReturnType<typeof studio>>, n: number) => {
+    const done = await s.select(n);
+    expect(done.status).toBe("blocked");
+    expect(done.reason).not.toContain(s.root);
+    return done.reason!;
+  };
+
+  it("for a link that leads out names it, leaves the take there whole, and does not say to try again", async () => {
+    const s = await studio(ref, unit);
+    await s.attempt({ "script.md": "take 1", "text/scene.md": "scene 1" });
+    await s.attempt({ "script.md": "take 2" });
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), "takes-in-unit-outside-")));
+    roots.push(outside);
+    rmSync(join(s.dir, "text"), { recursive: true, force: true });
+    symlinkSync(outside, join(s.dir, "text"));
+    const reason = await said(s, 1);
+    expect(reason).toMatch(/"text" escapes its unit through a symbolic link/);
+    expect(reason).not.toContain("select it again");
+    expect(reason).toContain("the files in place are those of attempt 2; the selected take is still attempt 2");
+    expect(s.says("script.md")).toBe("take 2");
+    // What was in the way gone, it is chosen.
+    rmSync(join(s.dir, "text"));
+    expect((await s.select(1)).status).toBe("selected");
+    expect([s.says("script.md"), s.says("text/scene.md")]).toEqual(["take 1", "scene 1"]);
+  });
+
+  it.each([1, 2])("for a folder where a file of attempt %i goes, or is, names it and changes nothing", async (n) => {
+    const s = await studio(ref, unit);
+    await s.attempt({ "script.md": "take 1", "one.md": "1" });
+    await s.attempt({ "script.md": "take 2", "two.md": "2" });
+    const at = n === 1 ? "one.md" : "two.md";
+    rmSync(join(s.dir, at), { force: true });
+    s.write(`${at}/mine.md`, "a person's");
+    const reason = await said(s, 1);
+    expect(reason).toContain(`a folder is at "${at}"`);
+    expect(reason).not.toContain("select it again");
+    expect([s.says("script.md"), s.says(`${at}/mine.md`)]).toEqual(["take 2", "a person's"]);
+  });
+
+  it("halfway says which files are of which take, and the takes show the selected one changed", async () => {
+    const s = await studio(ref, unit);
+    await s.attempt({ "a.md": "a 1", "same.md": "the same", "z/late.md": "late" });
+    await s.attempt({ "a.md": "a 2", "b.md": "b 2", "same.md": "the same" });
+    rmSync(join(s.dir, "z"), { recursive: true, force: true });
+    s.write("z", "a file where the folder goes");
+    const reason = await said(s, 1);
+    expect(reason).toContain("the files in place are not all of one take: of attempt 2, b.md, z/late.md (not there); of attempt 1, a.md; the selected take is still attempt 2");
+    expect(reason).not.toContain("select it again");
+    expect([s.says("a.md"), s.says("b.md")]).toEqual(["a 1", "b 2"]);
+    expect(await s.upstream()).toMatchObject({ selected: { attemptNumber: 2 }, drifted: ["a.md"] });
+    rmSync(join(s.dir, "z"));
+    expect((await s.select(1)).status).toBe("selected");
+    expect((await s.upstream()).drifted).toEqual([]);
+  });
+
+  it("for what is moved beside it says to select it again, which finishes it", async () => {
+    const s = await studio(ref, unit);
+    await s.attempt({ "script.md": "take 1" });
+    await s.attempt({ "script.md": "take 2" });
+    beside = s.root;
+    const most = looks.most;
+    try {
+      looks.most = 2;
+      moves.left = Infinity;
+      const asked = (n: number) => askedThrough({ by: "agent", entry: "a test" }, () => atTheDoors(s.root, () => s.select(n)));
+      const refused = await asked(1);
+      expect(refused.status).toBe("blocked");
+      expect(refused.reason).toContain("select it again to finish");
+      expect(refused.reason).toContain("the files in place are those of attempt 2");
+      moves.left = 0;
+      expect((await asked(1)).status).toBe("selected");
+      expect(s.says("script.md")).toBe("take 1");
+    } finally {
+      looks.most = most;
+      moves.left = 0;
+    }
+  });
+});

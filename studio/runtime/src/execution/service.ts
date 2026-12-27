@@ -26,7 +26,7 @@ import { signReceipt, planHashOf, verifyReceipt } from "@studio/contracts/src/re
 import { deriveTakes, buildTakeSelection } from "@studio/contracts/src/takes.mjs";
 import { realPlaceWithin } from "@studio/contracts/src/path-guard.mjs";
 import type { ArtifactHash, GateReview } from "@studio/contracts/src/gate-review.mjs";
-import { expandOutputs, preserveCandidate, verifyCandidate, materialize, removeDisplaced, notAStages, leftAsTheyWere, pathsOf, driftOf, quickDriftOf, currentFilesOf, type Left } from "./takes.js";
+import { expandOutputs, preserveCandidate, verifyCandidate, materialize, removeDisplaced, notAStages, leftAsTheyWere, pathsOf, driftOf, quickDriftOf, currentFilesOf, whoseInPlace, whyNotInPlace, type Left } from "./takes.js";
 import { resolvePipeline } from "../pipeline/resolver.js";
 import { createDefaultLoader } from "../pipeline/fs-loader.js";
 import type { ResolvedPipeline, ResolvedStage } from "../pipeline/types.js";
@@ -2451,6 +2451,9 @@ export class ExecutionService {
         if (bad) return blocked(`attempt ${candidate.attemptNumber} of "${stageId}" cannot be selected: ${bad}`);
 
         const displaced = !same && current?.outputs ? current.paths : [];
+        // Whose files are there, and which take the record still has: nothing was written in it.
+        const whereItStands = async () =>
+          `Now ${await whoseInPlace(episodeDir, { attemptNumber: candidate.attemptNumber, outputs: chosen }, current).catch(() => "which take's files are in place could not be read")}; the selected take is still ${describe(currentNumber)}`;
         let left: Left[];
         try {
           const others = await materialize(episodeDir, stageId, candidate.attemptNumber, chosen, displaced);
@@ -2458,7 +2461,7 @@ export class ExecutionService {
         } catch (e) {
           return blocked(
             `attempt ${candidate.attemptNumber} of "${stageId}" could not be put in place: ` +
-            `${e instanceof Error ? e.message : String(e)}; select it again to finish`,
+            `${whyNotInPlace(episodeDir, e)}. ${await whereItStands()}`,
           );
         }
         const paths = chosen.map((o) => o.path);
@@ -2493,7 +2496,7 @@ export class ExecutionService {
               note = "; the previous take has no kept copy to put back, so the files now differ from the record";
             }
           }
-          return blocked(`the selection of attempt ${candidate.attemptNumber} for "${stageId}" could not be written to the journal${note}`);
+          return blocked(`the selection of attempt ${candidate.attemptNumber} for "${stageId}" could not be written to the journal${note}. ${await whereItStands()}`);
         }
         changed = !same;
 

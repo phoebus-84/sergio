@@ -11,13 +11,14 @@
 // checked to stay inside the episode before it is read or written.
 // ---------------------------------------------------------------------------
 
-import { createReadStream } from "node:fs";
+import { createReadStream, lstatSync } from "node:fs";
 import { chmod, copyFile, mkdir, readdir, rename, rm, stat, constants } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import * as path from "node:path";
 import { candidatePath } from "@studio/contracts/src/takes.mjs";
 import type { ArtifactHash } from "@studio/contracts/src/gate-review.mjs";
-import { heldFiles, inOneGo } from "@studio/contracts/src/doors.mjs";
+import { LibraryGone, heldFiles, inOneGo, isRefusal, reasonOf } from "@studio/contracts/src/doors.mjs";
+import { FilesBusyError } from "@studio/contracts/src/file-locks.mjs";
 import { putMade, takeAway } from "@studio/contracts/src/guarded-write.mjs";
 import { whereUnitIs } from "@studio/contracts/src/unit-outputs.mjs";
 import { writePlaceSync } from "@studio/contracts/src/write-place.mjs";
@@ -178,11 +179,18 @@ export async function verifyCandidate(
  * What is not a stage's (`notAStages`) is neither written nor removed: a take
  * recorded before this was so may name it. A render that a golden reference
  * names is written as any file, and not removed. Answers which were left.
+ *
+ * The place of every file is asked for before the first is touched: a take
+ * that cannot be put in place whole leaves the one there as it was.
  */
 export async function materialize(
   episodeDir: string, stageId: string, attemptNumber: number, outputs: ArtifactHash[], displaced: string[] = [],
 ): Promise<Left[]> {
   const left = await notAStages(episodeDir, outputs.map((o) => o.path));
+  const going = onlyIn(displaced, outputs.map((o) => o.path));
+  const touched = [...outputs.map((o) => o.path), ...going];
+  const staying = pathsOf([...left, ...await notAStages(episodeDir, going, { golden: true })]);
+  for (const relative of touched) if (!staying.includes(relative)) refuseFolderAt(insideToWrite(episodeDir, relative), relative);
   for (const { path: relative } of outputs) {
     if (left.some((file) => file.path === relative)) continue;
     const destination = insideToWrite(episodeDir, relative);
@@ -201,6 +209,21 @@ export async function materialize(
   return [...left, ...await removeDisplaced(episodeDir, outputs.map((o) => o.path), displaced)];
 }
 
+/** Throw where a folder is at the place of a take's file: it is not replaced, nor taken away, as a file is. */
+function refuseFolderAt(file: string, relative: string): void {
+  let folder = false;
+  try {
+    folder = lstatSync(file).isDirectory();
+  } catch { /* nothing there, or nothing that can be looked at: the write answers it */ }
+  if (folder) throw new Error(`a folder is at "${relative}", where the take has a file`);
+}
+
+/** The files of a displaced take that the incoming one does not have. */
+function onlyIn(displaced: string[], incoming: string[]): string[] {
+  const keep = new Set(incoming.map((p) => path.normalize(p)));
+  return displaced.filter((relative) => !keep.has(path.normalize(relative)));
+}
+
 /**
  * Remove the files of a displaced take that the incoming take does not have.
  *
@@ -211,8 +234,7 @@ export async function materialize(
  * not a stage's stays, and is answered.
  */
 export async function removeDisplaced(episodeDir: string, incoming: string[], displaced: string[]): Promise<Left[]> {
-  const keep = new Set(incoming.map((p) => path.normalize(p)));
-  const going = displaced.filter((relative) => !keep.has(path.normalize(relative)));
+  const going = onlyIn(displaced, incoming);
   const left = await notAStages(episodeDir, going, { golden: true });
   for (const relative of going) {
     if (left.some((file) => file.path === relative)) continue;
@@ -220,6 +242,51 @@ export async function removeDisplaced(episodeDir: string, incoming: string[], di
     await inOneGo(whereUnitIs(episodeDir).root, () => takeAway(file));
   }
   return left;
+}
+
+/** The system's errors that pass by themselves. */
+const PASSING = new Set(["EAGAIN", "EBUSY", "EMFILE", "ENFILE", "ETXTBSY"]);
+
+/** Why a take could not be put in place, and whether choosing it again, with nothing else done, can finish it. */
+export function whyNotInPlace(episodeDir: string, error: unknown): string {
+  const passes = (error instanceof FilesBusyError && !(error instanceof LibraryGone)) || PASSING.has((error as NodeJS.ErrnoException | null)?.code ?? "");
+  const said = error instanceof Error ? error.message : String(error);
+  // A path is said as the unit has it. That nothing was changed is not known here: `whoseInPlace` looks.
+  const why = (isRefusal(error) && !(error instanceof LibraryGone) ? reasonOf(said) : said).replaceAll(`${path.resolve(episodeDir)}${path.sep}`, "");
+  return passes ? `${why}; select it again to finish` : `${why}; selecting it again answers the same until that is mended`;
+}
+
+/** Up to five files by name, and how many more. */
+const some = (files: readonly string[]): string => (files.length <= 5 ? files.join(", ") : `${files.slice(0, 5).join(", ")} and ${files.length - 5} more`);
+
+/**
+ * Said after a selection that failed: which take's files are in place, by
+ * their bytes. `chosen` is the take that was to be put there, `before` the
+ * one that is still the stage's by the record, when another. A file that both
+ * have the same is not named, nor one that is no stage's (`notAStages`).
+ */
+export async function whoseInPlace(
+  episodeDir: string, chosen: { attemptNumber: number; outputs: ArtifactHash[] }, before: { attemptNumber: number; outputs: ArtifactHash[] | null } | null,
+): Promise<string> {
+  const takes = [...(before?.outputs && before.attemptNumber !== chosen.attemptNumber ? [before] : []), chosen]
+    .map(({ attemptNumber, outputs }) => ({ attemptNumber, has: new Map(outputs!.map((o) => [o.path, o.sha256])) }));
+  const named = [...new Set(takes.flatMap(({ has }) => [...has.keys()]))].sort();
+  const persons = pathsOf(await notAStages(episodeDir, named));
+  const files = named.filter((file) => !persons.includes(file));
+  /** What is there: its hash, undefined for nothing, null for what cannot be read as a file. */
+  const there = new Map<string, string | null | undefined>();
+  for (const file of files) {
+    there.set(file, await digestFile(inside(episodeDir, file)).catch((error: NodeJS.ErrnoException) => (error.code === "ENOENT" || error.code === "ENOTDIR" ? undefined : null)));
+  }
+  const isOf = (file: string, take: (typeof takes)[number]) => there.get(file) === take.has.get(file);
+  const whole = takes.find((take) => files.every((file) => isOf(file, take)));
+  if (whole) return `the files in place are those of attempt ${whole.attemptNumber}`;
+  const said = (what: string, of: string[]) => (of.length === 0 ? [] : [`${what}, ${some(of.map((file) => (there.get(file) === undefined ? `${file} (not there)` : file)))}`]);
+  const parts = [
+    ...takes.flatMap((take) => said(`of attempt ${take.attemptNumber}`, files.filter((file) => isOf(file, take) && (takes.length === 1 || !takes.every((each) => isOf(file, each)))))),
+    ...said(takes.length === 1 ? "of something else" : "of neither", files.filter((file) => !takes.some((take) => isOf(file, take)))),
+  ];
+  return `the files in place are not all of one take: ${parts.join("; ")}`;
 }
 
 /**
