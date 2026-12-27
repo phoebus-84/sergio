@@ -19,6 +19,7 @@ import { execFile } from "node:child_process";
 import { copyFile, link, mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { ffmpegOf, ffprobeOf } from "@av/media-input/programs";
 import { auditRender, openSegmentDrawer, type EditTimeline, type LibraryKit, type SegmentDrawer } from "@av/remotion-composer";
 import { checkJoinable, joinSegments } from "@av/remotion-composer/segments";
 
@@ -116,7 +117,7 @@ async function joined(files: string[], pieces: readonly Stretch[], file: string,
 
 /** A piece as the others are: one drawn alone and one cut from a longer run count their time otherwise, and do not join. */
 async function evened(file: string, to: string): Promise<void> {
-  await exec(process.env.FFMPEG_PATH || "ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", file, "-map", "0:v:0", "-c", "copy", "-an", "-video_track_timescale", "90000", "-movflags", "+faststart", to]);
+  await exec(ffmpegOf(), ["-hide_banner", "-loglevel", "error", "-y", "-i", file, "-map", "0:v:0", "-c", "copy", "-an", "-video_track_timescale", "90000", "-movflags", "+faststart", to]);
 }
 
 export interface StretchDrawer {
@@ -127,7 +128,7 @@ export interface StretchDrawer {
 
 /** The video packets of a file, each one frame. */
 export async function framesOf(file: string): Promise<number> {
-  const { stdout } = await exec(process.env.FFPROBE_PATH || "ffprobe", ["-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", file]);
+  const { stdout } = await exec(ffprobeOf(), ["-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", file]);
   return Number(stdout.trim().split(",")[0]);
 }
 

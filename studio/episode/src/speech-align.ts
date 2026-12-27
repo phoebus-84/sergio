@@ -10,7 +10,7 @@
 // ---------------------------------------------------------------------------
 
 import { fileInput } from "@av/media-input";
-import { ffmpegOf, ffprobeOf } from "@av/media-measure";
+import { ffmpegOf, ffprobeOf } from "@av/media-input/programs";
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { mkdtemp, open, rm, type FileHandle } from "node:fs/promises";
@@ -232,8 +232,8 @@ export async function measureSilences(audioPath: string): Promise<{ silences: [n
   let stderr: string;
   let durationSeconds: number;
   try {
-    ({ stderr } = await exec("ffmpeg", ["-hide_banner", "-nostats", ...fileInput(audioPath), "-af", `silencedetect=noise=${SILENCE.noise}:d=${SILENCE.seconds}`, "-f", "null", "-"], { maxBuffer: 16 * 1024 * 1024 }));
-    const { stdout } = await exec("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", ...fileInput(audioPath)]);
+    ({ stderr } = await exec(ffmpegOf(), ["-hide_banner", "-nostats", ...fileInput(audioPath), "-af", `silencedetect=noise=${SILENCE.noise}:d=${SILENCE.seconds}`, "-f", "null", "-"], { maxBuffer: 16 * 1024 * 1024 }));
+    const { stdout } = await exec(ffprobeOf(), ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", ...fileInput(audioPath)]);
     durationSeconds = Number(stdout.trim());
   } catch (error) {
     throw new AlignError("bad-audio", `ffmpeg could not read ${audioPath}: ${(error as Error).message}`);
@@ -424,7 +424,7 @@ const ENERGY_PERCENTILE = 0.95;
 export async function measureEnergy(audioPath: string, durationSeconds: number): Promise<{ rate: number; values: number[] }> {
   let pcm: Buffer;
   try {
-    ({ stdout: pcm } = await exec("ffmpeg", ["-hide_banner", "-loglevel", "error", ...fileInput(audioPath), "-ac", "1", "-ar", String(ENERGY_SAMPLE_RATE), "-f", "s16le", "-"],
+    ({ stdout: pcm } = await exec(ffmpegOf(), ["-hide_banner", "-loglevel", "error", ...fileInput(audioPath), "-ac", "1", "-ar", String(ENERGY_SAMPLE_RATE), "-f", "s16le", "-"],
       { encoding: "buffer", maxBuffer: 1024 * 1024 * 1024 }));
   } catch (error) {
     throw new AlignError("bad-audio", `ffmpeg could not read ${audioPath}: ${(error as Error).message}`);
