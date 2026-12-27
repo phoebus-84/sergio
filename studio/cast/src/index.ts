@@ -5,4 +5,4 @@ export * from "./owners.js";
 export * from "./characters.js";
 export * from "./forms.js";
 export * from "./casting.js";
-export { RecordNotRead, readRecord, type RecordAsked, type RecordRead } from "./record-reader.js";
+export { LONGEST as RECORD_LONGEST, RecordNotRead, readRecord, type NotReadWhy, type RecordAsked, type RecordCost, type RecordOptions, type RecordRead } from "./record-reader.js";

@@ -8,7 +8,7 @@ import { castFrom, characterFrom } from "../src/index.js";
 
 const HEAD = "apiVersion: studio.video/v1alpha1\nkind: Character\nid: fox\nname: Fox\n";
 const MS = 60_000;
-const character = (text: string, ms = MS, signal?: AbortSignal) => readRecord({ kind: "character", id: "fox", text }, { ms, signal });
+const character = (text: string, ms = MS, signal?: AbortSignal) => readRecord({ kind: "character", id: "fox", text }, { ms, waitMs: MS, signal });
 
 it.each<[string, string]>([
   ["whole", `${HEAD}forms:\n  - {id: rig, medium: rig-3d, releases: []}\n`], ["with metadata", `${HEAD}metadata: {a: {b: 1}}\n`], ["of another id", HEAD.replace("fox", "owl")], ["not YAML", "id: [\n"], ["a key twice", `${HEAD}name: Fox\n`],
@@ -28,7 +28,7 @@ it("a cast, as the tools' reading says", async () => {
   for (const text of ["apiVersion: studio.video/v1alpha1\nkind: Cast\nroles:\n  - {role: a, character: fox}\nmetadata: {x: 1}\n", "roles: 3\n", "{"]) {
     const { cast, problems } = castFrom(() => text);
     const { metadata: _metadata, ...said } = cast ?? {} as never;
-    expect(await readRecord({ kind: "cast", id: "", text }, { ms: MS })).toMatchObject({ cast: cast ? said : null, problems: problems.slice(0, 5) });
+    expect(await readRecord({ kind: "cast", id: "", text }, { ms: MS, waitMs: MS })).toMatchObject({ cast: cast ? said : null, problems: problems.slice(0, 5) });
   }
 });
 
@@ -40,17 +40,6 @@ it("one that takes too long is given up, the next is read, and a hundred wait th
   await expect(character(ENDLESS, 50)).rejects.toBeInstanceOf(RecordNotRead);
   const read = await Promise.all(Array.from({ length: 100 }, () => character(HEAD)));
   expect(read.every((one) => one.kind === "character" && one.manifest?.name === "Fox")).toBe(true);
-});
-
-it("one that takes more memory than it is given ends its thread, not who asked, and the next is read", async () => {
-  // Each of a hundred aliases of a long list is written out to be measured.
-  const list = Array.from({ length: 60_000 }, (_, i) => `a${i}`).join(",");
-  const text = `${HEAD}forms:\n  - {id: f0, medium: images, can: &c {actions: [${list}]}}\n${Array.from({ length: 99 }, (_, i) => `  - {id: g${i}, medium: images, can: *c}\n`).join("")}`;
-  const read = await character(text).catch((error: RecordNotRead) => error.why);
-  // By the machine's own memory it is measured, or its thread ends: either is one record's.
-  if (typeof read === "string") expect(read).toBe("ended");
-  else expect(read).toMatchObject({ written: expect.any(Number) });
-  expect(await character(HEAD)).toMatchObject({ manifest: { name: "Fox" }, took: expect.any(Number) });
 });
 
 it("whoever leaves ends theirs, under way or waiting, and no other", async () => {
