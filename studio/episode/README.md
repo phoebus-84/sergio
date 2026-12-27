@@ -13,6 +13,7 @@ adapters both call this package, so a tool and a stage never disagree.
 
 | Module | |
 |---|---|
+| `episode-manifest.ts`, `series-manifest.ts`, `manifest-file.ts` | An episode's own record and its series', read and changed, with how the episode is meant to be made: its own parts, else its series'; a file that cannot be read is said so, never taken as one that says nothing |
 | `narration-manifest.ts` | The canonical `artifacts/narration/narration-manifest.json`: build, measure, validate, write |
 | `scene-images.ts` | Scene images in reading order and their lengths (legacy episodes) |
 | `edit-timeline-builder.ts` | `buildEditTimeline`: the timeline of an episode without a spec |

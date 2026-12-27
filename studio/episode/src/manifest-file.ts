@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
 // A file of a record, read without waiting and without guessing
 // ---------------------------------------------------------------------------
-// An episode's three files are read in the process
+// A series' series.json and an episode's three files are read in the process
 // that serves every other request. What stands at their names may be anything:
 // a pipe that nobody writes to, a file of gigabytes, bytes in another
 // encoding. Each is said as why the file holds nothing, and none is waited
@@ -10,6 +10,7 @@
 // ---------------------------------------------------------------------------
 
 import { parseDocument } from "yaml";
+import { validateApproach } from "@studio/contracts/src/film.mjs";
 import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 
 export type Mapping = Record<string, unknown>;
@@ -79,6 +80,12 @@ export function readFile(file: string, format: "json" | "yaml"): ReadFile {
     if (code === "FILE_TOO_LARGE") return unread((error as Error).message);
     return unread(`it could not be read (${code ?? "error"})`);
   }
+}
+
+/** Where the approach a file gives does not hold, as problems of that file; none when it holds, or gives none. */
+export function approachFlaws<F extends string>(file: F, { value }: ReadFile): { file: F; code: "invalid"; path: string; message: string }[] {
+  if (value?.approach === undefined) return [];
+  return validateApproach(value.approach).map(({ path, message }) => ({ file, code: "invalid", path, message: `${file}: ${path} ${message}` }));
 }
 
 export const jsonText = (value: Mapping): string => `${JSON.stringify(value, null, 2)}\n`;
