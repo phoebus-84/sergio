@@ -72,6 +72,13 @@ describe("which bone plays which part", () => {
   it("says a skeleton with no legs to find is not a two-legged one", () => {
     expect(isBiped(readRoles([{ name: "Root", parent: null, at: [0, 0, 0] }, { name: "Tail", parent: "Root", at: [0, 0, 1] }]))).toBe(false);
   });
+
+  it("asks for the hips and for both bones of both legs: with any one of them not found it is not a two-legged one", () => {
+    expect(isBiped(readRoles(targetBones))).toBe(true);
+    for (const bone of ["Hips", "LeftUpLeg", "LeftLeg", "RightUpLeg", "RightLeg"]) {
+      expect(isBiped(readRoles(targetBones.map((one) => (one.name === bone ? { ...one, name: "Something" } : one)))), bone).toBe(false);
+    }
+  });
 });
 
 describe("the shortest turn between two directions", () => {

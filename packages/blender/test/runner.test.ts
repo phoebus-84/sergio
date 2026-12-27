@@ -45,6 +45,13 @@ test("probe accepts tested version families and rejects unknown ones", async t =
     assert.equal(probe(f.binary).available, supported, version);
   }
 });
+test("a Blender that hangs, deaf to a soft signal, is stopped at the bound, and is said to have hung", { skip: process.platform === "win32" }, async t => {
+  const f = await fixture(t);
+  await writeFile(f.binary, "#!/bin/sh\ntrap '' TERM\nexec sleep 20\n");
+  const from = Date.now();
+  assert.deepEqual(probe(f.binary, 500), { available: false, detail: `${f.binary} hung: it did not say its version in 0.5 s, and was stopped` });
+  assert.ok(Date.now() - from < 20_000, "it was stopped, not waited for");
+});
 test("settings reject invalid ranges, budgets and devices before launch", () => {
   assert.equal(settingsFor().engine, "eevee");
   for (const settings of [{ frameStart: 4, frameEnd: 3 }, { width: 641 }, { fps: NaN },

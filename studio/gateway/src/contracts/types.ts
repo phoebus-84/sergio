@@ -106,6 +106,8 @@ export type { SpaceErrorCode, SpaceFreed, SpaceFreeRequest, UnitSpace } from "@s
 export type { ModelList, ModelProfile, ModelQuery } from "@studio/contracts/bindings/ts/model-profile.ts";
 // The archives a person can search, and how a result's preview is refused (ADR-0109), generated from archives.schema.json.
 export type { ArchiveList, PreviewErrorCode, PreviewReason } from "@studio/contracts/bindings/ts/archives.ts";
+// The characters a level sees, a cast and a film's places (ADR-0120), generated from character-answers.schema.json.
+export type { CastRead, CharacterList, PlaceList } from "@studio/contracts/bindings/ts/character-answers.ts";
 // What a level's research holds (ADR-0095), generated from research.schema.json.
 export type { ResearchReferences, ResearchSources } from "@studio/contracts/bindings/ts/research.ts";
 export type { Origin } from "@studio/contracts/bindings/ts/journal-event.ts";

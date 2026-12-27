@@ -19,6 +19,23 @@ import { CastError, assertSlug, castWritePlace, ownerLabel, type Owner } from ".
 /** Files a desktop leaves behind: not part of what was released. */
 const IGNORED = new Set([".DS_Store", "Thumbs.db", "desktop.ini"]);
 
+/** Whether a name in a release's folder is counted in its tree. */
+export const isReleased = (name: string): boolean => !IGNORED.has(name);
+
+/** The order a folder's names are walked in for its tree. */
+export const inTreeOrder = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/** The tree of files already hashed: each by its path in the folder, forward-slashed, in the order a walk of the folder meets them. */
+export function treeOf(files: readonly { path: string; sha256: string; bytes: number }[]): ReleaseTree {
+  const hash = createHash("sha256");
+  let bytes = 0;
+  for (const file of files) {
+    bytes += file.bytes;
+    hash.update(`${file.sha256}  ${file.path}\n`);
+  }
+  return { sha256: hash.digest("hex"), files: files.length, bytes };
+}
+
 /** sha256 of a file, read in pieces: a rig or a clip is too large to hold at once. */
 export function fileSha256(file: string): string {
   const hash = createHash("sha256");
@@ -42,8 +59,8 @@ export function fileSha256(file: string): string {
 export function hashTree(dir: string): ReleaseTree {
   const files: string[] = [];
   const walk = (folder: string): void => {
-    for (const entry of readdirSync(folder, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
-      if (IGNORED.has(entry.name)) continue;
+    for (const entry of readdirSync(folder, { withFileTypes: true }).sort((a, b) => inTreeOrder(a.name, b.name))) {
+      if (!isReleased(entry.name)) continue;
       const path = join(folder, entry.name);
       // A link is followed: what a release shows is what it points at.
       const info = statSync(path);
@@ -53,13 +70,7 @@ export function hashTree(dir: string): ReleaseTree {
   };
   walk(dir);
   if (files.length === 0) throw new CastError(`${dir} holds no file: there is nothing to release`, "empty-release");
-  const hash = createHash("sha256");
-  let bytes = 0;
-  for (const file of files) {
-    bytes += statSync(file).size;
-    hash.update(`${fileSha256(file)}  ${relative(dir, file).split(sep).join(posix.sep)}\n`);
-  }
-  return { sha256: hash.digest("hex"), files: files.length, bytes };
+  return treeOf(files.map((file) => ({ path: relative(dir, file).split(sep).join(posix.sep), sha256: fileSha256(file), bytes: statSync(file).size })));
 }
 
 export interface ReleaseFormInput {
@@ -117,6 +128,9 @@ export function releaseForm(root: string, owner: Owner, id: string, input: Relea
 
 export type ReleaseState = "as-released" | "changed" | "missing";
 
+/** What a tree is beside the one a release recorded. */
+export const stateOfTree = (tree: ReleaseTree, release: FormRelease): ReleaseState => (tree.sha256 === release.tree.sha256 ? "as-released" : "changed");
+
 /** Whether a release's folder is still what was recorded. Reads every file of it. */
 export function verifyRelease(characterDirectory: string, release: FormRelease): { state: ReleaseState; tree: ReleaseTree | null } {
   const folder = join(characterDirectory, ...release.path.split("/"));
@@ -127,7 +141,7 @@ export function verifyRelease(characterDirectory: string, release: FormRelease):
   } catch {
     return { state: "missing", tree: null };
   }
-  return { state: tree.sha256 === release.tree.sha256 ? "as-released" : "changed", tree };
+  return { state: stateOfTree(tree, release), tree };
 }
 
 export interface CheckCharacterOptions {

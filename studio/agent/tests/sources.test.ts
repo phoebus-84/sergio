@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,9 @@ import { registerSourceTools } from "../src/source-tools.js";
 import { episodeOf, workspaceOf } from "../src/workspace-target.js";
 import { discoverSkills } from "../src/skills.js";
 import { libraryInstructions } from "../src/context.js";
+
+// Loaded here, not in the first test, whose time it would take.
+beforeAll(async () => { await import("../src/capability-tools.js"); }, 60_000);
 
 /** Channel sources (avg-dcf.2): a folder of free structure, its README the instructions, made with the episode tools. */
 
