@@ -85,7 +85,7 @@ jobs:
           # The Bun package.json's packageManager names, written out: what a
           # release publishes is installed by one Bun, whatever is newest that
           # day (tools/test/package-engine.test.mjs fails when they differ).
-          bun-version: "1.2.0"
+          bun-version: "1.5.0"
 
       # A release is checked by starting the engine. A pull request also makes
       # the first render, as the install is measured: that needs FFmpeg.

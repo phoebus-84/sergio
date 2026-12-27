@@ -17,7 +17,7 @@
 # Matches the CI matrix (actions/setup-node with node-version 22).
 node = "22"
 # Matches "packageManager" in package.json.
-bun = "1.2.0"
+bun = "1.5.0"
 # packages/voice/requirements.txt was compiled with
 # `uv pip compile --python-version 3.12`. This is not a preference.
 python = "3.12"
