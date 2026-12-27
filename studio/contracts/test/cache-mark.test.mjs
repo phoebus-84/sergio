@@ -1,0 +1,152 @@
+// What is kept of an episode's renders is believed because only the engine
+// writes it: what an engine that did not keep others out has left there is
+// taken away once, before it is used, and never by who only reads (ADR-0117).
+
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, promises as fs, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import * as path from "node:path";
+import { test } from "node:test";
+import { CACHE_GUARD, CACHE_MARK_PATH, isCacheMarked, MARKED_FOLDERS, markCache } from "../src/cache-mark.mjs";
+
+const MODULE = new URL("../src/cache-mark.mjs", import.meta.url).href;
+
+/** A library with an episode in it, each folder with a file and a folder in it, and beside them what is someone's. */
+async function unit(t, files = 1) {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "cache-mark-")));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const dir = path.join(root, "lessons/series/physics/episodes/tides");
+  const put = async (name, text = "planted") => {
+    await fs.mkdir(path.dirname(path.join(dir, name)), { recursive: true });
+    await fs.writeFile(path.join(dir, name), text);
+  };
+  for (const folder of MARKED_FOLDERS) {
+    for (let i = 0; i < files; i += 1) await put(`${folder}/${i}.mp4`);
+    await put(`${folder}/deeper/still.png`);
+  }
+  for (const name of [".cache/remotion/notes.txt", ".cache/turns/a.json", ".cut/history/1.json", "output/sections/opening.mp4", "journal/events.jsonl", ".locks/YnVkZ2V0.lock"]) await put(name, "kept");
+  const read = async () => (await fs.readdir(dir, { recursive: true, withFileTypes: true })).filter((one) => !one.isDirectory()).map((one) => path.relative(dir, path.join(one.parentPath, one.name)).split(path.sep).join("/")).sort();
+  return { root, dir, put, read, mark: path.join(dir, CACHE_MARK_PATH) };
+}
+const KEPT = [".cache/remotion/notes.txt", ".cache/turns/a.json", ".cut/history/1.json", ".locks/YnVkZ2V0.lock", "journal/events.jsonl", "output/sections/opening.mp4"];
+
+test("the eleven folders are emptied once, and nothing beside them; what is kept after stays", async (t) => {
+  const { root, dir, put, read } = await unit(t);
+  assert.equal(MARKED_FOLDERS.length, 11);
+  const before = await read();
+  assert.equal(await isCacheMarked(dir), false);
+  assert.deepEqual(await read(), before, "asking takes nothing away");
+  await markCache(root, dir);
+  assert.equal(await isCacheMarked(dir), true);
+  assert.deepEqual(await read(), [...KEPT, CACHE_MARK_PATH].sort());
+  await put(".cache/remotion/video/new.mp4", "drawn");
+  await markCache(root, dir);
+  assert.ok((await read()).includes(".cache/remotion/video/new.mp4"));
+});
+
+test("a link, a folder, what cannot be read, an earlier guard and another record are no mark: all is emptied, and a mark takes its place", async (t) => {
+  const { root, dir, put, read, mark } = await unit(t);
+  await markCache(root, dir);
+  const good = await fs.readFile(mark, "utf-8");
+  const elsewhere = path.join(root, "elsewhere.json");
+  await fs.writeFile(elsewhere, good);
+  const other = (more) => fs.writeFile(mark, JSON.stringify({ ...JSON.parse(good), ...more }));
+  const cases = {
+    "a link to a true one": () => fs.symlink(elsewhere, mark),
+    "a folder with something in it": async () => { await fs.mkdir(mark); await fs.writeFile(path.join(mark, "a"), "x"); },
+    "half a file": () => fs.writeFile(mark, good.slice(0, 20)),
+    "nothing in it": () => fs.writeFile(mark, ""),
+    "null": () => fs.writeFile(mark, "null"),
+    "too large": () => fs.writeFile(mark, `${good}${" ".repeat(5000)}`),
+    "an earlier guard": () => other({ guard: CACHE_GUARD - 1 }),
+    "a guard that is no number": () => other({ guard: String(CACHE_GUARD) }),
+    "another record": () => other({ kind: "SectionRender" }),
+  };
+  for (const [what, make] of Object.entries(cases)) {
+    await fs.rm(mark, { recursive: true, force: true });
+    await make();
+    await put(".cache/remotion/video/a.mp4");
+    assert.equal(await isCacheMarked(dir), false, what);
+    await markCache(root, dir);
+    assert.ok((await fs.lstat(mark)).isFile(), what);
+    assert.deepEqual([await isCacheMarked(dir), (await read()).includes(".cache/remotion/video/a.mp4")], [true, false], what);
+  }
+  assert.equal(await fs.readFile(elsewhere, "utf-8"), good, "what the link led to is as it was");
+  await other({ guard: CACHE_GUARD + 1 });
+  assert.equal(await isCacheMarked(dir), true, "one left by a later guard is one");
+});
+
+test("nothing is taken away through a link, and none is written through one", async (t) => {
+  const { root, dir, read } = await unit(t);
+  const elsewhere = path.join(root, "elsewhere");
+  await fs.mkdir(elsewhere);
+  await fs.writeFile(path.join(elsewhere, "theirs.mp4"), "theirs");
+  await fs.rm(path.join(dir, ".cache/remotion/video"), { recursive: true });
+  await fs.symlink(elsewhere, path.join(dir, ".cache/remotion/video"));
+  await fs.symlink(elsewhere, path.join(dir, ".cache/remotion/segments/within"));
+  await fs.rm(path.join(dir, ".cache/remotion-sections"), { recursive: true });
+  await fs.symlink(elsewhere, path.join(dir, ".cache/remotion-sections"));
+  await markCache(root, dir);
+  assert.deepEqual(await fs.readdir(elsewhere), ["theirs.mp4"]);
+  assert.deepEqual((await read()).filter((name) => name.startsWith(".cache/remotion")), [".cache/remotion-sections", ".cache/remotion/notes.txt", ".cache/remotion/video"]);
+  await fs.rename(path.join(dir, ".locks"), path.join(dir, "kept"));
+  await fs.symlink(path.join(dir, "kept"), path.join(dir, ".locks"));
+  assert.equal(await isCacheMarked(dir), false, "a mark is not read through a link");
+  await assert.rejects(markCache(root, dir), { code: "RENDER_CACHE", message: /\.locks/ });
+});
+
+test("what could not all be taken away leaves no mark and says so, and the next goes on from there", async (t) => {
+  const { root, dir, read } = await unit(t, 5);
+  const left = async () => (await read()).filter((name) => name.endsWith(".mp4") && name !== "output/sections/opening.mp4").length;
+  const before = await left();
+  await assert.rejects(markCache(root, dir, { files: 20, ms: Infinity }), { code: "RENDER_CACHE", message: /more than is taken away at one time.*Nothing was drawn/ });
+  assert.equal(await isCacheMarked(dir), false);
+  const after = await left();
+  assert.ok(after < before && after > 0, `${after} of ${before}`);
+  await assert.rejects(markCache(root, dir, { files: Infinity, ms: 0 }), { code: "RENDER_CACHE" });
+  let tries = 0;
+  while (!(await isCacheMarked(dir))) {
+    assert.ok((tries += 1) < 20);
+    await markCache(root, dir, { files: 20, ms: Infinity }).catch((error) => assert.equal(error.code, "RENDER_CACHE"));
+  }
+  assert.deepEqual(await read(), [...KEPT, CACHE_MARK_PATH].sort());
+});
+
+/** A process of its own that runs `code`, `markCache`, `root` and `dir` given. */
+function apart(root, dir, code) {
+  const child = spawn(process.execPath, ["--input-type=module", "-e", `import fs from "node:fs"; import path from "node:path"; const { markCache } = await import(${JSON.stringify(MODULE)}); const [root, dir] = ${JSON.stringify([root, dir])}; ${code}`], { stdio: ["ignore", "ignore", "inherit"] });
+  return once(child, "exit");
+}
+
+test("asked by several processes at once, it is emptied once: what each draws after stays", async (t) => {
+  const { root, dir, read } = await unit(t, 40);
+  const ended = await Promise.all(Array.from({ length: 5 }, (_, i) => apart(root, dir, `await markCache(root, dir); fs.writeFileSync(path.join(dir, ".cache/remotion/video/drawn-${i}.mp4"), "drawn");`)));
+  assert.deepEqual(ended.map(([code]) => code), [0, 0, 0, 0, 0]);
+  assert.deepEqual((await read()).filter((name) => name.startsWith(".cache/remotion/video/")), Array.from({ length: 5 }, (_, i) => `.cache/remotion/video/drawn-${i}.mp4`));
+});
+
+test("a process killed between the emptying and the mark leaves none: it is emptied again, and nothing else is lost", async (t) => {
+  const { root, dir, put, read, mark } = await unit(t);
+  const [, signal] = await apart(root, dir, `const { rename } = fs.promises; fs.promises.rename = (from, to) => (to.endsWith("render-cache.json") ? process.kill(process.pid, "SIGKILL") : rename(from, to)); await markCache(root, dir);`);
+  assert.equal(signal, "SIGKILL");
+  assert.deepEqual([await isCacheMarked(dir), (await read()).filter((name) => MARKED_FOLDERS.some((folder) => name.startsWith(`${folder}/`)))], [false, []]);
+  // Its lock runs out by itself: here it is taken away, for nobody to wait.
+  for (const name of await fs.readdir(path.join(root, ".locks"))) if (name.endsWith(".lock")) await fs.rm(path.join(root, ".locks", name));
+  await put(".cut/sections/opening~0123456789abcdef.json");
+  await markCache(root, dir);
+  assert.equal(await isCacheMarked(dir), true);
+  assert.deepEqual((await read()).filter((name) => !name.startsWith(".locks/.")), [...KEPT, path.relative(dir, mark).split(path.sep).join("/")].sort());
+});
+
+test("a unit renamed, or set aside and brought back, keeps its mark and what is kept", async (t) => {
+  const { root, dir, put, read } = await unit(t);
+  await markCache(root, dir);
+  await put(".cache/remotion/video/new.mp4", "drawn");
+  const aside = path.join(root, "lessons/aside");
+  await fs.rename(dir, aside);
+  await fs.rename(aside, dir);
+  await markCache(root, dir);
+  assert.ok((await read()).includes(".cache/remotion/video/new.mp4"));
+});

@@ -1007,7 +1007,9 @@ withdrawal (`reference`), anything in an episode's `reviews/references/`
 (`reference-snapshot`), the render and report a reference that is not
 withdrawn names (`reference-source`), anything in a `.revisions`
 (`revisions`), anything in a `.locks` (`locks`: the lock files of a unit's
-stages and of its spend ledger; the library's own hold the mark of each open
+stages and of its spend ledger, and the mark that what is kept of an episode's
+renders is the engine's, without which none of it is used and no section's record
+is believed, ADR-0117; the library's own hold the mark of each open
 turn too), anything in a `.making` (`staging`: what its tools at work are
 making, which no listing shows), anything in a unit's `.cache/turns`
 (`turns`: there while the agent's turn is, ADR-0090; so `.cache` itself is not
@@ -1833,7 +1835,8 @@ draws on the gateway's machine, at no cost. The file is the
 episode's as any other, in its history: one changed or put back by hand is told
 by its bytes, and is current only when they are what would be drawn. What each
 was made from is recorded in `.cut/sections/`, where no route of files writes
-(`403 ENGINE_RECORD`, `record: "sections"`). A person frees the files, and not the records, with the unit's
+(`403 ENGINE_RECORD`, `record: "sections"`). In an episode that no engine which keeps
+them so has rendered yet, they are not believed: a file is `stale`, for `record`. A person frees the files, and not the records, with the unit's
 space (`sections: true`): those whose bytes a record names. One put there by
 hand, or written over since, stays, and is among the answer's `strays`. A
 section whose id no file can be named after (longer than 128 characters, or

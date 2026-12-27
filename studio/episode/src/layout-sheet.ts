@@ -14,6 +14,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { drawingCodeHash, renderLayoutSheet, timelineKits, type LockedKit } from "@av/remotion-composer";
+import { markCache } from "@studio/contracts/src/cache-mark.mjs";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { takeAway } from "@studio/contracts/src/guarded-write.mjs";
 import { placeOutputs, whereUnitIs, withStaging, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
@@ -123,6 +124,7 @@ export async function makeLayoutSheet(episodeDir: string, options: BuildOptions 
 
   const final = join(episodeDir, LAYOUT_SHEET_DIR);
   const cacheDir = renderCacheOf(episodeDir);
+  await markCache(whereUnitIs(episodeDir).root, episodeDir);
   return withStaging(episodeDir, async (staging) => {
     const temp = join(staging, "sheet");
     // Stills come from the render cache when what draws them is unchanged.

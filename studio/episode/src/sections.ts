@@ -27,6 +27,7 @@ import { lstatSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, w
 import { hostname } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { drawingCodeHash, EditTimelineSchema, type EditTimeline } from "@av/remotion-composer";
+import { isCacheMarked, markCache } from "@studio/contracts/src/cache-mark.mjs";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { SECTION_RECORDS_DIR, SECTIONS_DIR, SECTIONS_HELD, sectionsHold } from "@studio/contracts/src/engine-records.mjs";
 import { engineFolder, makeEngineFolder } from "@studio/contracts/src/engine-folder.mjs";
@@ -317,7 +318,9 @@ export async function readSections(dir: string, options: Pick<BuildOptions, "epi
     linked = said(error);
     return null;
   });
-  const [folder, records] = [await own(FOLDER), await own(RECORDS)];
+  const [folder, kept] = [await own(FOLDER), await own(RECORDS)];
+  // Records this engine may not have written say nothing: of each file it is then not known what it was made from.
+  const records = kept !== null && await isCacheMarked(dir) ? kept : null;
   const refused: Found | null = linked === null ? null : { file: { wrong: linked }, record: null, otherRecord: false, attempt: null };
   const lookAt = async (id: string): Promise<Found> => refused ?? look(folder, records, id)
     .catch((error: NodeJS.ErrnoException) => ({ file: { wrong: `its file cannot be looked at (${error.code ?? "it was refused"})` }, record: null, otherRecord: false, attempt: null }));
@@ -431,6 +434,8 @@ export async function renderSections(dir: string, options: RenderSectionsOptions
     if (due.length === 0) return result;
     // Asked only of what is to be drawn: sections that are current are answered whatever holds a new one.
     result.warnings.push(...requireRenderable(dir, options, now.decision));
+    // What is kept there from before it was guarded goes first, and the records with it: none of it was believed above.
+    await markCache(root, dir);
 
     const by: By = { origin: options.by?.origin ?? "agent", run: options.by?.correlationId ?? newStepId() };
     const env = options.env ?? process.env;

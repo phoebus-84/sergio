@@ -16,7 +16,8 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { defectFindings, measureDefects, type DefectFinding } from "@av/media-measure";
 import { auditExpectation, auditRender, EditTimelineSchema, renderTimeline, type AuditFinding, type AuditResult, type RenderResult, type RenderTimelineOptions } from "@av/remotion-composer";
-import { orRescue, newStepId, placeOutputs, withStaging, type ChangeBy, type Output } from "@studio/contracts/src/unit-outputs.mjs";
+import { markCache } from "@studio/contracts/src/cache-mark.mjs";
+import { orRescue, newStepId, placeOutputs, whereUnitIs, withStaging, type ChangeBy, type Output } from "@studio/contracts/src/unit-outputs.mjs";
 import { validateEditTimeline } from "@studio/contracts/src/edit-timeline.mjs";
 import { outputProfile } from "@studio/contracts/src/output-profiles.mjs";
 import { placeAsked, putCopy, putFile } from "@studio/contracts/src/guarded-write.mjs";
@@ -468,6 +469,7 @@ export async function renderEpisode(episodeDir: string, options: EpisodeRenderOp
   // Refused before anything is written: not even a rebuilt timeline.
   const provenance = requireRenderable(episodeDir, options, decision);
   const cacheDir = renderCacheOf(episodeDir);
+  await markCache(whereUnitIs(episodeDir).root, episodeDir);
   const current = { ...decision, warnings: [...decision.warnings, ...provenance] };
 
   const outputDir = join(episodeDir, "output");

@@ -34,6 +34,8 @@
 //   locks           `<unit>/.locks/…`: the locks of the unit's stages and of
 //                   its spend ledger (runtime ports/file-lock.ts, budget.mjs):
 //                   one removed or written by another lets two writers in.
+//                   And the mark that what is kept of an episode's renders is
+//                   the engine's (cache-mark.mjs, ADR-0117).
 //   turns           `<unit>/.cache/turns/…`: the baseline an agent's turn is told
 //                   from (turn-files.mjs, ADR-0090), there while it is open:
 //                   one changed would have the history say what was not there.
