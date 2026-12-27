@@ -55,18 +55,20 @@ a link, a pipe or 50 MB long, and there may be thousands.
    15 ms.
    **What a text cost is remembered** by its SHA-256, the latest 500. One that took over 50 ms goes to the
    middle line the next time, and one the middle gave up to the last. What came of it, the record or its
-   first problems, is kept and given again when it is of 16,000 characters at most, 16 MB in all. One that
+   first problems, is kept and given again when it is of 16,000 characters at most: 8 million characters in all, and some
+   40 MB of memory. One that
    could not be read in its time or its memory is tried again after a minute, and the answer says so.
    An answer waits 10 s for its turns, and reads for 10 s, 5 s for one record. A thread that does not
    begin in 10 s, or ends, is one record not read. A thread has 512 MB, more than was measured of any text
-   of that length: 34 shapes, 400 MB for the dearest; one that takes more is one record not read. The
-   length with every alias written out is measured before a record is held to its schema, and what the
-   merges of YAML 1.1 would copy before it is built.
+   of that length: 39 shapes, 400 MB for the dearest, which was
+   still reading when its 5 seconds were over; one that takes more is one record not read. The
+   length with every alias written out is measured before a record is held to its schema, and what its
+   merges would copy before it is built, whether they are written as YAML 1.1 has them or by their tag.
 
    **What is left.** A person's list waits for nothing the agent asks in its quick line, and behind one
    read of the agent's at a time in the others. People's clients can still hold back each other, and the
-   agent its own asks: some three clients of one credential, each asking for a new slow text every time,
-   are enough to make an ordinary list of that credential slow, and more to leave records of it not read.
+   agent its own asks: three or more clients of one credential, each asking for a new slow text every
+   time, can leave records of an ordinary list of that credential not read.
    They are said as `not-read`, with `waiting` in `limits`, and never as not there.
 
    **Where this is not what the tools say.** They have no such limits, so for a record past one of them
@@ -88,7 +90,8 @@ a link, a pipe or 50 MB long, and there may be thousands.
 - The first reading of a cast whose releases are large takes as long as hashing them; the later ones do
   not.
 - A YAML record over 64 KB has a thread begun for it, which takes a fraction of a second; a shorter one shares
-  one that is kept. At most five threads work at once in the process.
+  one that is kept. Five threads at most work at once in the process; one that is
+  being ended can still be there for a moment beside them.
 - A character past the ceiling cannot be asked for: there is no paging. 500 a level is far above what a
   library has; a client says that there are more.
 

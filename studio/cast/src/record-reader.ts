@@ -75,13 +75,13 @@ export const TIMES = {
 /** A text longer than this leaves its thread holding what it took to read: the thread ends with it. */
 const HEAVY = 64 * 1024;
 
-/** How many texts that cost are remembered, the latest; and the longest record of which what came is kept, in characters written out: 16 MB in all at most. */
+/** How many texts that cost are remembered, the latest; and the longest record of which what came is kept, in characters written out: 8 million in all at most, and some 40 MB of memory once they are read. */
 export const REMEMBERED = 500;
 const KEPT_MOST = 16 * 1024;
 
 /**
  * What a thread is held to. Its memory is more than any text of LONGEST takes in
- * the seconds one is given, as far as was measured with no limit in force: 34
+ * the seconds one is given, as far as was measured with no limit in force: 39
  * shapes, among them aliases and merges, and 400 MB for the dearest, which was
  * still reading when its time was over. One that takes more, on a faster machine
  * or of a shape not thought of, ends its thread, and is one record not read. Its stack is the main thread's, so that a text

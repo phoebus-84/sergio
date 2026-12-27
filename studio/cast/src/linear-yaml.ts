@@ -8,8 +8,8 @@
 // read and what is refused, with its words, are those of `parse`; a table of
 // texts holds the two side by side (tests/linear-yaml.test.ts).
 //
-// One thing is not: a text of YAML 1.1 can merge a mapping into many others, and
-// the parser copies it, and all that is in it, into each as it builds what it
+// One thing is not: a text can merge a mapping into many others, by the bare key
+// `<<` of YAML 1.1 or by the tag of a merge in any YAML, and the parser copies it, and all that is in it, into each as it builds what it
 // read. What it would build is counted first, and over BUILT_MOST it is not
 // built (MergesTooMany).
 // ---------------------------------------------------------------------------
@@ -46,21 +46,38 @@ export function parseLinear(text: string): unknown {
 }
 
 const MERGE = "tag:yaml.org,2002:merge";
-/** Whether the document is of a YAML that merges: 1.1, which it says itself. */
-const merges = (doc: Document): boolean => doc.schema?.tags.some((tag) => tag.tag === MERGE && tag.default) === true;
-const isMergeKey = (key: unknown): boolean => isScalar(key) && (typeof key.value === "symbol" ? key.value.description === "<<" : key.value === "<<" && (key.type === undefined || key.type === "PLAIN"));
+/** Whether something of the document can merge: it is of YAML 1.1, where the bare key does, or it names the tag, by whatever handle, which adds it to those of its schema. */
+const merges = (doc: Document): boolean => doc.schema?.tags.some((tag) => tag.tag === MERGE) === true;
 
 /** How many nodes the parser builds of a document: each once, however often an alias names it, but what a merge copies each time. */
 function nodesBuilt(doc: Document): number {
+  // The parser's own rule: a key that its tag made a merge, whatever its word; and the bare word where the tag is a default one.
+  const byWord = doc.schema?.tags.some((tag) => tag.tag === MERGE && tag.default) === true;
+  const isMerge = (key: unknown): boolean => isScalar(key) && ("addToJSMap" in key || (byWord && (key.type === undefined || key.type === "PLAIN") && key.value === "<<"));
+
   const named = new Map<string, unknown>();
+  /** What each alias stands for: what had its name where it was met. */
+  const means = new Map<unknown, unknown>();
   const known = new Map<unknown, number>();
-  const meant = (node: unknown): unknown => (isAlias(node) ? named.get(node.source) : node);
+  const knownInList = new Map<unknown, number>();
+  const meant = (node: unknown): unknown => {
+    if (!isAlias(node)) return node;
+    if (!means.has(node)) means.set(node, named.get(node.source));
+    return means.get(node);
+  };
   const copied = (value: unknown): number => {
+    of(value);
     const source = meant(value);
-    return isSeq(source) ? source.items.reduce((sum: number, item) => sum + of(meant(item)), 0) : of(source);
+    if (!isSeq(source)) return of(source);
+    let sum = knownInList.get(source);
+    if (sum === undefined) knownInList.set(source, sum = source.items.reduce((all: number, item) => all + of(meant(item)), 0));
+    return sum;
   };
   const of = (node: unknown): number => {
-    if (isAlias(node)) return 1;
+    if (isAlias(node)) {
+      meant(node);
+      return 1;
+    }
     if (!isCollection(node)) {
       if (isScalar(node) && node.anchor) named.set(node.anchor, node);
       return 1;
@@ -71,13 +88,12 @@ function nodesBuilt(doc: Document): number {
     known.set(node, Infinity);
     if (node.anchor) named.set(node.anchor, node);
     let sum = 1;
-    for (const item of node.items) sum += !isPair(item) ? of(item) : isMergeKey(item.key) ? copied(item.value) : of(item.key) + of(item.value);
+    for (const item of node.items) sum += !isPair(item) ? of(item) : isMerge(item.key) ? copied(item.value) : of(item.key) + of(item.value);
     known.set(node, sum);
     return sum;
   };
   return of(doc.contents);
 }
-
 /** Where the first key said twice in its mapping is, and how many comparisons the parser would make over all of them. */
 function repeatedKey(doc: Document): { first: number | null; comparisons: number } {
   let first: number | null = null;
