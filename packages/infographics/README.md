@@ -48,4 +48,12 @@ The render is deterministic for a given spec, package version, and font environm
 }
 ```
 
+The words a scene draws are the spec's. Three fields of a scene name what some templates show:
+
+| Field | Template | Without it |
+|---|---|---|
+| `columns`: `["Before", "After"]` | `comparison`: the head of each column | `BEFORE` and `AFTER` |
+| `center`: `{title, subtitle?}` | `orbit`: the card the items turn around | no card |
+| `command`: `{name, args?, usage?, window?, heading?}` | `commands`, and the line under a `timeline`: the program whose commands the items are | the items' labels alone, headed `COMMANDS` |
+
 See `src/schema.ts` for the canonical runtime validation.

@@ -26,6 +26,19 @@ export const ImageSchema = z.object({
   caption: z.string().max(180).optional(),
 });
 
+export const CommandSchema = z.object({
+  /** Typed before each item's label. */
+  name: z.string().min(1).max(40),
+  /** After the name, on the terminal's first line. */
+  args: z.string().max(60).optional(),
+  /** The line the program answers with. */
+  usage: z.string().max(120).optional(),
+  /** The terminal window's title; the name without it. */
+  window: z.string().max(60).optional(),
+  /** Over the list beside the terminal. */
+  heading: z.string().max(60).optional(),
+});
+
 export const SceneSchema = z.object({
   id: z.string().regex(/^[a-zA-Z0-9_-]+$/),
   template: z.enum(['title', 'comparison', 'orbit', 'commands', 'pipeline', 'timeline', 'outro', 'feature']),
@@ -40,6 +53,15 @@ export const SceneSchema = z.object({
     label: z.string().max(80),
   }).optional(),
   image: ImageSchema.optional(),
+  /** comparison: what the two columns are headed. */
+  columns: z.tuple([z.string().min(1).max(40), z.string().min(1).max(40)]).optional(),
+  /** orbit: the card the items turn around; none without it. */
+  center: z.object({
+    title: z.string().min(1).max(24),
+    subtitle: z.string().max(40).optional(),
+  }).optional(),
+  /** commands and timeline: the program whose commands the items are. */
+  command: CommandSchema.optional(),
 });
 
 export const InfographicSpecSchema = z.object({
