@@ -28,7 +28,7 @@ import { ownRuntime } from "@av/start-environment/runtime";
 import type { EffortLevel, ModelInfo, Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { codeDenials, recordDenials } from "@studio/agent/cli/code-denials.mjs";
 import type { ComponentHealth } from "../health/index.js";
-import { createEvent, type EventBus, type EventSubscriber, type GatewayEvent } from "../events/bus.js";
+import { createEvent, isAgents, type EventBus, type EventSubscriber, type GatewayEvent } from "../events/bus.js";
 import type { AgentSessionManager, LiveSessionView } from "./agent-sessions.js";
 import { piSpawnEnv, type AgentGateway } from "./client.js";
 import type { SessionHandle, SessionIdentity } from "./process-manager.js";
@@ -250,6 +250,8 @@ export function turnCostOf(
 export function reviewTurn(event: GatewayEvent): string | null {
   if (event.channel !== "review") return null;
   if (event.type === "thread-created") {
+    // One it opened itself is nobody's feedback.
+    if (isAgents(event)) return null;
     return `New review activity just arrived: New review thread on "${str(event.data.anchor)}". ` +
       `Please call pva_journal to read the latest reviews and respond to the operator's feedback.`;
   }

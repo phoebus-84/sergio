@@ -349,10 +349,10 @@ async function gatewayOver(root: string, agent: Agent | ((libraryRoot: string, b
   const base = await gateway.start();
   const events: GatewayEvent[] = [];
   gateway.events.bus.subscribe({ send: (e) => events.push(e), close: () => {}, isAlive: () => true });
-  const request = async (path: string, init: { method?: string; body?: unknown } = {}) => {
+  const request = async (path: string, init: { method?: string; body?: unknown; person?: true } = {}) => {
     const response = await fetch(base + path, {
       method: init.method ?? "GET",
-      headers: { authorization: `Bearer ${token}`, ...(init.body !== undefined ? { "content-type": "application/json" } : {}) },
+      headers: { authorization: `Bearer ${init.person ? readFileSync(config.operatorKey.file, "utf-8").trim() : token}`, ...(init.body !== undefined ? { "content-type": "application/json" } : {}) },
       ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
     });
     const text = await response.text();
@@ -683,7 +683,7 @@ for (const backend of ["claude", "pi", "codex"] as const) describe(`a unit's ses
       const sent = await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Ready for review." } });
       expect(sent.status).toBe(202);
       await until(running, EPISODE_UNIT, "idle");
-      const reviewed = await running.request(`/api/channels/${CHANNEL}/series/${SERIES}/episodes/${EPISODE}/reviews`, { method: "POST", body: { anchor: "scene-2", body: "Too long." } });
+      const reviewed = await running.request(`/api/channels/${CHANNEL}/series/${SERIES}/episodes/${EPISODE}/reviews`, { method: "POST", body: { anchor: "scene-2", body: "Too long." }, person: true });
       expect(reviewed.status).toBe(201);
       let entries: AgentEntry[] = [];
       for (let i = 0; i < 200; i++) {
@@ -708,7 +708,7 @@ for (const backend of ["claude", "pi", "codex"] as const) describe(`a unit's ses
       expect(sent.status).toBe(202);
       await until(running, EPISODE_UNIT, "idle");
       const prompts = pi.lines("commands.jsonl").filter((command) => command.type === "prompt").length;
-      const reviewed = await running.request(`/api/channels/${CHANNEL}/series/${SERIES}/episodes/${EPISODE}/reviews`, { method: "POST", body: { anchor: "scene-2", body: "Too long." } });
+      const reviewed = await running.request(`/api/channels/${CHANNEL}/series/${SERIES}/episodes/${EPISODE}/reviews`, { method: "POST", body: { anchor: "scene-2", body: "Too long." }, person: true });
       expect(reviewed.status).toBe(201);
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect(pi.lines("commands.jsonl").filter((command) => command.type === "prompt")).toHaveLength(prompts);

@@ -252,6 +252,19 @@ export function engineRecordIn(parts, folds = false) {
 export const REFERENCES_DIR = "references";
 export const REFERENCE_SUFFIX = ".reference.json";
 
+/** Where a unit keeps its review threads, a file each (review-thread.mjs, ADR-0080), and how one ends. */
+export const REVIEWS_DIR = "reviews";
+export const isThreadName = (name) => guardedName(name).endsWith(".json");
+/**
+ * Whether a path, by its names from the library's folder, is where a unit's
+ * review thread is read: directly in the `reviews` of an episode, of a film, a
+ * scene or a shot, or where an episode's used to be (`channel/series/episode`).
+ * What else is in that folder, a comparison or a reference's snapshot, is in a
+ * folder of its own.
+ */
+export const isThreadPlace = (parts, isFilm) =>
+  parts.length > 2 && guardedName(parts.at(-2)) === REVIEWS_DIR && isThreadName(parts.at(-1)) && (parts.length === 5 || parts.length === 7 || (isFilm && parts.length === 3));
+
 /** The records that are one file of a unit, by their place in it, forward-slashed. */
 export const RECORD_FILES = Object.freeze({ journal: JOURNAL_RELATIVE_PATH, "agent-session": AGENT_SESSION_PATH, "sheet-review": SHEET_REVIEW_PATH });
 

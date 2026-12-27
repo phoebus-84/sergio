@@ -7,7 +7,7 @@
     "ReviewAuthor": {
       "type": "string",
       "enum": ["operator", "pi"],
-      "description": "Who wrote a message: `operator`, a person through the studio; `pi`, the agent."
+      "description": "Who wrote a message, by the credential it was sent with: `operator`, a person, with the operator's key; `pi`, the agent, with the gateway's token. What a request says of it is not read. A message keeps the author it was stored with."
     },
     "ReviewMessageStatus": {
       "type": "string",
