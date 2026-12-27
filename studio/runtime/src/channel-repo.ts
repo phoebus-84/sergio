@@ -17,9 +17,10 @@
 
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, lstatSync, readSync, statSync } from "node:fs";
-import { extname, join, relative, sep } from "node:path";
-import { entriesIn, noText, openIn, ownText, placesOf, putOwn } from "./channel-files.js";
-import { libraryGit, LOCAL_FOLDERS } from "./library-git.js";
+import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
+import { entriesIn, noText, openIn, ownBytes, ownText, placesOf, putOwn } from "./channel-files.js";
+import { LOCAL_PLACES, localPlaceOf, TRAVELLING_EXAMPLE } from "@studio/contracts/src/travels.mjs";
+import { libraryGit, LOCAL_FOLDERS, type LibraryGit } from "./library-git.js";
 
 export const MEDIA_LOCK = "media.lock.jsonl";
 
@@ -41,7 +42,7 @@ const anyCase = (ext: string) => `*${[...ext].map((c) => (/[a-z]/.test(c) ? `[${
 const GITIGNORE_AT = ".gitignore";
 const GITATTRIBUTES_AT = ".gitattributes";
 
-const GITIGNORE = `# A channel's repository (vpr channel init): its text is versioned here; its
+const MEDIA_RULES = `# A channel's repository (vpr channel init): its text is versioned here; its
 # heavy media are not. ${MEDIA_LOCK} names each of them by hash and size:
 # \`vpr channel media <channel>\` updates it, \`--check\` says what you lack.
 
@@ -57,6 +58,28 @@ node_modules/
 .DS_Store
 `;
 
+/** The places that stay on the machine whose rules, in their order, these bytes of a .gitignore do not have. */
+function missingRules(content: Buffer): typeof LOCAL_PLACES {
+  const lines = content.toString("latin1").split("\n").map((line) => line.trimEnd());
+  return LOCAL_PLACES.filter(({ rules }) => {
+    let at = -1;
+    return !rules.every((rule) => (at = lines.indexOf(rule, at + 1)) >= 0);
+  });
+}
+
+/** A .gitignore with the rules it lacks for what stays on the machine, after all it has: not a line of it is changed. */
+function withRules(content: Buffer): Buffer {
+  const missing = missingRules(content);
+  if (missing.length === 0) return content;
+  const joint = content.length === 0 ? "" : content.at(-1) === 0x0a ? "\n" : "\n\n";
+  return Buffer.concat([content, Buffer.from(`${joint}# What stays on this machine, and is not for who shares the channel (vpr channel init).
+# A rule of yours that is to say otherwise goes below.
+${missing.flatMap(({ rules }) => rules).join("\n")}
+`)]);
+}
+
+const GITIGNORE = withRules(Buffer.from(MEDIA_RULES));
+
 const GITATTRIBUTES = `# Stage journals are append-only: two people adding events merge by union.
 **/journal/*.jsonl merge=union
 # One line a media file: two people naming new media merge by union too.
@@ -66,7 +89,7 @@ ${MEDIA_LOCK} merge=union
 `;
 
 /** What the engine writes in a channel for git, where there is none. */
-const OWN = [[GITIGNORE_AT, GITIGNORE], [GITATTRIBUTES_AT, GITATTRIBUTES]] as const;
+const OWN = [[GITIGNORE_AT, GITIGNORE], [GITATTRIBUTES_AT, Buffer.from(GITATTRIBUTES)]] as const;
 
 /** A file by its bytes, or a symlink by where it points (never followed). */
 export type MediaEntry = { hash: string; size: number } | { link: string };
@@ -79,7 +102,7 @@ const keyOf = (channelDir: string, file: string) => relative(channelDir, file).s
 const sameEntry = (a: MediaEntry, b: MediaEntry) =>
   "link" in a ? "link" in b && a.link === b.link : "hash" in b && a.hash === b.hash && a.size === b.size;
 
-/** Every heavy media file of the channel, by its key, outside the local folders. Symlinks are not followed. Throws, as nothing is written yet, where a name is no text: the lock could not name it. */
+/** Every heavy media file of the channel, by its key, outside what stays on the machine. Symlinks are not followed. Throws, as nothing is written yet, where a name is no text: the lock could not name it. */
 function mediaFiles(channelDir: string): Map<string, string> {
   const out = new Map<string, string>();
   const walk = (dir: string) => {
@@ -91,7 +114,8 @@ function mediaFiles(channelDir: string): Map<string, string> {
       if (entry.isDirectory()) {
         if (!LOCAL_DIRS.has(name)) walk(file);
       } else if ((entry.isFile() || entry.isSymbolicLink()) && isMedia(name)) {
-        out.set(keyOf(channelDir, file), file);
+        const key = keyOf(channelDir, file);
+        if (!localPlaceOf(key)) out.set(key, file);
       }
     }
   };
@@ -168,6 +192,8 @@ export function readMediaLock(channelDir: string): Map<string, MediaEntry[]> {
     const entry: MediaEntry | null = typeof row.link === "string" ? { link: row.link }
       : typeof row.hash === "string" && typeof row.size === "number" ? { hash: row.hash, size: row.size } : null;
     if (!key || !entry) throw new Error(`${MEDIA_LOCK} line ${index + 1} names no path with a hash and size, or a link`);
+    // one that stays on a machine is nobody's to fetch: a lock written before names some. None ever named a cache: that one is left for who refuses it
+    if ((localPlaceOf(key) ?? ".cache/") !== ".cache/") continue;
     const entries = out.get(key) ?? [];
     if (!entries.some((e) => sameEntry(e, entry))) entries.push(entry);
     out.set(key, entries);
@@ -247,6 +273,8 @@ export function checkMedia(channelDir: string, options: { verify?: boolean; path
 export interface ChannelRepo {
   created: string[];
   kept: string[];
+  /** What the .gitignore that was there now leaves out besides: places that stay on this machine. */
+  added: string[];
   media: { files: number; bytes: number; absent: number; pruned: number };
   /** Media on this machine that git would commit: a .gitignore kept from before does not leave them out. */
   notIgnored: string[];
@@ -276,10 +304,13 @@ export function initChannelRepo(
   mediaFiles(channelDir);
   const created: string[] = [];
   const kept: string[] = [];
+  const added: string[] = [];
   if (existsSync(join(channelDir, ".git"))) kept.push(".git");
   else git.init();
   for (const [name, content] of OWN) {
-    if (existsSync(join(channelDir, name))) kept.push(name);
+    const there = ownBytes(channelDir, name);
+    if (there && name === GITIGNORE_AT) added.push(...addRules(channelDir, there));
+    if (there) kept.push(name);
     else {
       putOwn(channelDir, name, content);
       created.push(name);
@@ -300,9 +331,7 @@ export function initChannelRepo(
   let commit: string | null = null;
   if (options.commit) {
     const name = channelDir.split(sep).filter(Boolean).pop();
-    // one that was kept, but that no commit has and that is word for word the engine's, is of a run that did not end
-    const before = git.committed();
-    const mine = OWN.filter(([path, content]) => created.includes(path) || (!before.has(path) && ownText(channelDir, path) === content)).map(([path]) => path);
+    const mine = OWN.filter(([path, content]) => created.includes(path) || isOurs(git, channelDir, path, content)).map(([path]) => path);
     commit = git.commit(`The ${name} channel as a repository: its media named in ${MEDIA_LOCK}`, [...mine, MEDIA_LOCK], { author: options.author, telling: options.telling, leaving: notIgnored, own: [...OWN.map(([path]) => path), MEDIA_LOCK] });
   }
   const committed = git.committed();
@@ -325,6 +354,134 @@ export function initChannelRepo(
     warnings.push(`${many} you staged ${one ? "is" : "are"} not in this commit, which holds Sergio's own files alone: ${names}. ${one ? "It stays" : "They stay"} staged`);
   }
   const lock = git.ask(["hash-object", "--no-filters", "--stdin"], { input: ownText(channelDir, MEDIA_LOCK) ?? "" }).trim();
-  const uncommitted = [...OWN.map(([path]) => path).filter((path) => !committed.has(path)), ...(committed.get(MEDIA_LOCK) === lock ? [] : [MEDIA_LOCK])];
-  return { created, kept, media, notIgnored, warnings, uncommitted, commit };
+  warnings.push(...ofLocal(git, channelDir));
+  const uncommitted = [...OWN.map(([path]) => path).filter((path) => !isCommitted(git, committed, path)), ...(committed.get(MEDIA_LOCK) === lock ? [] : [MEDIA_LOCK])];
+  return { created, kept, added, media, notIgnored, warnings, uncommitted, commit };
+}
+
+/** Give the .gitignore that is there the rules it lacks for what stays on this machine; answers the places they are of. */
+function addRules(channelDir: string, there: Buffer): string[] {
+  const missing = missingRules(there);
+  if (missing.length > 0) putOwn(channelDir, GITIGNORE_AT, withRules(there));
+  return missing.map(({ place }) => place);
+}
+
+const inCommit = (git: LibraryGit, path: string): Buffer | null => {
+  const id = git.committed().get(path);
+  return id === undefined ? null : git.content(id);
+};
+
+/**
+ * Whether one of the engine's own files is all the engine's to commit: the last
+ * commit has none and it is as the engine writes it, or it is what that commit
+ * has with the rules added. One a person changed besides is theirs to commit.
+ */
+function isOurs(git: LibraryGit, channelDir: string, path: string, content: Buffer): boolean {
+  const [now, before] = [ownBytes(channelDir, path), inCommit(git, path)];
+  if (!now) return false;
+  return before === null ? now.equals(content) : path === GITIGNORE_AT && !now.equals(before) && now.equals(withRules(before));
+}
+
+/** Whether the last commit has a file of the engine's, a .gitignore with the rules for what stays. */
+const isCommitted = (git: LibraryGit, committed: ReadonlyMap<string, string>, path: string) => {
+  const id = committed.get(path);
+  return id !== undefined && (path !== GITIGNORE_AT || missingRules(git.content(id)).length === 0);
+};
+
+/** The files git has, in the last commit or staged, of the places that stay on a machine: how many of each, and their paths in the commit. */
+function localInGit(git: LibraryGit): { places: Map<string, number>; committed: Buffer[]; staged: string[] } {
+  const last = new Map(git.entries("commit").map(({ path, what }) => [path.toString("latin1"), { path, what }]));
+  const local = (path: Buffer) => localPlaceOf(path.toString("utf-8"));
+  const index = git.entries("index").filter(({ path }) => local(path));
+  const places = new Map<string, number>();
+  for (const at of new Set([...last.keys(), ...index.map(({ path }) => path.toString("latin1"))])) {
+    const place = local(Buffer.from(at, "latin1"));
+    if (place) places.set(place, (places.get(place) ?? 0) + 1);
+  }
+  return {
+    places,
+    committed: [...last.values()].filter(({ path }) => local(path)).map(({ path }) => path),
+    staged: index.filter(({ path, what }) => last.get(path.toString("latin1"))?.what !== what).map(({ path }) => path.toString("utf-8")),
+  };
+}
+
+const counted = (places: ReadonlyMap<string, number>) => {
+  const files = [...places.values()].reduce((sum, n) => sum + n, 0);
+  return `${files} file${files === 1 ? "" : "s"} (${[...places].map(([place, n]) => `${place} ${n}`).join(", ")})`;
+};
+const untracking = (channelDir: string) => `vpr channel init ${basename(resolve(channelDir))} --untrack-local`;
+/** What whoever takes these files out of git has to know: git takes them from the disk of a colleague who pulls it. */
+const beforePulling = (channelDir: string) => `Everyone who has this channel must run ${untracking(channelDir)} --everyone-told in their own copy BEFORE they pull that. ` +
+  "Whoever pulls first loses those files from their disk, for git takes them away: what undoes a change of a file, and of the cut, is among them";
+
+/** What to say of the places that stay on this machine: those git has all the same, and those a rule of the person's lets back in, or keeps from travelling. */
+function ofLocal(git: LibraryGit, channelDir: string): string[] {
+  const { places } = localInGit(git);
+  const none = ".none/"; // a folder that is not there, so that no link is on the way
+  const ignored = git.ignored([...LOCAL_PLACES.map(({ example }) => none + example), none + TRAVELLING_EXAMPLE]);
+  const back = LOCAL_PLACES.filter(({ example }) => !ignored.has(none + example)).map(({ place }) => place);
+  return [
+    ...(places.size > 0 ? [`git has ${counted(places)} of what stays on one machine. ${untracking(channelDir)} says what to do before anyone takes them out`] : []),
+    ...(back.length > 0 ? [`a rule of yours in .gitignore lets back in what stays on this machine: ${back.join(", ")}. A git add takes it, and whoever shares the channel gets it`] : []),
+    ...(ignored.has(none + TRAVELLING_EXAMPLE) ? [`a rule of yours in .gitignore leaves out ${dirname(TRAVELLING_EXAMPLE).replace("/a.", "/*.")}/, which is to travel: by it a picture kept as a reference only is known as one`] : []),
+  ];
+}
+
+/** What git has of the places that stay on a machine, for whoever only asks: null where the channel is no repository, `notLooked` where git is not run. */
+export function localTracked(channelDir: string): { places: Record<string, number>; said: string | null } | { notLooked: string } | null {
+  if (!lstatSync(join(channelDir, ".git"), { throwIfNoEntry: false })) return null;
+  try {
+    const { places } = localInGit(libraryGit(channelDir));
+    return { places: Object.fromEntries(places), said: places.size === 0 ? null : `git has ${counted(places)} of what stays on one machine: run ${untracking(channelDir)} before your next pull, which may take them from your disk` };
+  } catch (error) {
+    return { notLooked: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+export interface Untracked {
+  /** The files taken out of git, or that would be: how many of each place, and their paths. */
+  places: Record<string, number>;
+  files: string[];
+  /** What a person has to know and do. */
+  said: string;
+  warnings: string[];
+  commit: string | null;
+}
+
+/**
+ * Take out of git what stays on this machine, in one commit of that alone, with
+ * the rules that keep it out: nothing of it is touched on the disk. Only with
+ * `everyoneTold`; else nothing is written, and what would be done is said.
+ * Refuses where something of it is staged.
+ */
+export function untrackLocal(
+  channelDir: string,
+  options: { everyoneTold?: boolean; author?: { name: string; email: string }; telling?: (message: string) => void } = {},
+): Untracked {
+  if (!existsSync(channelDir) || !statSync(channelDir).isDirectory()) throw new Error(`${channelDir} is not a channel folder`);
+  if (!lstatSync(join(channelDir, ".git"), { throwIfNoEntry: false })) throw new Error(`${channelDir} is no git repository: nothing of it is in git. Make it one with vpr channel init`);
+  const git = libraryGit(channelDir);
+  placesOf(channelDir, [GITIGNORE_AT]);
+  const { places, committed, staged } = localInGit(git);
+  if (staged.length > 0) {
+    throw new Error(`staged, and of what stays on one machine: ${staged.slice(0, 5).join(", ")}${staged.length > 5 ? ` and ${staged.length - 5} more` : ""}. Nothing was written. Take them off the index (${git.committed().size > 0 ? "git reset -- <file>" : "git rm --cached <file>"}: they stay on the disk), and run this again`);
+  }
+  const files = committed.map((path) => path.toString("utf-8"));
+  const found = { places: Object.fromEntries(places), files };
+  if (committed.length === 0) return { ...found, said: "git has nothing of what stays on this machine", warnings: [], commit: null };
+  const told = beforePulling(channelDir);
+  if (!options.everyoneTold) {
+    return { ...found, said: `${counted(places)} would leave git, and stay on this disk. Nothing was written. ${told}. Once everyone is told: ${untracking(channelDir)} --everyone-told`, warnings: [], commit: null };
+  }
+  options.telling?.(told);
+  const there = ownBytes(channelDir, GITIGNORE_AT);
+  if (there) addRules(channelDir, there);
+  else putOwn(channelDir, GITIGNORE_AT, GITIGNORE);
+  const rules = isOurs(git, channelDir, GITIGNORE_AT, GITIGNORE);
+  const commit = git.commit(`What stays on one machine leaves git: run \`${untracking(channelDir)} --everyone-told\` before pulling this`, rules ? [GITIGNORE_AT] : [], { author: options.author, gone: committed });
+  const warnings = [
+    ...(isCommitted(git, git.committed(), GITIGNORE_AT) ? [] : [".gitignore has changes of yours, and is not in this commit: commit it, so that these files are not added again"]),
+    ...ofLocal(git, channelDir),
+  ];
+  return { ...found, said: `${counted(places)} left git, and stay on this disk. ${told}`, warnings, commit };
 }

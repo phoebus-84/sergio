@@ -248,6 +248,10 @@ export interface LibraryGit {
   ask(args: readonly string[], options?: { input?: string; well?: readonly number[] }): string;
   /** Every path the last commit has, in NFC, each with its id: nothing before there is one. */
   committed(): Map<string, string>;
+  /** Every entry of the last commit, or of the person's index, by the bytes of its path; `what` is its mode and its id. */
+  entries(of: "commit" | "index"): { path: Buffer; what: string }[];
+  /** What a file of the repository's holds, by its id. */
+  content(id: string): Buffer;
   /** Every path the person's index has, in NFC. */
   staged(): Set<string>;
   /** Of these paths of the channel, those a .gitignore leaves out, staged or not, in NFC. */
@@ -260,9 +264,11 @@ export interface LibraryGit {
    * NFC). Each file is as it is, byte for byte: a
    * link as a link, a program as a program. Its short id, or null when all is
    * committed already: then an index with none of `own`, the engine's files that
-   * the last commit has, is given them, as one left behind by it.
+   * the last commit has, is given them, as one left behind by it. `gone`, paths
+   * of the last commit, are not in the one made, nor in the index any more:
+   * nothing of them is touched on the disk.
    */
-  commit(message: string, files: readonly string[], { author, leaving }?: { author?: { name: string; email: string }; leaving?: readonly string[]; own?: readonly string[]; telling?: (message: string) => void }): string | null;
+  commit(message: string, files: readonly string[], { author, leaving }?: { author?: { name: string; email: string }; leaving?: readonly string[]; own?: readonly string[]; gone?: readonly Buffer[]; telling?: (message: string) => void }): string | null;
 }
 
 /** git in the repository `channelDir` is, or is to be. Throws where the engine does not run it, or git does not: nothing is written yet. */
@@ -441,11 +447,17 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
       const [what = "", ...path] = row.toString("utf-8").split("\t");
       return [path.join("\t").normalize("NFC"), what.split(" ")[2] ?? ""];
     })),
+    entries: (of) => (of === "commit" && last() === null ? [] : listed(git(of === "commit" ? ["ls-tree", "-r", "-z", "HEAD"] : ["ls-files", "-z", "--stage"]).stdout)).map((row) => {
+      const tab = row.indexOf(0x09);
+      const [mode, second, third] = row.subarray(0, tab).toString("utf-8").split(" ");
+      return { path: row.subarray(tab + 1), what: `${mode} ${of === "commit" ? third : second}` }; // mode, type, id; mode, id, stage
+    }),
+    content: (id) => git(["cat-file", "blob", id]).stdout,
     staged: () => new Set(listed(git(["ls-files", "-z", "--cached"]).stdout).map((path) => path.toString("utf-8").normalize("NFC"))),
     // each after ./ and back without: a name of its own could be read as a rule
     ignored: (paths) => new Set(listed(git(["check-ignore", "-z", "--no-index", "--stdin"], { input: paths.map((path) => `./${path}\0`).join(""), well: [0, 1] }).stdout)
       .map((path) => path.toString("utf-8").slice(2).normalize("NFC"))),
-    commit(message, files, { author, leaving = [], own: engines = [], telling = () => undefined } = {}) {
+    commit(message, files, { author, leaving = [], own: engines = [], gone = [], telling = () => undefined } = {}) {
       clearLeft();
       const work = mkdtempSync(join(dir, ".git", `sergio-${process.pid}-`));
       const [own, next, was, over] = ["index", "next", "was", "nothing"].map((name) => join(work, name)) as [string, string, string, string];
@@ -455,7 +467,9 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
         letGo = hold(work);
         const head = last();
         const left = new Set(leaving);
-        const lines = kept(head ? files.map((file) => Buffer.from(file, "utf-8")) : [...others().filter((path) => !left.has(path.toString("utf-8").normalize("NFC"))), ...listed(git(["ls-files", "-z", "--cached", "--", ...files]).stdout)], telling);
+        const put = kept(head ? files.map((file) => Buffer.from(file, "utf-8")) : [...others().filter((path) => !left.has(path.toString("utf-8").normalize("NFC"))), ...listed(git(["ls-files", "-z", "--cached", "--", ...files]).stdout)], telling);
+        const none = "0".repeat(head?.length ?? 40);
+        const lines = Buffer.concat([put, ...gone.flatMap((path) => [Buffer.from(`0 ${none}\t`), path, Buffer.from([0])])]);
         // The commit's own index: the last commit's files, or what is staged for the first, and these.
         const more = { GIT_INDEX_FILE: own };
         if (!head) copyIndex(own);

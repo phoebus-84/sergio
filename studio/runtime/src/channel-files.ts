@@ -132,8 +132,8 @@ export function openIn(channelDir: string, path: Path): Opened {
   }
 }
 
-/** The text of one of the engine's own files in the channel; null when there is none. A link is refused, and what is no file. */
-export function ownText(channelDir: string, path: string): string | null {
+/** What one of the engine's own files in the channel holds; null when there is none. A link is refused, and what is no file. */
+export function ownBytes(channelDir: string, path: string): Buffer | null {
   let opened: Opened;
   try {
     opened = openIn(channelDir, path);
@@ -143,14 +143,17 @@ export function ownText(channelDir: string, path: string): string | null {
   }
   if ("link" in opened) throw linked(path);
   try {
-    return readFileSync(opened.fd, "utf-8");
+    return readFileSync(opened.fd);
   } finally {
     closeSync(opened.fd);
   }
 }
 
+/** The same, as text. */
+export const ownText = (channelDir: string, path: string): string | null => ownBytes(channelDir, path)?.toString("utf-8") ?? null;
+
 /** Write one of the engine's own files in the channel, new, making the folder it is in. */
-export function putOwn(channelDir: string, path: string, content: string): void {
+export function putOwn(channelDir: string, path: string, content: string | Buffer): void {
   const channel = realpathSync(channelDir);
   const [folder, name] = split(bytes(path));
   if (folder.length > 0 && !wayTo(channel, folder)) {

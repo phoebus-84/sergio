@@ -5,7 +5,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,6 +46,35 @@ describe("vpr channel", { timeout: 30_000 }, () => {
     expect(vpr(root, ["media", "sample"]).json).toMatchObject({ files: 1, absent: 1, pruned: 0 });
     expect(vpr(root, ["media", "sample", "--prune"]).json).toMatchObject({ files: 0, pruned: 1 });
     expect(vpr(root, ["media", "sample", "--check", "--verify"]).status).toBe(0);
+  });
+
+  it("takes out of git what stays on one machine, once a person says that everyone is told", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "cli-channel-"));
+    roots.push(root);
+    const channel = path.join(root, "sample");
+    mkdirSync(path.join(channel, ".locks"), { recursive: true });
+    writeFileSync(path.join(channel, "channel.json"), "{}\n");
+    writeFileSync(path.join(channel, ".locks", "a.lock"), "{}\n");
+    const git = (...args: string[]) => execFileSync("git", ["-C", channel, "-c", "user.name=T", "-c", "user.email=t@example.invalid", ...args], { encoding: "utf-8" }).trim();
+    git("init", "-q");
+    git("add", "-A");
+    git("commit", "-qm", "before");
+    vpr(root, ["media", "sample"]);
+    const check = vpr(root, ["media", "sample", "--check"]);
+    expect([check.status, check.json.localInGit.places]).toEqual([0, { ".locks/": 1 }]);
+    expect(check.json.message).toMatch(/warning: git has 1 file .*run vpr channel init sample --untrack-local before your next pull/);
+    for (const args of [["--untrack-local"], ["--untrack-local", "--dry-run"], ["--untrack-local", "--everyone-told", "--dry-run"]]) {
+      const dry = vpr(root, ["init", "sample", ...args]);
+      expect([dry.status, dry.json.dryRun, dry.json.files]).toEqual([0, true, [".locks/a.lock"]]);
+      expect(dry.json.message).toMatch(/Nothing was written\. Everyone who has this channel must run .* BEFORE they pull/);
+    }
+    expect(git("rev-list", "--count", "HEAD")).toBe("1");
+    const done = vpr(root, ["init", "sample", "--untrack-local", "--everyone-told"]);
+    expect([done.status, done.json.dryRun, done.json.commit]).toEqual([0, false, git("rev-parse", "--short", "HEAD")]);
+    expect(done.stderr).toMatch(/BEFORE they pull/);
+    expect(existsSync(path.join(channel, ".locks", "a.lock"))).toBe(true);
+    expect(vpr(root, ["media", "sample", "--check"]).json.localInGit).toEqual({ places: {}, said: null });
+    for (const args of [["init", "sample", "--everyone-told"], ["init", "sample", "--untrack-local", "--commit"], ["media", "sample", "--untrack-local"], ["init", "sample", "--dry-run"]]) expect(vpr(root, args).status, args.join(" ")).toBe(1);
   });
 
   it("refuses a channel that is not there, and a bad command", () => {
