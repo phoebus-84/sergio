@@ -20,6 +20,7 @@ import { REPLAYED_HEADER, REQUEST_KEY_HEADER, UNIT_MAKING_ROUTES, newRequestKey,
 import { resolveOperatorKey, resolveToken } from "../src/auth/index.js";
 import { loadConfig } from "../src/config/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
+import { RuntimeClient } from "../src/runtime/client.js";
 import { FileSystemWorkspaceService } from "../src/workspace/filesystem-service.js";
 
 /** Where a making is held or fails: `disk`, before the unit has its name; `after`, once it has. */
@@ -173,6 +174,13 @@ it("every route that makes a unit has its case here", () => {
   for (const { url } of Object.values(KINDS)) expect(takesRequestKey("POST", url), url).toBe(true);
 });
 
+/** Leave the key taken since `before` as a gateway killed before it answered does. */
+function killed(before: string[]): void {
+  const kept = join(library, ".requests", keyFiles().find((name) => !before.includes(name))!);
+  writeFileSync(kept, JSON.stringify({ ...JSON.parse(readFileSync(kept, "utf-8")), answer: null, by: { host: "another", pid: 1, id: "gone" }, takenAt: "2026-01-01T00:00:00.000Z" }));
+  utimesSync(kept, new Date(0), new Date(0));
+}
+
 const keyFiles = () => readdirSync(join(library, ".requests")).filter((name) => /^[0-9a-f]{64}\.json$/.test(name));
 
 describe.each(Object.entries(KINDS))("a %s", (kind, { url, other, nowhere, more, at, file, unit }) => {
@@ -302,10 +310,7 @@ describe.each(Object.entries(KINDS))("a %s", (kind, { url, other, nowhere, more,
   it("whose gateway was gone before it answered is said to be there or not, and is not made by its key", async () => {
     const [key, slug, before] = [newRequestKey(), `${kind}-gone`, keyFiles()];
     expect((await post(url, body(slug), { key })).status).toBe(201);
-    // As a gateway killed before it answered leaves it.
-    const kept = join(library, ".requests", keyFiles().find((name) => !before.includes(name))!);
-    writeFileSync(kept, JSON.stringify({ ...JSON.parse(readFileSync(kept, "utf-8")), answer: null, by: { host: "another", pid: 1, id: "gone" }, takenAt: "2026-01-01T00:00:00.000Z" }));
-    utimesSync(kept, new Date(0), new Date(0));
+    killed(before);
     const there = await post(url, body(slug), { key });
     expect([there.status, there.json.error], there.text).toEqual([409, "REQUEST_KEY_UNANSWERED"]);
     expect(there.json.details).toMatchObject({ started: [{ what: "unit", id: unit(slug), state: "completed" }], work: "not-known" });
@@ -402,6 +407,50 @@ describe("an episode the runtime begins", () => {
     // With another key the one that is there is found, and nothing of it is changed: a 200, never the 201 of a unit made.
     expect((await post(INIT, {}, { key: newRequestKey() })).status).toBe(200);
     expect(statSync(yaml).mtimeMs).toBe(made);
+  });
+});
+
+describe("an episode the runtime begins, not to its end", () => {
+  const at = (slug: string) => join(library, "harbour/series/tides/episodes", slug);
+  const init = (slug: string) => `/api/channels/harbour/series/tides/episodes/${slug}/init`;
+
+  it("whose gateway was killed once it had its folder, and no file yet, is not said to be made", async () => {
+    const [key, before, id] = [newRequestKey(), keyFiles(), "harbour/tides/begun-killed"];
+    const runtime = vi.spyOn(RuntimeClient.prototype, "init").mockImplementation(async () => {
+      mkdirSync(at("begun-killed"));
+      return { ok: true, data: {} } as never;
+    });
+    try {
+      expect((await post(init("begun-killed"), {}, { key })).status).toBe(200);
+      killed(before);
+      const there = await post(init("begun-killed"), {}, { key });
+      expect([there.status, there.json.error, there.json.details.started, there.json.details.work], there.text).toEqual([409, "REQUEST_KEY_UNANSWERED", [{ what: "unit", id, state: "not-known" }], "not-known"]);
+      expect(there.json.message).not.toMatch(/paid|pay/);
+      rmSync(at("begun-killed"), { recursive: true });
+      const gone = await post(init("begun-killed"), {}, { key });
+      expect([gone.json.details.started, gone.json.details.work]).toEqual([[{ what: "unit", id, state: "not-started" }], "not-begun"]);
+      expect(runtime).toHaveBeenCalledTimes(1);
+    } finally {
+      runtime.mockRestore();
+    }
+  });
+
+  it("that is there when what asked for it fails is found by the same request, and nothing of it is changed", { timeout: 60_000 }, async () => {
+    const [key, real] = [newRequestKey(), RuntimeClient.prototype.init];
+    const runtime = vi.spyOn(RuntimeClient.prototype, "init").mockImplementationOnce(async function (this: RuntimeClient, ...asked) {
+      expect((await real.apply(this, asked)).ok).toBe(true);
+      throw new Error("the loop fell over");
+    });
+    try {
+      expect((await post(init("begun-failed"), {}, { key })).status).toBe(500);
+      const yaml = join(at("begun-failed"), "episode.yaml");
+      const made = statSync(yaml).mtimeMs;
+      const again = await post(init("begun-failed"), {}, { key });
+      expect([again.status, again.replayed], again.text).toEqual([200, null]);
+      expect(statSync(yaml).mtimeMs).toBe(made);
+    } finally {
+      runtime.mockRestore();
+    }
   });
 });
 
