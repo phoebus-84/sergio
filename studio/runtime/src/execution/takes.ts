@@ -34,7 +34,9 @@ function inside(episodeDir: string, relative: string): string {
 function insideToWrite(episodeDir: string, relative: string): string {
   const file = inside(episodeDir, relative);
   // The folder: the file itself is replaced or removed, and a link there is not followed.
-  writePlaceSync(episodeDir, episodeDir, path.dirname(file));
+  // The unit's own, of a file directly in it, is where it is asked from: nothing is on the way.
+  const folder = path.dirname(path.resolve(file));
+  if (folder !== path.resolve(episodeDir)) writePlaceSync(episodeDir, episodeDir, folder);
   return file;
 }
 
