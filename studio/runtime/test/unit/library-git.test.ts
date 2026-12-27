@@ -23,7 +23,7 @@ const [major, minor] = /(\d+)\.(\d+)/.exec(execFileSync("git", ["version"], { en
 /** git as a person runs it, with nothing of this machine's settings. */
 function git(cwd: string, ...args: string[]): string {
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))), HOME: join(root, "home"), GIT_CONFIG_NOSYSTEM: "1" };
-  return execFileSync("git", ["-C", cwd, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args], { encoding: "utf-8", env, stdio: ["ignore", "pipe", "pipe"] });
+  return execFileSync("git", ["-C", cwd, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "maintenance.auto=false", "-c", "gc.auto=0", ...args], { encoding: "utf-8", maxBuffer: 1 << 28, env, stdio: ["ignore", "pipe", "pipe"] });
 }
 const put = (path: string, text: string) => { mkdirSync(join(path, ".."), { recursive: true }); writeFileSync(path, text); };
 const programAt = (path: string) => { put(path, `#!/bin/sh\necho run >> '${ran}'\ncat\n`); chmodSync(path, 0o755); return path; };
@@ -144,11 +144,16 @@ exit $status
 
   it.skipIf(major < 2 || (major === 2 && minor < 54))(`a hook named in its settings (git 2.54 and later; here ${major}.${minor})`, () => {
     repository();
-    config("hook.mine.command", program);
-    config("hook.mine.event", "pre-commit");
-    rmSync(ran, { force: true });
-    git(channel(), "commit", "-qam", "by hand");
-    expect(existsSync(ran), "git by itself runs it").toBe(true);
+    // the two the engine's git comes to, each run by git itself
+    for (const event of ["post-index-change", "reference-transaction"]) {
+      config(`hook.${event}-of-mine.command`, program);
+      config(`hook.${event}-of-mine.event`, event);
+      rmSync(ran, { force: true });
+      git(channel(), "commit", "-q", "--allow-empty", "-am", event);
+      expect(existsSync(ran), `git by itself runs it at ${event}`).toBe(true);
+      config("--unset", `hook.${event}-of-mine.event`);
+    }
+    for (const event of ["post-index-change", "reference-transaction"]) config(`hook.${event}-of-mine.event`, event);
     rmSync(ran);
     initChannelRepo(channel(), { commit: true, author: AUTHOR });
     expect(existsSync(ran)).toBe(false);
