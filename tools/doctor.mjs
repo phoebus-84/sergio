@@ -143,7 +143,7 @@ if (library && existsSync(library)) {
   if (specs.length || unread.length) console.log(`\nInfographic specs in ${library}:`);
   for (const spec of specs) console.log(`  ! ${spec.path}: ${spec.scenes.map((s) => `scene "${s.id}" (${s.template}) says no \`${s.field}\``).join(", ")}`);
   if (specs.length) console.log("  Rendered again, these scenes lose words they were drawn with up to 0.11.0: packages/infographics/README.md says how to put them in the spec.");
-  for (const path of unread) console.log(`  ! ${path} could not be read: whether it is or holds such a spec is not known`);
+  for (const path of unread) console.log(`  ! ${path === "." ? "that folder" : path} could not be read: whether it is or holds such a spec is not known`);
 }
 
 console.log("\nCapabilities:");

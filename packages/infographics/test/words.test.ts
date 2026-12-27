@@ -17,9 +17,10 @@ describe('the words of a scene', () => {
   const OWN = /^(\d\d|\d\d — \d\d|λ|▋|→|BEFORE|AFTER|COMMANDS)$/;
   const GIVEN = new Set(['Lamps', ...items.flatMap((item) => [item.label, item.label.toLowerCase(), item.detail, item.tag, `→ ${item.tag}`])]);
 
-  for (const template of SceneSchema.shape.template.options) {
-    it(`${template}: every word is the spec's, or suits any subject`, () => {
-      const drawn = words(template);
+  const untagged = items.map(({label, detail}) => ({label, detail}));
+  for (const [items, more] of [['', {}], [', its items without tags', {items: untagged}], [', without items', {items: []}]] as const) for (const template of SceneSchema.shape.template.options) {
+    it(`${template}${items}: every word is the spec's, or suits any subject`, () => {
+      const drawn = words(template, more);
       assert.ok(drawn.includes('Lamps'));
       assert.deepEqual(drawn.filter((word) => !GIVEN.has(word) && !OWN.test(word)), []);
     });
@@ -29,6 +30,13 @@ describe('the words of a scene', () => {
     const drawn = words('comparison', {columns: ['OIL', 'GAS']});
     assert.ok(drawn.includes('OIL') && drawn.includes('GAS'));
     assert.ok(!drawn.includes('BEFORE') && !drawn.includes('AFTER'));
+  });
+
+  it('comparison marks its corners with the scene\'s words, else with its first items\' tags', () => {
+    const marks = (more: object) => words('comparison', more).filter((word) => ['HERS', 'HIS', 'T-1', 'T-2'].includes(word));
+    assert.deepEqual(marks({badges: ['HERS', 'HIS'], items: untagged}), ['HERS', 'HIS']);
+    assert.deepEqual(marks({}), ['T-1', 'T-1', 'T-2', 'T-2'], 'the corner and the item');
+    assert.deepEqual(marks({items: untagged}), []);
   });
 
   it('orbit draws the card at its centre when the scene names one', () => {
@@ -58,6 +66,7 @@ describe('the words of a scene', () => {
 const AS_BEFORE: Record<string, {given: object; markup: string}> = {
   title: {given: {eyebrow: 'Keeping a light'}, markup: '3e4ea59d0902b5680116d0f8fab66681c660567fd1c7a39857231706f74d24be'},
   comparison: {given: {columns: ['BEFORE / OIL', 'AFTER / GAS']}, markup: '42f665e04e22cfa466ed63d1317d5a3314d64f21aa18ab10759366634b9255f3'},
+  'comparison, no tags': {given: {template: 'comparison', columns: ['BEFORE / OIL', 'AFTER / GAS'], badges: ['THEIRS', 'OURS'], items: items.map(({label, detail}) => ({label, detail}))}, markup: 'ea3ba35a57dbaf26f51da08fb5dfc4668f576deaf6f6ccdfa84217baea003529'},
   orbit: {given: {center: {title: 'lantern', subtitle: 'a small sun'}}, markup: '3907897f009aebe70e9a5463b17c91b9abb7abe2553d16b8b7bd5803d5f3e5d3'},
   commands: {given: {command: {name: 'lantern', args: '-z', usage: 'usage: lantern [-w wick] [-o oil]', window: '~/harbour — lantern', heading: 'WHAT IT DOES'}}, markup: '23ee70e8a59798b0d573d277dade98d47c1cd4fde4cba62238d2cda002d094ff'},
   timeline: {given: {command: {name: 'lantern'}}, markup: 'f776ae772eaa92588254334c8147363a8df728cf01618fde5704b662c649ff15'},

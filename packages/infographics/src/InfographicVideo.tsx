@@ -209,8 +209,8 @@ const ComparisonScene: React.FC<{spec: InfographicSpec; scene: InfographicScene}
   const midpoint = Math.ceil(scene.items.length / 2);
   const sideA = scene.items.slice(0, midpoint);
   const sideB = scene.items.slice(midpoint);
-  const labelA = sideA[0]?.tag ?? 'THEIRS';
-  const labelB = sideB[0]?.tag ?? 'OURS';
+  const labelA = scene.badges?.[0] ?? sideA[0]?.tag;
+  const labelB = scene.badges?.[1] ?? sideB[0]?.tag;
   const [headA, headB] = scene.columns ?? ['BEFORE', 'AFTER'];
   return <div style={{position: 'absolute', inset: '130px 90px 100px'}}>
     <Heading scene={scene} accent={spec.palette.accent}/>
@@ -218,14 +218,14 @@ const ComparisonScene: React.FC<{spec: InfographicSpec; scene: InfographicScene}
       <div style={{borderRadius: 26, padding: 30, background: '#151323', border: `1px solid ${spec.palette.muted}55`}}>
         <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 22}}>
           <span style={{fontFamily: mono, fontSize: 20, color: spec.palette.muted}}>{headA}</span>
-          <span style={{fontSize: 15, border: `1px solid ${spec.palette.muted}`, borderRadius: 20, padding: '7px 12px', color: spec.palette.muted}}>{labelA}</span>
+          {labelA === undefined ? null : <span style={{fontSize: 15, border: `1px solid ${spec.palette.muted}`, borderRadius: 20, padding: '7px 12px', color: spec.palette.muted}}>{labelA}</span>}
         </div>
         <div style={{display: 'grid', gap: 15}}>{sideA.map((item, i) => <ItemCard key={item.label} item={item} spec={spec} index={i} compact/>)}</div>
       </div>
       <div style={{borderRadius: 26, padding: 30, background: `${spec.palette.primary}20`, border: `1px solid ${spec.palette.accent}99`, boxShadow: `0 0 70px ${spec.palette.primary}22`}}>
         <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 22}}>
           <span style={{fontFamily: mono, fontSize: 20, color: spec.palette.accent}}>{headB}</span>
-          <span style={{fontSize: 15, border: `1px solid ${spec.palette.accent}`, borderRadius: 20, padding: '7px 12px', color: spec.palette.accent}}>{labelB}</span>
+          {labelB === undefined ? null : <span style={{fontSize: 15, border: `1px solid ${spec.palette.accent}`, borderRadius: 20, padding: '7px 12px', color: spec.palette.accent}}>{labelB}</span>}
         </div>
         <div style={{display: 'grid', gap: 15}}>{sideB.map((item, i) => <ItemCard key={item.label} item={item} spec={spec} index={i + midpoint} compact/>)}</div>
       </div>

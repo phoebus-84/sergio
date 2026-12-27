@@ -40,6 +40,7 @@ The render is deterministic for a given spec, package version, and font environm
       "id": "s1",
       "template": "title",
       "durationInFrames": 150,
+      "eyebrow": "A few words above it",
       "title": "A precise title",
       "subtitle": "A short explanatory line",
       "items": []
@@ -48,15 +49,15 @@ The render is deterministic for a given spec, package version, and font environm
 }
 ```
 
-The words a scene draws are the spec's. Three fields of a scene name what some templates show:
+The words a scene draws are the spec's. These fields of a scene name what some templates show:
 
 | Field | Template | Without it |
 |---|---|---|
 | `columns`: `["Before", "After"]` | `comparison`: the head of each column | `BEFORE` and `AFTER` |
+| `badges`: `["Theirs", "Ours"]` | `comparison`: the mark in each column's corner | the tag of the column's first item, or no mark |
 | `center`: `{title, subtitle?}` | `orbit`: the card the items turn around | no card |
 | `command`: `{name, args?, usage?, window?, heading?}` | `commands`, and the line under a `timeline`: the program whose commands the items are | the items' labels alone, headed `COMMANDS` |
-
-A `title` scene without an `eyebrow` has none.
+| `eyebrow` | `title`: the line above the title | no line |
 
 Up to Sergio 0.11.0 these words were fixed in the code, the same for every spec. A spec made then
 is drawn as it was once it says them: `bun run doctor` lists the specs of your library that do not,

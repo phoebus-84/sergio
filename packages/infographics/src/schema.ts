@@ -55,6 +55,8 @@ export const SceneSchema = z.object({
   image: ImageSchema.optional(),
   /** comparison: what the two columns are headed. */
   columns: z.tuple([z.string().min(1).max(40), z.string().min(1).max(40)]).optional(),
+  /** comparison: the mark in each column's corner; without it, the tag of the column's first item, when it has one. */
+  badges: z.tuple([z.string().min(1).max(32), z.string().min(1).max(32)]).optional(),
   /** orbit: the card the items turn around; none without it. */
   center: z.object({
     title: z.string().min(1).max(24),

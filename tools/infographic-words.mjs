@@ -9,15 +9,23 @@
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
-/** The field of a scene that stands for what each template drew by itself. */
-const FIELDS = { title: "eyebrow", comparison: "columns", orbit: "center", commands: "command", timeline: "command" };
+/** The fields of a scene that stand for what each template drew by itself. */
+const FIELDS = { title: ["eyebrow"], comparison: ["columns", "badges"], orbit: ["center"], commands: ["command"], timeline: ["command"] };
 
-/** The scenes of a parsed JSON file that lack their field; none when it is no infographic spec. */
+/** A comparison's corners were marked by the renderer only where the first item of a column has no tag. */
+function tagged(scene) {
+  const items = Array.isArray(scene.items) ? scene.items : [];
+  return [items[0], items[Math.ceil(items.length / 2)]].every((item) => item?.tag !== undefined);
+}
+
+/** Each field a scene of a parsed JSON file lacks; none when it is no infographic spec. */
 export function scenesWithoutWords(spec) {
   if (spec?.version !== 1 || typeof spec.palette !== "object" || !Array.isArray(spec.scenes)) return [];
   return spec.scenes
-    .filter((scene) => Object.hasOwn(FIELDS, scene?.template) && scene[FIELDS[scene.template]] === undefined)
-    .map((scene) => ({ id: scene.id, template: scene.template, field: FIELDS[scene.template] }));
+    .filter((scene) => Object.hasOwn(FIELDS, scene?.template))
+    .flatMap((scene) => FIELDS[scene.template]
+      .filter((field) => scene[field] === undefined && !(field === "badges" && tagged(scene)))
+      .map((field) => ({ id: scene.id, template: scene.template, field })));
 }
 
 /** `{ specs: [{ path, scenes }], unread: [path] }`, paths relative to the library. */
