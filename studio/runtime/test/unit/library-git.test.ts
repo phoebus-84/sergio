@@ -143,6 +143,24 @@ exit $status
     });
   }
 
+  it("each hook its settings name is off by its name, for each git, and each event", () => {
+    repository();
+    for (const name of ["one", "two.with.dots"]) config(`hook.${name}.command`, program);
+    put(join(channel(), ".git", "more"), `[hook "included"]\n\tcommand = ${program}\n`);
+    config("include.path", "more");
+    const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf-8" }).trim();
+    put(join(root, "bin", "git"), `#!/bin/sh\n{ echo "== $*"; env | grep '^GIT_CONFIG_KEY'; } >> '${root}/calls'\nexec '${real}' "$@"\n`);
+    chmodSync(join(root, "bin", "git"), 0o755);
+    vi.stubEnv("PATH", `${join(root, "bin")}:${process.env.PATH}`);
+    initChannelRepo(channel(), { commit: true, author: AUTHOR });
+    vi.unstubAllEnvs();
+    const calls = readFileSync(join(root, "calls"), "utf-8").split("== ").filter((call) => call && call !== "version\n" && !/^\S+ \S+ (version|config)\b/.test(call));
+    expect(calls.length).toBeGreaterThan(10);
+    for (const call of calls) {
+      for (const name of ["one", "two.with.dots", "included", "post-index-change", "reference-transaction"]) expect(call).toContain(`=hook.${name}.enabled`);
+    }
+  });
+
   it.skipIf(major < 2 || (major === 2 && minor < 54))(`a hook named in its settings (git 2.54 and later; here ${major}.${minor})`, () => {
     repository();
     // the two the engine's git comes to, each run by git itself
@@ -322,6 +340,41 @@ describe("the commit it makes", () => {
     expect(() => initChannelRepo(channel(), { commit: true, author: AUTHOR })).toThrow(/index\.lock is there/);
     expect(existsSync(theirs)).toBe(true);
     expect(existsSync(mine)).toBe(false);
+  });
+
+  it("takes away what git wrote of its own end in a run that ended, and no other such report", () => {
+    repository();
+    const ended = spawnSync(process.execPath, ["-e", ""]).pid;
+    const report = (name: string, parent: number) => put(join(channel(), ".git", `fast_import_crash_${name}`), `fast-import crash report:\n    fast-import process: ${name}\n    parent process     : ${parent}\n`);
+    put(join(channel(), ".git", `sergio-${ended}-aaaaaa`, "next"), "");
+    report("11", ended);
+    report("12", process.ppid);
+    initChannelRepo(channel(), { commit: true, author: AUTHOR });
+    expect(readdirSync(join(channel(), ".git")).filter((name) => /crash|sergio/.test(name))).toEqual(["fast_import_crash_12"]);
+  });
+
+  /** The engine's git, where fast-import is handed only what `cut` lets through; each time it starts is counted. */
+  function importing(cut: string): () => number {
+    const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf-8" }).trim();
+    put(join(root, "bin", "git"), `#!/bin/sh\ncase " $* " in *" fast-import "*) echo x >> '${root}/imports'; ${cut} > '${root}/part'; exec '${real}' "$@" < '${root}/part' ;; *) exec '${real}' "$@" ;; esac\n`);
+    chmodSync(join(root, "bin", "git"), 0o755);
+    vi.stubEnv("PATH", `${join(root, "bin")}:${process.env.PATH}`);
+    return () => readFileSync(join(root, "imports"), "utf-8").split("x").length - 1;
+  }
+
+  it.each([["in the middle of a file", "head -c 60"], ["before the ids are asked", "sed '/^get-mark/d'"]])("is not made when git is not handed all, cut %s, and no report of it stays", (_, cut) => {
+    importing(cut);
+    expect(() => initChannelRepo(channel(), { commit: true, author: AUTHOR })).toThrow(/^git fast-import/);
+    vi.unstubAllEnvs();
+    expect(git(channel(), "for-each-ref")).toBe("");
+    expect(readdirSync(join(channel(), ".git")).filter((name) => /crash|sergio|lock/.test(name))).toEqual([]);
+  });
+
+  it("hands many files over in parts, each of 32 MB or a file more", () => {
+    for (let i = 0; i < 70; i++) put(join(channel(), "notes", `${i}.txt`), `${i}`.padEnd(1 << 20, " "));
+    const times = importing("cat");
+    initChannelRepo(channel(), { commit: true, author: AUTHOR });
+    expect(times()).toBe(3);
   });
 
   it("takes away what a run that ended left in .git, and not what one at work has there", () => {
@@ -571,7 +624,7 @@ describe("a repository that is not the channel's own", () => {
   it("around the channel, is not taken for a .git of the channel's that is none", () => {
     git(join(root, "library"), "init", "-q");
     mkdirSync(join(channel(), ".git"));
-    expect(() => initChannelRepo(channel(), { commit: true, author: AUTHOR })).toThrow(/not a git repository/);
+    expect(() => initChannelRepo(channel(), { commit: true, author: AUTHOR })).toThrow(/not a git repository.*mend it, or move it away/i);
     expect(git(join(root, "library"), "rev-list", "--all", "--count").trim()).toBe("0");
   });
 
@@ -674,7 +727,7 @@ describe("a repository is all in the channel's own .git, or is refused as it was
     git(outside(), "commit", "-q", "--allow-empty", "-m", "theirs");
     git(channel(), "branch", "-M", "main");
     settings(`[extensions]\n\trefStorage = files://${join(outside(), ".git")}`);
-    expect(git(channel(), "for-each-ref", "--format=%(contents:subject)").trim(), "git by itself reads them there").toBe("theirs");
+    expect(git(channel(), "rev-parse", "refs/heads/main"), "git by itself reads them there").toBe(git(outside(), "rev-parse", "HEAD"));
     refused(/kept elsewhere/);
   });
 
@@ -690,6 +743,23 @@ describe("a repository is all in the channel's own .git, or is refused as it was
     git(outside(), "init", "-q");
     writeFileSync(inGit("objects", "info", "alternates"), `# one\n${join(outside(), ".git", "objects")}\n`);
     refused(/alternates says that some of this repository's objects are kept in another.*Nothing was written.*git repack -a -d/);
+  });
+
+  it.each([[" \n"], ["\r\n"], ["\t"], ["# one\n \n"]])("with a list of other objects that has a line of white space: %j", (list) => {
+    writeFileSync(inGit("objects", "info", "alternates"), list);
+    refused(/alternates says that some of this repository's objects are kept in another/);
+  });
+
+  it("with such a list in a folder of its objects", () => {
+    mkdirSync(inGit("objects", " ", "info"), { recursive: true });
+    writeFileSync(inGit("objects", " ", "info", "alternates"), "");
+    refused(/objects\/ \/info\/alternates says that/);
+  });
+
+  it.each([["in its own file", false], ["in the file of many", true]])("with ids of another kind than its settings say, its branch %s", (_, packed) => {
+    if (packed) git(channel(), "pack-refs", "--all");
+    settings("[extensions]\n\tobjectFormat = sha256");
+    refused(/objectFormat.*Nothing was written/);
   });
 
   it.each(["ref: refs/../../../outside/x", "ref: refs/heads/../../../x", "ref: refs/heads//x", "ref: refs/heads/", "ref: refs/tags/x", "ref: refs/heads/x.lock", "ref: refs/heads/.x", "ref: refs/heads/a b", "ref:refs/heads/a\nb", "", "0123"])("with a HEAD that is neither a commit nor a branch: %j", (head) => {

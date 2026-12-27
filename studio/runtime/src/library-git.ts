@@ -104,8 +104,11 @@ function requireOwn(dir: string): void {
       throw new Error(`${join(own, "commondir")} says that this repository's commits are kept in another, and the engine runs git only in a channel that holds its own. Nothing was written. ` +
         `Make the commits yourself, with git, or make the channel a repository of its own`);
     }
-    requireHere(dir, own);
-    requireBranch(own);
+    const format = requireHere(dir, own);
+    const id = requireBranch(own);
+    if (id && id.length !== (format === "sha256" ? 64 : 40)) {
+      throw new Error(`${join(own, "config")} says that this repository's ids are ${format} (objectFormat), and they are not: git could read none of its commits. Nothing was written. Set it as it was when the repository was made, and run this again`);
+    }
   }
   const inside = nested(dir, dir);
   if (inside) {
@@ -114,22 +117,30 @@ function requireOwn(dir: string): void {
   }
 }
 
-/** Refuses a repository whose settings, or whose objects' own list, keep a part of it elsewhere. */
-function requireHere(dir: string, own: string): void {
+/** Refuses a repository whose settings, or whose objects' own list, keep a part of it elsewhere. Answers the kind of ids they say it has. */
+function requireHere(dir: string, own: string): string {
   const config = join(own, "config");
+  let format = "sha1";
   if (existsSync(config)) {
     // That file alone, read by git with no repository: what it says is not followed. A later value does not take an earlier one back here.
     const { stdout } = ask(dir, OFF, ["config", "--file", config, "--null", "--get-regexp", "^extensions\\."], { well: [0, 1], more: { GIT_DIR: join(own, "none") } });
-    if (stdout.toString("utf-8").split("\0").some((row) => row.slice(row.indexOf("\n") + 1).includes("://"))) {
+    const rows = stdout.toString("utf-8").split("\0");
+    format = rows.filter((row) => row.startsWith("extensions.objectformat\n")).at(-1)?.split("\n")[1]?.toLowerCase() ?? format;
+    if (rows.some((row) => row.slice(row.indexOf("\n") + 1).includes("://"))) {
       throw new Error(`${config} says that this repository's branches or objects are kept elsewhere (an address in [extensions]), and the engine runs git only in a channel that holds its own. Nothing was written. ` +
         `Make the commits yourself, with git, or make the channel a repository of its own`);
     }
   }
-  const alternates = join(own, "objects", "info", "alternates");
-  if (existsSync(alternates) && readFileSync(alternates, "utf-8").split("\n").some((row) => row.trim() !== "" && !row.startsWith("#"))) {
-    throw new Error(`${alternates} says that some of this repository's objects are kept in another (it was cloned with --shared or --reference), and the engine runs git only in a channel that holds its own. Nothing was written. ` +
+  const objects = join(own, "objects");
+  const list = join(objects, "info", "alternates");
+  // As git reads it: a line of white space names a folder too, one in objects, which may have such a list of its own.
+  const elsewhere = existsSync(list) && readFileSync(list, "utf-8").split("\n").some((row) => row !== "" && !row.startsWith("#")) ? list
+    : listing(objects).filter((entry) => entry.isDirectory()).map((entry) => join(objects, entry.name, "info", "alternates")).find((path) => existsSync(path));
+  if (elsewhere) {
+    throw new Error(`${elsewhere} says that some of this repository's objects are kept in another (it was cloned with --shared or --reference), and the engine runs git only in a channel that holds its own. Nothing was written. ` +
       `Run git repack -a -d in the channel, which brings them in, take that file away, and run this again`);
   }
+  return format;
 }
 
 /** What a folder holds; nothing when it is gone, as git's own upkeep takes away folders and files of .git at any time. */
@@ -164,18 +175,22 @@ function requirePlain(dir: string, folder: string, top = false): void {
 const isBranch = (ref: string) => /^refs\/heads\/./.test(ref) && !/[\0-\x20\x7f~^:?*[\\]|\.\.|@\{|\.$/.test(ref) && ref.split("/").every((part) => part !== "" && !part.startsWith(".") && !part.endsWith(".lock"));
 
 /** Refuses a repository whose HEAD is neither a commit nor a branch, nor one that stands for another branch. */
-function requireBranch(own: string): void {
+function requireBranch(own: string): string | null {
   const head = join(own, "HEAD");
-  if (!existsSync(head)) return; // git says what it is not
+  if (!existsSync(head)) return null; // git says what it is not
   let at = "HEAD";
   for (let follow = 0; follow < 5; follow++) {
     const file = join(own, ...at.split("/"));
-    if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return; // a branch with no commit, or one of a file of many
+    if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) {
+      // a branch with no commit, or one of the file of many, whose ids are all of one kind
+      const packed = join(own, "packed-refs");
+      return existsSync(packed) ? /^([0-9a-f]{40,64}) /m.exec(readFileSync(packed, "utf-8"))?.[1] ?? null : null;
+    }
     const says = readFileSync(file, "utf-8").trim();
-    if (/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(says)) return;
+    if (/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(says)) return says;
     const to = /^ref:\s*(.*)$/s.exec(says)?.[1] ?? "";
     // what stands in for HEAD where the branches are kept in tables
-    if (at === "HEAD" && to === "refs/heads/.invalid" && existsSync(join(own, "reftable"))) return;
+    if (at === "HEAD" && to === "refs/heads/.invalid" && existsSync(join(own, "reftable"))) return null;
     if (!isBranch(to)) break;
     at = to;
   }
@@ -260,8 +275,14 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
   // git's own refusals (whose it is, a setting it does not know) come before a word is written
   if (existsSync(join(dir, ".git"))) {
     // a folder that holds no repository: git would say one above, whose path the ceiling does not stop when it has a colon
-    const found = resolve(dir, git(["rev-parse", "--git-dir"]).stdout.toString("utf-8").replace(/\n$/, ""));
-    if (found !== join(dir, ".git")) throw new Error(`${join(dir, ".git")} is not a git repository, and the one at ${found} is not the channel's. Nothing was written. Take that folder away, and run this again`);
+    const none = (more: string, cause?: unknown) => new Error(`${join(dir, ".git")} is not a git repository as it is${more}. Nothing was written. It may hold a history all the same, as when only its HEAD is lost: mend it, or move it away, and run this again`, { cause });
+    let found;
+    try {
+      found = resolve(dir, git(["rev-parse", "--git-dir"]).stdout.toString("utf-8").replace(/\n$/, ""));
+    } catch (error) {
+      throw /not a git repository/.test(String(error)) ? none("", error) : error;
+    }
+    if (found !== join(dir, ".git")) throw none(`, and the one at ${found} is not the channel's`);
   }
   const line = (args: readonly string[], asked: Asked = {}, settings: Settings = []) => git(args, asked, settings).stdout.toString("utf-8").trim();
   /** The person's, of what they stage. */
@@ -301,9 +322,9 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
       if (waiting.length === 0) return;
       const input = Buffer.concat([
         ...waiting.flatMap(({ content }, i) => [Buffer.from(`blob\nmark :${i + 1}\ndata ${content.length}\n`), content, Buffer.from("\n")]),
-        Buffer.from(`${waiting.map((_, i) => `get-mark :${i + 1}\n`).join("")}done\n`),
+        Buffer.from(`${waiting.map((_, i) => `get-mark :${i + 1}\n`).join("")}`),
       ]);
-      const ids = line(["fast-import", "--quiet", "--done"], { input }).split("\n");
+      const ids = line(["fast-import", "--quiet"], { input }).split("\n");
       if (ids.length !== waiting.length || !ids.every((id) => /^[0-9a-f]{40,64}$/.test(id))) throw new Error(`git fast-import named ${ids.length} objects for ${waiting.length} files: nothing was committed`);
       waiting.forEach(({ row }, i) => { row.object = ids[i] ?? ""; });
       waiting = [];
@@ -386,6 +407,7 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
 
   /** Take away what a run that was killed left: its folder, and its lock. */
   function clearLeft(): void {
+    const ended = new Set<number>();
     for (const name of readdirSync(join(dir, ".git"))) {
       const pid = Number(WORK.exec(name)?.[1] ?? 0);
       // all of a run is done at once: one of this process has ended
@@ -394,6 +416,17 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
       const [mine, lock] = [join(work, "lock"), `${index}.lock`].map((file) => lstatSync(file, { bigint: true, throwIfNoEntry: false }));
       if (mine && lock && mine.dev === lock.dev && mine.ino === lock.ino) rmSync(`${index}.lock`, { force: true });
       rmSync(work, { recursive: true, force: true });
+      ended.add(pid);
+    }
+    clearReports(ended);
+  }
+
+  /** Take away the reports git wrote of its own end when it was started by one of these processes. */
+  function clearReports(by: ReadonlySet<number>): void {
+    if (by.size === 0) return;
+    for (const name of readdirSync(join(dir, ".git")).filter((each) => /^fast_import_crash_\d+$/.test(each))) {
+      const report = join(dir, ".git", name);
+      if (by.has(Number(/^\s*parent process\s*:\s*(\d+)$/m.exec(readFileSync(report, "utf-8"))?.[1]))) rmSync(report, { force: true });
     }
   }
 
@@ -453,6 +486,7 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
       } finally {
         letGo();
         rmSync(work, { recursive: true, force: true });
+        clearReports(new Set([process.pid]));
       }
     },
   };

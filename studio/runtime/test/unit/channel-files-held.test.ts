@@ -163,6 +163,12 @@ it("the index is locked too on a disk with no hard links", () => {
   expect(fs.existsSync(lock)).toBe(true);
 });
 
+it("a folder of .git that cannot be read ends it: only one that is gone is no matter", () => {
+  execFileSync("git", ["-C", channel(), "init", "-q"]);
+  calls.before = (name, at) => { if (name === "readdirSync" && String(at).endsWith("objects")) throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" }); };
+  expect(() => libraryGit(channel())).toThrow(/EIO/);
+});
+
 describe("where a folder cannot be held", () => {
   beforeEach(() => { vi.spyOn(process, "platform", "get").mockReturnValue("darwin"); });
 
