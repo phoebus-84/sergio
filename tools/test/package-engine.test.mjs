@@ -17,12 +17,14 @@ import {
   packageName,
   pathForCheck,
   pathWithoutRuntimes,
+  readsACharacter,
   runsOn,
   sha256,
   unlinkWorkspaces,
   workspaceLinks,
 } from "../package-engine.mjs";
 
+const ROOT = join(import.meta.dirname, "..", "..");
 const scratch = mkdtempSync(join(tmpdir(), "package-engine-test-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -213,4 +215,42 @@ test("a checksum is the line sha256sum checks", async () => {
   const hex = await sha256(file);
   assert.equal(hex, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
   assert.equal(checksumLine(hex, "archive.tar.gz"), `${hex}  archive.tar.gz\n`);
+});
+
+// The package's own check reads a character: here with this checkout's engine, there with the package's.
+test("the check of a package makes a character and reads it with the engine's own tools", async () => {
+  const cwd = mkdtempSync(join(scratch, "studio-"));
+  await readsACharacter([process.execPath, join(ROOT, "bin", "sergio")], { cwd, env: { PATH: process.env.PATH, HOME: cwd } }, join(cwd, "characters"));
+});
+
+test("and fails for an engine that does not read it, or does not say what is wrong with it", async () => {
+  /** An engine whose tools answer so. */
+  const engine = (name, answers) => {
+    const file = join(scratch, `${name}.mjs`);
+    writeFileSync(file, `
+      import { createInterface } from "node:readline";
+      import { mkdirSync, writeFileSync } from "node:fs";
+      const answers = ${JSON.stringify(answers)};
+      for await (const line of createInterface({ input: process.stdin })) {
+        const { id, method, params } = JSON.parse(line);
+        if (id === undefined) continue;
+        if (params.name === "pva_create_character") {
+          const dir = process.env.AVG_LIBRARY_ROOT + "/package-check/characters/somebody";
+          mkdirSync(dir, { recursive: true });
+          writeFileSync(dir + "/backstory.md", "");
+        }
+        const result = method !== "tools/call" ? {} : params.name === "pva_characters" ? answers.shift() : { content: [] };
+        console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+      }`);
+    return [process.execPath, file];
+  };
+  const says = (text, isError = false) => ({ content: [{ type: "text", text }], isError });
+  const whole = says("Somebody (package-check/somebody) · draft");
+  const check = (name, answers) => {
+    const cwd = mkdtempSync(join(scratch, "studio-"));
+    return readsACharacter(engine(name, answers), { cwd, env: { PATH: process.env.PATH, HOME: cwd } }, join(cwd, "characters"));
+  };
+  await assert.rejects(check("throws", [says("Cannot find package 'yaml'", true)]), /pva_characters failed: Cannot find package 'yaml'/);
+  await assert.rejects(check("reads-nothing", [says("package-check has no character yet")]), /did not read the character just made/);
+  await assert.rejects(check("sees-nothing", [whole, whole]), /did not say that a document of the character is gone/);
 });
