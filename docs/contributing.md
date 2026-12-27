@@ -6,8 +6,13 @@ does my code go?", which is the question most changes hinge on.
 Before pushing:
 
 ```bash
-bun run check   # paths + boundaries + typecheck + tests
+bun run check   # paths, boundaries, integrations, contracts, pipelines, docs, types and tests
 ```
+
+`npm run check` does the same. A script of a `package.json` runs in another workspace by its
+folder (`cd studio/contracts && npm run check`), never with npm's `--workspace`: Bun runs the
+`npm run` inside a script as `bun run`, which does not know it. By hand, `npm run <script>
+--workspace <name>` or `bun run --filter <name> <script>`.
 
 `bun.lock` is the only lock ([ADR-0031](adr/0031-bun-is-the-javascript-package-manager.md)).
 After any change to a `package.json`, a workspace's version among them, run
@@ -109,7 +114,7 @@ Use this end-to-end checklist (Blender is the scene-provider example):
 1. Define the provider-neutral input/output semantics. Reuse a capability only
    when its semantics match; source creation, rendering and editing are different.
 2. Add new names to both `studio/contracts/src/vocabulary.mjs` and
-   `schemas/v1alpha1/vocabulary.schema.json`; run `bun run bindings:generate
+   `schemas/v1alpha1/vocabulary.schema.json`; run `npm run bindings:generate
    --workspace @studio/contracts`. Extend `fixtures/vocabulary/valid/bindings.json`
    and add schema fixtures/conformance tests. `bun run check:contracts` verifies
    vocabulary, fixtures and generated bindings (also run by root `check`).
@@ -203,8 +208,12 @@ fixtures, evaluation records and sealed kits are left out unless you pass
 `--all`; a vendored tree (one with a `VENDORED.md`) is never read. A name that
 is an ordinary word goes in `library/.app-names-allowed`.
 
-It is not yet part of `bun run check`: against the operator's library it still
-reports names to move (#88, #89). Run it by hand until #89 puts it back.
+`bun run check` runs it, against the library `AVG_LIBRARY_ROOT` names, or `library/`
+in the checkout; point the variable at an empty folder to compare with none. Of the
+library it reads the names of the folders and the titles in `channel.md`, `series.md`,
+`series.json` and `episode.yaml`, and `.app-names-allowed`: no other file. It writes
+nothing and sends nothing; what it finds is printed in your terminal. If it fails on
+ordinary words (a series called "long"), list them in `.app-names-allowed`.
 
 ## Documentation
 
@@ -334,8 +343,8 @@ reading would pass). It needs git, bun and tar, and a Node from nodejs.org (its 
 goes into the package with it). A pull request that changes the tool,
 `.github/workflows/engine-package.yml`, or code that only a package runs
 (`sergio`'s command, how the gateway starts, the Windows key check, the
-lockfile: the workflow's `paths` list them) builds and measures all five
-systems.
+lockfile: the workflow's `paths` list them) builds and measures every
+system in its matrix.
 
 A Windows package carries no links: the workspaces' links in `node_modules`
 are listed in `engine.json`, and `sergio` makes them at its first start

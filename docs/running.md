@@ -1303,7 +1303,7 @@ committed to this repository.
   same idempotency key.
 - **720p.** Views and plates are references and backgrounds, not a film's
   final picture.
-- **By hand**: `bun run cli --workspace @av/worldlabs-atlas -- health`
+- **By hand**: `npm run cli --workspace @av/worldlabs-atlas -- health`
   (no key, no charge), `prices`, `operations`, `operation <id>`,
   `wait <id>`, `cancel <id>`, `trace <id>`.
 

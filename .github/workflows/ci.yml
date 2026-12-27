@@ -27,14 +27,15 @@ jobs:
       - run: npm run check:integrations
       - run: npm run docs:check
       # The installer under Linux's sh (dash), the PR title check, the studio launcher, the lines between
-      # workspaces, the list of integrations and what each provider's package has.
-      - run: node --test tools/test/install.test.mjs tools/test/check-pr-title.test.mjs tools/test/claude-studio.test.mjs tools/test/check-boundaries.test.mjs tools/test/gen-integrations.test.mjs tools/test/provider-packages.test.mjs
+      # workspaces, the list of integrations and what each provider's package has, what runs the checks (these
+      # workflows too), the two reads of a library: its names, and its infographic specs, and that no test reads a real one.
+      - run: node --test tools/test/install.test.mjs tools/test/check-pr-title.test.mjs tools/test/claude-studio.test.mjs tools/test/check-boundaries.test.mjs tools/test/gen-integrations.test.mjs tools/test/provider-packages.test.mjs tools/test/checks.test.mjs tools/test/library-names.test.mjs tools/test/infographic-words.test.mjs tools/test/requirements.test.mjs tools/test/no-real-library.test.mjs
       # How a model is added, done as its page says, on copies of this checkout: about three minutes on four cores.
       # It runs the agent's own tests there, which make their media with FFmpeg.
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: sh .github/apt-install.sh ffmpeg
       - run: node --test tools/test/own-folder.test.mjs tools/test/add-a-model.test.mjs
 
   # The docs site build is also a link checker: VitePress fails on a dead
@@ -125,7 +126,7 @@ jobs:
       # one ships, which broke CI when 9.1 replaced 9.0.
       - name: Install media tooling
         run: |
-          sudo apt-get update && sudo apt-get install -y imagemagick
+          sh .github/apt-install.sh imagemagick
           . packages/render-worker/engine.env
           cd "$RUNNER_TEMP"
           curl -fsSLO "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/$FFMPEG_TAG/$FFMPEG_FILE.tar.xz"
@@ -192,7 +193,7 @@ jobs:
         run: python -m pip install -e "packages/voice[dev]"
       - name: Install FFmpeg (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+        run: sh .github/apt-install.sh ffmpeg
       - name: Install FFmpeg (macOS)
         if: runner.os == 'macOS'
         run: brew install ffmpeg
