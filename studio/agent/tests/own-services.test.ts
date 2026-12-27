@@ -46,3 +46,8 @@ it("a test that asks a default port is not connected, whatever is there, and is 
     server.close();
   }
 });
+
+// Passes only when the test fails, and nothing in it does: what fails it is the hold, once it is over.
+it.fails("a test that asked a default port fails, though it took the refusal without a word", async () => {
+  await fetch(`${DEFAULT_GATEWAY_URL}/health`).catch(() => undefined);
+});

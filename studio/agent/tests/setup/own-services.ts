@@ -3,8 +3,9 @@
 // by what runs on the machine, and ask a real studio: so in a test nobody is
 // connected to at those two ports, and the test that tried fails, whatever it
 // did with the refusal. It names an address of its own (AVG_GATEWAY_URL,
-// AVG_TTS_WORKER_URL), or answers with a `fetch` of its own. What a test starts
-// as another process is not seen here: tests/own-services.test.ts holds the names.
+// AVG_TTS_WORKER_URL), or answers with a `fetch` of its own. It does not stop a
+// worker thread or a child process that a test starts: each has a `net` of its
+// own. tests/own-services.test.ts holds the names in the agent's test files.
 
 import net from "node:net";
 import { afterEach } from "vitest";
