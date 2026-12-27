@@ -16,11 +16,11 @@
 import { withFileMutationQueue, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { join } from "node:path";
-import { inOneGo, reasonOf } from "@studio/contracts/src/doors.mjs";
+import { reasonOf } from "@studio/contracts/src/doors.mjs";
 import { formatFieldValue, paramFile, setParamValue, type StyleParams } from "@studio/contracts/src/style.mjs";
 import {
   StyleError, applyStyle, dependentsOf, findStyle, inheritedTarget, listStyles, readStyleFolder, readTargetStyle,
-  resolveUnitStyle, saveStyleAsTemplate, syncStylePin, targetLabel, unitLabel, writeStyleBrief, writeStyleParams,
+  changeStyle, keepStyleAsTemplate, resolveUnitStyle, syncStylePin, targetLabel, unitLabel, writeStyleBrief, writeStyleParams,
   type ApplyResult, type StyleChange, type StyleSummary, type StyleTarget, type TargetStyle, type UnitRef,
 } from "@studio/style";
 import { projectKind } from "@studio/contracts/src/layout.mjs";
@@ -244,7 +244,8 @@ export function registerStyleTools(pi: ExtensionAPI): void {
           let change: StyleChange;
           let what: string;
           if (params.brief !== undefined) {
-            change = writeStyleBrief(root, target, params.brief);
+            const { brief } = params;
+            change = await changeStyle(root, target, () => writeStyleBrief(root, target, brief));
             what = "STYLE.md";
           } else {
             if (!params.param || !params.set || Object.keys(params.set).length === 0) throw new StyleError("say which parameter file and which values, or give a new brief", "bad-input");
@@ -257,7 +258,9 @@ export function registerStyleTools(pi: ExtensionAPI): void {
               if (next.problems.length > 0) throw new StyleError(`${entry} cannot be ${JSON.stringify(value)}`, "bad-params", next.problems);
               doc = next.doc;
             }
-            change = writeStyleParams(root, target, params.param, doc);
+            const { param } = params;
+            const asked = doc;
+            change = await changeStyle(root, target, () => writeStyleParams(root, target, param, asked));
             what = `${paramFile(params.param)}: ${Object.entries(params.set).map(([k, v]) => `${k} → ${String(v)}`).join(", ")}`;
           }
           return ok(`✅ ${targetLabel(target)}'s style changed (${what}).\n${await renewThroughGateway(target, change)}`, { dependents: change.dependents });
@@ -285,7 +288,7 @@ export function registerStyleTools(pi: ExtensionAPI): void {
     async execute(_id, params) {
       try {
         const root = await libraryRoot();
-        const saved = await inOneGo(root, () => saveStyleAsTemplate(root, targetOf(params), params));
+        const saved = await keepStyleAsTemplate(root, targetOf(params), params);
         return ok(`✅ template "${saved.id}" kept in ${saved.path} (${saved.origin}). It can now be named in any request: "make it using '${params.title ?? saved.id}'".`, { saved });
       } catch (error) {
         return fail(error);
@@ -308,7 +311,7 @@ export async function styleAfterCreate(root: string, input: { target?: StyleTarg
     lines.push(`⚠️ ${targetLabel(input.target)} was there already: the style asked for is not applied to it. pva_apply_style applies it, if it is to have it.`);
   } else if (input.target && input.style) {
     try {
-      lines.push(describeApply(await applyStyle(root, input.target, { style: input.style })));
+      lines.push(describeApply(await applyStyle(root, input.target, { style: input.style }, undefined, { withItsLevel: true })));
     } catch (error) {
       lines.push(`⚠️ The style was not applied: ${why(error)}. Everything else was made.`);
     }

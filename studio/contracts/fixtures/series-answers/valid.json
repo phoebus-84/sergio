@@ -415,6 +415,134 @@
         }
       ],
       "unfinished": []
+    },
+    {
+      "channel": "harbour",
+      "series": "tides",
+      "entries": [
+        {
+          "unit": "harbour/tides/_",
+          "level": "series",
+          "event": {
+            "apiVersion": "studio.video/v1alpha1",
+            "kind": "JournalEvent",
+            "id": "evt_01J00000000000000000000201",
+            "episodeRef": {
+              "channel": "harbour",
+              "series": "tides",
+              "episode": "_"
+            },
+            "at": "2026-12-27T10:00:00.000Z",
+            "actor": "human",
+            "type": "file-changed",
+            "data": {
+              "change": "written",
+              "path": "references/pier.jpg",
+              "kind": "file",
+              "previous": null,
+              "fromNothing": true,
+              "revision": "0123456789abcdef",
+              "origin": "human"
+            }
+          },
+          "undo": {
+            "kind": "delete",
+            "method": "DELETE",
+            "path": "/api/channels/harbour/series/tides/files?path=references%2Fpier.jpg&expectedRevision=0123456789abcdef",
+            "body": null
+          },
+          "noLongerKept": null,
+          "cutStep": null
+        }
+      ],
+      "earlier": null,
+      "unread": [],
+      "malformed": [],
+      "unfinished": []
+    }
+  ],
+  "ChannelJournal": [
+    {
+      "channel": "harbour",
+      "entries": [
+        {
+          "unit": "harbour/_/_",
+          "level": "channel",
+          "event": {
+            "apiVersion": "studio.video/v1alpha1",
+            "kind": "JournalEvent",
+            "id": "evt_01J00000000000000000000202",
+            "episodeRef": {
+              "channel": "harbour",
+              "series": "_",
+              "episode": "_"
+            },
+            "at": "2026-12-27T10:00:00.000Z",
+            "actor": "human",
+            "type": "file-changed",
+            "data": {
+              "change": "written",
+              "path": "references/pier.jpg",
+              "kind": "file",
+              "previous": null,
+              "fromNothing": true,
+              "revision": "0123456789abcdef",
+              "origin": "human"
+            }
+          },
+          "undo": {
+            "kind": "delete",
+            "method": "DELETE",
+            "path": "/api/channels/harbour/files?path=references%2Fpier.jpg&expectedRevision=0123456789abcdef",
+            "body": null
+          },
+          "noLongerKept": null,
+          "cutStep": null
+        },
+        {
+          "unit": "harbour/tides/_",
+          "level": "series",
+          "event": {
+            "apiVersion": "studio.video/v1alpha1",
+            "kind": "JournalEvent",
+            "id": "evt_01J00000000000000000000201",
+            "episodeRef": {
+              "channel": "harbour",
+              "series": "tides",
+              "episode": "_"
+            },
+            "at": "2026-12-27T10:00:00.000Z",
+            "actor": "human",
+            "type": "file-changed",
+            "data": {
+              "change": "written",
+              "path": "references/pier.jpg",
+              "kind": "file",
+              "previous": null,
+              "fromNothing": true,
+              "revision": "0123456789abcdef",
+              "origin": "human"
+            }
+          },
+          "undo": {
+            "kind": "delete",
+            "method": "DELETE",
+            "path": "/api/channels/harbour/series/tides/files?path=references%2Fpier.jpg&expectedRevision=0123456789abcdef",
+            "body": null
+          },
+          "noLongerKept": null,
+          "cutStep": null
+        }
+      ],
+      "earlier": null,
+      "unread": [
+        {
+          "unit": "harbour/shoals/_",
+          "reason": "it is a link, not a file"
+        }
+      ],
+      "malformed": [],
+      "unfinished": []
     }
   ],
   "EpisodeCreation": [
@@ -510,6 +638,18 @@
     },
     {
       "before": "evt_01J00000000000000000000104@harbour/tides/a@b#12"
+    },
+    {
+      "own": true,
+      "limit": 20
+    }
+  ],
+  "ChannelJournalQuery": [
+    {
+      "own": true
+    },
+    {
+      "before": "evt_01J00000000000000000000202@harbour/_/_#0"
     }
   ],
   "EpisodeCreationRefusal": [

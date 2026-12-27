@@ -26,7 +26,7 @@ import { FORMS_DIR, type FormLicence, type FormMaker } from "@studio/contracts/s
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { putMade, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
-import { CastError, findCharacter, ownerLabel, releaseForm, updateCharacter, type Owner } from "@studio/cast";
+import { CastError, findCharacter, inCharacter, ownerLabel, releaseForm, updateCharacter, type Owner } from "@studio/cast";
 import { FACINGS, readGlb, type Facing } from "./glb.js";
 import { examineRig } from "./rig-exam.js";
 import { RIG_STRAIN_MARKS } from "./rig-sheet-tools.js";
@@ -199,7 +199,7 @@ async function releaseFace(
     const record: ReleasedForm = { ...sourceRecord, face: faced, files, madeAt: new Date().toISOString() };
     writeFileSync(join(work, RELEASED_FORM_FILE), `${JSON.stringify(record, null, 2)}\n`);
     const put = await writePlace(libraryRoot, found.dir, folder);
-    const recorded = await inOneGo(libraryRoot, () => recordedRelease(work, put, () => {
+    const recorded = await inCharacter(libraryRoot, found.owner, id, () => recordedRelease(work, put, () => {
       updateCharacter(libraryRoot, found.owner, id, { form: { id: formId, can: canWithFace(form.can ?? {}, face) } });
       return releaseForm(libraryRoot, found.owner, id, {
         form: formId, release: releaseId, entry: source.entry ?? "rig.glb",
@@ -485,7 +485,7 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
         writeFileSync(join(work, RELEASED_FORM_FILE), `${JSON.stringify(record, null, 2)}\n`);
 
         const put = await writePlace(LIBRARY_ROOT, found.dir, folder);
-        const recorded = await inOneGo(LIBRARY_ROOT, () => recordedRelease(work, put, () => {
+        const recorded = await inCharacter(LIBRARY_ROOT, owner, id, () => recordedRelease(work, put, () => {
           const plainCan = { ...(existing?.can ?? {}), actions: clips.map((clip) => clip.name), views: VIEWS };
           if (plainCan.actions.length === 0) delete (plainCan as { actions?: string[] }).actions;
           const can = face ? canWithFace(plainCan, face) : plainCan;

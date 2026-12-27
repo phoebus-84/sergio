@@ -138,6 +138,28 @@ describe("a series' approach changed", () => {
     expect(readFileSync(join(s.series, "settings.yaml"), "utf-8")).toBe("{}\n");
   });
 
+  it("is a line of the series' own journal, with who asked, and its undo puts back what it replaced", async () => {
+    const s = await studio();
+    await s.make(APPROACH);
+    const own = async () => (await s.send("GET", `${SERIES}/journal?own=true`)).body.entries as { unit: string; event: { type: string; actor: string; data: Record<string, unknown> }; undo: { method: "POST"; path: string; body: unknown } }[];
+    expect(await own()).toEqual([]);
+    await s.ask("PUT", "series", `${SERIES}/manifest`, { set: { approach: { direction: "Slow." } } });
+    await s.ask("PUT", "series", `${SERIES}/manifest`, { set: { approach: { sound: { music: "none" } } } }, 200, "agent");
+    // What changes nothing, and what is refused, are no lines.
+    await s.ask("PUT", "series", `${SERIES}/manifest`, { set: { approach: { direction: "Slow." } } });
+    await s.ask("PUT", "series", `${SERIES}/manifest`, { set: { approach: { sound: { music: "loud" } } } }, 422);
+    const lines = await own();
+    expect(lines).toMatchObject([["gateway", "agent"], ["human", "human"]].map(([actor, origin]) => ({
+      unit: "harbour/tides/_", event: { type: "file-changed", actor, data: { change: "written", path: "series.json", origin, previous: expect.any(String) } },
+    })));
+    const { undo } = lines[0]!;
+    expect((await s.send(undo.method, undo.path, undo.body)).status).toBe(200);
+    expect((await s.ask("GET", "series", `${SERIES}/manifest`)).approach).toEqual({ ...FROM_SERIES, direction: from("series", "Slow.") });
+    expect((await s.ask("GET", "episode", `${EPISODE}/manifest`)).approach.sound).toEqual(FROM_SERIES.sound);
+    // The episode's own journal has none of it.
+    expect(s.history()).toEqual([]);
+  });
+
   it("is not written through a link to a record only the engine writes, whoever asks", async () => {
     const s = await studio();
     await s.make();

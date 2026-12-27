@@ -65,7 +65,7 @@ ADR-0090).
 | `generations.schema.json` | How a unit's assets were made, each time, by a person and by the agent (`GET {unit}/generations`): the prompt and its version, what was spent, the results and where each is now, and how the route refuses (ADR-0105); `validateGenerations`, `GENERATIONS_ROUTES` and `GENERATIONS_PAGE_LIMIT` in `src/generations.mjs`; how an asset is named and where its prompt is, in `src/generation-assets.mjs` |
 | `unit-space.schema.json` | What a unit takes on disk beside its files, a film with its scenes and shots (`GET {unit}/space`), what frees some of it (`POST {unit}/space/free`), what went or would go, and how both refuse (ADR-0094); `validateUnitSpace`, `UNIT_SPACE_ROUTES`, `UNIT_SPACE_BODIES` and `UNIT_SPACE_TOOLS` in `src/unit-space-answers.mjs` |
 | `journal-answers.schema.json` | What the gateway answers when a client reads a journal: a page of a unit's journal (`GET …/journal`) and a film's, its scenes' and its shots' journals as one list, newest first, each entry with what puts it back where the engine can (`GET /api/films/:film/journal`), and how both refuse (#228, #189); `validateJournalAnswer`, `JOURNAL_ROUTES`, `JOURNAL_PAGE_LIMIT` and `isJournalEvent` in `src/journal-answers.mjs` |
-| `series-answers.schema.json` | What a client sends and reads to make an episode, change its record or its series', with how they are meant to be made (ADR-NNNN), and ask a series what waits for a person and what happened (ADR-0098); `src/series-answers.mjs` |
+| `series-answers.schema.json` | What a client sends and reads to make an episode, change its record or its series', with how they are meant to be made (ADR-0119), and ask a series what waits for a person and what happened (ADR-0098); `src/series-answers.mjs` |
 
 ## How the gateway refuses
 
@@ -352,7 +352,7 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
-**0.NN.0** (ADR-NNNN) has a series and an episode say how they are meant to be made. **What breaks for a client**, the schemas
+**0.43.0** (ADR-0119) has a series and an episode say how they are meant to be made. **What breaks for a client**, the schemas
 being closed: `EpisodeManifestAnswer` has three more required fields, `approach`, `approachUnread` and `problemsLeft`, how many problems its bounded `problems` leaves out, and its `problems` may name
 `series.json`, have the code `invalid`, and a `path`; so a validator of an earlier version refuses every answer of `…/episodes/{episode}/manifest`. A
 client that switches on `ApproachOrigin` meets `series` and `episode` there, and never in a film's answers. What is new:
@@ -361,6 +361,17 @@ client that switches on `ApproachOrigin` meets `series` and `episode` there, and
 change. In `src/`: `episodeApproachInForce`, `validateApproach`, `writtenApproach` and `changedApproach` (`film.mjs`); `maxBytes` of
 `readRegularFileSync`, and `readCheckedFileSync`, which judges a file by what was opened (`read-checked.mjs`); `checkInto` and `holds`
 (`schema-lite.mjs`); how much is said of what is wrong with a document (`problems-said.mjs`).
+
+**0.41.0** (ADR-0118) has a history of a series' and of a channel's own files, as a film's have one. `GET
+{series}/journal` answers the series' own lines with its episodes', and `own` in its query the series' own alone;
+`ChannelJournal` and `ChannelJournalQuery` (`series-answers.schema.json`) are the same of a channel. `series` and `channel`
+are levels of an entry (`JournalLevel`) and of a `UnitSpace`; an `episodeRef` may name a channel itself,
+`<channel>/_/_`, or a series itself, `<channel>/<series>/_`. **What breaks for a client**, the levels being closed lists: one
+at an earlier version refuses a series' journal that has a line of the series' own, whose `undo` is asked at the series'
+address. In `src/`: `historyPath` and `isLevelItself` (`layout.mjs`), beside `episodePath`, which refuses both as before;
+`appendLevelEvent` and `levelJournal` (`level-journal.mjs`), the one writer of these journals and what may stand in their
+place; `ownerOf` (`file-place.mjs`), whose own a file is; and `keptInOneGo` (`kept-in-one-go.mjs`), which does what writes
+several files at once as one step of their level's history.
 
 **0.40.0** (ADR-0117) has the sections of an episode, each rendered to a file of its own. `EpisodeSections`
 (`episode-sections.schema.json`) is what `GET {unit}/sections` answers: each part of the episode with its place, its
@@ -574,7 +585,7 @@ film's); `approachInForce(film, scene)` in `src/film.mjs` reads it the same
 way, for the browser and the engine.
 
 A series and an episode say it by the same shape, in `series.json` and
-`episode.json` (ADR-NNNN): `SeriesManifestAnswer` and `EpisodeManifestAnswer`
+`episode.json` (ADR-0119): `SeriesManifestAnswer` and `EpisodeManifestAnswer`
 (series-answers.schema.json) hold the same `ApproachInForce`, each part from
 `episode`, else `series`, read by `episodeApproachInForce(series, episode)`;
 and `approachUnread`, the levels whose file is there and could not be read,

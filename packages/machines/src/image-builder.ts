@@ -22,6 +22,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { MachineError } from "./errors.js";
 import type { Machines } from "./file.js";
+import { isObject } from "./fields.js";
 import {
   asksForRecordedImage, findImage, fingerprint, forgetRetiredImage, installationId, readImagesFile, readRetiredImages, recordImage, retireImage,
   type ImageRecord, type RetiredImage,
@@ -29,7 +30,7 @@ import {
 import { rentedMachine, withRentedMachine, type Lease, type RentedSession, type WithRentedOptions } from "./lease.js";
 import { type AwsCall, type AwsProvision, awsRun } from "./providers/aws.js";
 import { RUNPOD_IMAGE_PLACE } from "./providers/runpod.js";
-import { realSleep, runCommand, said, type CommandRunner, type Provision, type ProvisionerDeps } from "./provision.js";
+import { realSleep, runCommand, said, saysMore, type CommandRunner, type Provision, type ProvisionerDeps } from "./provision.js";
 import { shellPath, type ExecInput, type ExecResult } from "./ssh.js";
 
 /** What a recipe's steps get: the builder (or a machine just booted from the image), reached over SSH. */
@@ -200,7 +201,16 @@ export function awsImageMaker(deps: ProvisionerDeps = {}): ImageMaker {
       if (/InvalidAMIID\.(NotFound|Unavailable)/.test(r.stderr)) return undefined;
       throw new MachineError("provider-failed", `aws ec2 describe-images failed in ${region}: ${said(r.stderr)}`);
     }
-    return (JSON.parse(r.stdout.replace(/\r/g, "").trim() || "{}") as Described).Images?.[0];
+    // only a list says that there is none: an image taken for gone is no longer said to bill
+    const notSaid = () => new MachineError("provider-failed", `AWS did not say whether image ${id} exists in ${region} (its answer is not a list of images)`);
+    let answer: unknown;
+    try {
+      answer = JSON.parse(r.stdout);
+    } catch {
+      throw notSaid();
+    }
+    if (!isObject(answer) || !Array.isArray(answer.Images) || answer.NextToken || saysMore(answer) || !answer.Images.every((i) => isObject(i))) throw notSaid();
+    return (answer as Described).Images![0];
   };
   /** Deletes a snapshot: one still in use right after its image went is asked again for a minute; one not found is gone. */
   const deleteSnapshot = async (spec: Provision, region: string, id: string) => {

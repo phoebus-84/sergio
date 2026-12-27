@@ -2,8 +2,8 @@
 // The documents' types are generated from the schema into bindings/ts/series-answers.ts.
 
 export type SeriesDefinition =
-  | "EpisodeCreated" | "EpisodeManifestAnswer" | "SeriesManifestAnswer" | "SeriesWaiting" | "SeriesJournal"
-  | "EpisodeCreation" | "EpisodeManifestChange" | "SeriesManifestChange" | "SeriesWaitingQuery" | "SeriesJournalQuery"
+  | "EpisodeCreated" | "EpisodeManifestAnswer" | "SeriesManifestAnswer" | "SeriesWaiting" | "SeriesJournal" | "ChannelJournal"
+  | "EpisodeCreation" | "EpisodeManifestChange" | "SeriesManifestChange" | "SeriesWaitingQuery" | "SeriesJournalQuery" | "ChannelJournalQuery"
   | "EpisodeCreationRefusal" | "EpisodeManifestRefusal" | "SeriesManifestRefusal" | "SeriesRefusal"
   | "WaitingStage";
 

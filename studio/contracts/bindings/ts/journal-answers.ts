@@ -4,7 +4,7 @@
  * Auto-generated — do not edit directly.
  */
 
-import type { UnitKey, UnitLevel } from "./agent-session.js";
+import type { UnitKey } from "./agent-session.js";
 import type { Origin, JournalEvent } from "./journal-event.js";
 import type { GatewayError } from "./gateway-error.js";
 
@@ -48,9 +48,11 @@ export interface UnitJournal {
   malformed: number;
   /** The steps of the unit a process was stopped in before they were made whole (ADR-0106), oldest first, whatever the page: no line, or not every line, says them. Empty when there is none. */
   unfinished: UnfinishedStep[];
-  /** With `correlationId`, and only then: the other journals of the film, or of the channel, that hold events of the step, and how many (a shot's run pays on its film's ledger; a film's render writes in each unit it goes through). Whatever `type` was asked. Empty when this journal has all of it there; a step can go on in another film or channel, which this does not say. */
+  /** With `correlationId`, and only then: the other journals of the film, or of the channel's episodes, that hold events of the step, and how many (a shot's run pays on its film's ledger; a film's render writes in each unit it goes through). Whatever `type` was asked. Empty when this journal has all of it there; a step can go on in another film or channel, or in a channel's or a series' own files, which this does not say. */
   elsewhere?: StepElsewhere[];
 }
+
+export type JournalLevel = "episode" | "film" | "scene" | "shot" | "channel" | "series";
 
 export interface NoLongerKept {
   /** The id it was kept under: the entry's `previous`. */
@@ -92,7 +94,7 @@ export interface StepRequest {
 
 export interface StepElsewhere {
   unit: UnitKey;
-  level: UnitLevel;
+  level: JournalLevel;
   /** How many; null when that journal cannot be read, and may hold some. */
   events: number | null;
 }
@@ -164,7 +166,7 @@ export type Undo = RestoreFile | SelectTake | DeleteFile | UndoCutStep;
 
 export interface FilmJournalEntry {
   unit: UnitKey;
-  level: UnitLevel;
+  level: JournalLevel;
   event: JournalEvent;
   /** What puts back what this entry changed. A step is every entry whose event has one `correlationId`, and is undone as one by asking the `undo` of each, newest first, all under one new `X-Correlation-Id`: the entries that makes are one step too, undone the same way (redo). Each is guarded by itself and they are not atomic: one refused (409) leaves the others as they are, and a step can go on in the page before (`earlier`). Null when the engine keeps nothing to put back: a step of a cut that is not its last (`cutStep` says why), a manifest, a stage's run, a file made, moved or not kept, one no longer kept (`noLongerKept`), space freed. */
   undo: Undo | null;

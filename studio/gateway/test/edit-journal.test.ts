@@ -12,13 +12,14 @@ import { afterEach, describe, expect, it } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import journalSchema from "@studio/contracts/schemas/v1alpha1/journal-event.schema.json" with { type: "json" };
 import { createFilm, createScene, createShot, readCut, shotUnit } from "@studio/film";
+import { parseJournal } from "@studio/contracts/src/journal.mjs";
 import { registerFilmRoutes } from "../src/routes/films.js";
 import { registerWorkspaceFileRoutes } from "../src/routes/workspace-files.js";
 import { registerChannelFileRoutes, registerEditorRoutes, registerSeriesFileRoutes } from "../src/routes/editor.js";
@@ -215,13 +216,14 @@ describe("a file changed through the gateway is journaled in the unit whose fold
     ]);
   });
 
-  it("journals nothing for a channel's or a series' own file, and writes no journal there", async () => {
+  it("journals a channel's or a series' own file in the journal of the level itself, and no unit's", async () => {
     const { app, root, edits } = await gateway();
+    const own = (dir: string) => parseJournal(readFileSync(join(root, dir, "journal/events.jsonl"), "utf-8")).map((line) => [(line as { episodeRef: object }).episodeRef, (line as { data: { path: string } }).data.path]);
     expect((await app.inject({ method: "PUT", url: "/api/channels/lessons/files", payload: { path: "README.md", content: "Lessons\n" } })).statusCode).toBe(200);
     expect((await app.inject({ method: "PUT", url: "/api/channels/lessons/series/physics/files", payload: { path: "format.md", content: "Format\n" } })).statusCode).toBe(200);
-    expect(existsSync(join(root, "lessons", "journal"))).toBe(false);
-    expect(existsSync(join(root, "lessons", "series", "physics", "journal"))).toBe(false);
-    // An episode is a unit: its own file is journaled.
+    expect(own("lessons")).toEqual([[{ channel: "lessons", series: "_", episode: "_" }, "README.md"]]);
+    expect(own("lessons/series/physics")).toEqual([[{ channel: "lessons", series: "physics", episode: "_" }, "format.md"]]);
+    // An episode's own file is in the episode's.
     expect((await app.inject({ method: "PUT", url: "/api/channels/lessons/series/physics/episodes/tides/files", payload: { path: "brief.md", content: "Brief\n" } })).statusCode).toBe(200);
     expect((await edits("episode")).map((line) => line.data.path)).toEqual(["brief.md"]);
   });

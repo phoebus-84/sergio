@@ -141,6 +141,19 @@
     ]
   },
   {
+    "name": "a level there is not",
+    "definition": "ChannelJournal",
+    "base": 0,
+    "code": "enum",
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/entries/0/level",
+        "value": "library"
+      }
+    ]
+  },
+  {
     "name": "an entry with no episode",
     "definition": "SeriesJournal",
     "base": 0,

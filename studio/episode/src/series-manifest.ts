@@ -4,7 +4,8 @@
 // series.json, read whole, with its `approach` as an episode of it reads it;
 // and that approach changed, part by part, by the rule a film's is.
 //
-// A series is no unit and keeps no journal. Its files are changed through the
+// A series is no unit, and keeps a journal of its own files, which the history
+// function writes, with an undo (ADR-0118). They are changed through the
 // history function (contracts file-history.mjs), as the file routes change
 // them: under the file's lock against every process, what is replaced kept.
 // So is this one. A change is made on the state it was read in: one that finds

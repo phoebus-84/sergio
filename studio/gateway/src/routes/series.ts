@@ -7,7 +7,9 @@
 //   GET  …/series/:series/manifest                       the series' own record
 //   PUT  …/series/:series/manifest                       how it is meant to be made
 //   GET  …/series/:series/waiting                        what waits for a person
-//   GET  …/series/:series/journal                        what happened
+//   GET  …/series/:series/journal                        what happened, in the
+//                                                        series itself too
+//   GET  /api/channels/:channel/journal                  the same of a channel
 //
 // Only a channel's series and its episodes: a film's scenes and shots, which
 // the unit routes spell the same way, have the film's own routes and are
@@ -23,12 +25,12 @@ import {
 import { syncStylePin } from "@studio/style";
 import { DoorRefused } from "@studio/contracts/src/doors.mjs";
 import { FilesBusyError } from "@studio/contracts/src/file-locks.mjs";
-import { projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
+import { SELF, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { JOURNAL_PAGE_LIMIT } from "@studio/contracts/src/journal-answers.mjs";
 import { FewProblems, inWords } from "@studio/contracts/src/problems-said.mjs";
 import { validateSeriesAnswer, type SeriesDefinition } from "@studio/contracts/src/series-answers.mjs";
 import type {
-  EpisodeCreated, EpisodeManifestAnswer, EpisodeManifestChange, SeriesJournal, SeriesJournalQuery, SeriesManifestAnswer, SeriesManifestChange, SeriesWaiting, SeriesWaitingQuery,
+  ChannelJournal, ChannelJournalQuery, EpisodeCreated, EpisodeManifestAnswer, EpisodeManifestChange, SeriesJournal, SeriesJournalQuery, SeriesManifestAnswer, SeriesManifestChange, SeriesWaiting, SeriesWaitingQuery,
 } from "@studio/contracts/bindings/ts/series-answers.ts";
 import type { StyleNotApplied } from "../contracts/types.js";
 import { ErrorCode, refuse, refuseCarried, withoutLibraryPlace } from "../errors/index.js";
@@ -208,7 +210,7 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
 
   app.put<{ Params: SeriesParams }>(`${SERIES}/manifest`, {
     schema: {
-      description: "Change how a series' episodes are meant to be made: SeriesManifestChange in series-answers.schema.json, { set: { approach }, expectedHash? }. `approach` is merged part by part, and inside its picture and sound field by field: what is given replaces what it names, null removes it, what is not named stays. With expectedHash, only when series.json is still in the state read, else 409 revision-conflict and nothing written. What it replaces is kept, as of any file of a series ({level}/revisions); a series keeps no journal.",
+      description: "Change how a series' episodes are meant to be made: SeriesManifestChange in series-answers.schema.json, { set: { approach }, expectedHash? }. `approach` is merged part by part, and inside its picture and sound field by field: what is given replaces what it names, null removes it, what is not named stays. With expectedHash, only when series.json is still in the state read, else 409 revision-conflict and nothing written. What it replaces is kept, and the change is a line of the series' own journal, file-changed of series.json, with its undo, as of any file of a series.",
       tags: ["library"],
     } as never,
   }, async (request, reply) => {
@@ -250,9 +252,10 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
   // ── What a series says of its episodes, in one call each ────────────────
 
   /** The query a read of the series takes; null once the series or the query was refused. */
-  const asked = async <T>(request: FastifyRequest<{ Params: SeriesParams }>, reply: FastifyReply, definition: SeriesDefinition): Promise<T | null> => {
+  const asked = async <T>(request: FastifyRequest<{ Params: { channel: string; series?: string } }>, reply: FastifyReply, definition: SeriesDefinition): Promise<T | null> => {
     if (!(await isThere(request.params, reply))) return null;
     const query = queryOf((request.query ?? {}) as Record<string, unknown>);
+    if (query.own === "true" || query.own === "false") query.own = query.own === "true";
     const found = validateSeriesAnswer(definition, query);
     if (found.length === 0) return query as T;
     refuse(reply, 400, ErrorCode.BAD_REQUEST, "The query is not one this route takes.", problems(found));
@@ -278,7 +281,7 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
 
   app.get<{ Params: SeriesParams }>(`${SERIES}/journal`, {
     schema: {
-      description: "The journals of a series' episodes as one list, newest first by event id, each event with its episode and what puts it back where the engine can: `limit` (1 to 200, 50 by default), `before` a cursor, `earlier` the page before, `type` and `correlationId` as an episode's journal takes them; the episodes whose journal cannot be read in `unread`. SeriesJournal in series-answers.schema.json.",
+      description: "The journal of a series' own files and its episodes' as one list, newest first by event id, each event with whose it is (`unit`, `<channel>/<series>/_` for the series itself) and what puts it back where the engine can; `own=true` for the series' own alone: `limit` (1 to 200, 50 by default), `before` a cursor, `earlier` the page before, `type` and `correlationId` as an episode's journal takes them; those whose journal cannot be read in `unread`. SeriesJournal in series-answers.schema.json.",
       tags: ["production"],
     } as never,
   }, async (request, reply) => {
@@ -286,9 +289,31 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
       const query = await asked<SeriesJournalQuery>(request, reply, "SeriesJournalQuery");
       if (!query) return reply;
       const { channel, series } = request.params;
-      const { limit = JOURNAL_PAGE_LIMIT.default, before, type, correlationId: step } = query;
-      const units = listedEpisodes(root, channel, series).map((episode) => ({ channel, series, episode }));
-      const answer: SeriesJournal = { channel, series, ...(await mergedJournal(reader, root, units, { limit, asker: originOf(request), before, step, type })) };
+      const answer: SeriesJournal = { channel, series, ...(await journalOf(request, [{ channel, series, episode: SELF }, ...(query.own ? [] : episodesOf(channel, series))], query)) };
+      return answer;
+    } catch (error) {
+      return sendError(reply, error, root);
+    }
+  });
+
+  const episodesOf = (channel: string, series: string): UnitRef[] => listedEpisodes(root, channel, series).map((episode) => ({ channel, series, episode }));
+
+  /** The page of these journals that a request asks for. */
+  const journalOf = (request: FastifyRequest, units: readonly UnitRef[], { limit = JOURNAL_PAGE_LIMIT.default, before, type, correlationId: step }: ChannelJournalQuery) =>
+    mergedJournal(reader, root, units, { limit, asker: originOf(request), before, step, type });
+
+  app.get<{ Params: { channel: string } }>(`${CHANNEL}/journal`, {
+    schema: {
+      description: "The journal of a channel's own files, those of its series' and their episodes' as one list, newest first by event id, each event with whose it is (`unit`, `<channel>/_/_` for the channel itself) and what puts it back where the engine can; `own=true` for the channel's own alone; the rest of the query as a series' journal takes it. A film has its own at /api/films/…. ChannelJournal in series-answers.schema.json.",
+      tags: ["production"],
+    } as never,
+  }, async (request, reply) => {
+    try {
+      const query = await asked<ChannelJournalQuery>(request, reply, "ChannelJournalQuery");
+      if (!query) return reply;
+      const { channel } = request.params;
+      const below = query.own ? [] : (await listing.listSeries(channel)).flatMap(({ slug: series }) => [{ channel, series, episode: SELF }, ...episodesOf(channel, series)]);
+      const answer: ChannelJournal = { channel, ...(await journalOf(request, [{ channel, series: SELF, episode: SELF }, ...below], query)) };
       return answer;
     } catch (error) {
       return sendError(reply, error, root);

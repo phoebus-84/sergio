@@ -21,7 +21,8 @@ import libraryAnswers from "../schemas/v1alpha1/library-answers.schema.json" wit
 import productionAnswers from "../schemas/v1alpha1/production-answers.schema.json" with { type: "json" };
 import styleSchema from "../schemas/v1alpha1/style.schema.json" with { type: "json" };
 
-const SERIES = "/api/channels/:channel/series/:series";
+const CHANNEL = "/api/channels/:channel";
+const SERIES = `${CHANNEL}/series/:series`;
 
 /** Each route's answer, by the definition of series-answers.schema.json that describes it. */
 export const SERIES_ROUTES = Object.freeze({
@@ -32,6 +33,7 @@ export const SERIES_ROUTES = Object.freeze({
   [`PUT ${SERIES}/manifest`]: "SeriesManifestAnswer",
   [`GET ${SERIES}/waiting`]: "SeriesWaiting",
   [`GET ${SERIES}/journal`]: "SeriesJournal",
+  [`GET ${CHANNEL}/journal`]: "ChannelJournal",
 });
 
 /** What each route takes, in its body or its query, by its definition. */
@@ -41,6 +43,7 @@ export const SERIES_REQUESTS = Object.freeze({
   [`PUT ${SERIES}/manifest`]: "SeriesManifestChange",
   [`GET ${SERIES}/waiting`]: "SeriesWaitingQuery",
   [`GET ${SERIES}/journal`]: "SeriesJournalQuery",
+  [`GET ${CHANNEL}/journal`]: "ChannelJournalQuery",
 });
 
 /** How each route refuses, by its definition. A channel's `/manifest` refuses always, by the series' (SeriesManifestRefusal, `bad-unit`): it has no approach. */
@@ -52,6 +55,7 @@ export const SERIES_REFUSALS = Object.freeze({
   [`PUT ${SERIES}/manifest`]: "SeriesManifestRefusal",
   [`GET ${SERIES}/waiting`]: "SeriesRefusal",
   [`GET ${SERIES}/journal`]: "SeriesRefusal",
+  [`GET ${CHANNEL}/journal`]: "SeriesRefusal",
 });
 
 /** Every definition a document can be held to. */

@@ -1,4 +1,4 @@
-# ADR-NNNN: A series says how it is made, and an episode corrects it for itself
+# ADR-0119: A series says how it is made, and an episode corrects it for itself
 
 ## Status
 
@@ -55,8 +55,10 @@ episode's stages told it anything of the kind.
   (`PUT …/episodes/:episode/manifest`): with the state it was read in, journaled as
   `manifest-changed` with the key `approach`. A series' (`PUT …/series/:series/manifest`, which
   changes the approach alone) goes through the history function as its files do from the file
-  routes: under the file's lock against every process, what it replaces kept and restorable; a
-  series is no unit and keeps no journal. Two changes at once, neither naming a state, both hold:
+  routes: under the file's lock against every process, what it replaces kept. It is a line of the series' own
+  journal ([ADR-0118](0118-a-series-and-a-channel-have-a-history-of-their-own-files.md)): `file-changed`
+  of `series.json`, with whose credential asked and its undo, as any file of a series. An episode's
+  has no undo, as no change of its record has (ADR-0098). Two changes at once, neither naming a state, both hold:
   the later is made again on what the earlier wrote.
 - **Who may write is as for a film**: a person, and the agent through its tool, which is told to
   do so only when the person said so or agreed.

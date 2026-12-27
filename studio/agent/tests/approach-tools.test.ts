@@ -108,6 +108,10 @@ describe("how it is made, changed by the agent", () => {
     expect(json("series.json")).toMatchObject({ title: "Tides", approach: { sound: { voice: "cloned" }, direction: "Slow." } });
     expect(json("series.json").approach.sound).not.toHaveProperty("music");
     expect(existsSync(at(".revisions"))).toBe(true);
+    // In the series' own journal, as the agent's, one step a call (ADR-0118).
+    expect(parseJournal(readFileSync(at(JOURNAL_RELATIVE_PATH), "utf-8"))).toMatchObject([
+      { type: "file-changed", actor: "pi", correlationId: expect.any(String), data: { path: "series.json", change: "written", origin: "agent", previous: expect.any(String) } },
+    ]);
   });
 
   it("refuses what does not hold, saying where, a film, and what is not there; and makes nothing with a bad one", async () => {
