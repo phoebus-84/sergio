@@ -84,7 +84,7 @@ export function blockedEdit(call: {
     );
   }
   if (libraries.some((library) => inside(target, library) && isSectionRecord(relative(library, target)))) {
-    return `${call.path} is the engine's record of what a section's file was made from (ADR-0117): only the engine writes there. pva_render_sections renders a section again.`;
+    return `${call.path} is the engine's record of what a section's file was made from, or a segment it is drawn from (ADR-0117): only the engine writes there. pva_render_sections renders a section again.`;
   }
   const cwd = realpathOr(call.cwd);
   // A session in the checkout is its developer's, unless it runs in a library kept there.

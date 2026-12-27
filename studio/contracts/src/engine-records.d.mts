@@ -2,7 +2,7 @@
 // Kept alongside engine-records.mjs so TypeScript consumers get the same contract.
 
 /** Which record a path is. */
-export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions" | "locks" | "steps" | "staging" | "turns" | "pairings" | "rentals" | "requests" | "media-copies" | "cut-history" | "sections";
+export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions" | "locks" | "steps" | "staging" | "turns" | "pairings" | "rentals" | "requests" | "media-copies" | "cut-history" | "sections" | "segments";
 /** The folder of a level's earlier contents (file-revisions.mjs). */
 export declare const REVISIONS_DIR = ".revisions";
 /** The folder of a unit's lock files, and of the library's (file-locks.mjs). */
@@ -18,6 +18,7 @@ export declare const CUT_HISTORY_DIR: ".cut/history";
 /** The folder of an episode where the files of its sections are (ADR-0117). */
 export declare const SECTIONS_DIR: "output/sections";
 /** The folder of an episode where the engine records what each of those was made from. */
+export declare const SEGMENTS_DIRS: readonly [string, string];
 export declare const SECTION_RECORDS_DIR: ".cut/sections";
 /** The name one process at a time holds to make or free the sections of the episode whose real folder is `dir`. */
 export declare const sectionsHold: (dir: string) => string;

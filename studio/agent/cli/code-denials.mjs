@@ -45,14 +45,14 @@ const RESEARCH_RECORDS = ["references/*.reference.json", "research/sources/*.jso
 
 /**
  * The records of what each file of an episode's sections was made from
- * (ADR-0117): the engine's alone to write, or a section that is stale could be
- * said to be current.
+ * (ADR-0117), and the segments an episode's renders are joined from: the
+ * engine's alone to write, or a section could be said to be what it is not.
  */
-const SECTION_RECORDS = ".cut/sections/**";
+const SECTION_RECORDS = [".cut/sections/**", ".cache/remotion/segments/**", ".cache/remotion-sections/segments/**"];
 
 /** Permission rules that keep the host's own edit tools off research's records, and off the sections'. A shell is not held by them. */
 export function recordDenials(library) {
-  return [...RESEARCH_RECORDS, SECTION_RECORDS].map((record) => `Edit(/${library}/**/${record})`);
+  return [...RESEARCH_RECORDS, ...SECTION_RECORDS].map((record) => `Edit(/${library}/**/${record})`);
 }
 
 const RECORD = new RegExp(`(^|/)(${RESEARCH_RECORDS.map((record) => record.replace(/\./g, "\\.").replace(/\*\*/g, ".+").replace(/(^|[^.])\*/g, "$1[^/]*")).join("|")})$`, "i");
@@ -62,9 +62,9 @@ export function isResearchRecord(path) {
   return RECORD.test(path.replaceAll("\\", "/"));
 }
 
-/** Whether a path relative to a library is one of the records of an episode's sections. */
+/** Whether a path relative to a library is one of the records of an episode's sections, or of the segments they are made from. */
 export function isSectionRecord(path) {
-  return /(^|\/)\.cut\/sections\/./i.test(path.replaceAll("\\", "/"));
+  return /(^|\/)(\.cut\/sections|\.cache\/remotion(-sections)?\/segments)\/./i.test(path.replaceAll("\\", "/"));
 }
 
 function isDirectory(path) {

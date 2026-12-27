@@ -339,7 +339,7 @@ async function walked(base, project, disk) {
       const of = rest.map((level, i) => ((name === "output" && !level.golden) || (name === "templates" && level.kind !== "series") ? null : reals[i]));
       const folders = await listIn(of, name);
       note(folders);
-      if (name === "artifacts") note(await listIn(folders, "layout-sheet"));
+      for (const below of DEEPER[name] ?? []) note(await listIn(folders, below));
       if (name !== "templates") continue;
       const each = folders.flatMap((folder, i) => (folder === null ? [] : [...disk.listed.get(folder)].filter(([, kind]) => kind === "folder").map(([id]) => ({ i, at: path.join(folder, id) }))));
       await disk.list(each.map(({ at }) => at));
@@ -723,6 +723,8 @@ const RECORDS = Object.entries(RECORD_FILES).map(([record, place]) => [record, p
 const FOLDERS = RECORD_FOLDERS.map(([record, place]) => [record, place.split(/[\\/]/)]);
 /** The entries of a level that are guarded, or hold what is; and those of them to look into for a link. */
 const LISTED = ["journal", "artifacts", ".cache", ".cut", "reviews", REFERENCES_DIR, "templates", "output"];
+/** Those that hold a folder a record is in, by its place: a link there is looked for too. */
+const DEEPER = Object.fromEntries(LISTED.map((head) => [head, [...new Set([...RECORDS, ...FOLDERS].filter(([, parts]) => parts.length === 3 && parts[0] === head).map(([, parts]) => parts[1]))]]));
 const HEADS = new Set([...LISTED, ...FOLDERS.map(([, parts]) => parts[0])]);
 const INNER = {
   channel: { kind: "series", container: CONTAINERS.channel[0] },

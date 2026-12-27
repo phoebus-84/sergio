@@ -360,7 +360,8 @@ were last said. An `EngineRecord` may be `sections`: no route of files writes in
 what each file was made from is recorded. A unit's
 space counts them, a `SpaceFreeRequest` takes `sections`, and a `space-freed` line may say them. **What breaks for a
 client**, the schemas being closed: a `UnitSpace`, a `SpaceFreed` and its `rule` have `sections`, required; a `Stray` and
-what was `skipped` may be of `sections`; the event stream has one kind more, and `EngineRecord` one value more.
+what was `skipped` may be of `sections`; the event stream has one kind more, and `EngineRecord` two values more: `segments` is what an episode's renders are joined from, in its
+`.cache/remotion/segments/` and `.cache/remotion-sections/segments/`.
 
 **0.39.0** (ADR-0115) has what a person pays set by nothing the agent can write. A journal may have a `spend-carried` line
 (`SpendCarried`, `execution-event.schema.json`), what an older production's files said was spent, taken in once; and a

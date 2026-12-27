@@ -11,5 +11,5 @@ export declare function recordDenials(library: string): string[];
 
 /** Whether a path relative to a library is one of those records. */
 export declare function isResearchRecord(path: string): boolean;
-/** Whether a path relative to a library is one of the records of an episode's sections, which only the engine writes (ADR-0117). */
+/** Whether a path relative to a library is one of the records of an episode's sections, or of the segments they are made from, which only the engine writes (ADR-0117). */
 export declare function isSectionRecord(path: string): boolean;

@@ -132,6 +132,11 @@ describe("the engine's records, refused to the file routes (#264)", () => {
       expect(engineRecordAt([".cache", "media", "ab", "proxy.mp4"])).toBe("media-copies");
       expect(engineRecordAt([".cut", "sections", "opening~0123456789abcdef.json"])).toBe("sections");
       expect(engineRecordAt(["output", "sections", "opening.mp4"])).toBeNull();
+      for (const cache of ["remotion", "remotion-sections"]) {
+        expect(engineRecordAt([".cache", cache, "segments", "a.mp4"])).toBe("segments");
+        expect(engineRecordAt([".cache", cache, "segments"])).toBe("segments");
+        expect(engineRecordAt([".cache", cache, "stills", "a.jpg"])).toBeNull();
+      }
       expect(engineRecordAt([".cut", "pieces", "3.mp4"])).toBeNull();
       expect(engineRecordAt([".cache", "previews", "3.jpg"])).toBeNull();
       expect(engineRecordAt(["journal", "notes.md"])).toBeNull();
@@ -411,6 +416,48 @@ describe("the engine's records, refused to the file routes (#264)", () => {
     await both("PUT", `${channel}/files`, { path: "store/journal/events.jsonl", content: "" });
     await both("PUT", `${LEVELS.episode.prefix}/files`, { path: "journal/events.jsonl", content: "" });
     untouched();
+  });
+
+  it.each([".cache/remotion/segments", ".cache/remotion-sections/segments", ".cut/sections"])("holds %s: no route of files makes, writes, moves, uploads, restores or deletes there, for an episode as for a film's unit", async (folder) => {
+    await fs.mkdir(at("tide", "scenes", "010"), { recursive: true });
+    await fs.writeFile(at("tide", "film.yaml"), "title: Tide\n");
+    await fs.writeFile(at("tide", "scenes", "010", "scene.yaml"), "title: One\n");
+    try {
+      for (const [prefix, unit] of [[LEVELS.episode.prefix, at(...EPISODE)], ["/api/channels/tide/series/010/episodes/_", at("tide", "scenes", "010")]] as const) {
+        const entry = `${folder}/${"a".repeat(64)}.mp4`;
+        const fresh = `${folder}/${"b".repeat(64)}.mp4`;
+        await fs.mkdir(join(unit, folder), { recursive: true });
+        await fs.writeFile(join(unit, entry), "drawn");
+        await fs.writeFile(join(unit, "mine.mp4"), "mine");
+        for (const path of [entry, fresh]) {
+          await both("PUT", `${prefix}/files`, { path, content: "x" });
+          await both("PUT", `${prefix}/file/${path}`, { content: "x" });
+          await both("POST", `${prefix}/files`, { path, kind: "file", content: "x" });
+          await both("POST", `${prefix}/revisions/restore`, { path, id: "2026-01-01T00-00-00-000Z__0123456789abcdef" });
+        }
+        await both("POST", `${prefix}/move`, { from: "mine.mp4", to: fresh });
+        // Onto what is there, a move is refused for any file.
+        const onto = await fetch(`${base}${prefix}/move`, { method: "POST", headers: json("operator"), body: JSON.stringify({ from: "mine.mp4", to: entry }) });
+        expect(onto.status).toBe(409);
+        await both("POST", `${prefix}/move`, { from: entry, to: "taken.mp4" });
+        await both("DELETE", `${prefix}/files?path=${entry}`);
+        await both("DELETE", `${prefix}/files?path=${folder}&recursive=true`);
+        await both("DELETE", `${prefix}/files?path=${folder.split("/")[0]}&recursive=true`);
+        const form = new FormData();
+        form.append("dir", folder);
+        form.append("file", new Blob(["x"]), `${"b".repeat(64)}.mp4`);
+        await refused(await fetch(`${base}${prefix}/upload`, { method: "POST", headers: auth(), body: form }));
+        expect(await fs.readdir(join(unit, folder))).toEqual([`${"a".repeat(64)}.mp4`]);
+        expect(await fs.readFile(join(unit, entry), "utf-8")).toBe("drawn");
+        // Kept through a link, it is held where it is.
+        await fs.rename(join(unit, folder), join(unit, "kept"));
+        await fs.symlink(join(unit, "kept"), join(unit, folder));
+        await both("PUT", `${prefix}/files`, { path: `kept/${"b".repeat(64)}.mp4`, content: "x" });
+        await both("DELETE", `${prefix}/files?path=kept&recursive=true`);
+      }
+    } finally {
+      await fs.rm(at("tide"), { recursive: true, force: true });
+    }
   });
 
   it("holds the engine's folders kept through a link: a step, a turn, a signed reference, by their own names and by where they are", async () => {

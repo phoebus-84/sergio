@@ -74,8 +74,8 @@ export interface DrawOptions {
   assetRoot: string;
   sharedRoots: string[];
   kits: readonly LibraryKit[];
-  /** The episode's render cache: read, and not written. */
-  renderCache: string;
+  /** The episode's render cache: read, and not written; null where it has none to be read. */
+  renderCache: string | null;
   /** Where what is drawn here is kept. */
   cacheDir: string;
   /** Frames in a segment of the episode's render. */
@@ -165,7 +165,7 @@ export function openStretchDrawer(options: DrawOptions): StretchDrawer {
       };
       await mkdir(work, { recursive: true });
       if (within.length > 0) {
-        await (taken ??= takeSegments(options.renderCache, options.cacheDir));
+        if (options.renderCache !== null) await (taken ??= takeSegments(options.renderCache, options.cacheDir));
         whole ??= open({ ...shared, timeline: picture, segmentFrames: step, concurrency, browsers, dir: join(work, "..", "whole") });
         const segments = within.map((i) => pieces[i]!.from / step);
         await mkdir(join(work, "..", "whole"), { recursive: true }); // taken away after a draw that failed

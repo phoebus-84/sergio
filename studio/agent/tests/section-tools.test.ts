@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateEpisodeSections } from "@studio/contracts/src/episode-sections.mjs";
@@ -10,6 +10,7 @@ import { blockedEdit } from "../src/producer-guard.js";
 import { inTurn } from "../src/in-turn.js";
 import { withRunContext } from "../src/run-context.js";
 import { registerSectionTools } from "../src/section-tools.js";
+import { putInUnit } from "../src/unit-writes.js";
 
 /**
  * pva_episode_sections and pva_render_sections (ADR-0117). What a section's
@@ -121,11 +122,27 @@ describe("pva_render_sections", () => {
   });
 });
 
+it("no tool puts, or takes away, a file among the segments an episode's renders are made from, nor among the records", async () => {
+  for (const folder of [".cache/remotion/segments", ".cache/remotion-sections/segments", ".cut/sections"]) {
+    const [entry, fresh] = [`${folder}/${"a".repeat(64)}.mp4`, `${folder}/${"b".repeat(64)}.mp4`];
+    mkdirSync(join(dir(), folder), { recursive: true });
+    writeFileSync(join(dir(), entry), "drawn");
+    for (const path of [entry, fresh]) await expect(putInUnit(root, dir(), [{ path: join(dir(), path), content: "x" }], { by: { origin: "agent" }, rescue: false }), path).rejects.toThrow(/only the engine|engine/);
+    await expect(putInUnit(root, dir(), [{ path: join(dir(), "mine.txt"), content: "x" }], { by: { origin: "agent" }, remove: [entry], rescue: false })).rejects.toThrow(/engine/);
+    expect(readdirSync(join(dir(), folder))).toEqual([`${"a".repeat(64)}.mp4`]);
+    expect(readFileSync(join(dir(), entry), "utf-8")).toBe("drawn");
+  }
+});
+
 it("what a section's file was made from is off the producer's own edit tools", () => {
   const library = "/work/library";
   expect(recordDenials(library)).toContain("Edit(//work/library/**/.cut/sections/**)");
   for (const name of ["poem~0123456789abcdef.json", "poem~attempt.json"]) {
     expect(blockedEdit({ toolName: "write", path: join(dir(), ".cut", "sections", name), cwd: root, library: root })).toMatch(/only the engine writes there\. pva_render_sections/);
+  }
+  for (const cache of ["remotion", "remotion-sections"]) {
+    expect(recordDenials(library)).toContain(`Edit(//work/library/**/.cache/${cache}/segments/**)`);
+    expect(blockedEdit({ toolName: "write", path: join(dir(), ".cache", cache, "segments", "a.mp4"), cwd: root, library: root })).toMatch(/only the engine writes there/);
   }
   expect(blockedEdit({ toolName: "write", path: join(dir(), "output", "notes.md"), cwd: root, library: root })).toBeNull();
   expect(readFileSync(join(dir(), "episode-spec.json"), "utf-8")).toContain("poetry-short");
