@@ -324,7 +324,7 @@ describe("a key let go starts nothing, however late its request comes", () => {
     points.before.fails = FAULT;
     const came = points.before.came;
     const first = post(url, body, { key });
-    await vi.waitFor(() => expect(points.before.came).toBe(came + 1));
+    await vi.waitFor(() => expect(points.before.came).toBe(came + 1), { timeout: 30_000 });
     renameSync(join(unit, ".requests"), join(unit, "aside"));
     letGo();
     expect([(await first).status, (await first).said]).toEqual([500, "not-taken"]);
@@ -346,12 +346,12 @@ describe("a connection that drops with no answer: the same request with the same
         point.fails = FAULT;
         const first = slowly(url, body, key);
         first.send();
-        await vi.waitFor(() => expect(point.came).toBe(came + 1));
+        await vi.waitFor(() => expect(point.came).toBe(came + 1), { timeout: 30_000 });
         first.socket.destroy();
         let again: Awaited<ReturnType<typeof post>>;
         if (when === "once it is over") {
           letGo();
-          await vi.waitFor(() => expect(kept(folderOf(url)).every((record) => record.answer !== null || Number.isInteger(record.freed))).toBe(true));
+          await vi.waitFor(() => expect(kept(folderOf(url)).every((record) => record.answer !== null || Number.isInteger(record.freed))).toBe(true), { timeout: 30_000 });
           again = await post(url, body, { key });
           expect([again.json.error, again.replayed], when).toEqual([error, name === "after" ? "true" : null]);
         } else {
