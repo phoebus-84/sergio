@@ -46,6 +46,7 @@ test("an asset's kind is its file's, and its folder's when it has none", () => {
   assert.deepEqual(["assets/images/a", "assets/video/a", "artifacts/narration/a", "music/a", "assets/sounds/a"].map((asset) => kindOfAsset(asset)), ["image", "video", "voice", "music", "sound"]);
   assert.equal(kindOfAsset("artifacts/narration/a", ["wav"]), "voice");
   assert.deepEqual(["assets/motion/a", "assets/models/a", "", "output/a"].map((asset) => kindOfAsset(asset)), ["model3d", "model3d", "unknown", "unknown"]);
+  for (const extension of ["glb", "gltf", "fbx", "obj", "ply", "spz", "blend"]) assert.equal(kindOfAsset("assets/other/a", [extension]), "model3d", extension);
 });
 
 test("what a run spent is added up, and is not known while something is open", () => {
