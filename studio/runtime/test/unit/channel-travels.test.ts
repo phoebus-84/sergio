@@ -126,6 +126,11 @@ describe("vpr channel init, of what stays on a machine", () => {
     expect(warnings.at(-1)).toBe(`a rule of yours leaves out of git what the channel is shared for: scenes/one/${path}. Whoever pulls it does not get it`);
   });
 
+  it("says nothing of work that is only not committed yet", () => {
+    put("scenes/one/journal/events.jsonl", "x");
+    expect(initChannelRepo(channel()).warnings).toEqual([]);
+  });
+
   it("says it of the kinds a rule leaves out, before there is a file of them", () => {
     put(".gitignore", "artifacts/\n");
     expect(initChannelRepo(channel()).warnings).toEqual([expect.stringMatching(/shared for: .*artifacts\/cut-timeline\.json, artifacts\/cut-record\.json\. Whoever/)]);
