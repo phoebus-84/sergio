@@ -447,16 +447,17 @@ function turnOf(entries: Record<string, unknown>[], message: string): RequestSta
 
 /** Whether what a request was answered leaves its key taken. */
 function keeps(key: Taken, { status, body }: Answer): boolean {
-  if (MAKES.has(key.route) && status >= 400 && status < 500) return !isRetryable(body);
+  if (isMakingRefused(key.route, status, body)) return true;
   return key.began || status < 400 || (key.begins && status >= 500 && status !== 503);
 }
 
-/** Whether a refusal says that the same request may succeed later. */
-function isRetryable(body: string): boolean {
+/** Whether a unit was refused for good: its first request can come after this one, and is to make nothing (ADR-0125). */
+function isMakingRefused(route: string, status: number, body: string): boolean {
+  if (!MAKES.has(route) || status < 400 || status >= 500) return false;
   try {
-    return (JSON.parse(body) as { retryable?: unknown } | null)?.retryable === true;
+    return (JSON.parse(body) as { retryable?: unknown } | null)?.retryable !== true;
   } catch {
-    return false;
+    return true;
   }
 }
 

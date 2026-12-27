@@ -247,25 +247,28 @@ describe.each(Object.entries(KINDS))("a %s", (kind, { url, other, nowhere, more,
     if (other) expect(existsSync(folder(slug).replace("harbour", "quay").replace("storm", "calm"))).toBe(false);
   });
 
-  it("refused is refused again with its key, though its name is free by then; a new key makes it", async () => {
+  it("refused is not made by a request with its key that comes later, though its name is free by then; a new key makes it", async () => {
     const [key, slug] = [newRequestKey(), `${kind}-taken`];
     mkdirSync(folder(slug));
     const first = await post(url, body(slug), { key });
     expect([first.status, first.json.error, first.json.details.unit], first.text).toEqual([409, "name-taken", unit(slug)]);
     rmSync(folder(slug), { recursive: true });
     const late = await post(url, body(slug), { key });
-    expect([late.status, late.text, late.replayed]).toEqual([409, first.text, "true"]);
+    expect(late.status, late.text).toBe(409);
     expect(existsSync(folder(slug))).toBe(false);
     expect((await post(url, body(slug), { key: newRequestKey() })).status).toBe(201);
   });
 
-  it.skipIf(!nowhere)("refused for a parent that is not there is refused again with its key once there is one", async () => {
+  it.skipIf(!nowhere)("refused for a parent that is not there is not made by a request with its key that comes once there is one", async () => {
     const [to, make] = nowhere!;
     const key = newRequestKey();
     const first = await post(to, body("one"), { key });
     expect(first.status, first.text).toBe(404);
     await make();
-    expect(await post(to, body("one"), { key })).toMatchObject({ status: 404, text: first.text, replayed: "true" });
+    const late = await post(to, body("one"), { key });
+    expect(late.status, late.text).toBeGreaterThanOrEqual(400);
+    expect(late.status, late.text).toBeLessThan(500);
+    // That it made nothing: its name is free for a new key.
     expect((await post(to, body("one"), { key: newRequestKey() })).status).toBe(201);
   });
 
@@ -280,6 +283,7 @@ describe.each(Object.entries(KINDS))("a %s", (kind, { url, other, nowhere, more,
     expect([again.status, again.replayed], again.text).toEqual([201, null]);
     expect(again.json.createdFiles).toContain(join(at(slug), file));
     expect((await post(url, body(slug), { key })).text).toBe(again.text);
+    expect(again.text).not.toContain(library);
   });
 
   it("that is there when its making fails is named as there, and asked for again with its key is not made again", async () => {
