@@ -159,7 +159,7 @@ defaults — read it rather than guessing a name. In outline:
 | Texture | `grain`, `denoise` |
 | Repair | `deinterlace`, `stabilize` |
 | Frame | `crop`, `zoom` (a move from one framing to another), `flip`, `rotate`, `letterbox` |
-| Matte | `chroma-key` |
+| Matte | `chroma-key` (a green or blue screen), `color-key` (one exact colour, black or white too) |
 
 | sound | |
 | --- | --- |
@@ -185,7 +185,9 @@ its settings, for comparing with and without.
 
 A second picture track is drawn over the first: a title card
 (`pva_render_graphics`, then a clip of it with `fit: contain`), an insert,
-a keyed element (`chroma-key`), a letterbox. Its clips need not be
+a keyed element (`chroma-key`; `color-key` where the backing is black,
+white or grey, which a chroma key cannot tell apart), a letterbox. A PNG or a
+ProRes 4444 with transparency needs no key. Its clips need not be
 contiguous. Titles and credits belong to the film's cut; the credits must
 carry what `artifacts/score.json` and the footage log's licences require.
 

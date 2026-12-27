@@ -325,6 +325,49 @@ describe.skipIf(!hasFfmpeg)("rendering with FFmpeg", () => {
     expect(yb).toBeLessThan(20);
   }, 60_000);
 
+  it("keys black out from under a white title and leaves the white (#116)", async () => {
+    // A title card: white and grey on black, over a red shot.
+    ffmpeg("-f", "lavfi", "-i", "color=black:s=320x180,drawbox=x=40:y=40:w=80:h=60:color=white:t=fill,drawbox=x=160:y=40:w=80:h=60:color=0x808080:t=fill", "-frames:v", "1", file("card.png"));
+    ffmpeg("-loop", "1", "-t", "2", "-i", file("card.png"), "-r", "24", "-c:v", "libx264", "-pix_fmt", "yuv420p", file("card.mp4"));
+    const over = async (card: string, effect: { type: string; params: Record<string, string | number> }, extra: Partial<Cut["tracks"][number]["clips"][number]> = {}) => {
+      const cut = cutOf([
+        { id: "v1", kind: "video", clips: [{ id: "shot", media: { color: "#c00000" }, at: 0, duration: 24 }] },
+        { id: "v2", kind: "video", clips: [{ id: "card", media: { file: file(card) }, at: 0, duration: 24, effects: [effect], ...extra }] },
+      ]);
+      const shown = await renderCutFrame(cut, 12, file("frames/keyed.png"));
+      const rgb = execFileSync("ffmpeg", ["-v", "error", "-i", shown, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
+      const at = (x: number, y: number) => [...rgb.subarray((y * 320 + x) * 3, (y * 320 + x) * 3 + 3)];
+      return { white: at(80, 70), grey: at(200, 70), black: at(20, 150), warnings: await checkCut(cut) };
+    };
+    const near = (got: number[], wanted: number[], what: string) => got.forEach((v, k) => expect(Math.abs(v - wanted[k]!), `${what}: ${got.join(",")}`).toBeLessThanOrEqual(8));
+    const key = { type: "color-key", params: { color: "#000000", similarity: 0.08, blend: 0.2 } };
+    for (const [card, extra] of [["card.png", {}], ["card.mp4", {}], ["card.png", { transitionIn: { type: "wipe-right", duration: 6 } }], ["card.png", { opacity: 0.999 }]] as const) {
+      const keyed = await over(card, key, extra);
+      near(keyed.white, [255, 255, 255], `${card} white`);
+      near(keyed.grey, [128, 128, 128], `${card} grey`);
+      near(keyed.black, [192, 0, 0], `${card} black`);
+      expect(keyed.warnings).toEqual([]);
+    }
+    // White is a colour to it too.
+    const white = await over("card.png", { type: "color-key", params: { color: "#ffffff" } });
+    near(white.white, [192, 0, 0], "white keyed");
+    near(white.black, [0, 0, 0], "black kept");
+    // The chroma key is what it was, and says that this is not what it is for.
+    const chroma = await over("card.png", { type: "chroma-key", params: { color: "#000000", similarity: 0.08, blend: 0.2 } });
+    near(chroma.white, [192, 0, 0], "chroma white");
+    expect(chroma.warnings).toMatchObject([{ code: "key-without-hue", severity: "warning", path: "$.tracks[1].clips[0].effects[0].params.color", message: expect.stringMatching(/color-key/) }]);
+  }, 60_000);
+
+  it("warns of a chroma key on a colour with no hue, and of no other", () => {
+    const said = (type: string, color?: string, enabled = true) => validateCut(cutOf([{ id: "v", kind: "video", clips: [
+      { id: "a", media: { color: "#000000" }, at: 0, duration: 24, effects: [{ type, enabled, ...(color ? { params: { color } } : {}) }] },
+    ] }])).map((p) => `${p.severity} ${p.code}`);
+    for (const grey of ["#000000", "#ffffff", "#808080", "#0a0c10"]) expect(said("chroma-key", grey), grey).toEqual(["warning key-without-hue"]);
+    for (const hue of [undefined, "#00ff00", "#0000ff", "#1f7a3c", "#203018"]) expect(said("chroma-key", hue), String(hue)).toEqual([]);
+    expect(said("chroma-key", "#000000", false)).toEqual([]);
+    expect(said("color-key", "#000000")).toEqual([]);
+  });
+
   it("renders a range, and a preview no wider than 960", async () => {
     const result = await renderCut({ ...film(), width: 1920, height: 1080 }, {
       output: file("out/range.mp4"), workDir: file("work-preview"), quality: "preview", range: { from: 240, to: 288 }, resolveFile: (f) => file(f),

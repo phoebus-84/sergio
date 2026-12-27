@@ -50,7 +50,7 @@ export interface EffectDefinition {
 }
 
 export interface EffectProblem {
-  code: "unknown-effect" | "wrong-domain" | "unknown-param" | "bad-param" | "missing-param";
+  code: "unknown-effect" | "wrong-domain" | "unknown-param" | "bad-param" | "missing-param" | "key-without-hue";
   path: string;
   message: string;
 }
@@ -282,15 +282,43 @@ const VIDEO: EffectDefinition[] = [
   },
   {
     type: "chroma-key", domain: "video", group: "Matte", title: "Chroma key", alpha: true,
-    description: "A colour made transparent: what is under the clip shows through",
+    description: "A coloured backing made transparent, a green or a blue screen, in its light and in its shadow: what is under the clip shows through. It compares hue and not light, so black, white and grey are one colour to it: for those, color-key",
     params: {
-      color: { kind: "color", default: "#00ff00", description: "The colour removed" },
+      color: { kind: "color", default: "#00ff00", description: "The colour removed: a green, a blue, not a grey" },
       similarity: num(0.01, 1, 0.12, "How far from it still counts", { step: 0.005 }),
       blend: num(0, 1, 0.06, "How soft the edge is", { step: 0.005 }),
     },
     filters: (p) => [`chromakey=color=${hex(p.color as string)}:similarity=${n(p.similarity as number)}:blend=${n(p.blend as number)}`],
   },
+  {
+    type: "color-key", domain: "video", group: "Matte", title: "Colour key", alpha: true,
+    description: "One exact colour made transparent, black or white too: a title on black laid over a shot. Its lighter and darker shades stay",
+    params: {
+      color: { kind: "color", default: "#000000", description: "The colour removed" },
+      similarity: num(0.01, 1, 0.1, "How far from it still counts", { step: 0.005 }),
+      blend: num(0, 1, 0.1, "How soft the edge is", { step: 0.005 }),
+    },
+    // FFmpeg's works in RGB: the picture is brought back to what the filters after it are given.
+    filters: (p) => [`colorkey=color=${hex(p.color as string)}:similarity=${n(p.similarity as number)}:blend=${n(p.blend as number)}`, "scale=out_range=tv", "format=yuva420p"],
+  },
 ];
+
+/** How far apart red, green and blue are, of 255, for a colour to have a hue the chroma key can tell from grey. */
+const HUE_AT_LEAST = 24;
+
+/** What a list of effects does that is likely not meant, though it renders: the path of each, and why. */
+export function effectWarnings(effects: readonly EffectSpec[] | undefined, path: string): EffectProblem[] {
+  return (effects ?? []).flatMap((effect, e) => {
+    const color = effect.params?.color;
+    if (effect.type !== "chroma-key" || effect.enabled === false || typeof color !== "string" || !/^#[0-9A-Fa-f]{6}$/.test(color)) return [];
+    const parts = [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16));
+    if (Math.max(...parts) - Math.min(...parts) >= HUE_AT_LEAST) return [];
+    return [{
+      code: "key-without-hue", path: `${path}[${e}].params.color`,
+      message: `a chroma key compares hue, and ${color} has none: it removes black, white and every grey alike. To remove that colour alone, use "color-key"`,
+    }];
+  });
+}
 
 const AUDIO: EffectDefinition[] = [
   {

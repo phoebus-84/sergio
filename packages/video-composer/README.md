@@ -28,7 +28,7 @@ const result = await renderCut(cut, {output: 'out/film.mp4', workDir: '.cut', qu
   drawn from); `validateEffect` and `validateCut` hold a cut to it. Picture:
   exposure, contrast, curves, saturation, temperature, colour balance, LUT,
   vignette, blur, sharpen, grain, denoise, deinterlace, stabilize, crop, zoom,
-  flip, rotate, letterbox, chroma key. Sound: gain, high- and low-pass, EQ,
+  flip, rotate, letterbox, chroma key, colour key. Sound: gain, high- and low-pass, EQ,
   compressor, limiter, gate, denoise, de-esser, reverb, echo, pitch, pan,
   stereo width.
 - **Rendered in pieces, kept between renders.** The timeline is divided where
