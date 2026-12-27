@@ -7,6 +7,7 @@ import { readFile, writeFile, mkdir, copyFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { ffmpegOf, ffprobeOf } from "@av/media-input/programs";
 import { registerBlenderTools } from "@studio/agent/src/blender-tools.ts";
 import { registerWorkspaceTools } from "@studio/agent/src/workspace-tools.ts";
 import { resolveConfig } from "@studio/agent/src/config.ts";
@@ -91,7 +92,7 @@ for (const engine of ["eevee", "cycles"]) {
 const animation = await render("animation", "eevee");
 results.animation = join(out, "animation.mp4");
 await copyFile(animation.mediaPath, results.animation);
-const ffprobe = spawnSync("ffprobe", ["-v", "error", "-show_streams", "-show_format", "-of", "json", results.animation], { encoding: "utf8", timeout: 30000 });
+const ffprobe = spawnSync(ffprobeOf(), ["-v", "error", "-show_streams", "-show_format", "-of", "json", results.animation], { encoding: "utf8", timeout: 30000 });
 assert.equal(ffprobe.status, 0, ffprobe.stderr);
 const metadata = JSON.parse(ffprobe.stdout);
 const stream = metadata.streams.find(s => s.codec_type === "video");
@@ -99,7 +100,7 @@ assert.equal(stream.codec_name, "h264"); assert.equal(stream.pix_fmt, "yuv420p")
 assert.equal(stream.nb_frames, "48"); assert.equal(stream.r_frame_rate, "24/1");
 assert.equal(stream.width, 640); assert.equal(stream.height, 360);
 assert.equal(Number(metadata.format.duration), 2);
-const decode = spawnSync(process.env.FFMPEG_BIN ?? "ffmpeg", ["-v", "error", "-xerror", "-i", results.animation, "-f", "null", "-"], { encoding: "utf8", timeout: 30000 });
+const decode = spawnSync(ffmpegOf(), ["-v", "error", "-xerror", "-i", results.animation, "-f", "null", "-"], { encoding: "utf8", timeout: 30000 });
 assert.equal(decode.status, 0, decode.stderr);
 results.technicalQa = { status: "passed", frameCount: 48, fps: 24, durationSeconds: 2, codec: stream.codec_name, pixelFormat: stream.pix_fmt, fullDecode: true };
 results.visualReview = "Pending agent/human inspection; technical checks do not imply visual acceptance";

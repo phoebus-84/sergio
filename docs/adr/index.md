@@ -124,6 +124,7 @@ record describes code that has since changed.
 | [0119](./0119-a-series-says-how-it-is-made-and-an-episode-corrects-it) | A series says how it is made, and an episode corrects it for itself | Proposed; accepted when the change that implements it is merged. |
 | [0120](./0120-characters-casts-and-places-are-read-as-the-engine-casts-them) | Characters, casts and places are read as the engine casts them, following no link | Proposed; accepted when the change that implements it is merged. |
 | [0121](./0121-a-person-is-a-public-key) | A person is a public key, made from their operator key | Proposed; accepted when the change that implements it is merged. |
+| [0123](./0123-ffmpeg-is-found-one-way) | FFmpeg is found one way | Accepted. |
 | [0124](./0124-an-error-says-whether-its-requests-key-is-still-held) | An error says whether its request's key is still held | Proposed; accepted when the change that implements it (#399) is merged. |
 | [0128](./0128-a-tool-of-a-model-at-fal-is-its-profile-and-falwork) | A tool of a model at fal is its profile and `falWork` | Proposed; accepted when the change that implements it is merged. |
 

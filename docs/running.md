@@ -636,6 +636,12 @@ final: { command: "…{{final}}", output: "{{id}}.mp4" }   # here, after the uni
   is removed; on a rented machine `runRented` deletes it. Commands are POSIX
   shell: `local` needs bash 4 or later (Git's on Windows, Homebrew's on macOS,
   or `AVG_JOB_SHELL`).
+- **FFmpeg in a final step** is the one the engine starts
+  ([which](install.md#which-ffmpeg)), however the step starts it: `ffmpeg` and
+  `ffprobe` are first on its PATH, and `$FFMPEG_PATH` and `$FFPROBE_PATH` name
+  them (on Windows a program that is not Git's, such as a kit's Python, reads
+  those). A job whose command names one is refused before anything is rented
+  where it does not run.
 - **What runs here.** With `local`, all of the job; with any executor, its final
   step. For a library job (a kit's or a channel's) that is its own bash with the
   operator's rights and no sandbox: the tool first answers what would run here,
@@ -2397,6 +2403,7 @@ the same absolute path for every process that needs to be the operator.
 | `AVG_TTS_WORKER_URL` | local worker | Speech synthesis endpoint. Read from the environment only: a `.env` that names it is refused ([how to move it](#moving-a-setting-out-of-env)) |
 | `AVG_MACHINES` | `library/.render/machines.json` | The machines file ([Your other machines](#your-other-machines)); a file named here must exist |
 | `SERGIO_BROWSER_DIR` | the engine's folder; `~/.cache/sergio/browser` where that cannot be written | Where the Chrome videos are drawn with is kept and downloaded, by its whole path. The one in your cache is used only while the folder is yours alone (0700). A render, a layout sheet or a section that has none to draw with fails with `no-browser` and says what to do. Read from the environment only |
+| `FFMPEG_PATH`, `FFPROBE_PATH` | `ffmpeg` and `ffprobe` on the PATH | The FFmpeg and the FFprobe the engine starts ([which FFmpeg](install.md#which-ffmpeg), with the older names). Read from the environment only |
 | `STRUDEL_CHROME_PATH` | the engine's Chrome, else Playwright's or the machine's | The Chrome music is rendered with |
 | `AVG_AGENT_BACKEND` | `pi` | Which agent the gateway runs per episode: `pi`, `claude` or `codex` |
 | `AVG_CODEX_COMMAND` | the install folders, else PATH | The `codex` the gateway runs for a Codex session |

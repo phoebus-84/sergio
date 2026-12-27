@@ -19,6 +19,7 @@ import { basename, dirname, extname, join, relative as relativePath } from "node
 import { answeringFor, fetchOwed, filesIn, madeFor, owe, type OwedFile } from "./paid-work.js";
 import { resolveConfig, studioEnvironment, DEFAULT_TTS_WORKER_URL } from "./config.js";
 import { fileInput, listOfFiles, refusedAsList, regularFile } from "@av/media-input";
+import { PROGRAM_VARIABLES, ffmpegOf, ffprobeOf } from "@av/media-input/programs";
 import { guardEpisodePath, guardPath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { inTurn } from "./in-turn.js";
 import { noBrowserDetails } from "./coded-refusal.js";
@@ -72,6 +73,7 @@ import { modelFor, notHere, undeclaredLine, unitOf, type ModelBinding } from "./
 import { falId } from "./model-runs.js";
 import { WORKER_PROVIDER, alignerFor, alignsHere, elevenLabsSpeaks, heldBy, speakerFor, speaksHere, spokenBy, voiceNeeded, type LoadedCheckpoint, type VoiceAsk } from "./speech-model.js";
 import { checkBatch, checkPicture, IMAGE_ASPECTS, IMAGE_PROVIDERS, MAX_REFERENCES, type ImageChoice, type ImagePlan } from "./image-request.js";
+import { needsFfmpeg } from "./media-programs.js";
 import { pictureSize } from "./location-tools.js";
 import { IMAGE_PROVENANCE_SUFFIX, type ImageProvenance } from "@studio/contracts/src/image-provenance.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
@@ -120,7 +122,7 @@ const SEVERAL_IMAGES = severalOf("pva_generate_image")!;
 /** What FFprobe says of a file of the unit: the file alone, no shell, for as long as the caller waits. */
 function probeAsset(file: string, asked: string, signal?: AbortSignal): Promise<any> {
   return new Promise((resolve, reject) => {
-    execFile(process.env.FFPROBE_PATH || "ffprobe", ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", ...fileInput(regularFile(file))],
+    execFile(ffprobeOf(), ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", ...fileInput(regularFile(file))],
       { encoding: "utf-8", windowsHide: true, timeout: 60_000, maxBuffer: 16 * 1024 * 1024, ...(signal ? { signal } : {}) },
       (error, stdout, stderr) => {
         if (signal?.aborted) return reject(signal.reason);
@@ -823,6 +825,8 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
   ): Promise<{ text: string; details: Record<string, unknown> }> {
     // Who draws, with what and at what price: refused here when it cannot be drawn as asked, before anything is written or spent.
     const { workspace, plan } = checkPicture(LIBRARY_ROOT, params, params);
+    // It is scaled once it is drawn and paid for.
+    if (params.outputWidth !== undefined && params.outputHeight !== undefined) await needsFfmpeg("a picture is scaled to its output size");
     const dir = workspace.dir;
     const imgDir = join(dir, "assets", "images");
     await writePlace(LIBRARY_ROOT, dir, imgDir);
@@ -904,7 +908,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         const scaled = join(staging, `scaled.${result.extension}`);
         writeFileSync(drawn, result.data);
         // Asynchronous: images drawn at once must not wait on each other's ffmpeg.
-        const normalized = await runProcess("ffmpeg", [
+        const normalized = await runProcess(ffmpegOf(), [
           "-y",
           "-i", drawn,
           "-vf", `scale=${params.outputWidth}:${params.outputHeight}:force_original_aspect_ratio=increase,crop=${params.outputWidth}:${params.outputHeight}`,
@@ -1337,7 +1341,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
 
   // --- Tool: pva_stitch_video_clips --------------------------------------
 
-  pi.registerTool(runsApart({ why: "FFmpeg encodes the whole master, and is waited for" }, {
+  pi.registerTool(runsApart({ why: "FFmpeg encodes the whole master, and is waited for", env: PROGRAM_VARIABLES }, {
     name: "pva_stitch_video_clips",
     label: "Stitch Video Clips",
     description:
@@ -1383,7 +1387,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           // The list is written here, and its files are the caller's: each is opened alone.
           const list = listOfFiles(resolvedClips);
           writeFileSync(listFile, list.text);
-          const ffmpeg = spawnSync("ffmpeg", [
+          const ffmpeg = spawnSync(ffmpegOf(), [
             "-y",
             ...list.input(listFile),
             "-an",
@@ -2754,12 +2758,13 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
 
       // FFmpeg
       try {
-        const asked = spawnSync("ffmpeg", ["-version"], { encoding: "utf-8", windowsHide: true });
+        const asked = spawnSync(ffmpegOf(), ["-version"], { encoding: "utf-8", windowsHide: true });
         if (asked.error) throw asked.error;
         const ver = asked.stdout.split("\n")[0]!.trim();
         caps["video-composition"] = { available: true, detail: ver || "ffmpeg available" };
-      } catch {
-        caps["video-composition"] = { available: false, detail: "ffmpeg not found" };
+      } catch (error) {
+        const said = error as NodeJS.ErrnoException;
+        caps["video-composition"] = { available: false, detail: said.code === "ENOENT" ? "ffmpeg not found" : said.message };
       }
 
       // VHS terminal recording

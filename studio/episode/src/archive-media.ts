@@ -6,6 +6,7 @@
 // again from every record. checkProvenance says when any of it no longer holds.
 
 import { fileInput } from "@av/media-input";
+import { ffprobeOf } from "@av/media-input/programs";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, rmdirSync, statSync } from "node:fs";
@@ -156,7 +157,7 @@ function emptied(dir: string): boolean {
 /** A video's or a sound's size and length, by ffprobe; null when it cannot say. */
 export function probeMedia(file: string): { width?: number; height?: number; durationSeconds?: number } | null {
   if (!statSync(file, { throwIfNoEntry: false })?.isFile()) return null;
-  const run = spawnSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration", "-of", "json", ...fileInput(file)], { encoding: "utf-8", timeout: 30_000 });
+  const run = spawnSync(ffprobeOf(), ["-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration", "-of", "json", ...fileInput(file)], { encoding: "utf-8", timeout: 30_000 });
   if (run.status !== 0 || !run.stdout) return null;
   try {
     const info = JSON.parse(run.stdout) as { streams?: { codec_type?: string; width?: number; height?: number }[]; format?: { duration?: string } };
