@@ -236,6 +236,11 @@ A channel's text is versioned in its own git repository; heavy media stay out.
 (or relative symlink targets). Updating the lock keeps entries missing on this
 machine; only explicit `--prune` forgets them (ADR-0045).
 
+A colleague who pulls gets the work and its history. What undoes a change, your
+conversation with Sergio, locks and work in progress stay on the machine they were
+made on. [Running](running.md) says how to take them out of a channel that already
+has them in git: everyone does it in their own copy before they pull.
+
 ### Media remote
 
 An optional, versioned `media.remote.json` gives those hashes an S3-compatible

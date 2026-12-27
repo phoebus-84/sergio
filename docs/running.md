@@ -1533,7 +1533,8 @@ a film's level itself; `studio/gateway/docs/API.md` has their answers):
 `GET session` reads it, `POST messages` sends the agent a message, and
 `POST stop` stops the turn in progress. What was said and done is kept in
 the unit's folder, `journal/agent-session.jsonl`, and is there after the
-gateway restarts (ADR-0064). With Pi, a message is Pi's `prompt` (into the
+gateway restarts (ADR-0064). It stays on the machine where it was said: a
+channel shared by git does not carry it. With Pi, a message is Pi's `prompt` (into the
 turn in progress, if one runs; a new production or a rerun after it), and a
 stop is Pi's `abort`. Nobody is there to answer a dialog an extension opens
 (`select`, `confirm`, `input`, `editor`): the gateway refuses it at once, and
@@ -1949,6 +1950,29 @@ Sergio keeps there is a link.
 node studio/runtime/dist/src/cli.js channel init my-channel --commit --library "$PWD/library"
 node studio/runtime/dist/src/cli.js channel media my-channel --check --library "$PWD/library"
 ```
+
+**What a colleague gets, and what stays on each machine.** With `git pull` they
+get the work: specs, settings, cuts, takes, reviews, decisions, and the history of
+what changed. The heavy media come by the media lock. These stay where they were
+made, and `vpr channel init` writes the rules for it in the channel's
+`.gitignore`, after your own lines:
+- **undo:** the earlier contents of files and of the cut. You see a colleague's
+  change in the history, and cannot take it back from there;
+- **your conversation with Sergio** in each unit;
+- **work in progress:** locks, the keys of requests, what a tool is making, caches.
+
+**A channel made before may have some of these in git.** `vpr channel media
+<channel> --check` says so. Taking them out needs everyone, because git deletes
+them from the disk of whoever pulls that change:
+1. Run `vpr channel init <channel> --untrack-local`. It changes nothing: it lists the
+   files and says this again.
+2. Tell everyone who has the channel to run it in their own copy, with
+   `--everyone-told`, **before they pull**. Each keeps all their files.
+3. Run it yourself with `--everyone-told`: it makes one commit. Then push, and pull
+   from each other as always.
+
+Whoever pulls first loses those files from their disk, undo among them. They are
+still in the commits before it: `git restore --source=<commit> -- <file>` brings one back.
 
 **A channel's sources** (ADR-0035) are material made once and pinned by the
 episodes that use it: a poem's text, recital, timing and pictures, shared by a

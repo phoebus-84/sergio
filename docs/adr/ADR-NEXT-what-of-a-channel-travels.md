@@ -1,0 +1,72 @@
+# ADR-NEXT: What of a channel travels, and what stays on each machine
+
+## Status
+
+Proposed; accepted when the change that implements it is merged. Builds on
+[ADR-0045](0045-a-channel-is-its-own-repository.md) and
+[ADR-0114](0114-a-credential-goes-only-to-a-host-the-engine-or-a-person-names.md)
+(points 11 to 14). It changes ADR-0045 in one thing: a `.gitignore` that is there is given
+the rules it lacks.
+
+## Context
+
+People share a channel by git. Beside the work, a unit's folder holds what the engine keeps
+for the machine it runs on: locks, the keys of requests, what a tool is making, the earlier
+contents of files. The `.gitignore` of a channel said nothing of them.
+
+## Decision
+
+1. **Each kind of the engine's records says whether it travels**, where the records are listed
+   (`RECORD_TRAVELS` in contracts `engine-records.mjs`). A test fails for a kind that says
+   neither. The rules a channel has are made from that list (`travels.mjs`), and so is the
+   answer to whether a file is of those that stay.
+
+   | What | Travels | Why |
+   |---|---|---|
+   | The journal of a unit, a series, a channel | yes | its state and its history are read from it |
+   | `journal/turns/` | yes | the whole lists that a line of the journal names the first of |
+   | A layout sheet's review, a reference and what it approves | yes | they are decisions |
+   | `.revisions/references/*.reference.json/` | yes | by it a still a provider gave stays known as a reference only (ADR-0095) |
+   | The rest of `.revisions/` | no | undo is of the machine a change was made on |
+   | `.cut/`: the cut's history, a section's record, pieces, a render's lease | no | undo, and what this machine drew |
+   | `.cache/`, whole: copies, render caches, an open turn | no | it is made again |
+   | `.locks/`, `journal/steps/`, `.making/`, `.requests/` | no | they are of processes of one machine |
+   | `journal/agent-session.jsonl` | no | what a person and Sergio said: to share it is a choice of its own |
+   | A file half written, or half taken away | no | it lives an instant |
+   | Pairings and rented machines | no | they are the library's, outside any channel |
+
+   What is no record of the engine's travels: the cut and its record, takes, reviews, settings,
+   manifests, specs.
+2. **They hold for a unit at any depth**: a channel, a series, an episode, a film, a scene, a
+   shot.
+3. **`vpr channel init` writes them, and adds them to a `.gitignore` that is there**: after
+   every line it has, only those it lacks, and it says which. No line of a person's is changed.
+   A rule of theirs below that lets a place back in stands, and is said. With `--commit` the
+   file is committed when nothing in it is changed but by the engine.
+4. **`vpr channel init <channel> --untrack-local` takes out of git what a channel already has of
+   them**, in one commit of that and the rules, and leaves every file on the disk. Without
+   `--everyone-told` it writes nothing: it lists the files and says what to tell. It refuses
+   where the engine runs no git (ADR-0114), and while one of these files is staged.
+5. **`vpr channel media --check` says when git has some of them**, with the command, and that it
+   did not look where git is not run. Its verdict stays that of the media.
+6. **The media lock names no media of these places**, and one named by an older lock is not
+   asked for.
+
+## What this cannot make safe from one side
+
+A commit that takes files out of git takes them from the disk of whoever pulls it: git does so.
+So everyone who has the channel runs `--untrack-local --everyone-told` in their own copy before
+they pull; then each keeps their files, and the pull merges by itself. The command says it before
+it commits, the commit's subject says it, and the media check says it in a copy that has not run
+it. Whoever pulls first loses the files that were shared, what undoes a change among them. They
+are still in the commits before.
+
+## Left open
+
+- After a pull a person sees a colleague's change in the history, and cannot take it back from
+  there: what it replaced is on the colleague's machine. A cut that comes by a pull is one step.
+- A section's file that comes with the media is said not to be current, and is drawn again.
+- A decision signed on one machine is not yet verified on another; that belongs to the work on
+  who.
+- How two copies of a journal merge beyond a union of lines, numbers of attempts that are the
+  same in two copies, a command that syncs, and who may commit.
