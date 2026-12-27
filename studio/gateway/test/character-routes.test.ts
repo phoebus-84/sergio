@@ -313,6 +313,30 @@ describe("a cast", () => {
       expect(who(answer.roles)).toEqual(tools(SCENE));
     });
 
+    it("finds a film role's character in the film, whatever the scene has of that name", async () => {
+      createCharacter(root, ["tide"], { id: "seal", name: "The film's" });
+      createCharacter(root, ["tide", "010-shore"], { id: "seal", name: "The scene's" });
+      castRole(root, FILM, { role: "swimmer", character: "seal" });
+      const found = async () => (await roles(AT.scene)).find(({ role }) => role === "swimmer")!.found;
+      expect(await found()).toMatchObject({ name: "The film's", at: AT_FILM });
+      expect(castSeen(root, SCENE).roles.find(({ role }) => role.role === "swimmer")!.character!.name).toBe("The film's");
+      castRole(root, SCENE, { role: "swimmer", character: "seal" });
+      expect(await found()).toMatchObject({ name: "The scene's", at: AT_SCENE });
+    });
+
+    it("says of a film's role that its files changed, as the tools do when they read them", async () => {
+      appendFileSync(join(root, `${RIG}/rig.glb`), "!");
+      expect((await roles(AT.scene)).map(({ state }) => state)).toEqual(["broken", "broken"]);
+      expect(castSeen(root, SCENE, { verify: true }).roles.map(({ state }) => state)).toEqual(["broken", "broken"]);
+    });
+
+    it("has no role where the tools refuse the scene's name, and says why", async () => {
+      mkdirSync(join(root, "tide/scenes/010.shore"));
+      const answer = await cast("/api/channels/tide/series/010.shore");
+      expect(answer).toMatchObject({ exists: false, roles: [], problems: [{ code: "name", at: { level: "scene", series: "010.shore" }, path: "cast.yaml", message: expect.stringMatching(/"010\.shore" must be lowercase letters, digits and single hyphens/) }] });
+      expect(() => castSeen(root, { channel: "tide", series: "010.shore" })).toThrow(/"010\.shore" must be lowercase/);
+    });
+
     it("is cut at one ceiling for both casts, said where the first left out is", async () => {
       castRole(root, SCENE, { role: "keeper", character: "lessons/fox" });
       await start({ roles: 1 });

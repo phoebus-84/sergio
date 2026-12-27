@@ -10,7 +10,7 @@
 // ---------------------------------------------------------------------------
 
 import {
-  CastError, RECORD_WRITTEN_MOST, castingOwners, castsAsked, findCharacterBy, isReleased, judgeRole, ownerDir, ownersAsked, productionAt, productionOwner, rolesSeen,
+  CastError, RECORD_WRITTEN_MOST, assertOwner, castingOwners, castsAsked, findCharacterBy, isReleased, judgeRole, ownerDir, ownersAsked, productionAt, productionOwner, rolesSeen,
   stateOfTree, treeOf, type FoundCharacter, type Owner, type Production, type ReleaseState, type ResolvedRole, type StoredCharacter,
 } from "@studio/cast";
 import type {
@@ -332,11 +332,29 @@ async function ownRoles(level: HeldLevel): Promise<{ exists: boolean; roles: Cas
   return { exists: true, roles: cast.roles };
 }
 
+/** Why the engine casts nobody at a production by its name, which its tools refuse; null when they take it. */
+function refusedName(production: Production): string | null {
+  try {
+    assertOwner(productionOwner(production));
+    return null;
+  } catch (error) {
+    if (error instanceof CastError) return error.message;
+    throw error;
+  }
+}
+
 /** Who plays what in a series, a film or a film's scene, whose shots have the film's roles too: CastRead. Null at a channel, which has no cast. */
 export async function castRead(root: string, asked: CastingLevel, { hashOf, ceilings, signal, person }: CastOptions): Promise<CastRead | null> {
   const production = productionAt(root, asked);
   if (!production) return null;
   const reading = new HeldReading(ceilings, signal, person);
+  const refused = refusedName(production);
+  if (refused !== null) {
+    const owner = productionOwner(production);
+    const level = await reading.level(levelOf(root, owner), folderOf(root, owner));
+    reading.beside(level.problem("name", CAST_MANIFEST, `nobody can be cast here: ${refused}`));
+    return { at: level.at, path: CAST_MANIFEST, exists: (await level.look([CAST_MANIFEST])).is !== "missing", roles: [], problems: reading.problems, limits: reading.limits };
+  }
   const casts = new Map<Production, { level: HeldLevel; exists: boolean; roles: CastRole[] | null }>();
   for (const one of castsAsked(root, production)) {
     const owner = productionOwner(one);

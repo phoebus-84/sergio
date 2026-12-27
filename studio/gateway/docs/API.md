@@ -1904,7 +1904,7 @@ or `broken` as `pva_cast` says them, with the released files read again and comp
 of the film that it does not cast itself: the ones a shot there is filmed with. `exists` is whether
 the level has a `cast.yaml` of its own: `false` is a series or a film that has cast nobody, or a scene
 that has the film's cast as it is. While a scene's own cannot be read, none of the film's is given: which
-the scene casts anew is not known.
+the scene casts anew is not known. A level whose name the tools refuse has no role, and a problem `name`.
 
 **Places**: a film's, each with its text (`locations/<name>.md`) and its `sets`, each with its
 pictures, posed files, splats, meshes, views with their stills and plate, licence, and the steps
@@ -1919,8 +1919,8 @@ behind a link is `not-checked`, though the agent's tools follow the link and use
 `not-read` one whose turn did not come while the engine read others'; `too-large` also one that says
 over 1 MB with its aliases written out, or whose merges copy as much. A `too-costly` one is tried
 again after a minute, and until then answered as it was: its `message` says in how many seconds to
-ask again. One that could not be read otherwise is tried at every ask. The agent's tools have none of these limits: such a record is
-to be shown as not known here, and not as one that cannot be used.
+ask again. One that could not be read otherwise is tried at every ask. The agent's tools have none of these limits, but that they too read no
+`cast.yaml` over 256 KB: such a record is to be shown as not known here, and not as one that cannot be used.
 
 **Ceilings.** An answer has at most 500 characters, 500 places and 200 roles; 50 forms of a
 character, 100 releases of a form, 50 sets of a place, 50 views of a set and 500 stills of a view;

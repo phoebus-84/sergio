@@ -1168,8 +1168,10 @@ then `character-forms`. What it does:
   (`forms/<form>/<release>/` by default) with the hash of its entry file and
   of its whole tree, what made it and its licence. A release is never
   edited; a change is a new release.
-- **Casting:** `pva_cast` writes a series' or a film's `cast.yaml`: each
-  role's character, the form it wears there and the release it is pinned to.
+- **Casting:** `pva_cast` writes the `cast.yaml` of a series, a film or a
+  film's scene: each role's character, the form it wears there and the release
+  it is pinned to. A scene has the film's roles, and its own in the place of
+  the film's of the same name.
   Another owner's character is named `owner/id` and read where it lives. With
   `asks` it checks what a script wants of each role against what its form
   can do; with `verify` it reads every pinned file again.
