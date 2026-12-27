@@ -310,7 +310,19 @@ NOT_FOUND` in the one error shape (it was a 404 with an empty body).
 Messages are JSON-encoded, newline-delimited (JSONL),
 each an event as below; the first is `workspace` `connected` with
 `{ protocol: "websocket" }`. A client may send `{"type": "subscribe",
-"channels": [...]}` to receive only those channels.
+"channels": [...]}` to receive only those channels; one whose `channels` is
+not a list of names is passed over, and the client keeps what it had.
+
+Two more parameters of the address narrow what is sent, from the first event on:
+- `unit=<channel>/<series>/<episode>` (`<film>/<scene>/<shot>`, `_` for a level
+  itself): of the units' events only that one's; an event that names no unit is
+  still sent.
+- `notByAgent=true`: not the review threads and replies written with the
+  gateway's token, which are the agent's. An agent asks it, so that its own
+  words never wake it. Only `true` is a yes.
+
+The unit named there is in the gateway's log, in the line of the request (level
+`info`, the default); the token is not.
 
 Client-initiated ping/pong:
 ```json
