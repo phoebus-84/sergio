@@ -26,7 +26,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { requestLedger } from "@studio/contracts/src/turn-files.mjs";
 import { withLedger } from "@studio/contracts/src/write-ledger.mjs";
 import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
-import { originOf } from "./edits.js";
+import { originOf, stepOf } from "./edits.js";
 
 const FILM_UNIT = "/api/films/:film/units/:scene/:shot";
 const CHANNEL = "/api/channels/:channel";
@@ -80,7 +80,12 @@ const UNREPORTED: Record<string, string> = {
 const KEPT_BY_HISTORY: readonly string[] = [CHANNEL, SERIES, UNIT].flatMap((level) => [
   `POST ${level}/files`, `PUT ${level}/files`, `DELETE ${level}/files`, `PUT ${level}/file/*`, `POST ${level}/upload`, `POST ${level}/move`, `POST ${level}/revisions/restore`,
   `POST ${level}/music/render`,
-]).concat([
+]).concat([CHANNEL, SERIES].flatMap((level) => [
+  // A step of a channel's or a series' own files, as a unit's.
+  `POST ${level}/generations/undo`,
+  `POST ${level}/generations/finish`,
+  `POST ${level}/generations/drop`,
+])).concat([
   `POST ${FILM_UNIT}/cut/render`,
   // A tool a person runs: what it makes is placed so (ADR-0088), and the few that write otherwise report (WRITES_UNJOURNALED, agent operator-tools.ts).
   `POST ${UNIT}/tool-runs`,
@@ -111,6 +116,8 @@ const WRITES_NOTHING: Record<string, string> = {
   [`POST ${UNIT}/agent/messages`]: "writes the record of the unit's session",
   [`POST ${UNIT}/agent/stop`]: "stops the turn",
   [`DELETE ${UNIT}/tool-runs/:run`]: "stops a tool",
+  [`POST ${CHANNEL}/space/free`]: "as an episode's",
+  [`POST ${SERIES}/space/free`]: "as an episode's",
   [`POST ${UNIT}/space/free`]: "drops what the engine kept in its own folders, and writes a line of the journal",
   [`POST ${FILM_UNIT}/cut/frame`]: "draws a preview, in the engine's own cache",
   [`POST ${CHANNEL}/music/check`]: "evaluates a piece",
@@ -168,7 +175,7 @@ export function registerPersonWrites(app: FastifyInstance, root: string): void {
     // The project a request is of, by its address: a person's waits for no other (contracts guarded-names.mjs). One that names none makes a new one, or a style.
     const { channel, film, project } = (request.params ?? {}) as Record<string, string | undefined>;
     const touches = [channel, film, project].flatMap((name) => (name ? [path.join(root, name)] : []));
-    askedThrough({ by: originOf(request), entry, touches }, () => {
+    askedThrough({ by: originOf(request), entry, touches, step: stepOf(request), writer: "gateway" }, () => {
       if (!LOOKED_FOR.has(entry)) done();
       else atTheDoors(root, done).catch(done);
     });

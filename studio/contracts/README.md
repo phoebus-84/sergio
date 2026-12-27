@@ -352,6 +352,24 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
+**0.42.0** (ADR-0080, ADR-0121) has a journal say which files a take left as they were. A `stage-completed` and a `take-selected`
+line may have `left` (`StageCompleted`, `TakeSelected`, `execution-event.schema.json`): a person's files and records of the
+engine's, which are no part of a take, and a render that a golden reference names, which is not taken away for another take.
+A line has it only where there were such files: in a folder that a stage named, or in a take recorded before this. **What
+breaks for a client**, the schemas being closed: a validator of 0.41.0 or before refuses a line that has it. A review
+message's `author` is by the credential it was sent with, in the spelling it had. `src/person-key.mjs` is new.
+
+**0.41.0** (ADR-0118) has a history of a series' and of a channel's own files, as a film's have one. `GET
+{series}/journal` answers the series' own lines with its episodes', and `own` in its query the series' own alone;
+`ChannelJournal` and `ChannelJournalQuery` (`series-answers.schema.json`) are the same of a channel. `series` and `channel`
+are levels of an entry (`JournalLevel`) and of a `UnitSpace`; an `episodeRef` may name a channel itself,
+`<channel>/_/_`, or a series itself, `<channel>/<series>/_`. **What breaks for a client**, the levels being closed lists: one
+at an earlier version refuses a series' journal that has a line of the series' own, whose `undo` is asked at the series'
+address. In `src/`: `historyPath` and `isLevelItself` (`layout.mjs`), beside `episodePath`, which refuses both as before;
+`appendLevelEvent` and `levelJournal` (`level-journal.mjs`), the one writer of these journals and what may stand in their
+place; `ownerOf` (`file-place.mjs`), whose own a file is; and `keptInOneGo` (`kept-in-one-go.mjs`), which does what writes
+several files at once as one step of their level's history.
+
 **0.40.0** (ADR-0117) has the sections of an episode, each rendered to a file of its own. `EpisodeSections`
 (`episode-sections.schema.json`) is what `GET {unit}/sections` answers: each part of the episode with its place, its
 length, its `state` (`current`, `stale`, `failed`, `missing`), whether it is being made, why it is not current, and its
@@ -790,6 +808,14 @@ reads the descriptor, its signature, a withdrawal, the files, the pinned
 release and the provenance, and answers `trusted`, `withdrawn`, `invalid` or
 `unverifiable`; `buildReferenceApproval` and `buildReferenceWithdrawal` build
 the receipts the operator's CLI signs. It reads files and never writes them.
+
+`src/person-key.mjs` tells who signed a thing without their secret. The operator
+key gives a pair of Ed25519 keys, always the same: `personKeyOf(operatorKey)` is the
+public one, the person's id, for an operator key of 43 characters of base64url that
+spell 32 bytes, with more than 10 different ones among them; `signAs(operatorKey, kind, doc)` signs a document whole,
+and `verifyAs(personKey, kind, doc, signature)` checks it with the id alone, and never
+throws. It says which key signed, not whose it is, whether it is trusted, or when.
+Another operator key is another person. Nothing in the engine signs with it yet.
 
 Validators return `{code, path, message}[]`. Instantiation throws on invalid
 bundles or episode identities. Bundle validity alone does not prove its unfilled

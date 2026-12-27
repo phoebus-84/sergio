@@ -3,6 +3,7 @@
 
 import type { EngineRecord } from "./engine-records.mjs";
 import type { FilesBusyError } from "./file-locks.mjs";
+import type { JournalActor } from "./journal.mjs";
 import type { Guarded, GuardedLibrary } from "./guarded-names.mjs";
 
 /** A write refused by one of the doors: `operator` for a person's file, `ENGINE_RECORD` for the engine's. Nothing was written. */
@@ -13,12 +14,16 @@ export declare class DoorRefused extends Error {
 }
 /** Say that this process is the agent's own: what writes in it with no context is the agent's. */
 export declare function agentsProcess(): void;
-/** Run `work` as asked by `by`, through `entry` (a route, a tool). Throws, and nothing is done, when `by` is neither. */
-export declare function askedThrough<T>(asked: { by: "human" | "agent"; entry: string; touches?: readonly string[] | undefined }, work: () => T): T;
+/** Run `work` as asked by `by`, through `entry` (a route, a tool), as the step `step` whose lines `writer` writes when a person did not ask. Throws, and nothing is done, when `by` is neither. */
+export declare function askedThrough<T>(asked: { by: "human" | "agent"; entry: string; touches?: readonly string[] | undefined; step?: string | undefined; writer?: JournalActor | undefined }, work: () => T): T;
+/** Who asked for what is being served, the step it is, and who writes its lines when a person did not ask. */
+export declare function whoAsks(): { origin: "human" | "agent"; step?: string | undefined; writer?: JournalActor | undefined };
 /** Take a look at the library and do `work` with it. */
 export declare function atTheDoors<T>(root: string, work: () => T): Promise<Awaited<T>>;
 /** Throw (DoorRefused) when the agent may not change the file at `real`, a person's by any of its names. */
 export declare function askForPerson(look: GuardedLibrary, asked: string, real: string, own?: Guarded): void;
+/** What each of `files` is, whoever asks: the engine's record or a person's file, by any name that leads to it, what makes a film, a render a golden reference names; null for any other. */
+export declare function heldFiles(root: string, files: readonly string[]): Promise<(Guarded | "film-manifest" | null)[]>;
 /** Throw (DoorRefused) when what is being served may not change the file at `real`. */
 export declare function askTheDoors(asked: string, real: string, options?: { own?: Guarded; quiet?: boolean; gone?: boolean; only?: boolean }): void;
 /** Why the agent may not make what is not there yet at `real`, beside its being a guarded name: what makes a channel a film, or a person's file where a link leads to nothing yet; null when it may. */

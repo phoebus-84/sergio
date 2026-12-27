@@ -401,7 +401,7 @@ export async function createGateway(
   publisher.start(watcher);
   // A cut or a journal written by another process (the agent, the CLI) is
   // said on the event stream too: see events/production-watch.ts.
-  const { ProductionWatch, unitsOf, unitsWithJournal } = await import("./events/production-watch.js");
+  const { ProductionWatch, levelsWithJournal, unitsOf, unitsWithJournal } = await import("./events/production-watch.js");
   const pipelineOf = async (ref: { channel: string; series: string; episode: string }) => {
     const pipeline = (await ws.getEpisode(ref.channel, ref.series, ref.episode))?.pipeline;
     return typeof pipeline === "string" && pipeline.length > 0 ? pipeline : undefined;
@@ -420,7 +420,7 @@ export async function createGateway(
   // it, is said once as `journal.appended` (#228): see events/journal-feed.ts.
   const { JournalFeed } = await import("./events/journal-feed.js");
   const journalFeed = new JournalFeed({ bus: events.bus, root: libraryRoot, warn: (message) => app.log.warn(message) }).start();
-  void journalFeed.prime(unitsWithJournal(libraryRoot));
+  void journalFeed.prime([...unitsWithJournal(libraryRoot), ...levelsWithJournal(libraryRoot)]);
   // A gateway that died in a turn left the unit as it was when the turn began:
   // what the agent had written until then is recorded now (ADR-0090).
   void turnFiles.recover(unitsOf(libraryRoot)).catch((error: unknown) => {

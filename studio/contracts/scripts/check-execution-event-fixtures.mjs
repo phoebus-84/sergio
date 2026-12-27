@@ -31,6 +31,7 @@ const validFixtures = [
   { path: "fixtures/execution-event/valid/stage-completed.json", def: "StageCompleted" },
   { path: "fixtures/execution-event/valid/stage-completed-candidate.json", def: "StageCompleted" },
   { path: "fixtures/execution-event/valid/take-selected.json", def: "TakeSelected" },
+  { path: "fixtures/execution-event/valid/take-selected-left.json", def: "TakeSelected" },
   { path: "fixtures/execution-event/valid/spend-reserved.json", def: "SpendReserved" },
   { path: "fixtures/execution-event/valid/spend-settled.json", def: "SpendSettled" },
   { path: "fixtures/execution-event/valid/spend-released.json", def: "SpendReleased" },
