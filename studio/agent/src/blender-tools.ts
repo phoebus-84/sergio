@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { mkdir, realpath, readFile, stat } from "node:fs/promises";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { ffmpegOf } from "@av/media-input/programs";
 import { runBlender, probe } from "@av/blender";
 import { searchAssets, assetFiles, downloadAsset } from "@av/blender/poly-haven";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
@@ -73,7 +74,7 @@ async function requireComposition(capability: string): Promise<void> {
 }
 export async function blenderCapabilityStatus(): Promise<Record<string, { available: boolean; detail: string }>> {
   const health = probe();
-  const ffmpeg = spawnSync(process.env.FFMPEG_BIN ?? "ffmpeg", ["-version"], { timeout: 5000, stdio: "ignore" });
+  const ffmpeg = spawnSync(ffmpegOf(), ["-version"], { timeout: 5000, stdio: "ignore" });
   const encodingReady = !ffmpeg.error && ffmpeg.status === 0;
   const result: Record<string, { available: boolean; detail: string }> = {};
   for (const capability of ["scene.create", "scene.render"]) {

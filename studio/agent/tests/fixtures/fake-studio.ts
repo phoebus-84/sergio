@@ -60,21 +60,21 @@ else if (script === 'worker.py') {
 } else { console.log('no fake of ' + script); process.exit(9); }
 `;
 
-/** An FFmpeg that writes the file it is asked for, and no picture. */
-const FAKE_FFMPEG = `#!/usr/bin/env node
-import { writeFileSync } from 'node:fs';
-if (process.env.FAKE_FFMPEG_FAILS && !process.argv.includes('-version')) { console.error('Unknown encoder libx264'); process.exit(1); }
-if (!process.argv.includes('-version')) writeFileSync(process.argv.at(-1), 'a film, take ' + process.env.FAKE_TAKE);
-`;
-
 /**
- * The machine's own FFmpeg, where a tool measures what it makes; one that is
- * older than \`-/filter_complex\` (7.0) is given the graph itself. And an
- * ImageMagick that draws a grey picture.
+ * The one FFmpeg every tool starts. The frames of the fake Blender and the
+ * lines of its shots are no pictures and no sound: of those it writes the file
+ * it is asked for. For the rest it is the machine's own, where a tool measures
+ * what it makes; one that is older than \`-/filter_complex\` (7.0) is given
+ * the graph itself. And an ImageMagick that draws a grey picture.
  */
 const real = (ffmpeg: string) => `#!/usr/bin/env node
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+if (process.argv.some((arg) => arg.includes('%06d') || arg.includes('adelay='))) {
+  if (process.env.FAKE_FFMPEG_FAILS) { console.error('Unknown encoder libx264'); process.exit(1); }
+  writeFileSync(process.argv.at(-1), 'a film, take ' + process.env.FAKE_TAKE);
+  process.exit(0);
+}
 const args = process.argv.slice(2).flatMap((arg, i, all) => arg === '-/filter_complex' ? ['-filter_complex', readFileSync(all[i + 1], 'utf8')] : all[i - 1] === '-/filter_complex' ? [] : [arg]);
 const done = spawnSync(${JSON.stringify(ffmpeg)}, args, { stdio: 'inherit' });
 process.exit(done.status ?? 1);
@@ -86,15 +86,15 @@ process.exit(spawnSync(${JSON.stringify(ffmpeg)}, ['-loglevel', 'error', '-y', '
 `;
 
 /** Write the programs into `bin`: \`ffmpeg\` and \`magick\` there stand before the machine's own on PATH. */
-export function writePrograms(bin: string, ffmpeg: string): { blender: string; fakeFfmpeg: string } {
-  const files = { "blender.mjs": FAKE_BLENDER, "fake-ffmpeg.mjs": FAKE_FFMPEG, ffmpeg: real(ffmpeg), magick: magick(ffmpeg) };
+export function writePrograms(bin: string, ffmpeg: string): { blender: string; ffmpeg: string } {
+  const files = { "blender.mjs": FAKE_BLENDER, ffmpeg: real(ffmpeg), magick: magick(ffmpeg) };
   for (const [name, body] of Object.entries(files)) {
     writeFileSync(join(bin, name), body);
     chmodSync(join(bin, name), 0o755);
   }
   // Named with no extension, they are modules all the same.
   writeFileSync(join(bin, "package.json"), '{"type":"module"}');
-  return { blender: join(bin, "blender.mjs"), fakeFfmpeg: join(bin, "fake-ffmpeg.mjs") };
+  return { blender: join(bin, "blender.mjs"), ffmpeg: join(bin, "ffmpeg") };
 }
 
 export interface FakeNetwork {

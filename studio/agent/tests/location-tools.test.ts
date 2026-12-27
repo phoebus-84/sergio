@@ -117,7 +117,7 @@ describe("a location's set", () => {
   let setDir: string;
   let fake: FakeAtlas;
   let tools: Record<string, Tool>;
-  const saved = { library: process.env.AVG_LIBRARY_ROOT, ffmpeg: process.env.FFMPEG_BIN };
+  const saved = { library: process.env.AVG_LIBRARY_ROOT, ffmpeg: process.env.FFMPEG_PATH };
 
   /** The tools on a fresh fake; the library stays. */
   function atlas(options: FakeAtlasOptions = {}): FakeAtlas {
@@ -150,13 +150,13 @@ describe("a location's set", () => {
     writeFileSync(join(root, "ffmpeg.mjs"), "#!/usr/bin/env node\nimport { writeFileSync } from 'node:fs';\nif (!process.argv.includes('-version')) writeFileSync(process.argv.at(-1), 'a plate at ' + process.argv[process.argv.indexOf('-framerate') + 1] + ' fps from ' + process.argv[process.argv.indexOf('-i') + 1]);\n");
     chmodSync(join(root, "ffmpeg.mjs"), 0o755);
     process.env.AVG_LIBRARY_ROOT = root;
-    process.env.FFMPEG_BIN = join(root, "ffmpeg.mjs");
+    process.env.FFMPEG_PATH = join(root, "ffmpeg.mjs");
     atlas();
   });
 
   afterEach(() => {
     rmSync(root, { recursive: true, force: true });
-    for (const [key, value] of [["AVG_LIBRARY_ROOT", saved.library], ["FFMPEG_BIN", saved.ffmpeg]] as const) {
+    for (const [key, value] of [["AVG_LIBRARY_ROOT", saved.library], ["FFMPEG_PATH", saved.ffmpeg]] as const) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
   });
@@ -473,7 +473,7 @@ describe("a location's set", () => {
       await expect(run(LOCATION_VIEWS_TOOL, { viewsId: "x", path: "cameras" })).rejects.toThrow('path "cameras" needs `cameras`');
       await expect(run(LOCATION_VIEWS_TOOL, { viewsId: "x", path: "orbit", contextViews: ["none"] })).rejects.toThrow("the set has no views named none: its views are in, two");
       await expect(run(LOCATION_VIEWS_TOOL, { viewsId: "Bad Id", path: "orbit" })).rejects.toThrow("viewsId is lower-case");
-      process.env.FFMPEG_BIN = join(root, "no-such-ffmpeg");
+      process.env.FFMPEG_PATH = join(root, "no-such-ffmpeg");
       await expect(run(LOCATION_VIEWS_TOOL, { viewsId: "x", path: "orbit", plate: true })).rejects.toThrow("a plate is joined with FFmpeg, and it was not found");
       expect(fake.requests.length).toBe(before);
     });

@@ -19,6 +19,7 @@ import { basename, dirname, extname, join, relative as relativePath } from "node
 import { answeringFor, fetchOwed, filesIn, madeFor, owe, type OwedFile } from "./paid-work.js";
 import { resolveConfig, studioEnvironment, DEFAULT_TTS_WORKER_URL } from "./config.js";
 import { fileInput, listOfFiles, refusedAsList, regularFile } from "@av/media-input";
+import { PROGRAM_VARIABLES, ffmpegOf, ffprobeOf } from "@av/media-input/programs";
 import { guardEpisodePath, guardPath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { inTurn } from "./in-turn.js";
 import { runBy, runContext, runStep } from "./run-context.js";
@@ -121,7 +122,7 @@ const SEVERAL_IMAGES = severalOf("pva_generate_image")!;
 /** What FFprobe says of a file of the unit: the file alone, no shell, for as long as the caller waits. */
 function probeAsset(file: string, asked: string, signal?: AbortSignal): Promise<any> {
   return new Promise((resolve, reject) => {
-    execFile(process.env.FFPROBE_PATH || "ffprobe", ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", ...fileInput(regularFile(file))],
+    execFile(ffprobeOf(), ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", ...fileInput(regularFile(file))],
       { encoding: "utf-8", windowsHide: true, timeout: 60_000, maxBuffer: 16 * 1024 * 1024, ...(signal ? { signal } : {}) },
       (error, stdout, stderr) => {
         if (signal?.aborted) return reject(signal.reason);
@@ -905,7 +906,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         const scaled = join(staging, `scaled.${result.extension}`);
         writeFileSync(drawn, result.data);
         // Asynchronous: images drawn at once must not wait on each other's ffmpeg.
-        const normalized = await runProcess("ffmpeg", [
+        const normalized = await runProcess(ffmpegOf(), [
           "-y",
           "-i", drawn,
           "-vf", `scale=${params.outputWidth}:${params.outputHeight}:force_original_aspect_ratio=increase,crop=${params.outputWidth}:${params.outputHeight}`,
@@ -1338,7 +1339,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
 
   // --- Tool: pva_stitch_video_clips --------------------------------------
 
-  pi.registerTool(runsApart({ why: "FFmpeg encodes the whole master, and is waited for" }, {
+  pi.registerTool(runsApart({ why: "FFmpeg encodes the whole master, and is waited for", env: PROGRAM_VARIABLES }, {
     name: "pva_stitch_video_clips",
     label: "Stitch Video Clips",
     description:
@@ -1384,7 +1385,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           // The list is written here, and its files are the caller's: each is opened alone.
           const list = listOfFiles(resolvedClips);
           writeFileSync(listFile, list.text);
-          const ffmpeg = spawnSync("ffmpeg", [
+          const ffmpeg = spawnSync(ffmpegOf(), [
             "-y",
             ...list.input(listFile),
             "-an",
@@ -2755,7 +2756,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
 
       // FFmpeg
       try {
-        const asked = spawnSync("ffmpeg", ["-version"], { encoding: "utf-8", windowsHide: true });
+        const asked = spawnSync(ffmpegOf(), ["-version"], { encoding: "utf-8", windowsHide: true });
         if (asked.error) throw asked.error;
         const ver = asked.stdout.split("\n")[0]!.trim();
         caps["video-composition"] = { available: true, detail: ver || "ffmpeg available" };

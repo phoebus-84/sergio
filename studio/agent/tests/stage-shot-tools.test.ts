@@ -74,7 +74,7 @@ describe("pva_stage_shot", () => {
   let root: string;
   let dir: string;
   let tool: Tool;
-  const saved = { library: process.env.AVG_LIBRARY_ROOT, blender: process.env.BLENDER_BIN, ffmpeg: process.env.FFMPEG_BIN };
+  const saved = { library: process.env.AVG_LIBRARY_ROOT, blender: process.env.BLENDER_BIN, ffmpeg: process.env.FFMPEG_PATH };
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "pva-stage-shot-"));
@@ -102,7 +102,7 @@ describe("pva_stage_shot", () => {
     }
     process.env.AVG_LIBRARY_ROOT = root;
     process.env.BLENDER_BIN = join(root, "blender.mjs");
-    process.env.FFMPEG_BIN = join(root, "ffmpeg.mjs");
+    process.env.FFMPEG_PATH = join(root, "ffmpeg.mjs");
     const tools: Tool[] = [];
     registerStageShotTools({ registerTool: (one: Tool) => tools.push(one) } as never);
     tool = tools[0]!;
@@ -110,7 +110,7 @@ describe("pva_stage_shot", () => {
 
   afterEach(() => {
     rmSync(root, { recursive: true, force: true });
-    for (const [key, value] of [["AVG_LIBRARY_ROOT", saved.library], ["BLENDER_BIN", saved.blender], ["FFMPEG_BIN", saved.ffmpeg]] as const) {
+    for (const [key, value] of [["AVG_LIBRARY_ROOT", saved.library], ["BLENDER_BIN", saved.blender], ["FFMPEG_PATH", saved.ffmpeg]] as const) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
   });
@@ -359,7 +359,7 @@ describe("pva_stage_shot on a .glb of a place", () => {
   let root: string;
   let shotDir: string;
   let tool: Tool;
-  const saved = { library: process.env.AVG_LIBRARY_ROOT, blender: process.env.BLENDER_BIN, ffmpeg: process.env.FFMPEG_BIN };
+  const saved = { library: process.env.AVG_LIBRARY_ROOT, blender: process.env.BLENDER_BIN, ffmpeg: process.env.FFMPEG_PATH };
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "pva-stage-set-"));
@@ -374,7 +374,7 @@ describe("pva_stage_shot on a .glb of a place", () => {
     }
     process.env.AVG_LIBRARY_ROOT = root;
     process.env.BLENDER_BIN = join(root, "blender.mjs");
-    process.env.FFMPEG_BIN = join(root, "ffmpeg.mjs");
+    process.env.FFMPEG_PATH = join(root, "ffmpeg.mjs");
     const tools: Tool[] = [];
     registerStageShotTools({ registerTool: (one: Tool) => tools.push(one) } as never);
     tool = tools[0]!;
@@ -382,7 +382,7 @@ describe("pva_stage_shot on a .glb of a place", () => {
 
   afterEach(() => {
     rmSync(root, { recursive: true, force: true });
-    for (const [key, value] of [["AVG_LIBRARY_ROOT", saved.library], ["BLENDER_BIN", saved.blender], ["FFMPEG_BIN", saved.ffmpeg]] as const) {
+    for (const [key, value] of [["AVG_LIBRARY_ROOT", saved.library], ["BLENDER_BIN", saved.blender], ["FFMPEG_PATH", saved.ffmpeg]] as const) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
   });

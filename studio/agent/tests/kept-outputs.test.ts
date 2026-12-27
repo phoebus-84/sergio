@@ -357,7 +357,7 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
       here: ["pva_music_render"],
       environment: {
         AVG_LIBRARY_ROOT: library, FAL_KEY: "a-key-for-tests", WLT_API_KEY: "a-key-for-tests", WLT_API_BASE_URL: FAKE_API_ROOT, AVG_COMFYUI_URL: COMFY, AVG_TTS_WORKER_URL: VOICES,
-        BLENDER_BIN: programs.blender, FFMPEG_BIN: programs.fakeFfmpeg,
+        BLENDER_BIN: programs.blender, FFMPEG_PATH: programs.ffmpeg,
       },
     });
   }, 60_000);

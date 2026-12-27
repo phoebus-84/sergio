@@ -13,6 +13,7 @@
     "test": "node --import tsx --test \"test/**/*.test.ts\""
   },
   "dependencies": {
+    "@av/media-input": "workspace:*",
     "@av/integration": "workspace:*",
     "typebox": ">=1.1.0"
   },

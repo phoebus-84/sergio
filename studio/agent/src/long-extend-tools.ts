@@ -19,6 +19,7 @@
 // ---------------------------------------------------------------------------
 
 import { fileInput, listOfFiles } from "@av/media-input";
+import { ffmpegOf, ffprobeOf } from "@av/media-input/programs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { spawn } from "node:child_process";
@@ -46,8 +47,6 @@ import {
 import { runBy } from "./run-context.js";
 import { putInUnit, withStaging } from "./unit-writes.js";
 
-const FFMPEG = () => process.env.FFMPEG_PATH || "ffmpeg";
-const FFPROBE = () => process.env.FFPROBE_PATH || "ffprobe";
 const AUDIO = new Set([".ogg", ".oga", ".opus", ".mp3", ".wav", ".flac", ".m4a", ".aac"]);
 /** Head room the chunks keep, so a crossfade's sum never clips the 24-bit FLAC; the master gives it back. */
 const HEADROOM_DB = -6;
@@ -107,7 +106,7 @@ function ebur128Summary(stderr: string): { integrated: number; truePeak: number 
 
 async function probe(file: string): Promise<{ duration: number; streams: Array<{ codec_type: string; codec_name: string; duration?: string }> }> {
   const out = await new Promise<string>((resolve, reject) => {
-    const child = spawn(FFPROBE(), ["-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,duration", "-of", "json", ...fileInput(file)], { windowsHide: true });
+    const child = spawn(ffprobeOf(), ["-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,duration", "-of", "json", ...fileInput(file)], { windowsHide: true });
     let text = "";
     child.stdout.on("data", (d: Buffer) => (text += d.toString()));
     child.on("error", reject);
@@ -348,7 +347,7 @@ export function registerLongExtendTools(pi: ExtensionAPI): void {
                 writeFileSync(graphFile, graph);
                 const out = join(staging, `chunk-${String(chunk.index).padStart(4, "0")}.flac`);
                 const stderr = await run(
-                  FFMPEG(),
+                  ffmpegOf(),
                   ["-hide_banner", "-nostats", "-y", ...inputs, "-/filter_complex", graphFile, "-map", "[mix]", "-c:a", "flac", "-sample_fmt", "s32", "-ar", String(SAMPLE_RATE), "-ac", "2", out],
                   { signal },
                 );
@@ -367,7 +366,7 @@ export function registerLongExtendTools(pi: ExtensionAPI): void {
             writeFileSync(audioList, measured.map((m) => concatLine(m.out)).join("\n") + "\n");
             const mastered = join(staging, "soundtrack.m4a");
             await run(
-              FFMPEG(),
+              ffmpegOf(),
               [
                 "-hide_banner", "-nostats", "-y", "-progress", "pipe:1",
                 "-f", "concat", "-safe", "0", "-i", audioList,
@@ -403,7 +402,7 @@ export function registerLongExtendTools(pi: ExtensionAPI): void {
           const output = join(staging, `${base}.mp4`);
           progress("Muxing", 0.55);
           await run(
-            FFMPEG(),
+            ffmpegOf(),
             [
               "-hide_banner", "-nostats", "-y", "-progress", "pipe:1",
               ...looped.input(videoList),
@@ -430,7 +429,7 @@ export function registerLongExtendTools(pi: ExtensionAPI): void {
             await pool(
               limit,
               segments.map((s) => async () => {
-                const stderr = await run(FFMPEG(), ["-hide_banner", "-nostats", "-ss", String(s.from), "-t", String(s.seconds), "-i", output, "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"], { signal });
+                const stderr = await run(ffmpegOf(), ["-hide_banner", "-nostats", "-ss", String(s.from), "-t", String(s.seconds), "-i", output, "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"], { signal });
                 verified += 1;
                 progress("Verifying", 0.95 + 0.05 * (verified / segments.length));
                 return { seconds: s.seconds, ...ebur128Summary(stderr) };
