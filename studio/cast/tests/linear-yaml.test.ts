@@ -25,10 +25,10 @@ it.each<[string, string]>([
   ["nested", `${"[".repeat(200)}${"]".repeat(200)}`], ["a line of text that is long", `x: 1\n${"y".repeat(50)}: "${"z".repeat(90)}"\n${"y".repeat(50)}: 2\n`],
   ["windows' lines", "a: 1\r\nb: 2\r\na: 3\r\n"], ["bad indentation", "a: 1\n  b: 2\n"], ["a tab", "a:\n\t- 1\n"], ["a bad escape", 'a: "\\q"\n'],
   // Long enough that the words of the refusal are not the parser's own but the same.
-  ["many keys", many(4000, (i) => `k${i}: 1\n`)], ["many keys, the last twice", `${many(4000, (i) => `k${i}: 1\n`)}k3999: 2\n`], ["many, indented, the first twice", `x:\n${many(4000, (i) => `    k${i}: 1\n`)}    k0: 2\n    k1: 2\n`],
-  ["many in a flow, twice in the middle", `{${many(2000, (i) => `k${i}, `)}k7, ${many(2000, (i) => `m${i}, `)}}`], ["many, after a line that is long", `${many(4000, (i) => `k${i}: 1\n`)}l: ${"z".repeat(200)}\nk1: 2\n`],
-  ["many, a long key", `${"y".repeat(100)}: 1\n${many(4000, (i) => `k${i}: 1\n`)}${"y".repeat(100)}: 2\n`], ["many, and an error before", `z: ]\n${many(4000, (i) => `k${i}: 1\n`)}k1: 2\n`],
-  ["many, and a bad escape before", `z: "\\q"\n${many(4000, (i) => `k${i}: 1\n`)}k1: 2\n`], ["many, and a bad escape after", `${many(4000, (i) => `k${i}: 1\n`)}k1: 2\nz: "\\q"\n`], ["many, and no number twice", `.nan: 1\n${many(4000, (i) => `k${i}: 1\n`)}.nan: 2\n`],
+  ["many keys", many(1200, (i) => `k${i}: 1\n`)], ["many keys, the last twice", `${many(1200, (i) => `k${i}: 1\n`)}k1199: 2\n`], ["many, indented, the first twice", `x:\n${many(1200, (i) => `    k${i}: 1\n`)}    k0: 2\n    k1: 2\n`],
+  ["many in a flow, twice in the middle", `{${many(600, (i) => `k${i}, `)}k7, ${many(600, (i) => `m${i}, `)}}`], ["many, after a line that is long", `${many(1200, (i) => `k${i}: 1\n`)}l: ${"z".repeat(200)}\nk1: 2\n`],
+  ["many, a long key", `${"y".repeat(100)}: 1\n${many(1200, (i) => `k${i}: 1\n`)}${"y".repeat(100)}: 2\n`], ["many, and an error before", `z: ]\n${many(1200, (i) => `k${i}: 1\n`)}k1: 2\n`],
+  ["many, and a bad escape before", `z: "\\q"\n${many(1200, (i) => `k${i}: 1\n`)}k1: 2\n`], ["many, and a bad escape after", `${many(1200, (i) => `k${i}: 1\n`)}k1: 2\nz: "\\q"\n`], ["many, and no number twice", `.nan: 1\n${many(1200, (i) => `k${i}: 1\n`)}.nan: 2\n`],
 ])("%s: the same is read, or refused in the same words", (_name, text) => {
   expect(outcome(parseLinear, text)).toEqual(outcome((source) => parse(source, { logLevel: "error" }), text));
 });

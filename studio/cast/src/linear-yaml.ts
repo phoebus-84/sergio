@@ -17,7 +17,7 @@
 import { LineCounter, YAMLParseError, isAlias, isCollection, isMap, isPair, isScalar, isSeq, parse, parseDocument, type Document } from "yaml";
 
 /** Comparisons under which the parser's own reading is asked for the words of its refusal. */
-const CHEAP = 5_000_000;
+const CHEAP = 500_000;
 
 /** The most nodes that are built of a text with its merges: twice as many as the longest text without one can hold. */
 export const BUILT_MOST = 500_000;

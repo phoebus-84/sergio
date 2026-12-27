@@ -139,18 +139,18 @@ it("new slow texts at every ask, by three who are not a person: a person's list 
 
 it("in the middle line a person's asks and the others' are served in turn, whoever came first", async () => {
   told();
-  const { order, all } = inOrder({
-    // These two have the threads, and the others wait.
-    a: () => read(long("hold fine a")), b: () => read(long("hold fine b")),
-    c: () => read(long("0 fine c")), d: () => read(long("0 fine d")), e: () => read(long("0 fine e")), f: () => read(long("0 fine f")),
-    person1: () => read(long("0 fine 1"), { person: true }), person2: () => read(long("0 fine 2"), { person: true }),
-  });
-  await vi.waitUntil(() => threads.count.begun === 2, { timeout: MS });
+  // One of its two threads is taken for good: the other serves all, one after another, and the order is that of the turns.
+  const leaves = new AbortController();
+  leaving.add(leaves);
+  const taken = why(read(long("never"), { signal: leaves.signal }));
+  await vi.waitUntil(() => threads.count.begun === 1, { timeout: MS });
+  const names = ["a", "b", "c", "d", "person1", "person2"];
+  const { order, all } = inOrder(Object.fromEntries(names.map((name, i) => [name, () => read(long(`${i === 0 ? "hold" : "0"} fine ${name}`), { person: name.startsWith("person") })])));
   go();
   await all;
-  // Two threads answer side by side: each of the person's came before all but one of those that waited longer.
-  expect(order.indexOf("person1")).toBeLessThan(order.indexOf("e"));
-  expect(order.indexOf("person2")).toBeLessThan(order.indexOf("f"));
+  expect(order).toEqual(["a", "person1", "b", "person2", "c", "d"]);
+  for (const one of leaving) one.abort(new Error("gone"));
+  expect(await taken).toBe("gone");
 });
 
 it("in the last line too: a person's waits behind one of the others', and they behind one of a person's", async () => {
