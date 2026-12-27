@@ -325,6 +325,8 @@ export function inUnitJournal(root, absolute) {
 export async function ownerOf(root, levelDir, key) {
   const at = path.resolve(levelDir, key);
   let base = path.resolve(root);
+  // A folder of work of no library stands for one of its own (unit-outputs.mjs `whereUnitIs`): none of its folders is a channel.
+  if (base === path.resolve(levelDir)) return null;
   let below = path.relative(base, at).split(path.sep);
   if (below[0] === "..") {
     base = await realPathOf(base);
@@ -371,7 +373,7 @@ export async function placeAt(root, levelDir, real, options = {}) {
   // reached through a link from elsewhere): its own store first, as before.
   const levelDepth = namesIn(library, level.dir)?.length;
   // A folder of a channel's or a series' own (a channel's source): its files are the level's, kept in the level's one store, and what was kept in the folder's own before is read after it.
-  if (levelDepth !== undefined && depths[0] !== undefined && depths[0] < levelDepth && (await ownerOf(library.dir, library.dir, posixOf(parts)))) {
+  if (levelDepth !== undefined && depths[0] !== undefined && depths[0] < levelDepth && (await ownerOf(library.dir, level.dir, key))) {
     return { real, key, lock, folds: level.folds, store: [...store, own] };
   }
   if (levelDepth === undefined || depths[0] === undefined || depths[0] < levelDepth) {

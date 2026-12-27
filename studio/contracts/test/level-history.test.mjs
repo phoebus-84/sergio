@@ -61,7 +61,7 @@ test("a file is the deepest level's that holds it, whichever folder it is named 
   assert.deepEqual(await own(at.series, "episodes/tides"), ["physics", "episodes/tides"]);
   assert.deepEqual(await own(at.series, "episodes/_old/a.md"), ["physics", "episodes/_old/a.md"]);
   assert.deepEqual(await own(at.channel, "series/_old/a.md"), ["_", "series/_old/a.md"]);
-  for (const [dir, key] of [[at.series, "episodes/tides/a.md"], [at.channel, "series/physics/episodes/tides/a.md"], [at.episode, "a.md"], [at.film, "a.md"], [path.join(at.film, "sources", "x"), "a.md"], [at.root, "a.md"], [path.join(at.root, "_styles"), "a.md"]]) assert.equal(await own(dir, key), null, key);
+  for (const [dir, key] of [[at.series, "episodes/tides/a.md"], [at.channel, "series/physics/episodes/tides/a.md"], [at.episode, "a.md"], [at.film, "a.md"], [path.join(at.film, "sources", "x"), "a.md"], [at.root, "lessons/a.md"], [path.join(at.root, "_styles"), "a.md"]]) assert.equal(await own(dir, key), null, key);
 });
 
 test("a level's journal takes the lines of its files, and no unit's", async (t) => {
@@ -121,6 +121,14 @@ test("a folder of a level's that says no library is told one, and its files are 
     await placeOutputs(path.join(dir, "music", "themes"), [{ path: "a.wav", content: "a" }], { origin: "human", library: at.root });
     assert.deepEqual(await at.lines(dir), []);
   }
+});
+
+test("a folder of work of no library has no channel in it: nothing is said", async (t) => {
+  const at = await library(t);
+  const alone = path.join(at.root, "..", `${path.basename(at.root)}-alone`);
+  t.after(() => rm(alone, { recursive: true, force: true }));
+  for (const content of ["one", "two"]) await placeOutputs(alone, [{ path: "assets/a.wav", content }]);
+  assert.ok(!(await readdir(alone, { recursive: true })).some((name) => path.basename(name) === "journal"));
 });
 
 test("what goes from one level to another is said once, by the level that holds both", async (t) => {
