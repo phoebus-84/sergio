@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { deleteFile, writeFiles } from "../src/file-history.mjs";
 import { MOVES_FILE } from "../src/library-moves.mjs";
-import { withLibraryLocks, withNameHeld } from "../src/file-locks.mjs";
+import { isNameHeld, withLibraryLocks, withNameHeld } from "../src/file-locks.mjs";
 import { readLock, reclaimLock, releaseLock, renewLock, takeLock } from "../src/lock-file.mjs";
 import { parseJournal } from "../src/journal.mjs";
 
@@ -187,4 +187,31 @@ test("a name held while something is made is refused to a second at once, and no
     await writeFile(path.join(root, ".locks", left), JSON.stringify({ token: "dead", expiresAt: new Date(0).toISOString(), resource: name }));
   }, taken);
   assert.equal(await withNameHeld(root, name, async () => "again", taken), "again");
+});
+
+test("a name whose holder's process is gone is free at once, whatever is left of its lease; one that is there keeps it", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "name-gone-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const taken = () => new Error("taken");
+  const script = `import { withNameHeld } from ${JSON.stringify(new URL("../src/file-locks.mjs", import.meta.url).href)};
+    await withNameHeld(${JSON.stringify(root)}, "a film", () => new Promise(() => { setInterval(() => {}, 1000); process.stdout.write("held"); }), () => new Error("taken"));`;
+  const holder = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: ["ignore", "pipe", "inherit"] });
+  const gone = new Promise((ended) => holder.on("exit", ended));
+  await new Promise((begun) => holder.stdout.once("data", begun));
+  assert.equal(await isNameHeld(root, "a film"), true);
+  await assert.rejects(withNameHeld(root, "a film", async () => undefined, taken), /taken/);
+  holder.kill("SIGKILL");
+  await gone;
+  assert.equal(await isNameHeld(root, "a film"), false);
+  assert.equal(await withNameHeld(root, "a film", async () => "again", taken), "again");
+  // Renewed, it still says who holds it; one of another machine is held by its lease alone.
+  await withNameHeld(root, "a film", async () => {
+    const [left] = (await readdir(path.join(root, ".locks"))).filter((name) => name.endsWith(".name"));
+    const file = path.join(root, ".locks", left);
+    const said = JSON.parse(await readFile(file, "utf-8"));
+    assert.equal(await renewLock({ file, token: said.token }), true);
+    assert.equal(JSON.parse(await readFile(file, "utf-8")).holder, said.holder);
+    await writeFile(file, JSON.stringify({ ...said, holder: `${holder.pid}@another-machine` }));
+    assert.equal(await isNameHeld(root, "a film"), true);
+  }, taken);
 });

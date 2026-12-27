@@ -543,3 +543,6 @@ describe("a program that is killed, or cannot write", () => {
     expect(await one("cat")).toMatchObject({ state: "failed", reasons: [{ code: "error", message: expect.stringMatching(/No space left on device/) }, { code: "picture" }] });
   });
 });
+    // Nobody holds the episode's sections any more: the next render begins at once.
+    expect(await render({ sections: ["cat"] })).toMatchObject({ rendered: [{ id: "cat" }], failed: [] });
+    expect(await states()).toEqual(CURRENT);

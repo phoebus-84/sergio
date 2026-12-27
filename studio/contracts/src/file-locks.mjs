@@ -43,6 +43,7 @@
 
 import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
+import { hostname } from "node:os";
 import * as path from "node:path";
 import { LOCKS_DIR } from "./engine-records.mjs";
 import { LOCK_TTL_MS, readLock, readLockNow, reclaimLock, releaseLock, renewLock, takeLock } from "./lock-file.mjs";
@@ -336,12 +337,29 @@ export async function withLibraryLocks(root, keys, work, options = {}) {
 const nameFile = async (root, name) => path.join(await fs.realpath(root), LIBRARY_LOCKS_DIR, `${createHash("sha256").update(name).digest("hex")}.name`);
 
 /**
+ * Whether the process that holds a name is gone: one of this machine that says
+ * which it is, and is not running. Of any other nothing is known, and its lease
+ * says how long it holds.
+ */
+function isGone(held) {
+  const [, pid, host] = /^(\d+)@(.*)$/.exec(held?.holder ?? "") ?? [];
+  if (pid === undefined || host !== hostname()) return false;
+  try {
+    process.kill(Number(pid), 0);
+    return false;
+  } catch (error) {
+    return error.code === "ESRCH";
+  }
+}
+
+/**
  * Whether a name is held now, by any process of the machine (`withNameHeld`):
- * its lease has not run out. Only read: one that lapsed is left to whoever
- * takes the name next.
+ * its lease has not run out, and its process is not gone. Only read: one that
+ * lapsed is left to whoever takes the name next.
  */
 export async function isNameHeld(root, name, now = Date.now) {
-  return ((await readLock(await nameFile(root, name)))?.until ?? 0) > now();
+  const held = await readLock(await nameFile(root, name));
+  return (held?.until ?? 0) > now() && !isGone(held);
 }
 
 /** The names held by this process. */
@@ -361,8 +379,10 @@ export async function withNameHeld(root, name, work, taken) {
   heldNames.add(own);
   try {
     await fs.mkdir(path.dirname(own), { recursive: true });
-    await isLive(own, { now: Date.now, monotonic: monotonicNow, ttlMs: LOCK_TTL_MS, seen: new Map() }); // a lapsed one goes
-    const lock = await takeLock(own, name);
+    // One that lapsed goes, and one whose process is gone at once: a render killed is asked again then, and not when its lease ends.
+    const held = await isLive(own, { now: Date.now, monotonic: monotonicNow, ttlMs: LOCK_TTL_MS, seen: new Map() });
+    if (isGone(held)) await reclaimLock(own, held);
+    const lock = await takeLock(own, name, Date.now, LOCK_TTL_MS, `${process.pid}@${hostname()}`);
     if (!lock) throw taken();
     const renewing = setInterval(() => void renewLock(lock).catch(() => undefined), LOCK_TTL_MS / 3);
     renewing.unref();
