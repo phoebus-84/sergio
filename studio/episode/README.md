@@ -61,6 +61,6 @@ compiler and validator still decide which clips and durations belong in its edit
 ```
 npm run build       # tsc to dist/ (the agent and the adapters import it from there)
 npm run typecheck
-npm test            # vitest; the version comparison tests need ffmpeg and ffprobe on PATH
+npm test            # vitest; the version comparison tests need ffmpeg and ffprobe (on PATH, or named in FFMPEG_PATH and FFPROBE_PATH)
 REMOTION_E2E=1 npm test   # also one real layout sheet (build @av/remotion-composer first)
 ```

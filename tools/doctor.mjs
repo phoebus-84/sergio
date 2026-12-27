@@ -12,6 +12,8 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { checkRequirements, resolveBinary } from "./requirements.mjs";
+import { olderThanTested, versionLine } from "./ffmpeg-version.mjs";
+import { FFMPEG_VARIABLES, FFPROBE_VARIABLES, ffmpegOf, ffprobeOf } from "../packages/media-input/src/programs.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -84,11 +86,17 @@ async function meaningModel() {
   }
 }
 
+/** FFmpeg or FFprobe, the one the engine starts: its version, and whether it is older than the one the engine is tested with. */
+function mediaProgram(program, [variable]) {
+  const detail = versionLine(program);
+  return { detail, required: false, older: olderThanTested(detail), missing: `${program} not found: install FFmpeg, or name the program in ${variable}` };
+}
+
 const checks = [
   { name: "node", detail: probe("node"), required: true },
   { name: "bun", detail: probe("bun"), required: true },
-  { name: "ffmpeg", detail: probe("ffmpeg", ["-version"]), required: false },
-  { name: "ffprobe", detail: probe("ffprobe", ["-version"]), required: false },
+  { name: "ffmpeg", ...mediaProgram(ffmpegOf(), FFMPEG_VARIABLES) },
+  { name: "ffprobe", ...mediaProgram(ffprobeOf(), FFPROBE_VARIABLES) },
   { name: "python3", detail: probe("python3"), required: false },
   { name: "blender", detail: probe("blender"), required: false },
   {
@@ -115,7 +123,7 @@ console.log(`\nProfile: ${composed.profile}\n`);
 console.log("Toolchain:");
 let fatal = 0;
 for (const c of checks) {
-  if (c.detail) console.log(`  ✓ ${c.name.padEnd(10)} ${c.detail}`);
+  if (c.detail) console.log(`  ${c.older ? "!" : "✓"} ${c.name.padEnd(10)} ${c.detail}${c.older ? `\n${" ".repeat(15)}${c.older}` : ""}`);
   else {
     console.log(`  ${c.required ? "✗" : "!"} ${c.name.padEnd(10)} ${c.missing ?? "not found"}`);
     if (c.required) fatal++;

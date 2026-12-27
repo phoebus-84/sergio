@@ -2,20 +2,21 @@
 // the installation-time snapshot after credentials/binaries have changed.
 import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { ffmpegOf, ffprobeOf } from "../packages/media-input/src/programs.mjs";
 
-export function resolveBinary(name, component) {
+export function resolveBinary(name) {
   if (name === "blender") {
     if (process.env.BLENDER_BIN) return process.env.BLENDER_BIN;
     const mac = "/Applications/Blender.app/Contents/MacOS/Blender";
     if (process.platform === "darwin" && existsSync(mac)) return mac;
   }
-  // Only the Blender adapter currently honours this override. Do not report
-  // other composition providers ready because of an executable they never use.
-  if (name === "ffmpeg" && component?.path === "packages/blender" && process.env.FFMPEG_BIN) return process.env.FFMPEG_BIN;
+  // The ones the whole engine starts, by whichever name the environment gives them.
+  if (name === "ffmpeg") return ffmpegOf();
+  if (name === "ffprobe") return ffprobeOf();
   return name;
 }
-export function hasBinary(name, component) {
-  const bin = resolveBinary(name, component);
+export function hasBinary(name) {
+  const bin = resolveBinary(name);
   try {
     if (name === "blender") {
       const out = execFileSync(bin, ["--version"], { encoding: "utf8", timeout: 10000 });
@@ -33,7 +34,7 @@ export function hasBinary(name, component) {
 export function checkRequirements(component) {
   const missing = [];
   for (const name of component.requires?.system ?? []) {
-    if (!hasBinary(name, component)) missing.push({ kind: "system", name });
+    if (!hasBinary(name)) missing.push({ kind: "system", name });
   }
   for (const name of component.requires?.env ?? []) {
     if (!process.env[name]) missing.push({ kind: "env", name });
