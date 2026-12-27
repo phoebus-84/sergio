@@ -168,12 +168,15 @@ function describeCut(cut: CutTimeline): string {
 const describeProblems = (problems: readonly CutProblem[]): string[] =>
   problems.map((p) => `${p.severity === "error" ? "✗" : "⚠️"} ${p.code}${p.path && p.path !== "$" ? ` at ${p.path}` : ""}: ${p.message}`);
 
-function describeRender(render: UnitRender, depth = 0): string[] {
+/** A render as the tool says it: a line for each unit, the ones below first. */
+export function describeRender(render: UnitRender, depth = 0): string[] {
   const pad = "  ".repeat(depth);
   const lines = render.cascaded.flatMap((child) => describeRender(child, depth + 1));
   const size = render.result ? `, ${(render.result.size / 1024 / 1024).toFixed(1)} MB` : "";
   const work = render.result ? ` · picture ${render.result.work.pictureChunks - render.result.work.pictureReused}/${render.result.work.pictureChunks} windows rendered` : "";
-  const loudness = render.result?.loudness?.after?.integrated != null ? ` · ${render.result.loudness.after.integrated.toFixed(1)} LUFS` : "";
+  // With no loudness to reach, what was measured is the mix; with one, it is the sound of the file.
+  const measured = render.result?.loudness;
+  const loudness = measured?.after?.integrated != null ? ` · ${measured.after.integrated.toFixed(1)} LUFS${measured.target ? "" : " in the mix, before it is encoded (this cut has no loudness to reach)"}` : "";
   lines.push(`${pad}${render.reused ? "● kept" : "✅ rendered"} ${unitLabel(render.unit)} → ${render.path} (${render.quality}, ${formatRuntime(render.durationSeconds)}${size})${work}${loudness}`);
   for (const warning of render.warnings) lines.push(`${pad}  ⚠️ ${warning.message}`);
   return lines;

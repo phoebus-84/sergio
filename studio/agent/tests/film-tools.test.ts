@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { AMBIENCE_SOURCES, EFFECTS_SOURCES, MUSIC_SOURCES, PICTURE_SOURCES, VOICE_SOURCES } from "@studio/contracts/src/film.mjs";
 import { editCut, readCut, sceneUnit, undoCut } from "@studio/film";
 import { parseJournal } from "@studio/contracts/src/journal.mjs";
-import { registerFilmTools } from "../src/film-tools.js";
+import { describeRender, registerFilmTools } from "../src/film-tools.js";
 import { sanitizeSlug } from "../src/trust-guards.js";
 import { workspaceOf } from "../src/workspace-target.js";
 
@@ -100,6 +100,15 @@ describe("film tools", () => {
     expect(all.text).toMatch(/^Picture · Light\n {2}exposure — Brighter or darker, in stops\. stops -3…3 EV \(default 0\)/);
     expect(all.text).toContain("Sound · Dynamics");
     expect((await run("pva_cut_effects", { domain: "audio" })).text).not.toContain("Picture");
+  });
+
+  it("says of what a render's loudness is: the file's, or the mix's where the cut has none to reach", () => {
+    const render = (target: object | null) => ({
+      unit: { channel: "tide" }, path: "tide/output/x.mp4", quality: "final", durationSeconds: 2, reused: false, warnings: [], cascaded: [],
+      result: { size: 1024 * 1024, work: { pictureChunks: 1, pictureReused: 0 }, loudness: { target, after: { integrated: -18.04 } } },
+    }) as never;
+    expect(describeRender(render({ integrated: -18, truePeak: -1 }))[0]).toMatch(/ · -18\.0 LUFS$/);
+    expect(describeRender(render(null))[0]).toMatch(/ · -18\.0 LUFS in the mix, before it is encoded \(this cut has no loudness to reach\)$/);
   });
 
   it("edits a cut by operations, as the agent: a person's lock holds", async () => {
