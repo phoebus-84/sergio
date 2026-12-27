@@ -9,9 +9,10 @@
 // ---------------------------------------------------------------------------
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
-import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateAgentSession } from "@studio/contracts/src/agent-session.mjs";
 import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
@@ -31,6 +32,24 @@ const points = vi.hoisted(() => ({
   after: { came: 0, gate: null, fails: null } as Point,
   music: { made: 0 },
 }));
+/** What a test does at the disk where the keys are: after a key's file was read, with what it said still to be used, and before one is written. */
+const disk = vi.hoisted(() => ({ read: null as ((file: string) => unknown) | null, write: null as ((file: string) => void) | null }));
+vi.mock("node:fs/promises", async (original) => {
+  const real = await original<typeof import("node:fs/promises")>();
+  const keys = (file: unknown): file is string => typeof file === "string" && file.includes("/.requests/");
+  return {
+    ...real,
+    readFile: async (...given: Parameters<typeof real.readFile>) => {
+      const said = await real.readFile(...given);
+      if (keys(given[0])) await disk.read?.(given[0]);
+      return said;
+    },
+    writeFile: async (...given: Parameters<typeof real.writeFile>) => {
+      if (keys(given[0])) disk.write?.(given[0]);
+      return real.writeFile(...given);
+    },
+  };
+});
 const reach = async (point: Point) => {
   point.came += 1;
   await point.gate;
@@ -42,6 +61,7 @@ vi.mock("../src/requests/keys.js", async (original) => {
   return {
     ...real,
     workStarts: async (...said: Parameters<typeof real.workStarts>) => { await real.workStarts(...said); await reach(points.after); },
+    workBegins: async (...said: Parameters<typeof real.workBegins>) => { await real.workBegins(...said); await reach(points.after); },
     workStarted: async (...said: Parameters<typeof real.workStarted>) => { await real.workStarted(...said); await reach(points.after); },
   };
 });
@@ -112,7 +132,7 @@ function hold(point: Point): () => void {
   point.gate = new Promise((resolve) => { release = resolve; });
   return () => { point.gate = null; release(); };
 }
-afterEach(() => { release(); for (const point of [points.before, points.after]) Object.assign(point, { gate: null, fails: null }); });
+afterEach(() => { release(); for (const point of [points.before, points.after]) Object.assign(point, { gate: null, fails: null }); Object.assign(disk, { read: null, write: null }); });
 
 const FAULT = () => new Error("the disk went away");
 const refused = (code: "CONFLICT" | "GATEWAY_NOT_READY") => () => new GatewayError({ code: ErrorCode[code], message: "Not now." });
@@ -158,7 +178,7 @@ function slowly(url: string, body: unknown, key: string): { socket: Socket; send
 
 const folderOf = (url: string) => join(library, url.startsWith(EPISODE) ? "kitchen/series/basics/episodes/ep-one" : url.startsWith(SHOT) || url.includes("/units/") ? "tide/scenes/010-shore/shots/010-sky" : url.startsWith("/api/films") ? "tide" : url.includes("/series/") ? "kitchen/series/basics" : "kitchen");
 const keysAt = (at: string) => (existsSync(join(at, ".requests")) ? readdirSync(join(at, ".requests")).filter((name) => !name.startsWith(".")) : []);
-const kept = (at: string) => keysAt(at).map((name) => JSON.parse(readFileSync(join(at, ".requests", name), "utf-8")) as Record<string, unknown>);
+const recordAt = (at: string, name: string) => JSON.parse(readFileSync(join(at, ".requests", name), "utf-8")) as { answer: unknown; freed: unknown };
 /** What the stand-in provider was asked for, by the library's ledgers: a shot's spend is its film's. */
 const spent = () => readdirSync(library, { recursive: true, encoding: "utf-8" }).filter((path) => path.endsWith(JOURNAL_RELATIVE_PATH))
   .flatMap((path) => parseJournal(readFileSync(join(library, path), "utf-8")) as { type: string }[]).filter(({ type }) => type === "spend-reserved").length;
@@ -217,6 +237,37 @@ describe("every error to a request with a key says whether the key is held", () 
       const again = await post(at, body, { key });
       expect([again.status, again.text, again.said, again.replayed]).toEqual([500, first.text, "kept", "true"]);
       expect(points.after.came).toBe(came);
+      // Not now, said by the route itself: nothing was done, unless it runs a stage, which does some of its work before it can refuse.
+      // A thread's message answers whatever fails there as a fault of its own.
+      const fault = url.endsWith("/:threadId/messages");
+      const keeps = fault || url.endsWith("/execute");
+      for (const [fails, status] of [[refused("CONFLICT"), fault ? 500 : 409], [refused("GATEWAY_NOT_READY"), fault ? 500 : 503]] as const) {
+        const later = newRequestKey();
+        points.after.fails = fails;
+        const answer = await post(at, body, { key: later });
+        expect([answer.status, answer.said], answer.text).toEqual([status, keeps ? "kept" : "freed"]);
+        points.after.fails = null;
+        const passed = points.after.came;
+        const repeat = await post(at, body, { key: later });
+        expect([repeat.said, repeat.replayed]).toEqual(keeps ? ["kept", "true"] : ["freed", null]);
+        expect(points.after.came).toBe(passed);
+      }
+    });
+
+    it(`${url}: work that cannot be noted beside its key is not started`, { timeout: 60_000 }, async () => {
+      const at = await addressOf(url);
+      const folder = join(folderOf(at), ".requests");
+      const [key, letGo, before, after] = [newRequestKey(), hold(points.before), points.before.came, points.after.came];
+      const asked = post(at, body, { key });
+      await vi.waitFor(() => expect(points.before.came).toBe(before + 1), { timeout: 30_000 });
+      renameSync(folder, `${folder}-aside`);
+      letGo();
+      const answer = await asked;
+      renameSync(`${folder}-aside`, folder);
+      expect([answer.status, answer.said], answer.text).toEqual([500, "not-taken"]);
+      expect(points.after.came).toBe(after);
+      expect((await post(at, body, { key })).json).toMatchObject({ error: "REQUEST_KEY_UNANSWERED", details: { work: "not-begun", requestKey: "freed" } });
+      expect(points.after.came).toBe(after);
     });
 
     it(`${url}: refused before the key is looked at, says so, and the key still works`, async () => {
@@ -336,12 +387,139 @@ describe("a key let go starts nothing, however late its request comes", () => {
   });
 });
 
+describe("a key whose gateway is gone", () => {
+  const [url, body] = [`${EPISODE}/music/render`, BODIES["music/render"]];
+  const made = () => points.music.made;
+
+  it("is judged by what its file says once the gateway is known to be gone, not by what it said before", { timeout: 60_000 }, async () => {
+    const two = await open();
+    const [key, before, work] = [newRequestKey(), made(), hold(points.before)];
+    const came = points.before.came;
+    const first = post(url, body, { key, to: two });
+    await vi.waitFor(() => expect(points.before.came).toBe(came + 1), { timeout: 30_000 });
+    // The other gateway has read that nothing was begun, and is held there while the work is begun, done and answered, and its gateway goes.
+    let [read, goOn] = [() => {}, () => {}];
+    const wasRead = new Promise<void>((resolve) => { read = resolve; });
+    const held = new Promise<void>((resolve) => { goOn = resolve; });
+    disk.read = () => { disk.read = null; read(); return held; };
+    const second = post(url, body, { key });
+    try {
+      await wasRead;
+      work();
+      const done = await first;
+      expect([done.status, made()]).toEqual([200, before + 1]);
+      await two.gateway.stop();
+      goOn();
+      expect(await second).toMatchObject({ status: 200, text: done.text, replayed: "true" });
+      expect(made()).toBe(before + 1);
+    } finally {
+      goOn();
+      await two.gateway.stop();
+    }
+  });
+
+  /** A key's file as a gateway that is gone left it, and what is asked with the key. */
+  const left = async (state: object) => {
+    const [key, had] = [newRequestKey(), new Set(keysAt(folderOf(url)))];
+    expect((await post(url, body, { key })).status).toBe(200);
+    const file = join(folderOf(url), ".requests", keysAt(folderOf(url)).find((name) => !had.has(name))!);
+    const record = { ...JSON.parse(readFileSync(file, "utf-8")), begins: false, started: [], answer: null, by: { host: hostname(), pid: process.pid, id: "gone" }, ...state };
+    writeFileSync(file, JSON.stringify(record));
+    return { file, record, ask: () => post(url, body, { key }) };
+  };
+
+  it("is kept, where its work was begun as its file was read", async () => {
+    const { file, record, ask } = await left({});
+    disk.read = () => { disk.read = null; writeFileSync(file, JSON.stringify({ ...record, begins: true })); };
+    expect((await ask()).json).toMatchObject({ error: "REQUEST_KEY_UNANSWERED", details: { work: "not-known", requestKey: "kept" } });
+  });
+
+  it("whose file goes on changing is somebody's at work: to be asked again with the same key", async () => {
+    const { file, record, ask } = await left({});
+    let reads = 0;
+    disk.read = () => { reads += 1; writeFileSync(file, JSON.stringify({ ...record, takenAt: new Date(reads).toISOString() })); };
+    const before = made();
+    const answer = await ask();
+    expect([answer.status, answer.json.error, answer.json.retryable, answer.said]).toEqual([409, "REQUEST_KEY_AT_WORK", true, "kept"]);
+    expect(reads).toBeLessThan(20);
+    expect(made()).toBe(before);
+  });
+});
+
+describe("a disk that fails, or holds something else in a key's place", () => {
+  const [url, body] = [`${EPISODE}/music/render`, BODIES["music/render"]];
+  const full = () => { throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" }); };
+
+  it("full when the key is to be let go: `freed` is not said, and nothing starts with it after", async () => {
+    const [key, made] = [newRequestKey(), points.music.made];
+    points.before.fails = FAULT;
+    disk.write = full;
+    expect((await post(url, body, { key })).said).toBe("not-taken");
+    points.before.fails = null;
+    disk.write = null;
+    expect((await post(url, body, { key })).json).toMatchObject({ error: "REQUEST_KEY_UNANSWERED", details: { work: "not-begun", requestKey: "freed" } });
+    expect(points.music.made).toBe(made);
+  });
+
+  it("full when the work is to be noted: it does not start, and the key is let go once there is room", async () => {
+    const [key, made] = [newRequestKey(), points.music.made];
+    disk.write = () => { disk.write = null; full(); };
+    const first = await post(url, body, { key });
+    expect([first.status, first.said]).toEqual([500, "freed"]);
+    expect((await post(url, body, { key })).json.error).toBe("REQUEST_KEY_LET_GO");
+    expect(points.music.made).toBe(made);
+  });
+
+  // One that opened a pipe would wait for its other end: the bound is what says so.
+  it("a pipe, a folder, a link, a file that is empty or torn: nothing is started, and never is a new key said to be safe", { timeout: 60_000 }, async () => {
+    const outside = join(dir, "elsewhere.json");
+    writeFileSync(outside, "{}");
+    for (const [what, put] of [
+      ["a pipe", (file: string) => { spawnSync("mkfifo", [file]); }],
+      ["a folder", (file: string) => { mkdirSync(file); }],
+      ["a link", (file: string) => { symlinkSync(outside, file); }],
+      ["empty", (file: string) => { writeFileSync(file, ""); }],
+      ["torn", (file: string) => { writeFileSync(file, "{\"requ"); }],
+    ] as const) {
+      const [key, had] = [newRequestKey(), new Set(keysAt(folderOf(url)))];
+      expect((await post(url, body, { key })).status).toBe(200);
+      const file = join(folderOf(url), ".requests", keysAt(folderOf(url)).find((name) => !had.has(name))!);
+      rmSync(file);
+      put(file);
+      const made = points.music.made;
+      const answer = await post(url, body, { key });
+      expect([answer.status, answer.json.error, answer.said], what).toEqual(what === "a link" ? [409, "ENGINE_FOLDER", "not-taken"] : [409, "REQUEST_KEY_UNANSWERED", "kept"]);
+      expect(points.music.made, what).toBe(made);
+      rmSync(file, { recursive: true });
+    }
+    expect(readFileSync(outside, "utf-8")).toBe("{}");
+  });
+
+  it("what is kept of a key let go is read by no route, with either credential", async () => {
+    const [key, had] = [newRequestKey(), new Set(keysAt(folderOf(url)))];
+    points.before.fails = FAULT;
+    expect((await post(url, body, { key })).said).toBe("freed");
+    const name = keysAt(folderOf(url)).find((each) => !had.has(each))!;
+    const token = readFileSync(join(dir, "keys", "token"), "utf-8").trim();
+    const wild = one.gateway.routes.filter(({ method, url: route }) => method === "GET" && route.startsWith(`${UNIT}/`) && route.endsWith("/*"));
+    expect(wild.length).toBeGreaterThan(0);
+    const asked = [...wild.map(({ url: route }) => route.replace(UNIT, EPISODE).replace("*", `.requests/${name}`)), `${EPISODE}/files?path=.requests/${name}`, `${EPISODE}/files?path=.requests&showIgnored=true`, `/library/kitchen/series/basics/episodes/ep-one/.requests/${name}`];
+    for (const at of asked) for (const credential of [one.operator, token]) {
+      const answer = await fetch(one.base + at, { headers: { authorization: `Bearer ${credential}` } });
+      expect(answer.status, at).toBeGreaterThanOrEqual(400);
+      expect(answer.status, at).not.toBe(401);
+      expect(await answer.text(), at).not.toMatch(/takenAt|"freed"/);
+    }
+  });
+});
+
 describe("a connection that drops with no answer: the same request with the same key never does the work twice", () => {
   const [url, body] = [`${EPISODE}/music/render`, { path: "a", cycles: 1 }];
   for (const [name, said, error] of [["before", "freed", "REQUEST_KEY_LET_GO"], ["after", "kept", "INTERNAL"]] as const) {
     it(`dropped, then failed ${name} the work was to start`, async () => {
       const point = points[name];
       for (const when of ["while the first is at work", "once it is over"]) {
+        const had = new Set(keysAt(folderOf(url)));
         const [key, made, came, letGo] = [newRequestKey(), points.music.made, point.came, hold(point)];
         point.fails = FAULT;
         const first = slowly(url, body, key);
@@ -351,7 +529,7 @@ describe("a connection that drops with no answer: the same request with the same
         let again: Awaited<ReturnType<typeof post>>;
         if (when === "once it is over") {
           letGo();
-          await vi.waitFor(() => expect(kept(folderOf(url)).every((record) => record.answer !== null || Number.isInteger(record.freed))).toBe(true), { timeout: 30_000 });
+          await vi.waitFor(() => expect(keysAt(folderOf(url)).filter((name) => !had.has(name)).map((name) => recordAt(folderOf(url), name)).map(({ answer, freed }) => answer !== null || Number.isInteger(freed))).toEqual([true]), { timeout: 30_000 });
           again = await post(url, body, { key });
           expect([again.json.error, again.replayed], when).toEqual([error, name === "after" ? "true" : null]);
         } else {

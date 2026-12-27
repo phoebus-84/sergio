@@ -24,9 +24,10 @@
 //  - What started nothing lets the key go (ADR-0124): it stays there, marked, and
 //    a request that comes with it later, however late, starts nothing and is
 //    told. So whoever was told that it was let go may ask with a new key.
-//  - Every error to a request with a key says which it is, in
+//  - An error to a request with a key says which it is, in
 //    `details.requestKey`: `kept`, `freed`, or `not-taken` where the refusal came
-//    before the key was looked at.
+//    before the key was looked at, or what became of it could not be written. The
+//    503 Fastify itself gives while the gateway closes passes no hook, and says none.
 //
 // The keys are in the folder of the level whose work they started, `.requests`,
 // one of the engine's own (contracts engine-folder.mjs: a link there is
@@ -133,6 +134,8 @@ const TRIMMED_TO = 12 * 1024 * 1024;
 const BEAT_MS = 10_000;
 /** How long after its last beat an owner is thought gone. Well past a program run in the gateway's own thread, which holds the beat too. */
 const GONE_MS = 5 * 60 * 1000;
+/** How often a key is judged anew whose file changed after its gateway was found gone, before it is taken for one at work. */
+const JUDGED_AT_MOST = 5;
 /** How long a client is told to wait before it asks for a key at work again. */
 const ASK_AGAIN_SECONDS = 5;
 
@@ -208,17 +211,29 @@ const states = new WeakMap<object, RequestKeyState>();
  * awaited (a check and a start that must not be parted), call it and go on.
  * A failure (500) before this lets the key go, since nothing can have begun; one
  * after it keeps it. A refusal (4xx, 503) lets it go still: a client is told by it
- * that a new key is safe, so a route that has work done calls `workStarted`.
+ * that a new key is safe, so a route that has work done calls `workStarted`,
+ * and one whose work can be done in part before it refuses, `workBegins`.
+ * Work that cannot be noted is not started: this throws, and the route with it,
+ * and the key is as one whose work never began.
  */
 export async function workStarts(request: FastifyRequest, started?: Started): Promise<void> {
   const key = taken.get(request);
   if (!key) return;
+  const before = { begins: key.begins, started: [...key.started] };
   key.begins = true;
   if (started) key.started.push(started);
-  const noted = key.noted.then(async () => { await write(key); });
-  // Work that cannot be noted is not started: this throws, and the route with it.
-  key.noted = noted.catch(() => undefined);
+  const noted = key.noted.then(async () => {
+    if (!(await write(key))) throw new Error("the folder of the requests' keys is gone: what the request was to start could not be noted, and was not started");
+  });
+  key.noted = noted.catch(() => { Object.assign(key, before); });
   await noted;
+}
+
+/** Say, before it is started, that work is about to be which can be done in part before it is refused: a refusal after this keeps the key, as one after `workStarted`. */
+export async function workBegins(request: FastifyRequest, started: Started): Promise<void> {
+  await workStarts(request, started);
+  const key = taken.get(request);
+  if (key) key.began = true;
 }
 
 /** Say that some of the work is done: a refusal after this keeps the key, whatever its status, since a repeat would do it again. */
@@ -244,14 +259,15 @@ const isAnswer = (value: unknown): value is Answer => {
   return typeof answer === "object" && answer !== null && Number.isInteger(answer.status) && typeof answer.body === "string" && (answer.type === null || typeof answer.type === "string");
 };
 
-/** What a key's file says; null when it says nothing that can be used (cut short, or not one of these), undefined when it is gone. A link is refused. */
+/** What a key's file says; null when it says nothing that can be used (cut short, or not one of these, or no file at all), undefined when it is gone. A link is refused, and a pipe is not waited for. */
 async function readKept(file: string): Promise<Kept | null | undefined> {
   let text: string;
   try {
-    text = await readFile(file, { encoding: "utf-8", flag: constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) });
+    text = await readFile(file, { encoding: "utf-8", flag: constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0) });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ELOOP") throw new EngineFolderRefused(file);
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    if (["EISDIR", "EAGAIN", "ENXIO"].includes((error as NodeJS.ErrnoException).code ?? "")) return null;
     throw error;
   }
   try {
@@ -562,6 +578,13 @@ export function registerRequestKeys(app: FastifyInstance, { root }: { root: stri
     const name = `${hash(request.principal, key)}.json`;
     const file = join(level, REQUESTS_DIR, name);
 
+    const atWork = (since: { takenAt?: string }) => {
+      void reply.header("retry-after", String(ASK_AGAIN_SECONDS));
+      return refuse(reply, 409, "REQUEST_KEY_AT_WORK", `The request with this ${REQUEST_KEY_HEADER} is at work${since.takenAt ? ` since ${since.takenAt}` : ""}, in another gateway on this library. Nothing was started now: wait, and send this same request with this same key again for its answer.`, { ...since, requestKey: "kept" }, { retryable: true });
+    };
+    /** How often the key was found changed once its gateway was gone. */
+    let changed = 0;
+
     for (;;) {
       const flight = flights.get(file);
       if (flight) {
@@ -601,14 +624,18 @@ export function registerRequestKeys(app: FastifyInstance, { root }: { root: stri
         if (before?.answer) return again(reply, before.answer);
         const since = before ? { takenAt: before.takenAt } : {};
         if (before && isFreed(before)) {
-          return refuse(reply, 409, "REQUEST_KEY_LET_GO", `A request with this ${REQUEST_KEY_HEADER} was refused, ${before.freed}, before anything was started, and the key was let go. Nothing was started now, nor ever will be with this key: send the request with a new key.`, { ...since, status: before.freed!, requestKey: "freed" });
+          return refuse(reply, 409, "REQUEST_KEY_LET_GO", `A request with this ${REQUEST_KEY_HEADER} was refused, ${before.freed}, before anything was started, and the key was let go. Nothing was started now, nor will be with this key: send the request with a new key.`, { ...since, status: before.freed!, requestKey: "freed" });
         }
         if (before?.done) {
           return refuse(reply, 409, "REQUEST_KEY_ANSWER_NOT_KEPT", `The work of this ${REQUEST_KEY_HEADER} was done, and answered ${before.done}; that answer was too large to keep, or made room for later ones. Nothing was started now: what it made is read at ${readAt(request, before)}${before.started.some(({ what }) => what === "run") ? ", for as long as this gateway holds the run; after that the unit's journal has its line" : ""}.`, { ...since, status: before.done, read: readAt(request, before), requestKey: "kept" });
         }
-        if (before && await isAlive(file, before.by)) {
-          void reply.header("retry-after", String(ASK_AGAIN_SECONDS));
-          return refuse(reply, 409, "REQUEST_KEY_AT_WORK", `The request with this ${REQUEST_KEY_HEADER} is at work since ${before.takenAt}, in another gateway on this library. Nothing was started now: wait, and send this same request with this same key again for its answer.`, { ...since, requestKey: "kept" }, { retryable: true });
+        if (before && await isAlive(file, before.by)) return atWork(since);
+        // Its gateway is gone, and may have begun the work, done it and answered since the file was read: only what it says now is what it left.
+        const now = await readKept(file);
+        if ((now && recordOf(now)) !== (before && recordOf(before))) {
+          // What a gateway that is gone left does not change: one that goes on changing is somebody's.
+          if ((changed += 1) < JUDGED_AT_MOST) continue;
+          return atWork(since);
         }
         const started = before ? await whatBecameOf(level, before) : [];
         // Known only where the work is noted before it starts: a record says so, or there is none that it was about to.
