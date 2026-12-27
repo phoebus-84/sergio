@@ -49,7 +49,8 @@ test("a shell that does not end, or prints without end, is given up, and that is
   const hangs = home(t, ".bashrc", "while :; do :; done\n");
   assert.match(aliasedAway("/bin/bash", { env: hangs.env, timeout: 300 }).failed, /did not end within/);
   const prints = home(t, ".bashrc", "while :; do echo again; done\n");
-  assert.deepEqual(aliasedAway("/bin/bash", { env: prints.env, timeout: 60_000, maxBuffer: 10_000 }), { aliases: [], failed: "its start file prints too much" });
+  // The bound doctor itself uses.
+  assert.deepEqual(aliasedAway("/bin/bash", { env: prints.env, timeout: 60_000 }), { aliases: [], failed: "its start file prints too much" });
 });
 
 test("the start files are read as text without a shell, the last alias written holding", (t) => {
