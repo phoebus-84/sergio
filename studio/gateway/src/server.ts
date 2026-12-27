@@ -57,10 +57,11 @@ import { registerErrorHandler } from "./errors/middleware.js";
 import { gatewayLoggerOptions } from "./logging/index.js";
 import { createAuthMiddleware, createCredentialMatcher } from "./auth/middleware.js";
 import { createLibrarySigner } from "./auth/library-signature.js";
+import { registerAnswerHeaders } from "./lib/answer-headers.js";
 import { registerLibraryMount } from "./routes/library.js";
 import { registerProviderKeyRoutes, type ProviderKeyOptions } from "./health/provider-keys.js";
 import { configuredHostNames, hostAllowed } from "./auth/host.js";
-import { ErrorCode, GatewayError, refuseMisshapenCorrelation, withRequestCorrelation } from "./errors/index.js";
+import { ErrorCode, GatewayError, refuse, refuseMisshapenCorrelation, withRequestCorrelation } from "./errors/index.js";
 import { resolveOperatorKey } from "./auth/token.js";
 import { OPERATOR_KEY_ENV } from "@studio/contracts/src/operator-key.mjs";
 import { createRuntimeClient, type RuntimeClient } from "./runtime/client.js";
@@ -167,6 +168,9 @@ export async function createGateway(
     bodyLimit: DEFAULT_BODY_LIMIT,
     // Built in logging/index.ts, which holds every line to one rule: no credential in it, at any level.
     logger: { ...gatewayLoggerOptions(config.logging), ...(options.logTo ? { stream: options.logTo } : {}) },
+    // What Fastify refuses before any hook or route is asked (an address that does not decode), said as every refusal is.
+    frameworkErrors: (error, _request, reply) => void refuse(reply.header("X-Content-Type-Options", "nosniff"), error.statusCode ?? 500,
+      error.code === "FST_ERR_BAD_URL" ? ErrorCode.BAD_REQUEST : ErrorCode.INTERNAL, error.code === "FST_ERR_BAD_URL" ? "The address asked is not one that can be read: a `%` in it is followed by two hexadecimal digits." : "The request could not be taken."),
     // Trust only loopback proxies by default
     trustProxy: config.host === "127.0.0.1" || config.host === "::1" || config.host === "localhost",
   });
@@ -177,6 +181,9 @@ export async function createGateway(
     const body = (route.schema as { body?: unknown } | undefined)?.body;
     for (const method of [route.method].flat()) routes.push({ method, url: route.url, ...(body ? { body } : {}) });
   });
+
+  // What every answer says of its type, before anything may answer.
+  registerAnswerHeaders(app);
 
   // Every refusal says the id its request sent, or the one made for it,
   // whatever built it (ADR-0079).

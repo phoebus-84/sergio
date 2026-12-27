@@ -2244,6 +2244,13 @@ Uploads are multipart and capped on their own.
   parameter of an address or a variable names as a credential (`Authorization`,
   a token, a signature, a key, a password) is `[REDACTED]`. An address keeps its
   path and its other parameters. The audit's entries are held to the same rule.
+- **A file is never a page of the gateway's.** Every answer says
+  `X-Content-Type-Options: nosniff`. A file is sent as the picture, the sound,
+  the video, the text or the data it is by its name; one a browser would run
+  (HTML, XML, a script) is sent as `text/plain`, and one the gateway does not
+  know as `application/octet-stream`. An SVG is `image/svg+xml`, with a
+  `Content-Security-Policy` under which it draws and runs nothing: an `<img>`
+  shows it as before.
 - **No credential exposure.** The browser never receives Pi credentials,
   provider secrets, or unrestricted filesystem access.
 - **Library root confinement.** File access is restricted to configured
