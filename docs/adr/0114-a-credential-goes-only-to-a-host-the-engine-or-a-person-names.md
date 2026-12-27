@@ -136,7 +136,9 @@ say by itself that a person put it there.
     not know; or another repository is in
     a folder of the channel. The whole of `.git` is walked but `hooks`, `lfs`, `annex` and
     `modules`, which nothing here opens, by the names and kinds its folders list. In `.cache`
-    and `node_modules`, a machine's own, nothing is looked at nor committed. Another folder
+    and `node_modules`, a machine's own, nothing is looked at nor committed. A name in `.git`
+    that is no text (UTF-8), and that of a folder or a media file of the channel, is refused
+    too, as nothing can be looked at by it. Another folder
     that a `.gitignore` leaves out is looked at all the same: what it leaves out is git's to
     say, and git is not asked before the look. A channel that is in a folder of another
     repository gets its own, and that other is not read.
