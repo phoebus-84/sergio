@@ -130,7 +130,7 @@ a person working on Sergio needs.
 The engine is tested with FFmpeg 9: the build `packages/render-worker/engine.env`
 names, which the test runner and the render engines install. An older one works
 for most of it. Before FFmpeg 7, audio edits (`pva_edit_audio`) and long
-extensions cannot be made, and nine media tests fail, each saying so. `bun run
+extensions cannot be made, and the tests of them fail, each saying so. `bun run
 doctor` says which FFmpeg and FFprobe the engine holds, with a `!` when one is
 older than the tested one.
 
