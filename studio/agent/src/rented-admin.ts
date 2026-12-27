@@ -125,6 +125,8 @@ export interface LeaseLine {
   listed: boolean;
   /** Whether not listed is what a whole list of the provider's says (absent: gone), or nothing says it (not-known: it may still run and bill). */
   seen: Seen;
+  /** Why that is not known. */
+  unseen?: string;
   state?: string;
   holder: LeaseHolder;
   /** The open reservations its stop settles, each payer at its share. */
@@ -206,6 +208,8 @@ export interface RentedList {
   problems: string[];
   /** The rented machines whose provider gave no list that can be read: what runs there is not known. */
   unasked: string[];
+  /** The records of rented machines that are there and cannot be read: what they name may run, or be owed. */
+  unread: string[];
   /** What the leases have cost so far, together. */
   costSoFar: number;
 }
@@ -257,7 +261,7 @@ export async function listRented(libraryRoot: string): Promise<RentedList> {
       id: lease.id, machine: lease.machine, provider: lease.provider, ...(lease.type ? { type: lease.type } : {}), ...(lease.region ? { region: lease.region } : {}),
       ...(lease.owner ? { owner: lease.owner } : {}), started: lease.started, pricePerHour: lease.pricePerHour,
       ...(ageSeconds !== undefined ? { ageSeconds: Math.round(ageSeconds), costSoFar: round((ageSeconds * lease.pricePerHour) / 3600) } : {}),
-      listed: instance !== undefined, seen: lease.seen, ...(instance ? { state: instance.state } : {}),
+      listed: instance !== undefined, seen: lease.seen, ...(lease.unseen ? { unseen: lease.unseen } : {}), ...(instance ? { state: instance.state } : {}),
       holder: leaseHolder(lease, now), reservations: payersOf(lease),
     };
   });
@@ -285,7 +289,7 @@ export async function listRented(libraryRoot: string): Promise<RentedList> {
     leases, instances, unsettled: unsettled.found.map(unsettledLine), images,
     retired: found.images.map((r) => retiredLine(r, machines)),
     problems: [...unread, ...found.problems.filter((problem) => !problem.startsWith(options.stateDir))],
-    unasked: found.unasked,
+    unasked: found.unasked, unread,
     costSoFar: round(leases.reduce((n, l) => n + (l.costSoFar ?? 0), 0)),
   };
 }
@@ -358,14 +362,11 @@ const NOT_ASKED = new Set(["host-refused", "refused-argument", "unknown-provider
 /**
  * Whether a lease's machine is still there, as its provider says it now: or
  * that it may not be asked (its lease's address is not one a credential goes
- * to, ADR-0114), or that no answer says it. One that answers about it in a way
- * that cannot be read is `unreadable`: taken for a machine still there.
- */
-async function stillThere(libraryRoot: string, lease: Lease): Promise<boolean | "unreadable" | "not-asked" | "not-said"> {
+ * to, ADR-0114), or that no answer says it. */
+async function stillThere(libraryRoot: string, lease: Lease): Promise<boolean | "not-asked" | "not-said"> {
   try {
     return await rentedExists(studioMachines(libraryRoot), lease, await rentOptions(libraryRoot));
   } catch (e) {
-    if (e instanceof MachineError && e.code === "answer-unreadable") return "unreadable";
     return e instanceof MachineError && NOT_ASKED.has(e.code) ? "not-asked" : "not-said";
   }
 }
@@ -405,10 +406,6 @@ export async function closeGone(libraryRoot: string, id: string, costUsd?: numbe
   }
   const still = await stillThere(libraryRoot, lease);
   if (still === true) throw new Error(`${lease.provider} still has ${id}: nothing was settled. Stop it with sergio machines stop ${shellQuote(id)}, which settles what it cost`);
-  if (still === "unreadable") {
-    throw new Error(`${lease.provider} answered about ${id} in a way that cannot be read, so it is taken to be still there: nothing was settled, and its lease stays. ` +
-      `Look for it in ${lease.provider}'s own console and stop it there, or run sergio machines stop ${shellQuote(id)}`);
-  }
   // a time it does not say is no number, which the reservation then bounds
   const seconds = (now() - Date.parse(lease.started)) / 1000;
   const report = { seconds, cost: 0 };

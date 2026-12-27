@@ -124,9 +124,12 @@ A machine left running is a bug, and every way it could happen has an answer:
   command says so and exits 1. An absence counts only where the list is known whole (RunPod: read to its last page,
   and asked only after the pod itself answered 404), or where the provider, asked by the machine's id, says it has
   none (AWS). That an account does not have a machine counts only when it is the machine's own: the one its lease
-  names, or, where the lease names none, the one that took its delete. A form of answer the engine does not know so leaves a machine said to cost, never one said gone. The
-  way out is a person's: `sergio machines gone` closes the lease on their word, and the ledger's line keeps that it
-  was theirs.
+  names, or, where the lease names none, the one that took its delete; so too the region, on AWS. The list of
+  machines says one gone only when the whole list it read is of that account, address and region, does not have its
+  id, and the machine is over two minutes old. A form of answer the engine does not know so leaves a machine said to
+  cost, never one said gone. The way out is a person's: `sergio machines gone` closes the lease on their word, and
+  the ledger's line keeps that it was theirs, its cost an estimate. It refuses only where a whole answer of the
+  provider's says that the machine is there: it is read, and not ended, or the whole list has its id.
 
 ### The operator's maintenance is the operator's command
 

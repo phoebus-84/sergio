@@ -261,7 +261,7 @@ describe("list", () => {
     deps(aws.run, brokenList(answer));
     const out = await sergioMachines([]);
     expect(out.code).toBe(1);
-    expect(out.stdout).toContain("whether runpod still has it is not known: it may still run and bill");
+    expect(out.stdout).toContain("whether runpod still has it is not known (its provider gave no list that can be read): it may still run and bill");
     expect(out.stdout).toContain(`Not known: what runs for cloud-gpu, and whether ${pod} still runs.`);
     expect(out.stdout).not.toMatch(/not listed|no instance of ours|\(gone\)/);
     const json = await sergioMachines(["--json"]);
@@ -275,8 +275,55 @@ describe("list", () => {
     expect(await told()).toBe("no rented machine is running");
     const whole = await leftLease();
     rp.pods.get(whole)!.deleted = true;
+    const young = await sergioMachines([]);
+    expect(young).toMatchObject({ code: 1, stdout: expect.stringContaining("(it is too young to be listed): it may still run and bill") });
+    expect(await told()).toContain("whether it still runs is not known (it is too young to be listed)");
+    clock += 120_000;
     expect(await sergioMachines([])).toMatchObject({ code: 0, stdout: expect.stringContaining("not listed by runpod (gone)") });
     expect(await told()).toContain("not listed by its provider");
+  });
+});
+
+describe("a machine that runs and is in no list", () => {
+  it("made with another key of the environment's: the list and the agent's tool say that it is not known, and why", async () => {
+    const pod = await leftLease();
+    clock += 86_400_000;
+    rp.accounts.set("rp_ANOTHER", "user_two");
+    const file = join(root, ".render", "leases", leaseFiles()[0]!);
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf-8")), credential: "RUNPOD_API_KEY" }));
+    setMachineDeps({ pool: new TunnelPool(), rent: { deps: { fetch: rp.fetch, run: aws.run, env: { Runpod_Api_Key: "rp_ANOTHER", RUNPOD_API_KEY: RUNPOD_KEY }, sleep: noSleep }, now: () => clock, signals } });
+    const out = await sergioMachines([]);
+    expect(out.code).toBe(1);
+    expect(out.stdout).toContain("whether runpod still has it is not known (listed with another account than its lease's): it may still run and bill");
+    expect(out.stdout).toContain(`Not known: whether ${pod} still runs.`);
+    expect(out.stdout).not.toContain("(gone)");
+    expect(machinesCapabilities(await machinesReport(root, {}))["rented-leftovers"]!.detail).toContain("whether it still runs is not known (listed with another account than its lease's)");
+  });
+
+  it("renamed in its provider's console: it is listed by its id", async () => {
+    const pod = await leftLease();
+    clock += 86_400_000;
+    rp.pods.get(pod)!.name = "renamed";
+    expect(await sergioMachines([])).toMatchObject({ code: 0, stdout: expect.stringMatching(new RegExp(`${pod}  cloud-gpu, .*; RUNNING;`)) });
+  });
+
+  it("named by a lease, or a stop, whose file cannot be read: it is said, never \"nothing to settle\", and exits 1", async () => {
+    for (const folder of ["leases", "unsettled"]) {
+      mkdirSync(join(root, ".render", folder), { recursive: true });
+      writeFileSync(join(root, ".render", folder, "cloud-gpu-pod1.json"), "{");
+      const out = await sergioMachines([]);
+      expect(out.code).toBe(1);
+      expect(out.stdout).toMatch(/^A record of a rented machine cannot be read: what it names may still run, or be owed\.\n/);
+      expect(out.stdout).toContain(`.render/${folder}/cloud-gpu-pod1.json cannot be read`);
+      expect(out.stdout).toContain("Not known: what the records that cannot be read name.");
+      expect(out.stdout).not.toContain("nothing to settle");
+      expect((await sergioMachines(["--json"])).code).toBe(1);
+      rmSync(join(root, ".render", folder), { recursive: true });
+    }
+    // the folder itself
+    writeFileSync(join(root, ".render", "leases"), "");
+    expect(await sergioMachines([])).toMatchObject({ code: 1, stdout: expect.not.stringContaining("nothing to settle") });
+    expect(machinesCapabilities(await machinesReport(root, {}))["rented-leftovers"]!.detail).toMatch(/^whether a rented machine is running is not known/);
   });
 });
 
@@ -659,25 +706,41 @@ describe("a lease that names another host than the provider's", () => {
       expect(out.code, out.stderr).toBe(0);
       expect(out.stdout).toContain(`runpod did not say whether ${pod} is gone: its lease is closed on your word. If it still runs, it still bills`);
       expect(lines().at(-1)).toContain('"gone":"as the operator says: its provider did not"');
+      expect(lines().at(-1)).toContain('"basis":"estimate"');
     }
     // the provider's own word is not the operator's
     const { pod } = await changed(100, {});
     expect((await sergioMachines(["gone", pod])).stdout).toContain(`runpod says ${pod} is gone.`);
     expect(lines().at(-1)).not.toContain("as the operator says");
+    expect(lines().at(-1)).toContain('"basis":"provider"');
   });
 
-  it("is not closed by gone where its provider answers about that very machine in a way that cannot be read: it is taken to be still there", async () => {
-    const { pod, before } = await changed(100, {});
-    for (const body of ["<html>sign in</html>", "", '{"status":"TERMINATED"}', '{"id":"another","status":"TERMINATED"}']) {
-      deps(aws.run, async (url, init) => (url.endsWith(`/pods/${pod}`) ? { status: 200, text: async () => body } : rp.fetch(url, init)));
-      for (const args of [[], ["--cost-usd=0"]]) {
-        const out = await sergioMachines(["gone", pod, ...args]);
-        expect(out).toMatchObject({ code: 1, stdout: "" });
-        expect(out.stderr).toContain(`runpod answered about ${pod} in a way that cannot be read, so it is taken to be still there: nothing was settled, and its lease stays.`);
-      }
+  it("is closed by gone on the operator's word where its provider answers about that very machine in a way that cannot be read, and not while its whole list has it", async () => {
+    for (const body of ["<html>sign in</html>", "", '{"status":"TERMINATED"}', '{"pod":{"id":"pod1","status":"RUNNING"}}', '{"id":"another","status":"TERMINATED"}']) {
+      const { pod, before } = await changed(100, {});
+      const unreadable: typeof rp.fetch = async (url, init) => (url.endsWith(`/pods/${pod}`) ? { status: 200, text: async () => body } : rp.fetch(url, init));
+      rp.pods.get(pod)!.deleted = false;
+      deps(aws.run, unreadable);
+      const refused = await sergioMachines(["gone", pod, "--cost-usd=0"]);
+      expect(refused).toMatchObject({ code: 1, stdout: "" });
+      expect(refused.stderr).toContain(`runpod still has ${pod}: nothing was settled.`);
+      expect(leaseFiles()).toHaveLength(1);
+      expect(await ledger()).toEqual(before);
+      isGone(pod);
+      const out = await sergioMachines(["gone", pod]);
+      deps();
+      expect(out.code, out.stderr).toBe(0);
+      expect(out.stdout).toContain(`runpod did not say whether ${pod} is gone: its lease is closed on your word.`);
+      expect(leaseFiles()).toEqual([]);
     }
-    expect(leaseFiles()).toHaveLength(1);
-    expect(await ledger()).toEqual(before);
+  });
+
+  it("is closed by gone on the operator's word where its lease names no account, and is not said gone by its provider", async () => {
+    const { pod } = await changed(100, { account: undefined });
+    const out = await sergioMachines(["gone", pod]);
+    expect(out.code, out.stderr).toBe(0);
+    expect(out.stdout).toContain(`runpod did not say whether ${pod} is gone: its lease is closed on your word.`);
+    expect(out.stdout).not.toContain("says pod");
   });
 
   it("is not closed by gone while a run holds it", async () => {

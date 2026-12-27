@@ -157,7 +157,7 @@ const day = (iso: string) => iso.slice(0, 10);
 
 function leaseText(l: LeaseLine): string {
   const age = l.ageSeconds !== undefined ? `up ${duration(l.ageSeconds)}, ${money(l.costSoFar ?? 0)} so far at $${l.pricePerHour}/h` : `at $${l.pricePerHour}/h, age unknown`;
-  const listed = l.listed ? l.state ?? "listed" : l.seen === "absent" ? `not listed by ${l.provider} (gone)` : `whether ${l.provider} still has it is not known: it may still run and bill`;
+  const listed = l.listed ? l.state ?? "listed" : l.seen === "absent" ? `not listed by ${l.provider} (gone)` : `whether ${l.provider} still has it is not known${l.unseen ? ` (${l.unseen})` : ""}: it may still run and bill`;
   const held = l.holder.state === "held" ? `held: ${l.holder.why}; stop it only once no run uses it` : `${l.holder.state === "left" ? "left" : "may be left"}: ${l.holder.why}`;
   const pays = l.reservations.length > 0 ? `; pays: ${l.reservations.map((r) => `${r.ledger}${share(r.share)}`).join(", ")}` : "";
   return `  ${l.id}  ${l.machine}, ${where(l)}: ${age}; ${listed}; ${held}${pays}${l.holder.state === "held" ? "" : ` → sergio machines stop ${l.id}`}`;
@@ -188,8 +188,8 @@ function retiredText(r: RetiredLine): string {
 /** What the providers did not say, and what the person does about it; null where each said all that was asked. */
 function notKnownText(list: RentedList): string | null {
   const leases = list.leases.filter((l) => l.seen === "not-known").map((l) => l.id);
-  if (list.unasked.length === 0 && leases.length === 0) return null;
-  const what = [...(list.unasked.length > 0 ? [`what runs for ${list.unasked.join(", ")}`] : []), ...(leases.length > 0 ? [`whether ${leases.join(", ")} still ${leases.length > 1 ? "run" : "runs"}`] : [])];
+  if (list.unasked.length === 0 && leases.length === 0 && list.unread.length === 0) return null;
+  const what = [...(list.unasked.length > 0 ? [`what runs for ${list.unasked.join(", ")}`] : []), ...(leases.length > 0 ? [`whether ${leases.join(", ")} still ${leases.length > 1 ? "run" : "runs"}`] : []), ...(list.unread.length > 0 ? ["what the records that cannot be read name"] : [])];
   return `Not known: ${what.join(", and ")}. A machine there may still bill: run sergio machines again, or look in the provider's console.`;
 }
 
@@ -208,7 +208,8 @@ export function listText(list: RentedList): string {
       (u.stopping ? "its stop was cut short, what it lived is unknown" : `${duration(u.seconds ?? 0)}, ${money(u.cost ?? 0)}`) +
       `; left to settle: ${u.reservations.map((r) => `${r.ledger}${share(r.share)}`).join(", ") || "nothing named"} → sergio machines stop ${u.lease}`));
   }
-  if (lines.length === 0) lines.push(list.unasked.length > 0 ? "No lease, nothing to settle; whether an instance of ours runs is not known." : "No lease, no instance of ours, nothing to settle.");
+  if (lines.length === 0 && list.unread.length > 0) lines.push("A record of a rented machine cannot be read: what it names may still run, or be owed.");
+  else if (lines.length === 0) lines.push(list.unasked.length > 0 ? "No lease, nothing to settle; whether an instance of ours runs is not known." : "No lease, no instance of ours, nothing to settle.");
   if (list.images.length > 0) lines.push("Prepared images:", ...list.images.flatMap(imageText));
   if (list.retired.length > 0) lines.push("Retired images that still bill:", ...list.retired.map(retiredText));
   if (list.problems.length > 0) lines.push("Could not ask:", ...list.problems.map((p) => `  ${p}`));

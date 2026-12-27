@@ -234,7 +234,7 @@ export async function settleLeftover(libraryRoot: string, lease: Lease, report: 
     const isShared = reservation?.detail?.share !== undefined;
     const result = await settleSpend(due.ledgerDir, {
       episode: spend.episode, actor: word ? "human" : runActor(), correlationId: runStep(), reserveId: spend.reserveId,
-      cost: { currency: "USD", micros: toMicros(due.cost * share) }, basis: note ? "estimate" : "provider", providerRequestId: lease.id,
+      cost: { currency: "USD", micros: toMicros(due.cost * share) }, basis: note || word?.gone ? "estimate" : "provider", providerRequestId: lease.id,
       detail: {
         type: lease.type, ...(lease.region ? { region: lease.region } : {}), seconds: Math.round(due.seconds * 10) / 10,
         pricePerHour: due.pricePerHour, cost: due.cost, lease: lease.id, ok: false, stoppedAfterRun: true,

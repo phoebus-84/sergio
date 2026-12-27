@@ -92,7 +92,7 @@ export interface MachinesReport {
 
 export interface LeftoverReport {
   machines: {
-    machine: string; provider: string; id: string; type?: string; region?: string; leased: boolean; /** For a lease: whether its provider lists it, a whole list has it no more, or that is not known. */ seen?: Seen; state?: string; owner?: string; ageSeconds?: number; pricePerHour?: number; costSoFar?: number;
+    machine: string; provider: string; id: string; type?: string; region?: string; leased: boolean; /** For a lease: whether its provider lists it, a whole list has it no more, or that is not known. */ seen?: Seen; /** Why that is not known. */ unseen?: string; state?: string; owner?: string; ageSeconds?: number; pricePerHour?: number; costSoFar?: number;
     /** The open reservation its run is paid from (ledger and id), settled when it is stopped. */
     reservation?: { ledger: string; reserveId: string };
     /** A batch's open reservations, one per unit that shared the machine, each with its share of the cost. */
@@ -116,7 +116,7 @@ export function leftoverReport(found: Leftovers, now = Date.now()): LeftoverRepo
     const started = Date.parse(lease.started);
     const ageSeconds = Number.isFinite(started) ? Math.max(0, (now - started) / 1000) : undefined;
     out.push({
-      machine: lease.machine, provider: lease.provider, id: lease.id, type: lease.type, ...(lease.region ? { region: lease.region } : {}), leased: true, seen: lease.seen,
+      machine: lease.machine, provider: lease.provider, id: lease.id, type: lease.type, ...(lease.region ? { region: lease.region } : {}), leased: true, seen: lease.seen, ...(lease.unseen ? { unseen: lease.unseen } : {}),
       ...(instance ? { state: instance.state } : {}), ...(lease.owner ? { owner: lease.owner } : {}),
       ...(ageSeconds !== undefined ? { ageSeconds: Math.round(ageSeconds), costSoFar: (ageSeconds * lease.pricePerHour) / 3600 } : {}),
       pricePerHour: lease.pricePerHour,
@@ -185,7 +185,7 @@ export async function machinesReport(libraryRoot: string, env: NodeJS.ProcessEnv
   let left: LeftoverReport | undefined;
   if (rented || existsSync(leasesDir(libraryRoot))) {
     try {
-      left = leftoverReport(await leftovers(machines, { stateDir: leasesDir(libraryRoot), deps: (await rentDeps()).deps }), (deps.rent?.now ?? Date.now)());
+      left = leftoverReport(await leftovers(machines, { stateDir: leasesDir(libraryRoot), deps: (await rentDeps()).deps, ...(deps.rent?.now ? { now: deps.rent.now } : {}) }), (deps.rent?.now ?? Date.now)());
     } catch (e) {
       left = { machines: [], problems: [e instanceof Error ? e.message : String(e)] };
     }
@@ -248,12 +248,12 @@ export function machinesCapabilities(r: MachinesReport): Record<string, { availa
     const l = r.leftovers;
     const lines = l.machines.map((m) => `${m.machine} (${m.provider} ${m.id}${m.type ? `, ${m.type}` : ""}${m.region ? `, ${m.region}` : ""}): ` +
       (m.leased
-        ? `leased${m.owner ? ` by ${m.owner}` : ""}${m.ageSeconds !== undefined ? `, up ${Math.round(m.ageSeconds)} s, $${(m.costSoFar ?? 0).toFixed(3)} so far` : ""}${m.state ? `, ${m.state}` : m.seen === "absent" ? ", not listed by its provider" : ", and whether it still runs is not known"}`
+        ? `leased${m.owner ? ` by ${m.owner}` : ""}${m.ageSeconds !== undefined ? `, up ${Math.round(m.ageSeconds)} s, $${(m.costSoFar ?? 0).toFixed(3)} so far` : ""}${m.state ? `, ${m.state}` : m.seen === "absent" ? ", not listed by its provider" : `, and whether it still runs is not known${m.unseen ? ` (${m.unseen})` : ""}`}`
         : `NO LEASE, ${m.state ?? "running"}${m.pricePerHour !== undefined ? `, $${m.pricePerHour}/h` : ""}`));
     const stray = l.machines.filter((m) => !m.leased).length;
     caps["rented-leftovers"] = {
       available: stray === 0,
-      detail: (l.machines.length === 0 ? (l.unasked ? "whether a rented machine is running is not known" : "no rented machine is running") : `${l.machines.length} rented machine(s) may be running: ${lines.join("; ")}`) +
+      detail: (l.machines.length === 0 ? (l.problems.length > 0 ? "whether a rented machine is running is not known" : "no rented machine is running") : `${l.machines.length} rented machine(s) may be running: ${lines.join("; ")}`) +
         (l.machines.some((m) => m.leased) ? "; a lease is a run in flight or one that died: the operator stops a lease the studio started (ask them to run `sergio machines stop <lease>`)" : "") +
         (stray > 0 ? "; an instance with no lease was not started by this library's tools: delete it with its provider" : "") +
         (l.problems.length > 0 ? `; could not ask: ${l.problems.join("; ")}` : ""),
