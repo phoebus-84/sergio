@@ -745,3 +745,11 @@ test("a run whose end no line says reads on the schema as one that says it: `aft
   // As an engine before it answered.
   assert.deepEqual(validateGenerations("Generations", { ...page, generations: page.generations.map(({ afterStop: _, ...one }) => one) }), []);
 });
+
+test("the line of a step finished says of which step, and who finished it, or is not made", () => {
+  const [, unit] = UNITS[0];
+  const line = (data) => buildJournalEvent({ type: "step-finished", actor: "human", episode: unit, correlationId: "run_1", data });
+  assert.ok(isJournalEvent(line({ origin: "human", step: "run_1" })));
+  assert.throws(() => line({ origin: "human" }), /must carry step/);
+  assert.throws(() => line({ step: "run_1" }), /must carry origin/);
+});

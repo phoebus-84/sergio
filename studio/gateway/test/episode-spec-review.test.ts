@@ -493,6 +493,8 @@ describe("only a person's approval ends a person's rejection (ADR-0107)", () => 
     const renamed = await held(s, "renamed", "evening");
     expect(renamed.message).toMatch(/approved since as sample\/poetry\/morning.*another name.*approve it again.*`episodeRef` in episode-spec\.json has to name sample\/poetry\/evening first/);
     expect(renamed.lapsed).toEqual({ why: "renamed", as: "sample/poetry/morning" });
+    const status = (await send(s, "person", "GET", `${at("evening")}/status`)).body.data as { stages: { stageId: string; review?: unknown }[] };
+    expect(status.stages.find(({ stageId }) => stageId === "spec")!.review).toMatchObject({ state: "invalid", reasonCode: "other-episode", detail: expect.stringContaining("sample/poetry/morning") });
     // As the sentence says: refused while the spec names the old episode, and taken once it names this one.
     const answer = await send(s, "person", "POST", `${at("evening")}/stages/spec/approve`, { reviewOf: renamed.reviewOf });
     expect(answer.body.outcome).toMatchObject({ status: "blocked", reasonCode: "unfinished" });

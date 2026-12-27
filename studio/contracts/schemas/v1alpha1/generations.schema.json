@@ -18,7 +18,7 @@
         "cancelled",
         "unknown"
       ],
-      "description": "`running`: a tool is at work on it now, whoever asked. `completed`, `failed`, `cancelled`: what became of this asset; in a run of several, each has its own. `unknown`: it began, nothing says how it ended, and nothing is known to be at work on it: whoever ran it stopped without a word (what it put aside may still be open), and this asset is not in place whole, or, in an older run of several, no line says what became of this one."
+      "description": "`running`: a tool is at work on it now, whoever asked. `completed`, `failed`, `cancelled`: what became of this asset; in a run of several, each has its own. `unknown`: it began, nothing says how it ended, and nothing is known to be at work on it: whoever ran it stopped without a word (what it put aside may still be open), and no line says that this asset was put in place whole, or, in an older run of several, no line says what became of this one."
     },
     "GenerationPrompt": {
       "type": "object",
@@ -357,6 +357,18 @@
         "notMade"
       ],
       "description": "One time an asset was made, or was asked for.",
+      "dependentSchemas": {
+        "afterStop": {
+          "properties": {
+            "state": {
+              "const": "completed"
+            },
+            "endedAt": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "properties": {
         "run": {
           "type": "string",
@@ -416,7 +428,7 @@
             "by",
             "asked"
           ],
-          "description": "On a `completed` one whose process stopped before it said how it ended: what it was putting in place is there, finished since, or whole when it stopped (#430). Not a lost one, to be made again. Absent of any other. What of its cost was never learned stays so: `settled` is null while what was put aside is open.",
+          "description": "On a `completed` one whose process stopped before it said how it ended (#430). What is read is the journal: its lines say that the asset's file was put in place, with its record or by who finished the step, and no step of the run is left to finish. It is not a lost one, to be made again. Whether the file is on the disk now is not asked here: a result's `inPlace` tells it. Absent of any other. What of its cost was never learned stays so: `settled` is null while what was put aside is open.",
           "properties": {
             "by": {
               "oneOf": [

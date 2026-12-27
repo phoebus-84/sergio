@@ -1559,7 +1559,9 @@ is `400 bad-unit`.
 
 A file that is no media does not stop the others, on an episode and on a film alike: the answer is `201` with
 `refused`, each such file by its place in `files` and its name, with `error` `unreadable-media` and why. When none came
-in it is `422 unreadable-media`, the same list in `details.refused`.
+in it is `422 unreadable-media`, the same list in `details.refused`. Any other refusal (a file that is not there, `404 missing-file`) ends the request where it is met and is the
+whole answer: files of no media met before it are not said, and those that came in stay in. With no FFprobe on the gateway's machine no file can be told, and the
+answer is `503 FFMPEG_UNAVAILABLE`.
 
 ### A unit's review threads (authenticated)
 
@@ -2084,8 +2086,8 @@ journal, the records and the kept versions, so it is the same after a restart.
 
 - **A generation**: `run`, `asset`, `kind`, `tool`, `by` (`human` or `agent`),
   `at`, `endedAt`, `state` (`running`, `completed`, `failed`, `cancelled`, or
-  `unknown`: it began, whoever ran it is gone with no word, and the asset is not
-  there whole), `afterStop`, `error`,
+  `unknown`: it began, whoever ran it is gone with no word, and no line of the journal says
+  that the asset was put in place whole), `afterStop`, `error`,
   `prompt` (`text`; `path` and `textRevision`, the file and the version of it
   that is that text; `revision`, when this run wrote it; `keptId` when the file holds another
   now), `params`, `seed`,
@@ -2105,9 +2107,8 @@ journal, the records and the kept versions, so it is the same after a restart.
   `record` beside it, said the same way. It has its number in the run, `result`, its `seed`, what was
   `reserved` and `settled` for it, and `choosable`: whether it can be put in place.
 - **After the gateway stopped with no time to end a run**, that run reads `running` until its name's lease is over (30 s at
-  most), then `unknown`; or `completed`, where the asset is there whole and nothing of the run is `unfinished`, as it is once
-  its step was finished: `afterStop` then says by whom (`by`, null when no line does) and how many results had been `asked`, `endedAt` when, and
-  `settled` stays null while what was put aside is open. It is not a lost one to make again. Meanwhile `{unit}/tool-runs` does not have it, a new run of the asset is taken (`202`), and
+  most), then `unknown`; or `completed`, where the journal says that the asset's file was put in place with its record, or that the step was finished, and nothing of the run is `unfinished`: `afterStop` then says by whom (`by`, null when no line does) and how many results had been `asked`, `endedAt` when, and
+  `settled` stays null while what was put aside is open. It is not a lost one to make again; that the file was taken away by hand since is told by its result's `inPlace`, not by `state`. Meanwhile `{unit}/tool-runs` does not have it, a new run of the asset is taken (`202`), and
   choosing a result of the asset is refused, `409 TOOL_RUNNING`, `retryable`.
 - **Several results of one run** (`count` of `pva_generate_image`) are one generation: `results`
   has each that was made, the first in place unless another was chosen, and `notMade` each that was not, with why.

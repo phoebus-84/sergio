@@ -316,6 +316,12 @@ describe.each(BOTH)("of %s", (_what, ref) => {
     await begin({ count: 3 });
     await reserveSpend(ref === SHOT ? join(library, ref.channel) : at(ref), { episode: ref, correlationId: STEP, capability: "image.generate", provider: "fal", estimate: { currency: "USD", micros: 25_000 } });
     kill();
+    // Also while its lines say an earlier put of both: what is left to finish is not made.
+    const journal = at(ref, JOURNAL_RELATIVE_PATH);
+    const before = readFileSync(journal, "utf-8");
+    for (const path of [PICTURE, RECORD]) await journalChange(library, ref, { type: "file-changed", data: { change: "written", path, kind: "file", revision: revisionOf(path), previous: null, origin: "agent" } }, { correlationId: STEP, writer: "pi" });
+    expect(await one()).toMatchObject({ state: "unknown", endedAt: null });
+    writeFileSync(journal, before);
     expect(await one()).toMatchObject({ state: "unknown", endedAt: null });
     expect((await one()).afterStop).toBeUndefined();
     const [left] = (await list(ref)).unfinished;
@@ -325,8 +331,13 @@ describe.each(BOTH)("of %s", (_what, ref) => {
     // One of the three it was asked for, and what it cost not learned: neither is made up.
     expect(await one()).toMatchObject({ by: "agent", state: "completed", endedAt: end.at, error: null, afterStop: { by: "human", asked: 3 }, results: [{ path: PICTURE, inPlace: true }], notMade: [], reserved: { micros: 25_000 }, settled: null });
 
+    // Taken away by hand since: it was made, and its result says that it is not there.
+    const picture = readFileSync(at(ref, PICTURE));
+    rmSync(at(ref, PICTURE));
+    expect(await one()).toMatchObject({ state: "completed", results: [{ path: PICTURE, inPlace: false }] });
+    writeFileSync(at(ref, PICTURE), picture);
+
     // The same journal as an engine before this left it: made all the same, at its files' last line.
-    const journal = at(ref, JOURNAL_RELATIVE_PATH);
     writeFileSync(journal, readFileSync(journal, "utf-8").split("\n").filter((line) => !line.includes('"step-finished"')).join("\n"));
     const files = lines(ref).filter(({ type, correlationId }) => type === "file-changed" && correlationId === STEP);
     expect(await one()).toMatchObject({ state: "completed", endedAt: files.at(-1)!.at, afterStop: { by: null, asked: 3 } });

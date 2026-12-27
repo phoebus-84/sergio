@@ -366,9 +366,10 @@ reader at an earlier version refuses.
   code music has for its own, and one sentence that says what to do. A tool's answer, and so a person's run of it, has `details: { code, why }`, `why` being
   `not-fetched`, `not-writable` or `does-not-start`. It is a `StageReasonCode` too, on the outcome of a stage that failed for it.
 - **A generation finished after a stop** (#430). The journal has a new kind of line, `step-finished` (`StepFinishedData`): a step a process
-  was stopped in was made whole, and by whom. A `Generation` whose process stopped before it said its end, and whose asset is there whole,
+  was stopped in was made whole, and by whom. A `Generation` whose process stopped before it said its end, and whose asset the journal says was put in place whole,
   reads `completed` with its `endedAt`, and `afterStop: { by, asked }`; it read `unknown`, with no end, for ever. An older journal reads right too: `by` is
-  then null, and the end is its files' last line. One whose asset is not there whole stays `unknown`.
+  then null, and the end is its files' last line. What is read is the journal's lines and the steps left unfinished, not the disk: a file deleted by hand since is
+  told by its result's `inPlace`. One of which no line says it was put in place whole stays `unknown`.
 - **Footage that is no media** (#365). `POST …/footage` answers `422 unreadable-media` when no file came in, where it answered `500 INTERNAL`, and
   `201` with `refused` (`FootageRefused`: `index`, `file`, `error`, `message`) beside `results` when some did: a client counts what came in by `results`, not by what it asked.
 - **A held episode** (#398). A `SpecHold` says why an approval given since does not count: `lapsed`, `{ why: "unverified" }` or `{ why: "renamed", as }`. A
@@ -377,7 +378,8 @@ reader at an earlier version refuses.
   selection and a retry have the second too. In `src/`: `sentBack` answers `lapsed`, and `deriveGateState` a `code` (`GateLapseCode`).
 
 **What breaks for a client**, the schemas and lists being closed: a validator of 0.42.0 refuses an answer that has a new field, a new reason code
-or a journal line of the new kind.
+or a journal line of the new kind. An engine older than this refuses to undo a step whose lines have a `step-finished` (`NOT_UNDOABLE`). The `details.code` of
+`pva_align_take`, refused by the budget, was `budget` and is now the ledger's own code (`BUDGET_EXCEEDED`, `BUDGET_UNREADABLE`, …).
 
 **0.42.0** (ADR-0080, ADR-0121) has a journal say which files a take left as they were. A `stage-completed` and a `take-selected`
 line may have `left` (`StageCompleted`, `TakeSelected`, `execution-event.schema.json`): a person's files and records of the

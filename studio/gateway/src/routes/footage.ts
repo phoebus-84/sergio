@@ -19,7 +19,7 @@ import { validateFootage, type FootageDefinition } from "@studio/contracts/src/f
 import { libraryUrlPath } from "@studio/contracts/src/library-url.mjs";
 import { referenceLook } from "@studio/contracts/src/research.mjs";
 import { annotateFootage, ingestFootage, projectOfLog, readFootage, type FootageOwner } from "@studio/film";
-import { refuse } from "../errors/index.js";
+import { ErrorCode, refuse } from "../errors/index.js";
 import { workStarted, workStarts } from "../requests/keys.js";
 import { sendError } from "./films.js";
 
@@ -39,6 +39,12 @@ function unreadable(error: unknown, file: string, index: number): FootageRefused
   const name = basename(file);
   return { index, file: name, error: "unreadable-media", message: error.message.replaceAll(resolve(file), name).replaceAll(file, name) };
 }
+
+/** FFprobe is not on this machine: nothing is known of any file, so none is refused as no media. */
+const noProbe = (error: unknown): boolean => {
+  const { code, syscall } = (error ?? {}) as { code?: unknown; syscall?: unknown };
+  return code === "ENOENT" && typeof syscall === "string" && syscall.startsWith("spawn");
+};
 
 export function registerFootageRoutes(app: FastifyInstance, options: { root: string }): void {
   const { root } = options;
@@ -110,6 +116,7 @@ export function registerFootageRoutes(app: FastifyInstance, options: { root: str
         if (results.length === 0) return refuse(reply, 422, "unreadable-media", unread.map(({ message }) => message).join("; "), { refused: unread });
         return reply.status(201).send({ results, ...(unread.length > 0 ? { refused: unread } : {}) });
       } catch (error) {
+        if (noProbe(error)) return refuse(reply, 503, ErrorCode.FFMPEG_UNAVAILABLE, "FFprobe is not on the gateway's machine, so no file can be told to be media: install FFmpeg, and bring the files in again");
         return sendError(reply, error, root);
       }
     });

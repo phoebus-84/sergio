@@ -97,7 +97,7 @@ export interface Generation {
   at: string;
   /** Null while it runs, and when nothing says it. Of one stopped before it said its end (`afterStop`), when what it was putting in place was finished. */
   endedAt: string | null;
-  /** On a `completed` one whose process stopped before it said how it ended: what it was putting in place is there, finished since, or whole when it stopped (#430). Not a lost one, to be made again. Absent of any other. What of its cost was never learned stays so: `settled` is null while what was put aside is open. */
+  /** On a `completed` one whose process stopped before it said how it ended (#430). What is read is the journal: its lines say that the asset's file was put in place, with its record or by who finished the step, and no step of the run is left to finish. It is not a lost one, to be made again. Whether the file is on the disk now is not asked here: a result's `inPlace` tells it. Absent of any other. What of its cost was never learned stays so: `settled` is null while what was put aside is open. */
   afterStop?: {
     /** Who finished it; null when no line says so: it was finished by an engine that did not say it, or nothing was left to finish. */
     by: Origin | null;

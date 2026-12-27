@@ -26,9 +26,9 @@
 // A run in progress: a person's is in this process's memory; the agent's
 // holds a name while it works (studio/agent/src/generations.ts). One that
 // began, has no end and nobody at work on it is `unknown`, but for an asset
-// that is there whole: its process stopped as it put its files in place, or
-// after, and nothing of it is left to finish (#430). That is told by its files'
-// lines, so it holds of those finished before the journal said it, and by the
+// whose lines say it was put in place whole: its process stopped as it put its
+// files there, or after, and nothing of it is left to finish (#430). The disk is
+// not asked: a result's `inPlace` tells that. It is told by its files' lines, so it holds of those finished before the journal said it, and by the
 // `step-finished` line, which says when and by whom.
 // ---------------------------------------------------------------------------
 
@@ -352,9 +352,9 @@ class Run {
   }
 
   /**
-   * Whether its process stopped with no word and this asset is in place all
-   * the same: nothing of the run is left to finish, and its file is there with
-   * the record of it, or was put there by who finished the step.
+   * Whether its process stopped with no word and its lines say that this asset
+   * was put in place all the same: its file with the record of it, or its file
+   * and that the step was finished; and nothing of the run is left to finish.
    */
   private isWholeAfterStop({ results, record }: Pick<Shape, "results" | "record">): boolean {
     return !this.ended && !!this.sent && !this.live && !this.held && !this.unfinished && results.length > 0 && (record !== undefined || this.finished !== undefined);
