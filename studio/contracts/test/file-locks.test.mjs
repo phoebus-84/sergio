@@ -4,7 +4,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { mkdir, mkdtemp, readFile, readdir, readlink, rm, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -234,11 +236,13 @@ test("a name that may be is free as soon as its process is surely gone, and only
   assert.equal(JSON.parse(await readFile(file, "utf-8")).holder, said.holder);
   await holder.kill();
   if (!TOLD) return void assert.equal(said.holder, undefined);
+  // Read here, and not taken from what the engine wrote: the start of the system and the namespace, both.
+  const boot = (await readFile("/proc/sys/kernel/random/boot_id", "utf-8")).trim();
+  const namespace = await readlink("/proc/self/ns/pid");
+  assert.equal(said.holder, `${holder.pid}@linux:${boot}:${namespace}`);
   const says = (holder) => writeFile(file, JSON.stringify({ ...said, holder }));
-  const [, of] = said.holder.split("@");
   // The same pid, gone here, of another table: a container, WSL or a computer of the same name; or before the system was started again.
-  const [system, boot, namespace] = [of.slice(0, of.indexOf(":")), of.split(":")[1], of.slice(of.indexOf("pid:"))];
-  for (const other of [`${system}:${boot}:pid:[1]`, `${system}:00000000-0000-0000-0000-000000000000:${namespace}`, `darwin:${boot}:${namespace}`, hostname(), ""]) {
+  for (const other of [`linux:${boot}:pid:[1]`, `linux:00000000-0000-0000-0000-000000000000:${namespace}`, `darwin:${boot}:${namespace}`, hostname(), ""]) {
     await says(`${holder.pid}@${other}`);
     assert.equal(await isHeld(), true, other);
     await assert.rejects(taking(), /taken/, other);
@@ -257,6 +261,29 @@ test("a name that may be is free as soon as its process is surely gone, and only
   process.kill = kill;
   assert.equal(await isHeld(), false);
   assert.equal(await taking(), "again");
+});
+
+test("where the start of the system or the namespace cannot be read whole, no process is said to hold a name, and its lease is waited for", { skip: !TOLD && "asked of Linux alone" }, async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "name-untold-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const real = { readFileSync: fs.readFileSync, readlinkSync: fs.readlinkSync };
+  t.after(() => { Object.assign(fs, real); syncBuiltinESMExports(); });
+  const boot = "12345678-9abc-4def-8123-456789abcdef\n";
+  const asked = async (n, { boot_id = boot, ns = "pid:[4026531836]" }) => {
+    fs.readFileSync = (at, ...rest) => (at === "/proc/sys/kernel/random/boot_id" ? (boot_id ?? real.readFileSync("/none")) : real.readFileSync(at, ...rest));
+    fs.readlinkSync = (at, ...rest) => (at === "/proc/self/ns/pid" ? (ns ?? real.readlinkSync("/none")) : real.readlinkSync(at, ...rest));
+    syncBuiltinESMExports();
+    // Of its own for each: a process tells its table once.
+    const { withNameHeld: hold } = await import(`../src/file-locks.mjs?table-${n}`);
+    return hold(root, `sections ${n}`, async () => {
+      const said = await Promise.all((await readdir(path.join(root, ".locks"))).map(async (name) => JSON.parse(await readFile(path.join(root, ".locks", name), "utf-8"))));
+      return said.map((one) => one.holder ?? null);
+    }, takenError, GONE);
+  };
+  assert.deepEqual(await asked(0, {}), [`${process.pid}@linux:12345678-9abc-4def-8123-456789abcdef:pid:[4026531836]`]);
+  for (const [n, untold] of [{ boot_id: "" }, { boot_id: "\n" }, { boot_id: "x" }, { boot_id: `${boot.trim()}0` }, { boot_id: null }, { ns: "" }, { ns: "pid" }, { ns: "pid:[]" }, { ns: "mnt:[4026531836]" }, { ns: null }].entries()) {
+    assert.deepEqual(await asked(n + 1, untold), [null], JSON.stringify(untold));
+  }
 });
 
 test("only the sections' names are freed so: no other source asks for it", async () => {

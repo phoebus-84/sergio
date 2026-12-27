@@ -341,19 +341,20 @@ const nameFile = async (root, name) => path.join(await fs.realpath(root), LIBRAR
  * namespace; null where it cannot be told. A pid says something only in its
  * own: two containers, Windows and what runs in its WSL, or two computers may
  * have one host name and not one table. Asked of Linux alone: on macOS and
- * Windows nothing a file holds tells it, and it is not told.
+ * Windows nothing a file holds tells it, and it is not told. Nor is it where
+ * either is not what Linux writes there: half of it would be another's too.
  */
 let table;
-const processTable = () => {
-  if (table === undefined) {
-    try {
-      table = process.platform === "linux" ? `linux:${readFileSync("/proc/sys/kernel/random/boot_id", "utf-8").trim()}:${readlinkSync("/proc/self/ns/pid")}` : null;
-    } catch {
-      table = null;
-    }
+const processTable = () => (table === undefined ? (table = tableRead()) : table);
+function tableRead() {
+  if (process.platform !== "linux") return null;
+  try {
+    const [boot, namespace] = [readFileSync("/proc/sys/kernel/random/boot_id", "utf-8").trim(), readlinkSync("/proc/self/ns/pid")];
+    return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(boot) && /^pid:\[\d+\]$/.test(namespace) ? `linux:${boot}:${namespace}` : null;
+  } catch {
+    return null;
   }
-  return table;
-};
+}
 
 /**
  * Whether who holds a name is surely gone: a process of this very table, that
