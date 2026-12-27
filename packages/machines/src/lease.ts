@@ -416,6 +416,7 @@ function whyNotKnown(list: Listing | null, block: NonNullable<Machine["provision
   if (!list) return "its provider gave no list that can be read";
   if ("account" in list) {
     if (!lease.account) return "its lease does not say the account it was made in";
+    if (list.account === undefined) return "whose account listed it is not known";
     if (list.account !== lease.account) return "listed with another account than its lease's";
   }
   if (list.endpoint !== undefined && list.endpoint !== lease.endpoint) return "the list is of another address than its lease's";

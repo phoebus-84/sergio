@@ -100,7 +100,6 @@ const NO_INSTANCE: Record<string, CommandResult> = {
   ...NO_INSTANCES,
   "an empty list": { code: 0, stdout: '{"Reservations":[]}', stderr: "" },
   "another instance, ended": { code: 0, stdout: '{"Reservations":[{"Instances":[{"InstanceId":"i-0other","State":{"Name":"terminated"}}]}]}', stderr: "" },
-  "the instance without its state": { code: 0, stdout: '{"Reservations":[{"Instances":[{"InstanceId":"i-01"}]}]}', stderr: "" },
 };
 
 function setup() {
@@ -223,6 +222,50 @@ test("runpod: the list that confirms a 404 is asked with the lease's own key", a
   const both = t.options({ env: { Runpod_Api_Key: "rp_OTHER", RUNPOD_API_KEY: RUNPOD_KEY }, fetch: at404 } as never);
   assert.equal(await rentedExists(MACHINES, lease, both), true);
   await assert.rejects(stopRented(MACHINES, lease, both), /still lists it/);
+  // so is the one asked where the pod's own page says nothing
+  const unsaid = { ...both, deps: { ...both.deps, fetch: answering(t.rp.fetch, (url) => url.endsWith(`/${lease.id}`), { status: 500, body: "" }) } };
+  assert.equal(await rentedExists(MACHINES, lease, unsaid), true);
+});
+
+test("aws: an instance that is listed without its state is there", async () => {
+  const t = setup();
+  const { lease } = await startRented(MACHINES, "cloud-cpu", t.options());
+  t.later();
+  for (const state of ["", ',"State":{}', ',"State":{"Name":""}', ',"State":{"Name":48}', ',"State":"terminated"']) {
+    const listed = t.options(t.describing({ code: 0, stdout: `{"Reservations":[{"Instances":[{"InstanceId":"${lease.id}"${state}}]}]}`, stderr: "" }));
+    assert.equal(await rentedExists(MACHINES, lease, listed), true, state);
+    await assert.rejects(stopRented(MACHINES, lease, listed), { code: "stop-unverified" }, state);
+  }
+  assert.ok(existsSync(lease.file));
+});
+
+test("runpod: a pod whose own page is refused is there where the whole list has it, and else the refusal is what is said", async () => {
+  const t = setup();
+  const { lease } = await startRented(MACHINES, "cloud-gpu", t.options());
+  for (const status of [401, 403, 307]) {
+    const refused = answering(t.rp.fetch, (url) => url.endsWith(`/${lease.id}`), { status, body: "" });
+    const code = status === 307 ? "provider-failed" : "no-credentials";
+    t.rp.pods.get(lease.id)!.deleted = false;
+    assert.equal(await rentedExists(MACHINES, lease, t.options({ fetch: refused })), true);
+    await assert.rejects(rentedExists(MACHINES, lease, t.options({ fetch: answering(refused, isList, { status: 200, body: "{}" }) })), { code });
+    t.rp.pods.get(lease.id)!.deleted = true;
+    await assert.rejects(rentedExists(MACHINES, lease, t.options({ fetch: refused })), { code });
+  }
+});
+
+test("runpod: once its delete is taken, a pod is gone by the list of the lease's own key, and not by another key's", async () => {
+  const t = setup();
+  t.rp.accounts.set("rp_OTHER", "user_two");
+  const { lease } = await startRented(MACHINES, "cloud-gpu", t.options({ env: { RUNPOD_API_KEY: RUNPOD_KEY } } as never));
+  // the delete is taken and the pod answers 404, and its account's list has it all the same
+  const taken = answering(t.rp.fetch, (url, method) => method === "DELETE", { status: 204, body: "" });
+  const at404 = answering(taken, (url, method) => method === "GET" && url.endsWith(`/${lease.id}`), { status: 404, body: "" });
+  const both = t.options({ env: { Runpod_Api_Key: "rp_OTHER", RUNPOD_API_KEY: RUNPOD_KEY }, fetch: at404 } as never);
+  await assert.rejects(stopRented(MACHINES, lease, both), /still answers \(404\)/);
+  assert.ok(existsSync(lease.file));
+  t.rp.pods.get(lease.id)!.deleted = true;
+  await stopRented(MACHINES, lease, both);
+  assert.ok(!existsSync(lease.file));
 });
 
 for (const state of ["shutting-down", "stopping", "stopped", "Terminated"]) {
@@ -365,6 +408,10 @@ test("leftovers says of each lease whether it is listed, absent from a whole lis
   // another account's list says nothing of it
   t.rp.accounts.set("rp_OTHER", "user_two");
   assert.equal((await seen(MACHINES, t.options({ env: { Runpod_Api_Key: "rp_OTHER" } })))["cloud-gpu"], "not-known");
+  // one whose account cannot be read may be the lease's own, or not
+  t.ec2.stsFails = true;
+  assert.equal((await leftovers(MACHINES, t.options())).leases.find((l) => l.machine === "cloud-cpu")!.unseen, "whose account listed it is not known");
+  t.ec2.stsFails = false;
   // two machines of one listing: both are of a provider that gave none
   const twins = { ...MACHINES, machines: [MACHINES.machines[1]!, { ...MACHINES.machines[1]!, name: "cloud-two" }] };
   assert.deepEqual((await leftovers(twins, t.options(t.describing({ code: 0, stdout: "", stderr: "" })))).unasked, ["cloud-cpu", "cloud-two"]);

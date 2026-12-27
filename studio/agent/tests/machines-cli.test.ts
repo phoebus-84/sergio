@@ -735,6 +735,17 @@ describe("a lease that names another host than the provider's", () => {
     }
   });
 
+  it("is not closed by gone where its provider refuses the pod's own page and its whole list has it", async () => {
+    const { pod, before } = await changed(100, {});
+    rp.pods.get(pod)!.deleted = false;
+    deps(aws.run, async (url, init) => (url.endsWith(`/pods/${pod}`) ? { status: 401, text: async () => "" } : rp.fetch(url, init)));
+    const out = await sergioMachines(["gone", pod, "--cost-usd=0"]);
+    deps();
+    expect(out).toMatchObject({ code: 1, stdout: "", stderr: expect.stringContaining(`runpod still has ${pod}: nothing was settled.`) });
+    expect(leaseFiles()).toHaveLength(1);
+    expect(await ledger()).toEqual(before);
+  });
+
   it("is closed by gone on the operator's word where its lease names no account, and is not said gone by its provider", async () => {
     const { pod } = await changed(100, { account: undefined });
     const out = await sergioMachines(["gone", pod]);

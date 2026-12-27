@@ -326,9 +326,11 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
     const found = instancesIn(result.stdout);
     const notSaid = (why: string) => new MachineError("stop-unverified", `AWS did not say whether instance ${id} exists in ${region} (${why}): check it in the EC2 console`);
     if (typeof found === "string") throw notSaid(found);
-    const name = found.find((i) => i.InstanceId === id)?.State?.Name;
-    if (typeof name !== "string" || !name) throw notSaid("its answer does not say that instance's state");
-    return name;
+    const instance = found.find((i) => i.InstanceId === id);
+    if (!instance) throw notSaid("its answer is not about that instance");
+    // listed, it is there, also where its state is not said
+    const name = instance.State?.Name;
+    return typeof name === "string" && name ? name : "in a state it does not say";
   };
 
   const sshChecked = new Set<string>();

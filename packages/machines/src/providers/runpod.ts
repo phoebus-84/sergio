@@ -408,9 +408,10 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
 
   const exists = async (instance: StopTarget, block: Provision): Promise<boolean> => {
     const { base, path, using } = await reach(instance, block);
-    // a refusal of ours or of the key's ends it; an answer that never came is as one that says nothing of the pod
+    // refused, or an answer that never came, is as one that says nothing of the pod: the list may
+    let refusal: MachineError | null = null;
     const pod = await api(base, "GET", path, { using }).catch((e: unknown) => {
-      if (e instanceof MachineError && !(e instanceof RequestTimedOut)) throw e;
+      if (e instanceof MachineError && !(e instanceof RequestTimedOut)) refusal = e;
       return { status: 0, json: null as unknown, detail: message(e) };
     });
     if (pod.status === 404) {
@@ -422,7 +423,7 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
     if (found) return !ended(found);
     // no answer about it: the list may have it all the same, and its absence there is not enough
     if (await stillListed(base, instance.id, using).catch(() => false)) return true;
-    throw notSaid(instance.id, pod);
+    throw refusal ?? notSaid(instance.id, pod);
   };
 
   const stop = async (instance: StopTarget, block: Provision): Promise<void> => {
