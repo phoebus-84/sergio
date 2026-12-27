@@ -11,7 +11,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkServiceHealth, type StudioConfig } from "../src/config.js";
 
-const GATEWAY = "http://127.0.0.1:5198";
+const GATEWAY = "http://gateway.test";
+const WORKER = "http://worker.test";
 const KEYS = {
   keys: [
     { name: "FAL_KEY", provider: "fal", purpose: "Images", set: true, source: "env-file", checkable: true },
@@ -28,7 +29,7 @@ beforeEach(async () => {
   library = await mkdtemp(join(tmpdir(), "agent-service-health-"));
   config = {
     libraryRoot: library, gatewayUrl: GATEWAY, gatewayToken: "a-gateway-token", falKeyRef: "",
-    ttsWorkerUrl: "http://127.0.0.1:5197", graphicsRendererPath: "", ffmpegComposerPath: "", resolved: true, diagnostics: [],
+    ttsWorkerUrl: WORKER, graphicsRendererPath: "", ffmpegComposerPath: "", resolved: true, diagnostics: [],
   };
   asked.length = 0;
   keysAnswer = () => Response.json(KEYS);
@@ -38,7 +39,7 @@ beforeEach(async () => {
     if (url === `${GATEWAY}/health`) return Response.json({ status: "ready" });
     if (url === `${GATEWAY}/`) return Response.json({ libraryRoots: [library] });
     if (url === `${GATEWAY}/api/keys`) return keysAnswer();
-    if (url.startsWith("http://127.0.0.1:5197")) return Response.json({ model: "none" });
+    if (url.startsWith(WORKER)) return Response.json({ model: "none" });
     throw new Error(`not a request this test expects: ${url}`);
   }));
 });
@@ -68,7 +69,7 @@ describe("pva_health's keys (#238)", () => {
 
   it("asks no provider, and never says a key works", async () => {
     const report = await checkServiceHealth(config);
-    expect(asked.filter((a) => !a.url.startsWith(GATEWAY) && !a.url.startsWith("http://127.0.0.1:5197"))).toEqual([]);
+    expect(asked.filter((a) => !a.url.startsWith(GATEWAY) && !a.url.startsWith(WORKER))).toEqual([]);
     expect(asked.some((a) => a.url.includes("/check"))).toBe(false);
     expect(JSON.stringify(report)).not.toMatch(/accepted|works|valid/i);
   });

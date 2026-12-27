@@ -19,8 +19,8 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { basename, join } from "node:path";
 import {
-  AMBIENCE_SOURCES, EFFECTS_SOURCES, FILM_FORMATS, MUSIC_SOURCES, PICTURE_SOURCES, SCENE_SETTINGS, SHOT_ANGLES, SHOT_MOVEMENTS, SHOT_SIZES, SHOT_SOUNDS, SHOT_SOURCES, SOUND_FIELDS, VOICE_SOURCES,
-  formatRuntime, timecode, type ApproachInForce,
+  FILM_FORMATS, SCENE_SETTINGS, SHOT_ANGLES, SHOT_MOVEMENTS, SHOT_SIZES, SHOT_SOUNDS, SHOT_SOURCES,
+  formatRuntime, timecode,
 } from "@studio/contracts/src/film.mjs";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { referenceLook } from "@studio/contracts/src/research.mjs";
@@ -31,6 +31,7 @@ import {
   changeManifest, unitKey, unitLabel, unitOf, sceneNode,
   type CutOp, type CutStatus, type FilmTree, type FootageClip, type SceneNode, type UnitNode, type UnitRef, type UnitRender,
 } from "@studio/film";
+import { approachParam, approachWords } from "./approach-tools.js";
 import { resolveConfig } from "./config.js";
 import { inTurn } from "./in-turn.js";
 import { runActor, runBy } from "./run-context.js";
@@ -41,40 +42,6 @@ const UNIT_PARAMS = {
   scene: Type.Optional(Type.String({ description: "A scene's slug: the unit is the scene, or with shot, one of its shots. Omitted: the film itself" })),
   shot: Type.Optional(Type.String({ description: "A shot's slug, with scene" })),
 };
-
-/**
- * How a film or a scene is meant to be made, for the most part (#300,
- * ADR-0082): one shape for both creation tools, every part optional, in the
- * contracts' words.
- */
-const approachParam = (description: string) => Type.Optional(Type.Object({
-  picture: Type.Optional(Type.Object({
-    sources: Type.Optional(Type.Array(StringEnum([...PICTURE_SOURCES]), { description: "Where the pictures come from, as a shot's source says it" })),
-    mostly: Type.Optional(StringEnum([...PICTURE_SOURCES], { description: "The source used most: one of sources, when both are given" })),
-  })),
-  sound: Type.Optional(Type.Object({
-    voice: Type.Optional(StringEnum([...VOICE_SOURCES], { description: "none; synthetic (a preset speaker); cloned (a person's voice, with consent); recorded by a person" })),
-    music: Type.Optional(StringEnum([...MUSIC_SOURCES], { description: "none; code (Strudel); generated (a ComfyUI workflow); stock (an archive, licensed); own (the person's)" })),
-    effects: Type.Optional(StringEnum([...EFFECTS_SOURCES], { description: "none; code (procedural sound); generated (a model); stock (an archive); own (the person's recordings)" })),
-    ambience: Type.Optional(StringEnum([...AMBIENCE_SOURCES], { description: "The place's continuous sound: none; code (procedural sound); generated (a model); stock (an archive); own (the person's recordings)" })),
-  })),
-  direction: Type.Optional(Type.String({ description: "Directing notes, in the person's own words" })),
-}, { description }));
-
-/** Where a part of an approach in force is said, in a few words. */
-function approachWords(approach: ApproachInForce, from?: "film" | "scene"): string[] {
-  const words: string[] = [];
-  const { picture, sound, direction } = approach;
-  if (picture && (!from || picture.from === from)) {
-    const { sources, mostly } = picture.value;
-    words.push(mostly ? `pictures mostly ${mostly}${sources ? ` (${sources.join(", ")})` : ""}` : `pictures from ${sources!.join(", ")}`);
-  }
-  // The sound is said field by field: each the scene's, else the film's.
-  const fields = sound ? SOUND_FIELDS.filter((field) => sound[field] && (!from || sound[field]!.from === from)) : [];
-  if (fields.length > 0) words.push(fields.map((field) => `${field} ${sound![field]!.value}`).join(", "));
-  if (direction && (!from || direction.from === from)) words.push(`direction: ${direction.value}`);
-  return words;
-}
 
 interface UnitParams {
   film: string;
