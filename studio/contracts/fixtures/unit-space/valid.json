@@ -89,6 +89,7 @@
         "bytes": 0,
         "citedByCut": 0,
         "cited": [],
+        "unread": [],
         "again": {
           "possible": true,
           "how": "A section is made again by rendering it: no money, and the time its render takes on this machine"
@@ -199,7 +200,11 @@
         "files": 6,
         "bytes": 5242880,
         "citedByCut": 2,
-        "cited": ["output/sections/opening.mp4", "output/sections/tide.mp4"],
+        "cited": [
+          { "unit": "lessons/physics/tides", "path": "output/sections/opening.mp4" },
+          { "unit": "lessons/physics/tides", "path": "output/sections/tide.mp4" }
+        ],
+        "unread": [],
         "again": {
           "possible": true,
           "how": "A section is made again by rendering it: no money, and the time its render takes on this machine"
@@ -249,7 +254,8 @@
         "mediaIndex": false,
         "proxies": false,
         "mediaMeasures": false,
-        "sections": false
+        "sections": false,
+        "citedSections": false
       },
       "bytes": 3000,
       "keptVersions": {
@@ -310,7 +316,8 @@
         "mediaIndex": true,
         "proxies": true,
         "mediaMeasures": false,
-        "sections": false
+        "sections": false,
+        "citedSections": false
       },
       "bytes": 3500,
       "keptVersions": {
@@ -391,6 +398,69 @@
       "stopped": false,
       "journaled": true,
       "strays": []
+    },
+    {
+      "unit": "lessons/physics/_",
+      "level": "series",
+      "dryRun": true,
+      "rule": {
+        "olderThanDays": 30,
+        "keepLast": 5,
+        "keptVersions": false,
+        "previews": false,
+        "mediaIndex": false,
+        "proxies": false,
+        "mediaMeasures": false,
+        "sections": true,
+        "citedSections": false
+      },
+      "bytes": 400,
+      "keptVersions": {
+        "count": 0,
+        "bytes": 0,
+        "files": [],
+        "again": {
+          "possible": false,
+          "how": "Once dropped it cannot be put back"
+        }
+      },
+      "spared": [],
+      "skipped": [],
+      "previews": null,
+      "mediaIndex": null,
+      "proxies": null,
+      "mediaMeasures": null,
+      "sections": {
+        "files": 1,
+        "bytes": 400,
+        "kept": {
+          "files": 2,
+          "bytes": 900,
+          "each": [
+            {
+              "unit": "lessons/physics/tides",
+              "path": "output/sections/opening.mp4",
+              "why": "cited"
+            },
+            {
+              "unit": "lessons/physics/waves",
+              "path": "output/sections/end.mp4",
+              "why": "unread"
+            }
+          ]
+        },
+        "citedByCut": 0,
+        "cited": [],
+        "unread": [
+          "lessons/physics/waves"
+        ],
+        "again": {
+          "possible": true,
+          "how": "A section is made again by rendering it: no money, and the time its render takes on this machine"
+        }
+      },
+      "note": "No undo brings it back",
+      "strays": []
     }
   ],
   "SpaceFreeRequest": [
@@ -408,7 +478,8 @@
     },
     {
       "dryRun": true,
-      "sections": true
+      "sections": true,
+      "citedSections": false
     }
   ],
   "SpaceRefusal": [

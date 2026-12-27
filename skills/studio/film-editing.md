@@ -226,8 +226,8 @@ and `episode` in place of `film`, `scene` and `shot`. What differs:
   one; do not offer it in place of the episode's timeline. A section rendered
   to a file (`pva_render_sections`) is cited by its `path`,
   `output/sections/<section>.mp4`, and `pva_episode_sections` says which the
-  cut cites: one freed leaves its clip with no picture until it is rendered
-  again.
+  cut cites: freeing space keeps those, unless the person asks for them too,
+  and then each clip has no picture until its section is rendered again.
 - `project` names a file of the channel: its shared folders, the episode's own
   series (`series/<series>/…`), or a file the episode pins. `path` is a file of
   the episode, its `footage/` included.

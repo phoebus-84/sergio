@@ -675,8 +675,8 @@ channel is one of its own journal, so an episode's is `404 STEP_NOT_FOUND` there
 A film named so is `404`: it has its own routes.
 
 `sections: true` at a level frees the files of the sections of every episode below
-it, but for those being made. One that a cut cites is not kept, there or at an
-episode: `citedByCut` is null, since the engine does not read an episode's cut yet.
+it, but for those being made and those its episode's cut cites, which stay as they do
+at the [episode](#the-sections-of-an-episode).
 
 A file belongs to the deepest level that holds it, whichever route or tool names
 it: a series' file written through the channel's routes is in the series'
@@ -1909,8 +1909,12 @@ space (`sections: true`): those whose bytes a record names. Which of them a clip
 of the episode's cut cites is said: here by `citedByCut` on each section and each
 of `leftOver` (true while its file is not there, too), and in a `UnitSpace` and a `SpaceFreed`, a dry
 run's included, by `sections.citedByCut`, how many, and `sections.cited`, their
-paths. Such a clip has no picture until its section is rendered again. Null where
-the cut is there and cannot be read. One put there by
+episodes and paths. **Freeing space keeps those**, at the episode, its series and its
+channel, and says them in `sections.kept`: `files`, `bytes` and `each`, `{ unit, path,
+why }`, `why` being `cited`. Where the cut is there and cannot be read, `citedByCut` is
+null, the episode is in `sections.unread`, and all its sections are kept, `why`
+`unread`. A person has those go too with `citedSections: true` beside `sections: true`:
+a clip whose section went has no picture until it is rendered again. One put there by
 hand, or written over since, stays, and is among the answer's `strays`. A
 section whose id no file can be named after (longer than 128 characters, or
 another's) has the reason `name`, and is not rendered.
@@ -1937,14 +1941,15 @@ freed is in its own journal.
 | Route | Body | Answer |
 |---|---|---|
 | `GET {unit}/space` | — | `200 UnitSpace`: the kept versions, file by file and the largest first; the previews; the media index (the channel's or the film's, one for all its units); the proxies of the files (`proxies`, the channel's or the film's too, kept by a file's bytes: ADR-0111; `halfMade`, those being made or left by a gateway that was killed); what is measured of the same files, their posters, sheets and drawings of sound (`mediaMeasures`, with its own `halfMade`); the cuts that the units' cuts replaced (`cutHistory`, ADR-0112: what an undo puts back, never freed); the files the episode's sections were rendered to, with their records (`sections`, ADR-0117); the records of the agent's turns; what tools could not put in place. Each with its bytes and `again`: whether it can be made again, how, and what that costs. `bytes` is their total and not all there is: `notMeasured` says what it leaves out (the pieces of a cut, a channel's own files' versions, other caches), to be shown with it |
-| `POST {unit}/space/free` | `SpaceFreeRequest`: `{ dryRun, olderThanDays?, keepLast?, keptVersions?, previews?, mediaIndex?, proxies?, mediaMeasures?, sections? }` | `200 SpaceFreed`. With `dryRun: true`, what the same request would drop, file by file, and nothing changes. With `false`, **operator only**, the drop, which cannot be undone |
+| `POST {unit}/space/free` | `SpaceFreeRequest`: `{ dryRun, olderThanDays?, keepLast?, keptVersions?, previews?, mediaIndex?, proxies?, mediaMeasures?, sections?, citedSections? }` | `200 SpaceFreed`. With `dryRun: true`, what the same request would drop, file by file, and nothing changes. With `false`, **operator only**, the drop, which cannot be undone |
 
 Versions replaced more than `olderThanDays` days ago go (30 by default, 1 at least),
 never the last `keepLast` of a file (5, 1 at least), nor one a file holds now or a
 record still points at: `spared` says how many stay, and why. `previews: true` and
 `mediaIndex: true` drop those whole; `proxies: true` drops every proxy of the channel's or
 the film's files, and `mediaMeasures: true` what is measured of them (posters, sheets, the
-drawings of sounds), each made again when it is next asked for. A file being changed at that moment is left, and
+drawings of sounds), each made again when it is next asked for. `sections: true` drops the
+files of the episodes' sections, but for those a cut cites; `citedSections: true` those too. A file being changed at that moment is left, and
 is in `skipped`. The journal of the unit asked has one line, `space-freed`; `journaled`
 is false when nothing went, or when the line could not be written, and it is then written
 at the gateway's next start or the next run. Refused: `400 BAD_REQUEST` with

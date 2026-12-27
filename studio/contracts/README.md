@@ -377,9 +377,12 @@ a cut's writers, the lease of its renders, what one lays out. A `render-cache` m
 which a change waits for whoever else writes one; `askForCut` (`doors.mjs`).
 
 An episode's sections say which its cut cites: `citedByCut` on each of them and of `leftOver` (`episode-sections.schema.json`),
-true, false, or null where the cut is there and cannot be read; and in `unit-space.schema.json` `sections.cited`, their paths,
-beside `sections.citedByCut`, which was always null and is now how many. **What breaks for a client**, the schemas being closed:
-those two fields, required. In `src/`: `citedInCut` (`cited-by-cut.mjs`).
+true, false, or null where the cut is there and cannot be read; and in `unit-space.schema.json` `sections.cited`, their episodes
+and paths, beside `sections.citedByCut`, which was always null and is now how many, and `sections.unread`, the episodes whose cut
+cannot be read. **Freeing space keeps them**: `sections: true` leaves the files a cut cites, and all of an episode whose cut
+cannot be read, and `SpaceFreed` says them in `sections.kept`; a person has those go too with `citedSections: true`, which is
+in the answer's `rule`. **What breaks for a client**, the schemas being closed: those fields, required; and one that freed the
+sections and counted on the cited ones going must ask for them. In `src/`: `citedInCut` (`cited-by-cut.mjs`).
 
 **0.40.0** (ADR-0117) has the sections of an episode, each rendered to a file of its own. `EpisodeSections`
 (`episode-sections.schema.json`) is what `GET {unit}/sections` answers: each part of the episode with its place, its

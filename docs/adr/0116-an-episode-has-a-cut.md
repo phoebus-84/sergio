@@ -156,11 +156,15 @@ its render as the episode's deliverable.
 
 13. **Its space.** The cuts an edit replaced are counted with the episode's
     (`cutHistory`). The pieces of its renders are named among what is not
-    counted, once it has any. An episode's sections that its cut cites are named
-    before a person frees them and once they are freed (`cited`), and wherever the
-    sections are listed (`citedByCut`), a clip that is turned off included: the
-    clip has no picture until its section is rendered again. A cut that is there
-    and cannot be read says that it is not known.
+    counted, once it has any. An episode's sections that its cut cites, by a clip that
+    is turned off too, are said wherever the sections are listed (`citedByCut`), and
+    **freeing space keeps them**: a clip whose section went has no picture until it
+    is rendered again. It is so from the episode, from its series and from its
+    channel, and the answer, the dry run's as the real one's, says what stayed, its
+    bytes and why (`kept`). Of a cut that is there and cannot be read it is not
+    known: all of that episode's sections stay, and it is named (`unread`). A person
+    who wants those too says so (`citedSections`), and then they go as the others
+    do. A cut edited while space is freed is held to what it says at that moment.
 
 ## What changes for a film
 
@@ -208,11 +212,11 @@ Of a film's units, at the same addresses, since 0.11.0:
   path in the unit or the film. A look's file whose path climbs out of its unit and
   of the film is `outside the film`, there or not; it could say `outside the shot`.
 - **Its space.** `sections`, of which a film has none, has `cited`, empty, and its
-  `citedByCut` is 0 where it was null.
+  `citedByCut` is 0 where it was null; and what freed space says of them has `kept`.
 - **A client on contracts before 0.45.0**, whose schemas are closed, refuses a
   film's whole tree when a recorded cut in it is gone (`outside.hash` null,
   `takenAway`), an `EngineRecordRefusal` whose record is `cut-work`, and a
-  `UnitSpace` for its `cited`.
+  `UnitSpace` or a `SpaceFreed` for what it says of the sections.
 
 ## Consequences
 
