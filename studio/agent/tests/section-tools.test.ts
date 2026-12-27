@@ -158,3 +158,8 @@ it("what a section's file was made from is off the producer's own edit tools", (
   expect(blockedEdit({ toolName: "write", path: join(dir(), "output", "notes.md"), cwd: root, library: root })).toBeNull();
   expect(readFileSync(join(dir(), "episode-spec.json"), "utf-8")).toContain("poetry-short");
 });
+  expect(recordDenials(library)).toContain("Edit(//work/library/**/.locks/**)");
+  // A name a disk may take for one of theirs is one, as at the engine's own doors.
+  for (const names of [[".locks", "render-cache.json"], [".locks", "deeper", "a.lock"], [".Locks", "render-cache.json"], [".locks.", "a"], [".cut", "sections.", "a.json"], [".CACHE", "Remotion", "video", "a.mp4"]]) {
+    for (const toolName of ["write", "edit"]) expect(blockedEdit({ toolName, path: join(dir(), ...names), cwd: root, library: root }), names.join("/")).toMatch(/only the engine writes there/);
+  }
