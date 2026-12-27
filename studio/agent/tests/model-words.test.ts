@@ -68,7 +68,8 @@ describe("what a tool says of its fal model is what the profile says", () => {
   it("and no tool that could ask a fal model is left out", () => {
     const fal = new Set<string>(listModels("/no-library-here", { provider: "fal" }).models.flatMap(({ roles }) => roles ?? []));
     const asking = Object.entries(TOOL_ROLES).filter(([, { asks }]) => Object.values(asks).some(({ role }) => fal.has(role))).map(([name]) => name);
-    expect(asking.filter((name) => !(name in SENDS) && !ofIntegrations.has(name) && !CHOOSES.includes(name)), "say in SENDS which profiles it sends to").toEqual([]);
+    const integrated = (INTEGRATIONS as readonly Integration[]).flatMap(({ tools: its }) => its.map(({ name }) => name as string));
+    expect(asking.filter((name) => !(name in SENDS) && !integrated.includes(name) && !CHOOSES.includes(name)), "say in SENDS which profiles it sends to").toEqual([]);
   });
 
   it("so a price or a value that is not the profile's is found", () => {
