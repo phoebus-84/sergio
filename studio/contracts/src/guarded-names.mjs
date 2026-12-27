@@ -24,7 +24,7 @@
 import * as path from "node:path";
 import * as fs from "./disk.mjs";
 import { CONTAINERS, FILM_MANIFEST, isLevelName } from "./layout.mjs";
-import { PAIRINGS_DIR, PRICE_FILES, RECORD_FILES, RECORD_FOLDERS, REFERENCES_DIR, REFERENCE_SUFFIX, RENDER_CACHES, RENDER_DIR, RENTAL_FILES, RENTAL_FOLDERS, guardedName } from "./engine-records.mjs";
+import { PAIRINGS_DIR, PRICE_FILES, RECORD_FILES, RECORD_FOLDERS, REFERENCES_DIR, REFERENCE_SUFFIX, RENDER_CACHES, RENDER_DIR, RENTAL_FILES, RENTAL_FOLDERS, REVIEWS_DIR, guardedName, isThreadName, isThreadPlace } from "./engine-records.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
 import { foldsCaseAt, realPathOf, rendersNamedIn } from "./file-place.mjs";
 import { Lost, Silent, askOf, isSilent, threads } from "./look-threads.mjs";
@@ -415,8 +415,9 @@ async function walked(base, project, disk) {
       if (there.has(parts[0]) || linked) say(level, record, path.join(place, ...parts), await disk.resolve(real, parts), more);
     };
     /** The files of a folder that `is` says are guarded: those there, and, by the folder, one that would be made there. */
-    const lookIn = async (record, parts, is) => {
-      if (!there.has(parts[0])) return;
+    const lookIn = async (record, parts, is, { made = false } = {}) => {
+      // With `made`, in a level kept elsewhere also a folder that is not there: where it would be made is no place of a level by its own path.
+      if (!there.has(parts[0]) && !(made && linked)) return;
       const folder = await disk.resolve(real, parts);
       say(level, record, path.join(place, ...parts), folder, { holds: is });
       if (folder.kind !== "folder") return;
@@ -437,6 +438,7 @@ async function walked(base, project, disk) {
     }
     for (const [record, parts] of FOLDERS) await look(record, parts, { folder: true });
     await lookIn("reference-picture", [REFERENCES_DIR], (each) => guardedName(each).endsWith(REFERENCE_SUFFIX));
+    if (isUnit(level) || film) await lookIn("review-thread", [REVIEWS_DIR], isThreadName, { made: true });
     if (there.has("templates") && kind === "series") {
       const templates = await disk.resolve(real, ["templates"]);
       if (linked || templates.linked) {
@@ -752,11 +754,12 @@ function ofNewLevel(kind, [level, ...parts]) {
   if (level === undefined || !isLevelName(level)) return null;
   if (parts.length === 1 && parts[0] === SETTINGS) return "settings";
   if (INNER[kind] && parts.length > 2 && parts[0] === INNER[kind].container) return ofNewLevel(INNER[kind].kind, parts.slice(1));
+  if (kind !== "series" && parts.length === 2 && parts[0] === REVIEWS_DIR && isThreadName(parts[1])) return "review-thread";
   return (kind === "scene" || kind === "shot") && parts.length === 2 && parts[0] === CUT_RECORD[0] && parts[1] === CUT_RECORD[1] ? "cut-record" : null;
 }
 
 /** What of the guarded names is not the engine's: a person's, held to the agent alone. */
-const A_PERSONS = new Set(["settings", "cut-record", "reference-picture", "prices"]);
+const A_PERSONS = new Set(["settings", "cut-record", "reference-picture", "prices", "review-thread"]);
 export const isPersons = (record) => A_PERSONS.has(record);
 
 /** Whether a level's settings are read from the file at `real`, by whatever name: a move is judged by what they say. */
@@ -820,7 +823,8 @@ export function madeAt(library, real) {
   const { disk } = library;
   const made = wide(real);
   for (const { level, at } of marksOf(library)) if (at.some((mark) => made === mark || made.startsWith(mark + path.sep))) return { mark: level };
-  if (REFERENCE_NAMES.has(guardedName(path.basename(real))) && library.lost.some((folder) => disk.holds(folder, real))) return { lost: true };
+  const isThread = isThreadName(path.basename(real)) && guardedName(path.basename(path.dirname(real))) === REVIEWS_DIR;
+  if ((isThread || REFERENCE_NAMES.has(guardedName(path.basename(real)))) && library.lost.some((folder) => disk.holds(folder, real))) return { lost: true };
   return null;
 }
 
@@ -834,7 +838,7 @@ const COUNTED_NAMES = new Set([SETTINGS, CUT_RECORD.at(-1)]);
 /** Whether what is made at `place` is nothing to anything guarded in the library as `library` has it: no guarded name, no settings, and nothing that makes a level or a person's file of what is not one. `{ quiet: place }` is a settings file made with its unit, which sets nothing: it counts only where a link has it read. */
 export const isUntouchedBy = (library, place) => {
   const at = place.quiet ?? place;
-  return guardedAt(library, at).length === 0 && madeAt(library, at) === null && (at !== place || !COUNTED_NAMES.has(guardedName(path.basename(at)))) && !isReferencePicture(at);
+  return guardedAt(library, at).length === 0 && madeAt(library, at) === null && (at !== place || !COUNTED_NAMES.has(guardedName(path.basename(at)))) && !isReferencePicture(at) && !isThreadPlace(path.relative(library.root, at).split(path.sep), true);
 };
 
 const isReferencePicture = (place) => guardedName(path.basename(place)).endsWith(REFERENCE_SUFFIX);
@@ -856,6 +860,7 @@ async function heldIn(library, level) {
     return at.kind === "folder" ? disk.names(at.real) : [];
   };
   if ((await list([REFERENCES_DIR])).some((name) => guardedName(name).endsWith(REFERENCE_SUFFIX))) return "reference-picture";
+  if ((isUnit(level) || level.kind === "film") && (await list([REVIEWS_DIR])).some(isThreadName)) return "review-thread";
   if (level.kind === "series") {
     for (const id of await list(["templates"])) {
       if ((await list(["templates", id, "references"])).some((name) => guardedName(name).endsWith(".json"))) return "reference";
