@@ -34,6 +34,10 @@ supplies only the content. This is the `spec` stage of the
 2. **Read the release**: `templates/<id>/<version>/FORMAT.md` is the
    standard and the procedure; `episode-spec.schema.json` says the type and
    the limits of every field. Read both before writing anything.
+   Read `pva_approach { channel, series, episode }` too: how the person means this
+   episode to be made, its own parts or its series'. It chooses among what the
+   release leaves open, and never against what the release fixes: say where the
+   two disagree.
 3. **Fill every placeholder** the tool listed (`$.data["title"]`, …) with a
    value of the type the schema asks: a number where it says number, an
    array of objects where it says array. `__FILL__` can stand for any value,
