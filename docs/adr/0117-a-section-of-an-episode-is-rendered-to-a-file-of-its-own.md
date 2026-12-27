@@ -178,11 +178,13 @@ that render still is what the shot would give. A section had neither.
 - Until the engine reads an episode's cut, `citedByCut` is null, which says that
   it is not known; an episode has no cut before that. One function counts them
   (`citedByCut` in the contracts' `unit-space.mjs`), and nothing else changes.
-- The sections have a cache of their own because pieces drawn apart count their
-  time otherwise, and the episode's render does not even them before it joins
-  them (issue #416). Once it does, the two caches can be one, and the sections'
-  join, one function in `section-draw.ts`, can be the render's.
-
+- The sections have a cache of their own beside the render's. Pieces drawn apart
+  count their time otherwise; the episode's render evens them as it joins them
+  (ADR-0034's amendment), so the two caches can become one, and the sections'
+  join, one function in `section-draw.ts`, the render's.
+- A change to the code that joins and encodes segments, and draws none, has them
+  drawn again once, for the next section that is rendered as for the next episode:
+  time on this machine, and no money. The files that are there stay current.
 - An item under several sections, such as a progress bar over the whole episode,
   is under each of them: a section that changes its length changes that item's
   clock, and all it is under turn stale unless its kit says what a stretch reads.

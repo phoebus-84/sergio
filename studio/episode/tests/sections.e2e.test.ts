@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { renderEpisode, writeEditTimeline } from "../src/episode-render.js";
 import { readSections, renderSections } from "../src/sections.js";
@@ -74,5 +74,13 @@ describe.skipIf(!enabled)("the sections of an episode, rendered", () => {
       }
     }
     expect(readFileSync(join(dir, "output", "current.json"), "utf-8")).toContain(whole.renderId);
+    // The episode rendered again, from its segments: none is drawn, and it is the same video.
+    const drawn = () => Object.fromEntries(cache().map((name) => [name, statSync(join(dir, ".cache", "remotion", "segments", name)).mtimeMs]));
+    const before = drawn();
+    rmSync(join(dir, ".cache", "remotion", "video"), { recursive: true });
+    const again = await renderEpisode(dir, { episodeRef: REF });
+    expect(drawn()).toEqual(before);
+    const video = (file: string) => createHash("sha256").update(ffmpeg("-i", file, "-map", "0:v:0", "-c", "copy", "-f", "h264", "-")).digest("hex");
+    expect(video(again.outputPath)).toBe(video(whole.outputPath));
   }, 300_000);
 });
