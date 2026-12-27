@@ -12,6 +12,7 @@
  * The tests use a mock ExtensionAPI to avoid depending on a live Pi runtime.
  */
 
+import { readFileSync } from "node:fs";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // We import the extension factory and its exported types.
@@ -20,6 +21,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import createExtension from "../extensions/index.js";
 import type { PvaVersionResult, PvaDiagnostics } from "../extensions/index.js";
 import { INTEGRATIONS } from "../src/integrations.generated.js";
+import { servicesAreNobody } from "./fixtures/nobody.js";
+
+servicesAreNobody();
 
 // ---------------------------------------------------------------------------
 // Minimal mock of ExtensionAPI + ExtensionContext
@@ -361,6 +365,12 @@ describe("extensions/index.ts — lifecycle handlers", () => {
   beforeEach(() => {
     mockPi = createMockPi();
     createExtension(mockPi as unknown as Parameters<typeof createExtension>[0]);
+  });
+
+  it("has each tool named where a person reads what the agent can call", () => {
+    const page = readFileSync(new URL("../../../docs/running.md", import.meta.url), "utf-8");
+    const unsaid = mockPi.tools.map(({ name }) => name).filter((name) => !new RegExp(`${name}(?![a-z0-9_])`).test(page));
+    expect(unsaid, "say what each is for in docs/running.md, Tools the agent can call").toEqual([]);
   });
 
   it("registers session_start handler", () => {

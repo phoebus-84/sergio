@@ -187,7 +187,7 @@ const TitleScene: React.FC<{spec: InfographicSpec; scene: InfographicScene}> = (
   return <>
     <div style={{position: 'absolute', inset: '170px 110px 120px 110px', display: 'grid', gridTemplateColumns: '1.45fr 0.55fr', alignItems: 'center', gap: 80}}>
       <div>
-        <div style={{fontFamily: mono, fontSize: 23, color: spec.palette.accent, letterSpacing: 5, marginBottom: 30}}>{scene.eyebrow?.toUpperCase() ?? 'NO-CODE CRYPTOGRAPHY'}</div>
+        {scene.eyebrow !== undefined ? <div style={{fontFamily: mono, fontSize: 23, color: spec.palette.accent, letterSpacing: 5, marginBottom: 30}}>{scene.eyebrow.toUpperCase()}</div> : null}
         <div style={{fontSize: 146, lineHeight: 0.84, fontWeight: 900, letterSpacing: -9, transform: `scale(${0.85 + pop * 0.15})`, transformOrigin: 'left center'}}>
           {splitTitle.map((line, i) => (
             <div key={i} style={{color: i === splitTitle.length - 1 ? spec.palette.accent : undefined}}>{line}</div>
@@ -209,22 +209,23 @@ const ComparisonScene: React.FC<{spec: InfographicSpec; scene: InfographicScene}
   const midpoint = Math.ceil(scene.items.length / 2);
   const sideA = scene.items.slice(0, midpoint);
   const sideB = scene.items.slice(midpoint);
-  const labelA = sideA[0]?.tag ?? 'THEIRS';
-  const labelB = sideB[0]?.tag ?? 'OURS';
+  const labelA = scene.badges?.[0] ?? sideA[0]?.tag;
+  const labelB = scene.badges?.[1] ?? sideB[0]?.tag;
+  const [headA, headB] = scene.columns ?? ['BEFORE', 'AFTER'];
   return <div style={{position: 'absolute', inset: '130px 90px 100px'}}>
     <Heading scene={scene} accent={spec.palette.accent}/>
     <div style={{display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 28, marginTop: 45, transform: `scaleX(${split})`}}>
       <div style={{borderRadius: 26, padding: 30, background: '#151323', border: `1px solid ${spec.palette.muted}55`}}>
         <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 22}}>
-          <span style={{fontFamily: mono, fontSize: 20, color: spec.palette.muted}}>BEFORE / RENTED</span>
-          <span style={{fontSize: 15, border: `1px solid ${spec.palette.muted}`, borderRadius: 20, padding: '7px 12px', color: spec.palette.muted}}>{labelA}</span>
+          <span style={{fontFamily: mono, fontSize: 20, color: spec.palette.muted}}>{headA}</span>
+          {labelA === undefined ? null : <span style={{fontSize: 15, border: `1px solid ${spec.palette.muted}`, borderRadius: 20, padding: '7px 12px', color: spec.palette.muted}}>{labelA}</span>}
         </div>
         <div style={{display: 'grid', gap: 15}}>{sideA.map((item, i) => <ItemCard key={item.label} item={item} spec={spec} index={i} compact/>)}</div>
       </div>
       <div style={{borderRadius: 26, padding: 30, background: `${spec.palette.primary}20`, border: `1px solid ${spec.palette.accent}99`, boxShadow: `0 0 70px ${spec.palette.primary}22`}}>
         <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 22}}>
-          <span style={{fontFamily: mono, fontSize: 20, color: spec.palette.accent}}>AFTER / ZENROOM</span>
-          <span style={{fontSize: 15, border: `1px solid ${spec.palette.accent}`, borderRadius: 20, padding: '7px 12px', color: spec.palette.accent}}>{labelB}</span>
+          <span style={{fontFamily: mono, fontSize: 20, color: spec.palette.accent}}>{headB}</span>
+          {labelB === undefined ? null : <span style={{fontSize: 15, border: `1px solid ${spec.palette.accent}`, borderRadius: 20, padding: '7px 12px', color: spec.palette.accent}}>{labelB}</span>}
         </div>
         <div style={{display: 'grid', gap: 15}}>{sideB.map((item, i) => <ItemCard key={item.label} item={item} spec={spec} index={i + midpoint} compact/>)}</div>
       </div>
@@ -249,9 +250,9 @@ const OrbitScene: React.FC<{spec: InfographicSpec; scene: InfographicScene}> = (
         return <line key={i} x1={cx - 60} y1={cy - 75} x2={x} y2={y} stroke={`${spec.palette.primary}55`} strokeWidth="2"/>;
       })}
     </svg>
-    <div style={{position: 'absolute', width: 260, height: 150, borderRadius: 26, left: cx - 130 - 60, top: cy - 75, transform: 'translateY(-50%)', background: spec.palette.accent, color: spec.palette.ink, display: 'grid', placeItems: 'center', boxShadow: `0 0 80px ${spec.palette.accent}55`}}>
-      <div style={{textAlign: 'center'}}><div style={{fontFamily: mono, fontSize: 43, fontWeight: 900}}>zenroom</div><div style={{fontFamily: mono, fontSize: 18}}>crypto VM</div></div>
-    </div>
+    {scene.center ? <div style={{position: 'absolute', width: 260, height: 150, borderRadius: 26, left: cx - 130 - 60, top: cy - 75, transform: 'translateY(-50%)', background: spec.palette.accent, color: spec.palette.ink, display: 'grid', placeItems: 'center', boxShadow: `0 0 80px ${spec.palette.accent}55`}}>
+      <div style={{textAlign: 'center'}}><div style={{fontFamily: mono, fontSize: 43, fontWeight: 900}}>{scene.center.title}</div>{scene.center.subtitle ? <div style={{fontFamily: mono, fontSize: 18}}>{scene.center.subtitle}</div> : null}</div>
+    </div> : null}
     {scene.items.map((item, i) => {
       const angle = (Math.PI * 2 * i / scene.items.length) - Math.PI / 2;
       const x = cx - 60 + Math.cos(angle) * radiusX;
@@ -265,20 +266,24 @@ const OrbitScene: React.FC<{spec: InfographicSpec; scene: InfographicScene}> = (
   </div>;
 };
 
+/** An item's label as it is typed: after the program's name, when the scene names one. */
+const asTyped = (command: InfographicScene['command'], label: string) => (command ? `${command.name} ${label}` : label);
+
 const CommandsScene: React.FC<{spec: InfographicSpec; scene: InfographicScene}> = ({spec, scene}) => {
   const frame = useCurrentFrame();
   const active = Math.floor(frame / 90) % Math.max(scene.items.length, 1);
+  const command = scene.command;
   return <div style={{position: 'absolute', inset: '125px 80px 95px'}}>
     <Heading scene={scene} accent={spec.palette.accent}/>
     <div style={{display: 'grid', gridTemplateColumns: '1.05fr 0.95fr', gap: 34, marginTop: 44, height: 570}}>
       <div style={{border: `1px solid ${spec.palette.primary}99`, background: '#09090d', borderRadius: 24, overflow: 'hidden', boxShadow: '0 25px 80px #0008'}}>
         <div style={{height: 54, background: '#171620', display: 'flex', alignItems: 'center', padding: '0 22px', gap: 10}}>
           {[spec.palette.accent, spec.palette.secondary, spec.palette.primary].map((c) => <div key={c} style={{width: 13, height: 13, background: c, borderRadius: '50%'}}/>)}
-          <span style={{fontFamily: mono, color: '#777587', marginLeft: 14}}>~/crypto — zenroom</span>
+          <span style={{fontFamily: mono, color: '#777587', marginLeft: 14}}>{command?.window ?? command?.name}</span>
         </div>
         <div style={{padding: 34, fontFamily: mono, fontSize: 25, lineHeight: 1.7}}>
-          <div><span style={{color: spec.palette.accent}}>λ</span> zenroom <span style={{color: spec.palette.muted}}>-z</span></div>
-          <div style={{color: '#777587', margin: '12px 0 18px'}}>usage: zenroom [-k keys] [-a data] -z contract.zen</div>
+          {command ? <div><span style={{color: spec.palette.accent}}>λ</span> {command.name} <span style={{color: spec.palette.muted}}>{command.args}</span></div> : null}
+          {command?.usage ? <div style={{color: '#777587', margin: '12px 0 18px'}}>{command.usage}</div> : null}
           {scene.items.map((item, i) => <div key={item.label} style={{display: 'grid', gridTemplateColumns: '155px 1fr', color: i === active ? spec.palette.paper : '#777587', background: i === active ? `${spec.palette.primary}55` : 'transparent', padding: '4px 12px', borderRadius: 8}}>
             <span style={{color: i === active ? spec.palette.accent : spec.palette.muted}}>{item.label}</span><span>{item.detail}</span>
           </div>)}
@@ -286,9 +291,9 @@ const CommandsScene: React.FC<{spec: InfographicSpec; scene: InfographicScene}> 
         </div>
       </div>
       <div style={{display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 18}}>
-        <div style={{fontFamily: mono, fontSize: 18, color: spec.palette.muted}}>DISPATCH MODEL</div>
+        <div style={{fontFamily: mono, fontSize: 18, color: spec.palette.muted}}>{command?.heading ?? 'COMMANDS'}</div>
         {scene.items.slice(0, 5).map((item, i) => <div key={item.label} style={{borderRadius: 15, background: i === active ? spec.palette.accent : `${spec.palette.primary}25`, color: i === active ? spec.palette.ink : spec.palette.paper, border: `1px solid ${i === active ? spec.palette.accent : `${spec.palette.primary}77`}`, padding: '20px 24px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', transform: `translateX(${i === active ? -14 : 0}px)`}}>
-          <span style={{fontFamily: mono, fontSize: 24, fontWeight: 800}}>zenroom {item.label}</span><span style={{fontFamily: mono, fontSize: 20}}>→ {item.tag}</span>
+          <span style={{fontFamily: mono, fontSize: 24, fontWeight: 800}}>{asTyped(command, item.label)}</span><span style={{fontFamily: mono, fontSize: 20}}>→ {item.tag}</span>
         </div>)}
         {scene.metric ? <div style={{marginTop: 12, display: 'flex', alignItems: 'baseline', gap: 16}}><span style={{fontSize: 64, fontWeight: 900, color: spec.palette.accent}}>{scene.metric.value}</span><span style={{fontSize: 20, color: spec.palette.muted}}>{scene.metric.label}</span></div> : null}
       </div>
@@ -336,7 +341,7 @@ const TimelineScene: React.FC<{spec: InfographicSpec; scene: InfographicScene}> 
         </div>)}
       </div>
     </div>
-    <div style={{position: 'absolute', left: 180, right: 180, bottom: 65, border: `1px solid ${spec.palette.primary}77`, background: '#09090dcc', borderRadius: 18, padding: '22px 30px', fontFamily: mono, fontSize: 22, display: 'flex', justifyContent: 'space-between'}}><span><span style={{color: spec.palette.accent}}>λ</span> zenroom {scene.items[active]?.label.toLowerCase()}</span><span style={{color: spec.palette.muted}}>{scene.items[active]?.tag}</span></div>
+    <div style={{position: 'absolute', left: 180, right: 180, bottom: 65, border: `1px solid ${spec.palette.primary}77`, background: '#09090dcc', borderRadius: 18, padding: '22px 30px', fontFamily: mono, fontSize: 22, display: 'flex', justifyContent: 'space-between'}}><span><span style={{color: spec.palette.accent}}>λ</span> {asTyped(scene.command, scene.items[active]?.label.toLowerCase() ?? '')}</span><span style={{color: spec.palette.muted}}>{scene.items[active]?.tag}</span></div>
   </div>;
 };
 

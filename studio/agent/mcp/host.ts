@@ -12,6 +12,7 @@
 // ---------------------------------------------------------------------------
 
 import type { Apart } from "../src/apart.js";
+import { refusalCarried } from "../src/coded-refusal.js";
 import { withRunContext, type RunContext } from "../src/run-context.js";
 
 export type NoticeLevel = "info" | "warning" | "error";
@@ -174,9 +175,11 @@ export async function runHostedTool(
     const result = await (options.context ? withRunContext(options.context, execute) : execute());
     return { ...result, isError: Boolean(result.isError) };
   } catch (err) {
+    const refusal = refusalCarried(err);
     return {
       content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }],
       isError: true,
+      ...(refusal ? { details: refusal } : {}),
       thrown: err,
     };
   }

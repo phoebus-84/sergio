@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { falWork, wan22TurboImageToVideo } from "@av/fal-media";
 import type { Integration, PaidOutcome, Spend, UnitServices, UnitToolCall } from "@av/integration";
 import { fakeUnitCall } from "@av/integration/testing";
 import type { Money, SpendCall } from "@studio/contracts/src/budget.mjs";
@@ -206,6 +207,54 @@ describe("services.keys", () => {
     await expect(keys.get("OTHER_KEY")).rejects.toThrow(/^OTHER_KEY env var not set$/);
     setEnv("OTHER_KEY", "in-the-environment");
     expect(await keys.get("OTHER_KEY")).toBe("in-the-environment");
+  });
+});
+
+describe("a tool made from its profile (falWork), with the studio's services", () => {
+  const work = falWork(wan22TurboImageToVideo, { capability: "video.generate", folder: "assets/video/made" });
+  const tool = {
+    name: "pva_made", label: "Made", description: "Makes.", unit: "budgeted" as const, parameters: work.parameters, price: work.price,
+    modelRoles: { asks: { "from the picture": { role: "clip-from-first-frame", files: { imagePath: "first-frame" } } } },
+    execute: (params: Record<string, unknown>, call: UnitToolCall) => work.make("from the picture", params, call),
+  };
+  let posts: string[];
+  let made: { execute(id: string, params: unknown): Promise<unknown> };
+  const generate = (name: string) => made.execute("c", { channel: CHANNEL, series: SERIES, episode: EPISODE, name, prompt: "x", imagePath: "assets/crops/fuoco.png" });
+
+  beforeEach(() => {
+    posts = [];
+    budget(1_000_000);
+    setEnv("FAL_KEY", "fal-key-for-tests");
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { method?: string }) => {
+      if (url.includes("/storage/upload/initiate")) return Response.json({ upload_url: "https://up.example/put", file_url: "https://cdn.example/in.png" });
+      if (url === "https://up.example/put") return new Response("");
+      if (url === QUEUE && init?.method === "POST") {
+        posts.push(url);
+        return Response.json({ request_id: "req-1", status_url: `${QUEUE}/requests/req-1/status`, response_url: `${QUEUE}/requests/req-1` });
+      }
+      if (url.endsWith("/status")) return Response.json({ status: "COMPLETED", cost: { amount: 0.03, currency: "USD" } });
+      if (url.endsWith("/requests/req-1")) return Response.json({ video: { url: "https://cdn.example/out.mp4", content_type: "video/mp4" } });
+      if (url === "https://cdn.example/out.mp4") return new Response(Buffer.from("\0\0\0\x18ftypisom a clip", "latin1"));
+      throw new Error(`unexpected fetch ${url}`);
+    }));
+    registerIntegrations({ registerTool: (t: never) => { made = t; } } as never, [{ id: "made", version: "0.1.0", keys: ["FAL_KEY"], tools: [tool] }], { libraryRoot: () => root });
+  });
+
+  it("is settled at what fal says it charged, and not at the estimate", async () => {
+    await generate("one");
+    const [reserved, settled] = journal().filter((e) => e.type.startsWith("spend-"));
+    expect(reserved!.data).toMatchObject({ estimate: { currency: "USD", micros: 100_000 } });
+    expect(settled).toMatchObject({ type: "spend-settled", data: { basis: "provider", cost: { currency: "USD", micros: 30_000 } } });
+  });
+
+  it("is paid once for one name: of two calls at once the second is refused, with nothing sent or reserved for it", async () => {
+    const both = await Promise.allSettled([generate("one"), generate("one")]);
+    expect(both.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(String((both.find(({ status }) => status === "rejected") as PromiseRejectedResult).reason)).toMatch(/is being made by another call/);
+    expect(posts).toHaveLength(1);
+    expect(journal().filter((e) => e.type === "spend-reserved")).toHaveLength(1);
+    await expect(generate("one")).rejects.toThrow(/already exists/);
+    expect(posts).toHaveLength(1);
   });
 });
 

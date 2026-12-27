@@ -1,6 +1,7 @@
 // Two-pass EBU R128 loudness with FFmpeg's loudnorm: measure, then apply with
 // the measured values (linear), copying the video stream.
 
+import {ffmpegOf} from '@av/media-input/programs';
 import {spawn} from 'node:child_process';
 import {setPriority} from 'node:os';
 
@@ -55,7 +56,7 @@ async function measure(ffmpeg: string, file: string, base: string): Promise<{i: 
 }
 
 export async function normalizeLoudness(
-  input: string, output: string, target: LoudnessTarget, ffmpeg = process.env.FFMPEG_PATH || 'ffmpeg',
+  input: string, output: string, target: LoudnessTarget, ffmpeg = ffmpegOf(),
 ): Promise<LoudnessResult> {
   const base = `I=${target.integrated}:TP=${target.truePeak}:LRA=${target.range}`;
   const measured = report(await run(ffmpeg, ['-hide_banner', '-i', input, '-af', `loudnorm=${base}:print_format=json`, '-f', 'null', '-']));

@@ -2,6 +2,7 @@
 // (ADR-0091), and pva_list_models lists them, a library's and a channel's own
 // workflows among them. No provider is asked: any request out fails the test.
 
+import table from "./fixtures/model-roles.json" with { type: "json" };
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -221,9 +222,11 @@ describe("the kinds of work", () => {
 
   it("are in the tool's text: what each model fits, and how many fit each", async () => {
     const { text, details } = await call({ role: "model-from-picture" });
-    expect(details.models).toHaveLength(1);
+    // As many as the table of fixtures/model-roles.json says: one more is a line there, and none here.
+    const fit = Object.values(table).filter((roles) => (roles as string[]).includes("model-from-picture")).length;
+    expect(details.models).toHaveLength(fit);
     expect(text).toContain("fits: model-from-picture");
-    expect(text).toMatch(/- model-from-picture: .* 1 of these fit\. Asked by pva_generate_model\./);
+    expect(text).toMatch(new RegExp(`- model-from-picture: .* ${fit} of these fit\\. Asked by .*pva_generate_model\\b`));
   });
 });
 

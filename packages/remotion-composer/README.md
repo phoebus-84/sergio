@@ -107,7 +107,7 @@ const result = await renderTimeline({
 
 Failures throw `ComposerError` with a `code` (`invalid-timeline`,
 `unknown-kit`, `bad-props`, `wrong-profile`, `missing-asset`, `hash-mismatch`,
-`render-failed`, `loudness-failed`, `bad-sheet`, `sheet-failed`) and, for
+`render-failed`, `loudness-failed`, `bad-sheet`, `sheet-failed`, `no-browser`) and, for
 validation, `problems` with JSON paths.
 
 ### Render audit
@@ -251,3 +251,8 @@ be written, or the folder `SERGIO_BROWSER_DIR` names), whatever folder it is sta
 draws in that one: a browser in the folder a render starts in, or in one above
 it, is not used. `npm run browser --workspace @av/remotion-composer` fetches it
 beforehand and prints where it is.
+
+Where there is none to draw with, whatever draws throws a `NoBrowserError`: `code: "no-browser"`, a `message` that says what to
+do in one sentence and names no folder, and `details.why`: `not-fetched` (it could not be downloaded, and may be next time),
+`not-writable` (no folder can keep it) or `does-not-start` (it is there, and the machine lacks what Chrome needs). Its `cause`
+says where it was looked for, and what the system answered. Nothing is wrong with the timeline then.

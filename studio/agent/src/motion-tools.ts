@@ -25,20 +25,21 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
+import { probe } from "@av/blender";
 import { sampleClip } from "@av/blender/clip-sample";
 import {
-  createFalClient, FalHttpError, FalValidationError, HUNYUAN_MOTION, hunyuanMotion,
+  createFalClient, madeNothing, HUNYUAN_MOTION, hunyuanMotion,
   HYPER3D_CLIP_CATEGORIES, HYPER3D_CLIPS_ENDPOINT, readStockClips, type Hyper3dClipCategory, type StockClip,
 } from "@av/fal-media";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { fetchOwed } from "./paid-work.js";
 import { resolveConfig } from "./config.js";
 import { FACINGS, type Facing } from "./glb.js";
-import { retargetClip, type RetargetReport } from "./retarget.js";
+import { holdTwoLegged, retargetClip, type RetargetReport } from "./retarget.js";
 import { examineRig } from "./rig-exam.js";
 import { RIG_SHEET_TOOL } from "./rig-sheet-tools.js";
 import { falCall, paidCall, providerCost, type PaidPrice } from "./spend.js";
-import { guardEpisodePath, writePlace, writePlaceSync } from "./trust-guards.js";
+import { guardEpisodePath, readCheckedFile, writePlace, writePlaceSync } from "./trust-guards.js";
 import { runBy } from "./run-context.js";
 import { jsonText, putInUnit } from "./unit-writes.js";
 import { modelFor, notHere, unitOf, type Chosen } from "./model-choice.js";
@@ -311,6 +312,16 @@ export function registerMotionTools(pi: ExtensionAPI): void {
       await writePlace(LIBRARY_ROOT, dir, join(motionDir, `${params.name}.provenance.json`));
       clipPlaces(LIBRARY_ROOT, dir, rigFull, params.name);
       if (existsSync(motionFull) && !params.overwrite) throw new Error(`assets/motion/${params.name}.fbx already exists: pick another name, or pass overwrite: true`);
+      // So is what the motion is of no use without: a rig it can be put on, and the Blender that puts it there.
+      try {
+        holdTwoLegged(await readCheckedFile(dir, rigFull), params.faces);
+      } catch (error) {
+        throw new Error(`no motion can be put on ${params.rigPath}, so none was asked for and nothing was spent: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+      }
+      const blender = probe();
+      if (!blender.available) {
+        throw new Error(`the motion is put on the rig by Blender, here, and it cannot be used: ${blender.detail}. No motion was asked for and nothing was spent. Install Blender 4.2–4.x or 5.2.x, or name it in BLENDER_BIN`);
+      }
       const config = await resolveConfig();
       if (!config.falKeyRef) throw notHere(LIBRARY_ROOT, chosen, "FAL_KEY env var not set", unitOf(params));
 
@@ -348,7 +359,7 @@ export function registerMotionTools(pi: ExtensionAPI): void {
               return { value: made, cost: providerCost(made.cost), providerRequestId: made.providerRequestId };
             } catch (e) {
               // Refused before it ran: nothing was made. Anything else may have been billed and stays reserved.
-              if (e instanceof FalValidationError || (e instanceof FalHttpError && e.status >= 400 && e.status < 500 && e.status !== 429)) spend.refused();
+              if (madeNothing(e)) spend.refused();
               throw e;
             }
           },

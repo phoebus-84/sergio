@@ -39,7 +39,7 @@ levels are named.
   what reads or writes a history asks `historyPath`. One function appends to
   these journals; it makes the place from the reference it writes in the line,
   so a line cannot name another, and takes four kinds: `file-changed`,
-  `step-undone`, `step-dropped`, `space-freed`.
+  `step-undone`, `step-dropped`, `step-finished`, `space-freed`.
 - **A file belongs to the deepest level that holds it**, whichever route or tool
   names it, as its kept versions already did. An episode's file named through its
   series' or its channel's route stays in no journal, as it was: the episode's

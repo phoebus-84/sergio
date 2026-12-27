@@ -6,7 +6,7 @@ export { provenBy } from "./pairings.js";
 export { stalenessOf } from "./staleness-report.js";
 export type { StalenessSummary } from "./staleness-report.js";
 export type {
-  EpisodeRef, DispatchContext, StageDispatcher, BudgetGuard, Reservation, ReviewGate, ReviewGateState, ReviewVerdict, ReviewContext,
+  EpisodeRef, DispatchContext, StageDispatcher, BudgetGuard, BudgetRefusal, Reservation, ReviewGate, ReviewGateState, ReviewVerdict, ReviewContext,
   OutcomeStatus, StageOutcome, StageStatusReport, StageState, StageReasonCode, ClaimKind, StageAcceptance, EpisodeStatus,
   ExecutionError, ExecutionServiceOptions, Principal, ReviewInput, StageEvidence, StageEvidenceVerdict, StageReviewReport,
   TakeSummary, TakeDriftEntry, SelectInput, CandidateReport, StageTakesReport, EpisodeTakes, ClaimOptions,

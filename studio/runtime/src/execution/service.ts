@@ -50,7 +50,7 @@ import { propagate } from "../staleness/index.js";
 import type {
   EpisodeRef, EpisodeStatus, ExecutionError, ExecutionServiceOptions, StageStatusReport,
   StageState, CompleteInput, DispatchContext, StageOutcome, ReviewVerdict, ReviewInput, Principal, ReviewContext,
-  OutcomeStatus, SelectInput, EpisodeTakes, StageTakesReport, StageReasonCode, ClaimKind, ClaimOptions,
+  OutcomeStatus, SelectInput, EpisodeTakes, StageTakesReport, StageReasonCode, BudgetRefusal, ClaimKind, ClaimOptions,
   StageAcceptance, StageEvidenceVerdict, StageReviewReport,
 } from "./types.js";
 
@@ -166,6 +166,10 @@ function noBudgetGuardRefusal(stageId: string): string {
 function budgetRefusal(stageId: string, message: string): string {
   return `budget refused "${stageId}": ${message}`;
 }
+
+/** The guard's refusal as an answer carries it, its sentence apart: undefined for one by a code an answer has no word for. */
+const budgetRefusalSaid = ({ code, level, file }: Omit<BudgetRefusal, "code"> & { code: string }): BudgetRefusal | undefined =>
+  (code === "BUDGET_EXHAUSTED" || code === "BUDGET_UNREADABLE" ? { code, ...(level ? { level } : {}), ...(file ? { file } : {}) } : undefined);
 
 /** The refusal a stage at its retry limit earns — the same sentence from `claim` and `status`. */
 function retryLimitRefusal(stageId: string, failures: number, limit: number): string {
@@ -354,7 +358,7 @@ export class ExecutionService {
       const report = reports[i]!;
       const review = events.ok
         ? await this.reviewOfFiles(ref, stage, stages.map((s) => s.definition.id), episodeDir, paths, events.value)
-        : { state: "invalid" as const, files: [], reason: events.error.message };
+        : { state: "invalid" as const, files: [], reason: events.error.message, reasonCode: "journal-unreadable" as const };
       report.review = review;
       // Nobody asked and nobody decided: its files alone complete it.
       if (sentBack || review.state !== "unreviewed") report.acceptance = acceptedNow(stage, sentBack);
@@ -426,18 +430,18 @@ export class ExecutionService {
       ...(record.origin ? { origin: record.origin } : {}),
       ...(record.note ? { note: record.note } : {}),
     };
-    if (gate.state === "unverifiable") return { state: "unverifiable", ...said, reason: `has a decision that cannot be verified: ${gate.reason}` };
+    if (gate.state === "unverifiable") return { state: "unverifiable", ...said, reason: `has a decision that cannot be verified: ${gate.reason}`, reasonCode: gate.code!, detail: gate.reason! };
     // A decision is about the bytes it was made on: one that is what it says
     // it is, on other bytes, is told from one that never held.
     const made = new Map((record.binding?.outputs ?? []).map((o) => [o.path, o.sha256]));
     const same = !unread && made.size === now.length && now.every((o) => made.get(o.path) === o.sha256);
     const genuine = record.origin !== "human" || (key !== null && verifyReceipt(record, key) && record.episode === episodeSlug(ref));
     if (!same && genuine) {
-      return { state: "changed", ...said, reason: `changed since it was ${record.decision === "rejected" ? "sent back" : "approved"}: it is to be read again` };
+      return { state: "changed", ...said, reason: `changed since it was ${record.decision === "rejected" ? "sent back" : "approved"}: it is to be read again`, reasonCode: "files-changed" };
     }
-    if (gate.state === "invalidated") return { state: "invalid", ...said, reason: `has a decision that does not hold: ${gate.reason}` };
+    if (gate.state === "invalidated") return { state: "invalid", ...said, reason: `has a decision that does not hold: ${gate.reason}`, reasonCode: gate.code!, detail: gate.reason! };
     if (gate.state === "approved" && !(REVIEW_SATISFIED_BY[stage.definition.gates.review] ?? []).includes(gate.origin ?? "agent")) {
-      return { state: "invalid", ...said, reason: `requires ${stage.definition.gates.review} review, and the approval on record is from ${gate.origin ?? "agent"}` };
+      return { state: "invalid", ...said, reason: `requires ${stage.definition.gates.review} review, and the approval on record is from ${gate.origin ?? "agent"}`, reasonCode: "reviewer" };
     }
     return { state: gate.state, ...said };
   }
@@ -595,11 +599,13 @@ export class ExecutionService {
     // polled status mints nothing by asking.
     const budgetRefusalOf = async (
       stage: ResolvedStage, attemptNumber: number,
-    ): Promise<{ reason: string; code: StageReasonCode } | null> => {
+    ): Promise<{ reason: string; code: StageReasonCode; budget?: BudgetRefusal } | null> => {
       if (!this.options.budget) return { reason: noBudgetGuardRefusal(stage.definition.id), code: "budget" };
       try {
         const permitted = await this.options.budget.maySpend(stage, { episodeDir, ref, attemptNumber, log: () => {} });
-        return permitted.ok ? null : { reason: budgetRefusal(stage.definition.id, permitted.error.message), code: "budget" };
+        if (permitted.ok) return null;
+        const said = budgetRefusalSaid(permitted.error);
+        return { reason: budgetRefusal(stage.definition.id, permitted.error.message), code: "budget", ...(said ? { budget: said } : {}) };
       } catch (e) {
         return { reason: budgetRefusal(stage.definition.id, e instanceof Error ? e.message : String(e)), code: "budget" };
       }
@@ -620,6 +626,7 @@ export class ExecutionService {
       // described by what the journal already recorded.
       let stateReason: string | null = null;
       let stateReasonCode: StageReasonCode | null = null;
+      let refusedBudget: BudgetRefusal | undefined;
       if (instance.status === "pending") {
         try {
           const refusal = await this.whyBlocked(stage, stages, derived, stale, episodeDir, reviewCtx, hold, verdicts, principal);
@@ -644,7 +651,7 @@ export class ExecutionService {
         // status no longer mints anything by asking.
         if (!stateReason) {
           const refused = await budgetRefusalOf(stage, instance.attempts.length + 1);
-          if (refused) ({ reason: stateReason, code: stateReasonCode } = refused);
+          if (refused) ({ reason: stateReason, code: stateReasonCode, budget: refusedBudget } = refused);
         }
       }
 
@@ -710,7 +717,7 @@ export class ExecutionService {
         // claim's order: the gates (an attended stage the agent may not take,
         // #218), the budget guard, then its retry limit (#235), with the
         // sentence the claim gives.
-        let refusal: { reason: string; code: StageReasonCode } | null = null;
+        let refusal: { reason: string; code: StageReasonCode; budget?: BudgetRefusal } | null = null;
         try {
           refusal = await this.whyBlocked(stage, stages, derived, stale, episodeDir, reviewCtx, hold, verdicts, principal);
         } catch {
@@ -722,6 +729,7 @@ export class ExecutionService {
         if (refusal) {
           stateReason = refusal.reason;
           stateReasonCode = refusal.code;
+          refusedBudget = refusal.budget;
         } else if (failures >= DEFAULT_ENGINE_CONFIG.maxAttempts &&
             !currentRetryGrant(events.value, episodeSlug(ref), stage, engine, this.options.operatorKey)) {
           stateReason = retryLimitRefusal(stage.definition.id, failures, DEFAULT_ENGINE_CONFIG.maxAttempts);
@@ -776,6 +784,7 @@ export class ExecutionService {
         ...(gaps.length > 0 ? { gaps } : {}),
         ...(stateReason ? { stateReason } : {}),
         ...(stateReason && stateReasonCode ? { stateReasonCode } : {}),
+        ...(stateReason && stateReasonCode === "budget" && refusedBudget ? { budgetRefusal: refusedBudget } : {}),
         ...(stage.definition.gates.autopilot ? {} : { attended: true as const }),
         acceptance: acceptedNow(stage, hold),
         ...(claimKind ? { claimKind } : {}),
@@ -1152,10 +1161,10 @@ export class ExecutionService {
     }
 
     const stageId = stage.definition.id;
-    const blocked = (reason: string, reasonCode?: StageReasonCode): Result<ClaimInternal, ExecutionError> =>
+    const blocked = (reason: string, reasonCode?: StageReasonCode, budget?: BudgetRefusal): Result<ClaimInternal, ExecutionError> =>
       ok({
         outcome: {
-          stageId, status: "blocked", reason, ...(reasonCode ? { reasonCode } : {}),
+          stageId, status: "blocked", reason, ...(reasonCode ? { reasonCode } : {}), ...(budget ? { budgetRefusal: budget } : {}),
           outputs: [], durationMs: Date.now() - startedAt, dryRun: opts.dryRun,
         },
         episodeDir,
@@ -1288,7 +1297,7 @@ export class ExecutionService {
     }
     const permitted = await this.options.budget.maySpend(stage, ctx);
     if (!permitted.ok) {
-      return blocked(budgetRefusal(stageId, permitted.error.message), "budget");
+      return blocked(budgetRefusal(stageId, permitted.error.message), "budget", budgetRefusalSaid(permitted.error));
     }
 
     // ── The state the stage is actually in ────────────────────────────────
@@ -1484,8 +1493,8 @@ export class ExecutionService {
     input: { principal: Principal; afterAttempt: number; note: string; dryRun?: boolean },
   ): Promise<Result<StageOutcome, ExecutionError>> {
     const startedAt = Date.now();
-    const blocked = (reason: string): Result<StageOutcome, ExecutionError> =>
-      ok({ stageId, status: "blocked", reason, outputs: [], durationMs: Date.now() - startedAt, dryRun: input.dryRun });
+    const blocked = (reason: string, reasonCode?: StageReasonCode): Result<StageOutcome, ExecutionError> =>
+      ok({ stageId, status: "blocked", reason, ...(reasonCode ? { reasonCode } : {}), outputs: [], durationMs: Date.now() - startedAt, dryRun: input.dryRun });
     if (input.principal !== "operator" || !this.options.operatorKey) {
       return blocked("only an authenticated operator can grant another attempt; no retry was granted");
     }
@@ -1500,7 +1509,7 @@ export class ExecutionService {
     const lock = this.lock(episodeDir);
     // Dry runs do not even create a lockfile.
     const lease = input.dryRun ? undefined : await lock.acquire(`stage:${stageId}`, 30_000);
-    if (lease && !lease.ok) return blocked(`"${stageId}" is held by a run; wait for it to finish`);
+    if (lease && !lease.ok) return blocked(`"${stageId}" is held by a run; wait for it to finish`, "stage-held");
     try {
       const events = await this.readJournal(episodeDir);
       if (!events.ok) return events;
@@ -2090,8 +2099,8 @@ export class ExecutionService {
     if (!stage && !always) {
       return err({ code: "STAGE_UNKNOWN", message: `Pipeline "${pipeline}" declares no stage "${stageId}"` });
     }
-    const blocked = (reason: string): Result<StageOutcome, ExecutionError> =>
-      ok({ stageId, status: "blocked", reason, outputs: [], durationMs: Date.now() - startedAt });
+    const blocked = (reason: string, reasonCode?: StageReasonCode): Result<StageOutcome, ExecutionError> =>
+      ok({ stageId, status: "blocked", reason, ...(reasonCode ? { reasonCode } : {}), outputs: [], durationMs: Date.now() - startedAt });
 
     const level = sentBack ? "human" : stage!.definition.gates.review;
     if (level === "none") return blocked(`"${stageId}" declares no review, so there is nothing to decide`);
@@ -2133,7 +2142,7 @@ export class ExecutionService {
       const asSentBack = async () => {
         const { paths, attempts } = specUnderReview(events.value, sentBack!, { unit: episodeSlug(ref), key: this.options.operatorKey ?? null, now: this.now() });
         const verdict = await this.options.stageEvidence?.stages({ ref, episodeDir, operatorKey: this.options.operatorKey ?? null }).then((all) => all[stageId], () => undefined);
-        if (verdict && verdict.state !== "completed") return { answer: blocked(`"${stageId}" is not finished, so there is nothing to review: ${verdict.reason}`) };
+        if (verdict && verdict.state !== "completed") return { answer: blocked(`"${stageId}" is not finished, so there is nothing to review: ${verdict.reason}`, "unfinished") };
         bySpec = true;
         return { events: events.value, instance: { attempts: attempts as StageInstance["attempts"], outputArtifacts: paths } };
       };
@@ -2146,7 +2155,7 @@ export class ExecutionService {
           return { answer: err({ code: "EVIDENCE_UNREADABLE", message: `${episodeSlug(ref)}: its files cannot be read: ${e instanceof Error ? e.message : String(e)}` }) };
         }
         if (verdict?.state !== "completed") {
-          return { answer: blocked(`"${stageId}" is not finished, so there is nothing to review: ${verdict?.reason ?? "the episode's files say nothing about it"}`) };
+          return { answer: blocked(`"${stageId}" is not finished, so there is nothing to review: ${verdict?.reason ?? "the episode's files say nothing about it"}`, "unfinished") };
         }
         return { events: events.value, instance: { attempts: this.attemptsIn(events.value, stageIds, stageId), outputArtifacts: ownFiles } };
       }
@@ -2160,7 +2169,7 @@ export class ExecutionService {
       const instance = derived.get(stageId)!;
       if (always && instance.status !== "completed" && instance.status !== "running") return asSentBack();
       if (instance.status !== "completed") {
-        return { answer: blocked(`"${stageId}" has not completed, so there is nothing to review`) };
+        return { answer: blocked(`"${stageId}" has not completed, so there is nothing to review`, "unfinished") };
       }
       if (instance.outputArtifacts.length === 0) {
         return { answer: blocked(`"${stageId}" recorded no outputs, and a decision about nothing cannot be invalidated by anything`) };
@@ -2181,7 +2190,7 @@ export class ExecutionService {
     // is compared with what the caller was shown is what is signed.
     const lock = this.lock(episodeDir);
     const lease = await lock.acquire(`stage:${stageId}`, REVIEW_LOCK_TTL_MS);
-    if (!lease.ok) return blocked(`"${stageId}" is held by a run; try again when it finishes`);
+    if (!lease.ok) return blocked(`"${stageId}" is held by a run; try again when it finishes`, "stage-held");
     let written;
     let signed: ArtifactHash[] = [];
     let instance: Pick<StageInstance, "attempts" | "outputArtifacts">;
@@ -2391,8 +2400,8 @@ export class ExecutionService {
     if (!stage) {
       return err({ code: "STAGE_UNKNOWN", message: `Pipeline "${pipeline}" declares no stage "${stageId}"` });
     }
-    const blocked = (reason: string): Result<StageOutcome, ExecutionError> =>
-      ok({ stageId, status: "blocked", reason, outputs: [], durationMs: Date.now() - startedAt });
+    const blocked = (reason: string, reasonCode?: StageReasonCode): Result<StageOutcome, ExecutionError> =>
+      ok({ stageId, status: "blocked", reason, ...(reasonCode ? { reasonCode } : {}), outputs: [], durationMs: Date.now() - startedAt });
 
     const origin = input.principal === "operator" ? "human" : "agent";
     if (origin === "human" && !this.options.operatorKey) {
@@ -2405,7 +2414,7 @@ export class ExecutionService {
     // a take, which can be a rendered video, and a lock that lapsed halfway
     // would let a run start on files still being replaced.
     const lease = await lock.acquire(`stage:${stageId}`, SELECT_LOCK_TTL_MS);
-    if (!lease.ok) return blocked(`"${stageId}" is held by a run; try again when it finishes`);
+    if (!lease.ok) return blocked(`"${stageId}" is held by a run; try again when it finishes`, "stage-held");
 
     let changed = false;
     let outcome: Result<StageOutcome, ExecutionError>;
@@ -2652,7 +2661,7 @@ export class ExecutionService {
         ? message
         : `${failed.value.reason} (it then threw: ${message})`;
       // A stage that builds, whatever its name, refuses a spec a person sent back as it starts (ADR-0107): by the code a claim has.
-      return ok({ ...failed.value, reason, ...(isSpecSentBack(e) ? { reasonCode: e.code } : {}), durationMs: Date.now() - startedAt });
+      return ok({ ...failed.value, reason, ...(isSpecSentBack(e) ? { reasonCode: e.code } : (e as { code?: unknown } | null)?.code === "no-browser" ? { reasonCode: "no-browser" as const } : {}), durationMs: Date.now() - startedAt });
     }
 
     // The claimer closes its own claim: an operator's run of an attended

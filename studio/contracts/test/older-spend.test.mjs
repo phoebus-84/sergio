@@ -83,7 +83,7 @@ test("a file that is there and cannot be read is not nothing spent: nothing is r
   const u = unit(t);
   u.says("{");
   const refused = await u.reserve(1);
-  assert.equal(refused.code, "BUDGET_UNAVAILABLE");
+  assert.equal(refused.code, "BUDGET_UNREADABLE");
   assert.match(refused.reason, /assets\/manifest\.json/);
   await assert.rejects(u.budget(), /assets\/manifest\.json/);
   assert.deepEqual(u.lines(), []);

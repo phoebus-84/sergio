@@ -8,6 +8,7 @@ import {
   fingerprint, leftovers, parseMachines, readImages, readLeases, recordImage, rentedExists, startRented, stopOpenLeases, stopRented, withRentedMachine, type Exec, type SignalSource,
 } from "../src/index.js";
 import { fakeAws, fakeRunPod, noSleep, RUNPOD_BASE, RUNPOD_KEY } from "./cloud-fakes.js";
+import { exitSeen } from "./helpers.js";
 
 const MACHINES = parseMachines({
   machines: {
@@ -113,7 +114,7 @@ test("withRentedMachine deletes the machine when the work throws, and rethrows",
 test("withRentedMachine on Ctrl-C aborts the work, deletes the machine at once, then exits as the process would", async () => {
   const t = setup();
   const signals = new EventEmitter() as EventEmitter & SignalSource;
-  const exits: number[] = [];
+  const { exits, exit, exited } = exitSeen();
   let release: () => void = () => undefined;
   const run = withRentedMachine(MACHINES, "cloud-gpu", async (s) => {
     // work that ignores its signal for a while
@@ -121,12 +122,15 @@ test("withRentedMachine on Ctrl-C aborts the work, deletes the machine at once, 
     await new Promise<void>((r) => (release = r));
     assert.equal(s.signal.aborted, true);
     return "late";
-  }, { ...t.options, signals, exit: (c) => void exits.push(c) });
-  await new Promise((r) => setTimeout(r, 20));
-  assert.ok([...t.rp.pods.values()].every((p) => p.deleted), "deleted before the work returned");
-  assert.deepEqual(exits, [130]);
-  release();
-  await run;
+  }, { ...t.options, signals, exit });
+  try {
+    await Promise.race([exited, run]);
+    assert.ok([...t.rp.pods.values()].every((p) => p.deleted), "deleted before the work returned");
+    assert.deepEqual(exits, [130]);
+  } finally {
+    release();
+    await run;
+  }
   assert.deepEqual(exits, [130]);
   assert.deepEqual(leaseFiles(t.stateDir), []);
 });
@@ -251,18 +255,22 @@ test("withRentedMachine on Ctrl-C with a delete that fails says so before the pr
   const t = setup();
   const signals = new EventEmitter() as EventEmitter & SignalSource;
   const said: string[] = [];
-  const exits: number[] = [];
+  const { exits, exit, exited } = exitSeen();
   let release: () => void = () => undefined;
   const run = withRentedMachine(MACHINES, "cloud-gpu", async (s) => {
     t.rp.undying.add(s.lease.id);
     signals.emit("SIGINT", "SIGINT");
     await new Promise<void>((r) => (release = r));
-  }, { ...t.options, signals, exit: (c) => void exits.push(c), report: (l) => void said.push(`${exits.length}:${l}`) });
-  await new Promise((r) => setTimeout(r, 20));
-  assert.deepEqual(exits, [130]);
-  assert.equal(said.length, 1);
-  assert.match(said[0]!, /^0:SIGINT: cloud-gpu \(pod1\) could not be shown deleted: RunPod pod pod1 still answers .*its lease stays in /);
-  release();
+  }, { ...t.options, signals, exit, report: (l) => void said.push(`${exits.length}:${l}`) });
+  try {
+    await Promise.race([exited, run]);
+    assert.deepEqual(exits, [130]);
+    assert.equal(said.length, 1);
+    assert.match(said[0]!, /^0:SIGINT: cloud-gpu \(pod1\) could not be shown deleted: RunPod pod pod1 still answers .*its lease stays in /);
+  } finally {
+    release();
+    await run.catch(() => undefined);
+  }
   await assert.rejects(run, { code: "lease-left" });
   assert.equal(leaseFiles(t.stateDir).length, 1);
 });
@@ -365,35 +373,44 @@ test("an AWS lease records the account and profile: it is stopped with that prof
   assert.equal(leaseFiles(t.stateDir).length, 1);
 });
 
-/** A fetch whose DELETEs wait until `release()` (a provider slow to answer). */
+/** A fetch whose DELETEs wait until `release()` (a provider slow to answer); `asked` resolves at the first one. */
 function slowDeletes(fetch: ReturnType<typeof fakeRunPod>["fetch"]) {
   let release: () => void = () => undefined;
   const gate = new Promise<void>((r) => (release = r));
+  let onAsked: () => void = () => undefined;
+  const asked = new Promise<void>((r) => (onAsked = r));
   const slow: typeof fetch = async (url, init) => {
-    if (init.method === "DELETE") await gate;
+    if (init.method === "DELETE") {
+      onAsked();
+      await gate;
+    }
     return fetch(url, init);
   };
-  return { fetch: slow, release: () => release() };
+  return { fetch: slow, asked, release: () => release() };
 }
 
 test("a second Ctrl-C while the machine is being deleted leaves at once, saying which lease is left and how to stop it", async () => {
   const t = setup();
   const signals = new EventEmitter() as EventEmitter & SignalSource;
-  const exits: number[] = [];
+  const { exits, exit, exited } = exitSeen();
   const said: string[] = [];
   const slow = slowDeletes(t.rp.fetch);
   const run = withRentedMachine(MACHINES, "cloud-gpu", async (s) => {
     signals.emit("SIGINT", "SIGINT");
-    await new Promise((r) => setTimeout(r, 10));
+    await slow.asked;
     signals.emit("SIGINT", "SIGINT");
     return s.lease.id;
-  }, { ...t.options, deps: { ...t.options.deps, fetch: slow.fetch }, signals, exit: (c) => void exits.push(c), report: (l) => void said.push(l) });
-  await new Promise((r) => setTimeout(r, 40));
-  assert.deepEqual(exits, [130], "the second signal leaves, the delete still waiting");
-  assert.equal(said.length, 1);
-  assert.match(said[0]!, /^SIGINT again: leaving while cloud-gpu \(runpod pod1\) is being deleted: it may still be running; its lease is .*cloud-gpu-pod1\.json: stop that lease later, or delete pod1 in runpod's console/);
-  slow.release();
-  await run.catch(() => undefined);
+  }, { ...t.options, deps: { ...t.options.deps, fetch: slow.fetch }, signals, exit, report: (l) => void said.push(l) });
+  try {
+    await Promise.race([exited, run]);
+    assert.deepEqual(exits, [130], "the second signal leaves, the delete still waiting");
+    assert.equal(said.length, 1);
+    assert.match(said[0]!, /^SIGINT again: leaving while cloud-gpu \(runpod pod1\) is being deleted: it may still be running; its lease is .*cloud-gpu-pod1\.json: stop that lease later, or delete pod1 in runpod's console/);
+  } finally {
+    // left waiting, this machine stays open: the next stopOpenLeases of this process would wait for it, and its time limit keep the process alive
+    slow.release();
+    await run.catch(() => undefined);
+  }
 });
 
 test("a Ctrl-C during the create whose pod can be neither recorded nor deleted is said before the process exits", async () => {
@@ -438,6 +455,7 @@ test("a step the work holds (a create whose answer names something to record) fi
   const t = setup();
   const signals = new EventEmitter() as EventEmitter & SignalSource;
   const order: string[] = [];
+  const { exit, exited } = exitSeen();
   const fetch = t.rp.fetch;
   const watched: typeof fetch = async (url, init) => {
     if (init.method === "DELETE") order.push("delete");
@@ -450,9 +468,9 @@ test("a step the work holds (a create whose answer names something to record) fi
       order.push("held step done");
     });
     return "after";
-  }, { ...t.options, deps: { ...t.options.deps, fetch: watched }, signals, exit: () => undefined });
+  }, { ...t.options, deps: { ...t.options.deps, fetch: watched }, signals, exit });
   await run.catch(() => undefined);
-  await new Promise((r) => setTimeout(r, 20));
+  await exited;
   assert.deepEqual(order, ["held step done", "delete"]);
   assert.equal(t.rp.pods.get("pod1")!.deleted, true);
 });

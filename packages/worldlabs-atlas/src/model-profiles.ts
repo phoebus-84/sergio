@@ -86,6 +86,11 @@ const TASKS: Readonly<Record<Exclude<PriceKey, "atlasChisel">, Task>> = {
   },
 };
 
+/** The steps that make a place, and the model whose request each is: a tool that sends one of these can use no other. */
+export const PLACE_MODELS = {
+  posed: "atlas:images2PosedRGBD", draft: "atlas:posedImages2Splats.draft", refined: "atlas:posedImages2Splats.refined", mesh: "atlas:splats2Mesh", seen: "atlas:atlasGenerate.perView",
+} as const satisfies Readonly<Record<string, `atlas:${keyof typeof TASKS}`>>;
+
 /** The tasks; `operator` is the account's own rate card, which raises a published price. */
 export function modelProfiles(operator: OperatorCredits = {}) {
   return Object.entries(TASKS).map(([key, { task, refine, description, inputs, outputs, properties, required }]) => {
