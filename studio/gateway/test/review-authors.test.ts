@@ -83,6 +83,14 @@ describe.each(WHO)("sent with the credential of the %s", (who) => {
     expect(onDisk(body.id).messages[0]!.author).toBe(mine);
   });
 
+  it.each([{ body: "Hold it." }, {}])("a thread opened with %j calls the agent when a person opened it, and never for its own", async (words) => {
+    expect((await ask(who, "POST", REVIEWS, { anchor: "script/scene-3", ...words })).status).toBe(201);
+    expect(heard.map((event) => event.type)).toEqual(["thread-created"]);
+    // Said to every client as it was: whose it is, the thread says.
+    expect(Object.keys(heard[0]!.data).sort()).toEqual(["anchor", "threadId"]);
+    expect(reviewTurn(heard[0]!) !== null).toBe(who === "person");
+  });
+
   it.each(claims)("an answer is theirs, with %j in the body", async (claim) => {
     const { id } = kept(`answered-${who}`);
     const { status, body } = await ask(who, "POST", `${REVIEWS}/${id}/messages`, { body: "Seen.", ...claim });

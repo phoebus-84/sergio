@@ -11,7 +11,7 @@ import * as fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import * as path from "node:path";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
-import { EventBus, createEvent } from "../events/bus.js";
+import { EventBus, asAgents, createEvent } from "../events/bus.js";
 import { ErrorCode, refuse } from "../errors/index.js";
 import { workStarts } from "../requests/keys.js";
 import { missingIn } from "../workspace/filesystem-service.js";
@@ -283,12 +283,8 @@ export function registerReviewRoutes(
     await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2)));
 
     if (bus) {
-      bus.publish(createEvent(
-        "review",
-        "thread-created",
-        { threadId, anchor },
-        `${channel}/${series}/${episode}`,
-      ));
+      const event = createEvent("review", "thread-created", { threadId, anchor }, `${channel}/${series}/${episode}`);
+      bus.publish(authorOf(request) === "pi" ? asAgents(event) : event);
     }
 
     return reply.status(201).send(served(thread));
