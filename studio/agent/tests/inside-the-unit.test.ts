@@ -4,7 +4,7 @@
  * both that stays as it was.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,6 +15,9 @@ import { buildFaceTimeline } from "../src/face-tools.js";
 import { speechTrack } from "../src/face-shots.js";
 import { composeMultitrackVideo } from "../src/multitrack-compose.js";
 import { NotAFileError } from "@av/media-input";
+
+// Loaded here, not in the first test, whose time it would take.
+beforeAll(async () => { await import("../src/capability-tools.js"); }, 60_000);
 
 let scratch: string, root: string, outside: string;
 const saved = { root: process.env.AVG_LIBRARY_ROOT, path: process.env.PATH, probe: process.env.FFPROBE_PATH };

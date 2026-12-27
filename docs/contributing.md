@@ -9,6 +9,11 @@ Before pushing:
 bun run check   # paths + boundaries + typecheck + tests
 ```
 
+`bun.lock` is the only lock ([ADR-0031](adr/0031-bun-is-the-javascript-package-manager.md)).
+After any change to a `package.json`, a workspace's version among them, run
+`bun install` and commit it with the change: `bun install --frozen-lockfile`
+does not see a version that is behind, and `npm run test:tools` does.
+
 ## Adding a reusable package
 
 1. Create `packages/<name>/` with a `package.json` named `@av/<name>`.
@@ -319,7 +324,10 @@ under *Documentation*; `chore`,
 `node tools/package-engine.mjs` packs the commit you are on for the system
 you are on, as the workflow does, and checks that it starts; `--render` also
 makes the first render from it, and `--keep` leaves the folder beside the
-archive. It needs git, bun and tar, and a Node from nodejs.org (its licence
+archive. The check also has the package's tools make a character and read it:
+that shows that they load, write one and notice that one of its documents is
+gone, and no more (tools that always answered `missing-document` to the second
+reading would pass). It needs git, bun and tar, and a Node from nodejs.org (its licence
 goes into the package with it). A pull request that changes the tool,
 `.github/workflows/engine-package.yml`, or code that only a package runs
 (`sergio`'s command, how the gateway starts, the Windows key check, the

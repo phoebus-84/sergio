@@ -196,7 +196,8 @@ The `pi` part is the agent's. On Pi it says which Pi the gateway starts, its
 version and the sessions live, from the gateway's start; it is `down` with why
 when no Pi can be used (none found, or none of 0.80.4 or later, each named with
 its version, or that it did not say one within 5 s) or when the last session
-did not start (with what Pi said), until one does. A choice that found no Pi to
+did not start (with what Pi said), until one does; when what refused it was a
+file of the folder it starts in, the folder is looked at again at each question. A choice that found no Pi to
 drive is made again when next asked for, 10 s or more after it settled, so a Pi
 slow to answer or installed meanwhile is taken without a restart; until the new
 choice settles, the part says the last one. Codex is chosen the same way. On Claude it is what it was before Pi was driven: `unknown` until
@@ -310,7 +311,19 @@ NOT_FOUND` in the one error shape (it was a 404 with an empty body).
 Messages are JSON-encoded, newline-delimited (JSONL),
 each an event as below; the first is `workspace` `connected` with
 `{ protocol: "websocket" }`. A client may send `{"type": "subscribe",
-"channels": [...]}` to receive only those channels.
+"channels": [...]}` to receive only those channels; one whose `channels` is
+not a list of names is passed over, and the client keeps what it had.
+
+Two more parameters of the address narrow what is sent, from the first event on:
+- `unit=<channel>/<series>/<episode>` (`<film>/<scene>/<shot>`, `_` for a level
+  itself): of the units' events only that one's; an event that names no unit is
+  still sent.
+- `notByAgent=true`: not the review threads and replies written with the
+  gateway's token, which are the agent's. An agent asks it, so that its own
+  words never wake it. Only `true` is a yes.
+
+The unit named there is in the gateway's log, in the line of the request (level
+`info`, the default); the token is not.
 
 Client-initiated ping/pong:
 ```json
@@ -1863,6 +1876,58 @@ is mended; the others are the picture's. The search's result is whole without it
 A run keeps a mebibyte of `details`: past it they are null, the previews with them, and the run's `cut` says so. 60
 candidates are within it whatever the archives, and several hundred of most: ask fewer archives at once, or a smaller
 `limit`, to have more.
+
+### Characters, casts and places (authenticated)
+
+| Route | Answer |
+|---|---|
+| `GET {level}/characters` | `200 CharacterList`: `{ at, characters, problems, limits }` |
+| `GET {level}/cast` | `200 CastRead`: `{ at, path, exists, roles, problems, limits }` |
+| `GET /api/films/:film/places` | `200 PlaceList`: `{ at, places, problems, limits }` |
+
+`{level}` is `/api/channels/:channel` (a channel or a film) or that with `/series/:series` (a
+series, or a film's scene). Read only, by a person's credential and the agent's alike (ADR-0120);
+in `character-answers.schema.json`, held with `validateCharacterAnswer`.
+
+**Characters**: the level's own, then those of the level above that none of its own hides: a series
+sees its channel's, a scene its film's. One that takes the place of another says which in `hides`;
+the two are never merged. `state` is `usable`, `broken` (its record cannot be used, and a casting
+passes it over) or `not-read`. Each has its `forms`, each form its `releases`, and each release what
+its folder holds: the `entry` to open, a `preview` picture, `clips`, `sheets`, `face`, and in
+`record` what its `form.json` says. Every path is relative to the `at` of its character:
+`GET {that level}/file/<path>` serves it.
+
+**A cast**: each role with what it pins and its `state`: `ready`, `behind`, `on-paper`, `unpinned`
+or `broken` as `pva_cast` says them, with the released files read again and compared; or
+`not-checked`, when that could not be told, with why in `reason`: it is not to be shown as ready.
+`exists: false` is a series or a film that has cast nobody.
+
+**Places**: a film's, each with its text (`locations/<name>.md`) and its `sets`, each with its
+pictures, posed files, splats, meshes, views with their stills and plate, licence, and the steps
+that are `pending`.
+
+**What is not read is said.** No link is followed below the level's folder, nothing that is no
+regular file is opened, and a `form.json` or a `set.json` over 512 KB, a `character.yaml` or a `cast.yaml` over
+256 KB, is not parsed: each is a problem
+`{ code, at, path, message }` on its entry, or beside the list: 20 an entry, 500 an answer. A role
+behind a link is `not-checked`, though the agent's tools follow the link and use what it leads to.
+`too-costly` is a YAML record that took over 5 seconds, or more memory than it is given, to read;
+`not-read` one whose turn did not come while the engine read others'; `too-large` also one that says
+over 1 MB with its aliases written out, or whose merges copy as much. A `too-costly` one is tried
+again after a minute, and until then answered as it was: its `message` says in how many seconds to
+ask again. One that could not be read otherwise is tried at every ask. The agent's tools have none of these limits: such a record is
+to be shown as not known here, and not as one that cannot be used.
+
+**Ceilings.** An answer has at most 500 characters, 500 places and 200 roles; 50 forms of a
+character, 100 releases of a form, 50 sets of a place, 50 views of a set and 500 stills of a view;
+of a record, 100 clips, 200 pictures, 500 posed files, 50 meshes, 10 splats. It looks at 20,000
+files, lists 10,000 names of a folder and 40,000 in all, reads 4 MiB of records, for 10 seconds
+those in YAML (5 for one) and waits 10 for their turns, compares 2 GiB of released files, and is itself about 4 MiB. One that was
+reached is in `limits`: `{ what, most, left, at, path }`, how many were left out, when that is
+known, and the first place where. There is no paging.
+
+Refused: `404 CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND` or `SCENE_NOT_FOUND`; `404 no-cast` for the
+cast of a channel; `404 not-a-film` for the places of one.
 
 ### What a level's research holds (authenticated)
 

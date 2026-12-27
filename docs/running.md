@@ -1492,7 +1492,8 @@ bun run dev            # http://localhost:5173
 ```
 
 The agent finds the gateway at `http://127.0.0.1:5198`; `AVG_GATEWAY_URL`
-overrides it. The gateway writes its token to `.gateway-token` in its own
+overrides it, with the same kind of address; the events are heard at its `/ws`,
+which need not be named. The gateway writes its token to `.gateway-token` in its own
 working directory (`studio/gateway/` with the commands above). The pipeline
 tools look for `.gateway-token` only in the agent's working directory, so set
 `AVG_GATEWAY_TOKEN` to the gateway's token (or copy the file there).
@@ -1544,7 +1545,25 @@ The web studio's agent bar does not use them yet: it posts to
 `/api/intent`, which no gateway mounts, and gets 404. Operator review
 activity starts a turn in a unit's live session on its own: with Claude the
 gateway starts it, with Pi the studio extension does, from the gateway's
-event stream.
+event stream. For a Pi the gateway started, one comment sent with the
+operator's key is one turn, of the Pi that works on that unit and no other.
+What starts none:
+
+- A comment sent without the operator's key, as from the web studio before you
+  enter it, counts as Sergio's own: it does not wake the agent the
+  gateway started. Enter the key.
+- A comment made while Pi is not connected to the gateway is kept, and Pi is
+  not told of it later: it sees how many threads are open when it next gathers
+  the unit's state. Send it a message, or answer in the thread.
+
+The Pi the gateway starts works on the library the gateway serves, given to it
+as a full path in `AVG_LIBRARY_ROOT`.
+
+A Pi you start yourself hears every unit, and the threads it opens too: one
+that opens a thread each time it is woken goes on until you stop it.
+Beside the gateway's Pi on the same unit, one comment is at least two turns,
+one in each, and more when either opens a thread. All are paid. Keep
+one of the two.
 
 What the agent does is published on the agent's event channel (`pi`):
 `agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`
@@ -2383,6 +2402,8 @@ the same absolute path for every process that needs to be the operator.
 | `AVG_CLAIM_TTL_MS` | 900000 (15 min) | How long a `vpr run` claim holds its lease. Read from the environment only, as the next |
 | `AVG_AGENT_CLAIM_MAX_TTL_MS` | 28800000 (8 h) | The longest a claim the operator takes for the agent may last (gateway and `vpr`); such a claim lasts two hours unless it says, at least a minute. A value that is not a whole number of milliseconds between 60000 and 2147483647 (about 24.8 days) is said once, at the start, and the default used |
 | `AVG_GATEWAY_URL` | `http://127.0.0.1:5198` | Gateway to stream events to. Read from the environment only: one in a `.env` is refused (ADR-0114) |
+| `AVG_AGENT_UNIT` | unset (the gateway sets it for each Pi it starts) | The unit whose events alone, a person's reviews among them, the Pi package acts on, as `channel/series/episode`, `film/scene/shot` or `film/_/_`. Unset, as in a Pi you start yourself, it acts on every unit's |
+| `AVG_GATEWAY_EVENTS` | unset (the gateway sets `off` for each Claude Code and Codex it starts) | `off`: Sergio's tools do not listen to the gateway's events, since the gateway wakes that agent itself |
 | `AVG_GATEWAY_TOKEN` | `library/.gateway-token` | Gateway auth |
 | `AVG_OPERATOR_KEY_FILE` | gateway: `.operator-key` in its cwd; `vpr`: `studio/gateway/.operator-key` | Which file makes a caller the operator — see "The operator key" above |
 | `AVG_BUILTIN_PIPELINES` | `@studio/pipelines`' `pipelines/` | Where `vpr` finds the built-in pipelines |
@@ -2411,7 +2432,7 @@ untracked `.env`, never in a committed file. A `.env` in the folder you start in
 may name [keys and a few settings](packages/start-environment.md) and nothing
 else; an address, a folder or a program goes in the environment. The tools read
 each of them from there, whichever runtime runs them, and the environment comes
-first. A name is written as it is there: in other letters (`fal_key`) nothing takes it. `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` may be there too, and nothing of
+first. A name is written as it is there: in other letters (`fal_key`) nothing takes it, and `sergio init`, `doctor` and `pva_config` say so. `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` may be there too, and nothing of
 Sergio's takes them: the harness reads its key from the environment. It is plain text:
 no `$`, no backtick and no `\` anywhere in it, in a comment neither ("it costs $5"
 counts), since programs do not read them alike. And it is a plain file of at most
