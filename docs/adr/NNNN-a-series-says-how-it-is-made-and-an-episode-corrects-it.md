@@ -38,8 +38,18 @@ episode's stages told it anything of the kind.
   a link out of its level. Its own parts are answered all the same; `approachUnread` names the
   level that could not be read, and `problems` the file and why. The agent is told in words not
   to take it as unsaid. A `series.json` that is not there says nothing, and is no problem of the
-  episode's. These files are read without waiting, up to 8 MiB, as UTF-8 or not at all: a file in
-  another encoding was read with its letters replaced, and a change would have written that back.
+  episode's. These files are read without waiting, as UTF-8 or not at all: a file in another encoding
+  was read with its letters replaced, and a change would have written that back. An episode's are
+  read up to 8 MiB, as a text is; a `series.json`, which is answered whole and holds a few lines,
+  up to 256 KiB. A link that leads to nothing is said so, and not written through.
+- **What is read is what was opened.** The file is opened first, then held to its level by what was
+  opened and not by its name, and read from there; so a name that changes meanwhile has no other
+  file read. A link that stays inside its level is followed.
+- **What is wrong is said up to a length, and the rest is counted.** An approach can be wrong in as
+  many places as its file has bytes. Of each file's approach the first 5 problems are said; of a
+  record 16 at most, in 8 KiB at most, each message up to 400 bytes; `problemsLeft` counts the
+  others. So an answer is what the record's files hold and a few kilobytes. A refusal says 5 and
+  counts the rest too, and the agent is told 3 and the count, in its tool and in the context.
 - **Each is written by its level's own door.** An episode's change is its record's
   (`PUT …/episodes/:episode/manifest`): with the state it was read in, journaled as
   `manifest-changed` with the key `approach`. A series' (`PUT …/series/:series/manifest`, which
@@ -64,6 +74,14 @@ episode's stages told it anything of the kind.
   change back.
 - An episode is not made again when its series' approach changes: nothing pins it, as nothing
   pins a film's.
+
+## Limits
+
+- A level's own folder may be a link its owner made (ADR-0097), and is read where it leads: which
+  folder is a level's is what the library's names say when it is asked.
+- Where the system cannot say the place of an open file (macOS, Windows), it is held by the file now
+  at that place being the one opened, which is less than Linux gives.
+- That is how a record is read. It is written by its path, as every file of the library is.
 
 ## Left open
 
