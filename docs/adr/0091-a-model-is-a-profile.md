@@ -105,10 +105,10 @@ declare or choose: neither is read.
 - **A workflow linked to a file outside the library** is not read for this list,
   as the files' routes do not read one. `pva_comfyui_workflows` and
   `pva_comfyui_run` read it as before.
-- **A workflow's own check does not hold an input's `min` and `max` to be
+- **A workflow's own check did not hold an input's `min` and `max` to be
   numbers** (`checkWorkflow` in `@av/comfyui`), so a workflow of the operator's
-  can pass it and break the shape. The check is as it was. Meanwhile the list
-  holds each workflow to the contract, and names such a one in `unusable`.
+  could pass it and break the shape. It does since #325, and refuses such a
+  workflow as the list does (`unusable`).
 
 ## Risks
 
