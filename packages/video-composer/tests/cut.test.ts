@@ -191,6 +191,27 @@ describe("a window as an FFmpeg run", () => {
   });
 });
 
+describe("a bed ducked under many phrases", () => {
+  const phrases = (count: number) => Array.from({ length: count }, (_, k): [number, number] => [0.1 + k * 0.1, 0.14 + k * 0.1]);
+
+  it("writes up to fifty as they were, so that no kept piece is rendered again, and divides more in time", () => {
+    expect(duckExpression(phrases(50), -10, 0.01, 0.01).match(/max\(/g)).toHaveLength(49);
+    expect(duckExpression(phrases(51), -10, 0.01, 0.01)).not.toContain("max(");
+  });
+
+  it.skipIf(!hasFfmpeg)("is a level FFmpeg can read, for as many as there are: a thousand", () => {
+    const level = (count: number, from: number) => {
+      const run = spawnSync("ffmpeg", ["-hide_banner", "-f", "lavfi", "-i", "aevalsrc=0.5*sin(2*PI*1000*t):s=48000:d=101", "-af",
+        `asetnsamples=n=64:p=0,volume='pow(10\\,(${duckExpression(phrases(count), -20, 0.01, 0.01)})/20)':eval=frame,atrim=start=${from}:duration=0.02,volumedetect`, "-f", "null", "-"], { encoding: "utf8" });
+      expect(run.status, run.stderr.slice(-300)).toBe(0);
+      return Number(/max_volume: (-?[0-9.]+) dB/.exec(run.stderr)?.[1]);
+    };
+    for (const k of [0, 499, 999]) expect(level(1000, 0.11 + k * 0.1), `phrase ${k}`).toBeCloseTo(-26, 0);
+    expect(level(1000, 0.165 + 499 * 0.1)).toBeCloseTo(-6, 0);
+    expect(level(5, 0.31)).toBeCloseTo(-26, 0);
+  }, 60_000);
+});
+
 describe.skipIf(!hasFfmpeg)("rendering with FFmpeg", () => {
   let dir: string;
   const file = (name: string) => join(dir, name);

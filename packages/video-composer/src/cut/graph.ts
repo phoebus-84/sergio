@@ -225,6 +225,13 @@ export function pictureJob(cut: Cut, window: Window, media: ReadonlyMap<string, 
   };
 }
 
+/**
+ * How many spans are written one inside the other. FFmpeg refuses an expression
+ * nested a hundred deep, so more are divided in time; fewer stay written as they
+ * were, for a piece is kept under the words of its filters.
+ */
+const NESTED_SPANS = 50;
+
 /** A dB curve as an expression of t: down by `gain` while any span plays, ramped in and out. */
 export function duckExpression(spans: readonly (readonly [number, number])[], gain: number, attack: number, release: number): string {
   const merged: [number, number][] = [];
@@ -240,7 +247,14 @@ export function duckExpression(spans: readonly (readonly [number, number])[], ga
     const down = release > 0 ? `clip((${n(end + release)}-t)/${n(release)}\\,0\\,1)` : `lte(t\\,${n(end)})`;
     return `min(${up}\\,${down})`;
   };
-  return `${n(gain)}*${merged.map(one).reduce((all, x) => `max(${all}\\,${x})`)}`;
+  if (merged.length <= NESTED_SPANS) return `${n(gain)}*${merged.map(one).reduce((all, x) => `max(${all}\\,${x})`)}`;
+  // Merged spans are further apart than their ramps: at any instant one of them, at most, counts.
+  const byTime = (some: readonly [number, number][]): string => {
+    if (some.length === 1) return one(some[0]!);
+    const half = some.length >> 1;
+    return `if(lt(t\\,${n(some[half]![0] - attack)})\\,${byTime(some.slice(0, half))}\\,${byTime(some.slice(half))})`;
+  };
+  return `${n(gain)}*${byTime(merged)}`;
 }
 
 const STEREO = `aformat=sample_fmts=fltp:sample_rates=${SAMPLE_RATE}:channel_layouts=stereo`;
