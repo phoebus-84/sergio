@@ -43,9 +43,16 @@ export function codeDenials(root, library) {
  */
 const RESEARCH_RECORDS = ["references/*.reference.json", "research/sources/*.json", ".revisions/references/**"];
 
-/** Permission rules that keep the host's own edit tools off research's records. A shell is not held by them. */
+/**
+ * The records of what each file of an episode's sections was made from
+ * (ADR-0117), and what is kept of an episode's renders for the next ones: the
+ * engine alone writes them.
+ */
+const SECTION_RECORDS = [".cut/sections/**", ".cache/remotion/**", ".cache/remotion-sections/**"];
+
+/** Permission rules that keep the host's own edit tools off research's records, and off the sections'. A shell is not held by them. */
 export function recordDenials(library) {
-  return RESEARCH_RECORDS.map((record) => `Edit(/${library}/**/${record})`);
+  return [...RESEARCH_RECORDS, ...SECTION_RECORDS].map((record) => `Edit(/${library}/**/${record})`);
 }
 
 const RECORD = new RegExp(`(^|/)(${RESEARCH_RECORDS.map((record) => record.replace(/\./g, "\\.").replace(/\*\*/g, ".+").replace(/(^|[^.])\*/g, "$1[^/]*")).join("|")})$`, "i");
@@ -53,6 +60,11 @@ const RECORD = new RegExp(`(^|/)(${RESEARCH_RECORDS.map((record) => record.repla
 /** Whether a path relative to a library is one of those records: the same rule, for a host that asks before it writes. */
 export function isResearchRecord(path) {
   return RECORD.test(path.replaceAll("\\", "/"));
+}
+
+/** Whether a path relative to a library is one of the records of an episode's sections, or of what is kept of its renders. */
+export function isSectionRecord(path) {
+  return /(^|\/)(\.cut\/sections|\.cache\/remotion(-sections)?)\/./i.test(path.replaceAll("\\", "/"));
 }
 
 function isDirectory(path) {

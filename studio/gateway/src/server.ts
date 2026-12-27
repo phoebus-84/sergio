@@ -36,6 +36,7 @@ import { registerResearchRoutes } from "./routes/research.js";
 import { registerMusicRoutes } from "./routes/music.js";
 import { registerAgentSessionRoutes } from "./routes/agent-session.js";
 import { registerAgentRunRoutes } from "./routes/agent-run.js";
+import { registerSectionRoutes } from "./routes/sections.js";
 import { registerSpaceRoutes } from "./routes/space.js";
 import { LOCK_TTL_MS } from "@studio/contracts/src/lock-file.mjs";
 import { sayLeftFreeing } from "@studio/contracts/src/unit-space.mjs";
@@ -593,6 +594,7 @@ export async function createGateway(
   // The characters a level sees, a production's cast and a film's places (ADR-NNNN).
   registerCharacterRoutes(app, { root: libraryRoot, hashOf: (file, signal) => measures.hashOf(file, signal) });
   // What a unit takes on disk, and freeing it (ADR-0094).
+  registerSectionRoutes(app, { root: libraryRoot });
   const space = registerSpaceRoutes(app, { root: libraryRoot });
   // The models the studio can reach, whoever runs them (ADR-0091).
   registerModelRoutes(app, { root: libraryRoot });
