@@ -64,3 +64,16 @@ it("says what it names and does not take: the library's folder and the voice wor
     expect(config.diagnostics.find((one) => one.key === name)?.message).toMatch(new RegExp(`^/keys/sergio\\.env names ${name}.*set it in the environment you start from`));
   }
 });
+
+it("says a key it names in other letters, which nothing takes, and never its value", async () => {
+  vi.stubEnv("SERGIO_ENV_FILE", "/keys/sergio.env");
+  vi.stubEnv("FAL_KEY", undefined);
+  vi.stubEnv("FAL_API_KEY", undefined);
+  vi.mocked(readFile).mockResolvedValue("fal_key=a-secret\nPEXELS_API_KEY=a-secret\n");
+  const config = await resolveConfig();
+  expect(config.falKeyRef).toBe("");
+  expect(config.diagnostics.filter(({ message }) => message.includes("in other letters"))).toEqual([
+    { level: "warning", key: "FAL_KEY", message: "/keys/sergio.env names fal_key, which is read only as FAL_KEY: in other letters nothing takes it. Write it FAL_KEY" },
+  ]);
+  expect(JSON.stringify(config.diagnostics)).not.toContain("a-secret");
+});

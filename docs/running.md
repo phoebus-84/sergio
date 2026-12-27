@@ -2367,7 +2367,7 @@ untracked `.env`, never in a committed file. A `.env` in the folder you start in
 may name [keys and a few settings](packages/start-environment.md) and nothing
 else; an address, a folder or a program goes in the environment. The tools read
 each of them from there, whichever runtime runs them, and the environment comes
-first. A name is written as it is there: in other letters (`fal_key`) nothing takes it. `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` may be there too, and nothing of
+first. A name is written as it is there: in other letters (`fal_key`) nothing takes it, and `sergio init`, `doctor` and `pva_config` say so. `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` may be there too, and nothing of
 Sergio's takes them: the harness reads its key from the environment. It is plain text:
 no `$`, no backtick and no `\` anywhere in it, in a comment neither ("it costs $5"
 counts), since programs do not read them alike. And it is a plain file of at most

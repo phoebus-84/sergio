@@ -61,7 +61,7 @@ None is an address, a program or a folder, and none changes how a request
 travels. Sergio's tools read each of them from there by their own reading, the
 same on every runtime, and the environment comes first (under either name of a
 key that has two). They read a name written as it is here: in another letter case it
-is let be, and nothing takes it. The two of the harness are left alone: a person may keep them
+is let be, and nothing takes it; `sergio init`, `doctor` and `pva_config` say so. The two of the harness are left alone: a person may keep them
 in the same file, and nothing of Sergio's takes them. Everything else goes in
 the environment. So do two settings one might look for here: how long a claim
 holds (`AVG_CLAIM_TTL_MS`, `AVG_AGENT_CLAIM_MAX_TTL_MS`) is said to the gateway
@@ -77,7 +77,8 @@ own two (`FAL_DEFAULT_TIMEOUT_MS`, `FAL_MAX_RETRIES`) are read by no tool.
 | `alsoStartsIn(folder)` | Another folder this process starts in, told before the process moves there: its files count too. |
 | `isHeld()` | Whether `holdStart` refuses. |
 | `folderProblem(folder)` | What in a folder decides what a program started there runs, or where it sends its login; null when nothing does. |
-| `folderWarning(folder)` | The same, as `sergio init` and `doctor` tell it to a person. It holds nothing. |
+| `folderWarning(folder)` | The same, as `sergio init` and `doctor` tell it to a person, and the names of its `.env` in another letter case. It holds nothing. |
+| `otherCaseIn(text)`, `otherCaseWords(one)` | The names of a `.env` text that nothing reads for the case of their letters, and what is said of one. |
 | `EMPTY_WHEN_UNSET` | Names to hand a program empty, where the person set none, so that nothing found where it starts takes their place. |
 | `ownRuntime(args)`, of `@av/start-environment/runtime` | The command and the arguments that start a program of the engine's own with this runtime, so that no settings and no `.env` of the folder it starts in are read, however often it is started. |
 | `shownAddress(address)`, `shownIn(text)` | An address, or each in a text, as it may be shown: without a user or a password. |
