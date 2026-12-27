@@ -20,12 +20,13 @@ its run was started.
 
 ## Decision
 
-1. **Every error to a request that sent a key, on a route that takes one, says what became of the
-   key**: `details.requestKey` (`KeyedRefusal` of `gateway-error.schema.json`), whatever refused it.
+1. **An error to a request that sent a key, on a route that takes one, says what became of the
+   key**: `details.requestKey` (`KeyedRefusal` of `gateway-error.schema.json`), whatever refused it, but
+   for the bare `503` Fastify gives while the gateway closes, which no hook sees: it is read as `kept`.
    - `kept`: the key is held. The same request with it starts nothing and gets the same answer, or
      that of the request that holds it. The work may have begun: a new key may pay for it twice.
-   - `freed`: nothing was done under it that was paid for or is left, and nothing ever will be. A new
-     key is safe, and is the only way to ask again.
+   - `freed`: nothing was done under it that was paid for or is left, and nothing will be while it is
+     remembered (3). A new key is safe, and is the only way to ask again.
    - `not-taken`: the refusal came before the key was looked at (a credential, a body that is not one,
      a level that is not there), or what became of it could not be written. It says nothing of another
      request with the same key, so the key is sent again, with what was refused mended. Without this
@@ -53,6 +54,14 @@ its run was started.
    nobody catches it: the gateway's process ended, with every run at work in it. A hook lets no second
    answer through once the connection is gone (`requests/one-answer.ts`).
 
+6. **What a gateway that is gone left is read once it is known to be gone.** Whoever finds a key with no
+   answer asks first whether its gateway lives, then reads the key again, and judges by that alone: the
+   work may have been begun, done and answered since the first reading. A key found changed is judged
+   anew, five times at most; one that goes on changing is somebody's at work, and is answered
+   `409 REQUEST_KEY_AT_WORK`: wait, and send the same key.
+7. **Work that cannot be noted is not started**, also where the keys' folder has gone: the request is
+   answered `500`, `not-taken`, or `freed` where the disk took the mark after all.
+
 ### What a client may now do
 
 - On `freed`, ask again with a new key at once, with no warning that the work may be paid for twice.
@@ -71,6 +80,19 @@ written, or the key be told that the line was not; both change what a run does w
 is at fault, for a window of milliseconds. A piece's render, a cut's and a footage's have no record
 of their start at all.
 
+### What is closed, and what is not
+
+Closed, each with a test: a request that arrives late under a key let go, in the same gateway, in
+another, or in one started since; a key judged by what was read before its gateway did the work and
+went; a mark or a note that cannot be written, the disk full or the folder gone; a pipe, a folder, a
+link or a torn file in a key's place, which starts nothing and is never `freed`.
+
+Open: a gateway that is silent for five minutes, on another machine or suspended, is thought gone, and
+goes on with its work if it wakes (ADR-0103). A key found not begun then says `freed`, and a new one
+has the work done beside it. The time is by each machine's clock and the library's disk, so clocks
+that differ by minutes shorten or lengthen it. On one machine a process that has ended is known by its id,
+and no time is waited for.
+
 ## Consequences
 
 - **A client that waits on a `retryable` refusal and sends the same key again gets
@@ -84,9 +106,8 @@ of their start at all.
 - An earlier engine on the same library reads a key let go as one whose work had not begun, and
   starts nothing with it. A key freed before this change left no trace, and is new.
 - `freed` rests on the route: a `4xx` or a `503` after a route said what it is about to start lets the key
-  go, unless it said that some of the work is done (`workStarted`). A route that is added says so.
+  go, unless it said that some of the work is done (`workStarted`) or can be before it refuses
+  (`workBegins`, a stage's run). A route that is added says so.
 - A failure between the note and the work, as a `500` that comes at once, says `kept`: the engine does
   not know more, and errs on the side of the warning.
-- `freed` for a gateway thought gone holds as far as that does: one on another machine, or suspended,
-  that is silent for five minutes and then goes on is not stopped (ADR-0103).
 - Past thirty days a request under a key let go is a new one.
