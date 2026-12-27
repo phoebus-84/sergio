@@ -164,6 +164,10 @@ describe("a sound's answer", () => {
     { idempotencyKey: "k", binding: { endpointId: "acme/song", contractVersion: "v1", baseUrl: "" }, parameters: { prompt: "x" }, timeoutMs: 1 }, { request_id: "q", status: "COMPLETED", result },
   );
 
+  // "audio_file (File, required)": https://fal.ai/models/fal-ai/stable-audio/llms.txt
+  // "audio (File, required)": https://fal.ai/models/fal-ai/minimax-music/llms.txt and
+  // https://fal.ai/models/fal-ai/elevenlabs/tts/turbo-v2.5/llms.txt (all read 2026-12-27).
+  // The first one's example says "image/png" of its sound: the type is not to be trusted.
   it("is its file, under either of the names fal gives it", () => {
     for (const name of ["audio", "audio_file"]) expect(parse({ [name]: { url: "https://cdn.example/a", file_name: "a.mp3" } }).outputs).toEqual([expect.objectContaining({ url: "https://cdn.example/a", fileName: "a.mp3" })]);
   });
