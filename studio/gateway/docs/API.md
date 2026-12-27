@@ -1554,6 +1554,10 @@ bad-input`. A note (`PATCH`), an episode's or a film's, takes `tags`, `notes`, `
 `origin`, `scene` and `shot`, never what the ingest found. On a film's own unit (`_/_`) it is the film's log; a scene's or a shot's
 is `400 bad-unit`.
 
+A file that is no media does not stop the others, on an episode and on a film alike: the answer is `201` with
+`refused`, each such file by its place in `files` and its name, with `error` `unreadable-media` and why. When none came
+in it is `422 unreadable-media`, the same list in `details.refused`.
+
 ### A unit's review threads (authenticated)
 
 A review thread is a person's and the agent's conversation about one thing of

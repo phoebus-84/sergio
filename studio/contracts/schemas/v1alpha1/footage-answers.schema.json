@@ -628,13 +628,45 @@
         }
       }
     },
+    "FootageRefused": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "index",
+        "file",
+        "error",
+        "message"
+      ],
+      "description": "A file that is not in the footage, and why (#365): in the 201 of a request whose other files came in, and in the `details.refused` of the refusal of one where none did.",
+      "properties": {
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Its place in the `files` asked, from 0: two may have one name."
+        },
+        "file": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Its name, without the folder it is in."
+        },
+        "error": {
+          "const": "unreadable-media",
+          "description": "It is no media that can be read: a text under a clip's name, a file cut short."
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why, a sentence to show."
+        }
+      }
+    },
     "FootageIngested": {
       "type": "object",
       "additionalProperties": false,
       "required": [
         "results"
       ],
-      "description": "`POST …/footage`, 201: each file, in the order asked.",
+      "description": "`POST …/footage`, 201: each file that came in, in the order asked. With one or more that are no media, `refused` says them, and the others are in all the same; when none came in the answer is `422 unreadable-media`.",
       "properties": {
         "results": {
           "type": "array",
@@ -676,6 +708,14 @@
               }
             }
           }
+        },
+        "refused": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/FootageRefused"
+          },
+          "description": "Absent when every file came in."
         }
       }
     },

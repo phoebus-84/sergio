@@ -369,6 +369,8 @@ reader at an earlier version refuses.
   was stopped in was made whole, and by whom. A `Generation` whose process stopped before it said its end, and whose asset is there whole,
   reads `completed` with its `endedAt`, and `afterStop: { by, asked }`; it read `unknown`, with no end, for ever. An older journal reads right too: `by` is
   then null, and the end is its files' last line. One whose asset is not there whole stays `unknown`.
+- **Footage that is no media** (#365). `POST …/footage` answers `422 unreadable-media` when no file came in, where it answered `500 INTERNAL`, and
+  `201` with `refused` (`FootageRefused`: `index`, `file`, `error`, `message`) beside `results` when some did: a client counts what came in by `results`, not by what it asked.
 
 **0.41.0** (ADR-0118) has a history of a series' and of a channel's own files, as a film's have one. `GET
 {series}/journal` answers the series' own lines with its episodes', and `own` in its query the series' own alone;

@@ -10,7 +10,10 @@
 // what brings files into an episode; a film's is taken as it always was.
 // ---------------------------------------------------------------------------
 
+import { basename, resolve } from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { MediaError } from "@av/video-composer";
+import type { FootageRefused } from "@studio/contracts/bindings/ts/footage-answers.ts";
 import { projectKind } from "@studio/contracts/src/layout.mjs";
 import { validateFootage, type FootageDefinition } from "@studio/contracts/src/footage-answers.mjs";
 import { libraryUrlPath } from "@studio/contracts/src/library-url.mjs";
@@ -28,6 +31,13 @@ interface LogRoutes {
   addressOf: (params: Record<string, string>) => Parameters<typeof libraryUrlPath>[0];
   /** Whether the body that brings files in is held to its schema. */
   held: boolean;
+}
+
+/** A file that is no media, as the engine refuses it (#365), named without the folder it is in; null for any other error. */
+function unreadable(error: unknown, file: string, index: number): FootageRefused | null {
+  if (!(error instanceof MediaError) || error.code !== "unreadable-media") return null;
+  const name = basename(file);
+  return { index, file: name, error: "unreadable-media", message: error.message.replaceAll(resolve(file), name).replaceAll(file, name) };
 }
 
 export function registerFootageRoutes(app: FastifyInstance, options: { root: string }): void {
@@ -70,7 +80,7 @@ export function registerFootageRoutes(app: FastifyInstance, options: { root: str
     });
 
     app.post(`${prefix}/footage`, {
-      schema: { description: `Bring files on this machine into ${whose} footage: { files: [full paths], origin?, link?, tags?, notes?, licence?, scene?, shot? }. Answers 201 FootageIngested in footage-answers.schema.json.`, tags: ["films"] } as any,
+      schema: { description: `Bring files on this machine into ${whose} footage: { files: [full paths], origin?, link?, tags?, notes?, licence?, scene?, shot? }. Answers 201 FootageIngested in footage-answers.schema.json: one that is no media is said in "refused", and the others come in; 422 unreadable-media when none did.`, tags: ["films"] } as any,
     }, async (request, reply) => {
       try {
         const body = request.body ?? {};
@@ -81,16 +91,24 @@ export function registerFootageRoutes(app: FastifyInstance, options: { root: str
         const refusal = refused(reply, "FootageIngest", body);
         if (refusal) return refusal;
         const results = [];
+        const unread: FootageRefused[] = [];
         const owner = ownerOf(paramsOf(request));
         // One for all the files, after what the body says: the project's reference pictures are read once (ADR-0095).
         const options = { ...rest, references: referenceLook(root, projectOfLog(owner)) } as Parameters<typeof ingestFootage>[3];
         await workStarts(request);
-        for (const file of files as string[]) {
-          const brought = await ingestFootage(root, owner, file, options);
+        for (const [index, file] of (files as string[]).entries()) {
+          const brought = await ingestFootage(root, owner, file, options).catch((error: unknown) => {
+            const why = unreadable(error, file, index);
+            if (!why) throw error;
+            unread.push(why);
+            return null;
+          });
+          if (!brought) continue;
           results.push(brought);
           await workStarted(request, { what: "footage", id: brought.clip.id }); // one is in: a refusal of the next does not take it out
         }
-        return reply.status(201).send({ results });
+        if (results.length === 0) return refuse(reply, 422, "unreadable-media", unread.map(({ message }) => message).join("; "), { refused: unread });
+        return reply.status(201).send({ results, ...(unread.length > 0 ? { refused: unread } : {}) });
       } catch (error) {
         return sendError(reply, error, root);
       }

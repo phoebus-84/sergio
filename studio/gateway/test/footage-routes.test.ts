@@ -104,7 +104,24 @@ describe.skipIf(!hasFfmpeg)("the footage log", () => {
     });
   }
 
-  for (const [whose, { base }] of Object.entries(OF)) {
+  for (const [whose, { base, route }] of Object.entries(OF)) {
+    it(`of ${whose}: a file that is no media is refused by its name, and those beside it come in`, { timeout: 60_000 }, async () => {
+      const s = await studio();
+      const text = join(s.card, "shopping list.mp4");
+      writeFileSync(text, "milk, bread");
+      const refused = (index: number) => ({ index, file: "shopping list.mp4", error: "unreadable-media", message: expect.stringMatching(/^shopping list\.mp4 is not media FFmpeg can read/) });
+      const none = await s.ask("POST", `${base}/footage`, { files: [text] });
+      expect(none).toMatchObject({ status: 422, body: { error: "unreadable-media", message: expect.stringMatching(/^shopping list\.mp4 is not media/), details: { refused: [refused(0)] } } });
+      expect(none.body.retryable).toBeUndefined();
+      expect((await s.ask("GET", `${base}/footage`)).body).toEqual([]);
+
+      const some = await s.ask("POST", `${base}/footage`, { files: [text, s.clip], proxy: false, sheet: false });
+      expect(some).toMatchObject({ status: 201, body: { results: [{ added: true, clip: { originalName: "Dawn take.mp4" } }], refused: [refused(0)] } });
+      expect(validateFootage(FOOTAGE_ROUTES[`POST ${route}/footage` as keyof typeof FOOTAGE_ROUTES], some.body)).toEqual([]);
+      for (const { body } of [none, some]) expect(JSON.stringify(body)).not.toContain(s.card);
+      expect((await s.ask("GET", `${base}/footage`)).body.map((clip: { originalName: string }) => clip.originalName)).toEqual(["Dawn take.mp4"]);
+    });
+
     it(`of ${whose}: a note says what a person says of a clip, and nothing the ingest found`, { timeout: 60_000 }, async () => {
       const s = await studio();
       const { clip } = (await s.ask("POST", `${base}/footage`, { files: [s.clip], proxy: false, sheet: false })).body.results[0];
