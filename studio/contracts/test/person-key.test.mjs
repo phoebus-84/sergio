@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import path from "node:path";
 import { canonicalJson, signReceipt, verifyReceipt } from "../src/receipt.mjs";
-import { rememberedKeys, isPersonKey, personKeyOf, signAs, verifyAs } from "../src/person-key.mjs";
+import { rememberedKeys, isPersonKey, personKeyOf, signAs, verifyAs, whyNoPersonKeys } from "../src/person-key.mjs";
 
 // Made for this file, and used nowhere else.
 const VECTORS = [
@@ -283,4 +283,29 @@ describe("the runtimes the engine runs under", () => {
       assert.deepEqual(JSON.parse(run.stdout), { bun: runtime === "bun", mixed: 0, said: expected });
     });
   }
+});
+
+describe("a runtime that has not what persons' keys need", () => {
+  // Each a way in which one was found wanting, or could be: made so before the module is first used.
+  const WRONG = {
+    "lacks the derivation": "delete crypto.hkdfSync;",
+    "gives everybody one same key": "const was = crypto.createPublicKey; crypto.createPublicKey = (...given) => { const key = was(...given); return given[0]?.key ? key : { export: () => ({ x: 'A'.repeat(43) }) }; };",
+    "signs otherwise": "crypto.sign = () => Buffer.alloc(64);",
+    "knows no good signature": "crypto.verify = () => false;",
+    "takes any signature": "crypto.verify = () => true;",
+  };
+  for (const [what, wrong] of Object.entries(WRONG)) it(`is refused by a sentence, and gives no key and no answer: one that ${what}`, () => {
+    const program = `import crypto from "node:crypto"; ${wrong}
+      const { personKeyOf, signAs, verifyAs, whyNoPersonKeys } = await import(${JSON.stringify(pathToFileURL(path.resolve(MODULE)).href)});
+      const said = [() => personKeyOf(${JSON.stringify(VECTORS[0].operatorKey)}), () => signAs(${JSON.stringify(VECTORS[0].operatorKey)}, "decision", {}), () => verifyAs(${JSON.stringify(VECTORS[0].key)}, "decision", {}, "x")]
+        .map((ask) => { try { return ["answered", ask()]; } catch (error) { return [error.code, error.message]; } });
+      console.log(JSON.stringify([whyNoPersonKeys(), said]));`;
+    const run = spawnSync(process.execPath, ["--input-type=module", "-e", program], { cwd: tmpdir(), encoding: "utf-8" });
+    assert.equal(run.status, 0, run.stderr);
+    const [why, said] = JSON.parse(run.stdout);
+    assert.ok(why.startsWith(`Node.js ${process.versions.node} cannot be used for persons' keys: `), why);
+    assert.match(why, /They need Node\.js 22 or later, or Bun 1\.4\.5 or later/);
+    assert.deepEqual(said, Array(3).fill(["NO_PERSON_KEYS", why]));
+  });
+  it("is none that these tests run in", () => assert.equal(whyNoPersonKeys(), null));
 });
