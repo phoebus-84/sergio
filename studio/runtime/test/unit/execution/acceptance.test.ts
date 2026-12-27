@@ -97,7 +97,7 @@ describe("who accepts a stage, in every pipeline the studio ships", () => {
   });
 });
 
-/** A pipeline of stages that depend on nothing, each with the review it names. */
+/** Pipelines of stages that depend on nothing, each with the review it names; "attended none" is one a person has to take. */
 async function pipelines(all: Record<string, Record<string, string>>): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "acceptance-pipelines-"));
   roots.push(dir);
@@ -105,9 +105,9 @@ async function pipelines(all: Record<string, Record<string, string>>): Promise<s
     await writeFile(join(dir, `${id}.yaml`), JSON.stringify({
       pipeline: {
         id, version: "1.0.0",
-        stages: Object.entries(stages).map(([stage, review]) => ({
+        stages: Object.entries(stages).map(([stage, asks]) => ({
           id: stage, name: stage, type: "editorial", inputs: [], depends_on: [],
-          outputs: [{ contract: `${stage}.md`, version: "1.0.0" }], gates: { autopilot: true, review, retry_on_failure: 0 },
+          outputs: [{ contract: `${stage}.md`, version: "1.0.0" }], gates: { autopilot: !asks.startsWith("attended "), review: asks.replace("attended ", ""), retry_on_failure: 0 },
         })),
       },
     }));
@@ -135,7 +135,37 @@ describe("the reviews no shipped pipeline asks for", () => {
   });
 });
 
+describe("who may do a stage and who accepts it", () => {
+  it("are told apart: one only a person may take is done when its work is done", async () => {
+    const it = await library(await pipelines({ one: { taken: "attended none", both: "attended human", neither: "none" } }));
+    expect((await it.stages("one")).map((s) => [s.stageId, s.attended, s.acceptance])).toEqual([
+      ["taken", true, { by: "nobody" }], ["both", true, { by: "person" }], ["neither", undefined, { by: "nobody" }],
+    ]);
+    expect((await it.perform("one", await it.stage("one", "taken"))).status).toBe("completed");
+  });
+});
+
+describe("a person's rejection where the agent's approval is enough", () => {
+  it("is answered by the agent's next approval, and the stage completes", async () => {
+    const it = await library(await pipelines({ one: { reviewed: "skill" } }));
+    await it.perform("one", await it.stage("one", "reviewed"));
+    await it.svc.review(REF, "one", "reviewed", { decision: "rejected", principal: "operator", note: "Shorter." });
+    expect(await it.stage("one", "reviewed")).toMatchObject({ state: "awaiting_review", acceptance: { by: "agent" } });
+    expect(await it.approve("one", "reviewed", "agent")).toBe("approved");
+    expect(await it.stage("one", "reviewed")).toMatchObject({ state: "completed", acceptance: { by: "agent" } });
+  });
+});
+
 describe("a spec a person sent back (ADR-0107)", () => {
+  it("makes no other stage a person's", async () => {
+    const it = await library(await pipelines({ one: { spec: "human", plain: "none", skilled: "skill", taken: "attended none" } }));
+    await it.perform("one", await it.stage("one", "spec"));
+    await it.svc.review(REF, "one", "spec", { decision: "rejected", principal: "operator", note: "Shorter." });
+    const stages = await it.stages("one");
+    expect(stages.find((s) => s.stageId === "spec")!.hold).toBeDefined();
+    expect(stages.map((s) => [s.stageId, s.acceptance.by])).toEqual([["spec", "person"], ["plain", "nobody"], ["skilled", "agent"], ["taken", "nobody"]]);
+  });
+
   it("is a person's to accept, whatever the pipeline asks of it since", async () => {
     const it = await library(await pipelines({ asks: { spec: "human" }, "asks-nobody": { spec: "none" } }));
     expect((await it.stage("asks-nobody", "spec")).acceptance).toEqual({ by: "nobody" });
@@ -174,5 +204,17 @@ describe("a unit whose stages follow its files", () => {
     expect(await it.stage("one", "spec")).toMatchObject({ state: "awaiting_review", acceptance: { by: "person" } });
     expect(await it.approve("one", "spec", "operator")).toBe("approved");
     expect(await it.stage("one", "spec")).toMatchObject({ state: "completed", acceptance: { by: "person" } });
+  });
+
+  it("says a spec sent back is a person's, whatever its pipeline asks of it, and no other stage is", async () => {
+    const it = await library(await pipelines({ asks: { spec: "human", plain: "human" }, "asks-nobody": { spec: "none", plain: "none" }, "asks-skill": { spec: "skill", plain: "skill" } }), evidence);
+    await writeFile(join(it.dir, "spec.md"), "one");
+    const sent = await it.svc.review(REF, "asks", "spec", { decision: "rejected", principal: "operator", note: "Shorter." });
+    expect(sent.ok && sent.value.status).toBe("rejected");
+    for (const pipeline of ["asks", "asks-nobody", "asks-skill"]) {
+      expect((await it.stages(pipeline)).map((s) => [s.stageId, s.state, s.acceptance]), pipeline).toEqual([
+        ["spec", "awaiting_review", { by: "person" }], ["plain", "completed", { by: "files" }],
+      ]);
+    }
   });
 });
