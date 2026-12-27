@@ -37,7 +37,7 @@ test("doctor rechecks snapshot readiness without rewriting composition", async t
   const { root, binary } = await fixture(t);
   await mkdir(join(root, "tools"));
   await mkdir(join(root, "packages", "blender"), { recursive: true });
-  for (const name of ["doctor.mjs", "requirements.mjs"]) {
+  for (const name of ["doctor.mjs", "requirements.mjs", "infographic-words.mjs"]) {
     await copyFile(new URL(`../${name}`, import.meta.url), join(root, "tools", name));
   }
   const composed = { profile: "test", components: [{ name: "blender", path: "packages/blender", present: true, ready: false, missing: [{ kind: "system", name: "blender" }] }],
@@ -58,7 +58,7 @@ test("doctor warns of a file in the studio folder that names what is not a key, 
   const { root } = await fixture(t);
   await mkdir(join(root, "tools"));
   await mkdir(join(root, "packages", "start-environment", "src"), { recursive: true });
-  for (const name of ["tools/doctor.mjs", "tools/requirements.mjs", "packages/start-environment/src/index.mjs"]) await copyFile(new URL(`../../${name}`, import.meta.url), join(root, name));
+  for (const name of ["tools/doctor.mjs", "tools/requirements.mjs", "tools/infographic-words.mjs", "packages/start-environment/src/index.mjs"]) await copyFile(new URL(`../../${name}`, import.meta.url), join(root, name));
   await writeFile(join(root, "composed.json"), JSON.stringify({ profile: "test", components: [], capabilities: {} }));
   await writeFile(join(root, "compose.config.json"), JSON.stringify({ components: {} }));
   const env = { ...process.env, HOME: studio };
@@ -81,4 +81,10 @@ test("doctor warns of a file in the studio folder that names what is not a key, 
   const settings = ask([]);
   assert.ok(settings.stdout.includes(`! ${join(studio, "sergio-studio", "bunfig.toml")} is there`), settings.stdout);
   assert.equal(settings.status, plain.status);
+  // that folder's library is the one whose infographic specs are read
+  await mkdir(join(studio, "sergio-studio", "library", "a"), { recursive: true });
+  await writeFile(join(studio, "sergio-studio", "library", "a", "old.json"), JSON.stringify({ version: 1, palette: {}, scenes: [{ id: "s1", template: "orbit" }] }));
+  const specs = ask([], { AVG_LIBRARY_ROOT: undefined });
+  assert.ok(specs.stdout.includes(`! ${join("a", "old.json")}: scene "s1" (orbit) says no \`center\``), specs.stdout);
+  assert.equal(specs.status, plain.status);
 });
