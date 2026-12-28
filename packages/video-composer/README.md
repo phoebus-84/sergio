@@ -45,8 +45,8 @@ const result = await renderCut(cut, {output: 'out/film.mp4', workDir: '.cut', qu
   half an hour more for one of two hours, and more than twice that with
   FFmpeg 6; most films need none. Never so low that a level on its target
   leaves it: the level comes before the peaks, and a loud mix can be delivered
-  over its ceiling: by about 2 dB in hard mixes we tried with FFmpeg 9, and by
-  more with FFmpeg 6, whose encoder adds higher peaks. The render then
+  over its ceiling, by 2 to 3 dB in the hardest mixes tried; it depends on the
+  sound and on the FFmpeg. The render then
   says so (`true-peak-over`, and `result.loudness.over`): the peak measured, the
   ceiling, and why. `keepMix` writes `<output>.mix.wav`, which a
   cut that nests this render reads instead of the AAC (`media.audioFile`).

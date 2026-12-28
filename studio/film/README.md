@@ -76,6 +76,11 @@ peaks, and the warning says the peak, the ceiling and why), and the file's defec
 picture that does not change while the sound goes on, a hole in the sound,
 samples at full scale).
 
+A render is kept while its cut and the files it reads are the same. An engine
+that renders the same cut otherwise (a limiter mended, a better key) changes
+nothing of it: the unit answers "kept" until its cut changes, or it is rendered
+with `force`.
+
 The rendering itself — effects, transitions, mixing, loudness — is
 `@av/video-composer`'s cut renderer, which knows nothing of films; the
 measures are `@av/media-measure`'s, which knows nothing of them either.
