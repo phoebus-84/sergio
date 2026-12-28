@@ -391,10 +391,10 @@ export function registerReviewRoutes(
     const filePath = threadFilePath(root, channel!, series!, episode!, threadId!);
     try {
       await readThread(filePath);
+      await workStarts(request);
     } catch (error) {
       return refuseUnread(request, reply, error);
     }
-    await workStarts(request);
 
     let message!: ReviewMessage;
     const thread = await changeThread(request, reply, ({ messages }) => {
