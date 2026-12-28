@@ -17,7 +17,7 @@
 import path from "node:path";
 import { buildGateReview } from "./gate-review.mjs";
 import { readRegularFileSync } from "./regular-file.mjs";
-import { verifyReceipt } from "./receipt.mjs";
+import { byKeyAlone, whoseDecision } from "./by-key.mjs";
 
 /** The stage id every sheet review carries. */
 export const SHEET_REVIEW_STAGE = "layout-sheet";
@@ -99,8 +99,9 @@ export function buildSheetReview({ episode, inputsHash, sheet, report, decision,
 }
 
 /**
- * What a review says about the sheet a render would use now. `key` is the
- * operator key, or null: without it the signature cannot be checked
+ * What a review says about the sheet a render would use now. `people` tells
+ * whose it is (people.mjs), or `key`, the
+ * operator key, alone, or null: without it the signature cannot be checked
  * (`verified: null`), and the review is judged by its binding alone.
  * `policy` is the series' `sheet.approval`: only "auto" lets the agent's
  * reading (origin "policy", never signed: `verified: null`) count.
@@ -109,8 +110,8 @@ export function buildSheetReview({ episode, inputsHash, sheet, report, decision,
  * - `stale`: it reviewed another sheet (another inputs hash, sheet or report);
  * - `invalid`: malformed, another stage or episode, or a signature that does not verify.
  */
-export function verifySheetReview({ review, key, episode, inputsHash, sheetHash, reportHash, policy = "review" }) {
-  const invalid = (code, message) => ({ state: "invalid", verified: key ? false : null, problem: { code, message } });
+export function verifySheetReview({ review, key, people = byKeyAlone(key), episode, inputsHash, sheetHash, reportHash, policy = "review" }) {
+  const invalid = (code, message) => ({ state: "invalid", verified: key || people.shared ? false : null, problem: { code, message } });
   if (!review || typeof review !== "object" || Array.isArray(review)) return invalid("malformed", "the review is not an object");
   if (review.stageId !== SHEET_REVIEW_STAGE) return invalid("wrong-stage", `the review is of stage "${review.stageId}", not "${SHEET_REVIEW_STAGE}"`);
   const byPolicy = review.origin === "policy";
@@ -122,14 +123,19 @@ export function verifySheetReview({ review, key, episode, inputsHash, sheetHash,
   if (review.episode !== episode) return invalid("wrong-episode", `the review is of ${review.episode}, not ${episode}`);
   if (review.decision === "rejected" && !review.note) return invalid("malformed", "a rejection without a note");
   let verified = null;
-  if (key && !byPolicy) {
-    verified = verifyReceipt(review, key);
-    if (!verified) return invalid("bad-signature", "the review's signature does not verify with the operator key");
+  const who = byPolicy ? null : people.standingOf(review);
+  if (who && who.permits !== null) {
+    verified = who.permits;
+    // What sends a sheet back holds in a shared channel, whoever's it is.
+    if (!verified && !(people.shared && review.decision === "rejected")) {
+      return invalid("bad-signature", people.shared ? `the review is ${whoseDecision(who)}, so it does not count here` : "the review's signature does not verify with the operator key");
+    }
   }
+  const told = people.shared && who ? { who } : {};
   const binding = review.binding ?? {};
   const outputs = Array.isArray(binding.outputs) ? binding.outputs.map((o) => o?.sha256) : [];
   if (binding.planHash !== bare(inputsHash) || !outputs.includes(bare(sheetHash)) || !outputs.includes(bare(reportHash))) {
-    return { state: "stale", verified, problem: { code: "stale", message: "the review is of another sheet" } };
+    return { state: "stale", verified, ...told, problem: { code: "stale", message: "the review is of another sheet" } };
   }
-  return { state: review.decision, verified };
+  return { state: review.decision, verified, ...told };
 }

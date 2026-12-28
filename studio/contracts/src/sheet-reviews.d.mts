@@ -1,5 +1,6 @@
 // Type declarations for the review of a layout sheet (avg-3th.2).
 
+import type { Decider, Judge } from "./people.mjs";
 import type { GateReview } from "./gate-review.mjs";
 
 export declare const SHEET_REVIEW_STAGE: "layout-sheet";
@@ -42,12 +43,16 @@ export interface SheetReviewVerdict {
   state: SheetReviewState;
   /** true or false when checked with the operator key; null without it. */
   verified: boolean | null;
+  /** Whose the review is, in a shared channel. */
+  who?: Decider;
   problem?: { code: string; message: string };
 }
 
 export declare function verifySheetReview(input: {
   review: unknown;
   key: string | null;
+  /** Whose the review is (people.mjs); absent, `key` alone tells. */
+  people?: Judge;
   episode: string;
   inputsHash: string;
   sheetHash: string;

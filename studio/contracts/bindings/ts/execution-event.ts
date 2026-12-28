@@ -5,6 +5,10 @@
  */
 
 export interface StageLeased {
+  /** The person who decided, by their public key (ADR-0121): in a shared channel, whose people list says who they are (people.schema.json). */
+  by?: string;
+  /** Their signature of the decision, for that list: any copy of the channel can check it. */
+  sig?: string;
   stageId: string;
   leaseId: string;
   attemptNumber: number;
@@ -33,7 +37,7 @@ export interface StageCompleted {
   digests?: FileDigest[];
   /** False when the candidate was kept but did not become the stage's take, because the operator's selected take is locked. Absent means selected. */
   selected?: boolean;
-  /** Files that were left as they were (from contracts 0.42.0): a person's, or records of the engine's, in a folder the outputs name or in a take recorded before a completion was held to it, which are no part of a take; and a render that a golden reference names, of the take before, which is not taken away for another. Absent when there is none. */
+  /** Files that were left as they were (from contracts 0.42.0): a person's, or records of the engine's, in a folder the outputs name or in a take recorded before a completion was held to it, which are no part of a take; and, of the take before, a render that a golden reference names, or a cut that the engine keeps a record of (from 0.49.0), which is not taken away for another. Absent when there is none. */
   left?: string[];
   durationMs?: number;
 }
@@ -45,6 +49,10 @@ export interface FileDigest {
 }
 
 export interface TakeSelected {
+  /** The person who decided, by their public key (ADR-0121): in a shared channel, whose people list says who they are (people.schema.json). */
+  by?: string;
+  /** Their signature of the decision, for that list: any copy of the channel can check it. */
+  sig?: string;
   stageId: string;
   decision: "selected";
   origin: "human" | "agent" | "policy";
@@ -58,7 +66,7 @@ export interface TakeSelected {
   };
   /** The attempt that was selected when this was decided, or null for none. Informational: the compare-and-swap happened under the stage lock. */
   previous?: number | null;
-  /** Files that were left as they were (from contracts 0.42.0): a person's, or records of the engine's, in a folder the outputs name or in a take recorded before a completion was held to it, which are no part of a take; and a render that a golden reference names, of the take before, which is not taken away for another. Absent when there is none. */
+  /** Files that were left as they were (from contracts 0.42.0): a person's, or records of the engine's, in a folder the outputs name or in a take recorded before a completion was held to it, which are no part of a take; and, of the take before, a render that a golden reference names, or a cut that the engine keeps a record of (from 0.49.0), which is not taken away for another. Absent when there is none. */
   left?: string[];
   signature?: string;
 }

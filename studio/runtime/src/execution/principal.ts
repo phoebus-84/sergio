@@ -27,6 +27,9 @@ export function isHeadless(env: NodeJS.ProcessEnv = process.env): boolean {
   return !!headless && headless !== "0";
 }
 
+/** The operator key's file, as the gateway and the command line read it. */
+export const operatorKeyFile = (env: NodeJS.ProcessEnv = process.env): string => env[OPERATOR_KEY_ENV] || defaultOperatorKeyPath();
+
 export function resolveCliCredential(
   env: NodeJS.ProcessEnv = process.env,
 ): { principal: Principal; operatorKey: string | null } {
@@ -40,6 +43,6 @@ export function resolveCliCredential(
   // variable or reads the key file itself: that boundary is avg-qr4.8's OS
   // isolation.
   if (isHeadless(env)) return { principal: "agent", operatorKey: null };
-  const operatorKey = readOperatorKey(env[OPERATOR_KEY_ENV] || defaultOperatorKeyPath());
+  const operatorKey = readOperatorKey(operatorKeyFile(env));
   return operatorKey ? { principal: "operator", operatorKey } : { principal: "agent", operatorKey: null };
 }

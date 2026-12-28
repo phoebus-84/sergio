@@ -10,7 +10,7 @@ import type { WorkspaceService, NotInLibrary } from "../workspace/service.js";
 import { ErrorCode, GatewayError, type ErrorCodeType } from "../errors/index.js";
 import { EPISODE_SKELETON, type ExecutionError, type Result, type StageOutcome } from "@studio/runtime";
 import type { RerunMode } from "@studio/runtime";
-import { EVERY_STAGE, workStarted } from "../requests/keys.js";
+import { EVERY_STAGE, workBegins } from "../requests/keys.js";
 import { makeExecutionService, DEFAULT_PIPELINE } from "../runtime/service.js";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -24,6 +24,7 @@ import { isName, unitFolder } from "../agent/session-record.js";
 import { FilmError, existingUnitDir, filmUnit, levelOf, listScenes, listShots, sceneUnit, shotUnit, unitKey, unitOf } from "@studio/film";
 import type { ReviewsWaiting, WaitingReview } from "../contracts/types.js";
 import type { OutcomeAnswer, ProductionRefusal, StatusAnswer, TakesAnswer } from "@studio/contracts/bindings/ts/production-answers.ts";
+import { peopleOf } from "@studio/contracts/src/people.mjs";
 import { readReviewRecords, readStandingRejections, type UnitReviewRecord } from "../runtime/reviews.js";
 
 /** A single execute call advances at most this many stages before returning. */
@@ -312,7 +313,7 @@ export function registerProductionRoutes(
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
 
     const service = serviceFor(request);
-    if (!dryRun) await workStarted(request, { what: "stage", id: stageId });
+    if (!dryRun) await workBegins(request, { what: "stage", id: stageId });
     const outcome = await service.run(ref, pipeline, {
       stage: stageId, dryRun: dryRun ?? false, principal: request.principal ?? "agent", rerun: rerun ?? false,
     });
@@ -535,7 +536,7 @@ export function registerProductionRoutes(
         : { ok: false, dryRun: true, error: outcome.error };
     }
 
-    await workStarted(request, { what: "stage", id: EVERY_STAGE });
+    await workBegins(request, { what: "stage", id: EVERY_STAGE });
     // The loop the gateway used to own is now just a caller's choice: keep
     // going while stages complete, stop at the first one that does not.
     const startedAt = Date.now();
@@ -643,9 +644,10 @@ export function registerProductionRoutes(
     }
 
     const service = serviceFor(request);
+    const people = peopleOf(options.libraryRoot, film, { key: options.operatorKey });
     const answer: ReviewsWaiting = { waiting: [], unread: [] };
     const recordOf = (record: UnitReviewRecord | undefined) =>
-      record ? { at: record.at, origin: record.origin, note: record.note ?? null } : null;
+      record ? { at: record.at, origin: record.origin, note: record.note ?? null, ...(record.who ? { who: record.who } : {}) } : null;
     for (const ref of units) {
       const unit = unitKey(ref);
       try {
@@ -657,10 +659,10 @@ export function registerProductionRoutes(
         }
         const stages = status.value.stages.filter((s) => s.state === "awaiting_review");
         if (stages.length === 0) continue;
-        const records = await readReviewRecords(options.libraryRoot, ref);
+        const records = await readReviewRecords(options.libraryRoot, ref, people);
         // The rejection of the work under review only: not one of earlier work
         // since completed again or replaced by another take.
-        const rejections = await readStandingRejections(options.libraryRoot, ref);
+        const rejections = await readStandingRejections(options.libraryRoot, ref, people);
         for (const stage of stages) {
           const own = records.filter((r) => r.stageId === stage.stageId);
           const lastRequest = own.filter((r) => r.decision === "requested").at(-1);

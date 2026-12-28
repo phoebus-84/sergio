@@ -117,6 +117,7 @@ beforeAll(async () => {
   createShot(library, { film: "tide", scene: "010-shore", slug: "010-sky", title: "The sky", source: "generated" });
   createShot(library, { film: "tide", scene: "010-shore", slug: "020-bare", title: "Bare", source: "generated" });
   editCut(library, shotUnit("tide", "010-shore", "010-sky"), [{ op: "add-clip", track: "v1", clip: { id: "c", source: { color: "#203050" }, duration: 4 } }]);
+  editCut(library, REF, [{ op: "add-clip", track: "v1", clip: { id: "c", source: { color: "#203050" }, duration: 4 } }]);
   clip = join(dir, "Dawn take.mp4");
   if (hasFfmpeg) spawnSync("ffmpeg", ["-f", "lavfi", "-i", "testsrc=size=160x90:rate=24:duration=1", "-pix_fmt", "yuv420p", clip]);
   vi.stubEnv("AVG_LIBRARY_ROOT", undefined);
@@ -171,6 +172,7 @@ const WORK: Record<string, { url: string; body: () => unknown; status: number; d
   [`POST ${UNIT}/execute`]: { url: `${EPISODE}/execute`, body: () => ({}), status: 200, done: () => journal("stage-leased") },
   [`POST ${UNIT}/tool-runs`]: { url: `${EPISODE}/tool-runs`, body: () => ({ tool: "pva_generate_image", params: { prompt: "a boat" } }), status: 202, done: () => events.filter((event) => event.type === "tool-run.started").length },
   "POST /api/films/:film/units/:scene/:shot/cut/render": { url: `${SKY}/cut/render`, body: () => ({ quality: "preview", force: true }), status: 202, done: () => events.filter((event) => event.type === "render.started").length },
+  [`POST ${UNIT}/cut/render`]: { url: `${EPISODE}/cut/render`, body: () => ({ quality: "preview", force: true }), status: 202, done: () => events.filter((event) => event.type === "render.started").length },
   [`POST ${CHANNELS}/music/render`]: { url: "/api/channels/kitchen/music/render", body: () => ({ path: "music/a.strudel", cycles: 1 }), status: 200, done: () => music.made },
   [`POST ${CHANNELS}/series/:series/music/render`]: { url: "/api/channels/kitchen/series/basics/music/render", body: () => ({ path: "music/a.strudel", cycles: 1 }), status: 200, done: () => music.made },
   [`POST ${UNIT}/music/render`]: { url: `${EPISODE}/music/render`, body: () => ({ path: "music/a.strudel", cycles: 1 }), status: 200, done: () => music.made },
@@ -307,14 +309,15 @@ describe("one key, one piece of work", () => {
     expect([asked.status, asked.json.error, asked.replayed]).toEqual([403, "OPERATOR_REQUIRED", null]);
   });
 
-  it("a refusal that started nothing leaves the key free; a failure after the work began does not", async () => {
+  it("a refusal that started nothing lets the key go, and a new one does the work; a failure after the work began keeps it", async () => {
     const [key, bare] = [newRequestKey(), "/api/films/tide/units/010-shore/020-bare"];
     const folder = join(library, "tide/scenes/010-shore/shots/020-bare");
-    expect((await post(`${bare}/cut/render`, { quality: "preview" }, { key })).json.error).toBe("no-cut");
-    expect(keysAt(folder)).toEqual([]);
+    expect((await post(`${bare}/cut/render`, { quality: "preview" }, { key })).json).toMatchObject({ error: "no-cut", details: { requestKey: "freed" } });
+    expect(keysAt(folder)).toHaveLength(1); // that it was let go
     editCut(library, shotUnit("tide", "010-shore", "020-bare"), [{ op: "add-clip", track: "v1", clip: { id: "c", source: { color: "#203050" }, duration: 4 } }]);
     await vi.waitFor(() => expect(events.filter((event) => /^render\.(completed|failed)$/.test(event.type)).length).toBe(WORK["POST /api/films/:film/units/:scene/:shot/cut/render"]!.done()), { timeout: 30_000 });
-    expect((await post(`${bare}/cut/render`, { quality: "preview" }, { key })).status).toBe(202);
+    expect((await post(`${bare}/cut/render`, { quality: "preview" }, { key })).json.error).toBe("REQUEST_KEY_LET_GO");
+    expect((await post(`${bare}/cut/render`, { quality: "preview" }, { key: newRequestKey() })).status).toBe(202);
 
     music.fails = { code: "render-failed", message: "the browser closed" };
     const [broken, before] = [newRequestKey(), music.made];
@@ -346,7 +349,7 @@ describe("one key, one piece of work", () => {
     expect((await post(url, body, { key })).replayed).toBe("true");
   });
 
-  it("a failure before anything was started frees the key: mended, the same request works", async () => {
+  it("a failure before anything was started lets the key go: mended, the same request works with a new one", async () => {
     const thread = (await post(`${EPISODE}/reviews`, { anchor: "torn", body: "Here." })).json.id as string;
     const file = join(episode, "reviews", `${thread}.json`);
     const whole = readFileSync(file, "utf-8");
@@ -354,9 +357,11 @@ describe("one key, one piece of work", () => {
     const [key, url, body] = [newRequestKey(), `${EPISODE}/reviews/${thread}/messages`, { author: "operator", body: "And here." }];
     expect((await post(url, body, { key })).status).toBe(500);
     writeFileSync(file, whole);
-    const mended = await post(url, body, { key });
+    expect((await post(url, body, { key })).json.error).toBe("REQUEST_KEY_LET_GO");
+    const next = newRequestKey();
+    const mended = await post(url, body, { key: next });
     expect([mended.status, mended.replayed]).toEqual([201, null]);
-    expect((await post(url, body, { key })).replayed).toBe("true");
+    expect((await post(url, body, { key: next })).replayed).toBe("true");
     expect(JSON.parse(readFileSync(file, "utf-8")).messages).toHaveLength(2);
   });
 
@@ -384,7 +389,7 @@ describe("one key, one piece of work", () => {
     const total = () => keysAt(unit).reduce((sum, name) => sum + statSync(join(unit, ".requests", name)).size, 0);
     await vi.waitFor(() => expect(total()).toBeLessThanOrEqual(16 * 1024 * 1024));
     expect(keysAt(unit).filter((name) => name.endsWith(".json") && !name.startsWith("."))).toHaveLength(100);
-    expect(await post(url, body(0), { key: keys[0]! })).toMatchObject({ status: 409, json: { error: "REQUEST_KEY_ANSWER_NOT_KEPT", details: { status: 201 } } });
+    expect(await post(url, body(0), { key: keys[0]! })).toMatchObject({ status: 409, json: { error: "REQUEST_KEY_ANSWER_NOT_KEPT", details: { status: 201, requestKey: "kept" } } });
     expect(await post(url, body(99), { key: keys[99]! })).toMatchObject({ status: 201, text: made[99]!.text, replayed: "true" });
     expect(readdirSync(join(unit, "reviews"))).toHaveLength(100);
   });
@@ -406,20 +411,22 @@ describe("one key, one piece of work", () => {
     expect(listed.generations.filter(({ run }) => run === id)).toHaveLength(1);
   });
 
-  it("a run refused beside another frees its key, and its request starts one once the other has ended", async () => {
+  it("a run refused beside another lets its key go, and its request starts one with a new key once the other has ended", async () => {
     const [url, body] = ["/api/channels/tide/series/010-shore/episodes/010-sky/tool-runs", { tool: "pva_render_cut", params: { deaf: true } }];
     const [first, second] = [await post(url, body, { key: newRequestKey() }), newRequestKey()];
     expect(first.status).toBe(202);
     const refused = await post(url, body, { key: second });
-    expect([refused.status, refused.json.error, refused.json.retryable]).toEqual([409, "TOOL_RUNNING", true]);
+    expect([refused.status, refused.json.error, refused.json.retryable, refused.json.details.requestKey]).toEqual([409, "TOOL_RUNNING", true, "freed"]);
     await stop(url, first.json.id);
-    const started = await post(url, body, { key: second });
+    expect((await post(url, body, { key: second })).json.error).toBe("REQUEST_KEY_LET_GO");
+    const third = newRequestKey();
+    const started = await post(url, body, { key: third });
     expect([started.status, started.replayed]).toEqual([202, null]);
     await stop(url, started.json.id);
-    expect((await post(url, body, { key: second })).text).toBe(started.text);
+    expect((await post(url, body, { key: third })).text).toBe(started.text);
   });
 
-  it("a run refused because as many are at work as may be frees its key, and the same key starts it later, once", { timeout: 60_000 }, async () => {
+  it("a run refused because as many are at work as may be lets its key go, and a new key starts it later, once", { timeout: 60_000 }, async () => {
     const url = `${EPISODE}/tool-runs`;
     const picture = (sceneId: string) => ({ tool: "pva_generate_image", params: { prompt: "a buoy", sceneId, holds: true } });
     const held: string[] = [];
@@ -428,11 +435,12 @@ describe("one key, one piece of work", () => {
       expect(begun.status, begun.text).toBe(202);
       held.push(begun.json.id);
     }
-    const [key, before] = [newRequestKey(), journal("tool-run-started")];
-    const refused = await post(url, picture("b5"), { key });
-    expect([refused.status, refused.json.error, refused.json.retryable, refused.replayed]).toEqual([409, "TOO_MANY_RUNS", true, null]);
+    const [full, key, before] = [newRequestKey(), newRequestKey(), journal("tool-run-started")];
+    const refused = await post(url, picture("b5"), { key: full });
+    expect([refused.status, refused.json.error, refused.json.retryable, refused.json.details.requestKey, refused.replayed]).toEqual([409, "TOO_MANY_RUNS", true, "freed", null]);
     expect(journal("tool-run-started")).toBe(before);
     await stop(url, held.shift()!);
+    expect((await post(url, picture("b5"), { key: full })).json.error).toBe("REQUEST_KEY_LET_GO");
     const later = await Promise.all(Array.from({ length: 4 }, () => post(url, picture("b5"), { key })));
     expect(later.map(({ status }) => status)).toEqual([202, 202, 202, 202]);
     expect(new Set(later.map(({ text }) => text)).size).toBe(1);
@@ -639,6 +647,7 @@ describe("where the keys are kept", () => {
       const refused = await post(url, body, { key, to: two });
       // Its owner is alive: told to wait, never to send a new key.
       expect([refused.status, refused.json.error, refused.json.retryable, typeof refused.json.details.takenAt]).toEqual([409, "REQUEST_KEY_AT_WORK", true, "string"]);
+      expect(refused.json.details.requestKey).toBe("kept");
       expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(0);
       expect(refused.json.message).not.toMatch(/new key/);
       refusal(refused.json);
@@ -688,7 +697,7 @@ describe("where the keys are kept", () => {
         expect([status, json.error]).toEqual([409, "REQUEST_KEY_UNANSWERED"]);
         refusal(json);
         // It may have paid: no word of a new key without saying so.
-        expect(json.details.work).toBe("not-known");
+        expect([json.details.work, json.details.requestKey]).toEqual(["not-known", "kept"]);
         expect(json.message).toMatch(/new key.*(twice|again)/);
         expect(json.message).toMatch(/pay/);
       }
@@ -738,7 +747,7 @@ describe("where the keys are kept", () => {
     ]) {
       writeFileSync(file, JSON.stringify({ ...kept, ...state }));
       const { status, json } = await post(`${EPISODE}/agent/messages`, body, { key });
-      expect([status, json.error, json.details.work, json.details.started]).toEqual([409, "REQUEST_KEY_UNANSWERED", "not-begun", started]);
+      expect([status, json.error, json.details.work, json.details.requestKey, json.details.started]).toEqual([409, "REQUEST_KEY_UNANSWERED", "not-begun", "freed", started]);
       expect(json.message).not.toMatch(/twice/);
       refusal(json);
     }

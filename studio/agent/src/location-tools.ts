@@ -47,14 +47,15 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { spawn, spawnSync } from "node:child_process";
+import { ffmpegOf } from "@av/media-input/programs";
+import { spawn } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import {
   API_KEY_ENV, ATLAS_TARGET_SIZES, BASE_URL_ENV, AtlasCancelledError, AtlasHttpError, AtlasOperationError, AtlasValidationError, FAILED_RUNS_FREE, KEY_SCOPES, MESH_CAMERAS,
-  MESH_TEXTURES, POSED_PICTURES, PRICE_KEYS, SPLAT_FRAME_LIMITS, WIRE, atlasGenerateBody, createAtlasClient, describePrices, estimate, frameCamera, images2PosedRGBDBody, orbit,
-  placed, posedFrame, posedImages2SplatsBody, modelProfiles as atlasModels, provenanceOf, push, readGeneratedFrames, readMesh, readPosedFrames, readSplat, sceneFocus, sha256, splats2MeshBody,
+  MESH_TEXTURES, PLACE_MODELS, POSED_PICTURES, SPLAT_FRAME_LIMITS, WIRE, atlasGenerateBody, createAtlasClient, describePrices, estimate, frameCamera, images2PosedRGBDBody, orbit,
+  placed, posedFrame, posedImages2SplatsBody, provenanceOf, push, readGeneratedFrames, readMesh, readPosedFrames, readSplat, sceneFocus, sha256, splats2MeshBody,
   wireCamera,
   type AtlasCamera, type AtlasClient, type AtlasClientOptions, type AtlasEstimate, type AtlasEvent, type AtlasTask, type GeneratedFrame, type MeshCameras,
   type MeshTexture, type PosedFrame, type PosedResult, type PriceKey, type TaskAsset, type TaskRun,
@@ -67,13 +68,14 @@ import { ATLAS_SETTINGS_RELATIVE, readAtlasSettings, type AtlasSettings } from "
 import { environmentAddress, readEnv } from "./config.js";
 import { accessorReader, readGlb, transformPoint, worldMatrices } from "./glb.js";
 import { describeModel, pictureExtension, summarizeModel, type ModelSummary } from "./model-tools.js";
+import { needsFfmpeg } from "./media-programs.js";
 import { paidCall, settleLeftOpen } from "./spend.js";
 import { guardPath, readCheckedFile, writePlaceSync } from "./trust-guards.js";
 import { arrived } from "./paid-work.js";
 import { runBy } from "./run-context.js";
 import { putInUnit, withStaging, type Output } from "./unit-writes.js";
 import { modelFor, type Chosen } from "./model-choice.js";
-import { type Runs } from "./model-runs.js";
+import { runsOnly, type Runs } from "./model-runs.js";
 import type { ToolRoles } from "./tool-roles.js";
 import { folderNow } from "@studio/contracts/src/folder-now.mjs";
 import { OutputRefused, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
@@ -86,32 +88,25 @@ export const LOCATION_MESH_TOOL = "pva_location_mesh";
 export const LOCATION_SETS_TOOL = "pva_location_sets";
 /** What each tool that makes something of a place asks a model for (ADR-0092). */
 export const LOCATION_ROLES: Readonly<Record<string, ToolRoles>> = {
-  [LOCATION_SET_TOOL]: { asks: { "from pictures": { role: "place-posed", files: { pictures: "source" } } }, picks: { how: "choice", runs: atlasHere } },
-  [LOCATION_VIEWS_TOOL]: { asks: { "from a set's frames": { role: "place-seen", held: "the set's posed frames" } }, picks: { how: "choice", runs: atlasHere } },
-  [LOCATION_SPLAT_TOOL]: { asks: { "from a set's frames, a draft or refined": { role: "place-as-splat", held: "the set's posed frames" } }, picks: { how: "choice", by: "quality", runs: atlasHere, needs: goAhead } },
-  [LOCATION_MESH_TOOL]: { asks: { "from a set's splat": { role: "place-as-mesh", held: "the set's splat" } }, picks: { how: "choice", runs: atlasHere } },
+  [LOCATION_SET_TOOL]: { asks: { "from pictures": { role: "place-posed", files: { pictures: "source" } } }, picks: { how: "choice", runs: runsOnly(PLACE_MODELS.posed) } },
+  [LOCATION_VIEWS_TOOL]: { asks: { "from a set's frames": { role: "place-seen", held: "the set's posed frames" } }, picks: { how: "choice", runs: runsOnly(PLACE_MODELS.seen) } },
+  [LOCATION_SPLAT_TOOL]: { asks: { "from a set's frames, a draft or refined": { role: "place-as-splat", held: "the set's posed frames" } }, picks: { how: "choice", by: "quality", runs: runsOnly(PLACE_MODELS.draft, PLACE_MODELS.refined), needs: goAhead } },
+  [LOCATION_MESH_TOOL]: { asks: { "from a set's splat": { role: "place-as-mesh", held: "the set's splat" } }, picks: { how: "choice", runs: runsOnly(PLACE_MODELS.mesh) } },
 };
-
-/** What these tools send their requests to. */
-function atlasHere(model: Parameters<Runs>[0]): string | null {
-  return model.provider === "atlas" ? null : "this tool works with World Labs Atlas alone";
-}
 
 /** What a refined splat waits for, whoever chose it. */
 function goAhead(model: Parameters<Runs>[0]): string | null {
-  return model.id === splatModel("refined") ? "the set has a draft and the call says who approved the refining (approvedBy)" : null;
+  return model.id === PLACE_MODELS.refined ? "the set has a draft and the call says who approved the refining (approvedBy)" : null;
 }
-
-/** Each quality of a splat is a model of its own, at its own price. */
-const splatModel = (quality: string): string => atlasModels().find(({ id }) => id.endsWith(`.${quality}`))!.id;
 
 /** The model for a step of a film's set: what is chosen there, or what the call names. */
 export const placeModelOf = (libraryRoot: string, tool: string, { film, quality }: { film: string; quality?: string | undefined }): Chosen =>
-  placeModel(libraryRoot, tool, film, quality === undefined ? undefined : { from: "quality", model: splatModel(quality) });
+  placeModel(libraryRoot, tool, film, quality === undefined ? undefined : { from: "quality", model: PLACE_MODELS[quality as SplatQuality] });
 
 function placeModel(libraryRoot: string, tool: string, film: string, call?: { from: string; model: string }): Chosen {
-  const [ask] = Object.values(LOCATION_ROLES[tool]!.asks);
-  return modelFor(libraryRoot, { role: ask!.role, unit: { channel: film, series: SELF, episode: SELF }, ...(call ? { call } : {}), runs: atlasHere });
+  const { asks, picks } = LOCATION_ROLES[tool]!;
+  const [ask] = Object.values(asks);
+  return modelFor(libraryRoot, { role: ask!.role, unit: { channel: film, series: SELF, episode: SELF }, ...(call ? { call } : {}), ...(picks?.how === "choice" ? { runs: picks.runs } : {}) });
 }
 
 export const ATLAS_PROVIDER = "worldlabs-atlas";
@@ -830,9 +825,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
         }
       }
       if (targets.length > LOCATION_LIMITS.views) throw new Error(`at most about ${LOCATION_LIMITS.views} cameras in one request, and this is ${targets.length}: shorten the path, or plan separate shots`);
-      if (params.plate && spawnSync(process.env.FFMPEG_BIN ?? "ffmpeg", ["-version"], { timeout: 5000, stdio: "ignore" }).status !== 0) {
-        throw new Error("a plate is joined with FFmpeg, and it was not found: install it, or leave `plate` out");
-      }
+      if (params.plate) await needsFfmpeg("a plate is joined", { instead: ", or leave `plate` out" });
       // The scene in Atlas's own words, from an earlier render: with it, the pictures need not be captioned again.
       const prompt = params.prompt ?? record.prompt;
 
@@ -926,9 +919,9 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
     }),
     async execute(_toolCallId, params, signal, onUpdate) {
       if (params.quality !== undefined && !SPLAT_QUALITIES.includes(params.quality as SplatQuality)) throw new Error(`quality is one of ${SPLAT_QUALITIES.join(", ")}`);
-      const ctx = await context(params, signal, onUpdate, LOCATION_SPLAT_TOOL, params.quality === undefined ? undefined : { from: "quality", model: splatModel(params.quality) });
+      const ctx = await context(params, signal, onUpdate, LOCATION_SPLAT_TOOL, params.quality === undefined ? undefined : { from: "quality", model: PLACE_MODELS[params.quality as SplatQuality] });
       // Each quality is a model of the list; a refined one still waits for the operator, whoever chose it.
-      const quality = SPLAT_QUALITIES.find((one) => splatModel(one) === ctx.chosen.binding.model)!;
+      const quality = SPLAT_QUALITIES.find((one) => PLACE_MODELS[one] === ctx.chosen.binding.model)!;
       const record = requireRecord(ctx.place);
       if (record.splats[quality]) throw new Error(`${ctx.place.shown}/${record.splats[quality]!.file} already exists: a ${quality} splat is made once. For other pictures, start another set`);
       if (quality === "refined") {
@@ -1167,7 +1160,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
 /** Join numbered stills into an H.264 file with no sound. */
 function joinPlate(directory: string, extension: string, fps: number, signal: AbortSignal | undefined): Promise<void> {
   return new Promise<void>((resolve, reject) => {
-    const child = spawn(process.env.FFMPEG_BIN ?? "ffmpeg", [
+    const child = spawn(ffmpegOf(), [
       "-hide_banner", "-loglevel", "error", "-y", "-framerate", String(fps), "-i", `%06d${extension}`,
       "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "plate.mp4",
     ], { cwd: directory, stdio: ["ignore", "ignore", "pipe"], ...(signal ? { signal } : {}) });
@@ -1181,7 +1174,7 @@ function joinPlate(directory: string, extension: string, fps: number, signal: Ab
 /** What pva_capability_status says of location sets. */
 export function locationSetsStatus(keySet: boolean, settings: AtlasSettings): { "location-sets": { available: boolean; detail: string } } {
   if (!keySet) return { "location-sets": { available: false, detail: `${API_KEY_ENV} not set` } };
-  const unpriced = PRICE_KEYS.filter((key) => !key.startsWith("atlasChisel") && !key.startsWith("atlasTextToImage") && !estimate(taskOf(key), { refine: key.endsWith("refined") }, settings.credits).priced);
+  const unpriced = PLACE_KEYS.filter((key) => !estimate(taskOf(key), { refine: key.endsWith("refined") }, settings.credits).priced);
   return {
     "location-sets": {
       available: true,
@@ -1193,6 +1186,9 @@ export function locationSetsStatus(keySet: boolean, settings: AtlasSettings): { 
     },
   };
 }
+
+/** The prices of the steps these tools send: another task of Atlas's is none of theirs. */
+const PLACE_KEYS = Object.values(PLACE_MODELS).map((id) => id.replace(/^atlas:/, "") as PriceKey);
 
 function taskOf(key: PriceKey): AtlasTask {
   return key.split(".")[0] as AtlasTask;

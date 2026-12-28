@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sha256 } from "@studio/episode/testing";
+import { onTestedFfmpeg } from "../../../tools/ffmpeg-version.mjs";
 
 // Loaded here, not in the first test, whose time it would take.
 beforeAll(async () => { await import("../src/capability-tools.js"); }, 60_000);
@@ -75,7 +76,7 @@ describe("pva_compare_versions", () => {
     expect(text).toContain("⚠️ intro was expected to change and did not");
   });
 
-  it("names a section that changed shape, which no frame shows", async () => {
+  it("names a section that changed shape, which no frame shows", onTestedFfmpeg(async () => {
     render("render-3-cccccccc", ["red", "blue", "blue"]);
     // Rewrite render 3 as two sections: block-1 removed.
     const out = join(dir(), "output");
@@ -89,7 +90,7 @@ describe("pva_compare_versions", () => {
     expect(text).toMatch(/^❌ unexpected changes outside block-2/);
     expect(text).toContain("❌ block-1 removed (30 → 0 frames)");
     expect(text).toContain("❌ block-2 resized (30 → 60 frames)".replace("❌", "·"));
-  });
+  }));
 
   it("compares at the times asked", async () => {
     const result = await tool({ old: "render-1-aaaaaaaa", times: [0.5, 1.5], expect: ["block-1"] });

@@ -35,6 +35,9 @@ to the characters and the releases there are.
    `owner/id` names one of these two owners as well. Another owner's is cast by the agent. A person
    may send it back for the role that holds it, so that what a client read is what it writes and the role
    moves to another release of the same character; for any other role it is refused, and said what to send.
+   **A film's scene is changed in its own cast.** `GET` shows a scene the film's roles too (`castAt`,
+   ADR-0120). One of these is given anew for the scene, and can be sent back as it was read; to take it out is
+   the film's, and refused at the scene with that said.
 4. **Every change names the state it was made on.** `GET {level}/cast` says the `revision` of
    `cast.yaml`, and a change sends it back as `expectedRevision`, null for no file. It is required: one
    made on another state is refused 409 with the revision there is. The agent's tool names none, and

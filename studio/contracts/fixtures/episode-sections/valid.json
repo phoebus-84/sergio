@@ -21,6 +21,7 @@
             }
           ],
           "file": null,
+          "citedByCut": true,
           "ownSound": []
         },
         {
@@ -39,6 +40,7 @@
             "madeAt": "2026-12-26T10:00:00.000Z",
             "by": "agent"
           },
+          "citedByCut": false,
           "ownSound": []
         },
         {
@@ -62,6 +64,7 @@
             "madeAt": "2026-12-26T10:00:00.000Z",
             "by": "human"
           },
+          "citedByCut": null,
           "ownSound": []
         },
         {
@@ -89,6 +92,7 @@
             "madeAt": null,
             "by": null
           },
+          "citedByCut": false,
           "ownSound": [
             {
               "item": "crackle",
@@ -100,7 +104,8 @@
       "leftOver": [
         {
           "path": "output/sections/tasting.mp4",
-          "bytes": 52000
+          "bytes": 52000,
+          "citedByCut": false
         }
       ],
       "problems": []
@@ -133,6 +138,7 @@
             "madeAt": "2026-12-26T10:00:00.000Z",
             "by": "agent"
           },
+          "citedByCut": false,
           "ownSound": []
         }
       ],

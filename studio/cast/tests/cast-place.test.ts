@@ -51,7 +51,7 @@ const cast = () => join(root, "jokes/series/sketches/cast.yaml");
 it("a cast that is a link to itself is said to be one, and not to be busy", async () => {
   createCharacter(root, owner, CHARACTER);
   symlinkSync("cast.yaml", cast());
-  await expect(castRole(root, SERIES, { role: "sergeant", character: "hale" })).rejects.toMatchObject({ code: "link", message: expect.stringMatching(/cast\.yaml is a symbolic link that leads to no file/) });
+  await expect(castRole(root, SERIES, { role: "sergeant", character: "hale" })).rejects.toMatchObject({ code: "invalid-cast", message: expect.stringMatching(/cast\.yaml is a link that leads round to itself/) });
 });
 
 it("a cast with a byte that is not UTF-8 is not written again without it", async () => {

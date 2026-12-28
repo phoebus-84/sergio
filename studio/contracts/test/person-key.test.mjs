@@ -1,12 +1,13 @@
 import { describe, it } from "node:test";
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { createPublicKey, randomBytes, verify } from "node:crypto";
 import { tmpdir } from "node:os";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import path from "node:path";
-import { signReceipt, verifyReceipt } from "../src/receipt.mjs";
-import { rememberedKeys, isPersonKey, personKeyOf, signAs, verifyAs } from "../src/person-key.mjs";
+import { canonicalJson, signReceipt, verifyReceipt } from "../src/receipt.mjs";
+import { rememberedKeys, isPersonKey, personKeyOf, signAs, verifyAs, whyNoPersonKeys } from "../src/person-key.mjs";
 
 // Made for this file, and used nowhere else.
 const VECTORS = [
@@ -232,6 +233,40 @@ describe("what a person signs", () => {
   });
 });
 
+describe("the bytes that are signed", () => {
+  // For whoever checks a signature with a program of their own: the text of a document, and what of it is signed.
+  const documents = JSON.parse(readFileSync(new URL("../fixtures/signed-bytes.json", import.meta.url), "utf-8"));
+  const says = "sergio/decision/v1\n";
+  const operatorKey = mine();
+  const publicKey = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: personKeyOf(operatorKey) }, format: "jwk" });
+  /** Whether what `doc` was signed as is `text`, by Ed25519 alone. */
+  const signedAs = (doc, text) => verify(null, Buffer.from(says + text, "utf-8"), publicKey, Buffer.from(signAs(operatorKey, "decision", doc), "base64url"));
+
+  it("are the kind's line and the document, in one form", () => {
+    assert.equal(documents.length, 20);
+    for (const { what, document, signed } of documents) assert.ok(signedAs(JSON.parse(document), signed), what);
+  });
+
+  it("read again, are the same document, signed as the same bytes", () => {
+    // What a document is made of, from a seed of its own: the same ones each time.
+    let seed = 20261227;
+    const next = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
+    const TEXTS = ["", "a", "Z", "é", "e\u0301", "\u{1F600}", "\uffee", "\ud83d", "\u2028", "\"", "\\", "\n", "\u0000", "10", "9", "01", "-1", "4294967295", "toString"];
+    const NUMBERS = [0, -0, 1, -1, 0.1, 1e21, 1e-7, 2 ** 53, 1.7976931348623157e308, 5e-324];
+    const text = () => Array.from({ length: next(3) }, () => TEXTS[next(TEXTS.length)]).join("");
+    const value = (depth) => [text, () => NUMBERS[next(NUMBERS.length)], () => null, () => next(2) === 1,
+      () => Array.from({ length: next(4) }, () => value(depth - 1)), () => object(depth - 1)][next(depth > 0 ? 6 : 4)]();
+    const object = (depth) => Object.fromEntries(Array.from({ length: next(6) }, () => [text(), value(depth)]));
+    for (let i = 0; i < 300; i++) {
+      const doc = object(3);
+      const form = canonicalJson(JSON.parse(JSON.stringify(doc)));
+      assert.ok(signedAs(doc, form), form);
+      assert.equal(canonicalJson(JSON.parse(form)), form);
+      assert.ok(signedAs(JSON.parse(form), form), form);
+    }
+  });
+});
+
 describe("the runtimes the engine runs under", () => {
   const bun = process.env.AV_TEST_BUN ?? "bun";
   const program = `const { isPersonKey, personKeyOf, signAs, verifyAs } = await import(${JSON.stringify(pathToFileURL(path.resolve(MODULE)).href)});
@@ -248,4 +283,29 @@ describe("the runtimes the engine runs under", () => {
       assert.deepEqual(JSON.parse(run.stdout), { bun: runtime === "bun", mixed: 0, said: expected });
     });
   }
+});
+
+describe("a runtime that has not what persons' keys need", () => {
+  // Each a way in which one was found wanting, or could be: made so before the module is first used.
+  const WRONG = {
+    "lacks the derivation": "delete crypto.hkdfSync;",
+    "gives everybody one same key": "const was = crypto.createPublicKey; crypto.createPublicKey = (...given) => { const key = was(...given); return given[0]?.key ? key : { export: () => ({ x: 'A'.repeat(43) }) }; };",
+    "signs otherwise": "crypto.sign = () => Buffer.alloc(64);",
+    "knows no good signature": "crypto.verify = () => false;",
+    "takes any signature": "crypto.verify = () => true;",
+  };
+  for (const [what, wrong] of Object.entries(WRONG)) it(`is refused by a sentence, and gives no key and no answer: one that ${what}`, () => {
+    const program = `import crypto from "node:crypto"; ${wrong}
+      const { personKeyOf, signAs, verifyAs, whyNoPersonKeys } = await import(${JSON.stringify(pathToFileURL(path.resolve(MODULE)).href)});
+      const said = [() => personKeyOf(${JSON.stringify(VECTORS[0].operatorKey)}), () => signAs(${JSON.stringify(VECTORS[0].operatorKey)}, "decision", {}), () => verifyAs(${JSON.stringify(VECTORS[0].key)}, "decision", {}, "x")]
+        .map((ask) => { try { return ["answered", ask()]; } catch (error) { return [error.code, error.message]; } });
+      console.log(JSON.stringify([whyNoPersonKeys(), said]));`;
+    const run = spawnSync(process.execPath, ["--input-type=module", "-e", program], { cwd: tmpdir(), encoding: "utf-8" });
+    assert.equal(run.status, 0, run.stderr);
+    const [why, said] = JSON.parse(run.stdout);
+    assert.ok(why.startsWith(`Node.js ${process.versions.node} cannot be used for persons' keys: `), why);
+    assert.match(why, /They need Node\.js 22 or later, or Bun 1\.4\.5 or later/);
+    assert.deepEqual(said, Array(3).fill(["NO_PERSON_KEYS", why]));
+  });
+  it("is none that these tests run in", () => assert.equal(whyNoPersonKeys(), null));
 });

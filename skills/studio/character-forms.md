@@ -383,8 +383,8 @@ one face timeline (ADR-0059).
    `prefer.blender` says (a stronger machine when there is one) and keeps the
    result as a local one, with `machine` in its provenance. Never run them on
    another machine by hand.
-   - **Film a role.** `role` names a role of the series' cast: the release
-     it pins is read back against its record and filmed as it was released,
+   - **Film a role.** `role` names a role of the series' cast (in a film, the
+     scene's, then the film's; the answer says which): the release it pins is read back against its record and filmed as it was released,
      and the shot's provenance says who played it. `rigPath` in its place
      films a rig still in the episode: a test shot, before a release.
    - **Ask for the shot in a shot's words.** `camera`: front, three-quarter,

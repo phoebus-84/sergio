@@ -11,6 +11,7 @@ import { CodexSessionManager } from "./rpc/codex-manager.js";
 import { agentGatewayUrl, type AgentGateway } from "./rpc/client.js";
 import { agentBackendFrom, type AgentSessionManager } from "./rpc/agent-sessions.js";
 import { registerRequestKeys } from "./requests/keys.js";
+import { registerOneAnswer } from "./requests/one-answer.js";
 import { registerPersonWrites } from "./journal/person-writes.js";
 import { TurnKeeper, type TurnFiles } from "./rpc/turn-files.js";
 import { WorkspaceWatcher } from "./events/watcher.js";
@@ -24,6 +25,7 @@ import { MediaMeasures } from "./workspace/media-measures.js";
 import { MediaProxies } from "./workspace/media-proxies.js";
 import { registerAssetRoutes } from "./routes/assets.js";
 import { registerBudgetRoutes } from "./routes/budget.js";
+import { registerEpisodeCutRoutes } from "./routes/cuts.js";
 import { registerFilmRoutes } from "./routes/films.js";
 import { registerFootageRoutes } from "./routes/footage.js";
 import { registerSourceRoutes } from "./routes/sources.js";
@@ -44,6 +46,8 @@ import { registerCharacterRoutes } from "./routes/characters.js";
 import { registerArchiveRoutes } from "./routes/archives.js";
 import { Previews, previewsDir } from "./previews/previews.js";
 import { registerModelRoutes } from "./routes/models.js";
+import { keyReplacedSaid, noticeKey } from "@studio/runtime";
+import { registerPersonRoutes } from "./routes/person.js";
 import { registerToolRunRoutes } from "./routes/tool-runs.js";
 import { registerGenerationRoutes } from "./routes/generations.js";
 import { moneyOfRun } from "./generations/spends.js";
@@ -51,7 +55,7 @@ import { ToolRuns } from "./tools/tool-runs.js";
 import { RunChoiceFile, runChoiceFilePath } from "./rpc/run-choice.js";
 import { SessionFeed, SessionRecord, unitKeyOf } from "./agent/session-record.js";
 import * as path from "node:path";
-import { chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { Socket } from "node:net";
 import { registerOpenApiRoute } from "./contract/index.js";
 import { registerErrorHandler } from "./errors/middleware.js";
@@ -59,6 +63,7 @@ import { configureLogging, gatewayLoggerOptions } from "./logging/index.js";
 import { createAuthMiddleware, createCredentialMatcher } from "./auth/middleware.js";
 import { createLibrarySigner } from "./auth/library-signature.js";
 import { registerLibraryMount } from "./routes/library.js";
+import { KeptHealth } from "./health/kept.js";
 import { registerProviderKeyRoutes, type ProviderKeyOptions } from "./health/provider-keys.js";
 import { configuredHostNames, hostAllowed } from "./auth/host.js";
 import { ErrorCode, GatewayError, refuseMisshapenCorrelation, withRequestCorrelation } from "./errors/index.js";
@@ -178,6 +183,8 @@ export async function createGateway(
     for (const method of [route.method].flat()) routes.push({ method, url: route.url, ...(body ? { body } : {}) });
   });
 
+  // One answer to a request, its connection there or not: before any other hook of an answer (ADR-0124).
+  registerOneAnswer(app);
   // Every refusal says the id its request sent, or the one made for it,
   // whatever built it (ADR-0079).
   app.addHook("onSend", async (request, reply, payload) => withRequestCorrelation(request, reply, payload));
@@ -261,7 +268,15 @@ export async function createGateway(
     // entry, not by where a link there leads: a write renames a file over it.
     { what: "agent choice file", file: runChoiceFilePath(config.agentChoiceFile, operatorKeyFile), entry: true },
   ]);
+  const keyMade = !existsSync(operatorKeyFile);
   const operatorKey = resolveOperatorKey(operatorKeyFile);
+  // Another key than this studio had: what was decided with that one does not count, which is said, and nothing waits for it.
+  try {
+    const replaced = noticeKey({ root: libraryRoot, keyFile: operatorKeyFile, key: operatorKey, made: keyMade });
+    if (replaced) app.log.warn(keyReplacedSaid(replaced));
+  } catch (error) {
+    app.log.warn(`whether the operator key is the one there was could not be told: ${(error as Error).message}`);
+  }
   const authMiddleware = createAuthMiddleware(token, operatorKey, config.token.allowDevToken);
 
   const PUBLIC_PATHS = new Set(["/health", "/openapi.json", "/ws"]);
@@ -355,8 +370,8 @@ export async function createGateway(
   });
   const sessionFeed = new SessionFeed(sessionRecord, (message) => app.log.warn(message)).attach(events.bus);
   piManager.start();
-  // An agent that says its own health (Pi: which Pi, or why none can be
-  // used) is asked from the start: its sessions are started by a unit's
+  // The agent says its own health (which one, or why none can be used), and
+  // is asked from the start: its sessions are started by a unit's
   // session routes as much as by POST /api/pi/start.
   piHealth.watch(piManager);
 
@@ -366,6 +381,7 @@ export async function createGateway(
   // to say which keys it has (#238).
   const keysEnvFile = options.keys?.envFile ?? (() => agentEnvFile(process.env, resolveRepoRoot(), libraryRoot));
   const adapterBridge = new AdapterBridge(undefined, undefined, keysEnvFile);
+  const principalOf = createCredentialMatcher(token, operatorKey, config.token.allowDevToken);
 
   // ── Routes ───────────────────────────────────────────────────────────────
   // Pick workspace service: the real filesystem when this gateway was pointed
@@ -397,6 +413,22 @@ export async function createGateway(
       defaultTimeoutMs: 120_000,
     },
   );
+
+  // ── What /health keeps ──────────────────────────────────────────────────
+  const keptHealth = new KeptHealth({
+    adapter: (signal) => adapterBridge.check(signal),
+    runtime: async (signal) => {
+      const h = await runtime.health(signal);
+      // The runtime answering is the runtime being ready. What its doctor
+      // found in the library is said beside it, not instead of it.
+      const findings = h.library
+        ? `; the library has ${h.library.errors} error(s) and ${h.library.warnings} warning(s): run \`vpr doctor\``
+        : "";
+      if (h.reachable) return { status: "ready", detail: `vpr ${h.version ?? "unknown"}${findings}` };
+      if (!signal.aborted) app.log.warn(`The runtime did not answer its doctor: ${h.error ?? "no reason given"}`);
+      return { status: "down", detail: "The runtime did not answer: the gateway's log says why." };
+    },
+  }, (message) => app.log.warn(message));
 
   // ── Start event publisher ─────────────────────────────────────────────
   publisher.start(watcher);
@@ -490,12 +522,12 @@ export async function createGateway(
     root: libraryRoot,
     signer: createLibrarySigner(token),
     previews,
-    principalOf: createCredentialMatcher(token, operatorKey, config.token.allowDevToken),
+    principalOf,
   });
 
   // One reader of the library's journals, for a unit's, a film's and a series'.
   const journals = new JournalReader();
-  registerRoutes(app, config, libraryRoot, operatorKey, ws, runtime, piHealth, adapterBridge, piManager, journals);
+  registerRoutes(app, config, libraryRoot, operatorKey, ws, runtime, keptHealth, (request) => request.headers.authorization !== undefined && principalOf(request.headers.authorization) !== undefined, piHealth, piManager, journals);
   registerProviderKeyRoutes(app, { ...options.keys, envFile: keysEnvFile });
   registerEditorRoutes(app, {
     root: libraryRoot,
@@ -537,6 +569,8 @@ export async function createGateway(
 
   // Films: the tree, the cuts and their renders (ADR-0050).
   registerFilmRoutes(app, { root: libraryRoot, bus: events.bus });
+  // The cut of a series' episode, by the same routes under its address (ADR-0116).
+  registerEpisodeCutRoutes(app, { root: libraryRoot, bus: events.bus });
   // The footage log of a film, and of a series' episode (ADR-0099).
   registerFootageRoutes(app, { root: libraryRoot });
   // A channel's sources, and a unit's pins on them (ADR-0035, ADR-0099).
@@ -598,6 +632,8 @@ export async function createGateway(
   const space = registerSpaceRoutes(app, { root: libraryRoot });
   // The models the studio can reach, whoever runs them (ADR-0091).
   registerModelRoutes(app, { root: libraryRoot });
+  // Who this copy's person is (ADR-0127).
+  registerPersonRoutes(app, { keyFile: operatorKeyFile, operatorKey });
   // The archives a person can search (ADR-0109).
   registerArchiveRoutes(app, { envFile: keysEnvFile });
   registerOpenApiRoute(app);
@@ -622,6 +658,7 @@ export async function createGateway(
       });
       app.log.info(`File watcher started on ${libraryRoot}`);
       // The library is looked at before anyone changes it: the first change does not wait for all of it, and what a project keeps elsewhere is known should its disk stop answering (contracts guarded-names.mjs).
+      keptHealth.ask();
       void guardedNames(libraryRoot).catch((error: Error) => app.log.warn(`The library could not be looked at as the gateway began: ${error.message}`));
       // The agents are given the port the gateway bound, which port 0 leaves
       // to the system: they were told port 0 (#203). The managers hold this
@@ -646,6 +683,7 @@ export async function createGateway(
       // First, while the journal and the events are still followed: a run
       // asked to stop writes its line and says its end.
       await toolRuns.stop();
+      await keptHealth.stop();
       await previews.close();
       // So does one that frees space.
       stoppedForGood = true;

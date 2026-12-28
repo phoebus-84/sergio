@@ -177,6 +177,7 @@ const RUNTIMES = {
   "packages/media-index/src/siglip-process.ts": "a thread, of a text of the module's own",
   "packages/remotion-composer/src/bundle-cache.ts": "a thread, of a file of the package",
   "studio/agent/mcp/apart-child.mjs": "a thread, of a file beside it",
+  "studio/cast/src/record-reader.ts": "a thread, of a file beside it",
   "studio/contracts/src/look-threads.mjs": "a thread, of a file beside it",
   "tools/gen-integrations.mjs": "a developer's, started in this repository",
   "tools/package-engine.mjs": "copies this Node into a package, and installs in the folder it made",

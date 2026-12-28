@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { parse } from "yaml";
 import {
   CastError, castRole, checkAsks, checkCharacter, createCharacter, hashTree, listCharacters, readCast, readCharacter, releaseForm,
-  resolveCast, uncastRole, updateCharacter, verifyRelease,
+  castSeen, castsAsked, productionAt, resolveCast, uncastRole, updateCharacter, verifyRelease,
 } from "../src/index.js";
 
 describe("a channel's cast", () => {
@@ -117,6 +117,20 @@ describe("a channel's cast", () => {
     const { role } = await castRole(root, film, { role: "keeper", name: "The lighthouse keeper", character: "jokes/sergeant", form: "hum", voice: "keeper-low" });
     expect(role).toEqual({ role: "keeper", name: "The lighthouse keeper", character: "jokes/sergeant", form: "hum", voice: "keeper-low" });
     expect(resolveCast(root, film)[0]).toMatchObject({ state: "on-paper", voice: "keeper-low", owner: ["jokes"] });
+  });
+
+  it("has one cast for a series, and for a film's scene its own and then the film's (issue 429)", async () => {
+    const scene = { channel: "tide", series: "010-shore" };
+    mkdirSync(join(root, "tide", "scenes", "010-shore"), { recursive: true });
+    expect([productionAt(root, series), productionAt(root, scene), productionAt(root, { channel: "tide", series: "_" }), productionAt(root, { channel: "tide" }), productionAt(root, { channel: "jokes" })])
+      .toEqual([series, scene, { film: "tide" }, { film: "tide" }, null]);
+    expect(castsAsked(root, series)).toEqual([series]);
+    expect(castsAsked(root, scene)).toEqual([scene, { film: "tide" }]);
+    const who = () => castSeen(root, scene).roles.map(({ role, castIn }) => [role.role, role.voice ?? null, castIn]);
+    expect(who()).toEqual([["keeper", "keeper-low", { film: "tide" }]]);
+    await castRole(root, scene, { role: "keeper", character: "jokes/sergeant", form: "hum" });
+    expect(who()).toEqual([["keeper", null, scene]]);
+    expect(castSeen(root, series).roles).toEqual(resolveCast(root, series).map((entry) => ({ ...entry, castIn: series })));
   });
 
   it("finds a series' own character before the channel's of the same id", () => {

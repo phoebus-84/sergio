@@ -186,6 +186,8 @@ export interface FoundCharacter {
 
 export interface CastMember {
   role: string;
+  /** The level whose cast.yaml gives the role: the one asked, or for a film's scene that does not cast it, the film. */
+  castAt: Level;
   /** The part's name on screen, when it is not the character's. */
   name: string | null;
   standing: "lead" | "regular" | "guest" | "cameo" | "extra" | null;
@@ -211,7 +213,7 @@ export interface CastRead {
   at: Level;
   /** cast.yaml's. */
   path: string;
-  /** Whether there is one: without it nobody is cast. */
+  /** Whether the level has one of its own. Without it nobody is cast in a series or a film, and a scene has the roles of its film. */
   exists: boolean;
   /** The state cast.yaml was read at: what a change of it names in `expectedRevision`. Null when there is none, and when it could not be read, which `problems` says. */
   revision: CastRevision | null;

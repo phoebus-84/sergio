@@ -5,7 +5,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { appendJournalEvent, parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
@@ -25,8 +25,9 @@ afterEach(() => roots.splice(0).forEach((root) => rmSync(root, { recursive: true
 type Ref = { channel: string; series: string; episode: string };
 const EPISODE: Ref = { channel: "harbour", series: "boats", episode: "one" };
 const SHOT: Ref = { channel: "tide", series: "shore", episode: "close" };
+const SCENE: Ref = { channel: "tide", series: "shore", episode: "_" };
 const FILM: Ref = { channel: "tide", series: "_", episode: "_" };
-const DIRS = new Map([[EPISODE, "harbour/series/boats/episodes/one"], [SHOT, "tide/scenes/shore/shots/close"], [FILM, "tide"]]);
+const DIRS = new Map([[EPISODE, "harbour/series/boats/episodes/one"], [SHOT, "tide/scenes/shore/shots/close"], [SCENE, "tide/scenes/shore"], [FILM, "tide"]]);
 
 /** Each row of the table that a unit can hold: what it is, the unit, the file. */
 const ROWS: [what: string, ref: Ref, file: string][] = [
@@ -38,7 +39,27 @@ const ROWS: [what: string, ref: Ref, file: string][] = [
   ["a film's settings", FILM, "settings.yaml"],
   ["the settings of a folder set aside", EPISODE, "notes/settings.yaml"],
   ["what makes a film one", FILM, "film.yaml"],
+  ["a scene's settings", SCENE, "settings.yaml"],
+  ["a shot's settings", SHOT, "settings.yaml"],
+  ["what a scene is", SCENE, "scene.yaml"],
+  ["what a shot is", SHOT, "shot.yaml"],
+  ["what a scene is, to its film", FILM, "scenes/shore/scene.yaml"],
+  ["what an episode is", EPISODE, "episode.json"],
+  ["an episode's identity", EPISODE, "episode.yaml"],
+  ["what an episode's folder says of it", EPISODE, ".workspace/metadata.json"],
+  ["what an episode's folder is", EPISODE, ".workspace/contract.json"],
+  ["what a scene's folder says of it", SCENE, ".workspace/metadata.json"],
+  ["what a film's folder says of it", FILM, ".workspace/metadata.json"],
+  ["where an episode's threads were once", EPISODE, "reviews/threads.jsonl"],
+  ["a shot's manifest, spelled otherwise", SHOT, "Shot.YAML"],
+  ["the pipeline an episode names", EPISODE, "pipeline.yaml"],
+  ["the pipeline a shot names", SHOT, "pipeline.yaml"],
+  ["the pipeline a scene names", SCENE, "pipeline.yaml"],
+  ["the pipeline a film names", FILM, "pipeline.yaml"],
   ["a cut's record", SHOT, "artifacts/cut-record.json"],
+  ["an episode's cut's record", EPISODE, "artifacts/cut-record.json"],
+  ["the lock of a cut's writers", EPISODE, "artifacts/cut.json.lock"],
+  ["a piece of a cut's renders", EPISODE, ".cache/media/cut-pieces/a.mp4"],
   ["a reference picture's record", EPISODE, "references/ferry.reference.json"],
   ["the record of a session", EPISODE, "journal/agent-session.jsonl"],
   ["a sheet's review", EPISODE, "artifacts/layout-sheet/review.json"],
@@ -78,8 +99,8 @@ async function studio(ref: Ref, { key = KEY as string | null } = {}) {
   const last = (type: string) => events().filter((event) => event.type === type).at(-1)?.data as { left?: string[]; outputs?: string[]; digests?: { path: string }[]; binding?: { outputs: { path: string }[] } } | undefined;
   /** An attempt that completed with these files, as one was recorded before this was so. */
   let attempts = 0;
-  const before = async (files: Record<string, string>) => {
-    const n = (attempts += 1);
+  const before = async (files: Record<string, string>, number?: number) => {
+    const n = (attempts = number ?? attempts + 1);
     const common = { stageId: "upstream", leaseId: `old-${n}`, attemptNumber: n };
     for (const [path, text] of Object.entries(files)) { write(path, text); write(candidatePath("upstream", n, path), text); }
     const digests = Object.entries(files).map(([path, text]) => ({ path, sha256: createHash("sha256").update(text).digest("hex") }));
@@ -143,6 +164,60 @@ describe.each(ROWS)("%s", (_what, ref, path) => {
     if (path === "film.yaml") return; // with no film there is no such unit
     expect((await s.select(1)).status).toBe("selected");
     expect(s.says(path)).toBeNull();
+  });
+});
+
+describe("a unit kept elsewhere, through a link its owner made (ADR-0097)", () => {
+  // Each: what is linked, by its place in the library, the unit asked, and its manifests.
+  const LINKED: [what: string, link: string, ref: Ref, manifests: string[]][] = [
+    ["a film", "tide", FILM, ["film.yaml", "pipeline.yaml", ".workspace/metadata.json", "scenes/shore/scene.yaml", "scenes/shore/shots/close/shot.yaml"]],
+    ["a scene whose film is", "tide", SCENE, ["scene.yaml", "pipeline.yaml", ".workspace/metadata.json"]],
+    ["a shot whose film is", "tide", SHOT, ["shot.yaml", "pipeline.yaml"]],
+    ["a scene", "tide/scenes/shore", SCENE, ["scene.yaml", "pipeline.yaml", ".workspace/metadata.json", "shots/close/shot.yaml"]],
+    ["a shot", "tide/scenes/shore/shots/close", SHOT, ["shot.yaml", "pipeline.yaml"]],
+    ["a shot in a folder of shots that is", "tide/scenes/shore/shots", SHOT, ["shot.yaml", "pipeline.yaml"]],
+    ["an episode", "harbour/series/boats/episodes/one", EPISODE, ["episode.json", "episode.yaml", "pipeline.yaml", ".workspace/contract.json", "reviews/threads.jsonl"]],
+    ["an episode whose series is", "harbour/series/boats", EPISODE, ["episode.json", "pipeline.yaml"]],
+    ["an episode whose channel is", "harbour", EPISODE, ["episode.json", "pipeline.yaml"]],
+  ];
+  const away = (s: Awaited<ReturnType<typeof studio>>, link: string, inside: boolean) => {
+    const to = inside ? join(s.root, "_elsewhere") : realpathSync(mkdtempSync(join(tmpdir(), "takes-elsewhere-")));
+    if (!inside) roots.push(to);
+    mkdirSync(to, { recursive: true });
+    renameSync(join(s.root, link), join(to, "kept"));
+    symlinkSync(join(to, "kept"), join(s.root, link));
+  };
+  describe.each([["out of the library", false], ["inside it", true]])("%s", (_where, inside) => {
+    it.each(LINKED)("%s: no manifest is a stage's, nor touched by a take that names it", async (_what, link, ref, manifests) => {
+      const s = await studio(ref);
+      for (const path of manifests) if (s.says(path) === null) s.write(path, held(path, "as it was"));
+      away(s, link, inside);
+      const was = manifests.map(s.says);
+      s.write("artifacts/upstream.md", "a take");
+      const done = await s.complete("agent", ["artifacts/upstream.md", ...manifests]);
+      expect(done.status).toBe("failed");
+      expect(manifests.filter((path) => !done.reason!.includes(`"${path}"`))).toEqual([]);
+      expect(manifests.map(s.says)).toEqual(was);
+      const all = Object.fromEntries(manifests.map((path) => [path, held(path, "the stage's")]));
+      await s.before({ "artifacts/upstream.md": "take", ...all }, 2);
+      manifests.forEach((path, i) => { s.write(path, was[i]!); });
+      s.write("artifacts/upstream.md", "take 2");
+      const again = await s.complete("operator", ["artifacts/upstream.md"]);
+      expect([again.status, manifests.map(s.says)]).toEqual(["completed", was]);
+      expect([(await s.select(2)).status, manifests.map(s.says)]).toEqual(["selected", was]);
+      expect(s.says("artifacts/upstream.md")).toBe("take");
+    });
+  });
+
+  it.each([["a scene's manifest", SCENE, "scene.yaml"], ["a folder of what a scene is", SCENE, ".workspace/metadata.json"], ["an episode's", EPISODE, "episode.json"]] as const)("what %s is itself a link to is held as it", async (_what, ref, manifest) => {
+    const s = await studio(ref);
+    s.write("artifacts/upstream.md", "a take");
+    s.write("artifacts/really.json", held("x.json", "as it was"));
+    mkdirSync(dirname(join(s.dir, manifest)), { recursive: true });
+    rmSync(join(s.dir, manifest), { force: true });
+    symlinkSync(join(s.dir, "artifacts/really.json"), join(s.dir, manifest));
+    const done = await s.complete("agent", ["artifacts/upstream.md", "artifacts/really.json"]);
+    expect([done.status, done.reason?.includes("artifacts/really.json")]).toEqual(["failed", true]);
   });
 });
 
@@ -240,6 +315,21 @@ describe("what a stage names", () => {
     expect([done.status, /a person's|the engine's/.test(done.reason ?? "")]).toEqual(["failed", true]);
   });
 
+  it.each([
+    ["an episode", EPISODE, ["artifacts/episode.json", "artifacts/pipeline.yaml", "notes/.workspace/metadata.json"]],
+    // In folders that are no scenes', nor shots'.
+    ["a film", FILM, ["places/shore/scene.yaml", "places/shore/pipeline.yaml", "scenes/shore/drafts/close/shot.yaml", "scenes/shore/drafts/close/pipeline.yaml", "places/shore/shots/close/shot.yaml"]],
+  ])("a file of the same name that is no unit's is a stage's, in %s", async (_what, ref, files) => {
+    const s = await studio(ref);
+    for (const n of [1, 2]) {
+      for (const file of files) s.write(file, held(file, `take ${n}`));
+      s.write("artifacts/upstream.md", `take ${n}`);
+      expect(await s.complete("agent", ["artifacts/upstream.md", ...files])).toMatchObject({ status: "completed" });
+    }
+    expect((await s.select(1)).status).toBe("selected");
+    expect(files.map(s.says)).toEqual(files.map((file) => held(file, "take 1")));
+  });
+
   it("a stage of the usual files completes, and is chosen, with nothing said of any left", async () => {
     const s = await studio(EPISODE);
     for (const n of [1, 2]) { s.write("artifacts/upstream.md", `take ${n}`); expect(await s.complete("agent", ["artifacts/upstream.md"])).not.toHaveProperty("reason"); }
@@ -312,5 +402,39 @@ describe("what a stage names", () => {
     words(second.reason);
     expect(s.last("take-selected")!.left).toEqual([GOLD]);
     expect([s.says(GOLD), s.says("output/new.mp4")]).toEqual(["gold 1", "new"]);
+  });
+});
+
+describe.each([["an episode", EPISODE], ["a shot", SHOT]] as const)("the cut of %s, once the engine keeps a record of it", (_what, ref) => {
+  const cut = JSON.stringify({ tracks: [] });
+  it.each(["agent", "operator"] as const)("is not taken away for a take without it that is chosen: %s", async (principal) => {
+    const s = await studio(ref);
+    await s.before({ "artifacts/upstream.md": "one" });
+    await s.before({ "artifacts/upstream.md": "two", "artifacts/cut.json": cut });
+    // With no record it is a file as another, and goes with its take.
+    await s.select(1, principal);
+    expect(s.says("artifacts/cut.json")).toBeNull();
+    await s.select(2, principal);
+    expect(s.says("artifacts/cut.json")).toBe(cut);
+    for (const kept of ["artifacts/cut-record.json", ".cut/history/index.json"]) {
+      s.write(kept, "{}");
+      const chosen = await s.select(1, principal);
+      expect([chosen.reason, s.last("take-selected")!.left, s.says("artifacts/upstream.md"), s.says("artifacts/cut.json")], kept).toEqual([expect.stringMatching(/artifacts\/cut\.json was left as it is: a cut that the engine keeps a record of/), ["artifacts/cut.json"], "one", cut]);
+      await s.select(2, principal);
+      rmSync(join(s.dir, kept));
+    }
+  });
+
+  it.each(["agent", "operator"] as const)("nor for one completed without it, and a stage that makes one makes it still: %s", async (principal) => {
+    const s = await studio(ref);
+    await s.before({ "artifacts/upstream.md": "two", "artifacts/cut.json": cut });
+    s.write("artifacts/cut-record.json", "{}");
+    s.write("artifacts/upstream.md", "three");
+    const done = await s.complete(principal, ["artifacts/upstream.md"]);
+    expect([done.reason, s.last("stage-completed")!.left, s.says("artifacts/cut.json")]).toEqual([expect.stringMatching(/artifacts\/cut\.json was left as it is/), ["artifacts/cut.json"], cut]);
+    // A stage that makes one makes it still.
+    s.write("artifacts/cut.json", JSON.stringify({ tracks: [], more: true }));
+    const made = await s.complete(principal, ["artifacts/upstream.md", "artifacts/cut.json"]);
+    expect([made.status, s.last("stage-completed")!.left]).toEqual(["completed", undefined]);
   });
 });

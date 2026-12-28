@@ -20,7 +20,7 @@ import { CAST_MANIFEST } from "@studio/contracts/src/character.mjs";
 import { validateCharacterAnswer } from "@studio/contracts/src/character-answers.mjs";
 import type { CastRead, CastRoleChange, CastRoleChanged, CastRoleRemoval, CharacterList, PlaceList } from "../contracts/types.js";
 import { ErrorCode, refuse, refuseCarried } from "../errors/index.js";
-import { CastMoved, CastNotRead, castRead, changeRole, charactersSeen, type RoleAsked, type CastingLevel, type ReadOptions } from "../workspace/characters.js";
+import { CastMoved, CastNotRead, castAbove, castRead, changeRole, charactersSeen, type RoleAsked, type CastingLevel, type ReadOptions } from "../workspace/characters.js";
 import { missingIn } from "../workspace/filesystem-service.js";
 import type { Ceilings } from "../workspace/held-reading.js";
 import { placesOf } from "../workspace/places.js";
@@ -66,7 +66,7 @@ export function registerCharacterRoutes(app: FastifyInstance, { root, hashOf, ce
       }
     } });
   const read = <T>(url: string, description: string, tag: string, answer: Answers<T>) => route("GET", url, description, tag, answer);
-  const castsNobody = (reply: FastifyReply) => refuse(reply, 404, "no-cast", "A channel casts nobody: a cast belongs to one of its series, or to a film.");
+  const castsNobody = (reply: FastifyReply) => refuse(reply, 404, "no-cast", "A channel casts nobody: a cast belongs to one of its series, to a film or to a film's scene.");
 
   /** Change a role as `asked` says, for whoever the request is made by and as its step (contracts doors.mjs `whoAsks`), and answer it as a cast does, or why not. */
   const change = async (request: FastifyRequest, reply: FastifyReply, asked: Omit<RoleAsked, "role">, options: ReadOptions & { signal: AbortSignal }): Promise<CastRoleChanged | FastifyReply> => {
@@ -76,7 +76,7 @@ export function registerCharacterRoutes(app: FastifyInstance, { root, hashOf, ce
     } catch (error) {
       if (error instanceof CastMoved) return refuseStale(reply, CAST_MANIFEST, asked.expectedRevision, { message: error.message, currentRevision: error.current });
       if (error instanceof CastNotRead) return refuse(reply, 422, "not-read", error.message, { problem: error.problem });
-      if (error instanceof CastError) return refuseCarried(reply, STATUS_OF[error.code] ?? 422, root, error);
+      if (error instanceof CastError) return refuseCarried(reply, STATUS_OF[error.code] ?? 422, root, (error.code === "no-role" && await castAbove(root, level, role, options)) || error);
       throw error;
     }
   };
@@ -84,7 +84,7 @@ export function registerCharacterRoutes(app: FastifyInstance, { root, hashOf, ce
   for (const prefix of LEVELS) {
     read<CharacterList>(`${prefix}/characters`, "The characters the level sees, its own and those of the level above that none of its own hides, with their forms, their releases and what each holds: CharacterList in character-answers.schema.json.", "characters",
       (request, _reply, options) => charactersSeen(root, request.params as CastingLevel, options));
-    read<CastRead>(`${prefix}/cast`, "Who plays what in a series or a film, and whether what each role pins is still what was released: CastRead in character-answers.schema.json. 404 no-cast for a channel, which casts nobody.", "characters",
+    read<CastRead>(`${prefix}/cast`, "Who plays what in a series, a film or a film's scene, whose roles are its own and those of the film that it does not cast itself, and whether what each role pins is still what was released: CastRead in character-answers.schema.json. 404 no-cast for a channel, which casts nobody.", "characters",
       async (request, reply, options) => await castRead(root, request.params as CastingLevel, { ...options, hashOf: (file) => hashOf(file, options.signal) })
         ?? castsNobody(reply));
     route<CastRoleChanged>("PUT", `${prefix}/cast/:role`, "Give a role of a series or a film to a character, or cast it again in another form or release, a later one or an earlier: CastRoleChange in character-answers.schema.json, { character, form?, release?, name?, standing?, voice?, note?, expectedRevision }, and CastRoleChanged. A person's alone. What it replaces is kept: `{level}/revisions` lists it and `{level}/revisions/restore` puts it back. Refused as CastRefusal says, 409 with the revision there is when the cast moved on.", "characters",
@@ -98,6 +98,9 @@ export function registerCharacterRoutes(app: FastifyInstance, { root, hashOf, ce
     route<CastRoleChanged>("DELETE", `${prefix}/cast/:role`, "Take a role out of the cast of a series or a film, with `expectedRevision` in the query: CastRoleRemoval, CastRoleChanged and CastRefusal in character-answers.schema.json. A person's alone; the cast it replaces is kept.", "characters",
       async (request, reply, options) => {
         const found = validateCharacterAnswer("CastRoleRemoval", { ...request.query as object });
+        const { role, ...level } = request.params as CastingLevel & { role: string };
+        const above = found.some(({ code }) => code === "required") ? await castAbove(root, level, role, options) : null;
+        if (above) return refuseCarried(reply, 404, root, above);
         if (found.length > 0) return refuse(reply, 400, ErrorCode.BAD_REQUEST, "The query is not one this route takes: expectedRevision, the revision of the cast as it was read.", problems(found));
         return change(request, reply, request.query as CastRoleRemoval, options);
       });

@@ -346,7 +346,7 @@ function carriedWords(placements: AudioEditPlacement[], takes: Map<string, TakeI
  * Render a workspace recipe: the file, <output>.edit.json beside it, and
  * <output>.peaks.json (min/max per 10 ms) for drawing it.
  */
-export async function editAudio(dir: string, recipe: EditRecipe, options: { now?: () => Date; by?: ChangeBy } = {}): Promise<{ record: AudioEditRecord; recordPath: string }> {
+export async function editAudio(dir: string, recipe: EditRecipe, options: { now?: () => Date; by?: ChangeBy; timeoutMs?: number } = {}): Promise<{ record: AudioEditRecord; recordPath: string }> {
   const { resolved, takes, clipTakes, roomOf, pieceOf, inputs, concerns, reshaped } = await resolveEdit(dir, recipe);
   // The joins inside a clip a pause split are splices of its own room tone: measured against silence, never a jump to report.
   const ownSplice = (j: { track: string; before: string; after: string }) => {
@@ -355,7 +355,7 @@ export async function editAudio(dir: string, recipe: EditRecipe, options: { now?
   };
   return withStaging(dir, async (staging) => {
     const outputPath = join(staging, `made${extname(recipe.output.path)}`);
-    const result = await renderRecipe(resolved, { root: dir, output: outputPath });
+    const result = await renderRecipe(resolved, { root: dir, output: outputPath, ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}) });
     const placements: AudioEditPlacement[] = result.placements.map((p) => {
       const take = clipTakes.get(`${p.track}/${p.clip}`) ?? roomOf.get(`${p.track}/${p.clip}`);
       return { ...p, ...(take ? { take } : {}) };

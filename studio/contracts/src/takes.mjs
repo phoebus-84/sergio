@@ -29,7 +29,7 @@
 import path from "node:path";
 import { JOURNAL_ACTORS } from "./journal.mjs";
 import { REVIEW_ORIGINS } from "./gate-review.mjs";
-import { verifyReceipt } from "./receipt.mjs";
+import { byKeyAlone, whoseDecision } from "./by-key.mjs";
 
 /** Where candidates are kept, relative to the episode directory. Named by the layout contract. */
 export const ATTEMPTS_DIR = "attempts";
@@ -91,10 +91,15 @@ export function buildTakeSelection({
   };
 }
 
+/** Said where which take is a stage's turns on a receipt that the reader cannot check. */
+export const UNDECIDED = "a person chose a take by a decision that only their own studio can check, and this program cannot tell whose it is: it names none, and makes nothing over it. " +
+  "It stays so for this program: none writes yet a decision that it could check. The person's own studio, and `vpr`, go on";
+
 /**
  * Each stage's candidates and selected take, replayed from the journal.
  *
- * `opts.key` verifies an operator's selection; `opts.episode` is the
+ * `opts.people` tells whose an operator's selection is (people.mjs), or
+ * `opts.key` alone does; `opts.episode` is the
  * "channel/series/episode" slug it must have been signed for. A selection is
  * LOCKED when it is the operator's and nothing shows it forged: verified
  * under the key, or — with no key to check against — taken at its word,
@@ -110,14 +115,31 @@ export function buildTakeSelection({
  * listed in `refused`. This is the rule reviews already follow: the latest
  * verified human decision governs (gate-review.mjs).
  *
+ * In a shared channel a reader that holds no key cannot tell a receipt of this
+ * copy's person from another's (`people.mayHold`). It never names another take
+ * than a reader with the key does: a receipt that names the take that stands
+ * holds it, and one that would change which it is leaves none selected, with the
+ * attempts it may be in `undecided`, until a decision that anybody can check.
+ *
  * Events naming a stage outside `stageIds` are ignored; deriveExecutionState
  * already refuses those for the same journal.
  */
 export function deriveTakes(events, stageIds, opts = {}) {
+  const people = opts.people ?? byKeyAlone(opts.key);
   const takes = new Map();
   for (const stageId of stageIds) takes.set(stageId, { stageId, candidates: [], selected: null, refused: [] });
+  const undecide = (entry, attempts) => {
+    entry.undecided = [...new Set([...(entry.undecided ?? []), ...attempts])];
+    entry.selected = null;
+  };
   /** Whether the operator's take stands against this record; if so, the record is listed and skipped. */
   const heldByOperator = (entry, event, attemptNumber, why) => {
+    // One that is held by a receipt alone, which this reader cannot check: whether what follows took its place turns on whose it is.
+    if (entry.selected?.unsure) undecide(entry, [entry.selected.attemptNumber]);
+    if (entry.undecided) {
+      entry.refused.push({ type: event.type, attemptNumber, at: event.data?.at ?? event.at, reason: UNDECIDED });
+      return true;
+    }
     if (!entry.selected?.locked) return false;
     entry.refused.push({
       type: event.type,
@@ -177,9 +199,28 @@ export function deriveTakes(events, stageIds, opts = {}) {
       const binding = data.binding ?? {};
       const origin = data.origin;
       let verified = null;
-      if (origin === "human" && opts.key) {
-        verified = verifyReceipt(data, opts.key) && data.decision === "selected" &&
-          (opts.episode === undefined || data.episode === opts.episode);
+      let who;
+      if (origin === "human") {
+        who = people.standingOf(data);
+        const said = data.decision === "selected" && (opts.episode === undefined || data.episode === opts.episode);
+        if (who.permits !== null) verified = who.permits && said;
+        // By a receipt alone, to a reader that holds no key: it may be this copy's person's or another's.
+        if (verified === false && said && people.mayHold?.(data)) {
+          const { selected } = entry;
+          if (selected && selected.attemptNumber === binding.attemptNumber && selected.leaseId === binding.leaseId) {
+            // The take that stands, whoever says so: it is held.
+            if (!selected.locked) entry.selected = { ...selected, origin, at: data.at ?? event.at, locked: true, verified: null, unsure: true };
+          } else {
+            undecide(entry, [...(selected?.unsure ? [selected.attemptNumber] : []), binding.attemptNumber]);
+            entry.refused.push({ type: event.type, attemptNumber: binding.attemptNumber, at: data.at ?? event.at, reason: UNDECIDED });
+          }
+          continue;
+        }
+      }
+      // In a shared channel a selection that nothing shows to be a person's of it changes nothing, whatever was selected.
+      if (people.shared && verified === false) {
+        entry.refused.push({ type: event.type, attemptNumber: binding.attemptNumber, at: data.at ?? event.at, reason: `a selection ${whoseDecision(who)}, so it does not count here` });
+        continue;
       }
       const outputs = Array.isArray(binding.outputs) ? binding.outputs : [];
       const operators = origin === "human" && verified !== false;
@@ -187,6 +228,7 @@ export function deriveTakes(events, stageIds, opts = {}) {
         origin === "human" ? "a selection signed as the operator's does not verify" : `a selection by ${origin ?? "nobody"} followed`)) {
         continue;
       }
+      delete entry.undecided;
       entry.selected = {
         attemptNumber: binding.attemptNumber,
         leaseId: binding.leaseId,
@@ -196,6 +238,7 @@ export function deriveTakes(events, stageIds, opts = {}) {
         paths: outputs.map((d) => d.path),
         locked: operators,
         verified,
+        ...(people.shared && who?.permits ? { who } : {}),
       };
     }
   }

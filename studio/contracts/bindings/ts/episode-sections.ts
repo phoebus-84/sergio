@@ -51,6 +51,8 @@ export interface EpisodeSection {
   reasons: SectionReason[];
   /** Null when there is none, or when what is at its name is no file of its own. */
   file: SectionFile | null;
+  /** Whether a clip of the episode's cut (ADR-0116) cites its file, by its path in the episode, one turned off included; true too while there is no file at its name. Null when it is not known: the cut is there and cannot be read. */
+  citedByCut: boolean | null;
   ownSound: OwnSound[];
 }
 
@@ -64,10 +66,12 @@ export interface EpisodeSections {
   /** In the episode's order. While it cannot be compiled, those that have a file, none of them `current`. */
   sections: EpisodeSection[];
   /** Files of sections the episode no longer has. A person frees them with the unit's space. */
-  leftOver: {
+  leftOver: ({
+    /** Whether a clip of the episode's cut cites it, as of a section. */
+    citedByCut: boolean | null;
     path: string;
     bytes: number;
-  }[];
+  })[];
   /** Why the episode cannot be compiled as it is; none when it can. */
   problems: ({
     code: string;

@@ -5,6 +5,7 @@
 // the unit's folder is all it needs of the studio.
 // ---------------------------------------------------------------------------
 
+import { PROGRAM_VARIABLES, ffmpegOf } from "@av/media-input/programs";
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -35,7 +36,7 @@ export default defineIntegration({
       unit: true,
       parameters,
       price: () => null,
-      apart: { why: "FFmpeg draws the picture, and is waited for", env: ["FONTCONFIG_FILE", "FONTCONFIG_PATH"] },
+      apart: { why: "FFmpeg draws the picture, and is waited for", env: ["FONTCONFIG_FILE", "FONTCONFIG_PATH", ...PROGRAM_VARIABLES] },
       async execute(params: Static<typeof parameters>, call: UnitToolCall) {
         try {
           // For MVP, generate simple PNG via ffmpeg drawtext
@@ -50,7 +51,7 @@ export default defineIntegration({
           await call.services.files.making(async (scratch) => {
             const textFile = join(scratch, "text.txt");
             writeFileSync(textFile, params.text);
-            execFileSync("ffmpeg", [
+            execFileSync(ffmpegOf(), [
               "-y", "-f", "lavfi", "-i", `color=c=black:s=${params.width ?? 1920}x${params.height ?? 1080}:d=1`,
               "-vf", `drawtext=textfile=text.txt:expansion=none:fontsize=${fontSize}:fontcolor=white:x=(w-text_w)/2:y=(h-text_h)/2`,
               "-frames:v", "1", "made.png",

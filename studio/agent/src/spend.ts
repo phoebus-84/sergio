@@ -30,6 +30,7 @@ import {
 
 import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { heard } from "./coded-refusal.js";
 import { filesIn, madeFor, owe, withStagingTaken } from "./paid-work.js";
 import { runActor, runStep } from "./run-context.js";
 
@@ -129,6 +130,10 @@ export async function paidCall<T>(
   call: PaidCall,
   perform: (spend: SpendCall) => Promise<{ value: T; cost?: Money | null; providerRequestId?: string; made?: unknown; sent?: unknown }>,
 ): Promise<T> {
+  return heard(() => paidOn(target, call, perform));
+}
+
+async function paidOn<T>(target: PaidCallTarget, call: PaidCall, perform: Parameters<typeof paidCall<T>>[2]): Promise<T> {
   const ref = { channel: target.channel, series: target.series, episode: target.episode };
   // The ledger is the episode's journal; in a film, the journal of the level that declares the budget.
   const { envelope, ledgerDir: dir } = await resolveBudgetEnvelope(target.libraryRoot, ref, (text) => loadYaml(text));
@@ -136,6 +141,7 @@ export async function paidCall<T>(
   const unit = episodePath(target.libraryRoot, target.channel, target.series, target.episode);
   // A place to work in the unit first, proven: refused, nothing is reserved or asked. What is answered is then owed (paid-work.ts).
   return withStagingTaken([unit], () => withSpend(dir, {
+    root: target.libraryRoot,
     episode: ref, actor: runActor(), correlationId: runStep(),
     capability: call.capability, provider: call.provider, profile, purpose: call.purpose,
     binding: call.binding, estimate, priced, envelope, ...(!priced && note ? { unpricedBecause: note } : {}),
@@ -191,6 +197,7 @@ export async function includedCall<T>(
     if (!budget) return drawn();
     try {
       return await withSpend(budget.ledgerDir, {
+        root: target.libraryRoot,
         episode: ref, actor: runActor(), correlationId: runStep(),
         capability: call.capability, provider: call.provider, profile: includedProfile(call.model), purpose: call.purpose, binding: call.binding,
         // No envelope: there is no price to hold against a limit.
@@ -233,6 +240,6 @@ export async function settleLeftOpen(
 ): Promise<boolean> {
   const ref = { channel: target.channel, series: target.series, episode: target.episode };
   const { ledgerDir } = await resolveBudgetEnvelope(target.libraryRoot, ref, (text) => loadYaml(text));
-  const result = await settleSpend(ledgerDir, { episode: ref, actor: runActor(), correlationId: runStep(), reserveId, cost, basis, binding, ...(providerRequestId ? { providerRequestId } : {}) });
+  const result = await settleSpend(ledgerDir, { root: target.libraryRoot, episode: ref, actor: runActor(), correlationId: runStep(), reserveId, cost, basis, binding, ...(providerRequestId ? { providerRequestId } : {}) });
   return result.ok;
 }

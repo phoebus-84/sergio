@@ -227,6 +227,25 @@ describe("a change of a cast", () => {
     expect((await give("guest", { character: "lessons/fox", expectedRevision: revision })).found!.at.level).toBe("channel");
   });
 
+  it("of a film's scene is of the scene's own cast: the film's role is given anew there, and is not taken out there", async () => {
+    await castRole(root, { film: "tide" }, { role: "host", character: "lessons/fox", release: "v1", standing: "lead" });
+    const film = text("tide/cast.yaml");
+    const seen = await read(SCENE);
+    expect([seen.exists, seen.revision, seen.roles.map(({ role, castAt }) => [role, castAt.level])]).toEqual([false, null, [["host", "film"]]]);
+    const filmsOwn = { status: 404, error: "no-role", message: expect.stringMatching(/"host" is not cast by tide\/shore: it is of the film's cast \(tide\)/) };
+    expect(await refused("DELETE", `${SCENE}/cast/host`)).toMatchObject(filmsOwn);
+    expect(await refused("DELETE", `${SCENE}/cast/nobody`)).toMatchObject({ status: 400, error: "BAD_REQUEST" });
+
+    // What the scene showed is sent back, for another release in this scene alone.
+    expect(await give("host", { character: "lessons/fox", release: "v2", expectedRevision: null }, SCENE)).toMatchObject({ castAt: { level: "scene" }, character: "lessons/fox", pinned: { release: "v2" } });
+    expect(text("tide/cast.yaml")).toBe(film);
+    await give("guest", { character: "fox", expectedRevision: (await read(SCENE)).revision }, SCENE);
+    expect((await ask("person", "DELETE", `${SCENE}/cast/host?expectedRevision=${(await read(SCENE)).revision}`)).status).toBe(200);
+    const after = await read(SCENE);
+    expect(after.roles.map(({ role, castAt }) => [role, castAt.level])).toEqual([["guest", "scene"], ["host", "film"]]);
+    expect(await refused("DELETE", `${SCENE}/cast/host?expectedRevision=${after.revision}`)).toMatchObject(filmsOwn);
+  });
+
   it("keeps what else a cast says: its note and its metadata", async () => {
     await give("guide", { character: "fox", expectedRevision: null });
     const file = "lessons/series/physics/cast.yaml";

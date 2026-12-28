@@ -13,11 +13,14 @@
 // Not whose the key is, nor whether it is trusted, nor when it was signed: the
 // caller's to know. Nothing in the engine signs with it yet.
 //
-// Ed25519 as Node and bun both have it, with the same bytes from each
-// (test/person-key.test.mjs holds both to fixed ones).
+// Ed25519 as the runtime has it: Node 22 and bun 1.4.5 give the same bytes
+// (test/person-key.test.mjs holds both to fixed ones). An older bun lacks some of
+// it, or gives everybody one same key and says nothing: so before its first use
+// the runtime is held to a pair known beforehand, and one that gives another is
+// refused, by a sentence that says which it is and what is needed.
 // ---------------------------------------------------------------------------
 
-import { createPrivateKey, createPublicKey, hkdfSync, sign, verify } from "node:crypto";
+import crypto from "node:crypto"; // whole: a name that a runtime lacks would keep this module from loading there at all
 import { canonicalJson } from "./receipt.mjs";
 
 /** What the pair is derived for, and how: changed, it would give every person another key. */
@@ -93,16 +96,75 @@ const MOST_FOUND = 256;
 export const rememberedKeys = () => [...found];
 
 function privateKeyOf(operatorKey) {
+  requirePersonKeys();
   if (!isAsMade(operatorKey)) {
     throw new Error("A person's key is made only of an operator key like those the gateway makes: 43 characters of base64url that spell 32 bytes, and not a few of them repeated. This one is not. The gateway makes one when it starts and its key's file is not there; decisions signed with the key before it are then to be made again");
   }
-  const seed = Buffer.from(hkdfSync("sha256", operatorKey, "", DERIVED_FOR, 32));
-  return createPrivateKey({ key: Buffer.concat([PRIVATE_KEY_DER, seed]), format: "der", type: "pkcs8" });
+  return derived(operatorKey);
+}
+
+const derived = (operatorKey) => crypto.createPrivateKey({
+  key: Buffer.concat([PRIVATE_KEY_DER, Buffer.from(crypto.hkdfSync("sha256", operatorKey, "", DERIVED_FOR, 32))]), format: "der", type: "pkcs8",
+});
+const publicOf = (privateKey) => crypto.createPublicKey(privateKey).export({ format: "jwk" }).x;
+/** Whether `signature`, 64 bytes, is Ed25519's of `message` under `personKey`. */
+const signs = (personKey, message, signature) => crypto.verify(null, message, crypto.createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: personKey }, format: "jwk" }), signature);
+
+/** A pair known beforehand, of a key that is nobody's, and what it signs; by another program than any that runs this. */
+const KNOWN = {
+  operatorKey: "LkD1uQIKaQuvE3s6KRbVhLiMXM8ZE9t-wMtAjFFh0vo",
+  key: "CGoLowMT2-sjse10PMAareJPF9TDjQn_ApiMIVHY9GU",
+  message: "sergio/known/v1\n{}",
+  signature: "H0_rg5RcIsVSeUaqWuvy_7ldXDJgNGOYi8_Iade2rMJOOJbsbvVjD-KjGzZDvcmhQ73cBJev7ammcNivtXqWBA",
+};
+
+/** What this runtime does with that pair that it should not, or null. */
+function wrongHere() {
+  try {
+    const pair = derived(KNOWN.operatorKey);
+    const [message, signature] = [Buffer.from(KNOWN.message), Buffer.from(KNOWN.signature, "base64url")];
+    if (publicOf(pair) !== KNOWN.key) return "it makes another key of a known one";
+    if (crypto.sign(null, message, pair).toString("base64url") !== KNOWN.signature) return "it signs otherwise than it should";
+    if (!signs(KNOWN.key, message, signature)) return "it does not know a good signature";
+    if (signs(KNOWN.key, Buffer.from(`${KNOWN.message} `), signature)) return "it takes a signature that is of something else";
+    return null;
+  } catch (error) {
+    return `it lacks what they need (${String(error?.message ?? error).split(". ")[0]})`;
+  }
+}
+
+/** The program that runs this, and its version. */
+const runtimeName = () => (process.versions.bun ? `Bun ${process.versions.bun}` : `Node.js ${process.versions.node}`);
+
+let unfit;
+/**
+ * Why this runtime cannot be used for persons' keys, a sentence to show, or
+ * null when it can. Asked once: a runtime does not change.
+ */
+export function whyNoPersonKeys() {
+  if (unfit === undefined) {
+    const wrong = wrongHere();
+    unfit = wrong && `${runtimeName()} cannot be used for persons' keys: ${wrong}. They need Node.js 22 or later, or Bun 1.4.5 or later. Nothing was signed or checked with one; the operator key works as it did`;
+  }
+  return unfit;
+}
+
+/** No person's key can be made, used or checked by this runtime; `message` is `whyNoPersonKeys`. */
+export class NoPersonKeys extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "NoPersonKeys";
+    this.code = "NO_PERSON_KEYS";
+  }
+}
+function requirePersonKeys() {
+  const why = whyNoPersonKeys();
+  if (why) throw new NoPersonKeys(why);
 }
 
 /** The public key of the person who holds `operatorKey`, 43 characters of base64url: their id. Throws for one that is not as the gateway makes it. */
 export function personKeyOf(operatorKey) {
-  return createPublicKey(privateKeyOf(operatorKey)).export({ format: "jwk" }).x;
+  return publicOf(privateKeyOf(operatorKey));
 }
 
 /**
@@ -145,20 +207,21 @@ function messageOf(kind, doc) {
  */
 export function signAs(operatorKey, kind, doc) {
   const key = privateKeyOf(operatorKey);
-  return sign(null, messageOf(kind, doc), key).toString("base64url");
+  return crypto.sign(null, messageOf(kind, doc), key).toString("base64url");
 }
 
 /**
  * Whether `signature` is that of `doc`, as it is now, by the holder of
- * `personKey`. Never throws: what is checked may come from anybody, and what
- * cannot be read was signed by no one.
+ * `personKey`. What is checked may come from anybody, and what cannot be read
+ * was signed by no one: false. Throws NoPersonKeys where the runtime cannot
+ * tell, which says nothing of the signature.
  */
 export function verifyAs(personKey, kind, doc, signature) {
+  requirePersonKeys();
   try {
     const bytes = bytesOf(signature, 64);
     if (!bytes || !isPersonKey(personKey)) return false;
-    const key = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: personKey }, format: "jwk" });
-    return verify(null, messageOf(kind, doc), key, bytes);
+    return signs(personKey, messageOf(kind, doc), bytes);
   } catch {
     return false;
   }

@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AlignError, mapToText, measureEnergy, snapToSilences } from "../src/speech-align.js";
+import { AlignError, mapToText, measureEnergy, measureSilences, snapToSilences } from "../src/speech-align.js";
 
 /**
  * Turning a provider's words into a take's WordTiming words (avg-8hs.2):
@@ -120,6 +120,26 @@ describe("snapToSilences", () => {
   it("rounds to the millisecond and keeps the order", () => {
     const words = snapToSilences([w("a", 0.12345, 0.45678), w("b", 0.45678, 0.91234)], [], 2);
     expect(words).toEqual([w("a", 0.123, 0.457), w("b", 0.457, 0.912)]);
+  });
+});
+
+describe("measureSilences up to a length", () => {
+  it("ends the silence it falls in at that length, and holds nothing past it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "silences-"));
+    try {
+      const file = join(dir, "two-silences.wav");
+      // A second of tone, one of silence, and so again.
+      execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc='0.5*sin(2*PI*300*t)*lt(mod(t,2),1)':s=24000:d=4", file]);
+      const near = (pairs: [number, number][]) => pairs.map((pair) => pair.map((at) => Math.round(at * 20) / 20));
+      const whole = await measureSilences(file);
+      expect([near(whole.silences), near(whole.speech), whole.durationSeconds]).toEqual([[[1, 2], [3, 4]], [[0, 1], [2, 3]], 4]);
+      const cut = await measureSilences(file, 1.5);
+      expect([near(cut.silences), near(cut.speech), cut.durationSeconds]).toEqual([[[1, 1.5]], [[0, 1]], 1.5]);
+      expect(cut.silences[0]![1]).toBe(1.5);
+      expect(await measureSilences(file, 9)).toEqual(whole);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

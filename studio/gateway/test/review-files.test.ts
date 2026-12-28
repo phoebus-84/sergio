@@ -13,6 +13,7 @@ import { validateLevelFiles } from "@studio/contracts/src/level-files.mjs";
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
+import { NO_AGENT } from "./support/no-agent.js";
 
 type Who = "agent" | "person";
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -66,7 +67,7 @@ beforeAll(async () => {
   config.libraryRoots = [root];
   config.logging.level = "fatal";
   tokens.agent = resolveToken(config.token);
-  gateway = await createGateway(config, tokens.agent);
+  gateway = await createGateway(config, tokens.agent, undefined, NO_AGENT);
   tokens.person = readFileSync(config.operatorKey.file, "utf-8").trim();
   await gateway.app.ready();
 }, 60_000);
@@ -237,6 +238,17 @@ describe("what stays the agent's", () => {
       expect((await ask(who, "PATCH", `${thread}/messages/${opened.body.messages[0].id}`, { status: "acknowledged" })).status).toBe(200);
       expect((await ask(who, "PATCH", `${thread}/resolve`)).status).toBe(200);
     }
+  });
+
+  it("music is rendered into no thread, whoever asks, at an episode, its series or its channel", async () => {
+    put(`${ONE}/music/a.strudel`, 's("bd")');
+    there(ONE, "harbour/boats/one");
+    const before = library();
+    for (const [route, within] of [[EPISODE, ""], [SERIES, "episodes/one"], [CHANNEL, "series/boats/episodes/one"]] as const) for (const who of ["agent", "person"] as const) {
+      const refused = await ask(who, "POST", `${route}/music/render`, { within, path: "music/a.strudel", cycles: 1, output: "reviews/t1.json" });
+      expect([refused.status, refused.body.message], `${route}, ${who}`).toEqual([400, expect.stringMatching(/^output: reviews\/t1\.json must be under one of /)]);
+    }
+    expect(library()).toEqual(before);
   });
 
   it("choosing, undoing, finishing and dropping a step of the unit is a person's, whatever is in it", async () => {

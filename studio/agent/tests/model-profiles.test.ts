@@ -2,6 +2,7 @@
 // (ADR-0091), and pva_list_models lists them, a library's and a channel's own
 // workflows among them. No provider is asked: any request out fails the test.
 
+import table from "./fixtures/model-roles.json" with { type: "json" };
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -91,12 +92,13 @@ describe("every declaration is a profile", () => {
 });
 
 describe("a profile says no more than is so", () => {
-  it("a recording's length, and a text's, are said where they are held: by this machine's worker, not by the rented batch", () => {
+  it("a recording's length, and a text's, are held wherever it runs; an instruction's, by this machine's worker and not by the rented batch", () => {
     const { models } = listModels(root, { provider: "local", input: "audio" });
     for (const model of models) {
-      for (const input of model.inputs.filter((i) => i.seconds ?? i.characters)) expect(input.limitsAt, model.id).toEqual(["this-machine"]);
+      for (const input of model.inputs.filter((i) => i.seconds ?? i.characters)) expect(input.limitsAt, `${model.id} ${input.name}`).toBeUndefined();
       expect(model.inputs.find((i) => i.role === "voice-sample")!.seconds).toEqual({ min: 3, max: 30 });
     }
+    for (const instruct of listModels(root, { provider: "local" }).models.flatMap((m) => m.inputs.filter((i) => i.name === "instruct"))) expect(instruct.limitsAt).toEqual(["this-machine"]);
     const rented = models.find((m) => m.where.places.includes("rented"))!;
     expect(rented.parameters.properties.temperature!.description).toMatch(/this machine/);
   });
@@ -221,9 +223,11 @@ describe("the kinds of work", () => {
 
   it("are in the tool's text: what each model fits, and how many fit each", async () => {
     const { text, details } = await call({ role: "model-from-picture" });
-    expect(details.models).toHaveLength(1);
+    // As many as the table of fixtures/model-roles.json says: one more is a line there, and none here.
+    const fit = Object.values(table).filter((roles) => (roles as string[]).includes("model-from-picture")).length;
+    expect(details.models).toHaveLength(fit);
     expect(text).toContain("fits: model-from-picture");
-    expect(text).toMatch(/- model-from-picture: .* 1 of these fit\. Asked by pva_generate_model\./);
+    expect(text).toMatch(new RegExp(`- model-from-picture: .* ${fit} of these fit\\. Asked by .*pva_generate_model\\b`));
   });
 });
 

@@ -47,6 +47,8 @@ export const OUTPUT_ROLES = ["image", "video", "audio"] as const;
 export type OutputRole = typeof OUTPUT_ROLES[number];
 export const FILE_INPUT_TYPES = ["image", "audio", "video"] as const;
 export const VALUE_INPUT_TYPES = ["text", "string", "integer", "number", "boolean", "seed", "choice", "model"] as const;
+/** The inputs that may say a least and a most. */
+const RANGED_INPUT_TYPES = ["integer", "number", "seed"] as const;
 export const INPUT_TYPES = [...VALUE_INPUT_TYPES, ...FILE_INPUT_TYPES] as const;
 export type InputType = typeof INPUT_TYPES[number];
 export type FileInputType = typeof FILE_INPUT_TYPES[number];
@@ -203,10 +205,13 @@ export function checkWorkflow(value: unknown): WorkflowProblem[] {
     if (!PLACEHOLDER.test(`{{${name}}}`)) error(`${at}: a name is letters and digits, starting with a letter`);
     if (!isObject(d) || !INPUT_TYPES.includes(d.type)) { error(`${at}.type: one of ${INPUT_TYPES.join(", ")}`); continue; }
     const file = (FILE_INPUT_TYPES as readonly string[]).includes(d.type);
+    const limits = limitProblems(d);
+    for (const p of limits) error(`${at}.${p}`);
     if (d.role !== undefined && !((file || d.type === "text") && INPUT_ROLES.includes(d.role))) warn(`${at}.role: of a text or a file, one of ${INPUT_ROLES.join(", ")}; it is not read`);
     if (d.default !== undefined) {
-      if (file || d.type === "seed") error(`${at}: a ${d.type} has no default`);
-      else if (problemOfValue(d, d.default)) error(`${at}.default: ${problemOfValue(d, d.default)}`);
+      if (file || d.type === "seed") error(`${at}: ${aOf(d.type)} has no default`);
+      // Held to a limit that is no limit, a default would be refused for the wrong reason.
+      else if (limits.length === 0 && problemOfValue(d, d.default)) error(`${at}.default: ${problemOfValue(d, d.default)}`);
     }
     if (d.type === "choice" && (!Array.isArray(d.options) || d.options.length === 0 || d.options.some((o) => typeof o !== "string"))) error(`${at}.options: the choices, as strings`);
     if (d.optional && !optionalNames.has(name)) error(`${at}: optional, but no optionalNodes or bypassNodes entry is named after it`);
@@ -283,6 +288,20 @@ export function checkWorkflow(value: unknown): WorkflowProblem[] {
   }
   if (w.verifiedOn !== undefined && typeof w.verifiedOn !== "string") error("verifiedOn: when and where it last ran, as text");
   return problems;
+}
+
+const aOf = (type: string): string => `${/^[aeiou]/.test(type) ? "an" : "a"} ${type}`;
+
+/** What is wrong with an input's least and most, each beginning with the one it is about. */
+function limitProblems(d: InputDeclaration): string[] {
+  const given = (["min", "max"] as const).filter((k) => d[k] !== undefined);
+  if (!(RANGED_INPUT_TYPES as readonly string[]).includes(d.type)) return given.map((k) => `${k}: ${aOf(d.type)} has no ${k}; only ${RANGED_INPUT_TYPES.join(", ")} have`);
+  const wrong = given.filter((k) => typeof d[k] !== "number" || !Number.isFinite(d[k]));
+  if (wrong.length > 0) return wrong.map((k) => `${k}: a number`);
+  // An integer and a seed are whole: a limit that is not can never be met.
+  const broken = d.type === "number" ? [] : given.filter((k) => !Number.isInteger(d[k]));
+  if (broken.length > 0) return broken.map((k) => `${k}: a whole number, as ${aOf(d.type)} is`);
+  return given.length === 2 && d.min! > d.max! ? [`min: ${d.min} is more than its max, ${d.max}`] : [];
 }
 
 /** Why a value does not fit its declaration; null when it does. */

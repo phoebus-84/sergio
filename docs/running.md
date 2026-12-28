@@ -154,6 +154,7 @@ Any result that is still kept is put back in place with its record, by the agent
 - **Pictures and clips:** `pva_generate_image`, `pva_generate_images`
   (several at once, drawn concurrently), `pva_generate_wan_video`,
   `pva_generate_minimax_h3_video`, `pva_generate_flux3_max_video`,
+  `pva_generate_avatar_speech` (a person in a picture says a recording),
   `pva_stitch_video_clips`, `pva_render_graphics`, `pva_render_terminal`,
   `pva_render_vector_animation`, `pva_derive_media`.
 - **An earlier result put back:** `pva_choose_generation`.
@@ -635,6 +636,12 @@ final: { command: "…{{final}}", output: "{{id}}.mp4" }   # here, after the uni
   is removed; on a rented machine `runRented` deletes it. Commands are POSIX
   shell: `local` needs bash 4 or later (Git's on Windows, Homebrew's on macOS,
   or `AVG_JOB_SHELL`).
+- **FFmpeg in a final step** is the one the engine starts
+  ([which](install.md#which-ffmpeg)), however the step starts it: `ffmpeg` and
+  `ffprobe` are first on its PATH, and `$FFMPEG_PATH` and `$FFPROBE_PATH` name
+  them (on Windows a program that is not Git's, such as a kit's Python, reads
+  those). A job whose command names one is refused before anything is rented
+  where it does not run.
 - **What runs here.** With `local`, all of the job; with any executor, its final
   step. For a library job (a kit's or a channel's) that is its own bash with the
   operator's rights and no sandbox: the tool first answers what would run here,
@@ -1125,6 +1132,16 @@ do by hand at any point:
   put back. With `agent: {mode: free}` in the film's `settings.yaml`
   ([the two modes](#the-agent-s-mode)) nothing is held: every change is
   recorded with what it touched.
+- **A cut is yours to take away.** The agent deletes and moves no `cut.json`
+  that has a record or a history. When you do, the unit says so, and the next
+  cut goes on from the revision that was reached, with the one you took away a
+  step back. One that is gone and that nobody took away by the studio, with
+  something you locked in it, is held like a change against a lock.
+- **A render's line in the journal** that could not be written waits in the
+  unit's `.cache/media/cut-journal/`, and the next render writes it. If the log names an
+  `output/<render>.journal-pending.json`, an earlier engine left it: it is not
+  read, `output/<render>.report.json` says which render it was, and you can
+  remove it.
 - **Rendering:** `pva_render_cut` renders a unit with FFmpeg, first
   rendering whatever under it is out of date and nothing that is not: a
   change to one shot costs that shot and the joins above it. `preview` is
@@ -1134,6 +1151,13 @@ do by hand at any point:
   process — the agent's `pva_render_cut`, a stage, the browser — and the
   refusal says what is being rendered. A render that finishes after its cut
   was edited and rendered again does not take the newer render's place.
+- **An episode has a cut too.** The tools of the cut take a series' episode,
+  by `channel`, `series` and `episode` in place of `film`, `scene` and
+  `shot`: the same edits, locks, history, checks and render
+  ([ADR-0116](adr/0116-an-episode-has-a-cut.md)). It is not assembled yet
+  (`pva_assemble_cut` says so), so it is laid by operations; it renders to
+  `output/cut/`, and the episode's deliverable stays the one its pipeline
+  renders.
 - **Who decides:** each level's `pipeline.yaml` names its pipeline and the
   one the levels under it run, from a person at every step to only a final
   review. See [the film families](pipelines.md#the-film-families).
@@ -1168,8 +1192,10 @@ then `character-forms`. What it does:
   (`forms/<form>/<release>/` by default) with the hash of its entry file and
   of its whole tree, what made it and its licence. A release is never
   edited; a change is a new release.
-- **Casting:** `pva_cast` writes a series' or a film's `cast.yaml`: each
-  role's character, the form it wears there and the release it is pinned to.
+- **Casting:** `pva_cast` writes the `cast.yaml` of a series, a film or a
+  film's scene: each role's character, the form it wears there and the release
+  it is pinned to. A scene has the film's roles, and its own in the place of
+  the film's of the same name.
   Another owner's character is named `owner/id` and read where it lives. With
   `asks` it checks what a script wants of each role against what its form
   can do; with `verify` it reads every pinned file again. What it replaces is
@@ -1303,7 +1329,7 @@ committed to this repository.
   same idempotency key.
 - **720p.** Views and plates are references and backgrounds, not a film's
   final picture.
-- **By hand**: `bun run cli --workspace @av/worldlabs-atlas -- health`
+- **By hand**: `npm run cli --workspace @av/worldlabs-atlas -- health`
   (no key, no charge), `prices`, `operations`, `operation <id>`,
   `wait <id>`, `cancel <id>`, `trace <id>`.
 
@@ -1471,12 +1497,25 @@ Verify:
 curl -s http://127.0.0.1:5198/health
 ```
 
-Expect `"overall":"healthy"` with `gateway: ready` and `runtime: ready`.
+Expect `"overall":"healthy"` with `gateway: ready` and `runtime: ready`. In the
+first moments `runtime` and `adapter` say "Not asked yet": the gateway asks them as
+it starts, and `/health` says what they last answered.
 
-`pi` says which Pi the gateway starts, its version and how many sessions it
-has live (`Pi 0.84.2 (pi on PATH): 0 live sessions`); `pi: down` says why no
-Pi can be used (the gateway needs Pi 0.80.4 or later) or why the last session
-did not start. One entry is *expected* not to be ready
+`pi` is the agent the gateway runs, and `agent` says which: Pi, Claude or
+Codex. For Pi it says which one the gateway starts, its version and how many
+sessions it has live (`Pi 0.84.2 (pi on PATH): 0 live sessions`); `degraded`
+says that it was found but has no model to converse with (no provider's key, no
+login) and what to do, from what Pi said when the gateway started or was last
+asked (`askedAt`); `down` says why none can be used (the gateway needs Pi
+0.80.4 or later) or why the last session did not start. For Claude it is
+`unknown` until the first turn when the gateway's environment holds no key:
+whether Claude Code is logged in is known only then. Reading `/health` starts
+nothing and asks nothing: after a login (`pi`, then
+`/login`; `codex login`) it keeps the old answer, with its time, until a request
+with the token asks again, `GET /api/agent/models`. Asking Pi starts one, offline
+and with no prompt, in your home: it locks Pi's `settings.json`, `auth.json` and
+`models-store.json` for the moment it reads them, changes none, and makes an empty
+`auth.json` and `models-store.json` where there is none. One entry is *expected* not to be ready
 yet, and is not your setup being wrong:
 
 - `adapter: degraded` — a provider whose requirement is unmet. `FAL_KEY` unset
@@ -1541,8 +1580,10 @@ stop is Pi's `abort`. Nobody is there to answer a dialog an extension opens
 (`select`, `confirm`, `input`, `editor`): the gateway refuses it at once, and
 says so on the `adapter` channel as `pi-stderr`.
 
-The web studio's agent bar does not use them yet: it posts to
-`/api/intent`, which no gateway mounts, and gets 404. Operator review
+The web studio's agent bar sends its messages through `POST messages`, about
+the unit that is open, and says what the gateway answered (a message that had no
+answer is offered again there, and is not taken twice; only in the tab that sent it); what the agent then
+says is in `GET session`, which the bar does not show. Operator review
 activity starts a turn in a unit's live session on its own: with Claude the
 gateway starts it, with Pi the studio extension does, from the gateway's
 event stream. For a Pi the gateway started, one comment sent with the
@@ -2236,7 +2277,11 @@ budget:
   a `settings.yaml`, but not its `budget`
   ([ADR-0115](adr/0115-what-a-person-pays-is-set-by-nothing-the-agent-can-write.md)).
   Settings that cannot be read, or a budget with no whole `limitMicros`, stop
-  every paid call until they are mended.
+  every paid call until they are mended. The refusal's code is
+  `BUDGET_UNREADABLE`, from a route, a stage and a tool alike, and it says whose
+  file it is and which: it may be the series' or the channel's, above an episode
+  whose own is fine. `BUDGET_UNAVAILABLE` is another thing, a ledger that
+  another writer holds for a moment: ask again.
 - **No `budget:` means no cap, not no record.** Every call is still recorded.
 - **A model with no known price** is refused under a budget, because there is
   nothing to check it against; the refusal says why it is not known. Without a budget it is recorded as unpriced.
@@ -2341,13 +2386,28 @@ the operator key file, so treat that file the way you would treat a password.
   downgrade an unauthenticated gateway caller gets. `vpr reject` of a stage
   under human review is refused (`reasonCode: "operator"`), records nothing
   and exits non-zero (#210): a rejection is not a request to approve.
-- **Rotation:** stop the gateway, delete the key file, start the gateway
-  again, and paste the new key into the studio. This is not a maintenance
-  no-op: every existing signed human decision on every episode now reads
-  `does not verify` and must be re-granted. That is intended — the whole
-  point of signing is that deleting the key is exactly as consequential as it
-  looks. (`unsigned` is a different reason: it is what pre-v2 legacy records,
-  written before approvals were signed, read under any key.)
+- **Another key:** `vpr person replace-key --library <path>` makes a new one and
+  carries over what you decided with the one before, in every channel and film,
+  and says how many decisions that was (ADR-0127); `--dry-run` says it and writes
+  nothing. Start the gateway again and paste the new key into the studio. The key
+  before stays beside the new one, as `.operator-key.replaced-<when>`. Asked
+  again, it replaces nothing and carries over what the key before signed since;
+  `--again` replaces it once more. What could not be read is said by its file and
+  line: mend it and ask again. An empty `.operator-key.replaced-…` says nothing;
+  move it away. With more than 10,000 decisions of yours in one channel nothing is
+  changed. What is carried over is all that the key
+  before shows: if somebody else had it, look at what was approved.
+- **A key that was deleted, or replaced by another program:** the gateway starts,
+  makes one where there is none, and says how many decisions do not count any
+  more, in its log and by `GET /api/person`: each reads `does not verify`, and a
+  stage approved waits again. If you still have the key before, `vpr person
+  replace-key --old-key-file <file> --library <path>` carries them over.
+  (`unsigned` is a different reason: it is what pre-v2 legacy records, written
+  before approvals were signed, read under any key.)
+- **Who you are:** `vpr person` says your public key, made from the operator key,
+  and `vpr person name <name>` what you are called. An operator key you typed
+  yourself gives none, nor does a gateway run by Bun before 1.4.5; the studio
+  works as before without it.
 - **The limit this does not close:** the key is a file, not a hardware
   secret. Anything running as your own user — a script, another agent, a
   compromised dependency — can read it and sign as you (avg-qr4.8 tracks
@@ -2392,7 +2452,8 @@ the same absolute path for every process that needs to be the operator.
 | `FAL_BASE_URL` | `https://fal.run` | Another API root for fal. Read from the environment only, as the two above |
 | `AVG_TTS_WORKER_URL` | local worker | Speech synthesis endpoint. Read from the environment only: a `.env` that names it is refused ([how to move it](#moving-a-setting-out-of-env)) |
 | `AVG_MACHINES` | `library/.render/machines.json` | The machines file ([Your other machines](#your-other-machines)); a file named here must exist |
-| `SERGIO_BROWSER_DIR` | the engine's folder; `~/.cache/sergio/browser` where that cannot be written | Where the Chrome videos are drawn with is kept and downloaded, by its whole path. The one in your cache is used only while the folder is yours alone (0700). Read from the environment only |
+| `SERGIO_BROWSER_DIR` | the engine's folder; `~/.cache/sergio/browser` where that cannot be written | Where the Chrome videos are drawn with is kept and downloaded, by its whole path. The one in your cache is used only while the folder is yours alone (0700). A render, a layout sheet or a section that has none to draw with fails with `no-browser` and says what to do. Read from the environment only |
+| `FFMPEG_PATH`, `FFPROBE_PATH` | `ffmpeg` and `ffprobe` on the PATH | The FFmpeg and the FFprobe the engine starts ([which FFmpeg](install.md#which-ffmpeg), with the older names). Read from the environment only |
 | `STRUDEL_CHROME_PATH` | the engine's Chrome, else Playwright's or the machine's | The Chrome music is rendered with |
 | `AVG_AGENT_BACKEND` | `pi` | Which agent the gateway runs per episode: `pi`, `claude` or `codex` |
 | `AVG_CODEX_COMMAND` | the install folders, else PATH | The `codex` the gateway runs for a Codex session |
@@ -2474,6 +2535,17 @@ repository root is `../../library`.
 error. Pass the flag rather than relying on `AVG_LIBRARY_ROOT`: the fallback
 exists, but a command that journals into a library you did not mean is worse
 than one that refuses.
+
+**A Bash call of the agent prints nothing until it times out** — under Claude
+Code it ran with your shell's aliases, and an `ls` that is really another
+program (`eza`) can wait for input that never comes. `bun run doctor` names such
+an alias of `ls` or `cat` in bash or zsh. To read them it starts your shell once, as
+Claude Code does, so whatever your start file does is done once more: it says so
+as it does it, gives the shell your environment and nothing else, shows nothing
+the shell prints, and gives it up after five seconds. `bun run doctor --no-shell`
+starts none and reads the start files as text, which misses an alias set by a
+framework or another file. Set it only in a terminal
+(`[ -t 0 ] && alias ls=…`), then start the agent again.
 
 **A capability fails mid-session** — check `bun run doctor`. The agent is
 designed to fail rather than substitute a provider, so an unmet requirement

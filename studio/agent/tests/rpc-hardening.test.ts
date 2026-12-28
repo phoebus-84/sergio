@@ -2,6 +2,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
+import { DEFAULT_GATEWAY_URL } from "../src/config.js";
 import { eventsAddress, processGatewayEvent, registerRpcHardening, reviewWords } from "../src/rpc-hardening.js";
 
 interface Update {
@@ -76,28 +77,30 @@ describe("review event notification gating", () => {
 });
 
 describe("the address of the gateway's events", () => {
+  // The default's port, from the one place that says it: no test file writes it (own-services.test.ts).
+  const PORT = new URL(DEFAULT_GATEWAY_URL).port;
   it.each([
-    ["http://127.0.0.1:5198", "ws://127.0.0.1:5198/ws"],
-    ["http://127.0.0.1:5198/", "ws://127.0.0.1:5198/ws"],
-    ["http://127.0.0.1:5198/ws", "ws://127.0.0.1:5198/ws"],
-    ["ws://127.0.0.1:5198/ws", "ws://127.0.0.1:5198/ws"],
-    ["ws://127.0.0.1:5198/ws/", "ws://127.0.0.1:5198/ws"],
+    [`http://127.0.0.1:${PORT}`, `ws://127.0.0.1:${PORT}/ws`],
+    [`http://127.0.0.1:${PORT}/`, `ws://127.0.0.1:${PORT}/ws`],
+    [`http://127.0.0.1:${PORT}/ws`, `ws://127.0.0.1:${PORT}/ws`],
+    [`ws://127.0.0.1:${PORT}/ws`, `ws://127.0.0.1:${PORT}/ws`],
+    [`ws://127.0.0.1:${PORT}/ws/`, `ws://127.0.0.1:${PORT}/ws`],
     ["wss://studio.example/ws", "wss://studio.example/ws"],
     ["https://studio.example", "wss://studio.example/ws"],
     ["http://studio.example/behind/a-proxy/", "ws://studio.example/behind/a-proxy/ws"],
     ["http://studio.example/news", "ws://studio.example/news/ws"],
-    ["http://127.0.0.1:5198?a=1", "ws://127.0.0.1:5198/ws?a=1"],
-    ["http://127.0.0.1:5198/ws?a=1#part", "ws://127.0.0.1:5198/ws?a=1"],
-    ["http://[::1]:5198", "ws://[::1]:5198/ws"],
-    ["http://localhost:5198", "ws://localhost:5198/ws"],
+    [`http://127.0.0.1:${PORT}?a=1`, `ws://127.0.0.1:${PORT}/ws?a=1`],
+    [`http://127.0.0.1:${PORT}/ws?a=1#part`, `ws://127.0.0.1:${PORT}/ws?a=1`],
+    [`http://[::1]:${PORT}`, `ws://[::1]:${PORT}/ws`],
+    [`http://localhost:${PORT}`, `ws://localhost:${PORT}/ws`],
   ])("%s is heard at %s", (gateway, events) => {
     expect(eventsAddress(gateway).href).toBe(events);
   });
 
-  it.each(["127.0.0.1:5198", "localhost:5198", "ftp://127.0.0.1/ws", "file:///ws", "//user:made-up-password@", ""])("%j is refused, and not repeated", (gateway) => {
+  it.each([`127.0.0.1:${PORT}`, `localhost:${PORT}`, "ftp://127.0.0.1/ws", "file:///ws", "//user:made-up-password@", ""])("%j is refused, and not repeated", (gateway) => {
     let said = "";
     try { eventsAddress(gateway); } catch (error) { said = (error as Error).message; }
-    expect(said).toBe("AVG_GATEWAY_URL is not the address of a gateway, such as http://127.0.0.1:5198");
+    expect(said).toBe(`AVG_GATEWAY_URL is not the address of a gateway, such as ${DEFAULT_GATEWAY_URL}`);
   });
 });
 

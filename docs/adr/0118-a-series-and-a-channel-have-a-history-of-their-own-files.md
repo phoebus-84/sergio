@@ -39,7 +39,7 @@ levels are named.
   what reads or writes a history asks `historyPath`. One function appends to
   these journals; it makes the place from the reference it writes in the line,
   so a line cannot name another, and takes four kinds: `file-changed`,
-  `step-undone`, `step-dropped`, `space-freed`.
+  `step-undone`, `step-dropped`, `step-finished`, `space-freed`.
 - **A file belongs to the deepest level that holds it**, whichever route or tool
   names it, as its kept versions already did. An episode's file named through its
   series' or its channel's route stays in no journal, as it was: the episode's
@@ -142,8 +142,9 @@ above says each of the three, but for a channel, which has none above it.
   and is not in what the channel's `revisions` list. That of a source set aside, or
   that is a link out of its channel, is neither counted nor named in `notMeasured`.
 - Freeing the sections (ADR-0117) at a level is of all its episodes at once. One that is
-  being made is left. One that a cut cites is not kept, at a level or at an episode,
-  until the engine reads an episode's cut: `citedByCut` is null, which says so.
+  being made is left, and so is one that its episode's cut cites, as from the episode
+  itself, until a person asks for those too
+  ([ADR-0116](0116-an-episode-has-a-cut.md)).
 - A step that an earlier version left stopped in a source is not listed at the
   channel, and freeing space may drop the versions it names.
 - A channel's journal without `own=true` reads the journals of every episode. They are

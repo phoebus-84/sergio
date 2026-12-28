@@ -13,7 +13,7 @@
 // ---------------------------------------------------------------------------
 
 import { isUtf8 } from "node:buffer";
-import { existsSync, readFileSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -26,10 +26,11 @@ import { whoAsks } from "@studio/contracts/src/doors.mjs";
 import { revisionOf, writeFiles, type FileHistory, type FileRefusal } from "@studio/contracts/src/file-history.mjs";
 import { SELF, projectKind } from "@studio/contracts/src/layout.mjs";
 import { newStepId } from "@studio/contracts/src/step-id.mjs";
+import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 import { readCharacter, serializeYaml, type Problem, type StoredCharacter } from "./characters.js";
 import { verifyRelease, type ReleaseState } from "./forms.js";
 import { LONGEST } from "./record-reader.js";
-import { CastError, assertSlug, castingOwners, ownerLabel, productionDir, productionLabel, type Owner, type Production } from "./owners.js";
+import { CastError, assertSlug, castingOwners, castsAsked, ownerLabel, productionDir, productionLabel, type Owner, type Production } from "./owners.js";
 
 export const castPath = (root: string, production: Production): string => join(productionDir(root, production), CAST_MANIFEST);
 
@@ -49,12 +50,37 @@ export interface CastAsRead extends StoredCast {
 /** What is said of a cast with a byte that is no text's. */
 export const DAMAGED = `${CAST_MANIFEST} has a byte that is not UTF-8, which would be lost if it were written again: mend it by hand`;
 
-/** A production's cast as it is on disk. A production with no cast.yaml has an empty cast, not a broken one. */
+/**
+ * A production's cast as it is on disk. A production with no cast.yaml has an
+ * empty cast, not a broken one: that is nothing at that name, and only that.
+ * One that is there and out of reach — a link whose target is away, a folder
+ * that may not be searched — is a cast that cannot be read, or a scene's roles
+ * would be taken from its film. A regular file is read, no longer than a record
+ * is anywhere; a link to one is followed, and a pipe is not waited on.
+ */
 export function readCast(root: string, production: Production): CastAsRead {
   const file = castPath(root, production);
-  if (!existsSync(file)) return { cast: null, exists: false, problems: [], revision: null };
-  const bytes = readFileSync(file);
+  let link = false;
+  let bytes: Buffer;
+  try {
+    const there = lstatSync(file, { throwIfNoEntry: false });
+    if (!there) return { cast: null, exists: false, problems: [], revision: null };
+    link = there.isSymbolicLink();
+    bytes = readRegularFileSync(file, { maxBytes: LONGEST });
+  } catch (error) {
+    return { cast: null, exists: true, problems: [{ path: "$", ...notRead(error, link) }], revision: null };
+  }
   return { ...castFrom(() => bytes.toString("utf-8")), revision: revisionOf(bytes), isDamaged: !isUtf8(bytes) };
+}
+
+/** Why a cast.yaml that is there was not read. What the system says names the machine's own path, so only its code is said. */
+function notRead(error: unknown, link: boolean): { code: string; message: string } {
+  const code = (error as NodeJS.ErrnoException).code ?? "unknown";
+  if (link && code === "ENOENT") return { code: "link", message: `${CAST_MANIFEST} is a link that leads to nothing` };
+  if (link && code === "ELOOP") return { code: "link", message: `${CAST_MANIFEST} is a link that leads round to itself` };
+  if (code === "FILE_TOO_LARGE") return { code: "too-large", message: `${CAST_MANIFEST} is longer than the ${LONGEST} bytes a record is read to` };
+  if (error instanceof Error && error.name === "NotRegularFile") return { code: "not-regular", message: `${CAST_MANIFEST} is not a regular file` };
+  return { code: "unreadable", message: `${CAST_MANIFEST} could not be read (${code})` };
 }
 
 /** What the text of a cast.yaml says, for whoever read it in its own way; `read`, a reading of YAML that gives what `parse` does. */
@@ -205,7 +231,7 @@ export type CastBy = Partial<Pick<FileHistory, "origin" | "writer" | "correlatio
 
 /** A cast was not written, and is as it was. `refusal` is the history's; or `link`, for one asked to go through none. */
 export class CastNotWritten extends CastError {
-  constructor(production: Production, readonly refusal: FileRefusal | { outcome: "link"; path: string; why?: string }) {
+  constructor(production: Production, readonly refusal: FileRefusal | { outcome: "link"; path: string }) {
     super(`the cast of ${productionLabel(production)} was not written: ${whyNot(refusal)}`, CODES[refusal.outcome] ?? "not-written");
     this.name = "CastNotWritten";
   }
@@ -215,7 +241,7 @@ function whyNot(refusal: CastNotWritten["refusal"]): string {
   switch (refusal.outcome) {
     case "stale": return refusal.stale.message;
     case "outside": return `a symbolic link leads ${CAST_MANIFEST} out of it`;
-    case "link": return refusal.why ?? `${refusal.path} is a symbolic link`;
+    case "link": return `${refusal.path} is a symbolic link`;
     case "record": return `it is, or leads to, a record only the engine writes (${refusal.hit.record})`;
     case "busy": return refusal.why ?? "another request or process is changing it: try again";
     default: return `no file can be at ${CAST_MANIFEST}`;
@@ -243,7 +269,7 @@ function heldText(text: string | null): Buffer {
   if (text === null) throw new CastError("the cast was not written: its metadata is nested too deep to be written out. Make it plainer by hand", "too-large");
   const content = Buffer.from(text);
   if (content.length <= LONGEST) return content;
-  throw new CastError(`the cast was not written: it would be ${content.length} bytes, over the ${LONGEST} a cast is read to. Shorten its metadata or the notes of its roles, or take out those that are not used`, "too-large");
+  throw new CastError(`the cast was not written: it would be ${content.length} bytes, over the ${LONGEST} a cast is read to. Shorten the notes of its roles, or take out those that are not used, or its metadata`, "too-large");
 }
 
 const isLink = (path: string): Promise<boolean> => lstat(path).then((stat) => stat.isSymbolicLink(), () => false);
@@ -288,9 +314,6 @@ async function changeCast<T extends { cast: CastManifest }>(root: string, produc
       return made;
     } catch (error) {
       if (!(error instanceof CastNotWritten) || error.refusal.outcome !== "stale") throw error;
-      // Nothing was read, and nothing there has a revision: a link that leads to itself is no cast another is writing.
-      const file = castPath(root, production);
-      if (read.revision === null && !existsSync(file) && await isLink(file)) throw new CastNotWritten(production, { outcome: "link", path: CAST_MANIFEST, why: `${CAST_MANIFEST} is a symbolic link that leads to no file: take it away, or have it lead to one` });
       if (left <= 1) throw new CastNotWritten(production, { outcome: "busy", path: CAST_MANIFEST });
     }
   }
@@ -339,9 +362,49 @@ export interface ResolveOptions {
   verify?: boolean;
 }
 
-/** Every role of a production with the character, the form and the release it resolves to. */
+/** Every role of a production's own cast with the character, the form and the release it resolves to. What its shots have is `castSeen`. */
 export function resolveCast(root: string, production: Production, options: ResolveOptions = {}): ResolvedRole[] {
   return usableCast(root, production).roles.map((role) => judgeRole(role, findCharacter(root, production, role.character), options.verify ? (dir, release) => verifyRelease(dir, release).state : undefined));
+}
+
+/**
+ * The roles a production has, each with the production whose cast gives it:
+ * its own, and those of the casts above it that no nearer one casts (a film's
+ * scene has the film's). `rolesOf` gives a cast's roles; null for one that
+ * cannot be read, and then nothing above it is taken, since a role up there
+ * may be cast anew in what was not read. Reads no file itself.
+ */
+export function rolesSeen<T extends { role: CastRole }>(casts: readonly Production[], rolesOf: (production: Production) => readonly T[] | null): (T & { castIn: Production })[] {
+  const seen: (T & { castIn: Production })[] = [];
+  const taken = new Set<string>();
+  for (const castIn of casts) {
+    const roles = rolesOf(castIn);
+    if (roles === null) break;
+    seen.push(...roles.filter(({ role }) => !taken.has(role.role)).map((entry) => ({ ...entry, castIn })));
+    for (const { role } of roles) taken.add(role.role);
+  }
+  return seen;
+}
+
+export type SeenRole = ResolvedRole & { castIn: Production };
+
+/**
+ * The cast a production's shots are filmed with, resolved: `rolesSeen` of the
+ * casts on disk. The production's own cast that cannot be read throws; one
+ * above it is `unread`, to be thrown by who asks for a role that is not here.
+ */
+export function castSeen(root: string, production: Production, options: ResolveOptions = {}): { roles: SeenRole[]; unread: CastError | null } {
+  let unread: CastError | null = null;
+  const roles = rolesSeen(castsAsked(root, production), (castIn) => {
+    try {
+      return resolveCast(root, castIn, options);
+    } catch (error) {
+      if (castIn === production || !(error instanceof CastError)) throw error;
+      unread = error;
+      return null;
+    }
+  });
+  return { roles, unread };
 }
 
 /**
@@ -399,12 +462,14 @@ export interface Ask {
  * holds, an action or an expression the form it wears does not have.
  */
 export function checkAsks(root: string, production: Production, asks: readonly Ask[]): Problem[] {
-  const resolved = new Map(resolveCast(root, production).map((entry) => [entry.role.role, entry]));
+  const { roles, unread } = castSeen(root, production);
+  const resolved = new Map(roles.map((entry) => [entry.role.role, entry]));
   const problems: Problem[] = [];
   asks.forEach((ask, index) => {
     const at = `$[${index}]`;
     const entry = resolved.get(ask.role);
     if (!entry) {
+      if (unread) throw unread;
       problems.push({ code: "no-role", path: `${at}.role`, message: `nobody is cast as "${ask.role}"`, severity: "error" });
       return;
     }
