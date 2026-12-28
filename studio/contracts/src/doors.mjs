@@ -18,7 +18,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import * as path from "node:path";
-import { CONTAINERS, FILM_MANIFEST } from "./layout.mjs";
+import { CONTAINERS, FILM_MANIFEST, SCENE_MANIFEST, SHOT_MANIFEST, WORKSPACE_DIR } from "./layout.mjs";
 import { PRICE_FILES, REFERENCES_DIR, REFERENCE_SUFFIX, RENDER_DIR, engineRecordAt, guardedName, isThreadPlace } from "./engine-records.mjs";
 import { realPathOf, rendersNamedIn } from "./file-place.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
@@ -322,13 +322,85 @@ function byName(look, real) {
   return null;
 }
 
+const PIPELINE = "pipeline.yaml";
+/** What says what a level is, and which pipeline it runs, by the names from its folder. A channel with a film's manifest would be a film. */
+const SAYS_WHAT = {
+  film: [FILM_MANIFEST, PIPELINE], scene: [SCENE_MANIFEST, PIPELINE], shot: [SHOT_MANIFEST, PIPELINE],
+  channel: [FILM_MANIFEST, PIPELINE], series: [PIPELINE], episode: ["episode.json", "episode.yaml", PIPELINE],
+};
+/** The same of any level, in folders of its own: what its workspace is, and where a person's threads were kept once. */
+const OF_ANY_LEVEL = [[WORKSPACE_DIR, "contract.json"], [WORKSPACE_DIR, "metadata.json"], ["reviews", "threads.jsonl"]];
+const manifestsOf = (kind) => [...SAYS_WHAT[kind].map((name) => [name]), ...OF_ANY_LEVEL];
+
+/** What a file is of a level of this kind, by its names from the level's folder: the level's manifest, or null. */
+function manifestIn(kind, below) {
+  const names = below.map(guardedName);
+  if (!manifestsOf(kind).some((parts) => parts.length === names.length && parts.every((part, i) => guardedName(part) === names[i]))) return null;
+  return names[0] === FILM_MANIFEST ? "film-manifest" : names[0] === "reviews" ? "review-thread" : "unit-manifest";
+}
+
+/** The same by a file's names in the library: of the level its folder is by them. */
+function manifestByName(parts, film) {
+  const names = parts.map(guardedName);
+  const [outer, inner] = CONTAINERS[film ? "film" : "channel"];
+  const kinds = film ? ["film", "scene", "shot"] : ["channel", "series", "episode"];
+  for (const [i, depth] of [1, 3, 5].entries()) {
+    if (parts.length <= depth || (i > 0 && names[1] !== outer) || (i > 1 && names[3] !== inner)) break;
+    const record = manifestIn(kinds[i], parts.slice(depth));
+    if (record) return record;
+  }
+  return null;
+}
+
+/**
+ * What says, of a file at a real place, that it is a level's manifest wherever
+ * the level is kept (ADR-0097): in the level's real folder, by its name; or
+ * where a link of that name leads. Links are followed in the projects that
+ * `files` are in, and in no other, whose disk may not answer; of a level that
+ * none of them is in, only a link that the look has listed in its own folder.
+ */
+async function manifestsKept(look, files) {
+  const levels = [...look.levels.values()].filter(({ kind }) => kind in SAYS_WHAT);
+  const folders = new Map();
+  for (const level of levels) folders.set(look.disk.key(level.real), [...(folders.get(look.disk.key(level.real)) ?? []), level.kind]);
+  const holdsAny = ({ real }) => files.some((file) => look.disk.holds(real, file));
+  const projectOf = ({ place }) => path.relative(look.root, place).split(path.sep)[0];
+  const asked = new Set(levels.filter(holdsAny).map(projectOf));
+  const linked = new Map();
+  for (const level of levels.filter((one) => asked.has(projectOf(one)))) {
+    const { kind, real, disk } = level;
+    const holds = holdsAny(level);
+    const there = [...(disk.listed.get(real) ?? [])];
+    for (const parts of manifestsOf(kind)) {
+      const link = there.find(([name, is]) => is === "link" && guardedName(name) === guardedName(parts[0]))?.[0];
+      if (!holds && link === undefined) continue;
+      const at = path.join(real, link ?? parts[0], ...parts.slice(1));
+      const to = await realPathOf(at);
+      if (to !== at) linked.set(look.disk.key(to), manifestIn(kind, parts));
+    }
+  }
+  return (place) => {
+    const direct = linked.get(look.disk.key(place));
+    if (direct) return direct;
+    for (const depth of [1, 2]) {
+      const names = place.split(path.sep).slice(-depth);
+      for (const kind of folders.get(look.disk.key(path.join(place, ...Array(depth).fill("..")))) ?? []) {
+        const record = manifestIn(kind, names);
+        if (record) return record;
+      }
+    }
+    return null;
+  };
+}
+
 /**
  * What each of `files` is, whoever asks, by the same names a door goes by
  * (`byName`, `guardedAt`): the engine's record or the person's file it is, by
  * its own name or by a link that leads to it;
- * `film-manifest` for what makes a project a film, and `reference-source` for a
- * render that a golden reference of its series names, and `kept-cut` for a cut
- * that the engine keeps a record of (ADR-0116). Null for any other. For
+ * `film-manifest` for what makes a project a film, `unit-manifest` for what
+ * says what a unit is or which pipeline it runs, wherever the unit is kept,
+ * `reference-source` for a render that a golden reference of its series names,
+ * and `kept-cut` for a cut that the engine keeps a record of (ADR-0116). Null for any other. For
  * what puts in place, or takes away, files that somebody else named: a stage's
  * takes. Nothing is refused here, and nothing written.
  */
@@ -342,23 +414,29 @@ export async function heldFiles(root, files) {
     if (!renders.has(series)) renders.set(series, await rendersNamedIn(series, disk.folds));
     return renders.get(series);
   };
-  const held = async (file) => {
+  const placesOf = async (file) => {
     const asked = path.resolve(file);
-    const entry = path.join(await realPathOf(path.dirname(asked)), path.basename(asked));
-    for (const place of new Set([entry, await realPathOf(asked)])) {
+    return [...new Set([path.join(await realPathOf(path.dirname(asked)), path.basename(asked)), await realPathOf(asked)])];
+  };
+  const places = [];
+  for (const file of files) places.push(await placesOf(file));
+  const manifestAt = await manifestsKept(look, places.flat());
+  const held = async (of) => {
+    for (const place of of) {
       const record = byName(look, place) ?? guardedAt(look, place)[0]?.record;
       if (record) return record;
       if (takesKeptCut(place)) return "kept-cut";
       const parts = disk.holds(look.root, place) ? place.split(path.sep).slice(look.root.split(path.sep).length) : [];
       // Of any folder of a project, as for the agent's budget (askForBudget): one set aside is a level's again when it is renamed.
       if (parts.length > 1 && guardedName(parts.at(-1)) === "settings.yaml") return "settings";
-      if (parts.length === 2 && guardedName(parts[1]) === FILM_MANIFEST) return "film-manifest";
+      const manifest = manifestAt(place) ?? (parts.length > 1 ? manifestByName(parts, look.levels.get(path.join(look.root, parts[0]))?.kind === "film") : null);
+      if (manifest) return manifest;
       if (parts.length === 7 && spelled(parts[5]) === "output" && (await named(path.join(look.root, ...parts.slice(0, 3)))).get(spelled(parts[4]))?.includes(spelled(parts[6]))) return "reference-source";
     }
     return null;
   };
   const found = [];
-  for (const file of files) found.push(await held(file));
+  for (const of of places) found.push(await held(of));
   return found;
 }
 

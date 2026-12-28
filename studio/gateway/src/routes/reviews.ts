@@ -8,7 +8,7 @@
 
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import * as fs from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import * as path from "node:path";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { EventBus, asAgents, createEvent, type GatewayEvent } from "../events/bus.js";
@@ -17,7 +17,7 @@ import { workStarts } from "../requests/keys.js";
 import { missingIn } from "../workspace/filesystem-service.js";
 import type { ReviewMessage, ReviewMessageAdded, ReviewThread, ReviewThreadList } from "@studio/contracts/bindings/ts/review-thread.ts";
 import { validateReviewThread } from "@studio/contracts/src/review-thread.mjs";
-import { inOneGo } from "@studio/contracts/src/doors.mjs";
+import { MovedMeanwhile, inOneGo } from "@studio/contracts/src/doors.mjs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 
@@ -71,7 +71,11 @@ class NotAThread extends Error {}
 
 /** A thread's file, as it holds it and as the contract has it; NotAThread when it holds none. */
 async function readThread(filePath: string): Promise<{ stored: StoredThread; thread: ReviewThread }> {
-  const stored = JSON.parse(await fs.readFile(filePath, "utf-8")) as StoredThread;
+  return threadIn(filePath, await fs.readFile(filePath, "utf-8"));
+}
+
+function threadIn(filePath: string, text: string): { stored: StoredThread; thread: ReviewThread } {
+  const stored = JSON.parse(text) as StoredThread;
   const thread = served(stored);
   if (!thread) throw new NotAThread(`${path.basename(filePath)} is not a review thread`);
   return { stored, thread };
@@ -138,6 +142,47 @@ export function registerReviewRoutes(
   options: ReviewRouteOptions,
 ): void {
   const { root, bus } = options;
+
+  type ThreadRequest = FastifyRequest<{ Params: { channel: string; series: string; episode: string; threadId: string } }>;
+
+  /** The answer to a thread that is not there, or cannot be read. */
+  const refuseUnread = (request: ThreadRequest, reply: FastifyReply, error: unknown): FastifyReply => {
+    const { threadId } = request.params;
+    if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") {
+      return refuse(reply, 404, ErrorCode.THREAD_NOT_FOUND, `No review thread ${threadId} in this episode.`, { threadId });
+    }
+    request.log.error({ err: error }, "review thread could not be read");
+    return refuse(reply, 500, ErrorCode.INTERNAL, `The review thread ${threadId} could not be read.`, { threadId });
+  };
+
+  /**
+   * Change a thread that is there: read, changed by `change` and written in
+   * one go (contracts doors.mjs `inOneGo`), so each request changes the thread
+   * the one before it left (#424). `change` waits for nothing, and may be done
+   * again on the thread read again; it answers a refusal to send, and then
+   * nothing is written. Answers the thread as written, or null once refused.
+   */
+  const changeThread = async (request: ThreadRequest, reply: FastifyReply, change: (thread: StoredThread) => (() => FastifyReply) | void): Promise<ReviewThread | null> => {
+    const { channel, series, episode, threadId } = request.params;
+    const done = await inOneGo(root, (): ReviewThread | (() => FastifyReply) => {
+      const filePath = threadFilePath(root, channel, series, episode, threadId);
+      let thread: StoredThread;
+      try {
+        thread = threadIn(filePath, readFileSync(filePath, "utf-8")).stored;
+      } catch (error) {
+        return () => refuseUnread(request, reply, error);
+      }
+      const refused = change(thread);
+      if (refused) return refused;
+      thread.updatedAt = new Date().toISOString();
+      if (leadsOut(filePath)) return () => refuseLinked(reply);
+      putFile(filePath, JSON.stringify(thread, null, 2), { own: "review-thread" });
+      return served(thread)!;
+    });
+    if (typeof done !== "function") return done;
+    done();
+    return null;
+  };
 
   // ── GET /api/channels/:c/series/:s/episodes/:e/reviews ──────────────
 
@@ -283,7 +328,17 @@ export function registerReviewRoutes(
     const filePath = threadFilePath(root, channel!, series!, episode!, threadId);
     await workStarts(request);
     if (leadsOut(filePath)) return refuseLinked(reply);
-    await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2), { own: "review-thread" }));
+    // The write makes the folders it needs: asked again in the same go, so that a unit removed meanwhile is not made again.
+    const opened = await inOneGo(root, () => {
+      if (!existsSync(episodePath(root, channel, series, episode))) return false;
+      putFile(filePath, JSON.stringify(thread, null, 2), { own: "review-thread" });
+      return true;
+    });
+    if (!opened) {
+      const gone = await missingIn([root], { channel, series, episode });
+      if (gone) return refuse(reply, 404, gone.code, gone.message, gone.details);
+      throw new MovedMeanwhile(); // there again since
+    }
 
     if (bus) {
       bus.publish(eventOf(request, createEvent(
@@ -332,35 +387,28 @@ export function registerReviewRoutes(
     const { body, status, agentStatus } = request.body;
     const author = authorOf(request);
 
+    // One that is not there is refused before a request's key says that its work begins.
     const filePath = threadFilePath(root, channel!, series!, episode!, threadId!);
-
-    let thread: StoredThread;
     try {
       await readThread(filePath);
       await workStarts(request);
-      // Read again, and written with nothing awaited between.
-      thread = (await readThread(filePath)).stored;
-    } catch (e: any) {
-      if (e.code === "ENOENT") {
-        return refuse(reply, 404, ErrorCode.THREAD_NOT_FOUND, `No review thread ${threadId} in this episode.`, { threadId });
-      }
-      request.log.error({ err: e }, "review thread could not be read");
-      return refuse(reply, 500, ErrorCode.INTERNAL, `The review thread ${threadId} could not be read.`, { threadId });
+    } catch (error) {
+      return refuseUnread(request, reply, error);
     }
 
-    const message: ReviewMessage = {
-      id: makeId(),
-      author,
-      body,
-      timestamp: new Date().toISOString(),
-      status: status as ReviewMessage["status"],
-      agentStatus: agentStatus as ReviewMessage["agentStatus"],
-    };
-
-    thread.messages.push(message);
-    thread.updatedAt = new Date().toISOString();
-    if (leadsOut(filePath)) return refuseLinked(reply);
-    await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2), { own: "review-thread" }));
+    let message!: ReviewMessage;
+    const thread = await changeThread(request, reply, ({ messages }) => {
+      message = {
+        id: makeId(),
+        author,
+        body,
+        timestamp: new Date().toISOString(),
+        status: status as ReviewMessage["status"],
+        agentStatus: agentStatus as ReviewMessage["agentStatus"],
+      };
+      messages.push(message);
+    });
+    if (!thread) return reply;
 
     if (bus) {
       bus.publish(eventOf(request, createEvent(
@@ -371,7 +419,7 @@ export function registerReviewRoutes(
       )));
     }
 
-    const answer: ReviewMessageAdded = { thread: served(thread)!, message: messageOf(message) as ReviewMessage };
+    const answer: ReviewMessageAdded = { thread, message: messageOf(message) as ReviewMessage };
     return reply.status(201).send(answer);
   });
 
@@ -406,40 +454,28 @@ export function registerReviewRoutes(
     Body: { status?: string; agentStatus?: string; body?: string };
   }>, reply: FastifyReply) => {
     const { channel, series, episode, threadId, messageId } = request.params;
+    const { status, agentStatus, body } = request.body;
 
-    const filePath = threadFilePath(root, channel!, series!, episode!, threadId!);
-
-    let thread: StoredThread;
-    try {
-      thread = (await readThread(filePath)).stored;
-    } catch (e: any) {
-      if (e.code === "ENOENT") {
-        return refuse(reply, 404, ErrorCode.THREAD_NOT_FOUND, `No review thread ${threadId} in this episode.`, { threadId });
+    const thread = await changeThread(request, reply, ({ messages }) => {
+      const message = messages.find((m) => m.id === messageId);
+      if (!message) {
+        return () => refuse(reply, 404, ErrorCode.MESSAGE_NOT_FOUND, `No message ${messageId} in the review thread ${threadId}.`, { threadId, messageId });
       }
-      request.log.error({ err: e }, "review thread could not be read");
-      return refuse(reply, 500, ErrorCode.INTERNAL, `The review thread ${threadId} could not be read.`, { threadId });
-    }
 
-    const msgIdx = thread.messages.findIndex((m) => m.id === messageId);
-    if (msgIdx === -1) {
-      return refuse(reply, 404, ErrorCode.MESSAGE_NOT_FOUND, `No message ${messageId} in the review thread ${threadId}.`, { threadId, messageId });
-    }
+      // Refused whole, before anything is changed: a message's words stay its author's.
+      const { author } = message;
+      if (body && author !== authorOf(request)) {
+        return () => refuse(reply, 403, ErrorCode.NOT_THE_AUTHOR,
+          `The message ${messageId} is ${author === "operator" ? "a person's" : "the agent's"}, and only its author changes its words: answer it with a message of your own. Nothing was changed.`,
+          { threadId, messageId });
+      }
 
-    // Refused whole, before anything is changed: a message's words stay its author's.
-    const { author } = thread.messages[msgIdx]!;
-    if (request.body.body && author !== authorOf(request)) {
-      return refuse(reply, 403, ErrorCode.NOT_THE_AUTHOR,
-        `The message ${messageId} is ${author === "operator" ? "a person's" : "the agent's"}, and only its author changes its words: answer it with a message of your own. Nothing was changed.`,
-        { threadId, messageId });
-    }
-
-    if (request.body.status) thread.messages[msgIdx]!.status = request.body.status as ReviewMessage["status"];
-    if (request.body.agentStatus) thread.messages[msgIdx]!.agentStatus = request.body.agentStatus as ReviewMessage["agentStatus"];
-    if (request.body.body) thread.messages[msgIdx]!.body = request.body.body;
-    thread.updatedAt = new Date().toISOString();
-
-    if (leadsOut(filePath)) return refuseLinked(reply);
-    await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2), { own: "review-thread" }));
+      if (status) message.status = status as ReviewMessage["status"];
+      if (agentStatus) message.agentStatus = agentStatus as ReviewMessage["agentStatus"];
+      if (body) message.body = body;
+      return undefined;
+    });
+    if (!thread) return reply;
 
     if (bus) {
       bus.publish(createEvent(
@@ -450,7 +486,7 @@ export function registerReviewRoutes(
       ));
     }
 
-    return reply.send(served(thread));
+    return reply.send(thread);
   });
 
   // ── PATCH thread-level resolve ─────────────────────────────────────
@@ -474,29 +510,17 @@ export function registerReviewRoutes(
     Params: { channel: string; series: string; episode: string; threadId: string };
   }>, reply: FastifyReply) => {
     const { channel, series, episode, threadId } = request.params;
-    const filePath = threadFilePath(root, channel!, series!, episode!, threadId!);
-
-    let thread: StoredThread;
-    try {
-      thread = (await readThread(filePath)).stored;
-    } catch (e: any) {
-      if (e.code === "ENOENT") return refuse(reply, 404, ErrorCode.THREAD_NOT_FOUND, `No review thread ${threadId} in this episode.`, { threadId });
-      request.log.error({ err: e }, "review thread could not be read");
-      return refuse(reply, 500, ErrorCode.INTERNAL, `The review thread ${threadId} could not be read.`, { threadId });
-    }
 
     // Mark all messages as resolved
-    for (const msg of thread.messages) {
-      msg.status = "resolved";
-    }
-    thread.updatedAt = new Date().toISOString();
-    if (leadsOut(filePath)) return refuseLinked(reply);
-    await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2), { own: "review-thread" }));
+    const thread = await changeThread(request, reply, ({ messages }) => {
+      for (const message of messages) message.status = "resolved";
+    });
+    if (!thread) return reply;
 
     if (bus) {
       bus.publish(createEvent("review", "thread-resolved", { threadId }, `${channel}/${series}/${episode}`));
     }
 
-    return reply.send(served(thread));
+    return reply.send(thread);
   });
 }
