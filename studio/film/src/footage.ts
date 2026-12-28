@@ -26,6 +26,7 @@ import { inOneGo, movedHere } from "@studio/contracts/src/doors.mjs";
 import { placeAsked, putCopy } from "@studio/contracts/src/guarded-write.mjs";
 import { reportMaking, reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
+import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 import { writeAtomically } from "./authoring.js";
 import { serialize } from "./cut-store.js";
 import { FilmError, existingUnitDir, libraryRelative, type UnitRef } from "./units.js";
@@ -115,7 +116,7 @@ export function readFootage(root: string, owner: FootageOwner): FootageClip[] {
   if (!existsSync(path)) return [];
   let catalog: Catalog;
   try {
-    catalog = JSON.parse(readFileSync(path, "utf-8")) as Catalog;
+    catalog = JSON.parse(readRegularFileSync(path).toString("utf-8")) as Catalog;
   } catch (error) {
     throw new FilmError(`${name}/${FOOTAGE_CATALOG} cannot be read: ${error instanceof Error ? error.message : String(error)}`, "bad-catalog");
   }
@@ -423,6 +424,9 @@ async function loggedLink(root: string, film: string, relative: string): Promise
 /** Whether `path` is a link in place: its last part, whatever is on the way to it. */
 const isLink = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
 
+/** The folder that a log would be in, there or not. */
+const holderOf = (root: string, owner: FootageOwner): string => (typeof owner === "string" ? filmPath(root, owner) : episodePath(root, owner.channel, owner.series, owner.episode));
+
 /** Whether `relative` leads out of `folder`, by its text or through a link. */
 function escapes(folder: string, relative: string): PathRefused | null {
   try {
@@ -436,18 +440,19 @@ function escapes(folder: string, relative: string): PathRefused | null {
 
 /**
  * Whether a file named in a unit or in its film (`base`), as a cut names one,
- * is really elsewhere: by its text, or through a link (ADR-0104). Two are
+ * is really elsewhere: by its text, or through a link (ADR-0104). `owner` is
+ * whose log is read: a film, or an episode, whose footage is its own. Two are
  * elsewhere because a person put them there, and are used: a clip the log says
  * is a link, and a clip of the log when the film's whole `footage/` is a link
  * to where it is kept. Each only as the log has it: at its path, and with the
  * size it had. Its bytes are not read each time a cut is resolved, as they are
  * when a tool is asked to look at it.
  */
-export function leadsOut(root: string, film: string, base: string, relative: string): boolean {
+export function leadsOut(root: string, owner: FootageOwner, base: string, relative: string): boolean {
   const refused = escapes(base, relative);
   if (!refused) return false;
-  if (refused.code !== PATH_LINK_ESCAPE || resolve(base) !== resolve(filmPath(root, film)) || !existsSync(join(base, FOOTAGE_CATALOG))) return true;
-  const clip = readFootage(root, film).find((logged) => logged.path === relative && logged.path.startsWith(`${FOOTAGE_DIR}/media/`));
+  if (refused.code !== PATH_LINK_ESCAPE || resolve(base) !== resolve(holderOf(root, owner)) || !existsSync(join(base, FOOTAGE_CATALOG))) return true;
+  const clip = readFootage(root, owner).find((logged) => logged.path === relative && logged.path.startsWith(`${FOOTAGE_DIR}/media/`));
   if (!clip || statSync(join(base, relative), { throwIfNoEntry: false })?.size !== clip.bytes) return true;
   const kept = join(base, FOOTAGE_DIR);
   return !(clip.linked || (isLink(kept) && escapes(kept, relative.slice(FOOTAGE_DIR.length + 1)) === null));

@@ -42,7 +42,7 @@ export interface CutChangedData {
 }
 
 export interface FileChangedData {
-  /** `kept` (ADR-0106): a content a run made for the file, one of several results, was put among its kept versions and not in place: no file changed, and `revision` is the content's. */
+  /** `kept` (ADR-0106): a content a run made for the file, one of several results, was put among its kept versions and not in place: no file changed, and `revision` is the content's. Or what somebody had changed of a take's file, kept before its stage is performed again: `previous` is then the id it is kept under. */
   change: "created" | "written" | "uploaded" | "moved" | "deleted" | "restored" | "kept";
   /** The file or folder changed; for a move, where it was. */
   path: string;

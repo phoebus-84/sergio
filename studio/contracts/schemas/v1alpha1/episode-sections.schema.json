@@ -148,6 +148,7 @@
         "rendering",
         "reasons",
         "file",
+        "citedByCut",
         "ownSound"
       ],
       "description": "One part of the episode. The parts laid end to end are the episode, frame for frame.",
@@ -217,6 +218,10 @@
             }
           ],
           "description": "Null when there is none, or when what is at its name is no file of its own."
+        },
+        "citedByCut": {
+          "oneOf": [{ "type": "boolean" }, { "type": "null" }],
+          "description": "Whether a clip of the episode's cut (ADR-0116) cites its file, by its path in the episode, one turned off included; true too while there is no file at its name. Null when it is not known: the cut is there and cannot be read."
         },
         "ownSound": {
           "type": "array",
@@ -303,9 +308,14 @@
             "additionalProperties": false,
             "required": [
               "path",
-              "bytes"
+              "bytes",
+              "citedByCut"
             ],
             "properties": {
+              "citedByCut": {
+                "oneOf": [{ "type": "boolean" }, { "type": "null" }],
+                "description": "Whether a clip of the episode's cut cites it, as of a section."
+              },
               "path": {
                 "type": "string",
                 "minLength": 1

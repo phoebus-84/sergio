@@ -32,12 +32,13 @@ const SRC = fileURLToPath(new URL("../src/", import.meta.url));
  */
 const APART = {
   "disk.mjs": ["the wrapper", "close×2 createReadStream×2 fstat open read readdir"],
-  "file-locks.mjs": ["only the library's own .locks/: a lock is renewed and let go whatever another disk does; and Linux's /proc, which is no disk", "mkdir×2 readFileSync readdir readlinkSync realpath×2 stat"],
-  "lock-file.mjs": ["the same", "open readFile readFileSync stat unlink×4 writeFile×2"],
+  "file-locks.mjs": ["only the library's own .locks/: a lock is renewed and let go whatever another disk does; and Linux's /proc, which is no disk", "mkdir×2 readFileSync readdir readlinkSync realpath×2"],
+  "lock-file.mjs": ["the same", "open readFile readFileSync stat×2 unlink×5 writeFile×2"],
   // Not called by the step, as the test below that runs it holds.
   "move-at-once.mjs": ["of doors.mjs, for what writes beside the history and cannot wait", "accessSync appendFileSync×2 existsSync×2 lstatSync×2 mkdirSync realpathSync statSync"],
   "older-spend.mjs": ["of doors.mjs, for the agent's change of a unit's assets, which cannot wait", "appendFileSync lstatSync mkdirSync readFileSync×2"],
   "budget-said.mjs": ["of doors.mjs, for the agent's write of a settings.yaml, which cannot wait", "readFileSync"],
+  "cut-kept.mjs": ["of doors.mjs, for the agent's change that takes a cut away, which cannot wait", "lstatSync"],
   "layout.mjs": ["projectKind, for a caller that cannot wait", "existsSync"],
   "sheet-reviews.mjs": ["of journal.mjs, which only its appendJournalEvent is used of: by regular-file.mjs", ""],
   "regular-file.mjs": ["of sheet-reviews.mjs", "closeSync fstatSync openSync readFileSync"],

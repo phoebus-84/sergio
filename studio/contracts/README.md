@@ -51,7 +51,7 @@ ADR-0090).
 | `asset.schema.json` | Media asset metadata |
 | `library-answers.schema.json` | What the gateway answers when a client lists the library (channels and films, series or scenes, episodes or shots, one in detail) or draws a film's tree, one definition per route (ADR-0063), the addresses of its files signed for a media element (`LibrarySignatures`, #221), and a channel or a series made (`ChannelCreated`, `SeriesCreated`, refused as `UnitCreationRefusal`, #299); `validateLibraryAnswer` and `LIBRARY_ROUTES` in `src/library-answers.mjs` |
 | `agent-session.schema.json` | A unit's session with the agent: each entry of the record the gateway keeps in the unit's `journal/agent-session.jsonl` (a person's message, a turn's start and end, what the agent said, a tool called and ended), and the answers and the body of the routes that read it, send a message and stop a turn (ADR-0064); `validateAgentSession`, `AGENT_SESSION_ROUTES` and `PAGE_LIMIT` in `src/agent-session.mjs` |
-| `film-cut.schema.json` | What a client sends to the routes of a film's unit's cut through the gateway: the assemble's body, and the revision a writer names, 0 for no cut or one with none (#250); and what the routes answer: the cut with its hash and status, an assemble's notes, a check's problems, a render started or stopped (#190); `validateFilmCut`, `FILM_CUT_BODIES` and `FILM_CUT_ROUTES` in `src/film-cut.mjs` |
+| `film-cut.schema.json` | What a client sends to the routes of a unit's cut, a film's or an episode's, through the gateway: the assemble's body, and the revision a writer names, 0 for no cut or one with none (#250); and what the routes answer: the cut with its hash and status, an assemble's notes, a check's problems, a render started or stopped (#190); `validateFilmCut`, `FILM_CUT_BODIES` and `FILM_CUT_ROUTES`, `EPISODE_CUT_BODIES` and `EPISODE_CUT_ROUTES` in `src/film-cut.mjs` |
 | `gateway-event.schema.json` | Each kind of message of the gateway's event stream (`GET /events`, `GET /ws`) as a client receives it: the envelope, and the data of each channel and type, one definition per kind (#183); `validateGatewayEvent`, `gatewayEventDefinition` and `GATEWAY_EVENTS` in `src/gateway-events.mjs` |
 | `gateway-info.schema.json` | What the gateway is (`GET /`: its API's version, the release of Sergio and the contracts it runs with, the libraries it serves, its agent) and how its parts are (`GET /health`) (#185); which providers' keys the engine reads and whether each is set (`GET /api/keys`), and whether a provider accepts its key (`POST /api/keys/:provider/check`) (#238); `validateGatewayInfo` and `GATEWAY_INFO_ROUTES` in `src/gateway-info.mjs`. The keys' names, providers and purposes are one list, `PROVIDER_KEYS` in `src/provider-keys.mjs`, which the agent's readers use too |
 | `film-units.schema.json` | What the gateway answers when a client makes a film, a scene or a shot (#196) or reads and changes a unit's manifest (#193), and how the film routes refuse; `validateFilmUnits` and `FILM_UNIT_ROUTES` in `src/film-units.mjs` |
@@ -353,13 +353,44 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
-**(the number is given at the merge)** (ADR-0120, #429) has a film's scene answer with the cast its shots are filmed with. `CastMember` of
+**0.51.0** (ADR-0120, #429) has a film's scene answer with the cast its shots are filmed with. `CastMember` of
 `character-answers.schema.json` gains a required `castAt`, the level whose `cast.yaml` gives the role: a scene has its own
 roles, and those of its film that it does not cast itself. `exists` of a `CastRead` is whether the level asked has a
 `cast.yaml` of its own: a scene can have roles with `exists: false`, where that meant that nobody was cast; it still does for a
-series and a film. **What breaks for a client**, the schemas being closed and the field required: a validator of 0.48.0 or
+series and a film. **What breaks for a client**, the schemas being closed and the field required: a validator of 0.50.0 or
 before refuses every `CastRead` with a role in it, and one with it refuses those of an engine before it. A client that takes
 a scene's roles for the scene's own looks at `castAt`.
+
+**0.50.0** (ADR-0117) has what is kept of an episode's renders, and the records its sections are told by, believed only once an
+engine that keeps others out of them has emptied those folders and left its mark in the unit's `.locks/`. **No schema changes.** What the
+answers say does: until the first render of an episode by this engine, a section whose file is there is `stale`, for `record`, in
+`EpisodeSections`, and its file is among the `strays` of a `UnitSpace` and of a `SpaceFreed`, at the episode, its series and its
+channel, not in `sections`, and so not in its `cited` nor its `kept`: freeing space leaves it. In `src/`: `cache-mark.mjs`
+(`isCacheMarked`, `markCache`, `requireMarkable`), whose refusals are `RENDER_CACHE`, what is there could not all be taken away, and `ENGINE_FOLDER`,
+one of the folders is a link or a file; and the agent's doors refuse, as `render-cache`, a file where a render keeps its folders, and a
+unit that comes to have one of them through a link.
+
+**0.49.0** (ADR-0116) has a series' episode with a cut, as a film's units have: the same bodies and answers
+(`film-cut.schema.json`) at the episode's address, listed in `EPISODE_CUT_ROUTES` and `EPISODE_CUT_BODIES` (`src/film-cut.mjs`) beside
+the film's, which are as they were. `CutRendering` is the render in progress of an episode's cut. **What breaks for a client**, the schemas being closed, and
+only of an episode that has a cut: a `CutAnswer` and a `CutAssembled` may say `level: "episode"` (`CutLevel`), an `UndoCutStep` may have an
+episode's `path`, and a `UnitSpace` of an episode may name `cutPieces` in `notMeasured`. `guardedNames` and the doors know an episode's
+`artifacts/cut-record.json` as a `cut-record`; `REQUEST_KEY_ROUTES` has the render of an episode's cut.
+
+A cut that was recorded and is gone says so, a film's too: a `CutDrift`'s `hash` may be null, and it may have `takenAway`,
+when a person took the cut away. An `EngineRecord` may be `cut-work`: a render's line that waits for the journal, the lock of
+a cut's writers, the lease of its renders, what one lays out. A `render-cache` may be a unit's `.cache/media/cut-pieces/` too. **What breaks for a client**, the schemas being closed: those three. In `src/`:
+`recordGone` of a `FileHistory`, for a file the engine keeps a record of that is taken away, and `hold` of its records, by
+which a change waits for whoever else writes one; `askForCut` (`doors.mjs`). `heldFiles` answers `kept-cut` for a cut
+that has a record, and a take's `left` may name it.
+
+An episode's sections say which its cut cites: `citedByCut` on each of them and of `leftOver` (`episode-sections.schema.json`),
+true, false, or null where the cut is there and cannot be read; and in `unit-space.schema.json` `sections.cited`, their episodes
+and paths, beside `sections.citedByCut`, which was always null and is now how many, and `sections.unread`, the episodes whose cut
+cannot be read. **Freeing space keeps them**: `sections: true` leaves the files a cut cites, and all of an episode whose cut
+cannot be read, and `SpaceFreed` says them in `sections.kept`; a person has those go too with `citedSections: true`, which is
+in the answer's `rule`. **What breaks for a client**, the schemas being closed: those fields, required; and one that freed the
+sections and counted on the cited ones going must ask for them. In `src/`: `citedInCut` (`cited-by-cut.mjs`).
 
 **0.48.0** (ADR-0063, #308) has `GET /health` say which agent it speaks of. `HealthReport` gains a
 required `agent` (`HealthAgent`: `backend`, `label`; `null` when the gateway runs none), and each
@@ -458,7 +489,8 @@ what each file was made from is recorded. A unit's
 space counts them, a `SpaceFreeRequest` takes `sections`, and a `space-freed` line may say them. **What breaks for a
 client**, the schemas being closed: a `UnitSpace`, a `SpaceFreed` and its `rule` have `sections`, required; a `Stray` and
 what was `skipped` may be of `sections`; the event stream has one kind more, and `EngineRecord` two values more: `render-cache` is what an episode's renders are made from without
-being drawn again, in its `.cache/remotion/` and `.cache/remotion-sections/`.
+being drawn again, in the `segments/`, `video/`, `audio/`, `loudness/` and `stills/` of its
+`.cache/remotion/` and `.cache/remotion-sections/`.
 
 **0.39.0** (ADR-0115) has what a person pays set by nothing the agent can write. A journal may have a `spend-carried` line
 (`SpendCarried`, `execution-event.schema.json`), what an older production's files said was spent, taken in once; and a

@@ -184,6 +184,8 @@ describe("what a tool is called with", () => {
       .toEqual({ ok: true, params: { channel: "kitchen", series: "basics", episode: "ep-one", cueId: "surf", emotion: EMOTION, durationSeconds: 2 } });
     expect(prepareParams(tool("pva_music"), FILM, {})).toEqual({ ok: true, params: { channel: "tide", series: "_", episode: "_" } });
     expect(prepareParams(tool("pva_render_cut"), SHOT, { quality: "preview" })).toEqual({ ok: true, params: { film: "tide", scene: "010-shore", shot: "010-sky", quality: "preview" } });
+    // The tools of a cut name an episode too, for the agent (ADR-0116): a run is told its film's unit one way, and a person has an episode's cut by its routes.
+    expect(prepareParams(tool("pva_render_cut"), SHOT, { channel: "tide" })).toEqual({ ok: true, params: { film: "tide", scene: "010-shore", shot: "010-sky" } });
     expect(prepareParams(tool("pva_render_cut"), FILM, { scene: "_" })).toEqual({ ok: true, params: { film: "tide" } });
     expect(prepareParams(tool("pva_styles"), EPISODE, {})).toEqual({ ok: true, params: { project: "kitchen" } });
     expect(prepareParams(tool("pva_capability_status"), EPISODE, {})).toEqual({ ok: true, params: { channel: "kitchen", series: "basics" } });

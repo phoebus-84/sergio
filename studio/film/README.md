@@ -32,6 +32,7 @@ film's.
 | `units` | References, directories, manifests as they are on disk, scenes and shots in running order |
 | `authoring` | `createFilm`, `createScene`, `createShot` (idempotent, never overwriting); `updateManifest` and `setOrder`, which write only a manifest that holds and keep the file's comments |
 | `cut-store` | `readCut`, `writeCut` (revision counted, a stale writer refused), `editCut` with a list of operations applied together or not at all; a clip or track a person locked is left alone by the agent |
+| `episode-cut` | What a series' episode's cut takes from its series, its format and loudness, and which files of its channel it may be cut from (ADR-0116) |
 | `cut-assemble` | `assembleCut`: a shot from its media, a scene from its shots, the film from its scenes — touching only the picture track's unit clips |
 | `cut-render` | `resolveCut` (sources to files, units to their renders), `cutStatus`, `checkUnitCut`, `renderUnit` (cascading to the units below that are not fresh), `renderUnitFrame` |
 | `render-audit` | `auditCutRender`: the file a render made, read back and held to what its cut promised before it becomes the unit's; its defects, reported |
@@ -70,9 +71,16 @@ above is rendered from it. An audit that cannot run fails the same way.
 
 What else is measured is in the report (`audit.reported`, `defects`) and in
 the render's `warnings`, and stops nothing: a true peak over its ceiling
-with the level on target, and the file's defects with their times (black, a
+with the level on target (the renderer limits the encoded sound under it,
+unless that would take the level off its target: the level comes before the
+peaks, and the warning says the peak, the ceiling and why), and the file's defects with their times (black, a
 picture that does not change while the sound goes on, a hole in the sound,
 samples at full scale).
+
+A render is kept while its cut and the files it reads are the same. An engine
+that renders the same cut otherwise (a limiter mended, a better key) changes
+nothing of it: the unit answers "kept" until its cut changes, or it is rendered
+with `force`.
 
 The rendering itself — effects, transitions, mixing, loudness — is
 `@av/video-composer`'s cut renderer, which knows nothing of films; the

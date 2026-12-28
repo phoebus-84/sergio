@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
 import { EPISODE_SECTIONS_ROUTES, validateEpisodeSections } from "@studio/contracts/src/episode-sections.mjs";
+import { markCache } from "@studio/contracts/src/cache-mark.mjs";
 import { SECTIONS_HELD, sectionsHold } from "@studio/contracts/src/engine-records.mjs";
 import { withNameHeld } from "@studio/contracts/src/file-locks.mjs";
 import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
@@ -24,6 +25,18 @@ import { MediaMeasures } from "../src/workspace/media-measures.js";
 import { MediaProxies } from "../src/workspace/media-proxies.js";
 import { registerSectionRoutes } from "../src/routes/sections.js";
 import { registerWorkspaceFileRoutes } from "../src/routes/workspace-files.js";
+
+/** How often the sections of an episode are read, which compiles it. */
+const reads = vi.hoisted(() => ({ times: 0, last: Promise.resolve() as Promise<unknown> }));
+vi.mock("@studio/episode", async (importOriginal) => {
+  const episode = await importOriginal<typeof import("@studio/episode")>();
+  return { ...episode, readSections: (...asked: Parameters<typeof episode.readSections>) => {
+    reads.times += 1;
+    const read = episode.readSections(...asked);
+    reads.last = read;
+    return read;
+  } };
+});
 
 const UNIT = "/api/channels/:channel/series/:series/episodes/:episode";
 const EPISODE = "/api/channels/sample/series/poetry/episodes/morning";
@@ -69,6 +82,12 @@ it("answers the sections of an episode and where each stands, and writes nothing
   expect(validateEpisodeSections("EpisodeSections", body)).toEqual([]);
   expect(body).toMatchObject({ unit: "sample/poetry/morning", fps: 30, durationInFrames: 324, sections: [{ id: "poem", title: "Morning", state: "missing", file: null }] });
   expect(readdirSync(root, { recursive: true }).sort()).toEqual(files);
+  // A clip of its cut cites the file it is to have.
+  expect(body.sections[0].citedByCut).toBe(false);
+  put("artifacts/cut.json", JSON.stringify({ tracks: [{ clips: [{ source: { path: "output/sections/poem.mp4" } }] }] }));
+  const cited = (await get(`${EPISODE}/sections`)).body;
+  expect([validateEpisodeSections("EpisodeSections", cited), cited.sections[0].citedByCut]).toEqual([[], true]);
+  rmSync(join(dir(), "artifacts", "cut.json"));
   // A file nobody's record speaks for is not current; nor is anything while the episode cannot be compiled.
   put("output/sections/poem.mp4", "a file");
   expect((await get(`${EPISODE}/sections`)).body.sections).toMatchObject([{ state: "stale", reasons: [{ code: "record" }], file: { path: "output/sections/poem.mp4", bytes: 6, by: null } }]);
@@ -166,6 +185,7 @@ describe("sections.changed", () => {
     changed(of("output/sections/poem.mp4"));
     expect(await heard(1)).toEqual({ unit: "sample/poetry/morning", sections: [{ id: "poem", state: "stale", rendering: false }] });
     const attempt = ".cut/sections/poem~attempt.json";
+    await markCache(root, dir()); // as a render does before it says that it began
     await withNameHeld(root, sectionsHold(realpathSync(dir())), async () => {
       put(attempt, JSON.stringify({ apiVersion: "studio.video/v1alpha1", kind: "SectionAttempt", section: "poem", startedAt: new Date().toISOString(), by: { origin: "agent", run: "r" }, pid: process.pid, host: "here", makes: "sha256:0", failed: null }));
       changed(of(attempt));
@@ -188,5 +208,36 @@ describe("sections.changed", () => {
     put("output/sections/second.mp4", "a file");
     changed(of("output/sections/second.mp4"));
     expect(await heard(2)).toEqual({ unit: "sample/poetry/morning", sections: [{ id: "second", state: "stale", rendering: false }] });
+  });
+
+  it("are not read again for an edit of the episode's cut, however many; and are for what they are drawn from", async () => {
+    put("output/sections/poem.mp4", "a file");
+    changed(of("output/sections/poem.mp4"));
+    await heard(1);
+    const over = async () => { await reads.last; await new Promise((done) => setImmediate(done)); };
+    await over();
+    reads.times = 0;
+    for (let revision = 1; revision <= 20; revision += 1) {
+      put("artifacts/cut.json", JSON.stringify({ revision, tracks: [] }));
+      for (const file of ["artifacts/cut.json.lock", "artifacts/cut.json", "artifacts/cut-record.json"]) changed(of(file));
+    }
+    expect(reads.times).toBe(0);
+    // Read as the change is heard, once for each file they are drawn from, when none is being read.
+    for (const [n, file] of ["artifacts/edit-timeline.json", "assets/images/cat.png", "episode-spec.json"].entries()) {
+      changed(of(file));
+      expect(reads.times, file).toBe(n + 1);
+      await over();
+      expect(reads.times, `${file}, once it is over`).toBe(n + 1);
+    }
+    // The cut's are those three where they are, and no other whose name ends as theirs: one elsewhere is no file of the cut's nor of the sections', and starts nothing.
+    reads.times = 0;
+    const names = ["cut.json", "cut-record.json", "cut.json.lock"];
+    for (const name of names) for (const at of ["", "notes/", "drafts/artifacts/", "my-"]) changed(of(`${at}${name}`));
+    expect(reads.times).toBe(0);
+    for (const [n, file] of names.flatMap((name) => [`artifacts/my-${name}`, `assets/artifacts/${name}`]).entries()) {
+      changed(of(file));
+      expect(reads.times, file).toBe(n + 1);
+      await over();
+    }
   });
 });

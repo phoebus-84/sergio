@@ -48,7 +48,7 @@ function lineOf(section: SectionStatus, fps: number | null): string {
   const place = section.from === null || section.duration === null || fps === null ? "" : `, ${time(section.duration, fps)} from ${time(section.from, fps)}`;
   const named = section.title === null ? section.id : `${section.id} (${section.title})`;
   const sound = section.ownSound.length === 0 ? "" : `. Its file has no sound, and ${section.ownSound.map(({ item, kit }) => `${item} (${kit})`).join(", ")} plays one`;
-  return `- ${named}: ${section.state}${section.rendering ? ", being rendered now" : ""}${place}${section.file ? `, ${section.file.path}` : ""}${section.reasons.length > 0 ? `. ${section.reasons.map(({ message }) => message).join("; ")}` : ""}${sound}`;
+  return `- ${named}: ${section.state}${section.rendering ? ", being rendered now" : ""}${place}${section.file ? `, ${section.file.path}` : ""}${section.citedByCut ? ", in the episode's cut" : ""}${section.reasons.length > 0 ? `. ${section.reasons.map(({ message }) => message).join("; ")}` : ""}${sound}`;
 }
 
 export function describeSections(read: EpisodeSections): string {
@@ -58,7 +58,7 @@ export function describeSections(read: EpisodeSections): string {
       ? `${read.unit} cannot be compiled as it is, so no section of it can be said to be current: ${read.problems.map(({ message }) => message).join("; ")}`
       : due === 0 ? `Every section of ${read.unit} is current` : `${due} of the ${read.sections.length} sections of ${read.unit} ${due === 1 ? "is" : "are"} not current`,
     ...read.sections.map((section) => lineOf(section, read.fps)),
-    ...(read.leftOver.length > 0 ? [`Files of sections the episode no longer has: ${read.leftOver.map(({ path }) => path).join(", ")}`] : []),
+    ...(read.leftOver.length > 0 ? [`Files of sections the episode no longer has: ${read.leftOver.map(({ path, citedByCut }) => `${path}${citedByCut ? " (in the episode's cut)" : ""}`).join(", ")}`] : []),
   ].join("\n");
 }
 
@@ -80,7 +80,7 @@ export function registerSectionTools(pi: ExtensionAPI): void {
     label: "Episode Sections",
     description:
       "The sections of an episode in order, with where each stands: current (its file in output/sections/ still is what would be drawn), stale (and why: the spec, the style, a picture, the narration, a kit, an update), " +
-      "failed (its last render, and why) or missing. Frames outside every section are parts too (before-<id>, after-<id>), so that all of them laid end to end are the episode. The files have no sound: the narration and the music are the timeline's audio tracks. Reads only.",
+      "failed (its last render, and why) or missing. Frames outside every section are parts too (before-<id>, after-<id>), so that all of them laid end to end are the episode. The files have no sound: the narration and the music are the timeline's audio tracks. Says which of them the episode's cut cites. Reads only.",
     parameters: Type.Object(UNIT),
     async execute(_id, params) {
       const read = await readSections(episodeOf(libraryRoot(), params), { episodeRef: { channel: params.channel, series: params.series, episode: params.episode } });

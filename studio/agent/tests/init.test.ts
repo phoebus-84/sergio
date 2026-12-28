@@ -71,7 +71,8 @@ describe("sergio init", () => {
     expect(settings.permissions.allow).toContain("mcp__plugin_sergio_pva__pva_report_issue");
     expect(settings.permissions.deny).toContain(`Edit(/${ROOT}/**)`);
     // What research records of its pictures and sources is written by the studio's tools, and freed by a person.
-    for (const record of ["references/*.reference.json", "research/sources/*.json", ".revisions/references/**"]) expect(settings.permissions.deny).toContain(`Edit(/${realpathSync(join(studio, "library"))}/**/${record})`);
+    // So are a cut's record and a unit's journal, by the engine.
+    for (const record of ["references/*.reference.json", "research/sources/*.json", ".revisions/references/**", "artifacts/cut-record.json", "journal/events.jsonl"]) expect(settings.permissions.deny).toContain(`Edit(/${realpathSync(join(studio, "library"))}/**/${record})`);
     expect(settings.permissions.additionalDirectories).toEqual([ROOT]);
     expect(settings.permissions.deny.some((rule: string) => rule.startsWith("Write("))).toBe(false);
     expect(out.stdout).toContain(`cd '${studio}'`);

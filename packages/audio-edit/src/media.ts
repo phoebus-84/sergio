@@ -1,10 +1,27 @@
 import { fileInput } from "@av/media-input";
 import { ffprobeOf } from "@av/media-input/programs";
-import { execFile } from "node:child_process";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { execFile, type ChildProcess } from "node:child_process";
 import { promisify } from "node:util";
 import { AudioEditError } from "./errors.js";
 
-export const run = promisify(execFile);
+const started = promisify(execFile);
+/** What ends every program started for a render: its own deadline, wherever in the package the program is started. */
+export const until = new AsyncLocalStorage<AbortSignal>();
+/** A program run to its end, or to the render's. */
+export const run = (command: string, args: string[], options: { maxBuffer?: number } = {}): Promise<{ stdout: string; stderr: string }> => {
+  const signal = until.getStore();
+  return started(command, args, { ...options, encoding: "utf8", ...(signal ? { signal, killSignal: "SIGKILL" as const } : {}) });
+};
+/** The same for a program read as it goes. */
+export function endsWithRender(program: ChildProcess): void {
+  const signal = until.getStore();
+  if (!signal) return;
+  const kill = () => { program.kill("SIGKILL"); };
+  if (signal.aborted) kill();
+  signal.addEventListener("abort", kill, { once: true });
+  program.once("close", () => signal.removeEventListener("abort", kill));
+}
 
 /** A file's audio duration, in seconds; `bad-audio` when it has no audio ffprobe can read. */
 export async function audioDuration(file: string): Promise<number> {

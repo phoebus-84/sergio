@@ -36,14 +36,25 @@ export interface FileHistory {
    * the file asked as `target`, which really is at `real` (`folder`, of one that
    * comes with a folder moved there): the two stand or fall together.
    */
-  recordOf?: ((file: { target: string; real: string; folder?: boolean }) => FileRecord | null) | undefined;
+  recordOf?: ((file: { target: string; real: string; folder?: boolean; from?: string }) => FileRecord | null) | undefined;
+  /** The record kept beside a file that is taken away (deleted, moved elsewhere), by where it is: told once it is gone. */
+  recordGone?: ((file: { target: string; real: string }) => GoneRecord | null) | undefined;
   /** The lock's lease and clocks: a test's to give. */
   lockClock?: Pick<LibraryLockOptions, "ttlMs" | "now" | "monotonic">;
   /** Told of a line that could not be written: the change stands. */
   warn?: (message: string) => void;
 }
 
+export interface GoneRecord {
+  ask: () => void;
+  hold?: <T>(work: () => Promise<T>) => Promise<T>;
+  /** Say in the record that the file was taken away, at once, after it was; nothing where it is there. */
+  gone: () => void;
+}
+
 export interface FileRecord {
+  /** Do `work`, in which the file is put in place, while no other writer of it is at work; refused when that does not come. Left out, nobody is waited for. */
+  hold?: <T>(work: () => Promise<T>) => Promise<T>;
   /** Ask whether the record may be written, at once, before the file is changed; refused by a throw, as the doors refuse (doors.mjs). */
   ask: () => void;
   /** Put the file in place by `put.put()` and write the record of what it then holds, `bytes`, or neither (guarded-write.mjs `putWithRecord`), at once. `bytes` null: read what is there. Answers what puts the record back as it was. */

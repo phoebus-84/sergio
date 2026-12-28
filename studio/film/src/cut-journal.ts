@@ -21,8 +21,8 @@ export type CutChangeKind = "edit" | "assemble" | "accept" | "undo" | "redo";
 
 export interface CutLine {
   change: CutChangeKind;
-  /** The cut as written, or as kept. */
-  cut: CutTimeline;
+  /** The cut as written, or as kept; null for one a person kept gone. */
+  cut: CutTimeline | null;
   /** Who asked: a person, or the agent. */
   origin: "human" | "agent";
   /** The revision before; one less than the cut's unless said (an `accept` writes no cut). */
@@ -42,15 +42,15 @@ export interface CutLineBy {
 
 /** Append the line of a cut's step to its unit's journal. Resolves whether it was written; never throws. */
 export function journalCutChange(root: string, ref: UnitRef, line: CutLine, by: CutLineBy = {}): Promise<boolean> {
-  const revision = typeof line.cut.revision === "number" ? line.cut.revision : 0;
+  const revision = typeof line.cut?.revision === "number" ? line.cut.revision : line.previousRevision ?? 0;
   return journalChange(root, ref, {
     type: "cut-changed",
     data: {
       change: line.change,
       revision,
       previousRevision: line.previousRevision ?? Math.max(0, revision - 1),
-      clips: line.cut.tracks.reduce((count, track) => count + track.clips.length, 0),
-      tracks: line.cut.tracks.length,
+      clips: (line.cut?.tracks ?? []).reduce((count, track) => count + track.clips.length, 0),
+      tracks: line.cut?.tracks.length ?? 0,
       ...(line.touched ? { touched: line.touched } : {}),
       ...(line.step ? { step: { revision: line.step.revision, by: line.step.by } } : {}),
       origin: line.origin,

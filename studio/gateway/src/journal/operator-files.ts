@@ -57,7 +57,6 @@ import { budgetInSettings } from "@studio/runtime";
 import { budgetChange, textHeld } from "@studio/contracts/src/budget-said.mjs";
 import { readBudget } from "@studio/contracts/src/budget.mjs";
 import { carryMoved, carryTouched, saysSpend } from "@studio/contracts/src/older-spend.mjs";
-import { unitAt } from "../events/production-watch.js";
 import { originOf } from "./edits.js";
 import { refuse } from "../errors/index.js";
 
@@ -157,19 +156,11 @@ function setsMode(names: GuardedLibrary, place: string): boolean {
 
 // ── What a place is ─────────────────────────────────────────────────────────
 
-/** Whether `place` is a film unit's cut record. */
+/** Whether `place` is where a unit's cut record is: a film's, or an episode's (ADR-0116); by its names, of any folder of a project, since one set aside is a unit again when a person brings it back. */
 function isCutRecord(root: string, place: string): boolean {
   const parts = partsOf(root, place);
   const record = CUT_RECORD_PATH.split("/");
-  if (!parts || parts.length < record.length + 1) return false;
-  if (parts.slice(-record.length).map(guardedName).join("/") !== CUT_RECORD_PATH) return false;
-  try {
-    if (projectKind(root, parts[0]!) !== "film") return false;
-    const ref = unitAt(root, parts.slice(0, -record.length).join("/"));
-    return ref !== null && ref !== undefined;
-  } catch {
-    return false;
-  }
+  return parts !== null && parts.length > record.length && parts.slice(-record.length).map(guardedName).join("/") === CUT_RECORD_PATH;
 }
 
 const namesReference = (name: string): boolean => guardedName(name).endsWith(REFERENCE_SUFFIX);

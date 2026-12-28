@@ -146,8 +146,32 @@ describe("a declaration", () => {
     w.inputs.start = { type: "image", default: "a.png" };
     w.inputs.steps = { type: "integer", optional: true };
     const messages = checkWorkflow(w).map((p) => p.message);
-    expect(messages).toContain("inputs.start: a image has no default");
+    expect(messages).toContain("inputs.start: an image has no default");
     expect(messages).toContain("inputs.steps: optional, but no optionalNodes or bypassNodes entry is named after it");
+  });
+
+  it("holds an input's min and max to be numbers, in order, on an input that has a range", () => {
+    const said = (steps: unknown) => checkWorkflow({ ...tiny(), inputs: { ...tiny().inputs, steps } }).map((p) => `${p.level} ${p.message}`);
+    const integer = { type: "integer", default: 4 };
+    for (const bad of ["256", null, Number.NaN, Number.POSITIVE_INFINITY, [1], true]) {
+      expect(said({ ...integer, min: bad }), String(bad)).toEqual(["error inputs.steps.min: a number"]);
+      expect(said({ ...integer, max: bad }), String(bad)).toEqual(["error inputs.steps.max: a number"]);
+    }
+    expect(said({ ...integer, min: "1", max: null })).toEqual(["error inputs.steps.min: a number", "error inputs.steps.max: a number"]);
+    expect(said({ ...integer, min: 10, max: 1 })).toEqual(["error inputs.steps.min: 10 is more than its max, 1"]);
+    expect(said({ type: "text", min: 1 })).toEqual(["error inputs.steps.min: a text has no min; only integer, number, seed have"]);
+    expect(said({ type: "boolean", max: 1 })).toEqual(["error inputs.steps.max: a boolean has no max; only integer, number, seed have"]);
+    expect(said({ ...integer, min: 1.5 })).toEqual(["error inputs.steps.min: a whole number, as an integer is"]);
+    expect(said({ type: "seed", max: 9.5 })).toEqual(["error inputs.steps.max: a whole number, as a seed is"]);
+    expect(said({ type: "number", min: 0.5, max: 1.5 })).toEqual([]);
+    expect(said({ type: "image", max: 1 })).toContain("error inputs.steps.max: an image has no max; only integer, number, seed have");
+    for (const type of ["integer", "number", "seed"]) {
+      expect(said({ type, min: 0, max: 10 }), type).toEqual([]);
+      expect(said({ type, min: 3, max: 3 }), type).toEqual([]);
+      expect(said({ type, min: 1 }), type).toEqual([]);
+    }
+    // A default is still held to limits that are numbers.
+    expect(said({ ...integer, min: 5 })).toEqual(["error inputs.steps.default: at least 5"]);
   });
 
   it("warns when an output node does not save under the runner's prefix", () => {

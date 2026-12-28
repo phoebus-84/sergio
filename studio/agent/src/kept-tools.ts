@@ -45,6 +45,25 @@ function describeStrays(strays: UnitSpace["strays"]): string[] {
   return [`${some(strays.length, "file")} in the engine's folders that it did not make, left where they are: ${shown.join("; ")}${strays.length > NAMED ? "; and more" : ""}`];
 }
 
+type SectionFile = UnitSpace["sections"]["cited"][number];
+/** Files of sections, by name, an episode's own by its path alone. */
+const listed = (asked: string, files: readonly SectionFile[]): string => `${files.slice(0, NAMED).map(({ unit, path }) => (unit === asked ? path : `${unit}: ${path}`)).join(", ")}${files.length > NAMED ? `, and ${files.length - NAMED} more` : ""}`;
+const unreadCuts = (asked: string, units: readonly string[]): string => (units.length === 1 && units[0] === asked ? "its cut cannot be read" : `the cut of ${units.join(", ")} cannot be read`);
+/** What of the sections' files the cuts cite: freeing space leaves those, unless a person asks for them too. */
+const citedOf = (asked: string, { files, cited, unread }: UnitSpace["sections"]): string =>
+  (files === 0 ? "" : `${cited.length === 0 ? "" : `, ${cited.length} of them cited by a cut, which freeing space leaves unless a person asks for them too: ${listed(asked, cited)}`}${unread.length === 0 ? "" : `; ${unreadCuts(asked, unread)}, so all of its sections are left as if it cited each`}`);
+
+function describeSectionsGoing(asked: string, sections: NonNullable<SpaceFreed["sections"]>): string[] {
+  const { files, bytes, kept, cited, unread, again } = sections;
+  const [byCut, unknown] = [kept.each.filter(({ why }) => why === "cited"), kept.each.filter(({ why }) => why === "unread")];
+  return [
+    `The files of the episodes' sections: ${some(files, "file")} (${size(bytes)})${cited.length > 0 ? `, ${cited.length} of them cited by a cut, which has no picture for ${cited.length === 1 ? "it" : "them"} until each is rendered again: ${listed(asked, cited)}` : ""}. ${again.how}`,
+    ...(kept.files > 0 ? [`- ${kept.files} ${kept.files === 1 ? "stays" : "stay"} (${size(kept.bytes)}), unless a person asks for them too:`] : []),
+    ...(byCut.length > 0 ? [`  - a cut cites ${listed(asked, byCut)}`] : []),
+    ...(unknown.length > 0 ? [`  - ${unreadCuts(asked, unread)}, so each of its sections is taken as cited: ${listed(asked, unknown)}`] : []),
+  ];
+}
+
 export function describeSpace(space: UnitSpace): string {
   const { unit, keptVersions: kept, previews, mediaIndex, proxies, mediaMeasures, cutHistory, sections, turnRecords, recovered } = space;
   return [
@@ -58,7 +77,7 @@ export function describeSpace(space: UnitSpace): string {
     ...(mediaMeasures.files > 0 ? [`What is measured of the files of ${mediaMeasures.of}, their posters, sheets and drawings of sound, for all its units: ${some(mediaMeasures.files, "file")} (${size(mediaMeasures.bytes)}). ${mediaMeasures.again.how}`] : []),
     ...(mediaMeasures.halfMade.files > 0 ? [`${some(mediaMeasures.halfMade.files, "file")} of measures half made (${size(mediaMeasures.halfMade.bytes)}): being made now, or left by a gateway that was killed, and then removed when one starts`] : []),
     ...(cutHistory.files > 0 ? [`The cuts that edits replaced, ${some(cutHistory.files, "file")} (${size(cutHistory.bytes)}). ${cutHistory.again.how}`] : []),
-    ...(sections.files > 0 ? [`The files of the episode's sections: ${some(sections.files, "file")} (${size(sections.bytes)})${sections.citedByCut ? `, ${sections.citedByCut} of them cited by its cut` : ""}. ${sections.again.how}`] : []),
+    ...(sections.files > 0 ? [`The files of the episode's sections: ${some(sections.files, "file")} (${size(sections.bytes)})${citedOf(unit, sections)}. ${sections.again.how}`] : []),
     ...(turnRecords.files > 0 ? [`${some(turnRecords.files, "record")} of the agent's turns (${size(turnRecords.bytes)}), never freed`] : []),
     ...(recovered.files > 0 ? [`${some(recovered.files, "file")} (${size(recovered.bytes)}, the oldest of ${recovered.oldest!.slice(0, 10)}) that tools made and could not be put in place: in .cache/recovered/, each run's folder with a files.jsonl that says what each was to be called. None is removed by itself: put back what is wanted, and clear the rest`] : []),
     ...describeStrays(space.strays),
@@ -81,7 +100,7 @@ export function describePlan(plan: SpaceFreed): string {
     ...(mediaIndex ? [`The media index (${size(mediaIndex.bytes)}). ${mediaIndex.again.how}`] : []),
     ...(proxies ? [`${some(proxies.files, "proxy").replace(/proxys$/, "proxies")} of the files (${size(proxies.bytes)}). ${proxies.again.how}`] : []),
     ...(mediaMeasures ? [`What is measured of the files (${size(mediaMeasures.bytes)}). ${mediaMeasures.again.how}`] : []),
-    ...(sections ? [`The files of the episode's sections: ${some(sections.files, "file")} (${size(sections.bytes)})${sections.citedByCut ? `, ${sections.citedByCut} of them cited by its cut` : ""}. ${sections.again.how}`] : []),
+    ...(sections ? describeSectionsGoing(unit, sections) : []),
     ...plan.skipped.filter(({ why }) => why === "elsewhere").map(({ unit }) => `- ${unit ?? "the media index"} is out of the library: left as it is`),
     ...describeStrays(plan.strays),
     "Only a person frees space, from the application",
@@ -128,7 +147,8 @@ export function registerKeptTools(pi: ExtensionAPI): void {
       mediaIndex: Type.Optional(Type.Boolean({ description: "The channel's or the film's media index too. Default false" })),
       proxies: Type.Optional(Type.Boolean({ description: "The proxies of the channel's or the film's files too, the light copies a cut's draft is played from: each is made again when asked for. Default false" })),
       mediaMeasures: Type.Optional(Type.Boolean({ description: "What is measured of the channel's or the film's files too, their posters, sheets and drawings of sound: each is made again when the file is shown. Default false" })),
-      sections: Type.Optional(Type.Boolean({ description: "The files of the episode's sections too: each is made again by pva_render_sections. Default false" })),
+      sections: Type.Optional(Type.Boolean({ description: "The files of the episode's sections too, but for those its cut cites, which stay and are named: each is made again by pva_render_sections. Default false" })),
+      citedSections: Type.Optional(Type.Boolean({ description: "With `sections`: those its cut cites too, and all of them when that cut cannot be read. The cut has no picture for one until it is rendered again. Default false" })),
     }),
     async execute(_id, { channel, series, episode, ...asked }, signal) {
       const root = libraryRoot();

@@ -122,6 +122,7 @@ beforeAll(async () => {
   createShot(library, { film: "tide", scene: "010-shore", slug: "010-sky", title: "The sky", source: "generated" });
   // With a cut to render, so that a render that is not held back would start.
   editCut(library, shotUnit("tide", "010-shore", "010-sky"), [{ op: "add-clip", track: "v1", clip: { id: "c", source: { color: "#203050" }, duration: 4 } }]);
+  editCut(library, { channel: "kitchen", series: "basics", episode: "ep-one" }, [{ op: "add-clip", track: "v1", clip: { id: "c", source: { color: "#203050" }, duration: 4 } }]);
   vi.stubEnv("AVG_LIBRARY_ROOT", undefined);
   vi.stubEnv("AVG_OPERATOR_KEY_FILE", undefined);
   one = await open();
@@ -201,21 +202,26 @@ const BODIES: Record<string, unknown> = {
   "music/render": { path: "music/a.strudel", cycles: 1 },
   footage: { files: ["/nowhere/take.mp4"] },
 };
-/** Every route that takes a key, each of a unit's for an episode and for a film's shot. */
+/** The one of a unit's that is an episode's alone: a film's unit has its cut at its film's address, and is refused here (ADR-0116). */
+const OF_EPISODES = `POST ${UNIT}/cut/render`;
+/** Every route that takes a key, each of a unit's for an episode and for a film's shot, but for that one. */
 const CASES = REQUEST_KEY_ROUTES.flatMap((route) => {
   const path = route.replace("POST ", "");
   const body = BODIES[Object.keys(BODIES).find((tail) => path.endsWith(`/${tail}`) && (tail !== "execute" || !path.includes(":stage")))!];
   const named = path.replace(":film", "tide").replace(":scene", "010-shore").replace(":shot", "010-sky").replace(":stage", "script");
   return path.startsWith(UNIT)
-    ? [EPISODE, SHOT].map((unit) => ({ url: named.replace(UNIT, unit), body }))
+    ? (route === OF_EPISODES ? [EPISODE] : [EPISODE, SHOT]).map((unit) => ({ url: named.replace(UNIT, unit), body }))
     : [{ url: named.replace(":channel", "kitchen").replace(":series", "basics"), body }];
 });
 /** The address asked, with a thread made for the route that answers in one. */
 const addressOf = async (url: string) => (url.includes(":threadId") ? url.replace(":threadId", (await post(url.replace("/:threadId/messages", ""), { anchor: "kept", body: "Here." })).json.id as string) : url);
 
 describe("every error to a request with a key says whether the key is held", () => {
-  it("has a case for each route, a unit's twice", () => {
-    expect(CASES).toHaveLength(REQUEST_KEY_ROUTES.length + REQUEST_KEY_ROUTES.filter((route) => route.includes(UNIT)).length);
+  it("has a case for each route, a unit's twice but for the one of episodes alone, which refuses a shot", async () => {
+    expect(REQUEST_KEY_ROUTES).toContain(OF_EPISODES);
+    expect(CASES).toHaveLength(REQUEST_KEY_ROUTES.length + REQUEST_KEY_ROUTES.filter((route) => route.includes(UNIT) && route !== OF_EPISODES).length);
+    const refusal = await post(`${SHOT}/cut/render`, BODIES["cut/render"], { key: newRequestKey() });
+    expect([refusal.status, refusal.json.error, refusal.said], refusal.text).toEqual([404, "not-an-episode", "freed"]);
     for (const { url, body } of CASES) expect(body, url).toBeDefined();
   });
 
