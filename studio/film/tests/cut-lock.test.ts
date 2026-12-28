@@ -38,6 +38,9 @@ async function race(root: string, argv: string[][]): Promise<Report[]> {
 it("the lock of a cut stays on the machine, as a shared channel's rules say, and the cut does not", () => {
   const root = mkdtempSync(join(tmpdir(), "cut-lock-place-"));
   try {
+    createFilm(root, { slug: "tide", title: "Tide", format: "scope-24" });
+    createScene(root, { film: "tide", slug: "010-shore", title: "The shore" });
+    createShot(root, { film: "tide", scene: "010-shore", slug: "010-sky", title: "The sky", source: "generated" });
     const target = cutPath(root, shotUnit("tide", "010-shore", "010-sky"));
     const made = withCutLock(target, "a shot", () => readdirSync(dirname(target)));
     expect(made).toEqual([`${basename(target)}.lock`]);
