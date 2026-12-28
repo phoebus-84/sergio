@@ -60,7 +60,7 @@ describe("a stage's review in a shared channel", () => {
     const at = shared(t);
     for (const [who, standing] of [[at.dan, "revoked"], [at.eve, "unknown"], [at.nobody, "unproven"], [at.theirs, "unproven"]]) {
       const alone = await state(at, [who, "approved", 1]);
-      assert.deepEqual([alone.state, alone.who.standing], ["invalidated", standing]);
+      assert.deepEqual([alone.state, alone.code, alone.who.standing], ["invalidated", "bad-signature", standing]);
       assert.match(alone.reason, /so it does not count here/);
       assert.equal((await state(at, [at.ada, "approved", 1], [who, "approved", 2])).state, "approved");
       assert.equal((await state(at, [at.ada, "rejected", 1], [who, "approved", 2])).state, "rejected");
@@ -69,6 +69,16 @@ describe("a stage's review in a shared channel", () => {
     // Nor one that was signed for another unit.
     const elsewhere = { episode: "boats/reef/two" };
     assert.equal((await state(at, [at.ada, "rejected", 1], [at.bea, "approved", 2, elsewhere])).state, "rejected");
+    // Alone it is said to be of that one, and not that its signature is wrong.
+    const alone = await state(at, [at.ada, "approved", 1, elsewhere]);
+    assert.deepEqual([alone.state, alone.code, alone.who.permits], ["invalidated", "other-episode", true]);
+    assert.match(alone.reason, /made for episode "boats\/reef\/two", not "boats\/reef\/one"/);
+  });
+
+  it("a reader with no key says so by its code, in a channel that is not shared", async (t) => {
+    const { dir, ada } = shared(t);
+    const found = await deriveGateState([review("script", [ada, "approved", 1])], "script", dir, { key: null, planHash: PLAN, episode: UNIT });
+    assert.deepEqual([found.state, found.code], ["unverifiable", "no-operator-key"]);
   });
 
   it("a rejection holds whoever's it is, until somebody who decides there approves", async (t) => {

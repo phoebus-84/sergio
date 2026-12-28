@@ -210,6 +210,15 @@ export function governingReview(events, stageId, { people, episode }) {
   return { event: null, passed };
 }
 
+/** What is answered of a person's decision that was signed for another episode, or for none. */
+const ofAnother = (named, episode) => ({
+  state: "invalidated",
+  code: "other-episode",
+  reason: named
+    ? `the human decision was made for episode "${named}", not "${episode}"`
+    : `the human decision names no episode, so nothing shows it was made for "${episode}"`,
+});
+
 /** Milliseconds since the epoch of a record's own `at`, or NaN. */
 const decidedAt = (event) => Date.parse(event.data?.at);
 
@@ -285,6 +294,8 @@ export async function deriveGateState(events, stageId, episodeDir, opts = {}) {
   const { event: latest, passed } = governingReview(events, stageId, { people, episode: opts.episode });
   if (!latest) {
     if (!passed) return { state: "none" };
+    // Passed over for the name it was signed for, and not for whose it is.
+    if (passed.standing.permits) return { ...ofAnother(passed.event.data?.episode, opts.episode), who: passed.standing };
     return { state: "invalidated", code: "bad-signature", reason: `the approval on record is ${whoseDecision(passed.standing)}, so it does not count here`, who: passed.standing };
   }
 
@@ -319,14 +330,7 @@ export async function deriveGateState(events, stageId, episodeDir, opts = {}) {
     // series share stage definitions, and re-used assets hash identically,
     // so without this a receipt copied from ep1's journal approved ep2.
     if (opts.episode !== undefined && latest.data?.episode !== opts.episode) {
-      const named = latest.data?.episode;
-      return {
-        state: "invalidated",
-        code: "other-episode",
-        reason: named
-          ? `the human decision was made for episode "${named}", not "${opts.episode}"`
-          : `the human decision names no episode, so nothing shows it was made for "${opts.episode}"`,
-      };
+      return ofAnother(latest.data?.episode, opts.episode);
     }
     const newest = latestVerifiedHumanDecision(events, stageId, people, opts.episode);
     if (newest && !(decidedAt(latest) >= newest.ms)) {
