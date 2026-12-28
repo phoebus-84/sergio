@@ -752,8 +752,9 @@ export class ExecutionService {
       }
 
       const { selected: take, undecided } = takes.get(stage.definition.id)!;
-      if (undecided && state === "runnable") {
-        state = "blocked";
+      // What a claim of it is refused for: said of one that could be taken, and of one that could be tried again.
+      if (undecided && (state === "runnable" || state === "failed")) {
+        if (state === "runnable") state = "blocked";
         stateReason = UNDECIDED;
         stateReasonCode = "operator";
       }

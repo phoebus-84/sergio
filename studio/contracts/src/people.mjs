@@ -479,8 +479,8 @@ export function peopleOf(root, folder, { key = null, warn = (sentence) => consol
 
   return {
     shared, list, said: found.said,
-    // Whoever holds no key cannot tell a receipt of this copy's person from another: what holds by one counts, until a person clears it.
-    mayHold: (record) => shared && !key && typeof record?.signature === "string" && record.sig === undefined,
+    // Whoever holds no key cannot tell a receipt of this copy's person from another: what holds by one counts, until a person clears it. Also beside a public signature that shows nothing here: the receipt is told by the key alone.
+    mayHold: (record) => shared && !key && typeof record?.signature === "string",
     standingOf(record) {
       if (record === null || typeof record !== "object") return { standing: "unproven", permits: false };
       if (!key && !shared) return { standing: "unchecked", permits: null };

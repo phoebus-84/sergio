@@ -93,7 +93,7 @@ export function buildTakeSelection({
 
 /** Said where which take is a stage's turns on a receipt that the reader cannot check. */
 export const UNDECIDED = "a person chose a take by a decision that only their own studio can check, and this program cannot tell whose it is: it names none, and makes nothing over it. " +
-  "A person chooses the take again, in the studio or with `vpr select`";
+  "It stays so for this program: none writes yet a decision that it could check. The person's own studio, and `vpr`, go on";
 
 /**
  * Each stage's candidates and selected take, replayed from the journal.

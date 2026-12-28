@@ -104,12 +104,9 @@ it("a chosen take in a shared channel holds when it is of whoever decides there,
     return [selected.attemptNumber, selected.locked, selected.who?.name, refused.length];
   };
   assert.deepEqual(take(chosen(at.ada, 1)), [1, true, "Ada", 0]);
-  for (const who of [at.dan, at.eve, at.nobody, at.theirs]) {
-    // One with a receipt alone is told apart below.
-    if (who === at.theirs) continue;
-    assert.deepEqual(take(chosen(who, 1)), [2, false, undefined, 1]);
-    assert.deepEqual(take(chosen(at.ada, 1), chosen(who, 2)), [1, true, "Ada", 1]);
-  }
+  // One with no receipt is nobody's; those with one that this reader cannot check are told apart below.
+  assert.deepEqual(take(chosen(at.nobody, 1)), [2, false, undefined, 1]);
+  assert.deepEqual(take(chosen(at.ada, 1), chosen(at.nobody, 2)), [1, true, "Ada", 1]);
   assert.deepEqual(take(chosen(at.ada, 1, { episode: "boats/reef/two" })), [2, false, undefined, 1]);
   assert.deepEqual(take(chosen(at.ada, 1), chosen(at.bea, 2)), [2, true, "Bea", 0]);
 });
@@ -125,7 +122,10 @@ describe("a take chosen by a receipt alone, to a reader that holds no key", () =
     const done = (n, more = {}) => ({ type: "stage-completed", actor: "runtime", at: day(1), data: { stageId: "script", leaseId: `l${n}`, attemptNumber: n, outputs: ["a.md"], digests: outputs, ...more } });
     const chosen = (sign, n, more = {}) => ({ type: "take-selected", actor: "runtime", at: day(1), data: sign(buildTakeSelection({ stageId: "script", origin: "human", actor: "runtime", attemptNumber: n, leaseId: `l${n}`, outputs, episode: UNIT, at: day(1), ...more })) });
     const read = (key, lines) => deriveTakes(lines, ["script"], { people: peopleOf(at.root, "boats", { key, warn: () => {} }), episode: UNIT }).get("script");
-    return { ...at, me, done, chosen, mine: (record) => signReceipt(record, me), hers: (record) => signReceipt(record, she), read };
+    /** This person's receipt, with a signature that shows nothing to anybody. */
+    const junk = (record) => ({ ...signReceipt(record, me), by: personKeyOf(at.keys.ada), sig: "A".repeat(86) });
+    const other = (record) => decidedBy(record, me, { ...at.list, id: "z".repeat(26) });
+    return { ...at, me, junk, other, done, chosen, mine: (record) => signReceipt(record, me), hers: (record) => signReceipt(record, she), read };
   };
 
   it("holds the take that stands, and one that would change which it is has no take named, whatever the order", (t) => {
@@ -149,6 +149,33 @@ describe("a take chosen by a receipt alone, to a reader that holds no key", () =
     for (const wrong of [at.chosen(at.mine, 1, { episode: "boats/reef/two" }), { ...at.chosen(at.mine, 1), data: { ...at.chosen(at.mine, 1).data, decision: "x" } }]) assert.deepEqual(named(null, one, two, wrong), [2, false, undefined]);
   });
 
+  it("of an attempt under another lease is not of the one that stands", (t) => {
+    const at = copy(t);
+    const { selected, undecided } = at.read(null, [at.done(1), at.chosen(at.mine, 1, { leaseId: "another" })]);
+    assert.deepEqual([selected, undecided], [null, [1]]);
+  });
+
+  // Each way in which a signature beside this person's own receipt shows nothing to who holds no key.
+  const mine = (at) => (record) => decidedBy(record, at.me, at.list);
+  for (const [what, sign, first] of [
+    ["it is no signature", (at) => at.junk],
+    ["it is for another list", (at) => at.other],
+    ["its maker is not in the list", mine],
+    ["the list is for a later program", mine, (at) => putList(at.root, "boats", listBy(at.keys.ada, [{ key: at.keys.ada, name: "Ada" }], { revision: 2, readableFrom: "999.0.0" }))],
+    ["the list is gone", mine, (at) => rmSync(path.join(at.root, "boats/.people"), { recursive: true })],
+  ]) {
+    it(`is one also beside a signature that shows nothing here: ${what}`, (t) => {
+      const at = copy(t);
+      first?.(at);
+      const by = sign(at);
+      for (const lines of [[at.done(1), at.done(2), at.chosen(by, 1)], [at.done(1), at.chosen(by, 1), at.done(2)], [at.done(1), at.done(2), at.chosen(at.mine, 1), at.chosen(by, 2)]]) {
+        const [without, held] = [at.read(null, lines).selected, at.read(at.me, lines).selected];
+        assert.ok(held.locked);
+        assert.equal(without?.attemptNumber ?? held.attemptNumber, held.attemptNumber);
+      }
+    });
+  }
+
   it("is never another than the one the reader with the key names, in any history", (t) => {
     const at = copy(t);
     let seed = 7;
@@ -160,7 +187,7 @@ describe("a take chosen by a receipt alone, to a reader that holds no key", () =
       for (let j = next(7); j >= 0; j -= 1) {
         const which = 1 + next(n);
         lines.push([() => at.done(n += 1), () => at.done(n += 1, { selected: false }), () => at.chosen(at.mine, which), () => at.chosen(at.hers, which), () => at.chosen(at.ada, which), () => at.chosen(at.eve, which),
-          () => at.chosen((record) => ({ ...record, origin: "agent" }), which)][next(7)]());
+          () => at.chosen((record) => ({ ...record, origin: "agent" }), which), () => at.chosen(at.junk, which), () => at.chosen(at.other, which)][next(9)]());
       }
       const [without, held] = [at.read(null, lines).selected, at.read(at.me, lines).selected];
       if (without === null) continue;

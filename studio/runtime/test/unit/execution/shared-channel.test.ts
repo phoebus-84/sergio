@@ -127,7 +127,9 @@ describe("a decision made on another copy", () => {
     expect(await taken(s.bea)).toEqual([2, false, undefined, 1]);
     expect(await taken(null)).toEqual([undefined, undefined, undefined, 1]);
     s.rewrite(signedBy(s.eve, s.list));
-    for (const key of [s.bea, null]) expect(await taken(key)).toEqual([2, false, undefined, 1]);
+    // Signed by somebody the channel does not know: the receipt beside it may still be Bea's.
+    expect(await taken(s.bea)).toEqual([2, false, undefined, 1]);
+    expect(await taken(null)).toEqual([undefined, undefined, undefined, 1]);
     s.rewrite(signedBy(s.ada, s.list));
     for (const key of [s.bea, null]) expect(await taken(key)).toEqual([1, true, "Ada", 0]);
     s.lines().forEach(asSaid);
@@ -180,6 +182,29 @@ describe("a decision made on another copy", () => {
     expect(value(await mine.select(REF, PIPELINE, "sound", { attemptNumber: 1, principal: "operator" })).status).toBe("selected");
     expect(sound()).toBe("take 1");
     expect(value(await mine.claim(REF, PIPELINE, { stage: "sound", rerun: true, dryRun: true })).status).toBe("would-run");
+  });
+
+  it("a stage that failed since says that it cannot be taken, where a claim of it is refused", async () => {
+    const s = studio();
+    const mine = s.of(s.bea);
+    await s.make(mine, "sound", "take 1");
+    await s.make(mine, "sound", "take 2", true);
+    await mine.select(REF, PIPELINE, "sound", { attemptNumber: 1, principal: "operator" });
+    const claim = value(await mine.claim(REF, PIPELINE, { stage: "sound", rerun: true }));
+    await mine.complete(REF, PIPELINE, "sound", { leaseId: claim.leaseId!, failed: true, error: "no" });
+    s.share();
+    const agent = s.of(null);
+    expect(value(await agent.claim(REF, PIPELINE, { stage: "sound" }))).toMatchObject({ status: "blocked", reasonCode: "operator" });
+    expect(await s.stageOf(agent, "sound")).toMatchObject({ state: "failed", stateReasonCode: "operator", stateReason: expect.stringMatching(/cannot tell whose/) });
+    expect((await s.stageOf(mine, "sound")).stateReasonCode).toBeUndefined();
+    // And one that nothing was made of on this copy, chosen on another.
+    const [chosen] = s.lines().filter(({ type }) => type === "take-selected");
+    expect((await s.stageOf(agent, "draft")).state).toBe("runnable");
+    const { signature: _signature, ...record } = chosen!.data as Record<string, unknown>;
+    await appendJournalEvent(s.dir, { type: "take-selected", actor: "runtime", episode: REF, data: signReceipt({ ...record, stageId: "draft" } as never, s.ada) as never });
+    expect(value(await agent.claim(REF, PIPELINE, { stage: "draft" }))).toMatchObject({ status: "blocked", reasonCode: "operator" });
+    expect(await s.stageOf(agent, "draft")).toMatchObject({ state: "blocked", stateReasonCode: "operator" });
+    expect((await s.stageOf(mine, "draft")).state).toBe("runnable");
   });
 
   it("an approval that does not count ends no staleness, and one that does ends it", async () => {

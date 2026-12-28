@@ -59,8 +59,8 @@ stages they approved wait again, takes they chose are not held, and no program s
    nothing. A program that holds no key cannot tell a receipt of this copy's person
    from another. So it never names another take as chosen than a program with the key
    does: a receipt alone holds the take that stands, and where it would change which
-   take that is the program names none and makes nothing over it, until a person
-   chooses again by a decision that anybody can check.
+   take that is the program names none and makes nothing over it. The receipt is told
+   by the key alone, so a signature beside it that shows nothing changes nothing.
 6. **Leaving.** The owner marks a person `left` and signs which of their decisions
    were in the owner's copy and proven then. Those alone let anything go on, whatever
    date another carries; what they rejected still counts. `revoked`, for a key lost
@@ -143,10 +143,15 @@ stages they approved wait again, takes they chose are not held, and no program s
   usually read the key.
 - A shell is held by none of this. With one, the agent's tools can be made to trust
   somebody they should not: a stranger, or a person who was revoked. The gateway and
-  `vpr` go by what is beside the key and do not, and the first of their readings of any
-  channel of that library writes its copy of what was accepted right again; until then
-  the tools go on. And a channel renamed, with its
+  `vpr` go by what is beside the key and do not. In a library where a list that this
+  copy's person accepted was already seen, their next reading writes its copy of what
+  was accepted right again. In another library of the same person nothing does, and the
+  tools go on until a person puts it right. And a channel renamed, with its
   list taken away before anything read it under the new name, is read as not shared.
+- In a shared channel, a stage whose take turns on a receipt that the agent's tools
+  cannot check stays blocked for them: only a decision that anybody can check would
+  end it, and no program makes one yet. Choosing the take again in the studio does
+  not. The person's own studio and `vpr` go on.
 - A person with more than 10,000 decisions in one channel cannot replace their key,
   also when it was taken by somebody.
 - Names that look alike and are not the same letters are two names to the list: a person
