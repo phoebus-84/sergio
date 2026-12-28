@@ -1,4 +1,5 @@
 import { fileInput } from "@av/media-input";
+import { ffprobeOf } from "@av/media-input/programs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
@@ -83,10 +84,6 @@ async function performQa(ctx: AdapterContext): Promise<string[]> {
     const { runQa } = await import("@av/video-composer");
 
     const qaReport = runQa(mp4Path, {
-      // Resolved from PATH, not from a Homebrew Cellar glob. The previous
-      // version only worked on an Apple-Silicon Mac with ffmpeg-full installed.
-      ffprobePath: process.env.QA_FFPROBE ?? "ffprobe",
-      ffmpegPath: process.env.QA_FFMPEG ?? "ffmpeg",
       captionsPath,
       narrationPath,
       minDurationSec: 30,
@@ -116,7 +113,7 @@ async function performQa(ctx: AdapterContext): Promise<string[]> {
     let measured: number | null = null;
     try {
       const { execFileSync } = await import("node:child_process");
-      measured = Number(execFileSync(process.env.QA_FFPROBE ?? "ffprobe", [
+      measured = Number(execFileSync(ffprobeOf(), [
         "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", ...fileInput(mp4Path),
       ], { encoding: "utf-8" }).trim());
     } catch { /* ffprobe unavailable too */ }

@@ -1,7 +1,7 @@
 {
   "name": "@av/media-input",
   "version": "0.1.0",
-  "description": "How a media file somebody named is opened with FFmpeg and FFprobe: the file itself and nothing it names, by the protocols and the formats the program is told it may open",
+  "description": "How a media file somebody named is opened with FFmpeg and FFprobe: the file itself and nothing it names, by the protocols and the formats the program is told it may open; and which FFmpeg and FFprobe are started",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -9,10 +9,16 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./programs": {
+      "types": "./src/programs.d.mts",
+      "import": "./src/programs.mjs"
     }
   },
   "files": [
-    "dist/**"
+    "dist/**",
+    "src/programs.mjs",
+    "src/programs.d.mts"
   ],
   "scripts": {
     "build": "tsc",

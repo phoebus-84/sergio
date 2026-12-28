@@ -358,7 +358,9 @@ function held(tool: HeldTool, unit: RunUnit, sent: Record<string, unknown>, { va
     if (given !== undefined && given !== (expected ?? SELF)) {
       others.push({ path: `$.${name}`, message: `names another unit than ${key}, which the address names: leave it out` });
     }
-    if (expected !== undefined && has(properties, name)) params[name] = expected;
+    // A tool that names a unit either way (a cut's) is told a film's by film, scene and shot alone.
+    const otherWay = has(properties, "film") && ["channel", "series", "episode"].includes(name);
+    if (expected !== undefined && has(properties, name) && !otherWay) params[name] = expected;
     else delete params[name];
   }
   if (others.length > 0) return refused("unit", others);

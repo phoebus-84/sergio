@@ -8,8 +8,9 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { channelPath, episodePath, seriesPath } from "@studio/contracts/src/layout.mjs";
-import { readSource } from "@studio/episode";
+import { channelPath, episodePath, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
+import { readEpisodeManifest, readSource } from "@studio/episode";
+import { approachLines } from "../src/approach-tools.js";
 import { gatewayOf, resolveConfig } from "../src/config.js";
 import type { SkillCatalog } from "../src/skills.js";
 
@@ -160,6 +161,7 @@ export async function gatherContext(
       ...skillCatalog.list({ source: "channel-local", channelSlug: channel }).map((s) => `${s.id} (channel)`),
     ]
     : [];
+  const approach = await approachOf(config.libraryRoot, channel, series, episode);
   const instructions = await libraryInstructions(config.libraryRoot, channel, series, episode);
 
   // Build compact summary
@@ -178,6 +180,7 @@ export async function gatherContext(
       ? `📝 ${reviews.openCount} open review thread(s)`
       : "",
     hasBlockers ? "🚫 Production has blocking issues" : "",
+    approach.length > 0 ? `How it is meant to be made, for the most part (pva_approach):\n${approach.map((line) => `- ${line}`).join("\n")}` : "",
     instructions.length > 0
       ? `Read before working (the library's own instructions):\n${instructions.map((i) => `- ${i}`).join("\n")}`
       : "",
@@ -192,6 +195,16 @@ export async function gatherContext(
     hasBlockers,
     availableSkills,
   };
+}
+
+/** How the episode is meant to be made, its own parts and its series' (ADR-0082). A film's unit says it in pva_film. */
+async function approachOf(libraryRoot: string, channel: string, series: string, episode: string): Promise<string[]> {
+  try {
+    if (projectKind(libraryRoot, channel) === "film" || !existsSync(episodePath(libraryRoot, channel, series, episode))) return [];
+    return approachLines(await readEpisodeManifest(libraryRoot, { channel, series, episode }));
+  } catch (error) {
+    return [`⚠️ It could not be read: ${error instanceof Error ? error.message : String(error)}`];
+  }
 }
 
 /**

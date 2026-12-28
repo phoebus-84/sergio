@@ -4,7 +4,7 @@
 // One log by one set of functions: the same cases are asked of both.
 // ---------------------------------------------------------------------------
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -104,7 +104,29 @@ describe.skipIf(!hasFfmpeg)("the footage log", () => {
     });
   }
 
-  for (const [whose, { base }] of Object.entries(OF)) {
+  for (const [whose, { base, route }] of Object.entries(OF)) {
+    it(`of ${whose}: a file that is no media is refused by its name, and those beside it come in`, { timeout: 60_000 }, async () => {
+      const s = await studio();
+      const text = join(s.card, "shopping list.mp4");
+      writeFileSync(text, "milk, bread");
+      const refused = (index: number) => ({ index, file: "shopping list.mp4", error: "unreadable-media", message: expect.stringMatching(/^shopping list\.mp4 is not media FFmpeg can read/) });
+      const none = await s.ask("POST", `${base}/footage`, { files: [text] });
+      expect(none).toMatchObject({ status: 422, body: { error: "unreadable-media", message: expect.stringMatching(/^shopping list\.mp4 is not media/), details: { refused: [refused(0)] } } });
+      expect(none.body.retryable).toBeUndefined();
+      expect((await s.ask("GET", `${base}/footage`)).body).toEqual([]);
+
+      const some = await s.ask("POST", `${base}/footage`, { files: [text, s.clip], proxy: false, sheet: false });
+      expect(some).toMatchObject({ status: 201, body: { results: [{ added: true, clip: { originalName: "Dawn take.mp4" } }], refused: [refused(0)] } });
+      expect(validateFootage(FOOTAGE_ROUTES[`POST ${route}/footage` as keyof typeof FOOTAGE_ROUTES], some.body)).toEqual([]);
+      for (const { body } of [none, some]) expect(JSON.stringify(body)).not.toContain(s.card);
+      // A file that is not there ends the request, whatever was met before it; and with no FFprobe no file is said to be no media.
+      expect(await s.ask("POST", `${base}/footage`, { files: [text, join(s.card, "missing.mp4")] })).toMatchObject({ status: 404, body: { error: "missing-file" } });
+      vi.stubEnv("PATH", s.card);
+      const blind = await s.ask("POST", `${base}/footage`, { files: [text] }).finally(() => vi.unstubAllEnvs());
+      expect(blind).toMatchObject({ status: 503, body: { error: "FFMPEG_UNAVAILABLE", message: expect.stringContaining("FFprobe is not on the gateway's machine") } });
+      expect((await s.ask("GET", `${base}/footage`)).body.map((clip: { originalName: string }) => clip.originalName)).toEqual(["Dawn take.mp4"]);
+    });
+
     it(`of ${whose}: a note says what a person says of a clip, and nothing the ingest found`, { timeout: 60_000 }, async () => {
       const s = await studio();
       const { clip } = (await s.ask("POST", `${base}/footage`, { files: [s.clip], proxy: false, sheet: false })).body.results[0];

@@ -27,7 +27,9 @@ import * as path from "node:path";
 import { NotAnswering } from "./disk-gate.mjs";
 import * as fs from "./disk.mjs";
 import { EngineFolderRefused, engineFolder, makeEngineFolder } from "./engine-folder.mjs";
-import { CUT_HISTORY_DIR, LOCKS_DIR, MEDIA_COPIES_DIR, REVISIONS_DIR, SECTIONS_DIR, SECTION_RECORDS_DIR, SECTIONS_HELD, sectionsHold } from "./engine-records.mjs";
+import { citedInCut } from "./cited-by-cut.mjs";
+import { CUT_TIMELINE_PATH } from "./cut-timeline.mjs";
+import { CUT_HISTORY_DIR, CUT_PIECES_DIR, EARLIER_PIECES_DIR, LOCKS_DIR, MEDIA_COPIES_DIR, REVISIONS_DIR, SECTIONS_DIR, SECTION_RECORDS_DIR, SECTIONS_HELD, sectionsHold } from "./engine-records.mjs";
 import { FilesBusyError, isNameHeld, withLibraryLocks, withNameHeld } from "./file-locks.mjs";
 import { placeAt, projectKindOf, realPathOf } from "./file-place.mjs";
 import { dropVersion, droppedBy, keptOf, revisionOfFile, storedFiles } from "./file-revisions.mjs";
@@ -54,6 +56,8 @@ const MEANING = [".cache", "media-index"];
 const MEASURED = MEDIA_COPIES_DIR.split("/");
 /** Where a unit keeps the cuts its cut replaced (@studio/film's cut-history.ts, ADR-0112). */
 const CUTS = CUT_HISTORY_DIR.split("/");
+/** Where the pieces a cut was rendered from are kept (@studio/film's cut-render.ts). */
+const PIECES = [CUT_PIECES_DIR, EARLIER_PIECES_DIR].map((dir) => dir.split("/"));
 /** Where an episode keeps the files of its sections, and the records of what each was made from (@studio/episode's sections.ts, ADR-0117). */
 const SECTIONS = SECTIONS_DIR.split("/");
 const SECTION_RECORDS = SECTION_RECORDS_DIR.split("/");
@@ -78,16 +82,30 @@ const AGAIN = Object.freeze({
 
 /**
  * What an answer's total leaves out, so that nobody shows it as all there is:
- * the pieces of a cut are a film's, and only a channel has files in no unit.
+ * the pieces of a cut are a film's, or an episode's that has rendered one, and
+ * only a channel has files in no unit.
  */
 const NOT_MEASURED = Object.freeze({
-  cutPieces: { what: "cutPieces", why: "The pieces a cut was rendered from (.cut/pieces/): a render without them draws them again. They can be large. The rest of .cut/ is not theirs: .cut/history/ is what an undo puts back, and is counted as cutHistory" },
+  cutPieces: { what: "cutPieces", why: "The pieces a cut was rendered from (.cache/media/cut-pieces/ in its unit, and .cut/pieces/ from before, which the next render of the unit takes away): a render without them draws them again. They can be large, and are taken away on the disk. .cut/history/ is what an undo puts back, and is counted as cutHistory" },
   levelFiles: { what: "levelFiles", why: "The earlier versions of the channel's and the series' own files, which are in no unit" },
   otherCaches: { what: "otherCaches", why: "The rest of .cache/, what a tool at work is making (.making/), the keys of the requests that started work here (.requests/), some hundreds of bytes each beside its answer, and what each section of an episode was made from (.cut/sections/), some kilobytes each" },
 });
+/** Whether any of these units has some. */
+async function hasPieces(units) {
+  for (const { dir } of units) {
+    for (const names of PIECES) {
+      if (await engineFolder(dir, ...names).catch((error) => {
+        if (error instanceof EngineFolderRefused) return null;
+        throw error;
+      })) return true;
+    }
+  }
+  return false;
+}
 const isOwnLevel = (level) => level === "channel" || level === "series";
-const notMeasured = (level) => [
-  ...(["film", "scene", "shot"].includes(level) ? [NOT_MEASURED.cutPieces] : isOwnLevel(level) ? [] : [NOT_MEASURED.levelFiles]), // a channel's and a series' own are what was asked about
+const notMeasured = (level, pieces) => [
+  ...(["film", "scene", "shot"].includes(level) || pieces ? [NOT_MEASURED.cutPieces] : []),
+  ...(level === "episode" || level === "source" ? [NOT_MEASURED.levelFiles] : []), // a channel's and a series' own are what was asked about
   NOT_MEASURED.otherCaches,
 ];
 
@@ -288,12 +306,49 @@ async function ofUnits(what, { units }, names) {
 }
 const previewsOf = (scope) => ofUnits("previews", scope, PREVIEWS);
 const cutsOf = (scope) => ofUnits("cutHistory", scope, CUTS);
+/** The scope's episodes: what has sections, and a cut that may cite them. A film's units have none. */
+const episodesOf = ({ level, units }) => (level === "episode" ? units : isOwnLevel(level) ? units.filter(({ key }) => !key.endsWith(`/${SELF}`)) : []);
 /**
- * How many of an episode's sections' files its cut cites: what is told before
- * they are freed. Null, which is not known, until the engine reads an episode's
- * cut (ADR-0117): the one place where its citations are to be counted.
+ * What the episodes' cuts say of their sections' files (ADR-0116, ADR-0117).
+ * `stays`: `cited`, by a clip of its episode's cut; `unread`, where that cut is
+ * there and cannot be read, so that each file is taken as cited; null for one no
+ * cut has. A cut is read again when its file is another than the one read: one
+ * edited while space is freed is held to what it says then.
  */
-const citedByCut = async (_files) => null;
+function citing(scope) {
+  const episodes = new Map(episodesOf(scope).map(({ dir, key }) => [dir, key]));
+  const read = new Map();
+  const isCitedIn = async (dir) => {
+    const stamp = await fs.stat(path.join(dir, CUT_TIMELINE_PATH)).then((is) => [is.dev, is.ino, is.size, is.mtimeMs, is.ctimeMs].join(":"), (error) => {
+      if (fs.failed()) throw error;
+      return error.code;
+    });
+    if (read.get(dir)?.stamp !== stamp) read.set(dir, { stamp, isCited: await citedInCut(dir) });
+    return read.get(dir).isCited;
+  };
+  return {
+    stays: async ({ dir, path: file }) => {
+      if (!episodes.has(dir)) return null;
+      const isCited = await isCitedIn(dir);
+      return isCited === null ? "unread" : (await isCited(file)) ? "cited" : null;
+    },
+    /** The episodes whose cut cannot be read, whatever files they have. */
+    unread: async () => {
+      const keys = [];
+      for (const [dir, key] of episodes) if ((await isCitedIn(dir)) === null) keys.push(key);
+      return keys.sort();
+    },
+  };
+}
+const inOrder = (files) => files.sort((a, b) => a.unit.localeCompare(b.unit) || a.path.localeCompare(b.path));
+/** Which of the sections' files the episodes' cuts cite. */
+async function citedOf(scope, files) {
+  const cuts = citing(scope);
+  const cited = [];
+  for (const one of files) if ((await cuts.stays(one)) === "cited") cited.push({ unit: one.unit, path: one.path });
+  const unread = await cuts.unread();
+  return { citedByCut: unread.length > 0 ? null : cited.length, cited: inOrder(cited), unread };
+}
 /** What a file is, for one looked at to be the one that goes: another of its name, or one written over, is not. */
 const identityOf = async (file) => {
   const at = await fs.lstat(file).catch((error) => {
@@ -346,7 +401,7 @@ const sectionsOf = async (scope) => {
       const id = path.basename(one.file, ".mp4");
       const isOne = path.dirname(one.file) === path.join(unit.dir, ...SECTIONS) && one.file.endsWith(".mp4");
       const identity = isOne ? await identityOf(one.file) : null;
-      if (identity !== null && own && await isRendered(one, id, records.files)) all.files.push({ ...one, dir: unit.dir, identity });
+      if (identity !== null && own && await isRendered(one, id, records.files)) all.files.push({ ...one, unit: unit.key, dir: unit.dir, path: strayOf(unit, one.file).path, identity });
       else all.strays.push(strayOf(unit, one.file));
     }
   }
@@ -394,11 +449,11 @@ async function measure(root, scope) {
     proxies: { of: scope.key.split("/")[0], ...measured(proxies.files), halfMade, again: AGAIN.proxies },
     mediaMeasures: { of: scope.key.split("/")[0], ...measured(measures.files), halfMade: await halfMadeOf("mediaMeasures", scope), again: AGAIN.mediaMeasures },
     cutHistory: { ...measured(cuts.files), again: AGAIN.cutHistory },
-    sections: { ...measured(sections.files), citedByCut: await citedByCut(sections.files), again: AGAIN.sections },
+    sections: { ...measured(sections.files), ...(await citedOf(scope, sections.files)), again: AGAIN.sections },
     turnRecords: { ...measured(turns), oldest: turns.length > 0 ? iso(Math.min(...turns.map((one) => one.at))) : null, again: AGAIN.turnRecords },
     recovered: { ...recovered, again: AGAIN.recovered },
   };
-  return { ...answer, bytes: sum([answer.keptVersions, answer.previews, answer.mediaIndex, answer.proxies, answer.proxies.halfMade, answer.mediaMeasures, answer.mediaMeasures.halfMade, answer.cutHistory, answer.sections, answer.turnRecords, answer.recovered], (one) => one.bytes), strays: [...stored.strays, ...previews.strays, ...index.strays, ...cuts.strays, ...sections.strays], notMeasured: notMeasured(scope.level) };
+  return { ...answer, bytes: sum([answer.keptVersions, answer.previews, answer.mediaIndex, answer.proxies, answer.proxies.halfMade, answer.mediaMeasures, answer.mediaMeasures.halfMade, answer.cutHistory, answer.sections, answer.turnRecords, answer.recovered], (one) => one.bytes), strays: [...stored.strays, ...previews.strays, ...index.strays, ...cuts.strays, ...sections.strays], notMeasured: notMeasured(scope.level, await hasPieces(scope.units)) };
 }
 
 /**
@@ -540,10 +595,11 @@ export class FreeingUnderWay extends FilesBusyError {
  */
 export async function freeSpace(root, ref, {
   dryRun, olderThanDays = FREE_SPACE_DEFAULTS.olderThanDays, keepLast = FREE_SPACE_DEFAULTS.keepLast,
-  keptVersions = true, previews = false, mediaIndex = false, proxies = false, mediaMeasures = false, sections = false,
+  keptVersions = true, previews = false, mediaIndex = false, proxies = false, mediaMeasures = false, sections = false, citedSections = false,
 }, { as, origin, correlationId, parseYaml, removeMediaIndex, signal, answerMs, warn, now = Date.now } = {}) {
   if (typeof dryRun !== "boolean") throw new TypeError("say whether it is a dry run");
   if (!isWhole(olderThanDays, 1) || !isWhole(keepLast, 1)) throw new RangeError("olderThanDays and keepLast are whole numbers from 1");
+  if (citedSections && !sections) throw new TypeError("the sections a cut cites go with the sections: ask for those");
   if (!dryRun && origin !== "human") throw new Error("Only a person frees space: nothing was dropped");
   if (keptVersions && !parseYaml) throw new TypeError("no way to read the YAML records was given");
   if (!dryRun && mediaIndex && !removeMediaIndex) throw new TypeError("no way to remove the media index was given");
@@ -555,7 +611,7 @@ export async function freeSpace(root, ref, {
     const scope = freeable(found);
     const at = now();
     return free({
-      root, ref, scope, rule: { olderThanDays, keepLast, keptVersions, previews, mediaIndex, proxies, mediaMeasures, sections }, at, origin, correlationId, parseYaml, removeMediaIndex, signal, answerMs, warn,
+      root, ref, scope, rule: { olderThanDays, keepLast, keptVersions, previews, mediaIndex, proxies, mediaMeasures, sections, citedSections }, at, origin, correlationId, parseYaml, removeMediaIndex, signal, answerMs, warn,
       cutoff: at - olderThanDays * DAY_MS,
     });
   };
@@ -644,15 +700,26 @@ async function dropInto(result, { root, scope, rule, at, cutoff, parseYaml, remo
 
   if (rule.sections && !stopped()) {
     const sections = await sectionsOf(scope);
-    result.sections = { files: 0, bytes: 0, citedByCut: await citedByCut(sections.files) };
+    const kept = { files: 0, bytes: 0, each: [] };
+    result.sections = { files: 0, bytes: 0, kept, citedByCut: 0, cited: [], unread: [] };
+    const cuts = citing(scope);
+    let isKnown = true;
     result.strays.push(...sections.strays);
     const busy = new Map();
     for (const one of sections.files) {
       if (stopped()) break;
+      // What a cut has stays, unless a person asked for it too: asked of the cut as it is now.
+      const why = await cuts.stays(one);
+      if (why !== null && !rule.citedSections) {
+        kept.files += 1;
+        kept.bytes += one.bytes;
+        kept.each.push({ unit: one.unit, path: one.path, why });
+        continue;
+      }
       // One being made is not taken from under who makes it: the episode's are left, and said.
       if (id && !busy.has(one.dir)) {
         busy.set(one.dir, await isNameHeld(root, sectionsHold(one.dir), Date.now, SECTIONS_HELD));
-        if (busy.get(one.dir)) leave({ what: "sections", unit: scope.units.find((unit) => unit.dir === one.dir).key }, "busy");
+        if (busy.get(one.dir)) leave({ what: "sections", unit: one.unit }, "busy");
       }
       if (busy.get(one.dir)) continue;
       if (id) {
@@ -666,7 +733,12 @@ async function dropInto(result, { root, scope, rule, at, cutoff, parseYaml, remo
       }
       result.sections.files += 1;
       result.sections.bytes += one.bytes;
+      if (why === "cited") result.sections.cited.push({ unit: one.unit, path: one.path });
+      if (why === "unread") isKnown = false;
     }
+    inOrder(kept.each);
+    result.sections.citedByCut = isKnown ? inOrder(result.sections.cited).length : null;
+    result.sections.unread = await cuts.unread();
   }
 
   for (const [what, of] of Object.entries(COPIES)) {

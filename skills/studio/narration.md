@@ -26,6 +26,13 @@ somebody chose another, that is the local voice worker (MLX on Apple Silicon, or
 the explicitly selected Torch CPU/CUDA/ROCm backend), as below. The selected
 profile, not the agent, decides the checkpoint and runtime.
 
+What the person means the voice to be is `sound.voice` of
+`pva_approach { channel, series, episode }`, the episode's own or its series':
+`synthetic`, a preset speaker, as below; `cloned`, a person's voice, only with its
+consent record; `recorded`, takes the person gives, registered and not synthesized;
+`none`, no narration. When the way it names cannot be taken, say so and ask; never
+quietly take another.
+
 ## Process
 
 1. Ingest `artifacts/narration-script.json` into source-mapped spoken blocks.

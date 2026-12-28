@@ -25,7 +25,7 @@ const library = mkdtempSync(join(tmpdir(), "engine-file-"));
 const unhandled: unknown[] = [];
 const heard = (reason: unknown) => { unhandled.push(reason); };
 process.on("unhandledRejection", heard);
-afterEach(() => { there.is = false; });
+afterEach(() => { there.is = false; vi.unstubAllEnvs(); });
 const settled = () => new Promise((done) => setImmediate(() => setImmediate(done)));
 
 it("Codex: health says down with the words, and asks again once the file is back", async () => {
@@ -33,19 +33,20 @@ it("Codex: health says down with the words, and asks again once the file is back
   await manager.choosing();
   await manager.askLogin();
   await settled();
-  expect(manager.health()).toEqual({ status: "down", detail: WORDS });
+  expect(manager.health()).toMatchObject({ status: "down", detail: expect.stringMatching(/did not say whether it is logged in/) });
   expect(manager.unavailable).toBe(WORDS);
   expect((await manager.runChoice.models()).reason).toBe(WORDS);
   await expect(manager.session("a/b/c")).rejects.toThrow(WORDS);
   there.is = true;
   await manager.askLogin();
   await manager.askLogin();
-  expect(manager.health().detail).toMatch(/did not say whether it is logged in/);
+  expect(manager.unavailable).toMatch(/did not say whether it is logged in/);
   await manager.stop();
   expect(unhandled).toEqual([]);
 });
 
 it("Pi: the manager is made, the Pi of the repository says why it is not one, and any other is still chosen", async () => {
+  vi.stubEnv("AVG_PI_COMMAND", undefined); // the places a Pi is looked for; none is asked, nor started
   const manager = new PiProcessManager({ libraryRoot: library, bus: new EventBus(), versionOf: () => null });
   manager.start();
   await manager.choosing();

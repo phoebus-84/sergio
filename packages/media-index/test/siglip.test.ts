@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { MODEL_REPOSITORY, installModel, modelPins, type ModelPins } from "../src/install.js";
 import { measureFinder } from "../src/measure.js";
 import { loadRuntime, type Ort } from "../src/runtime.js";
@@ -127,6 +127,9 @@ describe.each(RUNTIMES)("the model on this machine, on %s", (_, runtime) => {
   });
 
   it("reads pictures of any shape and words of two languages into one space", async () => {
+    // An empty name names no FFmpeg (issue 410): the one on the PATH is started.
+    for (const name of ["FFMPEG_PATH", "FFMPEG_BIN", "QA_FFMPEG"]) vi.stubEnv(name, "");
+    onTestFinished(() => { vi.unstubAllEnvs(); });
     const embedder = siglipEmbedder({ runtime, dir: await tinyModel(), batch: 2 });
     const folder = pictures();
     const [red, green, blue] = await embedder.pictures(["red.jpg", "green.png", "blue.png"].map((name) => join(folder, name)));

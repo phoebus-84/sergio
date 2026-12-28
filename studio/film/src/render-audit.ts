@@ -22,7 +22,7 @@
 import { auditDelivery, defectFindings, measureDefects, type DefectFinding, type DeliveryFinding } from "@av/media-measure";
 import type { RenderCutResult } from "@av/video-composer";
 import type { CutProblem } from "@studio/contracts/src/cut-timeline.mjs";
-import type { FilmLevel } from "./units.js";
+import type { CutLevel } from "./units.js";
 
 /** The audit as a render's report keeps it. `reported` is what was found and did not keep the render from passing. */
 export type RenderAuditReport =
@@ -60,12 +60,12 @@ const onlyReported = (finding: DeliveryFinding): boolean => finding.code === "lo
  * Audit the file a render made against what the renderer says it made.
  * Never throws: an audit that could not run is a render that did not pass.
  */
-export async function auditCutRender(file: string, result: RenderCutResult, level: FilmLevel, options: { range?: boolean; signal?: AbortSignal } = {}): Promise<CutRenderAudit> {
+export async function auditCutRender(file: string, result: RenderCutResult, level: CutLevel, options: { range?: boolean; signal?: AbortSignal } = {}): Promise<CutRenderAudit> {
   // The render's own signal: a cancelled render ends the measures' FFmpeg too. The caller tells a cancel from a failed audit.
   const signal = options.signal ? { signal: options.signal } : {};
-  // Only the film is brought to a delivery loudness: a shot and a scene keep the levels they were mixed at, and may be silent.
+  // Only what is delivered, a film or an episode, is brought to a delivery loudness: a shot and a scene keep the levels they were mixed at, and may be silent.
   // A range is a look at part of the film, never its render: three frames of it, or a stretch where nothing sounds, are no fault.
-  const promised = level === "film" && result.hasAudio && !options.range ? result.loudness?.target ?? null : null;
+  const promised = (level === "film" || level === "episode") && result.hasAudio && !options.range ? result.loudness?.target ?? null : null;
   // Under one block there is no integrated loudness to read: the file would be called silent, which it is not.
   const measurable = result.durationSeconds >= LOUDNESS_BLOCK_SECONDS;
   const target = measurable ? promised : null;
@@ -78,7 +78,7 @@ export async function auditCutRender(file: string, result: RenderCutResult, leve
   const warnings: CutProblem[] = [];
   if (promised && !measurable) {
     warnings.push(warning("loudness-not-held",
-      `the film lasts ${Number(result.durationSeconds.toFixed(3))} s, under the ${LOUDNESS_BLOCK_SECONDS} s a loudness is measured over: it is held to no level`));
+      `the ${level} lasts ${Number(result.durationSeconds.toFixed(3))} s, under the ${LOUDNESS_BLOCK_SECONDS} s a loudness is measured over: it is held to no level`));
   }
   let audit: RenderAuditReport;
   let blocking: CutRenderAudit["blocking"];
@@ -101,7 +101,7 @@ export async function auditCutRender(file: string, result: RenderCutResult, leve
     blocking = held.map((f) => ({
       code: f.code,
       message: f.code === "loudness-off" && limited && f.part !== "silent"
-        ? `${f.message}: the limiter held the mix's peaks under the ceiling and the level came down with them, so tame the peaks in the mix or lower the film's loudness`
+        ? `${f.message}: the limiter held the mix's peaks under the ceiling and the level came down with them, so tame the peaks in the mix or lower the ${level}'s loudness`
         : f.message,
     }));
     if (reported.length > 0 && target) {

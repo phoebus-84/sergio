@@ -51,7 +51,7 @@ export interface SoundApproach {
   ambience?: AmbienceSource;
 }
 
-/** How a film, or one scene of it, is meant to be made, for the most part (#300, ADR-0082). */
+/** How a film, or one scene of it, a series, or one episode of it, is meant to be made, for the most part (#300, ADR-0082). */
 export interface Approach {
   picture?: PictureApproach;
   sound?: SoundApproach;
@@ -61,26 +61,29 @@ export interface Approach {
 export type ApproachPart = keyof Approach;
 
 /** A part of an approach in force for a unit, and the level it comes from. */
-export interface ApproachPartInForce<T> {
+export interface ApproachPartInForce<T, From extends string = "film" | "scene"> {
   value: T;
-  from: "film" | "scene";
+  from: From;
 }
 
 export type SoundField = keyof SoundApproach;
 
 /** The sound in force, field by field: each the scene's, else the film's, with where it comes from; null for a field neither gives. */
-export type SoundInForce = { [F in SoundField]-?: ApproachPartInForce<NonNullable<SoundApproach[F]>> | null };
+export type SoundInForce<From extends string = "film" | "scene"> = { [F in SoundField]-?: ApproachPartInForce<NonNullable<SoundApproach[F]>, From> | null };
 
 /**
  * How a unit is meant to be made, part by part; null for a part neither its
  * scene nor its film gives. The sound is read field by field, and is null
  * only when no field is given anywhere.
  */
-export interface ApproachInForce {
-  picture: ApproachPartInForce<PictureApproach> | null;
-  sound: SoundInForce | null;
-  direction: ApproachPartInForce<string> | null;
+export interface ApproachInForce<From extends string = "film" | "scene"> {
+  picture: ApproachPartInForce<PictureApproach, From> | null;
+  sound: SoundInForce<From> | null;
+  direction: ApproachPartInForce<string, From> | null;
 }
+
+/** The same for an episode, or for a series: each part the episode's own, else its series'. */
+export type EpisodeApproachInForce = ApproachInForce<"series" | "episode">;
 
 export interface FilmManifest {
   apiVersion: "studio.video/v1alpha1";
@@ -178,6 +181,14 @@ export declare const APPROACH_PARTS: readonly ApproachPart[];
 export declare const SOUND_FIELDS: readonly SoundField[];
 /** A scene's own part, else the film's, part by part, and the sound field by field; a shot reads its scene's. What does not hold, or says nothing, is read as not given. */
 export declare function approachInForce(film: unknown, scene: unknown): ApproachInForce;
+/** The same of an episode over its series, from their parsed series.json and episode.json; of a series, with no episode. */
+export declare function episodeApproachInForce(series: unknown, episode: unknown): EpisodeApproachInForce;
+/** Problems of an approach alone, where it is said (`$.approach` by default), the first few, and how many more there are (`left`); none when it is an Approach. */
+export declare function validateApproach(approach: unknown, path?: string): { problems: ManifestProblem[]; left: number };
+/** An approach as it is written: a direction trimmed, what says nothing left out, undefined when nothing is left. */
+export declare function writtenApproach(approach: unknown): unknown;
+/** An approach changed part by part, its picture and its sound field by field: null removes, what is not named stays. */
+export declare function changedApproach(current: unknown, change: unknown): unknown;
 
 export declare function validateFilm(doc: unknown): ManifestProblem[];
 /** Problems of a film's format, alone; none when it is a FilmFormat as film.schema.json says. */

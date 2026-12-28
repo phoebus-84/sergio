@@ -63,6 +63,10 @@ const CONTENT_TYPES: Record<string, string> = {
   ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime",
   ".wav": "audio/wav", ".mp3": "audio/mpeg", ".m4a": "audio/mp4",
   ".glb": "model/gltf-binary", ".gltf": "model/gltf+json",
+  // A mesh, its materials, a rig, points and a Gaussian splat: what a page's own 3D code reads.
+  ".obj": "model/obj", ".mtl": "model/mtl", ".fbx": "model/x-fbx", ".ply": "model/x-ply", ".spz": "model/x-spz",
+  // Blender's own file, which no page opens: a type of its own, and not a model's.
+  ".blend": "application/x-blender",
   ".pdf": "application/pdf", ".zip": "application/zip",
 };
 
@@ -271,8 +275,9 @@ const RECORD_NAMES: Record<RecordHit["record"], string> = {
   requests: "in the folder of the keys of the requests that started work here",
   "media-copies": "in the folder of what is measured of the files and of their light copies",
   "cut-history": "in the folder of the cuts that a unit's cut replaced, which an undo puts back",
+  "cut-work": "what is kept of a unit's cut while it is written or rendered",
   sections: "in the folder where what each file of an episode's sections was made from is recorded",
-  "render-cache": "in the folder of what is kept of an episode's renders, which the next ones are made from",
+  "render-cache": "in the folder of the pieces and pictures kept of a unit's renders, which the next ones are made from",
 };
 
 /** What a person can do instead, where there is something: said after the refusal. */

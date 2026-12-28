@@ -12,7 +12,7 @@
 // the operator's word (with a reboot). Machine names are made up.
 // ---------------------------------------------------------------------------
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,6 +28,9 @@ import { decideSpec } from "@studio/episode/testing";
 import { setMachineDeps } from "../src/machines.js";
 import { withFileLocks } from "@studio/contracts/src/file-locks.mjs";
 import { planRentedRender, rentedInCall, setRentedRenderDeps, shareEpisodes, type RentedRenderDeps } from "../src/rented-render.js";
+
+// Loaded here, not in the first test, whose time it would take.
+beforeAll(async () => { await import("../src/rented-render-tools.js"); await import("../src/capability-tools.js"); }, 60_000);
 
 vi.mock("@av/remotion-composer", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@av/remotion-composer")>();
@@ -311,6 +314,16 @@ describe("a batch of episodes on one rented machine start", () => {
     expect(result.content[0]!.text).toMatch(/ep-empty: ❌ not rendered \(nothing started for it\)/);
     expect(runs()).toHaveLength(0);
     expect((await ledger("ep-empty")).rentedMachines).toHaveLength(0);
+  });
+
+  it.each(["FFMPEG_PATH", "FFPROBE_PATH"])("no machine is paid for where the program %s names, which checks the render that comes back, does not run", async (name) => {
+    episode("ep-a");
+    vi.stubEnv(name, join(root, "not-here"));
+    const result = await batchTool({ channel: CH, series: SER, episodes: ["ep-a"], machine: "cloud-render" }).finally(() => vi.unstubAllEnvs());
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toMatch(new RegExp(`does not run \\(.*not-here\\).*${name}.*Nothing was reserved or spent`));
+    expect(runs()).toHaveLength(0);
+    expect((await ledger("ep-a")).rentedMachines).toHaveLength(0);
   });
 
   it("an episode whose render cache is a link is refused before a machine is paid for", async () => {

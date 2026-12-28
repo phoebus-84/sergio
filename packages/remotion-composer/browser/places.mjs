@@ -11,6 +11,9 @@ import {fileURLToPath} from 'node:url';
 /** The variable that names another folder for it, in the environment alone. */
 export const BROWSER_DIR_ENV = 'SERGIO_BROWSER_DIR';
 
+/** How ensure.mjs ends when there is no browser, for who starts it to tell why: it can be kept nowhere, or could not be fetched. */
+export const NO_BROWSER_EXITS = Object.freeze({'not-writable': 3, 'not-fetched': 4});
+
 /** This package. */
 const PACKAGE = fileURLToPath(new URL('..', import.meta.url));
 

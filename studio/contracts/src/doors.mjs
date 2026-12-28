@@ -23,6 +23,7 @@ import { PRICE_FILES, REFERENCES_DIR, REFERENCE_SUFFIX, RENDER_DIR, engineRecord
 import { realPathOf, rendersNamedIn } from "./file-place.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
 import { budgetChange, settingsNow, textHeld } from "./budget-said.mjs";
+import { takesKeptCut } from "./cut-kept.mjs";
 import { UNCOUNTED, isCounted, movesRead, whichLibrary } from "./library-moves.mjs";
 import { movedAt, movesOf, movingIn, whichFolder } from "./move-at-once.mjs";
 import { madeAtOnce, madeSoFar } from "./one-at-a-time.mjs";
@@ -263,6 +264,12 @@ export function askForPerson(look, asked, real, own) {
   carryFirst(look, real, named);
 }
 
+/** Throw when the agent would take away the entry at `entry`, or put another in its place, asked as `asked`, and it is a cut that the engine keeps a record or a history of, or the folder it is in (cut-kept.mjs). */
+export function askForCut(asked, entry) {
+  if (!takesKeptCut(entry)) return;
+  throw new DoorRefused("operator", `${asked} is a cut that the engine keeps the record of, with what a person locked in it and its history (ADR-0116): it is a person's to take away, not the agent's. The agent edits it, or takes back its own steps, with the cut's tools. Nothing was changed`, { path: asked });
+}
+
 /** Take in the older spend the agent's change would touch (older-spend.mjs); refused where it cannot be told. */
 function carryFirst(look, real, named, brings = true) {
   try {
@@ -310,7 +317,8 @@ function byName(look, real) {
   if (names.at(-1) === "settings.yaml" && (parts.length === 2 || (parts[1] === outer && (parts.length === 4 || (parts.length === 6 && parts[3] === inner))))) return "settings";
   if (parts.length === 2 && names[0] === RENDER_DIR && PRICE_FILES.includes(names[1])) return "prices";
   if (isThreadPlace(parts, film)) return "review-thread";
-  if (film && names.at(-1) === "cut-record.json" && names.at(-2) === "artifacts" && [3, 5, 7].includes(parts.length)) return "cut-record";
+  // Of any folder of a project, a unit's or not: one set aside is a unit again when a person brings it back (ADR-0116).
+  if (parts.length > 2 && names.at(-1) === "cut-record.json" && names.at(-2) === "artifacts") return "cut-record";
   return null;
 }
 
@@ -319,7 +327,8 @@ function byName(look, real) {
  * (`byName`, `guardedAt`): the engine's record or the person's file it is, by
  * its own name or by a link that leads to it;
  * `film-manifest` for what makes a project a film, and `reference-source` for a
- * render that a golden reference of its series names. Null for any other. For
+ * render that a golden reference of its series names, and `kept-cut` for a cut
+ * that the engine keeps a record of (ADR-0116). Null for any other. For
  * what puts in place, or takes away, files that somebody else named: a stage's
  * takes. Nothing is refused here, and nothing written.
  */
@@ -339,6 +348,7 @@ export async function heldFiles(root, files) {
     for (const place of new Set([entry, await realPathOf(asked)])) {
       const record = byName(look, place) ?? guardedAt(look, place)[0]?.record;
       if (record) return record;
+      if (takesKeptCut(place)) return "kept-cut";
       const parts = disk.holds(look.root, place) ? place.split(path.sep).slice(look.root.split(path.sep).length) : [];
       // Of any folder of a project, as for the agent's budget (askForBudget): one set aside is a level's again when it is renamed.
       if (parts.length > 1 && guardedName(parts.at(-1)) === "settings.yaml") return "settings";
@@ -393,6 +403,7 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false, onl
     if (!isCounted(here.moves)) throw new FilesBusyError(UNCOUNTED);
     if (madeSoFar(look.root).alone !== here.seen || movesOf(look.root) !== here.moves) throw new MovedMeanwhile();
   }
+  if (gone && by === "agent" && own !== "cut-record") askForCut(named, real);
   const held = (record) => record !== null && record !== own && !(quiet && record === "settings") && (by === "agent" || !isPersons(record));
   const name = byName(look, real);
   if (held(name)) throw refusal(name, named);

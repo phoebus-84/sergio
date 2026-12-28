@@ -7,7 +7,7 @@
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { FILE_NAMES, HARNESS_NAMES, holdStart, isHeld, ownAddress, shownAddress, StartFolderError } from "@av/start-environment";
+import { FILE_NAMES, HARNESS_NAMES, holdStart, isHeld, otherCaseIn, otherCaseWords, ownAddress, shownAddress, StartFolderError } from "@av/start-environment";
 import { ARCHIVE_KEY_NAMES, ATLAS_KEY_NAME, besideEnvironment, parseEnvFile } from "@studio/contracts/src/provider-keys.mjs";
 
 // ── Configuration types ─────────────────────────────────────────────────────
@@ -108,7 +108,8 @@ export interface ServiceHealth {
 // ── Configuration resolution ────────────────────────────────────────────────
 
 const DEFAULT_LIBRARY_ROOT = path.resolve(process.cwd(), "library");
-const DEFAULT_GATEWAY_URL = "http://127.0.0.1:5198";
+/** Where the gateway listens when nothing says another address. */
+export const DEFAULT_GATEWAY_URL = "http://127.0.0.1:5198";
 /**
  * Where the voice worker listens.
  *
@@ -124,16 +125,21 @@ export const DEFAULT_TTS_WORKER_URL = "http://127.0.0.1:5197";
 /** The file the studio's keys are read from beside the environment: `envFile`, else the .env of the folder the studio runs in. */
 export const envFilePath = (envFile = process.env.SERGIO_ENV_FILE): string => (envFile ? path.resolve(envFile) : path.resolve(process.cwd(), ".env"));
 
-/** What that file gives the names in `names`; nothing without one. Never log it. */
-export async function readEnvFile(names: Iterable<string>, envFile = process.env.SERGIO_ENV_FILE): Promise<Map<string, string>> {
+/** That file's text; empty without one. Never log it. */
+async function envFileText(envFile = process.env.SERGIO_ENV_FILE): Promise<string> {
   // Nothing is asked with what a start folder that is held gives, and what is there may not be a file to read at all.
-  if (!envFile && isHeld()) return new Map();
+  if (!envFile && isHeld()) return "";
   try {
-    return parseEnvFile(await fs.readFile(envFilePath(envFile), "utf-8"), names);
+    return await fs.readFile(envFilePath(envFile), "utf-8");
   } catch {
     // A project-local .env is optional. Environment variables remain primary.
-    return new Map();
+    return "";
   }
+}
+
+/** What that file gives the names in `names`; nothing without one. Never log it. */
+export async function readEnvFile(names: Iterable<string>, envFile = process.env.SERGIO_ENV_FILE): Promise<Map<string, string>> {
+  return parseEnvFile(await envFileText(envFile), names);
 }
 
 /**
@@ -212,7 +218,8 @@ export function gatewayOf(config: StudioConfig): { url: string; token: string } 
 export async function resolveConfig(): Promise<StudioConfig> {
   // one read of the file, for the keys and for what it names that is not taken
   const NOT_TAKEN = ["AVG_LIBRARY_ROOT", "AVG_TTS_WORKER_URL"];
-  const inFile = await readEnvFile([...TAKEN_FROM_FILE, ...NOT_TAKEN, "AVG_GATEWAY_URL"]);
+  const text = await envFileText();
+  const inFile = parseEnvFile(text, [...TAKEN_FROM_FILE, ...NOT_TAKEN, "AVG_GATEWAY_URL"]);
   const env = overridesOf(beside(inFile));
   const diagnostics: ConfigDiagnostic[] = [];
 
@@ -239,6 +246,8 @@ export async function resolveConfig(): Promise<StudioConfig> {
       diagnostics.push({ level: "warning", key: name, message: `${envFilePath()} names ${name}, which is taken only from the environment: it is not followed. Read the line, take it out of that file, and if it is yours set it in the environment you start from` });
     }
   }
+
+  for (const one of otherCaseIn(text)) diagnostics.push({ level: "warning", key: one.written, message: `${envFilePath()} ${otherCaseWords(one)}` });
 
   // Gateway token
   let gatewayUrl = DEFAULT_GATEWAY_URL;
@@ -327,7 +336,7 @@ export function describeLibraryVisibility(
   gatewayRoots: string[],
 ): { visible: boolean; message: string } {
   if (gatewayRoots.length === 0) {
-    return { visible: false, message: "Gateway reports no library roots" };
+    return { visible: false, message: "Gateway reports no library roots: name the library in `libraryRoots` of the gateway's configuration, or in the AVG_LIBRARY_ROOT it is started with, and start it again" };
   }
   const contained = gatewayRoots.some(
     (root) => libraryRoot === root || libraryRoot.startsWith(`${root}${path.sep}`),
@@ -343,6 +352,30 @@ export function describeLibraryVisibility(
       `in the studio. Set AVG_LIBRARY_ROOT, or start Pi from the directory whose ` +
       `library the gateway serves.`,
   };
+}
+
+/** Where the token the gateway was asked with was read from, in resolveConfig's order. Never the token. */
+async function gatewayTokenPlace(token: string): Promise<string> {
+  if (beside(new Map()).AVG_GATEWAY_TOKEN === token) return "AVG_GATEWAY_TOKEN from the environment";
+  if ((await readEnvFile(["AVG_GATEWAY_TOKEN"])).get("AVG_GATEWAY_TOKEN") === token) {
+    return `AVG_GATEWAY_TOKEN from ${process.env.SERGIO_ENV_FILE ? "the file SERGIO_ENV_FILE names" : "the .env of the folder the agent runs in"}`;
+  }
+  return "the token from .gateway-token of the folder the agent runs in";
+}
+
+/** Whether the gateway refused the name it was called by, before it looked at any token (ADR-0071). */
+const nameRefused = (status: number, body: unknown) =>
+  status === 403 && (body as { details?: { reason?: unknown } } | null)?.details?.reason === "UNKNOWN_HOST";
+
+const NAME_REFUSED = "The gateway does not answer under the name it was called by (403): in AVG_GATEWAY_URL call it by 127.0.0.1 or localhost and its port, or list that name in `allowedHosts` of its configuration and start it again";
+
+/** Why the gateway did not say its library roots, and what to do: its refusal of the token is not a gateway with none (#118). */
+async function rootsNotSaid(status: number, token: string, body: unknown): Promise<string> {
+  if (nameRefused(status, body)) return NAME_REFUSED;
+  if (status !== 401 && status !== 403) return `The gateway did not say which library it serves: HTTP ${status}. Its log says why`;
+  const kept = "(the gateway keeps it in the file its `token.file` names, by default `.gateway-token` where it was started), then start the agent again";
+  if (!token) return `The gateway asks for a token and the agent has none (${status}): set AVG_GATEWAY_TOKEN to the gateway's token ${kept}`;
+  return `The gateway refused the agent's token (${status}): ${await gatewayTokenPlace(token)} is not the gateway's. Put the gateway's token there ${kept}`;
 }
 
 /** Resolve a path for comparison, tolerating one that does not exist yet. */
@@ -379,11 +412,11 @@ export async function checkServiceHealth(
     });
     health["gateway"] = {
       available: res.ok,
-      message: res.ok ? "Healthy" : `Status ${res.status}`,
+      message: res.ok ? "Healthy" : nameRefused(res.status, await res.json().catch(() => null)) ? NAME_REFUSED : `Status ${res.status}`,
       checkedAt: now,
     };
   } catch {
-    health["gateway"] = { available: false, message: config.gatewayRefused ?? "Unreachable", checkedAt: now };
+    health["gateway"] = { available: false, message: config.gatewayRefused ?? `Unreachable at ${shownAddress(config.gatewayUrl)}: start the gateway, or set AVG_GATEWAY_URL in the environment to where it listens`, checkedAt: now };
   }
 
   // Does the gateway serve the library this agent writes to? Only answerable
@@ -395,11 +428,13 @@ export async function checkServiceHealth(
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         signal: AbortSignal.timeout(2000),
       });
-      const info = (await res.json()) as { libraryRoots?: unknown };
+      const info = (res.ok ? await res.json() : {}) as { libraryRoots?: unknown };
       const roots = Array.isArray(info.libraryRoots)
         ? info.libraryRoots.filter((r): r is string => typeof r === "string")
         : [];
-      const verdict = describeLibraryVisibility(await realpathOrSelf(config.libraryRoot), roots);
+      const verdict = res.ok
+        ? describeLibraryVisibility(await realpathOrSelf(config.libraryRoot), roots)
+        : { visible: false, message: await rootsNotSaid(res.status, token, await res.json().catch(() => null)) };
       health["library-visibility"] = {
         available: verdict.visible,
         message: verdict.message,
@@ -408,7 +443,7 @@ export async function checkServiceHealth(
     } catch {
       health["library-visibility"] = {
         available: false,
-        message: "Could not read the gateway's library roots",
+        message: "Could not read the gateway's library roots: it stopped answering, or its answer was not one. Ask again, and look at its log if it lasts",
         checkedAt: now,
       };
     }

@@ -13,7 +13,7 @@ import * as path from "node:path";
 import * as fs from "./disk.mjs";
 import { CONTAINERS, EPISODES_CONTAINER, FILM_MANIFEST, SELF, isLevelName, projectKind } from "./layout.mjs";
 import { temporaryFor } from "./write-temporary.mjs";
-import { engineRecordAt, engineRecordIn, foldName, guardedName } from "./engine-records.mjs";
+import { CUT_PIECES_DIR, engineRecordAt, engineRecordIn, foldName, guardedName } from "./engine-records.mjs";
 import { askForPerson } from "./doors.mjs";
 import { namedBy, standing } from "./named-renders.mjs";
 import { cacheWaysIn, changedNames, guardedAt, guardedNames, isInCacheWay, isPersons, keptThroughLinks, madeAt, refuseWhileUnknown } from "./guarded-names.mjs";
@@ -260,12 +260,16 @@ async function treeUnder(dir) {
  * `real`, where the caller has found the target to be, and writes: that place
  * is what is judged.
  */
-export async function recordTouched(
-  levelDir,
-  target,
-  named,
-  options = {},
-) {
+export async function recordTouched(levelDir, target, named, options = {}) {
+  const hit = await recordIn(levelDir, target, named, options);
+  if (hit?.record !== "media-copies" || !options.tree) return hit;
+  // The pieces of a cut's renders are in the folder of the light copies: where they are there, they are what is said.
+  const pieces = path.join(hit.path, path.basename(CUT_PIECES_DIR));
+  const isThere = await fs.lstat(path.resolve(levelDir, pieces)).then((stat) => stat.isDirectory(), () => false);
+  return isThere ? { ...hit, record: "render-cache", path: pieces.split(path.sep).join("/") } : hit;
+}
+
+async function recordIn(levelDir, target, named, options) {
   // Where the disk cannot tell, case is folded: a spelling too many is refused, and none gets around a record.
   const dir = await realPathOf(path.resolve(levelDir));
   const level = { dir, folds: await foldsCaseAt(dir, true) };

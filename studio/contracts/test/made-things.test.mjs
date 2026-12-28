@@ -65,11 +65,11 @@ const TARGETS = [
   "c/renders/one.mp4", "c/renders/one.report.json", "c/renders/two.mp4", "c/series/s/episodes/e/output/one.mp4",
   "c/kept/episodes/new/reviews/t.json", "c/kept/episodes/e/reviews/t.json", "f/kept/shot/reviews/t.json", "f/kept/two/reviews/t.json", "c/all/new/episodes/x/reviews/t.json", "d/every/x/reviews/t.json", "d/alone/reviews/t.json", "f/acts/new/reviews/t.json", "f/acts/new/shots/x/reviews/t.json", "g/takes/x/reviews/t.json",
   "c/series/s/episodes/new/reviews/t.json", "f/reviews/t.json", "f/scenes/new/reviews/t.json", "c/kept/episodes/new/reviews/notes.md", "c/kept/reviews/t.json", "d/alone/reviews/a/t.json",
-  "c/series/s/references/x.reference.json", "c/scenes/a/shots/b/artifacts/cut-record.json", "c/scenes/new/settings.yaml",
+  "c/series/s/references/x.reference.json", "c/series/s/episodes/new/artifacts/cut-record.json", "c/kept/episodes/new/artifacts/cut-record.json", "d/every/x/artifacts/cut-record.json", "c/scenes/a/shots/b/artifacts/cut-record.json", "c/scenes/new/settings.yaml",
 ];
 /** Of those, what is nobody's but the agent's in every library: a rule that refuses all holds nothing. */
 const FREELY = ["f/kept/shot/notes.md", "f/loose/other.json", "f/scenes/a/shots/new/notes.md", "c/series/s/film.yaml", "c/kept/episodes/new/notes.md", "c/mine/other.yaml", "c/loose/notes.md", "c/end/other.jsonl", "c/series/new/notes.md", "c/series/s/episodes/empty/notes.md",
-  "c/tpl/new/references/notes.md", "c/tpl/new/notes.md", "c/tpl/r.json", "c/all/new/notes.md", "c/all/settings.yaml", "f/acts/artifacts/cut-record.json", "g/takes/x/notes.md", "d/every/x/notes.md", "c/renders/two.mp4",
+  "c/tpl/new/references/notes.md", "c/tpl/new/notes.md", "c/tpl/r.json", "c/all/new/notes.md", "c/all/settings.yaml", "g/takes/x/notes.md", "d/every/x/notes.md", "c/renders/two.mp4",
   "c/eps/e/output/two.mp4", "c/eps/f/output/one.mp4", "d/alone/output/two.mp4", "c/kept/episodes/new/reviews/notes.md", "d/alone/reviews/a/t.json"];
 
 const at = (root, name) => join(root, ...name.split("/"));
@@ -110,7 +110,7 @@ function guardedThings(root) {
       for (const two of folders(join(root, project, outer, one, inner))) levels.push([project, outer, one, inner, two]);
     }
     for (const level of levels) {
-      if (film) say(...level, "artifacts", "cut-record.json");
+      if (film || level.length === 5) say(...level, "artifacts", "cut-record.json");
       if (level.length === 1 || (!film && level.length === 3)) say(...level, "settings.yaml");
       say(...level, "journal", "events.jsonl");
       if (!film && level.length === 3) {

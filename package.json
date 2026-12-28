@@ -16,7 +16,7 @@
   "engines": {
     "node": ">=22"
   },
-  "packageManager": "bun@1.2.0",
+  "packageManager": "bun@1.5.0",
   "workspaces": [
     "packages/archive-media",
     "packages/audio-edit",
@@ -66,9 +66,9 @@
     "check:integrations": "node tools/gen-integrations.mjs --check",
     "integrations:generate": "node tools/gen-integrations.mjs",
     "check:library-names": "node tools/check-library-names.mjs",
-    "check:contracts": "npm run check --workspace @studio/contracts",
+    "check:contracts": "cd studio/contracts && npm run check",
     "check:pipelines": "node studio/pipelines/lint/validate-pipeline.js studio/pipelines/pipelines && node --import tsx tools/check-model-choices.mjs",
-    "check": "npm run check:paths && npm run check:boundaries && npm run check:integrations && npm run check:contracts && npm run check:pipelines && npm run docs:check && npm run typecheck && npm test",
+    "check": "npm run check:paths && npm run check:boundaries && npm run check:library-names && npm run check:integrations && npm run check:contracts && npm run check:pipelines && npm run docs:check && npm run typecheck && npm test",
     "test:tools": "node --test tools/test/*.test.mjs",
     "test": "npm run test:tools && node tools/run-all.mjs test",
     "typecheck": "node tools/run-all.mjs typecheck",

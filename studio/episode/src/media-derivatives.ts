@@ -1,5 +1,6 @@
 // Local derivatives keep the original AND a portable verified provenance chain.
 import { fileInput, withoutWhitelists } from "@av/media-input";
+import { ffmpegOf } from "@av/media-input/programs";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { PROVENANCE_SUFFIX } from "@studio/contracts/src/media-provenance.mjs";
@@ -44,7 +45,7 @@ export async function deriveMedia(workspace: string, inputPath: string, outputNa
     } else if (ext === ".wav") args.push("-vn", "-c:a", "pcm_s16le"); else args.push("-vn", "-c:a", "aac", "-b:a", "192k");
     await mediaFfmpeg([...args, file], options.signal);
     const measured = await measureProducedMedia(file, options.signal);
-    const ffmpeg = (await mediaCommand(process.env.FFMPEG_PATH ?? "ffmpeg", ["-version"], options.signal)).split("\n")[0];
+    const ffmpeg = (await mediaCommand(ffmpegOf(), ["-version"], options.signal)).split("\n")[0];
     const evidenceText = derivationEvidence({ kind: "ffmpeg-derivative", options: edit, command: [...withoutWhitelists(args).map((x) => x === snapshot ? "[input]" : x), "[output]"], ffmpeg }, [parent]);
     const description = [edit.startSeconds !== undefined ? `trim from ${edit.startSeconds}s` : "", edit.durationSeconds !== undefined ? `duration ${edit.durationSeconds}s` : "", edit.vertical ? `${edit.width ?? 1080}×${edit.height ?? 1920} vertical centre crop` : ""].filter(Boolean).join(", ") || "transcoded copy";
     const record = producedRecord(file, `${folder}/${outputName}${ext}`, {

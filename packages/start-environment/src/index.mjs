@@ -66,6 +66,8 @@ export const OPEN_ADDRESSES = Object.freeze(["AVG_TTS_WORKER_URL", "AVG_COMFYUI_
 
 const fold = (/** @type {string} */ name) => name.toUpperCase();
 const TAKEN = new Set(FILE_NAMES.map(([name]) => fold(name)));
+/** Each as it is written; in capitals each is one of them too. */
+const WRITTEN = new Set(FILE_NAMES.map(([name]) => name));
 const OPEN = new Set(OPEN_ADDRESSES);
 
 /** Whether a .env of the start folder may name `name`. */
@@ -89,6 +91,17 @@ function* naming(text) {
 
 /** The names of a .env text. */
 export const namesIn = (/** @type {string} */ text) => new Set([...naming(text)].map(({ name }) => name));
+
+/**
+ * The names of a .env text that are one of FILE_NAMES but for the case of their
+ * letters, each with how it is written: they may be there, and nothing reads them.
+ * @param {string} text
+ */
+export const otherCaseIn = (text) => [...namesIn(text)].filter((name) => mayBeInAFile(name) && !WRITTEN.has(name)).map((name) => ({ name, written: fold(name) }));
+
+/** What is said of such a name, after its file's: never its value. */
+export const otherCaseWords = (/** @type {{ name: string, written: string }} */ { name, written }) =>
+  `names ${name}, which is read only as ${written}: in other letters nothing takes it. Write it ${written}`;
 
 /**
  * The signs that one reader or another makes something else of than what is
@@ -264,10 +277,14 @@ export function folderProblem(folder) {
   };
 }
 
-/** What to tell a person of the studio folder they start agents in, or null: the file, the name in it, and what to do. It warns, and holds nothing. */
+/** What to tell a person of the studio folder they start agents in, or null: the file, the name in it, and what to do; else the names of its .env that nothing reads as they are written. It warns, and holds nothing. */
 export function folderWarning(folder) {
   const problem = folderProblem(folder);
-  if (!problem) return null;
+  if (!problem) {
+    // The one file the studio reads by itself, on every runtime.
+    const path = join(folder, ".env");
+    return otherCaseIn(textAt(path)?.text ?? "").map((one) => `${path} ${otherCaseWords(one)}`).join(". ") || null;
+  }
   const path = join(folder, problem.file);
   return problem.remedy
     ? `${path} ${problem.why.replace(/^it /, "")}. The tools that ask anyone or run a program refuse while it is there, and the gateway starts no agent in that folder. ` +
@@ -285,8 +302,8 @@ export const EMPTY_WHEN_UNSET = Object.freeze([
   "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "BASH_ENV", "PYTHONPATH", "PYTHONSTARTUP",
 ]);
 
-/** An address as it may be shown: without the user and the password it may carry. */
-export const shownAddress = (/** @type {unknown} */ address) => String(address).replace(/^([a-z][a-z0-9+.-]*:(?=[\\/]))?([\\/]*).*@/is, "$1$2");
+/** An address as it may be shown: without the user and the password it may carry, nor its query and its fragment, which may carry a token. */
+export const shownAddress = (/** @type {unknown} */ address) => String(address).replace(/^([a-z][a-z0-9+.-]*:(?=[\\/]))?([\\/]*).*@/is, "$1$2").replace(/[?#].*$/s, "");
 
 /** A text, with each address in it as it may be shown: a fetch says in its error the whole address it would not ask. */
 export const shownIn = (/** @type {string} */ text) => text.replace(/([a-z][a-z0-9+.-]*:[\\/]{2,})[^\s"'`<>]*@/gi, "$1");

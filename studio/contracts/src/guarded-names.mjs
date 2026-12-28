@@ -29,7 +29,7 @@ import { FilesBusyError } from "./file-locks.mjs";
 import { foldsCaseAt, realPathOf, rendersNamedIn } from "./file-place.mjs";
 import { Lost, Silent, askOf, isSilent, threads } from "./look-threads.mjs";
 
-/** Where a film's unit keeps the record its cut is held to (film cut-record.ts). */
+/** Where a unit keeps the record its cut is held to: a film's, and a series' episode (film cut-record.ts, ADR-0116). */
 const CUT_RECORD = ["artifacts", "cut-record.json"];
 const SETTINGS = "settings.yaml";
 const MOST_LINKS = 40;
@@ -364,7 +364,7 @@ async function walked(base, project, disk) {
       if (letGo.due()) await letGo();
       const { kind, place, real } = level;
       if (linked.has(level)) await linkedLevel(level);
-      if (CONTAINERS.film.includes(INNER[kind]?.container) || kind === "shot") {
+      if (hasCut(kind)) {
         const artifacts = has(real, CUT_RECORD[0]);
         const folder = artifacts && path.join(real, artifacts);
         level.record = folder !== undefined && disk.listed.has(folder) && has(folder, CUT_RECORD[1]) !== undefined;
@@ -408,7 +408,6 @@ async function walked(base, project, disk) {
   /** Every guarded name of a level that a link is on the way to something of. */
   const linkedLevel = async (level) => {
     const { kind, place, real, linked, golden } = level;
-    const film = kind === "film" || kind === "scene" || kind === "shot";
     const there = new Set([...disk.listed.get(real).keys()].map(named));
     const look = async (record, parts, more) => {
       // In a level kept elsewhere, also one that is not there: where it would be made is no place of a level by its own path.
@@ -427,7 +426,7 @@ async function walked(base, project, disk) {
         say(level, record, path.join(place, ...parts, each), { ...found, linked: folder.linked || found.linked, hops: [...folder.hops, ...found.hops] });
       }
     };
-    if (film) await look("cut-record", CUT_RECORD);
+    if (hasCut(kind)) await look("cut-record", CUT_RECORD);
     // A unit's own say one thing that is a person's, its budget (ADR-0115); those of what it is in are looked at above.
     if (isUnit(level)) await look("settings", [SETTINGS]);
     for (const [record, parts] of RECORDS) await look(record, parts);
@@ -438,7 +437,7 @@ async function walked(base, project, disk) {
     }
     for (const [record, parts] of FOLDERS) await look(record, parts, { folder: true });
     await lookIn("reference-picture", [REFERENCES_DIR], (each) => guardedName(each).endsWith(REFERENCE_SUFFIX));
-    if (isUnit(level) || film) await lookIn("review-thread", [REVIEWS_DIR], isThreadName, { made: true });
+    if (hasCut(kind)) await lookIn("review-thread", [REVIEWS_DIR], isThreadName, { made: true });
     if (there.has("templates") && kind === "series") {
       const templates = await disk.resolve(real, ["templates"]);
       if (linked || templates.linked) {
@@ -735,6 +734,11 @@ const FOLDERS = RECORD_FOLDERS.map(([record, place]) => [record, place.split(/[\
 const LISTED = ["journal", "artifacts", ".cache", ".cut", "reviews", REFERENCES_DIR, "templates", "output"];
 /** Where what is drawn for an episode is kept (the composer's render cache), by its names. */
 const CACHES = Object.values(RENDER_CACHES).map((place) => place.split("/"));
+/** Whether the name at `place`, `name`, is of what an episode's renders keep, and no piece of a cut: the render of a cut looks for a link itself, each time (ADR-0116). */
+const isOfRenders = (place, name) => {
+  const parts = path.relative(name.level, place).split(path.sep);
+  return name.record === "render-cache" && CACHES.some((cache) => cache.every((each, i) => parts[i] === each));
+};
 /** The folders in those that hold what is guarded too: a link there is looked for as well. */
 const DEEPER = { artifacts: ["layout-sheet"], ".cache": CACHES.map(([, name]) => name) };
 const HEADS = new Set([...LISTED, ...FOLDERS.map(([, parts]) => parts[0])]);
@@ -744,6 +748,9 @@ const INNER = {
   film: { kind: "scene", container: CONTAINERS.film[0] },
   scene: { kind: "shot", container: CONTAINERS.film[1] },
 };
+
+/** Whether a level of a kind is a unit, which may have a cut and review threads: each of a film's, and an episode. */
+const hasCut = (kind) => kind === "film" || kind === "scene" || kind === "shot" || kind === "episode";
 
 /**
  * What a file would be, by its names below the folder that levels of `kind` are
@@ -755,7 +762,7 @@ function ofNewLevel(kind, [level, ...parts]) {
   if (parts.length === 1 && parts[0] === SETTINGS) return "settings";
   if (INNER[kind] && parts.length > 2 && parts[0] === INNER[kind].container) return ofNewLevel(INNER[kind].kind, parts.slice(1));
   if (kind !== "series" && parts.length === 2 && parts[0] === REVIEWS_DIR && isThreadName(parts[1])) return "review-thread";
-  return (kind === "scene" || kind === "shot") && parts.length === 2 && parts[0] === CUT_RECORD[0] && parts[1] === CUT_RECORD[1] ? "cut-record" : null;
+  return hasCut(kind) && parts.length === 2 && parts[0] === CUT_RECORD[0] && parts[1] === CUT_RECORD[1] ? "cut-record" : null;
 }
 
 /** What of the guarded names is not the engine's: a person's, held to the agent alone. */
@@ -841,7 +848,7 @@ export function isInCacheWay(library, real) {
   const at = (parts) => parts.every((part, i) => names[names.length - parts.length + i] === part);
   if (CACHES.some((parts) => at(parts) || at(parts.slice(0, 1)))) return true;
   const { disk } = library;
-  return [...library.names.values()].some((name) => name.record === "render-cache" && name.linked && disk.key(path.dirname(name.real)) === disk.key(real));
+  return [...library.names].some(([place, name]) => isOfRenders(place, name) && name.linked && disk.key(path.dirname(name.real)) === disk.key(real));
 }
 
 /**
@@ -854,9 +861,9 @@ export function cacheWaysIn(library, real) {
   const { disk } = library;
   const [top] = CACHES[0];
   const ways = guardedName(path.basename(real)) === top ? CACHES.map(([, name]) => [name]) : [];
-  for (const name of library.names.values()) {
+  for (const [place, name] of library.names) {
     const way = path.dirname(name.real);
-    if (name.record === "render-cache" && name.linked && disk.key(way) !== disk.key(real) && disk.holds(real, way)) ways.push(path.relative(real, way).split(path.sep));
+    if (isOfRenders(place, name) && name.linked && disk.key(way) !== disk.key(real) && disk.holds(real, way)) ways.push(path.relative(real, way).split(path.sep));
   }
   return ways;
 }
@@ -986,7 +993,7 @@ export async function changedNames(before, after, { strict = false, linkless = f
     if (letGo.due()) await letGo();
     // A link put on the way to what is kept of a render, whatever it leads to: the composer would write there, past the doors. Those of a unit that is put there, or is a link itself, are its own.
     // With `linkless`, nor does a unit come to have one, wherever it comes from and by however many moves.
-    const its = name.record === "render-cache" && put !== null ? after.levels.get(name.level) : undefined;
+    const its = isOfRenders(place, name) && put !== null ? after.levels.get(name.level) : undefined;
     if (its && ((name.hops.some((hop) => disk.holds(put, hop)) && ![name.level, its.real].some((unit) => disk.holds(put, unit)))
       || (linkless && name.hops.length > its.hops.length && !wasThere(name, its)))) {
       changes.push({ before: undefined, after: name });

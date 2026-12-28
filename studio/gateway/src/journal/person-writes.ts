@@ -42,6 +42,11 @@ const REPORTED: Record<string, string> = {
   [`POST ${FILM_UNIT}/cut/accept`]: "film cut-store.ts",
   [`POST ${FILM_UNIT}/cut/undo`]: "film cut-store.ts",
   [`POST ${FILM_UNIT}/cut/redo`]: "film cut-store.ts",
+  [`PUT ${UNIT}/cut`]: "film cut-store.ts",
+  [`POST ${UNIT}/cut/assemble`]: "film cut-store.ts",
+  [`POST ${UNIT}/cut/accept`]: "film cut-store.ts",
+  [`POST ${UNIT}/cut/undo`]: "film cut-store.ts",
+  [`POST ${UNIT}/cut/redo`]: "film cut-store.ts",
   [`PUT ${FILM_UNIT}/manifest`]: "film authoring.ts",
   [`PUT ${FILM_UNIT}/control`]: "routes/films.ts",
   "POST /api/films/:film/scenes": "film authoring.ts, style pins.ts",
@@ -86,7 +91,10 @@ const KEPT_BY_HISTORY: readonly string[] = [CHANNEL, SERIES, UNIT].flatMap((leve
   `POST ${level}/generations/finish`,
   `POST ${level}/generations/drop`,
 ])).concat([
+  // How a series is meant to be made, in its series.json.
+  `PUT ${SERIES}/manifest`,
   `POST ${FILM_UNIT}/cut/render`,
+  `POST ${UNIT}/cut/render`,
   // A tool a person runs: what it makes is placed so (ADR-0088), and the few that write otherwise report (WRITES_UNJOURNALED, agent operator-tools.ts).
   `POST ${UNIT}/tool-runs`,
   // A result put in place, and a step undone, whole or not at all (ADR-0106).
@@ -102,6 +110,7 @@ const KEPT_BY_HISTORY: readonly string[] = [CHANNEL, SERIES, UNIT].flatMap((leve
 
 /** The routes that write no file of a unit that a turn could be open on, and why. */
 const WRITES_NOTHING: Record<string, string> = {
+  [`PUT ${CHANNEL}/manifest`]: "refused, always: a channel has no approach",
   "POST /api/channels": "makes a channel, which is new: no turn is open in it",
   "POST /api/channels/:channel/series": "makes a series of a channel: a series' own folder is no unit",
   [`POST ${SERIES}/episodes`]: "makes an episode, which is new: no turn is open in it",
@@ -120,6 +129,8 @@ const WRITES_NOTHING: Record<string, string> = {
   [`POST ${SERIES}/space/free`]: "as an episode's",
   [`POST ${UNIT}/space/free`]: "drops what the engine kept in its own folders, and writes a line of the journal",
   [`POST ${FILM_UNIT}/cut/frame`]: "draws a preview, in the engine's own cache",
+  [`POST ${UNIT}/cut/frame`]: "draws a preview, in the engine's own cache",
+  [`DELETE ${UNIT}/cut/render`]: "stops a render",
   [`POST ${CHANNEL}/music/check`]: "evaluates a piece",
   [`POST ${SERIES}/music/check`]: "evaluates a piece",
   [`POST ${UNIT}/music/check`]: "evaluates a piece",

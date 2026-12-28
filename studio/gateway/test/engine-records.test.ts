@@ -10,7 +10,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import * as fs from "node:fs/promises";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { appendJournalEvent, parseJournal } from "@studio/contracts/src/journal.mjs";
 import { deriveExecutionState } from "@studio/contracts/src/execution-state.mjs";
 import { validateLevelFiles } from "@studio/contracts/src/level-files.mjs";
@@ -137,7 +137,10 @@ describe("the engine's records, refused to the file routes (#264)", () => {
         expect(engineRecordAt([".cache", cache, "video"])).toBe("render-cache");
         expect(engineRecordAt([".cache", cache, "a.png"])).toBeNull();
       }
-      expect(engineRecordAt([".cut", "pieces", "3.mp4"])).toBeNull();
+      for (const at of [[".cut", "pieces"], [".cache", "media", "cut-pieces"]]) expect(engineRecordAt([...at, "3.mp4"])).toBe("render-cache");
+      expect(engineRecordAt([".cache", "media", "cut-journal", "a.json"])).toBe("cut-work");
+      for (const work of [["scratch", "picture.txt"], ["render.lease.json"]]) expect(engineRecordAt([".cut", ...work])).toBe("cut-work");
+      expect(engineRecordAt(["artifacts", "cut.json.lock"])).toBe("cut-work");
       expect(engineRecordAt([".cache", "previews", "3.jpg"])).toBeNull();
       expect(engineRecordAt(["journal", "notes.md"])).toBeNull();
       expect(engineRecordAt(["journal"])).toBeNull();
@@ -419,7 +422,7 @@ describe("the engine's records, refused to the file routes (#264)", () => {
   });
 
   it.each([
-    ...["segments", "video", "audio", "loudness", "stills"].flatMap((kind) => [`.cache/remotion/${kind}`, `.cache/remotion-sections/${kind}`]), ".cut/sections",
+    ...["segments", "video", "audio", "loudness", "stills"].flatMap((kind) => [`.cache/remotion/${kind}`, `.cache/remotion-sections/${kind}`]), ".cut/sections", ".cut/pieces", ".cache/media/cut-pieces", ".cache/media/cut-journal", ".cut/scratch",
   ])("holds %s: no route of files makes, writes, moves, uploads, restores or deletes there, for an episode as for a film's units", async (folder) => {
     await fs.mkdir(at("tide", "scenes", "010"), { recursive: true });
     await fs.writeFile(at("tide", "film.yaml"), "title: Tide\n");
@@ -458,6 +461,8 @@ describe("the engine's records, refused to the file routes (#264)", () => {
         await refused(await fetch(`${base}${prefix}/upload`, { method: "POST", headers: auth(), body: form }));
         expect(await fs.readdir(join(unit, folder))).toEqual([`${"a".repeat(64)}.mp4`]);
         expect(await fs.readFile(join(unit, entry), "utf-8")).toBe("drawn");
+        // A cut's are read through no link, whichever name on the way is one: where it would lead is nothing of the engine's.
+        if (folder.startsWith(".cache/media/")) continue;
         // Kept through a link, it is held where it is.
         await fs.rename(join(unit, folder), join(unit, "kept"));
         await fs.symlink(join(unit, "kept"), join(unit, folder));
@@ -525,6 +530,25 @@ describe("the engine's records, refused to the file routes (#264)", () => {
     expect((await move("operator", "series/s1/episodes/ep-01", "series/s1/episodes/ep-04"))[0]).toBe(200);
     expect(await move("agent", "series/s1/episodes/ep-04", "series/s1/episodes/ep-05")).toEqual(refusal);
     expect((await move("agent", "series/s1/episodes/ep-04/notes.md", "series/s1/episodes/ep-04/other.md"))[0]).toBe(200);
+  });
+
+  it("of a unit that has a folder of the engine's through a link, the agent renames one whose link is a cut's, whose render looks for itself, and none whose link is an episode's renders'", async () => {
+    const rename = async (who: "agent" | "operator") => {
+      const res = await fetch(`${base}${LEVELS.series.prefix}/move`, { method: "POST", headers: json(who), body: JSON.stringify({ from: "episodes/ep-08", to: "episodes/ep-09" }) });
+      return [res.status, (await res.json()).details?.record];
+    };
+    const place = (name: string) => at("acme", "series", "s1", "episodes", "ep-08", name);
+    for (const [name, answer] of [
+      [".cut/pieces", [200, undefined]], [".cache/media/cut-pieces", [200, undefined]], [".cache/media", [200, undefined]],
+      [".cache/remotion", [403, "render-cache"]], [".cache/remotion/video", [403, "render-cache"]], [".cache/remotion-sections", [403, "render-cache"]],
+    ] as const) {
+      for (const unit of ["ep-08", "ep-09"]) await fs.rm(at("acme", "series", "s1", "episodes", unit), { recursive: true, force: true });
+      await fs.mkdir(at("acme", "empty"), { recursive: true });
+      await fs.mkdir(dirname(place(name)), { recursive: true });
+      await fs.symlink(at("acme", "empty"), place(name));
+      expect(await rename("agent"), name).toEqual(answer);
+      if (answer[0] !== 200) expect((await rename("operator"))[0], name).toBe(200);
+    }
   });
 
   it("the agent puts no file where a render keeps its folders; a person may, and the folders that are there are nobody's to replace", async () => {
