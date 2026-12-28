@@ -5,6 +5,64 @@ cut and what its number promises: [contributing](docs/contributing.md#releases).
 From 0.3.1 on, each line is the title of the pull request that made the
 change, and a release is the merge of the release pull request.
 
+## [0.12.0](https://github.com/phoebus-84/sergio/compare/v0.11.0...v0.12.0) (2026-12-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* **episode:** a render uses only what this engine kept of earlier ones, and the agent's editor is kept off it ([#475](https://github.com/phoebus-84/sergio/issues/475))
+* **audio:** long mixes are whole, a film's true peak is measured in the file delivered, and bad inputs are refused before they cost ([#473](https://github.com/phoebus-84/sergio/issues/473))
+* **engine:** a take puts back every file it made, what you changed of it is kept, and no reply to a review is lost ([#472](https://github.com/phoebus-84/sergio/issues/472))
+* **cut:** an episode of a series has a cut, edited and rendered as a film's is ([#469](https://github.com/phoebus-84/sergio/issues/469))
+* **gateway:** HealthReport requires `agent`, and each of its parts `askedAt` (contracts 0.48.0): a client that validates strictly is generated again. After a login, GET /api/agent/models, with the token, has /health say it.
+* **runtime:** a stage's status says who accepts it, before it waits for anyone ([#464](https://github.com/phoebus-84/sergio/issues/464))
+* **engine:** FFmpeg is found one way, and a paid step asks first whether it runs ([#462](https://github.com/phoebus-84/sergio/issues/462))
+* **gateway:** an error says whether its request's key is still held, and a key let go never starts work ([#463](https://github.com/phoebus-84/sergio/issues/463))
+* the engine is installed with Bun 1.5.0 ([#452](https://github.com/phoebus-84/sergio/issues/452))
+* **gateway:** five refusals and states say why, by a code a client can act on ([#459](https://github.com/phoebus-84/sergio/issues/459))
+* **infographics:** a scene's words are the spec's, and the checks and the CI say the truth ([#460](https://github.com/phoebus-84/sergio/issues/460))
+* **channel:** vpr channel init runs nothing a channel's repository names, and commits only in one that holds its own ([#443](https://github.com/phoebus-84/sergio/issues/443))
+* **series:** a series says how it is made, and an episode corrects it part by part ([#442](https://github.com/phoebus-84/sergio/issues/442))
+* **gateway:** a comment is of whoever sent it, and what a person says stays theirs ([#426](https://github.com/phoebus-84/sergio/issues/426))
+* **contracts:** a series' and a channel's own files have a history, with undo, as a film's do ([#425](https://github.com/phoebus-84/sergio/issues/425))
+* **machines:** a rented machine is said gone only when its provider says so ([#421](https://github.com/phoebus-84/sergio/issues/421))
+* **episode:** each section of an episode can be rendered alone, to a file of its own ([#419](https://github.com/phoebus-84/sergio/issues/419))
+
+### Added
+
+* **agent:** every way of adding a model is written, and a fal clip, music or 3D tool is read from its profile ([#461](https://github.com/phoebus-84/sergio/issues/461)) ([46a0996](https://github.com/phoebus-84/sergio/commit/46a09963bd1e7fd36dad4ae93393eabc53ee7354))
+* **contracts:** a series' and a channel's own files have a history, with undo, as a film's do ([#425](https://github.com/phoebus-84/sergio/issues/425)) ([24c26e5](https://github.com/phoebus-84/sergio/commit/24c26e5e12a722d1721807d6715998c4a3e1650f))
+* **cut:** an episode of a series has a cut, edited and rendered as a film's is ([#469](https://github.com/phoebus-84/sergio/issues/469)) ([260668b](https://github.com/phoebus-84/sergio/commit/260668b15cd703197c31606601f02e473bab3062))
+* **episode:** each section of an episode can be rendered alone, to a file of its own ([#419](https://github.com/phoebus-84/sergio/issues/419)) ([a11f476](https://github.com/phoebus-84/sergio/commit/a11f4764b07659c66162295b726beb138695a510))
+* **gateway:** a channel's characters, a series' cast and a film's places can be read ([#448](https://github.com/phoebus-84/sergio/issues/448)) ([048281b](https://github.com/phoebus-84/sergio/commit/048281b324294971cc26c2766ff2c21dbd1e577a))
+* **gateway:** an error says whether its request's key is still held, and a key let go never starts work ([#463](https://github.com/phoebus-84/sergio/issues/463)) ([386a8ae](https://github.com/phoebus-84/sergio/commit/386a8aea9cb1d4ccca3501ba7cc9d16f80d03f42))
+* **gateway:** five refusals and states say why, by a code a client can act on ([#459](https://github.com/phoebus-84/sergio/issues/459)) ([9da97a9](https://github.com/phoebus-84/sergio/commit/9da97a9b3ef6646f7b0468296f606d007891e225))
+* **infographics:** a scene's words are the spec's, and the checks and the CI say the truth ([#460](https://github.com/phoebus-84/sergio/issues/460)) ([90c657e](https://github.com/phoebus-84/sergio/commit/90c657e22f4286d09dcad47a935af86c5ce2f6a4))
+* **runtime:** a stage's status says who accepts it, before it waits for anyone ([#464](https://github.com/phoebus-84/sergio/issues/464)) ([724428f](https://github.com/phoebus-84/sergio/commit/724428f2f133dab47a6dd1488e499025a1b4bcb0))
+* **series:** a series says how it is made, and an episode corrects it part by part ([#442](https://github.com/phoebus-84/sergio/issues/442)) ([577f536](https://github.com/phoebus-84/sergio/commit/577f5366b3e2a845276b13b791c23bed6d942dec))
+
+
+### Fixed
+
+* **agent:** a motion is not paid for where it could not be put on its rig ([#447](https://github.com/phoebus-84/sergio/issues/447)) ([27e7ed6](https://github.com/phoebus-84/sergio/commit/27e7ed619feb9c78f4436c22df8469db5aa143a2)), closes [#413](https://github.com/phoebus-84/sergio/issues/413)
+* **agent:** Pi started from the studio hears a person's reviews, those of its own unit ([#445](https://github.com/phoebus-84/sergio/issues/445)) ([764b446](https://github.com/phoebus-84/sergio/commit/764b446b90257701ac2f9a7669cff1744853ec60)), closes [#423](https://github.com/phoebus-84/sergio/issues/423)
+* **audio:** long mixes are whole, a film's true peak is measured in the file delivered, and bad inputs are refused before they cost ([#473](https://github.com/phoebus-84/sergio/issues/473)) ([746bab8](https://github.com/phoebus-84/sergio/commit/746bab887fed7a2b81ba6c2e20500756c2be241c))
+* **channel:** vpr channel init runs nothing a channel's repository names, and commits only in one that holds its own ([#443](https://github.com/phoebus-84/sergio/issues/443)) ([f76e98f](https://github.com/phoebus-84/sergio/commit/f76e98f5b4e7775e60c04f76eaa7286befdc597a))
+* **engine:** a take puts back every file it made, what you changed of it is kept, and no reply to a review is lost ([#472](https://github.com/phoebus-84/sergio/issues/472)) ([fdc326d](https://github.com/phoebus-84/sergio/commit/fdc326da9cf705c61317620215eabb915e11f6c8))
+* **engine:** FFmpeg is found one way, and a paid step asks first whether it runs ([#462](https://github.com/phoebus-84/sergio/issues/462)) ([02a9249](https://github.com/phoebus-84/sergio/commit/02a92493a9a63433e9301956b163ec1caa365ba4))
+* **episode:** a render uses only what this engine kept of earlier ones, and the agent's editor is kept off it ([#475](https://github.com/phoebus-84/sergio/issues/475)) ([31afb81](https://github.com/phoebus-84/sergio/commit/31afb81bf825294b1afd695d528f721ef5a4644f))
+* **gateway:** a comment is of whoever sent it, and what a person says stays theirs ([#426](https://github.com/phoebus-84/sergio/issues/426)) ([85bbb9a](https://github.com/phoebus-84/sergio/commit/85bbb9a8a8e553b69d13726d4f58d41eae287cfa))
+* **gateway:** a unit deleted and made again no longer has its history refused once ([#415](https://github.com/phoebus-84/sergio/issues/415)) ([ed9f2b0](https://github.com/phoebus-84/sergio/commit/ed9f2b04fd398f67d6f1a0ec7241f2cb99759ce0))
+* **gateway:** Sergio says truly how its agent is, and a message from the web studio reaches it once ([#465](https://github.com/phoebus-84/sergio/issues/465)) ([8384952](https://github.com/phoebus-84/sergio/commit/83849525469f0d49202cb94a66dfdd638f304895))
+* **machines:** a rented machine is said gone only when its provider says so ([#421](https://github.com/phoebus-84/sergio/issues/421)) ([44721a2](https://github.com/phoebus-84/sergio/commit/44721a2203f86b9c712e21631e92bd8262ee048f))
+* **remotion-composer:** a correction that redraws one segment gives a video that plays evenly ([#418](https://github.com/phoebus-84/sergio/issues/418)) ([ba2988e](https://github.com/phoebus-84/sergio/commit/ba2988e6981f47f2b0e61cdb9b6b5545b3cdd02b))
+* **render:** an engine whose folder cannot be written keeps its browser in your own cache ([#414](https://github.com/phoebus-84/sergio/issues/414)) ([99b2979](https://github.com/phoebus-84/sergio/commit/99b29791a861a1825356bb3faed13b958eedc937))
+
+
+### Build
+
+* the engine is installed with Bun 1.5.0 ([#452](https://github.com/phoebus-84/sergio/issues/452)) ([6f9c137](https://github.com/phoebus-84/sergio/commit/6f9c1379cb7cfd913bee49485896583ac5ad3de4))
+
 ## [0.11.0](https://github.com/phoebus-84/sergio/compare/v0.10.0...v0.11.0) (2026-12-26)
 
 
