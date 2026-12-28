@@ -97,7 +97,7 @@ const APART: Record<string, readonly [string, string]> = {
   "integrations/graphics/src/index.ts": ["in a run's staging", "writeFileSync"],
   "runtime/src/channel-files.ts": ["the command line's: the files the engine keeps in a channel's folder, made there and never through a link", "renameSync rmSync writeFileSync"],
   "runtime/src/cli.ts": ["the command line's: the pairings Sergio ships", "writeFileSync"],
-  "runtime/src/execution/takes.ts": ["the engine's store of takes, and a copy beside its place before it is asked for (putMade)", "copyFile×2 rename rm×3"],
+  "runtime/src/execution/takes.ts": ["the engine's store of takes, and a copy beside its place before it is asked for (putMade); the folders it made for one that is not put, empty", "copyFile×2 rename rm×3 rmdir"],
   "runtime/src/library-git.ts": ["the command line's: git's own folder of a channel, where a commit has a folder of its own, and the index and its lock", "copyFileSync linkSync renameSync×3 rmSync×6 writeFileSync×2"],
   "runtime/src/media-remote.ts": ["the command line's: a channel's media", "createWriteStream linkSync rmSync×2 symlinkSync"],
   "runtime/src/ports/file-lock.ts": ["a lock", "unlink×2 writeFile×3"],
