@@ -84,7 +84,10 @@ export function holdLength(what: string, seconds: number, recipe: number): void 
 const MIN_LOUDNESS_SECONDS = 0.4;
 
 /** How long a render may take before its FFmpeg is taken to be stuck: half an hour, and four times as long as the recipe lasts. */
-const deadlineOf = (recipeSeconds: number): number => (30 * 60 + 4 * recipeSeconds) * 1000;
+const deadlineOf = (recipeSeconds: number): number => Math.min(LONGEST_TIMER, (30 * 60 + 4 * recipeSeconds) * 1000);
+
+/** The longest a timer of Node's can be set for, ms. */
+const LONGEST_TIMER = 2 ** 31 - 1;
 
 export interface RenderOptions {
   root: string;
@@ -95,6 +98,8 @@ export interface RenderOptions {
 
 /** Render a recipe. The output changes only once all of it is made, whole and measured: refused, it is what it was. */
 export async function renderRecipe(recipe: Recipe, options: RenderOptions): Promise<RenderResult> {
+  // A timer given one of these ends at once.
+  if (options.timeoutMs !== undefined && !(options.timeoutMs > 0 && options.timeoutMs <= LONGEST_TIMER)) throw new AudioEditError("bad-recipe", `timeoutMs: ${options.timeoutMs} is not a time a render can be given: more than 0 ms, and at most ${LONGEST_TIMER} (24.8 days)`);
   const stuck = new AbortController();
   const begun = Date.now();
   let timer: NodeJS.Timeout | undefined;

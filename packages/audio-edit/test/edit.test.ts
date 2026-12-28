@@ -351,6 +351,13 @@ describe("a mix as long as its recipe, whatever ends first", () => {
     }
   });
 
+  it("refuses a time that is none, or longer than a timer can count, and says so", async () => {
+    for (const timeoutMs of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 31]) {
+      await expect(renderRecipe({ output: {}, tracks: [] }, { root: dir, output: join(dir, "out.wav"), timeoutMs }), String(timeoutMs))
+        .rejects.toMatchObject({ code: "bad-recipe", message: `timeoutMs: ${timeoutMs} is not a time a render can be given: more than 0 ms, and at most 2147483647 (24.8 days)` });
+    }
+  });
+
   it.skipIf(process.platform === "win32")("ends the FFmpeg it reads as it goes, when the render ends: a scan's, and a join's", async () => {
     tone(dir, "a.wav", 500, 2);
     const still = join(dir, "ffmpeg-stuck");
