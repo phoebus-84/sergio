@@ -32,6 +32,7 @@ film's.
 | `units` | References, directories, manifests as they are on disk, scenes and shots in running order |
 | `authoring` | `createFilm`, `createScene`, `createShot` (idempotent, never overwriting); `updateManifest` and `setOrder`, which write only a manifest that holds and keep the file's comments |
 | `cut-store` | `readCut`, `writeCut` (revision counted, a stale writer refused), `editCut` with a list of operations applied together or not at all; a clip or track a person locked is left alone by the agent |
+| `episode-cut` | What a series' episode's cut takes from its series, its format and loudness, and which files of its channel it may be cut from (ADR-0116) |
 | `cut-assemble` | `assembleCut`: a shot from its media, a scene from its shots, the film from its scenes — touching only the picture track's unit clips |
 | `cut-render` | `resolveCut` (sources to files, units to their renders), `cutStatus`, `checkUnitCut`, `renderUnit` (cascading to the units below that are not fresh), `renderUnitFrame` |
 | `render-audit` | `auditCutRender`: the file a render made, read back and held to what its cut promised before it becomes the unit's; its defects, reported |

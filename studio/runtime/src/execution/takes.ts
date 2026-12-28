@@ -38,23 +38,29 @@ function insideToWrite(episodeDir: string, relative: string): string {
   return file;
 }
 
-/** A file that a take left as it was; `golden`, a render that a golden reference of the series names. */
+/** What a stage makes and its take puts back, and another take does not take away: a render that a golden reference of the series names, and a cut that the engine keeps a record of. */
+const NOT_TAKEN_AWAY = { "reference-source": "golden", "kept-cut": "cut" } as const;
+/** A file that a take left as it was; `stays`, which of those it is, and null for what is no stage's at all. */
 export interface Left {
   path: string;
-  golden: boolean;
+  stays: "golden" | "cut" | null;
 }
 
 /**
  * Those of `files`, relative to the episode, that are not a stage's to make,
  * replace or take away, whoever asks: a person's files and the engine's records
- * (contracts doors.mjs `heldFiles`). With `golden`, also the renders that a
- * golden reference names: a stage makes one and its take puts it back, and
- * another take, which does not have it, does not take it away.
+ * (contracts doors.mjs `heldFiles`). With `going`, also what another take, which
+ * does not have it, does not take away (`NOT_TAKEN_AWAY`): what a person locked
+ * in a cut is held by its record, and a cut goes by their hand (ADR-0116).
  */
-export async function notAStages(episodeDir: string, files: readonly string[], { golden = false } = {}): Promise<Left[]> {
+export async function notAStages(episodeDir: string, files: readonly string[], { going = false } = {}): Promise<Left[]> {
   const held = await heldFiles(whereUnitIs(episodeDir).root, files.map((file) => path.resolve(episodeDir, file)));
-  return files.map((file, i) => ({ path: file, record: held[i] })).filter(({ record }) => record !== null && (golden || record !== "reference-source"))
-    .map(({ path: file, record }) => ({ path: file, golden: record === "reference-source" }));
+  return files.flatMap((file, i) => {
+    const record = held[i];
+    if (!record) return [];
+    const stays = record in NOT_TAKEN_AWAY ? NOT_TAKEN_AWAY[record as keyof typeof NOT_TAKEN_AWAY] : null;
+    return stays === null || going ? [{ path: file, stays }] : [];
+  });
 }
 
 export const pathsOf = (left: readonly Left[]): string[] => left.map((file) => file.path);
@@ -64,8 +70,9 @@ export function leftAsTheyWere(left: readonly Left[]): string {
   const said = (files: readonly Left[], what: string) =>
     (files.length === 0 ? [] : [`${pathsOf(files).join(", ")} ${files.length === 1 ? "was" : "were"} left as ${files.length === 1 ? "it is" : "they are"}: ${what}`]);
   return [
-    ...said(left.filter((file) => !file.golden), "a person's file, or a record of the engine's, is no part of a take"),
-    ...said(left.filter((file) => file.golden), "a render that a golden reference names is not taken away for another take"),
+    ...said(left.filter((file) => file.stays === null), "a person's file, or a record of the engine's, is no part of a take"),
+    ...said(left.filter((file) => file.stays === "golden"), "a render that a golden reference names is not taken away for another take"),
+    ...said(left.filter((file) => file.stays === "cut"), "a cut that the engine keeps a record of is not taken away for another take"),
   ].join("; ");
 }
 
@@ -211,7 +218,7 @@ export async function materialize(
 export async function removeDisplaced(episodeDir: string, incoming: string[], displaced: string[]): Promise<Left[]> {
   const keep = new Set(incoming.map((p) => path.normalize(p)));
   const going = displaced.filter((relative) => !keep.has(path.normalize(relative)));
-  const left = await notAStages(episodeDir, going, { golden: true });
+  const left = await notAStages(episodeDir, going, { going: true });
   for (const relative of going) {
     if (left.some((file) => file.path === relative)) continue;
     const file = insideToWrite(episodeDir, relative);

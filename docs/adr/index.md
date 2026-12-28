@@ -119,6 +119,7 @@ record describes code that has since changed.
 | [0113](./0113-a-clip-is-turned-off-linked-and-a-track-moved) | A clip is turned off or linked, and a track is moved, in the cut itself | Proposed; accepted when the change that implements it is merged. |
 | [0114](./0114-a-credential-goes-only-to-a-host-the-engine-or-a-person-names) | A credential goes only to a host the engine names, or a person names in the environment | Proposed; accepted when the change that implements it is merged. |
 | [0115](./0115-what-a-person-pays-is-set-by-nothing-the-agent-can-write) | What a person pays is set by nothing the agent can write | Proposed; accepted when the change that implements it is merged. |
+| [0116](./0116-an-episode-has-a-cut) | An episode has a cut, addressed by its three names | Proposed; accepted when the change that implements it is merged. |
 | [0117](./0117-a-section-of-an-episode-is-rendered-to-a-file-of-its-own) | A section of an episode is rendered to a file of its own | Proposed; accepted when the change that implements it is merged. |
 | [0118](./0118-a-series-and-a-channel-have-a-history-of-their-own-files) | A series and a channel have a history of their own files | Proposed; accepted when the change that implements it is merged. |
 | [0119](./0119-a-series-says-how-it-is-made-and-an-episode-corrects-it) | A series says how it is made, and an episode corrects it for itself | Proposed; accepted when the change that implements it is merged. |

@@ -124,6 +124,22 @@ describe("auditCutRender", () => {
       .toBe("the loudness is -20 LUFS with a true peak of 0 dBTP: the mix's peaks do not let it reach this level under this ceiling, so tame the peaks in the mix or lower the film's loudness");
   });
 
+  it("says the same of an episode's cut: its peak once, with why, and its level by its own name", async () => {
+    const over = { code: "loudness-off", part: "true-peak", message: "the loudness is -18 LUFS with a true peak of 0.4 dBTP" };
+    delivery = { checks: ["decode", "streams", "duration", "loudness"], findings: [over], loudness: { integrated: -18, truePeak: 0.4 } };
+    const said = { code: "true-peak-over", path: "$", severity: "warning" as const, message: "the renderer's own, with why" };
+    const passed = await auditCutRender("/out.mp4", rendered({ warnings: [said] }), "episode");
+    expect(passed).toMatchObject({ blocking: [], warnings: [], audit: { passed: true, reported: [{ part: "true-peak" }] } });
+    const limited = rendered({ loudness: { target: { integrated: -18, truePeak: -1 }, before: null, after: null, gainDb: 6, limited: true } });
+    for (const [part, why] of [
+      ["integrated-and-true-peak", "the mix's peaks do not let it reach this level under this ceiling, so tame the peaks in the mix or lower the episode's loudness"],
+      ["integrated", "the limiter held the mix's peaks under the ceiling and the level came down with them, so tame the peaks in the mix or lower the episode's loudness"],
+    ]) {
+      (delivery as any).findings = [{ code: "loudness-off", part, message: "off" }];
+      expect((await auditCutRender("/out.mp4", limited, "episode")).blocking, part).toEqual([{ code: "loudness-off", message: `off: ${why}` }]);
+    }
+  });
+
   it("says what to do when the limiter is why the level is off", async () => {
     (delivery as any).findings = [{ code: "loudness-off", part: "integrated", message: "the loudness is -20 LUFS with a true peak of -1.2 dBTP, not -18 ± 1 LUFS under -1 dBTP" }];
     const limited = rendered({ loudness: { target: { integrated: -18, truePeak: -1 }, before: null, after: null, gainDb: 6, limited: true } });

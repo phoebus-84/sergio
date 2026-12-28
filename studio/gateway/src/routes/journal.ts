@@ -141,7 +141,8 @@ type CutsNow = Map<string, { revision: number; outside: "held" | "changed" | nul
  * The undo of a `cut-changed` entry: the cut's own (ADR-0112), offered on the
  * entry of the cut's last step alone, since a cut is taken back a step at a
  * time. It is the request `POST {unit}/cut/undo` takes, guarded by the cut's
- * revision as the page read it, and offered to who may ask it: the agent has
+ * revision as the page read it, at the address the unit's cut has, a film's or
+ * an episode's, and offered to who may ask it: the agent has
  * its own steps alone. Any other entry of a cut says why it has none.
  */
 function cutStepNow(root: string, ref: UnitRef, event: JournalEvent, cuts: CutsNow, asker: Origin): { undo: Undo | null; cutStep: CutStepStanding | null } {
@@ -151,7 +152,7 @@ function cutStepNow(root: string, ref: UnitRef, event: JournalEvent, cuts: CutsN
       const stored = readCut(root, ref);
       cuts.set(key, stored.cut ? { revision: revisionOf(stored.cut), outside: stored.outside ? (stored.outside.held ? "held" : "changed") : null, history: cutHistory(root, ref, CUT_HISTORY_KEPT) } : null);
     } catch {
-      cuts.set(key, null); // no film's unit: it has no cut
+      cuts.set(key, null); // not one that can be read
     }
   }
   const now = cuts.get(key) ?? null;
@@ -167,7 +168,7 @@ function cutStepNow(root: string, ref: UnitRef, event: JournalEvent, cuts: CutsN
   if (last && is(last)) {
     if (asker === "agent" && !isAgentsToTake("undo", last)) return none("persons");
     return {
-      undo: { kind: "cut-undo", method: "POST", path: `/api/films/${segment(ref.channel)}/units/${segment(ref.series)}/${segment(ref.episode)}/cut/undo`, body: { expectedRevision: now.revision } },
+      undo: { kind: "cut-undo", method: "POST", path: `${unitLevel(root, ref) === "episode" ? unitRoute(ref) : `/api/films/${segment(ref.channel)}/units/${segment(ref.series)}/${segment(ref.episode)}`}/cut/undo`, body: { expectedRevision: now.revision } },
       cutStep: null,
     };
   }

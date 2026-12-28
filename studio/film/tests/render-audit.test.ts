@@ -4,7 +4,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FilmError, createFilm, createScene, createShot, editCut, filmUnit, readPointer, renderUnit, shotUnit } from "../src/index.js";
@@ -80,6 +80,21 @@ describe.skipIf(!hasFfmpeg)("a render is audited before it becomes the unit's", 
       defects: { measured: true, findings: [] },
     });
     expect(render.warnings).toEqual([]);
+  }, 60_000);
+
+  it("holds an episode's cut to the loudness of its series, as a film to its own: one that is not there is not its render", async () => {
+    const ref = { channel: "lessons", series: "physics", episode: "tides" };
+    const dir = join(root, "lessons/series/physics/episodes/tides");
+    for (const folder of ["artifacts", "assets"]) mkdirSync(join(dir, folder), { recursive: true });
+    writeFileSync(join(dir, "artifacts/edit-timeline.json"), JSON.stringify({ kind: "EditTimeline", fps: 24, resolution: { width: 160, height: 90 }, profile: { id: "small-160x90", loudness: { integrated: -20, truePeak: -2, range: 11 } } }));
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=300:sample_rate=48000:duration=2", join(dir, "assets/tone.wav"));
+    editCut(root, ref, [{ op: "add-clip", track: "v1", clip: { id: "plate", source: { color: "#203050" }, duration: 48 } }, { op: "add-clip", track: "a1", clip: { id: "tone", source: { path: "assets/tone.wav" }, duration: 48 } }]);
+    spoil = quieter;
+    const error = await failure(renderUnit(root, ref));
+    expect([error.code, error.problems.map((p) => p.code)]).toEqual(["render-audit", ["loudness-off"]]);
+    expect(readPointer(root, ref, "final")).toBeNull();
+    spoil = null;
+    expect((await renderUnit(root, ref, { force: true })).current).toBe(true);
   }, 60_000);
 
   it("reports a defect and still makes the render the unit's", async () => {

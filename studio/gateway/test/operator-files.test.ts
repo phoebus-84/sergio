@@ -531,7 +531,9 @@ describe("a move or a delete is judged by what every name of a person's file wou
 
   it("a folder is moved where a shot is read by the agent only with nothing of a person's or the engine's in it", async () => {
     const { app, view, record, root } = await held();
-    for (const [path, content] of [["bag/shot.yaml", "slug: 010-sky\n"], ["bag/artifacts/cut.json", "{}"], ["bag/artifacts/cut-record.json", forged(record)]] as const) ok(await put(app, CHANNEL_LEVEL, path, content), path);
+    for (const [path, content] of [["bag/shot.yaml", "slug: 010-sky\n"], ["bag/artifacts/cut.json", "{}"]] as const) ok(await put(app, CHANNEL_LEVEL, path, content), path);
+    no(await put(app, CHANNEL_LEVEL, "bag/artifacts/cut-record.json", forged(record)), "a record, in a folder that may be a unit again (ADR-0116)");
+    ok(await put(app, CHANNEL_LEVEL, "bag/artifacts/cut-record.json", forged(record), OPERATOR), "by a person");
     ok(await move(app, CHANNEL_LEVEL, shot, "scenes/010-shore/shots/090-old"), "level to level");
     no(await move(app, CHANNEL_LEVEL, "bag", shot), "a record of its own");
     expect(existsSync(join(root, "tide", shot))).toBe(false);

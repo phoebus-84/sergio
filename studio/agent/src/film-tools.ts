@@ -26,9 +26,9 @@ import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { referenceLook } from "@studio/contracts/src/research.mjs";
 import { CUT_TIMELINE_PATH, TRANSITIONS, type CutProblem, type CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
 import {
-  FOOTAGE_ORIGINS, FilmError, annotateFootage, assembleCut, checkUnitCut, createFilm, createScene, createShot, cutPath, cutStatus, editCut, journalCutChange, redoCut, undoCut, type CutLine,
+  FOOTAGE_ORIGINS, FilmError, annotateFootage, assembleCut, checkUnitCut, createFilm, createScene, createShot, cutPath, cutStatus, editCut, journalCutChange, redoCut, undoCut, whenCutIsFree, type CutLine,
   filmTree, ingestFootage, inspectMedia, levelOf, listEffects, listFilms, nextSteps, readCut, renderUnit, renderUnitFrame, searchFootage,
-  changeManifest, unitKey, unitLabel, unitOf, sceneNode,
+  changeManifest, cutLevelOf, cutUnitDir, projectWord, unitDir, unitKey, unitLabel, unitOf, sceneNode,
   type CutOp, type CutStatus, type FilmTree, type FootageClip, type SceneNode, type UnitNode, type UnitRef, type UnitRender,
 } from "@studio/film";
 import { approachParam, approachWords } from "./approach-tools.js";
@@ -43,10 +43,47 @@ const UNIT_PARAMS = {
   shot: Type.Optional(Type.String({ description: "A shot's slug, with scene" })),
 };
 
+/**
+ * The unit whose cut a tool works on: a film's, or a series' episode by its
+ * three names (ADR-0116). One of the two ways, which `cutUnit` holds.
+ */
+const CUT_UNIT_PARAMS = {
+  film: Type.Optional(Type.String({ description: "The film's slug, for a film's cut; for an episode's give channel, series and episode instead" })),
+  scene: UNIT_PARAMS.scene,
+  shot: UNIT_PARAMS.shot,
+  channel: Type.Optional(Type.String({ description: "For a series' episode: its channel's slug, with series and episode, and no film" })),
+  series: Type.Optional(Type.String({ description: "The episode's series" })),
+  episode: Type.Optional(Type.String({ description: "The episode's slug" })),
+};
+
 interface UnitParams {
   film: string;
   scene?: string;
   shot?: string;
+}
+
+interface CutUnitParams extends Partial<UnitParams> {
+  channel?: string;
+  series?: string;
+  episode?: string;
+}
+
+/** The unit whose cut is meant, named one way: a film's by film, scene and shot, an episode by channel, series and episode. */
+function cutUnit({ film, scene, shot, channel, series, episode }: CutUnitParams): UnitRef {
+  const [ofFilm, ofEpisode] = [[film, scene, shot], [channel, series, episode]].map((names) => names.some((name) => name !== undefined && name !== ""));
+  if (ofFilm && ofEpisode) throw new FilmError("name the unit one way: film, with scene and shot, or channel, series and episode", "bad-unit");
+  if (!ofEpisode) {
+    if (!film) throw new FilmError("say whose cut: film, with scene and shot, or channel, series and episode", "bad-unit");
+    return unitOf(film, scene, shot);
+  }
+  if (!channel || !series || !episode) throw new FilmError("an episode is named by all three: channel, series and episode", "bad-unit");
+  return { channel, series, episode };
+}
+
+/** Refuse a unit named the other's way: a cut has one name. Asked once what else a call lacks is said. */
+function heldAsNamed(library: string, ref: UnitRef, { film }: CutUnitParams): void {
+  if (film) unitDir(library, ref);
+  else if (cutLevelOf(library, ref) !== "episode") throw new FilmError(`${ref.channel} is a film: name its unit by film, scene and shot`, "not-an-episode");
 }
 
 type ToolResult = { content: { type: "text"; text: string }[]; details: Record<string, unknown>; isError?: boolean };
@@ -106,7 +143,7 @@ function describeTree(tree: FilmTree, focus?: SceneNode): string {
   return lines.join("\n");
 }
 
-function describeCut(cut: CutTimeline): string {
+function describeCut(cut: CutTimeline, project: "film" | "channel"): string {
   const fps = cut.format.fps;
   const lines = [`cut revision ${cut.revision} · ${cut.format.width}×${cut.format.height} at ${fps} fps`];
   for (const track of cut.tracks) {
@@ -114,7 +151,7 @@ function describeCut(cut: CutTimeline): string {
       track.duck ? `ducks ${track.duck.gain} dB under ${track.duck.under.join(", ")}` : "", ...(track.effects ?? []).map((e) => e.type)].filter(Boolean).join(", ");
     lines.push(`  ${track.kind === "video" ? "▭" : "♪"} ${track.id}${track.name ? ` "${track.name}"` : ""}${flags ? ` (${flags})` : ""}`);
     for (const clip of track.clips) {
-      const source = clip.source.unit ? `unit ${clip.source.unit}` : clip.source.path ?? (clip.source.project ? `film:${clip.source.project}` : clip.source.color ?? "?");
+      const source = clip.source.unit ? `unit ${clip.source.unit}` : clip.source.path ?? (clip.source.project ? `${project}:${clip.source.project}` : clip.source.color ?? "?");
       const extras = [
         clip.in ? `in ${clip.in}s` : "", clip.speed && clip.speed !== 1 ? `×${clip.speed}` : "",
         clip.transitionIn ? `${clip.transitionIn.type} in ${clip.transitionIn.duration}f` : "", clip.transitionOut ? `${clip.transitionOut.type} out ${clip.transitionOut.duration}f` : "",
@@ -536,10 +573,10 @@ export function registerFilmTools(pi: ExtensionAPI): void {
     description:
       `Make or bring up to date a unit's cut (${CUT_TIMELINE_PATH}). A shot: one clip of its media — the newest video or image under its assets/, ` +
       "or `media` (a path in the shot, or project:<path> for the film's footage), from `in` seconds, for `seconds`. A scene: its shots in cutting " +
-      "order; the film: its scenes in running order. Only the picture track's unit clips are touched: sound, titles, effects, trims and anything a " +
+      "order; the film: its scenes in running order. A series' episode: not yet, and refused (no-sections): lay its cut with pva_edit_cut. Only the picture track's unit clips are touched: sound, titles, effects, trims and anything a " +
       "person locked stay. Run it again after a shot or scene is added, removed, reordered or changes length.",
     parameters: Type.Object({
-      ...UNIT_PARAMS,
+      ...CUT_UNIT_PARAMS,
       transition: Type.Optional(Type.Object({
         type: StringEnum([...TRANSITIONS]),
         duration: Type.Integer({ minimum: 1, description: "Frames" }),
@@ -552,9 +589,10 @@ export function registerFilmTools(pi: ExtensionAPI): void {
     async execute(_id, params) {
       try {
         const library = await root();
-        const ref = unit(params);
+        const ref = cutUnit(params);
+        heldAsNamed(library, ref, params);
         return await withFileMutationQueue(cutPath(library, ref), async () => {
-          const { film: _film, scene: _scene, shot: _shot, ...options } = params;
+          const { film: _film, scene: _scene, shot: _shot, channel: _channel, series: _series, episode: _episode, ...options } = params;
           const { lines, historyNotKept } = hearHistory();
           const askedBy = runBy().origin === "human" ? "person" : "agent";
           const result = await assembleCut(library, ref, { ...(options as Parameters<typeof assembleCut>[2]), askedBy, historyNotKept });
@@ -572,7 +610,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
     name: "pva_edit_cut",
     label: "Edit Cut",
     description:
-      "Edit a unit's cut with a list of operations, applied together or not at all; the result must be a valid cut. Positions and lengths are frames, " +
+      "Edit a unit's cut, a film's or a series' episode's, with a list of operations, applied together or not at all; the result must be a valid cut. Positions and lengths are frames, " +
       "positions in a source are seconds, gains are dB. Operations: " +
       "add-track { track: { id, kind: video|audio, name?, role?, gain?, duck?: { under: [trackIds], gain }, effects? }, index? } · remove-track { track } · " +
       "set-track { track, set } · move-track { track, index } (its place among the tracks, from 0; picture tracks stack in that order) · " +
@@ -581,6 +619,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
       "set-clip { clip, set } · remove-clip { clip, ripple? } · move-clip { clip, at?, track?, after?, ripple? } · split-clip { clip, at, newId } · " +
       "set-master { set: { video?, audio?, loudness? } } · set-marker { marker: { id, at, label?, note? } } · remove-marker { marker }. In `set`, null removes a field. " +
       "A clip with enabled: false keeps its place and is neither seen nor heard; link is a word clips that belong together share (a picture and its sound), which you keep when you split or copy one. " +
+      "`path` is a file of the unit; `project` one of the film, or, for an episode, of the channel: its shared folders, its own series' (series/<series>/…), and what the episode pins. " +
       "An effect is { type, params } from pva_cut_effects. A clip or track a person locked is theirs: an operation on it is refused. " +
       "Change a cut through this tool, not by writing artifacts/cut.json: a cut written directly is noticed, and when it changes what a person locked " +
       "the cut is not edited, assembled or rendered until a person keeps it (unless the operator's settings.yaml says agent.mode: free, where it is recorded and accepted). " +
@@ -590,7 +629,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
       "the cut before (or after) is written as a new revision, and any other write empties what can be done again. A person's step is a person's to take back: refused to you, as one that would change what a person locked is. " +
       "Load the film-editing skill.",
     parameters: Type.Object({
-      ...UNIT_PARAMS,
+      ...CUT_UNIT_PARAMS,
       ops: Type.Optional(Type.Array(Type.Any(), { minItems: 1, description: "The operations, in order. Required, unless step is given" })),
       step: Type.Optional(StringEnum(["undo", "redo"], { description: "Take back your last write of the cut (undo), or do again the step of yours last taken back (redo), in place of ops" })),
       expectedRevision: Type.Optional(Type.Integer({ minimum: 0, description: "The revision you read: the edit is refused if the cut moved on since. Required, unless latest is true" })),
@@ -599,7 +638,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
     async execute(_id, params) {
       try {
         const library = await root();
-        const ref = unit(params);
+        const ref = cutUnit(params);
         if (params.expectedRevision === undefined && params.latest !== true) {
           throw new FilmError(
             `pva_edit_cut needs the revision of the cut you read: pass expectedRevision (pva_check_cut prints it as "cut revision N"; 0 when ${unitLabel(ref)} has no cut yet), ` +
@@ -611,11 +650,12 @@ export function registerFilmTools(pi: ExtensionAPI): void {
         if ((ops === undefined) === (params.step === undefined)) {
           throw new FilmError("pva_edit_cut takes ops, the operations of an edit, or step, \"undo\" or \"redo\": one of the two", "bad-input");
         }
+        heldAsNamed(library, ref, params);
         const guard = params.expectedRevision !== undefined ? { expectedRevision: params.expectedRevision } : {};
         return await withFileMutationQueue(cutPath(library, ref), async () => {
           const { lines, historyNotKept } = hearHistory();
           if (ops === undefined) {
-            const taken = (params.step === "undo" ? undoCut : redoCut)(library, ref, { by: "agent", ...guard, historyNotKept });
+            const taken = await whenCutIsFree(library, () => (params.step === "undo" ? undoCut : redoCut)(library, ref, { by: "agent", ...guard, historyNotKept }));
             await sayCutStep(library, ref, { change: params.step as "undo" | "redo", cut: taken.cut, step: taken.step });
             const { clips, tracks, markers } = taken.step.change;
             const counted = [
@@ -626,12 +666,12 @@ export function registerFilmTools(pi: ExtensionAPI): void {
             ];
             return ok([
               `✅ ${unitLabel(ref)}: ${params.step === "undo" ? "took back" : "did again"} the write that made revision ${taken.step.revision}, your own${counted.length > 0 ? ` (${counted.join(", ")})` : ""}`,
-              describeCut(taken.cut), ...describeProblems(taken.problems), ...lines,
+              describeCut(taken.cut, projectWord(library, ref)), ...describeProblems(taken.problems), ...lines,
             ].join("\n"), { cut: taken.cut, step: taken.step });
           }
-          const result = editCut(library, ref, ops, { editor: "agent", ...guard, historyNotKept });
+          const result = await whenCutIsFree(library, () => editCut(library, ref, ops, { editor: "agent", ...guard, historyNotKept }));
           await sayCutStep(library, ref, { change: "edit", cut: result.cut });
-          return ok([`✅ ${unitLabel(ref)}: ${ops.length} operation(s) applied`, describeCut(result.cut), ...describeProblems(result.problems), ...lines].join("\n"), { cut: result.cut });
+          return ok([`✅ ${unitLabel(ref)}: ${ops.length} operation(s) applied`, describeCut(result.cut, projectWord(library, ref)), ...describeProblems(result.problems), ...lines].join("\n"), { cut: result.cut });
         });
       } catch (error) {
         return fail(error);
@@ -646,20 +686,21 @@ export function registerFilmTools(pi: ExtensionAPI): void {
       "Read a unit's cut and say what a render of it would refuse or warn about, without rendering: the cut's shape, its effects, every source file, " +
       "and whether the units it is cut from have a render that is still current. Shows the cut track by track.",
     parameters: Type.Object({
-      ...UNIT_PARAMS,
+      ...CUT_UNIT_PARAMS,
       quality: Type.Optional(StringEnum(["final", "preview"], { description: "The render it is checked for. Default final" })),
     }),
     async execute(_id, params) {
       try {
         const library = await root();
-        const ref = unit(params);
+        const ref = cutUnit(params);
+        heldAsNamed(library, ref, params);
         const stored = readCut(library, ref);
         const status = cutStatus(library, ref);
         const problems = await checkUnitCut(library, ref, (params.quality as "final" | "preview" | undefined) ?? "final");
         const errors = problems.filter((p) => p.severity === "error").length;
         const lines = [
           `${errors === 0 ? "✅" : "❌"} ${unitLabel(ref)} — ${status.state}: ${status.reason}`,
-          ...(stored.cut ? [describeCut(stored.cut)] : []),
+          ...(stored.cut ? [describeCut(stored.cut, projectWord(library, ref))] : []),
           ...describeProblems(problems),
         ];
         return { ...ok(lines.join("\n"), { status, problems }), ...(errors > 0 ? { isError: true as unknown as boolean } : {}) };
@@ -674,11 +715,12 @@ export function registerFilmTools(pi: ExtensionAPI): void {
     label: "Render Cut",
     description:
       "Render a unit's cut with FFmpeg to output/<render-id>.mp4: a shot, a scene from its shots' renders, or the film from its scenes'. " +
+      "A series' episode renders to output/cut/, and its deliverable, output/current.json, does not move: pva_compose_video makes that. " +
       "The units below that changed are rendered first (cascade), and nothing that is still current is rendered again — a film render does exactly the " +
       "work a change needs. quality: final (the unit's render, output/current.json) or preview (at most 960 wide, fast, output/preview.json). " +
       "`from`/`to` in seconds render part of the timeline, to look at an edit; a part never becomes the unit's render. $0, local.",
     parameters: Type.Object({
-      ...UNIT_PARAMS,
+      ...CUT_UNIT_PARAMS,
       quality: Type.Optional(StringEnum(["final", "preview"], { description: "Default final" })),
       from: Type.Optional(Type.Number({ minimum: 0, description: "Seconds: render from here" })),
       to: Type.Optional(Type.Number({ exclusiveMinimum: 0, description: "Seconds: render up to here" })),
@@ -688,13 +730,14 @@ export function registerFilmTools(pi: ExtensionAPI): void {
     async execute(_id, params, signal, onUpdate) {
       try {
         const library = await root();
-        const ref = unit(params);
+        const ref = cutUnit(params);
+        heldAsNamed(library, ref, params);
         const stored = readCut(library, ref);
         const fps = stored.cut?.format.fps ?? 24;
         const range = params.from !== undefined || params.to !== undefined
           ? { from: Math.round((params.from ?? 0) * fps), to: params.to !== undefined ? Math.round(params.to * fps) : Number.MAX_SAFE_INTEGER }
           : undefined;
-        return await inTurn(join(library, params.film, "output", ".render"), `the render of ${unitLabel(ref)}`, async () => {
+        return await inTurn(join(params.film ? join(library, params.film) : cutUnitDir(library, ref), "output", ".render"), `the render of ${unitLabel(ref)}`, async () => {
           let last = "";
           const render = await renderUnit(library, ref, {
             quality: (params.quality as "final" | "preview" | undefined) ?? "final",
@@ -730,7 +773,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
       "One frame of a unit's cut as an image, with every effect and transition, without rendering anything else: what the timeline shows at an instant. " +
       "Written under the unit's artifacts/frames/; open it to judge a grade, a framing or a dissolve before a render.",
     parameters: Type.Object({
-      ...UNIT_PARAMS,
+      ...CUT_UNIT_PARAMS,
       seconds: Type.Optional(Type.Number({ minimum: 0, description: "The instant, seconds from the cut's start" })),
       frame: Type.Optional(Type.Integer({ minimum: 0, description: "Or the frame" })),
       width: Type.Optional(Type.Integer({ minimum: 64, maximum: 3840, description: "Pixels wide. Default: the cut's own width" })),
@@ -738,7 +781,8 @@ export function registerFilmTools(pi: ExtensionAPI): void {
     async execute(_id, params) {
       try {
         const library = await root();
-        const ref = unit(params);
+        const ref = cutUnit(params);
+        heldAsNamed(library, ref, params);
         const fps = readCut(library, ref).cut?.format.fps ?? 24;
         const frame = params.frame ?? Math.round((params.seconds ?? 0) * fps);
         const result = await renderUnitFrame(library, ref, frame, { ...(params.width ? { width: params.width } : {}), by: runBy() });

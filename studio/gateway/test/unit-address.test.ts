@@ -482,6 +482,7 @@ describe("an address that names no unit of the library", () => {
       "POST /api/films/:film/footage": {}, "PATCH /api/films/:film/footage/:clip": {}, [`POST ${UNIT}/footage`]: {}, [`PATCH ${UNIT}/footage/:clip`]: {},
       [`PUT ${UNIT}/pins/:pin`]: { "$.source.series": "another episode of the channel, pinned: joined", "$.source.episode": "as its series: joined" },
       [`POST ${UNIT}/pins/:pin/renew`]: {}, [`DELETE ${UNIT}/pins/:pin`]: {},
+      ...Object.fromEntries(["PUT cut", "POST cut/assemble", "POST cut/frame", "POST cut/render", "DELETE cut/render", "POST cut/accept", "POST cut/undo", "POST cut/redo"].map((route) => [route.replace(" ", ` ${UNIT}/`), {}])),
       [`PUT ${FILM_UNIT}/manifest`]: {}, [`PUT ${FILM_UNIT}/control`]: {}, [`PUT ${FILM_UNIT}/cut`]: {}, [`POST ${FILM_UNIT}/cut/assemble`]: {}, [`POST ${FILM_UNIT}/cut/frame`]: {}, [`POST ${FILM_UNIT}/cut/render`]: {}, [`POST ${FILM_UNIT}/cut/accept`]: {}, [`POST ${FILM_UNIT}/cut/undo`]: {}, [`POST ${FILM_UNIT}/cut/redo`]: {}, "DELETE /api/films/:film/render": {},
       "POST /api/styles": { "$.project": "the channel or the film a style is kept from: joined", "$.series": "its series or scene: joined" },
       "POST /api/style/:project/:series": {}, "PUT /api/style/:project/:series/params/:param": {}, "PUT /api/style/:project/:series/brief": {}, "POST /api/style/:project/:series/renew": {},

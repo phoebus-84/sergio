@@ -34,10 +34,10 @@ import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import {
   EPISODES_CONTAINER, EPISODE_SPEC_PATH, SCENES_CONTAINER, SELF, SERIES_CONTAINER, SHOTS_CONTAINER, episodePath, isLevelName, projectKind,
 } from "@studio/contracts/src/layout.mjs";
-import { SECTION_RECORDS_DIR, SECTIONS_DIR } from "@studio/contracts/src/engine-records.mjs";
+import { CUT_LOCK_PATH, SECTION_RECORDS_DIR, SECTIONS_DIR } from "@studio/contracts/src/engine-records.mjs";
 import { PINS_DIR } from "@studio/contracts/src/source-pins.mjs";
 import { readSections, type SectionState } from "@studio/episode";
-import { cutPath, filmUnit, readCut, revisionOf, sceneUnit, shotUnit, unitKey, type UnitRef } from "@studio/film";
+import { CUT_RECORD_PATH, cutPath, filmUnit, readCut, revisionOf, sceneUnit, shotUnit, unitKey, type UnitRef } from "@studio/film";
 import { createEvent, type EventBus, type EventChannel, type EventSubscriber, type GatewayEvent } from "./bus.js";
 import type { EventPublisher } from "./publisher.js";
 
@@ -48,6 +48,8 @@ const posix = (path: string): string => (sep === "/" ? path : path.split(sep).jo
 
 /** What of an episode its sections are drawn from, or are. */
 const OF_SECTIONS = [`${SECTIONS_DIR}/`, `${SECTION_RECORDS_DIR}/`, "artifacts/", "assets/", `${PINS_DIR}/`, EPISODE_SPEC_PATH];
+/** What of `artifacts/` is the cut's, which no section is drawn from: each edit writes all three. */
+const OF_THE_CUT = new Set<string>([CUT_TIMELINE_PATH, CUT_RECORD_PATH, CUT_LOCK_PATH]);
 /** How long after one is seen being made its episode is read again: whoever makes it may be killed, and no file says so. */
 const STILL_RENDERING_MS = 30_000;
 
@@ -222,7 +224,7 @@ export class ProductionWatch implements EventSubscriber {
     const { root, bus } = this.options;
     try {
       const ref = unitAt(root, folder);
-      if (!ref || projectKind(root, ref.channel) !== "film") return;
+      if (!ref) return;
       if (cutPath(root, ref) !== join(root, ...folder.split("/"), ...CUT_TIMELINE_PATH.split("/"))) return;
       // The revision the cut's status says: none when it is not one a cut can
       // have (a fraction, below 1, a word), and then no event, whose schema
@@ -251,7 +253,8 @@ export class ProductionWatch implements EventSubscriber {
       return;
     }
     const own = posix(relative(root, dir));
-    if (!path.startsWith(`${own}/`) || !OF_SECTIONS.some((of) => path.slice(own.length + 1).startsWith(of))) return;
+    const file = path.slice(own.length + 1);
+    if (!path.startsWith(`${own}/`) || OF_THE_CUT.has(file) || !OF_SECTIONS.some((of) => file.startsWith(of))) return;
     this.readSectionsOf(ref, dir);
   }
 

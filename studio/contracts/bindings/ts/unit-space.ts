@@ -48,6 +48,11 @@ export interface Stray {
   path: string;
 }
 
+export interface SectionFile {
+  unit: SpaceKey;
+  path: string;
+}
+
 export interface UnitSpace {
   unit: SpaceKey;
   level: SpaceLevel;
@@ -112,8 +117,12 @@ export interface UnitSpace {
   sections: {
     files: number;
     bytes: number;
-    /** How many of them the episode's cut cites, which then has no picture for those until each is rendered again. Null when it is not known: this version of Sergio does not read which an episode's cut cites. */
+    /** How many of them their episode's cut cites, which freeing space keeps unless a person asks for them too. Null when it is not known: a cut that is there cannot be read (`unread`). */
     citedByCut: number | null;
+    /** Those files, in order. */
+    cited: SectionFile[];
+    /** The episodes whose cut is there and cannot be read: which of their files it cites is not known, and each is taken as cited. */
+    unread: SpaceKey[];
     again: Again;
   };
   /** The whole lists of what the agent's turns touched and could not record (`journal/turns/`). Never freed. */
@@ -130,7 +139,7 @@ export interface UnitSpace {
     oldest: string | null;
     again: Again;
   };
-  /** What the engine keeps beside the files and `bytes` does not count, whether or not there is any. */
+  /** What the engine keeps beside the files and `bytes` does not count, whether or not there is any; `cutPieces` of an episode only once its cut has been rendered (ADR-0116). */
   notMeasured: NotMeasured[];
   /** What is in the folders measured and is not the engine's. */
   strays: Stray[];
@@ -153,8 +162,10 @@ export interface SpaceFreeRequest {
   proxies?: boolean;
   /** True: what is measured of the channel's or the film's files goes, posters, sheets and the drawings of sounds, for all its units. Each is made again when the file is shown. */
   mediaMeasures?: boolean;
-  /** True: every file the episode's sections were rendered to goes. One put there by hand, or written over since, stays, and is among `strays`. The record of what each was made from stays, and says that it was freed. Each is made again by rendering its section; until then a cut that cites one has no picture for it. */
+  /** True: the files the episodes' sections were rendered to go, but for those a cut cites, and all of an episode whose cut cannot be read, which stay and are said (`kept`). One put there by hand, or written over since, stays, and is among `strays`. The record of what each was made from stays, and says that it was freed. Each is made again by rendering its section. */
   sections?: boolean;
+  /** True, with `sections`: those a cut cites go too, and those of an episode whose cut cannot be read. Until each is rendered again a cut that cites one has no picture for it. */
+  citedSections?: boolean;
 }
 
 export interface Spared {
@@ -186,6 +197,7 @@ export interface SpaceFreed {
     proxies: boolean;
     mediaMeasures: boolean;
     sections: boolean;
+    citedSections: boolean;
   };
   /** All that went, or would. */
   bytes: number;
@@ -227,10 +239,27 @@ export interface SpaceFreed {
   } | null;
   /** Null when they were not asked to go. */
   sections: {
+    /** How many went, or would. */
     files: number;
     bytes: number;
-    /** How many of them the episode's cut cites, which then has no picture for those until each is rendered again. Null when it is not known: this version of Sergio does not read which an episode's cut cites. */
+    /** Those that stay for a cut, and what they take: none with `citedSections`. */
+    kept: {
+    files: number;
+    bytes: number;
+    /** In order. */
+    each: ({
+    unit: SpaceKey;
+    path: string;
+    /** `cited`: a clip of its episode's cut cites it, one turned off included. `unread`: that cut is there and cannot be read, so each file of the episode is taken as cited. */
+    why: "cited" | "unread";
+  })[];
+  };
+    /** How many of those that went their episode's cut cites, which has no picture for them until each is rendered again: none without `citedSections`. Null when it is not known: some are of an episode whose cut cannot be read. */
     citedByCut: number | null;
+    /** Those that went and are cited, in order. */
+    cited: SectionFile[];
+    /** The episodes whose cut is there and cannot be read: which of their files it cites is not known, and each is taken as cited. */
+    unread: SpaceKey[];
     again: Again;
   } | null;
   /** That it cannot be undone. */

@@ -1,13 +1,15 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { dirname, join } from "node:path";
 import { validateEpisodeSections } from "@studio/contracts/src/episode-sections.mjs";
 import { validateProductionAnswer } from "@studio/contracts/src/production-answers.mjs";
 import { decideSpec, specEpisode } from "@studio/episode/testing";
 import { runHostedTool } from "../mcp/host.js";
 import { recordDenials } from "../cli/code-denials.mjs";
 import { blockedEdit } from "../src/producer-guard.js";
+import { registerKeptTools } from "../src/kept-tools.js";
 import { inTurn } from "../src/in-turn.js";
 import { withRunContext } from "../src/run-context.js";
 import { registerSectionTools } from "../src/section-tools.js";
@@ -131,7 +133,7 @@ describe("pva_render_sections", () => {
 });
 
 it("no tool puts, or takes away, a file in what is kept of an episode's renders, nor among the records", async () => {
-  for (const folder of [...["segments", "video", "audio", "loudness", "stills"].flatMap((kind) => [`.cache/remotion/${kind}`, `.cache/remotion-sections/${kind}`]), ".cut/sections"]) {
+  for (const folder of [...["segments", "video", "audio", "loudness", "stills"].flatMap((kind) => [`.cache/remotion/${kind}`, `.cache/remotion-sections/${kind}`]), ".cut/sections", ".cut/pieces", ".cache/media/cut-pieces", ".cache/media/cut-journal", ".cut/scratch"]) {
     const [entry, fresh] = [`${folder}/${"a".repeat(64)}.mp4`, `${folder}/${"b".repeat(64)}.mp4`];
     mkdirSync(join(dir(), folder), { recursive: true });
     writeFileSync(join(dir(), entry), "drawn");
@@ -142,12 +144,39 @@ it("no tool puts, or takes away, a file in what is kept of an episode's renders,
   }
 });
 
+it("what freeing the sections leaves for the episode's cut is said by name, what it takes from it when that is asked, and that a cut cannot be read", async () => {
+  const kept = new Map<string, any>();
+  registerKeptTools({ registerTool: (tool: { name: string }) => kept.set(tool.name, tool) } as never);
+  const put = (name: string, content: string) => { mkdirSync(dirname(join(dir(), name)), { recursive: true }); writeFileSync(join(dir(), name), content); };
+  for (const id of ["poem", "after-poem"]) {
+    put(`output/sections/${id}.mp4`, id);
+    const hash = createHash("sha256").update(id).digest("hex");
+    put(`.cut/sections/${id}~${hash.slice(0, 16)}.json`, JSON.stringify({ kind: "SectionRender", section: id, file: { bytes: id.length, hash: `sha256:${hash}` } }));
+  }
+  const said = async (more = {}) => [await kept.get("pva_kept_versions").execute("1", REF), await kept.get("pva_plan_free_space").execute("1", { ...REF, sections: true, ...more })].map(({ content }) => content[0].text as string);
+  for (const text of await said()) expect(text).toMatch(/sections: 2 files \([^)]*\)\. /);
+  put("artifacts/cut.json", JSON.stringify({ tracks: [{ clips: [{ source: { path: "output/sections/poem.mp4" } }] }] }));
+  let [space, plan] = await said();
+  expect(space).toMatch(/sections: 2 files \([^)]*\), 1 of them cited by a cut, which freeing space leaves unless a person asks for them too: output\/sections\/poem\.mp4\. /);
+  expect(plan).toMatch(/sections: 1 file \([^)]*\)\. [^\n]*\n- 1 stays \([^)]*\), unless a person asks for them too:\n  - a cut cites output\/sections\/poem\.mp4\n/);
+  [, plan] = await said({ citedSections: true });
+  expect(plan).toMatch(/sections: 2 files \([^)]*\), 1 of them cited by a cut, which has no picture for it until each is rendered again: output\/sections\/poem\.mp4\. /);
+  expect(plan).not.toMatch(/unless a person asks/);
+  expect((await run("pva_episode_sections")).content[0].text).toMatch(/poem.*output\/sections\/poem\.mp4, in the episode's cut/);
+  put("artifacts/cut.json", "{");
+  [space, plan] = await said();
+  expect(space).toMatch(/sections: 2 files \([^)]*\); its cut cannot be read, so all of its sections are left as if it cited each\. /);
+  expect(plan).toMatch(/sections: 0 files [^\n]*\n- 2 stay \([^)]*\), unless a person asks for them too:\n  - its cut cannot be read, so each of its sections is taken as cited: output\/sections\/after-poem\.mp4, output\/sections\/poem\.mp4\n/);
+});
+
 it("what a section's file was made from is off the producer's own edit tools", () => {
   const library = "/work/library";
-  expect(recordDenials(library)).toContain("Edit(//work/library/**/.cut/sections/**)");
+  expect(recordDenials(library)).toEqual(expect.arrayContaining(["Edit(//work/library/**/.cut/**)", "Edit(//work/library/**/artifacts/cut.json.lock)"]));
   for (const name of ["poem~0123456789abcdef.json", "poem~attempt.json"]) {
-    expect(blockedEdit({ toolName: "write", path: join(dir(), ".cut", "sections", name), cwd: root, library: root })).toMatch(/only the engine writes there\. pva_render_sections/);
+    expect(blockedEdit({ toolName: "write", path: join(dir(), ".cut", "sections", name), cwd: root, library: root })).toMatch(/only the engine writes there\. .*pva_render_sections/);
   }
+  for (const name of [".cut/pieces/a.mp4", ".cache/media/cut-pieces/a.mp4", ".cache/media/cut-journal/a.json", ".cut/render.lease.json", ".cut/history/index.json", "artifacts/cut.json.lock"]) expect(blockedEdit({ toolName: "write", path: join(dir(), name), cwd: root, library: root }), name).toMatch(/only the engine writes there/);
+  expect(blockedEdit({ toolName: "write", path: join(dir(), "artifacts", "cut.json"), cwd: root, library: root })).toBeNull();
   for (const cache of ["remotion", "remotion-sections"]) {
     expect(recordDenials(library)).toContain(`Edit(//work/library/**/.cache/${cache}/**)`);
     expect(blockedEdit({ toolName: "write", path: join(dir(), ".cache", cache, "video", "a.mp4"), cwd: root, library: root })).toMatch(/only the engine writes there/);
