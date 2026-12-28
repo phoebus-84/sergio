@@ -337,6 +337,12 @@ describe("a cast", () => {
       expect(() => castSeen(root, { channel: "tide", series: "010.shore" })).toThrow(/"010\.shore" must be lowercase/);
     });
 
+    it("asks nothing of the film's cast while its own cannot be read", async () => {
+      put("tide/scenes/010-shore/cast.yaml", "roles: [");
+      put("tide/cast.yaml", "roles: [");
+      expect((await cast(AT.scene)).problems.map(({ at }) => at)).toEqual([AT_SCENE]);
+    });
+
     it("is cut at one ceiling for both casts, said where the first left out is", async () => {
       castRole(root, SCENE, { role: "keeper", character: "lessons/fox" });
       await start({ roles: 1 });

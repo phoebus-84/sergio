@@ -353,6 +353,14 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
+**(the number is given at the merge)** (ADR-0120, #429) has a film's scene answer with the cast its shots are filmed with. `CastMember` of
+`character-answers.schema.json` gains a required `castAt`, the level whose `cast.yaml` gives the role: a scene has its own
+roles, and those of its film that it does not cast itself. `exists` of a `CastRead` is whether the level asked has a
+`cast.yaml` of its own: a scene can have roles with `exists: false`, where that meant that nobody was cast; it still does for a
+series and a film. **What breaks for a client**, the schemas being closed and the field required: a validator of 0.48.0 or
+before refuses every `CastRead` with a role in it, and one with it refuses those of an engine before it. A client that takes
+a scene's roles for the scene's own looks at `castAt`.
+
 **0.48.0** (ADR-0063, #308) has `GET /health` say which agent it speaks of. `HealthReport` gains a
 required `agent` (`HealthAgent`: `backend`, `label`; `null` when the gateway runs none), and each
 part (`ComponentHealth`) a required `askedAt`, when it last said what is told of it, or null: a
