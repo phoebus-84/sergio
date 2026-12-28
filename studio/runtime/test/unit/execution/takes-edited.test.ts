@@ -6,7 +6,7 @@ import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { FilesBusyError } from "@studio/contracts/src/file-locks.mjs";
+import { FilesBusyError, fileLocksAsked } from "@studio/contracts/src/file-locks.mjs";
 import { LibraryGone, askedThrough, atTheDoors, looks } from "@studio/contracts/src/doors.mjs";
 import { restoreFile, writeFiles } from "@studio/contracts/src/file-history.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
@@ -241,21 +241,30 @@ describe.each(UNITS)("a file of a take of %s that a person changed since", (_wha
     await s.attempt({ "a.md": "a 1", "b.md": "b 1" });
     await s.attempt({ "a.md": "a 2", "b.md": "b 2" });
     beside = s.root;
-    const saves: Promise<{ outcome: string }>[] = [];
+    const said: string[] = [];
+    const saves: Promise<void>[] = [];
     const history = { root: s.root, unit: ref, levelDir: s.dir, origin: "human" as const };
     /** Whether the lock of a file of the unit is there: its record names the file. */
     const isHeld = (path: string) => readdirSync(join(s.root, ".locks")).filter((name) => name !== "moves")
       .some((name) => { try { return readFileSync(join(s.root, ".locks", name), "utf-8").includes(`${unit}/${path}"`); } catch { return false; } });
+    /** Begin a save, and wait until it is answered or its lock is asked for: held then, or in the line for it. One that is refused at once is answered. */
+    const begin = async (words: string, how: { waitMs?: number } = {}) => {
+      const before = fileLocksAsked();
+      let isOver = false;
+      const save = writeFiles({ ...history, ...how }, [{ path: "b.md", content: Buffer.from(words) }]).then(({ outcome }) => { said.push(outcome); }).finally(() => { isOver = true; });
+      saves.push(save);
+      while (!isOver && fileLocksAsked() === before) await new Promise((resolve) => setImmediate(resolve));
+    };
     // The first file is in place, and the second is held: kept, and about to be replaced.
+    // It stays there until the one save has its answer and the other is in the line.
     moves.when = () => {
-      if (saves.length === 0 && s.says("a.md") === "a 1" && isHeld("b.md")) {
-        saves.push(writeFiles({ ...history, waitMs: 0 }, [{ path: "b.md", content: Buffer.from("told busy") }]), writeFiles(history, [{ path: "b.md", content: Buffer.from("waited") }]));
-      }
-      return false;
+      if (saves.length > 0 || s.says("a.md") !== "a 1" || !isHeld("b.md")) return false;
+      return begin("told busy", { waitMs: 0 }).then(() => begin("waited")).then(() => { said.push("the selection goes on"); });
     };
     moves.left = 1;
     expect((await s.select(1)).status).toBe("selected");
-    expect((await Promise.all(saves)).map(({ outcome }) => outcome)).toEqual(["busy", "written"]);
+    await Promise.all(saves);
+    expect(said).toEqual(["busy", "the selection goes on", "written"]);
     // The save that waited is of the file as the selection left it.
     expect([s.says("b.md"), s.everHeld("b.md").includes("b 1")]).toEqual(["waited", true]);
   });
