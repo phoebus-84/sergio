@@ -101,10 +101,13 @@ export async function auditCutRender(file: string, result: RenderCutResult, leve
     blocking = held.map((f) => ({
       code: f.code,
       message: f.code === "loudness-off" && limited && f.part !== "silent"
-        ? `${f.message}: the limiter held the mix's peaks under the ceiling and the level came down with them, so tame the peaks in the mix or lower the ${level}'s loudness`
+        ? f.part === "integrated-and-true-peak"
+          ? `${f.message}: the mix's peaks do not let it reach this level under this ceiling, so tame the peaks in the mix or lower the ${level}'s loudness`
+          : `${f.message}: the limiter held the mix's peaks under the ceiling and the level came down with them, so tame the peaks in the mix or lower the ${level}'s loudness`
         : f.message,
     }));
-    if (reported.length > 0 && target) {
+    // The renderer measured the same sound and says it with why: once is enough.
+    if (reported.length > 0 && target && !result.warnings.some((w) => w.code === "true-peak-over")) {
       warnings.push(warning("true-peak-over",
         `the true peak is ${delivered.loudness?.truePeak} dBTP, over the ceiling of ${target.truePeak} dBTP; the level, ${delivered.loudness?.integrated} LUFS, is on its target`));
     }
