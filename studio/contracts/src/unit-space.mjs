@@ -40,6 +40,7 @@ import { appendLevelEvent, levelJournal } from "./level-journal.mjs";
 import { isWithin } from "./path-guard.mjs";
 import { recoveredFiles } from "./recovered.mjs";
 import { versionsNamed } from "./step-record.mjs";
+import { isCacheMarked } from "./cache-mark.mjs";
 import { isWriteTemporary } from "./write-temporary.mjs";
 
 /** What a person who names no rule asks: versions replaced over this many days ago, but the last few of each file. */
@@ -382,13 +383,15 @@ const strayOf = (unit, file) => ({ what: "sections", of: unit.key, path: path.re
  * The files the episodes' sections were rendered to: those whose bytes a
  * record names. Any other there, one written over since it was rendered
  * included, is someone's: it is left, and named. A folder that is a link is
- * none the engine writes in: nothing in it is counted, or goes. The records
+ * none the engine writes in: nothing in it is counted, or goes. Nor is a
+ * record believed that this engine may not have written (cache-mark.mjs). The records
  * stay: by them a file that was freed is said to have been.
  */
 const sectionsOf = async (scope) => {
   const all = { files: [], strays: [] };
   for (const unit of scope.units) {
     const records = await split("sections", unit.key, unit.dir, SECTION_RECORDS);
+    const own = records.files.length > 0 && await isCacheMarked(unit.dir);
     const there = await filesUnder(unit.dir, ...SECTIONS).catch((error) => {
       if (error instanceof EngineFolderRefused) return [];
       throw error;
@@ -398,7 +401,7 @@ const sectionsOf = async (scope) => {
       const id = path.basename(one.file, ".mp4");
       const isOne = path.dirname(one.file) === path.join(unit.dir, ...SECTIONS) && one.file.endsWith(".mp4");
       const identity = isOne ? await identityOf(one.file) : null;
-      if (identity !== null && await isRendered(one, id, records.files)) all.files.push({ ...one, unit: unit.key, dir: unit.dir, path: strayOf(unit, one.file).path, identity });
+      if (identity !== null && own && await isRendered(one, id, records.files)) all.files.push({ ...one, unit: unit.key, dir: unit.dir, path: strayOf(unit, one.file).path, identity });
       else all.strays.push(strayOf(unit, one.file));
     }
   }

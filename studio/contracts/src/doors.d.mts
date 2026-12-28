@@ -25,7 +25,7 @@ export declare function askForPerson(look: GuardedLibrary, asked: string, real: 
 /** What each of `files` is, whoever asks: the engine's record or a person's file, by any name that leads to it, what makes a film, what says what a unit is, a render a golden reference names, a cut the engine keeps a record of; null for any other. */
 export declare function heldFiles(root: string, files: readonly string[]): Promise<(Guarded | "film-manifest" | "unit-manifest" | "kept-cut" | null)[]>;
 /** Throw (DoorRefused) when what is being served may not change the file at `real`. */
-export declare function askTheDoors(asked: string, real: string, options?: { own?: Guarded; quiet?: boolean; gone?: boolean; only?: boolean; tells?: boolean; brings?: boolean }): void;
+export declare function askTheDoors(asked: string, real: string, options?: { own?: Guarded; quiet?: boolean; gone?: boolean; only?: boolean; tells?: boolean; brings?: boolean; /** It is a file that is written, and no folder. */ file?: boolean }): void;
 /** Why the agent may not make what is not there yet at `real`, beside its being a guarded name: what makes a channel a film, or a person's file where a link leads to nothing yet; null when it may. */
 export declare function refusedToMake(look: GuardedLibrary, real: string): string | null;
 /** Throw (DoorRefused) when the entry at `entry`, asked as `asked`, is a cut that the engine keeps a record or a history of, or the folder it is in: the agent takes none away, nor puts another in its place. */

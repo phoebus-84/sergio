@@ -27,6 +27,7 @@ import { lstatSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, w
 import { hostname } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { drawingCodeHash, EditTimelineSchema, NoBrowserError, type EditTimeline } from "@av/remotion-composer";
+import { isCacheMarked, markCache } from "@studio/contracts/src/cache-mark.mjs";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { citedInCut } from "@studio/contracts/src/cited-by-cut.mjs";
 import { SECTION_RECORDS_DIR, SECTIONS_DIR, SECTIONS_HELD, sectionsHold } from "@studio/contracts/src/engine-records.mjs";
@@ -38,7 +39,7 @@ import { newStepId, placeOutputs, whereUnitIs, withStaging, type ChangeBy } from
 import type { BuildOptions } from "./edit-timeline-builder.js";
 import { decideEditTimeline, requireRenderable, TimelineBuildError, type EpisodeRenderOptions, type TimelineDecision } from "./episode-render.js";
 import { hashAsItReads } from "./file-hash.js";
-import { renderCacheOf } from "./render-cache.js";
+import { renderCacheOf, requireSameCache } from "./render-cache.js";
 import { defaultRenderConcurrency, renderBrowsers, renderSegmentFrames } from "./render-concurrency.js";
 import { isSpecDriven, loadEpisode, sharedRootsOf } from "./series-compile.js";
 import { openStretchDrawer, wrongPicture, type DrawOptions } from "./section-draw.js";
@@ -323,7 +324,9 @@ export async function readSections(dir: string, options: Pick<BuildOptions, "epi
     linked = said(error);
     return null;
   });
-  const [folder, records] = [await own(FOLDER), await own(RECORDS)];
+  const [folder, kept] = [await own(FOLDER), await own(RECORDS)];
+  // Records this engine may not have written say nothing: of each file it is then not known what it was made from.
+  const records = kept !== null && await isCacheMarked(dir) ? kept : null;
   const refused: Found | null = linked === null ? null : { file: { wrong: linked }, record: null, otherRecord: false, attempt: null };
   const lookAt = async (id: string): Promise<Found> => refused ?? look(folder, records, id)
     .catch((error: NodeJS.ErrnoException) => ({ file: { wrong: `its file cannot be looked at (${error.code ?? "it was refused"})` }, record: null, otherRecord: false, attempt: null }));
@@ -441,6 +444,8 @@ export async function renderSections(dir: string, options: RenderSectionsOptions
     if (due.length === 0) return result;
     // Asked only of what is to be drawn: sections that are current are answered whatever holds a new one.
     result.warnings.push(...requireRenderable(dir, options, now.decision));
+    // What is kept there from before it was guarded goes first, and the records with it: none of it was believed above.
+    await markCache(root, dir);
 
     const by: By = { origin: options.by?.origin ?? "agent", run: options.by?.correlationId ?? newStepId() };
     const env = options.env ?? process.env;
@@ -498,6 +503,9 @@ export async function renderSections(dir: string, options: RenderSectionsOptions
             await note([{ name: attemptName(id), temporary: stage("attempt.json", attempt) }]);
             const made = join(staging, "section.mp4");
             await drawer.draw(part, made, join(staging, `draw-${parts.indexOf(part)}`), (p) => options.onProgress?.((before + p * part.duration) / total, id), signal);
+            // The render's is read too: what is there by a link is not the render's.
+            requireSameCache(dir, "sections");
+            if (renderCache !== null) requireSameCache(dir);
             const wrong = await wrongPicture(made, timeline, part);
             if (wrong) throw new Error(`what was drawn is not the section: ${wrong}`);
             // Drawn from the files the timeline names, as they were read: one changed meanwhile may be in it or not.

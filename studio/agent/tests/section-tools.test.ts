@@ -1,8 +1,11 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
+import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { CACHE_MARK_PATH, isCacheMarked, markCache } from "@studio/contracts/src/cache-mark.mjs";
+import { moveFolder, putCopy, putFile, putMade } from "@studio/contracts/src/guarded-write.mjs";
 import { validateEpisodeSections } from "@studio/contracts/src/episode-sections.mjs";
 import { validateProductionAnswer } from "@studio/contracts/src/production-answers.mjs";
 import { decideSpec, specEpisode } from "@studio/episode/testing";
@@ -144,10 +147,52 @@ it("no tool puts, or takes away, a file in what is kept of an episode's renders,
   }
 });
 
+it("no tool brings, writes over or takes away the mark that says what is kept is the engine's, nor another lock", async () => {
+  const [mark, bare] = [join(dir(), CACHE_MARK_PATH), join(root, "sample", "series", "poetry", "episodes", "evening")];
+  await markCache(root, dir());
+  mkdirSync(join(bare, "bag"), { recursive: true });
+  writeFileSync(join(bare, "bag", "render-cache.json"), readFileSync(mark));
+  writeFileSync(join(bare, "mine.json"), readFileSync(mark));
+  const agent = <T,>(work: () => T) => askedThrough({ by: "agent", entry: "a tool" }, () => atTheDoors(root, work));
+  for (const [unit, path] of [[dir(), mark], [bare, join(bare, CACHE_MARK_PATH)]] as const) {
+    const before = readFileSync(mark, "utf-8");
+    await expect(putInUnit(root, unit, [{ path, content: "{}" }], { by: { origin: "agent" }, rescue: false }), path).rejects.toThrow(/engine/);
+    await expect(agent(() => putFile(path, "{}")), path).rejects.toMatchObject({ code: "ENGINE_RECORD", details: { record: "locks" } });
+    await expect(agent(() => putCopy(join(bare, "mine.json"), path)), path).rejects.toMatchObject({ code: "ENGINE_RECORD" });
+    expect(readFileSync(mark, "utf-8")).toBe(before);
+  }
+  await expect(agent(() => moveFolder(join(bare, "bag"), join(bare, ".locks"), ["render-cache.json"]))).rejects.toMatchObject({ code: "ENGINE_RECORD" });
+  await expect(putInUnit(root, dir(), [{ path: join(dir(), "mine.txt"), content: "x" }], { by: { origin: "agent" }, remove: [CACHE_MARK_PATH], rescue: false })).rejects.toThrow(/engine/);
+  expect([await isCacheMarked(dir()), await isCacheMarked(bare)]).toEqual([true, false]);
+});
+
+it("no tool puts a file where a render keeps its folders", async () => {
+  for (const place of [".cache", ".cache/remotion", ".cache/remotion-sections"]) {
+    await expect(putInUnit(root, dir(), [{ path: join(dir(), place), content: "x" }], { by: { origin: "agent" }, rescue: false }), place).rejects.toThrow(/engine/);
+    await expect(askedThrough({ by: "agent", entry: "a tool" }, () => atTheDoors(root, () => putFile(join(dir(), place), "x"))), place).rejects.toMatchObject({ code: "ENGINE_RECORD", details: { record: "render-cache" } });
+  }
+  // Nor by a file or a folder made beside, or moved, that brings one.
+  const agent = <T,>(work: () => T) => askedThrough({ by: "agent", entry: "a tool" }, () => atTheDoors(root, work));
+  const refused = { code: "ENGINE_RECORD", details: { record: "render-cache" } };
+  for (const name of ["remotion", "remotion-sections"]) {
+    mkdirSync(join(dir(), "bag"), { recursive: true });
+    writeFileSync(join(dir(), "bag", name), "x");
+    writeFileSync(join(dir(), "made.txt"), "x");
+    await expect(agent(() => moveFolder(join(dir(), "bag"), join(dir(), ".cache"), [name])), name).rejects.toMatchObject(refused);
+    await expect(agent(() => putMade(join(dir(), "bag"), join(dir(), ".cache"))), name).rejects.toMatchObject(refused);
+    await expect(agent(() => putMade(join(dir(), "made.txt"), join(dir(), ".cache", name), { fresh: true })), name).rejects.toMatchObject(refused);
+    expect(existsSync(join(dir(), ".cache"))).toBe(false);
+    rmSync(join(dir(), "bag"), { recursive: true });
+  }
+  await agent(() => putFile(join(dir(), ".cache", "remotion", "notes.txt"), "x"));
+  expect(readFileSync(join(dir(), ".cache", "remotion", "notes.txt"), "utf-8")).toBe("x");
+});
+
 it("what freeing the sections leaves for the episode's cut is said by name, what it takes from it when that is asked, and that a cut cannot be read", async () => {
   const kept = new Map<string, any>();
   registerKeptTools({ registerTool: (tool: { name: string }) => kept.set(tool.name, tool) } as never);
   const put = (name: string, content: string) => { mkdirSync(dirname(join(dir(), name)), { recursive: true }); writeFileSync(join(dir(), name), content); };
+  await markCache(root, dir()); // the records of an episode that is not marked name no file (ADR-0117)
   for (const id of ["poem", "after-poem"]) {
     put(`output/sections/${id}.mp4`, id);
     const hash = createHash("sha256").update(id).digest("hex");
@@ -180,6 +225,11 @@ it("what a section's file was made from is off the producer's own edit tools", (
   for (const cache of ["remotion", "remotion-sections"]) {
     expect(recordDenials(library)).toContain(`Edit(//work/library/**/.cache/${cache}/**)`);
     expect(blockedEdit({ toolName: "write", path: join(dir(), ".cache", cache, "video", "a.mp4"), cwd: root, library: root })).toMatch(/only the engine writes there/);
+  }
+  expect(recordDenials(library)).toContain("Edit(//work/library/**/.locks/**)");
+  // A name a disk may take for one of theirs is one, as at the engine's own doors.
+  for (const names of [[".locks", "render-cache.json"], [".locks", "deeper", "a.lock"], [".Locks", "render-cache.json"], [".locks.", "a"], [".cut", "sections.", "a.json"], [".CACHE", "Remotion", "video", "a.mp4"], [".cut.", "render.lease.json"], ["artifacts.", "cut.json.lock"], [".cache", "Media ", "cut-pieces", "a.mp4"]]) {
+    for (const toolName of ["write", "edit"]) expect(blockedEdit({ toolName, path: join(dir(), ...names), cwd: root, library: root }), names.join("/")).toMatch(/only the engine writes there/);
   }
   expect(blockedEdit({ toolName: "write", path: join(dir(), "output", "notes.md"), cwd: root, library: root })).toBeNull();
   expect(readFileSync(join(dir(), "episode-spec.json"), "utf-8")).toContain("poetry-short");

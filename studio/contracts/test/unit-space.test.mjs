@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import { AT_ONCE } from "../src/disk-gate.mjs";
 import { deleteFile, restoreFile, writeFiles } from "../src/file-history.mjs";
+import { markCache } from "../src/cache-mark.mjs";
 import { sectionsHold } from "../src/engine-records.mjs";
 import { withLibraryLocks, withNameHeld } from "../src/file-locks.mjs";
 import { listRevisions, noLongerKept } from "../src/file-revisions.mjs";
@@ -142,8 +143,9 @@ test("a film's space is its own with its scenes' and its shots'; a shot's is its
   held("UnitSpace", await sourceSpace(at.root, "lessons", "harbour"));
 });
 
-/** A section's file, and the record that names its bytes, as the engine writes one. */
-async function rendered(at, id, bytes, { named = bytes, section = id } = {}) {
+/** A section's file, and the record that names its bytes, as the engine writes one, in an episode it has marked (cache-mark.mjs). */
+async function rendered(at, id, bytes, { named = bytes, section = id, marked = true } = {}) {
+  if (marked) await markCache(at.root, at.dirOf(EPISODE));
   await at.put(EPISODE, `output/sections/${id}.mp4`, bytes);
   const hash = createHash("sha256").update(named).digest("hex");
   await at.put(EPISODE, `.cut/sections/${id}~${hash.slice(0, 16)}.json`, JSON.stringify({ apiVersion: "studio.video/v1alpha1", kind: "SectionRender", section, file: { path: `output/sections/${id}.mp4`, bytes: named.length, hash: `sha256:${hash}` } }));
@@ -293,6 +295,15 @@ test("a file at a section's name whose bytes no record names is a person's: it i
   assert.deepEqual([freed.sections.files, freed.sections.bytes, namedIn(freed)], [1, 8, strays]);
   assert.deepEqual((await readdir(path.join(at.dirOf(EPISODE), "output/sections"))).sort(), ["cat.mp4", "cup.mp4", "dog.mp4", "half.mp4"]);
   assert.equal(await readFile(path.join(at.dirOf(EPISODE), "output/sections/cup.mp4"), "utf-8"), "a person's cut of it");
+});
+
+test("a record that is there from before the engine marked the episode names no file: it stays, and is named", async (t) => {
+  const at = await library(t);
+  await rendered(at, "opening", "someone's own", { marked: false });
+  const planned = await at.plan(EPISODE, { sections: true });
+  assert.deepEqual([planned.sections.files, planned.strays.map(({ path: name }) => name)], [0, ["output/sections/opening.mp4"]]);
+  await at.free(EPISODE, { sections: true });
+  assert.equal(await readFile(path.join(at.dirOf(EPISODE), "output/sections/opening.mp4"), "utf-8"), "someone's own");
 });
 
 test("a file written over between the count and the drop stays, and the drop's answer names it", async (t) => {

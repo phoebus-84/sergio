@@ -324,9 +324,9 @@ export async function materialize(
   for (const { path: relative } of put) await askPlace(episodeDir, relative);
   // One that is gone already is in nobody's way.
   for (const relative of remove) if (await lstat(insideToWrite(episodeDir, relative)).catch(() => null)) await askPlace(episodeDir, relative);
-  // The doors too: the agent puts nothing in the place of a cut that the engine keeps a record of.
+  // The doors too: the agent puts nothing in the place of a cut that the engine keeps a record of, nor a file where a render keeps its folders.
   const asked = await Promise.all([...put.map((o) => o.path), ...remove].map(async (relative, i) => ({ file: insideToWrite(episodeDir, relative), entry: await entryPathOf(insideToWrite(episodeDir, relative)), brings: i < put.length })));
-  await inOneGo(root, () => asked.forEach(({ file, entry, brings }) => { askTheDoors(file, entry, { gone: true, only: true, tells: true, brings }); }));
+  await inOneGo(root, () => asked.forEach(({ file, entry, brings }) => { askTheDoors(file, entry, { gone: true, only: true, tells: true, brings, file: brings }); }));
   for (const { path: relative, sha256 } of put) await edits.around(relative, sha256, () => undefined);
   for (const relative of remove) await edits.around(relative, null, () => undefined);
 

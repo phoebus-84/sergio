@@ -16,7 +16,7 @@ import { temporaryFor } from "./write-temporary.mjs";
 import { CUT_PIECES_DIR, engineRecordAt, engineRecordIn, foldName, guardedName } from "./engine-records.mjs";
 import { askForPerson } from "./doors.mjs";
 import { namedBy, standing } from "./named-renders.mjs";
-import { changedNames, guardedAt, guardedNames, isPersons, keptThroughLinks, madeAt, refuseWhileUnknown } from "./guarded-names.mjs";
+import { cacheWaysIn, changedNames, guardedAt, guardedNames, isInCacheWay, isPersons, keptThroughLinks, madeAt, refuseWhileUnknown } from "./guarded-names.mjs";
 
 /**
  * A path with every symbolic link in it resolved, whether or not it is there
@@ -174,8 +174,26 @@ export async function rendersNamedIn(series, folds) {
   return namedBy(texts, folds);
 }
 
+/** What is no folder and no link at `names` below the folder at `dir`, or on the way there, by its names: compared as the widest of the disks does. Null when nothing is. */
+async function fileBelow(dir, names) {
+  const at = [];
+  for (const name of names) {
+    const entries = await fs.readdir(path.join(dir, ...at), { withFileTypes: true }).catch((error) => {
+      if (error.code === "ENOENT" || error.code === "ENOTDIR") return [];
+      throw error;
+    });
+    const all = entries.filter((entry) => guardedName(entry.name) === guardedName(name));
+    const file = all.find((entry) => !entry.isDirectory() && !entry.isSymbolicLink());
+    if (file) return [...at, file.name];
+    const folder = all.find((entry) => entry.isDirectory());
+    if (!folder) return null;
+    at.push(folder.name);
+  }
+  return null;
+}
+
 /** The record a change would touch by a name of the library that a link is on the way to; null when none. */
-async function recordThroughLinks({ root, names = {}, tree, to, origin, persons = false, own, real: asked }, target, named) {
+async function recordThroughLinks({ root, names = {}, tree, folder = false, to, origin, persons = false, own, real: asked }, target, named) {
   const real = asked ?? await realPathOf(target);
   // A person's change waits for the projects it is of; the agent's for them all.
   const touches = origin === "human" ? [target, real, ...(to ? [to.target] : [])] : undefined;
@@ -184,6 +202,16 @@ async function recordThroughLinks({ root, names = {}, tree, to, origin, persons 
   /** The unit that reads the record there, as the library names it. */
   const reader = (name) => path.relative(library.root, name.level).split(path.sep).join("/");
   if (persons) askForPerson(library, target, real, own);
+  // A file where a render keeps its folders stops them: a person may have a use for the name, the agent has none.
+  const file = tree ? (to?.file ? await entryPathOf(to.target) : null) : folder ? null : real;
+  if (origin !== "human" && file !== null && isInCacheWay(library, file)) return { record: "render-cache", path: to?.named ?? named };
+  // And a folder brings one there with it: asked for by those names, whatever else it holds.
+  if (origin !== "human" && tree && to && !to.file) {
+    for (const way of cacheWaysIn(library, await entryPathOf(to.target))) {
+      const there = await fileBelow(target, way);
+      if (there !== null) return { record: "render-cache", path: [to.named, ...there].join("/") };
+    }
+  }
   if (!tree) {
     // What makes a film of a channel takes its episodes from where they are read, with what they keep elsewhere.
     const mark = madeAt(library, real)?.mark;
@@ -191,7 +219,7 @@ async function recordThroughLinks({ root, names = {}, tree, to, origin, persons 
     return hit ? { record: hit.record, path: named, reader: reader(hit) } : null;
   }
   const after = await (names.after ??= guardedNames(root, { taken: await entryPathOf(target), put: to ? await entryPathOf(to.target) : null }, library, { touches }));
-  const change = (await changedNames(library, after)).find(({ before, after: now, left }) => !isPersons((before ?? now).record)
+  const change = (await changedNames(library, after, { linkless: origin !== "human" })).find(({ before, after: now, left }) => !isPersons((before ?? now).record)
     // The link of a unit kept elsewhere is a person's to take away: nothing brings the unit back but their own hand.
     && !(left !== undefined && !to && origin === "human"));
   return change ? { record: (change.before ?? change.after).record, path: change.before ? named : to?.named ?? named, reader: reader(change.before ?? change.after) } : null;

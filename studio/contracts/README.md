@@ -353,6 +353,15 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
+**0.50.0** (ADR-0117) has what is kept of an episode's renders, and the records its sections are told by, believed only once an
+engine that keeps others out of them has emptied those folders and left its mark in the unit's `.locks/`. **No schema changes.** What the
+answers say does: until the first render of an episode by this engine, a section whose file is there is `stale`, for `record`, in
+`EpisodeSections`, and its file is among the `strays` of a `UnitSpace` and of a `SpaceFreed`, at the episode, its series and its
+channel, not in `sections`, and so not in its `cited` nor its `kept`: freeing space leaves it. In `src/`: `cache-mark.mjs`
+(`isCacheMarked`, `markCache`, `requireMarkable`), whose refusals are `RENDER_CACHE`, what is there could not all be taken away, and `ENGINE_FOLDER`,
+one of the folders is a link or a file; and the agent's doors refuse, as `render-cache`, a file where a render keeps its folders, and a
+unit that comes to have one of them through a link.
+
 **0.49.0** (ADR-0116) has a series' episode with a cut, as a film's units have: the same bodies and answers
 (`film-cut.schema.json`) at the episode's address, listed in `EPISODE_CUT_ROUTES` and `EPISODE_CUT_BODIES` (`src/film-cut.mjs`) beside
 the film's, which are as they were. `CutRendering` is the render in progress of an episode's cut. **What breaks for a client**, the schemas being closed, and
@@ -472,7 +481,8 @@ what each file was made from is recorded. A unit's
 space counts them, a `SpaceFreeRequest` takes `sections`, and a `space-freed` line may say them. **What breaks for a
 client**, the schemas being closed: a `UnitSpace`, a `SpaceFreed` and its `rule` have `sections`, required; a `Stray` and
 what was `skipped` may be of `sections`; the event stream has one kind more, and `EngineRecord` two values more: `render-cache` is what an episode's renders are made from without
-being drawn again, in its `.cache/remotion/` and `.cache/remotion-sections/`.
+being drawn again, in the `segments/`, `video/`, `audio/`, `loudness/` and `stills/` of its
+`.cache/remotion/` and `.cache/remotion-sections/`.
 
 **0.39.0** (ADR-0115) has what a person pays set by nothing the agent can write. A journal may have a `spend-carried` line
 (`SpendCarried`, `execution-event.schema.json`), what an older production's files said was spent, taken in once; and a

@@ -1171,7 +1171,9 @@ withdrawal (`reference`), anything in an episode's `reviews/references/`
 (`reference-snapshot`), the render and report a reference that is not
 withdrawn names (`reference-source`), anything in a `.revisions`
 (`revisions`), anything in a `.locks` (`locks`: the lock files of a unit's
-stages and of its spend ledger; the library's own hold the mark of each open
+stages and of its spend ledger, and the mark that what is kept of an episode's
+renders is the engine's, without which none of it is used and no section's record
+is believed, ADR-0117; the library's own hold the mark of each open
 turn too), anything in a `.making` (`staging`: what its tools at work are
 making, which no listing shows), anything in a unit's `.cache/turns`
 (`turns`: there while the agent's turn is, ADR-0090; so `.cache` itself is not
@@ -1184,7 +1186,9 @@ whoever renders it; anything in `.cut/scratch`, what that render lays out), anyt
 in an episode's `.cut/sections` (`sections`: what each file of its sections was
 made from), in the `segments`, `video`, `audio`, `loudness` or `stills`
 of its `.cache/remotion` or its `.cache/remotion-sections` and in a unit's `.cache/media/cut-pieces`, and `.cut/pieces` where they were before (`render-cache`: what its renders, and its cut's, are made from without being drawn again,
-ADR-0117, ADR-0116; the room it takes is had back by taking the folder away on the disk),
+ADR-0117, ADR-0116; no link is moved to one of an episode's, or on the way to one, and the agent makes no
+unit that has one, nor renames it, nor puts a file at `.cache`, `.cache/remotion` or
+`.cache/remotion-sections`, by itself or in a folder it moves; the room it takes is had back by taking the folder away on the disk),
 and anything in a project's `.cache/media` (`media-copies`: what is measured of
 its files, and their proxies, ADR-0111; a person drops either with
 `POST {unit}/space/free`, and a project's `.cache` that holds any is removed by
@@ -2147,7 +2151,8 @@ draws on the gateway's machine, at no cost. The file is the
 episode's as any other, in its history: one changed or put back by hand is told
 by its bytes, and is current only when they are what would be drawn. What each
 was made from is recorded in `.cut/sections/`, where no route of files writes
-(`403 ENGINE_RECORD`, `record: "sections"`). A person frees the files, and not the records, with the unit's
+(`403 ENGINE_RECORD`, `record: "sections"`). In an episode that no engine which keeps
+them so has rendered yet, they are not believed: a file is `stale`, for `record`. A person frees the files, and not the records, with the unit's
 space (`sections: true`): those whose bytes a record names. Which of them a clip
 of the episode's cut cites is said: here by `citedByCut` on each section and each
 of `leftOver` (true while its file is not there, too), and in a `UnitSpace` and a `SpaceFreed`, a dry
@@ -2481,7 +2486,7 @@ Uploads are multipart and capped on their own.
 | `FILE_BUSY` | 409 | A change of a file, or of a folder, another change holds, which did not come free, or was taken while it was changed; one whose turn in the library did not come; the agent's, when something in the library was moved since its request began: ask again; and the agent's, while a project of the library is on a disk that does not answer. `message` says which; `retryable`, and nothing changed but the files `details.written` names (an upload); `details.path` when a file's own route refuses |
 | `REVISION_DAMAGED` | 409 | A restore of a kept version whose bytes are no longer those that were kept (their hash is not its id's), with `details.path` and `details.id`; nothing changed (ADR-0088) |
 | `REVISION_NOT_KEPT` | 410 | A restore, or a read, of a version that is no longer kept: a person freed its space, `details.droppedAt`, or removed it by hand (null), with `details.path` and `details.id`; nothing changed (ADR-0094) |
-| `ENGINE_FOLDER` | 409 | One of the engine's own folders in the unit (`.making`, `.revisions`, `.requests`, `.cut`, `.cache/previews`), or the project's `.cache/media`, is a link, or a file: nothing was written, read or removed through it. Take it away and ask again (ADR-0088). For `.cache/media`, `GET {level}/media/*` and `GET {unit}/space` answer it, and it is taken away on the disk: no route of files writes there, for anyone (ADR-0111) |
+| `ENGINE_FOLDER` | 409 | One of the engine's own folders in the unit (`.making`, `.revisions`, `.requests`, `.cut`, `.cache/previews`), or the project's `.cache/media`, is a link, or a file: nothing was written, read or removed through it. Take it away and ask again (ADR-0088). For `.cache/media`, `GET {level}/media/*` and `GET {unit}/space` answer it, and it is taken away on the disk: no route of files writes there, for anyone (ADR-0111). A render of an episode or of its sections is refused by the same code for `.locks`, `.cut`, `.cache/remotion` and `.cache/remotion-sections`, and what is in them (ADR-0117): no route answers it for those, and a tool's run ends `failed` with the folder named in its `error` |
 | `REQUEST_KEY_MALFORMED` | 400 | An `Idempotency-Key` that is not one, on a route that takes it, with `details.header`; nothing was started (ADR-0103) |
 | `REQUEST_KEY_REUSED` | 422 | An `Idempotency-Key` sent before with another route or body, with `details.takenAt` when that request is over; nothing was started |
 | `REQUEST_KEY_AT_WORK` | 409 | An `Idempotency-Key` whose request is at work in another gateway on the library; `retryable`, with `Retry-After` |

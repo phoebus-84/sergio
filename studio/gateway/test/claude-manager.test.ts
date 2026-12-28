@@ -579,13 +579,13 @@ describe("what the agent runs with", () => {
     }
   });
 
-  it("denies the agent edits to Sergio's code, to research's records, to what the engine keeps of cuts and renders and to a unit's journal, which no settings file does for it", () => {
+  it("denies the agent edits to Sergio's code, to research's records, to what the engine keeps of cuts and renders, to its locks and to a unit's journal, which no settings file does for it", () => {
     // settingSources is empty, so the deny rules a studio folder's settings carry are not read here.
     const { manager } = make();
     const options = manager.sdkOptions(SLUG, "/tmp/state");
     const deny = (options.settings as { permissions: { deny: string[] } }).permissions.deny;
     const library = existsSync("/lib") ? realpathSync("/lib") : "/lib";
-    expect(deny).toEqual(["Edit(//repo/**)", ...["references/*.reference.json", "research/sources/*.json", ".revisions/references/**", ".cut/**", ".cache/media/**", "artifacts/cut.json.lock", "artifacts/cut-record.json", ".cache/remotion/**", ".cache/remotion-sections/**", "journal/events.jsonl"].map((record) => `Edit(/${library}/**/${record})`)]);
+    expect(deny).toEqual(["Edit(//repo/**)", ...["references/*.reference.json", "research/sources/*.json", ".revisions/references/**", ".cut/**", ".cache/media/**", "artifacts/cut.json.lock", "artifacts/cut-record.json", ".cache/remotion/**", ".cache/remotion-sections/**", ".locks/**", "journal/events.jsonl"].map((record) => `Edit(/${library}/**/${record})`)]);
   });
 
   it("gives the agent and its pva server the gateway's address and token", () => {

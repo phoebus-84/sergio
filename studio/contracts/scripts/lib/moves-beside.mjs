@@ -12,7 +12,12 @@ import { threads } from "../../src/look-threads.mjs";
 /** Whose moves are told of now: the threads are kept from one library to the next. */
 let now = null;
 
-/** Have the looks of this process answered here, beside moves of the library `root()`, told of only `when()`; `end` puts back what was. */
+/**
+ * Have the looks of this process answered here, beside moves of the library
+ * `root()`, told of only `when()`; `end` puts back what was. Where `when()`
+ * answers a promise, nothing is told of, and the question has its answer once
+ * that is settled: who asked it stays where it is until then.
+ */
 export function movesBeside(root) {
   const was = threads.begin;
   const moves = { left: 0, when: () => true, root, end: () => { threads.begin = was; now = null; } };
@@ -23,7 +28,9 @@ export function movesBeside(root) {
     return {
       ask: (question, done) => {
         calls += 1;
-        if (now?.left > 0 && now.when()) {
+        const when = now?.left > 0 && now.when();
+        if (when instanceof Promise) return void when.finally(() => done(null, answer(question))).catch(() => undefined);
+        if (when) {
           now.left -= 1;
           mkdirSync(join(now.root(), ".locks"), { recursive: true });
           appendFileSync(join(now.root(), ".locks/moves"), ".");

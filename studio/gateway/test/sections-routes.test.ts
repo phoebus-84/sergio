@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
 import { EPISODE_SECTIONS_ROUTES, validateEpisodeSections } from "@studio/contracts/src/episode-sections.mjs";
+import { markCache } from "@studio/contracts/src/cache-mark.mjs";
 import { SECTIONS_HELD, sectionsHold } from "@studio/contracts/src/engine-records.mjs";
 import { withNameHeld } from "@studio/contracts/src/file-locks.mjs";
 import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
@@ -184,6 +185,7 @@ describe("sections.changed", () => {
     changed(of("output/sections/poem.mp4"));
     expect(await heard(1)).toEqual({ unit: "sample/poetry/morning", sections: [{ id: "poem", state: "stale", rendering: false }] });
     const attempt = ".cut/sections/poem~attempt.json";
+    await markCache(root, dir()); // as a render does before it says that it began
     await withNameHeld(root, sectionsHold(realpathSync(dir())), async () => {
       put(attempt, JSON.stringify({ apiVersion: "studio.video/v1alpha1", kind: "SectionAttempt", section: "poem", startedAt: new Date().toISOString(), by: { origin: "agent", run: "r" }, pid: process.pid, host: "here", makes: "sha256:0", failed: null }));
       changed(of(attempt));

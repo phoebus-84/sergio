@@ -251,8 +251,10 @@ Of a film's units, at the same addresses, since 0.11.0:
   itself is read whole, whatever its bytes. A cut of a hundred thousand clips, each
   on a file of its own, makes what cites it slow to say, by seconds.
 - **Limits.** The agent's own edit and write in Claude Code and Pi are refused the
-  cut's record, its lock and what is kept beside it, and the unit's journal. Codex
-  takes no such rule, and no host's shell is held (ADR-0095).
+  cut's record, its lock and what is kept beside it, and the unit's journal. The Codex
+  that the gateway starts only reads the `.cut/` of its own unit, by its editor and by its
+  shell (ADR-0076); it is not kept off the record, the lock, `.cache/media/` or the
+  journal. No other host's shell is held (ADR-0095).
 - A file `output/<render>.journal-pending.json` that an earlier engine left is
   not read. The log names it at each render of its unit, the render's report has
   what it says, and an operator can remove it.

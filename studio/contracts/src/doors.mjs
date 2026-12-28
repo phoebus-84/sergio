@@ -28,7 +28,7 @@ import { UNCOUNTED, isCounted, movesRead, whichLibrary } from "./library-moves.m
 import { movedAt, movesOf, movingIn, whichFolder } from "./move-at-once.mjs";
 import { madeAtOnce, madeSoFar } from "./one-at-a-time.mjs";
 import { carryTouched, hasLedger } from "./older-spend.mjs";
-import { guardedAt, guardedNames, isPersons, keptThroughLinks, madeAt, refuseWhileUnknown } from "./guarded-names.mjs";
+import { guardedAt, guardedNames, isInCacheWay, isPersons, keptThroughLinks, madeAt, refuseWhileUnknown } from "./guarded-names.mjs";
 
 /** One for the process, however many copies of this module are loaded in it (built packages, and a test's own). */
 const shared = (globalThis[Symbol.for("@studio/contracts/doors")] ??= { here: new AsyncLocalStorage(), by: undefined, said: new Set() });
@@ -451,9 +451,10 @@ export async function heldFiles(root, files) {
  * link. `tells`: it is a file, or a folder, made or written at this place, and
  * nothing else; with `only`, that whoever writes it asks here again. `brings`:
  * whether it may say of older spend, where that is read (older-spend.mjs).
+ * `file`: it is a file that is written, and no folder.
  * `content`: what the file will hold, where it is known, null for one that goes.
  */
-export function askTheDoors(asked, real, { own, quiet = false, gone = false, only = false, alone = gone, tells = false, brings = !gone, content = gone ? null : undefined } = {}) {
+export function askTheDoors(asked, real, { own, quiet = false, gone = false, only = false, alone = gone, tells = false, brings = !gone, content = gone ? null : undefined, file = false } = {}) {
   const here = shared.here.getStore();
   const by = here?.by ?? shared.by;
   if (!here?.look) {
@@ -485,6 +486,7 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false, onl
   const name = byName(look, real);
   if (held(name)) throw refusal(name, named);
   for (const each of guardedAt(look, real)) if (held(each.record)) throw refusal(each.record, named);
+  if (file && by === "agent" && isInCacheWay(look, real)) throw refusal("render-cache", named);
   const made = madeAt(look, real);
   const why = by === "agent" ? whyNotMade(made) : null;
   if (why !== null) throw new DoorRefused("operator", `${named} ${why}`, { path: named });

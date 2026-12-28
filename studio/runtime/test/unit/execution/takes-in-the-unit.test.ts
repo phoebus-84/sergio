@@ -229,3 +229,19 @@ describe.each(UNITS.slice(0, 2))("a selection that could not be finished, in %s"
     }
   });
 });
+
+describe("a file of a take at the name where a render keeps its folders (ADR-0117)", () => {
+  it("is refused to the agent before any other file of the take is replaced; a person puts it there", async () => {
+    const [, ref, unit] = UNITS[0]!;
+    const FIRST = ".a.md"; // put in place before the other, by its name
+    const s = await studio(ref, unit);
+    await s.attempt({ [FIRST]: "take 1", ".cache/remotion": "a file" });
+    await s.attempt({ [FIRST]: "take 2" });
+    const as = (by: "agent" | "human") => askedThrough({ by, entry: "a test" }, () => atTheDoors(s.root, () => s.select(1, by === "agent" ? "agent" : "operator")));
+    const refused = await as("agent").then((value) => JSON.stringify(value), (error: Error) => error.message);
+    expect(refused).toMatch(/\.cache\/remotion/);
+    expect([s.says(FIRST), s.says(".cache/remotion")]).toEqual(["take 2", null]);
+    expect((await as("human")).status).toBe("selected");
+    expect([s.says(FIRST), s.says(".cache/remotion")]).toEqual(["take 1", "a file"]);
+  });
+});

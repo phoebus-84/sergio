@@ -210,3 +210,98 @@ test("what is written counts for a move where it is settings, a cut's record, a 
   for (const place of counts) assert.equal(says(place), false, JSON.stringify(place));
   for (const place of nothing) assert.equal(says(place), true, JSON.stringify(place));
 });
+
+test("a link that goes through a folder that is not there leads where it would once that folder is made", async (t) => {
+  const { root, put, link } = library(t);
+  put(`${e}/notes.md`);
+  put("c/far/lines.jsonl");
+  link("c/second", "far");
+  link(`${e}/journal`, join(root, "c/gone") + "/../second");
+  assert.deepEqual(records(guardedAt(await guardedNames(root), join(root, "c/far/events.jsonl"))), ["journal"]);
+});
+
+test("no link is put on the way to what is kept of a render, whatever it leads to; one that is there may be taken away", async (t) => {
+  const { root, put, link } = library(t);
+  put(`${e}/notes.md`);
+  put("f/film.yaml");
+  put("f/scenes/010/shots/a/shot.yaml");
+  mkdirSync(join(root, "c/empty"));
+  put("c/full/segments/a.mp4");
+  const units = [e, "f", "f/scenes/010", "f/scenes/010/shots/a"];
+  for (const [what, to] of [["an empty folder", join(root, "c/empty")], ["a folder that holds some", join(root, "c/full")], ["nothing", join(root, "c/not/there")], ["a file", join(root, "c/full/segments/a.mp4")]]) {
+    link("c/aside", to);
+    link("c/bringing/remotion", to);
+    link("c/deeper/remotion/video", to);
+    for (const unit of units) {
+      for (const at of [".cache", ".cache/remotion", ".cache/remotion-sections", ".cache/remotion/segments", ".cache/remotion-sections/stills"]) {
+        assert.ok((await changed(root, "c/aside", `${unit}/${at}`)).includes("render-cache"), `${what} at ${unit}/${at}`);
+      }
+      // Nor by a folder that has one in it.
+      for (const from of ["c/bringing", "c/deeper"]) assert.ok((await changed(root, from, `${unit}/.cache`)).includes("render-cache"), `${what} in ${from} at ${unit}`);
+      // What is beside is anyone's.
+      for (const at of [".cache/other", "notes-of-mine", "output/remotion"]) assert.deepEqual(await changed(root, "c/aside", `${unit}/${at}`), [], `${what} at ${unit}/${at}`);
+    }
+    for (const at of ["c/aside", "c/bringing", "c/deeper"]) rmSync(join(root, at), { recursive: true });
+  }
+  // Where a unit's cache is a link already, no other is put behind it.
+  link("c/aside", join(root, "c/empty"));
+  mkdirSync(join(root, "c/cached"));
+  link(`${e}/.cache`, join(root, "c/cached"));
+  assert.deepEqual([...new Set(await changed(root, "c/aside", "c/cached/remotion"))], ["render-cache"]);
+  // It may be taken away, and its unit moved whole with it.
+  assert.deepEqual(await changed(root, `${e}/.cache`), []);
+  assert.deepEqual(await changed(root, e, "c/series/s/episodes/new"), []);
+  assert.deepEqual(await changed(root, `${e}/.cache`, "c/elsewhere"), []);
+  // So is one kept elsewhere, by the link that leads to it, with a cache of its own.
+  put("c/kept/notes.md");
+  mkdirSync(join(root, "c/kept/.cache/remotion/segments"), { recursive: true });
+  link("c/one", join(root, "c/kept"));
+  assert.deepEqual(await changed(root, "c/one", "c/series/s/episodes/another"), []);
+});
+
+test("a unit put where a link leads has a cache that is a link, and is a person's to put there", async (t) => {
+  const { root, put, link } = library(t);
+  put("c/empty/notes.md");
+  put("c/aside/notes.md");
+  link("c/aside/.cache/remotion", join(root, "c/empty"));
+  // The unit is a link to a folder that is not there yet: what is moved there is read as the unit, and holds none of its names.
+  link("c/series/s/episodes/far", join(root, "c/kept"));
+  assert.deepEqual(await changed(root, "c/aside", "c/kept"), []);
+  assert.deepEqual(await changed(root, "c/aside", "c/series/s/episodes/near"), []);
+  const linkless = async (from, to) => records((await changedNames(await guardedNames(root), await guardedNames(root, op(root, from, to)), { linkless: true })).map((one) => one.before ?? one.after));
+  for (const to of ["c/kept", "c/series/s/episodes/near", "c/series/s2/episodes/near"]) assert.ok((await linkless("c/aside", to)).includes("render-cache"), to);
+  assert.deepEqual(await linkless("c/aside", "c/beside"), []);
+  // Nor as a unit that is a link to it.
+  link("c/to-aside", join(root, "c/aside"));
+  assert.ok((await linkless("c/to-aside", "c/series/s/episodes/by-link")).includes("render-cache"));
+  assert.deepEqual(await changed(root, "c/to-aside", "c/series/s/episodes/by-link"), []);
+  // What is so already stops no other move, nor one in that unit.
+  put("c/series/s/episodes/near/a.md");
+  link("c/series/s/episodes/near/.cache", join(root, "c/empty"));
+  assert.deepEqual(await linkless("c/series/s/episodes/near/a.md", "c/series/s/episodes/near/b.md"), []);
+  assert.deepEqual(await linkless("c/aside", "c/beside"), []);
+  assert.ok((await linkless("c/series/s/episodes/near", "c/series/s/episodes/renamed")).includes("render-cache"));
+  assert.ok((await linkless("c/series/s", "c/series/t")).includes("render-cache"));
+});
+
+// Of each link: that it is read, and what is where it leads.
+test("a cache that is a link, or has them, is asked of the disk a few times for each unit, however many there are", async (t) => {
+  const questions = async (units, of) => {
+    const { root, put, link } = library(t);
+    for (let i = 0; i < units; i += 1) {
+      const unit = `c/series/s/episodes/e${i}`;
+      put(`${unit}/journal/events.jsonl`);
+      of({ root, put, link, unit, i });
+    }
+    return (await guardedNames(root)).asked();
+  };
+  const KINDS = ["segments", "video", "audio", "loudness", "stills"];
+  const kinds = ({ root, put, link, unit, i }) => KINDS.forEach((kind) => { put(`c/kept/${i}/${kind}/a`); link(`${unit}/.cache/remotion/${kind}`, join(root, `c/kept/${i}/${kind}`)); });
+  const whole = ({ root, put, link, unit, i }) => { KINDS.forEach((kind) => put(`c/kept/${i}/remotion/${kind}/a`)); link(`${unit}/.cache`, join(root, `c/kept/${i}`)); };
+  for (const [what, of, most] of [["the cache", whole, 9], ["each of the five", kinds, 16]]) {
+    const [ten, forty] = [await questions(10, of), await questions(40, of)];
+    assert.ok(forty <= 40 * most, `${what}: ${forty} questions for 40 units, not ${40 * most} at most`);
+    // As many for each, and none for the others there are.
+    assert.ok(forty - ten <= 3 * ten + 10, `${what}: ${ten} for 10, ${forty} for 40`);
+  }
+});

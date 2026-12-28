@@ -567,6 +567,21 @@ it("draws nothing into a cache that is a link, wherever it leads", async () => {
   }
 });
 
+it("puts no section in place when a folder of either cache became a link while it was drawn, and says which", async () => {
+  editSpec(dir(), (spec) => { spec.data.holdSeconds += 1; });
+  mkdirSync(at(".cache", "remotion"), { recursive: true });
+  mkdirSync(at("elsewhere"));
+  const before = [readFileSync(file("cat")), readFileSync(record("cat"))];
+  for (const place of [".cache/remotion-sections/segments", ".cache/remotion/segments"]) {
+    const fake = fakeSegments(() => { rmSync(at(place), { recursive: true, force: true }); symlinkSync(at("elsewhere"), at(place), "junction"); });
+    expect((await render({ sections: ["cat"] }, fake)).failed).toEqual([{ id: "cat", message: expect.stringMatching(new RegExp(`^${place} became a link, or a file, while it was drawn`)) }]);
+    rmSync(at(place));
+    expect([readFileSync(file("cat")), readFileSync(record("cat"))]).toEqual(before);
+    expect(await one("cat")).toMatchObject({ state: "failed" });
+  }
+  expect(await render({ sections: ["cat"] })).toMatchObject({ rendered: [{ id: "cat" }], failed: [] });
+});
+
 it("keeps what it draws in a cache of the sections' own, and nothing in the render's", async () => {
   put(at(".cache", "remotion", "segments", `${"a".repeat(64)}.mp4`), "the render's");
   const before = filesBelow(at(".cache", "remotion"));
