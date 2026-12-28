@@ -1721,10 +1721,16 @@ by a client with `validateReviewThread` from
 |---|---|
 | `GET …/episodes/:episode/reviews` | `ReviewThreadList`: `{ threads }`, the unit's threads and those written where threads went before layout 2, each once. A file of `reviews/` that is not a thread is not listed |
 | `GET …/reviews/:threadId` | `ReviewThread`; `404 THREAD_NOT_FOUND` for none by that id, `500 INTERNAL` for a file that is there and is not a thread |
-| `POST …/reviews` | `{ anchor, body? }` · `201` `ReviewThread`, with one message `open` when there is a body; a unit that is not there is refused 404 (ADR-0079) and nothing is made |
+| `POST …/reviews` | `{ anchor, body? }` · `201` `ReviewThread`, with one message `open` when there is a body; a unit that is not there, or is removed meanwhile, is refused 404 (ADR-0079) and nothing is made |
 | `POST …/reviews/:threadId/messages` | `{ body, status?, agentStatus? }` · `201` `ReviewMessageAdded`: `{ thread, message }`. An `author` in the body is taken and ignored |
 | `PATCH …/reviews/:threadId/messages/:messageId` | `{ status?, agentStatus?, body? }` · `ReviewThread`; `404 MESSAGE_NOT_FOUND`; `403 NOT_THE_AUTHOR` for a `body` sent with another credential than its author's: nothing of the request is made |
 | `PATCH …/reviews/:threadId/resolve` | `ReviewThread`, every message `resolved` |
+
+Each change of a thread is made on the thread the one before it left: of
+several sent at once none is lost, and a reply is in the thread's order as its
+answer has it. An event is sent for what the thread holds. That holds in one
+gateway: two gateways on one library do not wait for each other, and may still
+write over one another's change of a thread.
 
 A message is of whoever's credential sent it: `operator`, a person, with the
 operator's key; `pi`, the agent, with the gateway's token. A client that has
@@ -1734,12 +1740,43 @@ agent, nor does a thread it opens. The words of a message are changed with its a
 keeps the author it was stored with. The thread's file is a
 person's to change, move or delete by the file routes (`403 operator` for the
 agent's credential); a unit renamed or deleted whole takes its threads with it.
-No stage makes one, nor any other person's file or record of the engine's: a
-completion that names one among its `outputs` fails with the reason, and one in a
-folder it names is left out of the take. A take chosen or replaced leaves such a
+No stage makes one, nor any other person's file or record of the engine's, nor
+what says what a unit is (`film.yaml`, `scene.yaml`, `shot.yaml`,
+`episode.json`, `episode.yaml`, `.workspace/metadata.json`) or its
+`pipeline.yaml`, nor `.workspace/contract.json` and `reviews/threads.jsonl`,
+wherever the unit is kept (a link its owner made, ADR-0097). One that is itself a
+link to a file of another project does not protect that file: a stage of that
+project may replace or remove it. A completion that names one among its `outputs`
+fails with the reason, and one in a folder it names is left out of the take. A take chosen or replaced leaves such a
 file as it is, and the outcome's `reason` says which. A render that a golden
 reference names is put back with its take as any file of it, and is not taken away
-for a take that does not have it.
+for a take that does not have it. A unit's cut (`artifacts/cut.json`) that the engine
+keeps a record of is not taken away for another take either; the take that has one
+puts it back when a person asks, what was changed of it kept, and when the agent does
+the selection is refused before any file is replaced (ADR-0116). A take that could not be put in place answers
+`blocked`: its `reason` names what is in the way, of which attempt the files in
+place are, and which take is still selected; it says to select it again only
+where that alone can finish it. So does the `reason` of a completion beside a take
+a person chose, when that take could not be put back.
+
+What somebody changed of a take's file is in no take. Before a selection, a
+completion or the claim of a rerun lets it be replaced or removed, it is kept in the
+unit's file history as the file routes keep what they replace: the journal says it
+(`file-changed`, with the id in `previous`; `kept` at a claim, when the file is not
+changed yet), and the outcome's `reason` names the file and the id, which `POST
+…/revisions/restore` takes. Where it cannot be kept the file is not touched, and
+the answer says so. Three things this does not do:
+
+- **An edit made while a stage is performed is lost** when the performer writes
+  that file: nothing of the engine's is there then. The completion answers
+  `completed`, with no reason, and nothing was kept.
+- What a performer wrote before it claimed the stage reads as an edit: the claim
+  keeps it and names it. The completion does not, when the attempt has it.
+- So does what a failed attempt left. Each next claim keeps it whole, and says it
+  "had been changed since its take was made", though nobody edited it: two files
+  and two failed attempts are four copies. A render is copied in full each time
+  where the disk cannot share a copy's blocks. The stage's retry limit bounds it,
+  and a person frees the space as that of any kept version.
 
 A thread is `{ id, anchor, episodeSlug, messages, createdAt, updatedAt }`:
 `anchor` is a string, `<kind>/<target>` (`render/<file>`, `script/scene-3`,
