@@ -14,7 +14,7 @@
 
 import { isUtf8 } from "node:buffer";
 import {
-  CastError, CastNotWritten, DAMAGED, RECORD_WRITTEN_MOST, castingOwners, findCharacterBy, isReleased, judgeRole, ownerDir, ownerLabel, ownersAsked, recast, stateOfTree, treeOf, withoutRole, writeCast,
+  CastError, CastNotWritten, DAMAGED, RECORD_WRITTEN_MOST, castingOwners, findCharacterBy, isReleased, judgeRole, ownerDir, ownerLabel, ownersAsked, recast, stateOfTree, treeOf, withoutRole, writeCast, writeOut, RecordNotRead,
   type CastAsRead, type CastBy, type CastRoleInput, type FoundCharacter, type Owner, type Production, type ReleaseState, type ResolvedRole, type StoredCharacter,
 } from "@studio/cast";
 import type {
@@ -322,7 +322,7 @@ const unknownFor = (level: HeldLevel, path: string, look: Parameters<HeldLevel["
 type FilesRead = { state: ReleaseState } | { unknown: string };
 
 /** What there is in the place of a production's cast.yaml, and what is wrong with it: of one that is damaged, both. */
-interface CastFile { stored: CastAsRead; problem: ReadProblem | null }
+interface CastFile { stored: CastAsRead; problem: ReadProblem | null; /** About how long it is, written out. */ written?: number }
 
 /** `whole`: as it is to be written again, with its metadata. */
 async function castFile(level: HeldLevel, whole = false): Promise<CastFile> {
@@ -340,7 +340,7 @@ async function castFile(level: HeldLevel, whole = false): Promise<CastFile> {
   if (said.written > RECORD_WRITTEN_MOST) return notUsed(level.problem("too-large", CAST_MANIFEST, `${CAST_MANIFEST} says more, written out, than a record may`), { revision });
   const { cast, problems } = said;
   if (!cast) return notUsed(level.problem("invalid", CAST_MANIFEST, `the cast cannot be read: ${problems.map((p) => `${p.path} ${p.message}`).slice(0, 4).join("; ")}`), { revision, problems });
-  return { stored: { cast, exists: true, problems, revision }, problem: isUtf8(text.bytes) ? null : level.problem("unreadable", CAST_MANIFEST, DAMAGED) };
+  return { written: said.written, stored: { cast, exists: true, problems, revision }, problem: isUtf8(text.bytes) ? null : level.problem("unreadable", CAST_MANIFEST, DAMAGED) };
 }
 
 /** Who plays what in a series or a film: CastRead. Null at a channel, which has no cast. */
@@ -382,6 +382,17 @@ export class CastMoved extends Error {
   }
 }
 
+/** The text of a cast, written out apart from this process's other work. */
+async function textApart(cast: CastManifest, options: Parameters<typeof writeOut>[1]): Promise<string | null> {
+  try {
+    return await writeOut(cast, options);
+  } catch (error) {
+    if (!(error instanceof RecordNotRead) || error.why === "failed") throw error;
+    if (error.why === "time" || error.why === "memory") throw new CastError("the cast was not written: its metadata takes too long, or too much memory, to be written out. Make it plainer by hand", "too-large");
+    throw new CastError("the cast was not written: the engine was busy with other records, and its turn did not come in time. Try again", "FILE_BUSY");
+  }
+}
+
 /** What a person asks of a role: to give it, or, with no `give`, to take it out. */
 export interface RoleAsked { role: string; expectedRevision: string | null; give?: Omit<CastRoleInput, "role"> }
 
@@ -398,7 +409,7 @@ export async function changeRole(root: string, asked: CastingLevel, { role, expe
   const own = castingOwners(production)[0]!;
   const level = await reading.level(levelOf(root, own), folderOf(root, own));
 
-  const { stored, problem } = await castFile(level, true);
+  const { stored, problem, written = 0 } = await castFile(level, true);
   if (problem && stored.revision === null) throw new CastNotRead(problem);
   if (stored.revision !== expectedRevision) throw new CastMoved(stored.revision);
   if (problem && problem.code !== "invalid") throw new CastNotRead(problem);
@@ -418,7 +429,7 @@ export async function changeRole(root: string, asked: CastingLevel, { role, expe
 
   let revision: string;
   try {
-    revision = await writeCast(root, production, stored, next.cast, by, { throughLinks: false });
+    revision = await writeCast(root, production, stored, next.cast, by, { throughLinks: false, textOf: (cast) => textApart(cast, { length: written, waitMs: reading.ceilings.waiting, signal }) });
   } catch (error) {
     if (!(error instanceof CastNotWritten)) throw error;
     if (error.refusal.outcome === "stale") throw new CastMoved(error.refusal.stale.currentRevision);

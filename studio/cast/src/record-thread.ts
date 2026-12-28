@@ -10,10 +10,10 @@
 // ---------------------------------------------------------------------------
 
 import { parentPort } from "node:worker_threads";
-import { castFrom } from "./casting.js";
+import { castFrom, castText } from "./casting.js";
 import { characterFrom, type Problem } from "./characters.js";
 import { MergesTooMany, parseLinear } from "./linear-yaml.js";
-import { PROBLEMS_SAID, WRITTEN_MOST, type RecordAsked, type RecordSaid } from "./record-reader.js";
+import { PROBLEMS_SAID, WRITTEN_MOST, type CastToWrite, type CastWritten, type RecordAsked, type RecordSaid } from "./record-reader.js";
 import { writtenLength } from "./written-length.js";
 
 const cut = (text: string): string => (text.length > 500 ? `${text.slice(0, 500)}…` : text);
@@ -44,8 +44,13 @@ function read({ kind, id, text, whole = false }: RecordAsked): RecordSaid {
   return { kind, manifest: said, problems: [], written };
 }
 
-parentPort?.on("message", (asked: RecordAsked) => {
+parentPort?.on("message", (asked: RecordAsked | CastToWrite) => {
   const began = performance.now();
+  if (asked.kind === "write") {
+    const said: CastWritten = { text: castText(asked.cast) };
+    parentPort!.postMessage({ said, took: performance.now() - began });
+    return;
+  }
   let said: RecordSaid;
   try {
     said = read(asked);

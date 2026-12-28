@@ -45,7 +45,10 @@ to the characters and the releases there are.
    written.
 6. **What is not a cast is left as it is.** Nothing is written over a `cast.yaml` that cannot be read as
    one, or over one with a byte that is not UTF-8, which would be lost; nor, for a person, where the file is a
-   link. What a cast says beside its roles, its note and its metadata, stays.
+   link. What a cast says beside its roles, its note and its metadata, stays. One that would be longer than a
+   cast that is read (256 KB), or is nested too deep to be written out, is refused before anything is written,
+   whoever casts. For a person the text is written out by the thread that reads records, since a few thousand anchors
+   take seconds.
 7. **A level whose folder is a link its owner made is cast in as any**, by a person as by the agent: the
    file routes write there, and it is a level (ADR-0097). So one series can have two names. Of two changes
    at once, one by each name, made on one revision, one is made and the other refused 409. The journal is the
@@ -64,6 +67,10 @@ to the characters and the releases there are.
 - An application moves a role to v2 and back in one request each, and shows what changed since it read.
 - A client that writes `cast.yaml` with the gateway's token is refused, 403 `operator`.
 - `castRole` and `uncastRole` of `@studio/cast` answer a promise, and `inCast` is gone.
+- A bare id is the nearest owner's: sent for a role that holds the channel's character, it gives it to the series' own
+  of the same id once there is one. A role that held another owner's and was given to this level's is brought back by an undo or an
+  earlier version.
+- `!!binary`, `!!set` and whole numbers past 2^53 in the metadata are not kept as they were written.
 - The comments a person wrote in a `cast.yaml` are lost when a role is cast, as they were. The text
   that had them is among the file's versions.
 - A role whose release was removed from the disk can be cast to it, as with the tool: the answer says

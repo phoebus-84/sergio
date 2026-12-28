@@ -1945,7 +1945,7 @@ cast of a channel; `404 not-a-film` for the places of one. A change of a role (`
 written: `400 BAD_REQUEST`, `bad-slug` and `other-owner`; `403 OPERATOR_REQUIRED`; `404 no-role` for one to take out that is not
 there; `409 CONFLICT` when the cast moved on, with `details.currentRevision`, and `FILE_BUSY`; `422
 no-character`, `no-form`, `form-needed` (several forms and no default) and `no-release`; `422 invalid-cast` for a
-`cast.yaml` that is not one; `422 not-read` for a `cast.yaml` or a character that is a link, or a record
+`cast.yaml` that is not one; `422 too-large` for a cast that would be over 256 KB, or whose metadata cannot be written out; `422 not-read` for a `cast.yaml` or a character that is a link, or a record
 that could not be read, or a `cast.yaml` with a byte that is not UTF-8, with why in `details.problem`.
 
 ### What a level's research holds (authenticated)

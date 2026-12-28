@@ -3,18 +3,29 @@
 // tool casts with; what is replaced is kept, and put back by the revisions'
 // route. And cast.yaml by the file routes: a person's, refused to the agent.
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { castRole, createCharacter, releaseForm, updateCharacter, type Owner } from "@studio/cast";
+import { castRole, createCharacter, releaseForm, updateCharacter, type NotReadWhy, type Owner } from "@studio/cast";
 import { validateCharacterAnswer, type CharacterAnswer } from "@studio/contracts/src/character-answers.mjs";
 import { revisionOf } from "@studio/contracts/src/file-history.mjs";
 import type { CastMember, CastRead } from "@studio/contracts/bindings/ts/character-answers.ts";
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
+
+/** Why the thread that writes a cast out gives it up, when a test has it do so; and how many it was asked. */
+const writing = vi.hoisted(() => ({ fails: null as NotReadWhy | null, asked: 0 }));
+vi.mock("@studio/cast", async (original) => {
+  const real = await original<typeof import("@studio/cast")>();
+  return { ...real, writeOut: async (...args: Parameters<typeof real.writeOut>) => {
+    writing.asked += 1;
+    if (writing.fails) throw new real.RecordNotRead(writing.fails);
+    return real.writeOut(...args);
+  } };
+});
 
 type Who = "agent" | "person";
 type Method = "GET" | "POST" | "PUT" | "DELETE";
@@ -205,6 +216,9 @@ describe("a change of a cast", () => {
       expect(host).toMatchObject({ character, found: { at: { level: owner } } });
       expect(await give("host", { character: host!.character, release: "v2", expectedRevision: revision }, level)).toMatchObject({ character, found: { at: { level: owner } }, pinned: { release: "v2" } });
     }
+    // A path that begins as this level's names another level's: a scene's is none the film sees.
+    createCharacter(root, ["tide", "shore"], { id: "fox", name: "Shore's fox" });
+    expect(await refused("PUT", `${FILM}/cast/guest`, { character: "tide/shore/fox", expectedRevision: (await read(FILM)).revision })).toMatchObject({ status: 400, error: "other-owner" });
     // Another role is not given to it: that is said, with what to send.
     const { revision } = await read();
     const answer = await refused("PUT", `${SERIES}/cast/guest`, { character: "tide/fox", expectedRevision: revision });
@@ -219,6 +233,17 @@ describe("a change of a cast", () => {
     put(file, `${text(file)}note: of the first season\nmetadata:\n  season: 1\n  tags: [a, b]\n`);
     await give("guest", { character: "fox", expectedRevision: (await read()).revision });
     expect(text(file)).toMatch(/note: of the first season\nmetadata:\n  season: 1\n  tags:\n    - a\n    - b\n/);
+  });
+
+  it("keeps the metadata of a cast that was slow to be read, and so is remembered as GET shows it", async () => {
+    await give("guide", { character: "fox", expectedRevision: null });
+    const file = "lessons/series/physics/cast.yaml";
+    // Its anchors take its reader over the 50 ms from which what came of a text is remembered.
+    put(file, `${text(file)}metadata:\n  season: 1\n${Array.from({ length: 2000 }, (_, i) => `  k${i}: &k${i} {}\n`).join("")}`);
+    const { revision } = await read();
+    await read();
+    await give("guest", { character: "fox", expectedRevision: revision });
+    expect(text(file)).toMatch(/metadata:\n  season: 1\n  k0: \{\}\n/);
   });
 
   it("takes a role out, and answers that nobody has it", async () => {
@@ -345,6 +370,51 @@ describe("a cast that cannot be changed is left as it is", () => {
     expect([roles.length, problems.map(({ code, path }) => [code, path])]).toEqual([1, [["unreadable", "cast.yaml"]]]);
     expect(await refused("PUT", `${SERIES}/cast/guest`, { ...body, expectedRevision: revision })).toMatchObject(notRead("cast.yaml", "unreadable"));
     expect(await refused("DELETE", `${SERIES}/cast/guide?expectedRevision=${revision}`)).toMatchObject(notRead("cast.yaml", "unreadable"));
+  });
+
+  const HEAD = "apiVersion: studio.video/v1alpha1\nkind: Cast\nroles:\n  - role: guide\n    character: fox\nmetadata:\n";
+  it.each([
+    ["whose text would be longer than one that is read", `  tags: [${Array(60_000).fill("1").join(",")}]\n`, /would be \d+ bytes, over the 262144 a cast is read to/],
+    ["that indented would be longer, though it is short", `  a: ${"{b: ".repeat(600)}1${"}".repeat(600)}\n`, /would be \d+ bytes|nested too deep/],
+  ])("one %s, by its metadata", async (_what, metadata, why) => {
+    put(file, HEAD + metadata);
+    const { revision, roles } = await read();
+    expect(roles).toHaveLength(1);
+    for (const [method, url, change] of [["PUT", `${SERIES}/cast/guest`, { ...body, expectedRevision: revision }], ["DELETE", `${SERIES}/cast/guide?expectedRevision=${revision}`, undefined]] as const) {
+      const answer = await refused(method, url, change);
+      expect([answer.status, answer.error]).toEqual([422, "too-large"]);
+      expect(answer.message).toMatch(why);
+    }
+  });
+
+  it("one nested deeper than it can be written out is refused, with why", async () => {
+    put(file, `${HEAD}  a: ${"{b: ".repeat(1100)}1${"}".repeat(1100)}\n`);
+    const { revision } = await read();
+    const answer = await refused("PUT", `${SERIES}/cast/guest`, { ...body, expectedRevision: revision });
+    // How deep is too deep to be read, and to be written, is the machine's stack's to say.
+    expect([answer.status, answer.error, answer.message]).toEqual([422, expect.stringMatching(/^(too-large|invalid-cast)$/), expect.stringMatching(/nested too deep|cannot be read/)]);
+  });
+
+  it("one that the thread does not write out: its turn did not come, or it takes too long", async () => {
+    await give("guide", { ...body, expectedRevision: null });
+    const { revision } = await read();
+    const before = writing.asked;
+    try {
+      for (const [why, status, error] of [["busy", 409, "FILE_BUSY"], ["time", 422, "too-large"], ["memory", 422, "too-large"]] as const) {
+        writing.fails = why;
+        expect(await refused("PUT", `${SERIES}/cast/guest`, { ...body, expectedRevision: revision }), why).toMatchObject({ status, error });
+      }
+    } finally {
+      writing.fails = null;
+    }
+    expect(writing.asked).toBe(before + 3);
+  });
+
+  it("one whose metadata, with its aliases written out, says more than a record may: it is shown, and not changed", async () => {
+    put(file, `${HEAD}  a: &a "${"x".repeat(100_000)}"\n  b: [${Array(12).fill("*a").join(", ")}]\n`);
+    const { revision, roles, problems } = await read();
+    expect([roles.length, problems]).toEqual([1, []]);
+    expect(await refused("PUT", `${SERIES}/cast/guest`, { ...body, expectedRevision: revision })).toMatchObject(notRead("cast.yaml", "too-large"));
   });
 
   it("a series' character that was not read, before the channel's of the same id is taken for it", async () => {

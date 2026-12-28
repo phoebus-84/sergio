@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { castRole, createCharacter, readCast, releaseForm, uncastRole, updateCharacter, withoutRole, writeCast } from "../src/index.js";
+import { castRole, castText, createCharacter, readCast, releaseForm, uncastRole, updateCharacter, withoutRole, writeCast } from "../src/index.js";
 
 let scratch: string, root: string, outside: string;
 const owner = ["jokes"] as const;
@@ -79,4 +79,19 @@ it("a cast made a link since it was read is not written through it, where no lin
   expect(readFileSync(kept, "utf-8")).toBe(was);
   await writeCast(root, SERIES, read, next);
   expect(readFileSync(kept, "utf-8")).not.toBe(was);
+});
+
+it("a cast longer than one that is read, or nested too deep to be written out, is not written", async () => {
+  createCharacter(root, owner, CHARACTER);
+  const start = "apiVersion: studio.video/v1alpha1\nkind: Cast\nroles:\n  - role: sergeant\n    character: hale\nmetadata:\n";
+  for (const [metadata, why] of [[`  tags: [${Array(60_000).fill("1").join(",")}]\n`, /would be \d+ bytes, over the 262144/], [`  a: ${"{b: ".repeat(600)}1${"}".repeat(600)}\n`, /would be \d+ bytes|nested too deep/]] as const) {
+    writeFileSync(cast(), start + metadata);
+    await expect(castRole(root, SERIES, { role: "guest", character: "hale" })).rejects.toMatchObject({ code: "too-large", message: expect.stringMatching(why) });
+    await expect(uncastRole(root, SERIES, "sergeant")).rejects.toMatchObject({ code: "too-large" });
+    expect(readFileSync(cast(), "utf-8")).toBe(start + metadata);
+  }
+  const deep: Record<string, unknown> = {};
+  let at = deep;
+  for (let i = 0; i < 100_000; i += 1) at = at.b = {} as Record<string, unknown>;
+  expect(castText({ apiVersion: "studio.video/v1alpha1", kind: "Cast", roles: [], metadata: deep } as never)).toBeNull();
 });

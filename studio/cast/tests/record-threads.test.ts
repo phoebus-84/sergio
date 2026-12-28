@@ -275,3 +275,15 @@ it("a text whose merges copy more than a record may hold is not built, and says 
   for (const text of [merging(3000, 9000), merging(700, 400)]) expect(await read(text)).toMatchObject({ manifest: null, problems: [], written: Infinity });
   expect(await read(merging(20, 5))).toMatchObject({ manifest: { name: "Fox" }, problems: [] });
 });
+
+it("a cast is written out by a thread as the tools write it, and a long one's thread ends with it", async () => {
+  const { castText } = await import("../src/casting.js");
+  const shared = { b: [1, "two", null] };
+  const cast = (metadata: object) => ({ apiVersion: "studio.video/v1alpha1", kind: "Cast", roles: [{ role: "guide", character: "fox", note: "a: b # c" }], metadata }) as Parameters<Reader["writeOut"]>[0];
+  const small = cast({ one: shared, two: shared }), long = cast({ text: "x".repeat(100_000) });
+  expect(await reader.writeOut(small, { length: 100, waitMs: MS })).toBe(castText(small));
+  expect(await reader.writeOut(small, { length: 100, waitMs: MS })).toMatch(/one: &a1\n.*two: \*a1/s);
+  expect(threads.count.begun).toBe(1);
+  expect(await reader.writeOut(long, { length: 100_000, waitMs: MS })).toBe(castText(long));
+  await vi.waitFor(() => expect(threads.count).toEqual({ alive: 1, begun: 2 }), { timeout: MS });
+});

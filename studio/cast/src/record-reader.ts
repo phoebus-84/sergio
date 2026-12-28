@@ -37,6 +37,10 @@ export type RecordSaid =
   | { kind: "character"; manifest: CharacterManifest | null; problems: Problem[]; written: number }
   | { kind: "cast"; cast: CastManifest | null; problems: Problem[]; written: number };
 
+/** A cast to be written out as text, by a thread too: a few thousand anchors take their writer seconds. `text` null: it is nested too deep. */
+export interface CastToWrite { kind: "write"; cast: CastManifest }
+export interface CastWritten { text: string | null }
+
 export interface RecordOptions {
   /** The longest it may take to read. */
   ms: number;
@@ -157,15 +161,24 @@ class Line {
   }
 
   /** Read a record in a turn that was given. */
-  async read(asked: RecordAsked, ms: number, signal: AbortSignal | undefined): Promise<{ said: RecordSaid; took: number }> {
+  read(asked: RecordAsked, ms: number, signal: AbortSignal | undefined): Promise<{ said: RecordSaid; took: number }> {
+    return this.work(asked, ms, signal, () => asked.text.length);
+  }
+
+  /** The text of a cast, written out in a turn that was given. */
+  async write(cast: CastManifest, ms: number, signal: AbortSignal | undefined): Promise<CastWritten> {
+    return (await this.work<CastWritten>({ kind: "write", cast }, ms, signal, ({ text }) => text?.length ?? Infinity)).said;
+  }
+
+  private async work<Said>(asked: RecordAsked | CastToWrite, ms: number, signal: AbortSignal | undefined, lengthOf: (said: Said) => number): Promise<{ said: Said; took: number }> {
     let worker: Worker | null = null;
     let kept = false;
     try {
       signal?.throwIfAborted();
       worker = this.idle.pop() ?? this.begin();
       worker.ref();
-      const answer = await ask(worker, asked, ms, signal);
-      kept = asked.text.length <= HEAVY;
+      const answer = await ask<Said>(worker, asked, ms, signal);
+      kept = lengthOf(answer.said) <= HEAVY;
       return answer;
     } catch (error) {
       if (signal?.aborted || error instanceof RecordNotRead) throw error;
@@ -286,10 +299,21 @@ export async function readRecord(asked: RecordAsked, { ms, waitMs, person = fals
   }
 }
 
+/** Write a cast out as text for a person, apart from the process's other work; null when it is nested too deep. `length`: about how long it is. Throws RecordNotRead, or the signal's reason. */
+export async function writeOut(cast: CastManifest, { length, waitMs, signal }: { length: number; waitMs: number; signal?: AbortSignal | undefined }): Promise<string | null> {
+  const line = length <= SMALL ? quick.person : middle;
+  await line.enter("person", waitMs, signal);
+  try {
+    return (await line.write(cast, RECORD_MS, signal)).text;
+  } finally {
+    line.leave();
+  }
+}
+
 /** The threads that have said they are ready. */
 const begun = new WeakSet<Worker>();
 
-function ask(worker: Worker, asked: RecordAsked, ms: number, signal: AbortSignal | undefined): Promise<{ said: RecordSaid; took: number }> {
+function ask<Said>(worker: Worker, asked: RecordAsked | CastToWrite, ms: number, signal: AbortSignal | undefined): Promise<{ said: Said; took: number }> {
   return new Promise((resolve, reject) => {
     let timer: NodeJS.Timeout | undefined;
     const done = (then: () => void) => {
@@ -303,7 +327,7 @@ function ask(worker: Worker, asked: RecordAsked, ms: number, signal: AbortSignal
       clearTimeout(timer);
       timer = setTimeout(() => done(() => reject(new RecordNotRead("time"))), ms);
     };
-    const heard = (read: { said: RecordSaid; took: number } | "ready") => {
+    const heard = (read: { said: Said; took: number } | "ready") => {
       if (read !== "ready") return done(() => resolve(read));
       begun.add(worker);
       start();

@@ -260,7 +260,7 @@ export interface CastRoleChanged {
 }
 
 export type CastRefusal = GatewayError & {
-  error?: "BAD_REQUEST" | "bad-slug" | "other-owner" | "UNAUTHORIZED" | "OPERATOR_REQUIRED" | "ENGINE_RECORD" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND" | "SCENE_NOT_FOUND" | "no-cast" | "no-role" | "CONFLICT" | "FILE_BUSY" | "no-character" | "no-form" | "form-needed" | "no-release" | "invalid-cast" | "not-read";
+  error?: "BAD_REQUEST" | "bad-slug" | "other-owner" | "UNAUTHORIZED" | "OPERATOR_REQUIRED" | "ENGINE_RECORD" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND" | "SCENE_NOT_FOUND" | "no-cast" | "no-role" | "CONFLICT" | "FILE_BUSY" | "no-character" | "no-form" | "form-needed" | "no-release" | "invalid-cast" | "too-large" | "not-read";
   details?: {
     /** With `CONFLICT`: the state cast.yaml is in; null when there is none. */
     currentRevision?: CastRevision | null;
