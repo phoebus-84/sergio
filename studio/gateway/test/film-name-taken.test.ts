@@ -26,7 +26,7 @@ import { createGateway, type GatewayInstance } from "../src/server.js";
 const savedRoot = process.env.AVG_LIBRARY_ROOT;
 /** How many names are asked for, by each. */
 const ROUNDS = 150;
-const FILE = "scenes/010-a/shots/010-x/artifacts/cut-record.json";
+const FILE = "scenes/010-a/shots/010-x/artifacts/cut.json";
 let gateway: GatewayInstance;
 let tool: ChildProcess;
 let top: string;

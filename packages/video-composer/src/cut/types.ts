@@ -144,6 +144,8 @@ export interface RenderCutOptions {
   output: string;
   /** Where chunks, stems and the mix are kept between renders. */
   workDir: string;
+  /** Where the pieces are kept between renders, when that is not `pieces/` in `workDir`. */
+  piecesDir?: string;
   quality?: RenderQuality;
   /** Render only these frames of the timeline: [from, to). */
   range?: { from: number; to: number };

@@ -194,7 +194,7 @@ export async function renderCut(cut: Cut, options: RenderCutOptions): Promise<Re
   const size = renderSize(cut, quality);
   const resolveFile = options.resolveFile ?? ((file: string) => file);
 
-  const pieces = path.join(options.workDir, "pieces");
+  const pieces = options.piecesDir ?? path.join(options.workDir, "pieces");
   const scratch = path.join(options.workDir, "scratch");
   await mkdir(pieces, { recursive: true });
   await mkdir(scratch, { recursive: true });

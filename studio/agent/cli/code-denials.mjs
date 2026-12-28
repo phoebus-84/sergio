@@ -44,15 +44,19 @@ export function codeDenials(root, library) {
 const RESEARCH_RECORDS = ["references/*.reference.json", "research/sources/*.json", ".revisions/references/**"];
 
 /**
- * The records of what each file of an episode's sections was made from
- * (ADR-0117), and what is kept of an episode's renders for the next ones: the
- * engine alone writes them.
+ * What the engine keeps of a unit's cut and of its renders, and nobody else
+ * writes: all of `.cut/` (the history, what each section of an episode was made
+ * from, the pieces the renders are made from, ADR-0116, ADR-0117), the lock of
+ * who writes the cut, the record of it, what is in `.cache/media/`, and what an episode's renders keep for the next ones.
  */
-const SECTION_RECORDS = [".cut/sections/**", ".cache/remotion/**", ".cache/remotion-sections/**"];
+const SECTION_RECORDS = [".cut/**", ".cache/media/**", "artifacts/cut.json.lock", "artifacts/cut-record.json", ".cache/remotion/**", ".cache/remotion-sections/**"];
 
-/** Permission rules that keep the host's own edit tools off research's records, and off the sections'. A shell is not held by them. */
+/** A unit's journal: what its stages' state, its takes and its signed decisions are read from. */
+const JOURNAL = "journal/events.jsonl";
+
+/** Permission rules that keep the host's own edit tools off research's records, off what the engine keeps of cuts and renders, and off a unit's journal. A shell is not held by them. */
 export function recordDenials(library) {
-  return [...RESEARCH_RECORDS, ...SECTION_RECORDS].map((record) => `Edit(/${library}/**/${record})`);
+  return [...RESEARCH_RECORDS, ...SECTION_RECORDS, JOURNAL].map((record) => `Edit(/${library}/**/${record})`);
 }
 
 const RECORD = new RegExp(`(^|/)(${RESEARCH_RECORDS.map((record) => record.replace(/\./g, "\\.").replace(/\*\*/g, ".+").replace(/(^|[^.])\*/g, "$1[^/]*")).join("|")})$`, "i");
@@ -62,9 +66,14 @@ export function isResearchRecord(path) {
   return RECORD.test(path.replaceAll("\\", "/"));
 }
 
-/** Whether a path relative to a library is one of the records of an episode's sections, or of what is kept of its renders. */
+/** Whether a path relative to a library is something the engine keeps of a cut, of an episode's sections or of a render. */
 export function isSectionRecord(path) {
-  return /(^|\/)(\.cut\/sections|\.cache\/remotion(-sections)?)\/./i.test(path.replaceAll("\\", "/"));
+  return /(^|\/)((\.cut|\.cache\/media|\.cache\/remotion(-sections)?)\/.|artifacts\/(cut\.json\.lock|cut-record\.json)$)/i.test(path.replaceAll("\\", "/"));
+}
+
+/** Whether a path relative to a library is a unit's journal. */
+export function isJournal(path) {
+  return /(^|\/)journal\/events\.jsonl$/i.test(path.replaceAll("\\", "/"));
 }
 
 function isDirectory(path) {

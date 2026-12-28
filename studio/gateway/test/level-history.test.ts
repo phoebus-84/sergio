@@ -395,6 +395,31 @@ describe("a series' journal and its episodes'", () => {
     expect(readFileSync(join(s.channel, "channel.md"), "utf-8")).toBe("Its own.\n");
   });
 
+  it("a section that an episode's cut cites stays when space is freed, at the episode, its series and its channel, until a person asks for it too; the agent has none go", async () => {
+    for (const at of [`${SERIES}/episodes/neap`, SERIES, CHANNEL]) {
+      const s = await studio();
+      const put = (name: string, content: string) => { mkdirSync(join(s.episode, name, ".."), { recursive: true }); writeFileSync(join(s.episode, name), content); };
+      for (const id of ["cup", "opening"]) {
+        const hash = createHash("sha256").update(id).digest("hex");
+        put(`output/sections/${id}.mp4`, id);
+        put(`.cut/sections/${id}~${hash.slice(0, 16)}.json`, JSON.stringify({ apiVersion: "studio.video/v1alpha1", kind: "SectionRender", section: id, file: { path: `output/sections/${id}.mp4`, bytes: id.length, hash: `sha256:${hash}` } }));
+      }
+      put("artifacts/cut.json", JSON.stringify({ tracks: [{ clips: [{ source: { path: "output/sections/opening.mp4" } }] }] }));
+      const there = () => ["cup", "opening"].filter((id) => existsSync(join(s.episode, `output/sections/${id}.mp4`)));
+      const free = (body: object, how = {}) => s.ask("POST", `${at}/space/free`, { keptVersions: false, sections: true, ...body }, how);
+      const cited = { unit: "harbour/tides/neap", path: "output/sections/opening.mp4" };
+      const plan = await free({ dryRun: true }, { by: "agent" });
+      expect(plan.sections, at).toMatchObject({ files: 1, kept: { files: 1, bytes: 7, each: [{ ...cited, why: "cited" }] }, citedByCut: 0, cited: [], unread: [] });
+      for (const more of [{}, { citedSections: true }]) await free({ dryRun: false, ...more }, { by: "agent", status: 403 });
+      expect((await s.ask("POST", `${at}/space/free`, { dryRun: false, citedSections: true }, { status: 400 })).error, at).toBe("BAD_REQUEST");
+      expect(there(), at).toEqual(["cup", "opening"]);
+      const freed = await free({ dryRun: false });
+      expect([validateUnitSpace("SpaceFreed", freed), freed.sections, there()], at).toEqual([[], plan.sections, ["opening"]]);
+      const all = await free({ dryRun: false, citedSections: true });
+      expect([all.sections.cited, there()], at).toEqual([[cited], []]);
+    }
+  });
+
   it("a unit called `_` is none of a channel: its space is refused by that address, and nothing of the level it could be taken for goes", async () => {
     const s = await studio();
     // What a freeing of the series, or of the channel, would take whatever its age: a section's file, with its record.

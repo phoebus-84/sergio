@@ -14,7 +14,7 @@ import { dirname, join, relative } from "node:path";
 import { parse as parseYaml } from "yaml";
 import {
   SELF, FILM_MANIFEST, SCENE_MANIFEST, SHOT_MANIFEST, SCENES_CONTAINER, SHOTS_CONTAINER,
-  episodePath, filmPath, projectKind, scenePath, isLevelName,
+  episodePath, filmPath, projectKind, scenePath, isLevelName, unitLevel,
 } from "@studio/contracts/src/layout.mjs";
 import {
   sceneOrder, shotOrder, validateManifest,
@@ -56,6 +56,12 @@ export function levelOf(ref: UnitRef): FilmLevel {
   return ref.episode === SELF ? "scene" : "shot";
 }
 
+/** The level of a unit that has a cut: a film's, or a series' episode (ADR-0116). */
+export type CutLevel = FilmLevel | "episode";
+
+/** The level a reference names, by the kind of its project: a channel's unit is an episode. */
+export const cutLevelOf = (root: string, ref: UnitRef): CutLevel => unitLevel(root, ref) as CutLevel;
+
 /** `film`, `film/scene` or `film/scene/shot`: how a person names the unit. */
 export function unitLabel(ref: UnitRef): string {
   const level = levelOf(ref);
@@ -90,6 +96,25 @@ export function existingUnitDir(root: string, ref: UnitRef): string {
   const dir = unitDir(root, ref);
   if (!existsSync(dir) || !statSync(dir).isDirectory()) {
     throw new FilmError(`there is no ${levelOf(ref)} ${unitLabel(ref)}`, "no-unit");
+  }
+  return dir;
+}
+
+/**
+ * The directory of a unit that has a cut: a film's as `unitDir` says it, and
+ * a series' episode's (ADR-0116). `_` is a film's level alone, so a reference
+ * with one in a project that is not a film is refused as no film's.
+ */
+export function cutUnitDir(root: string, ref: UnitRef): string {
+  if (ref.series === SELF || ref.episode === SELF) return unitDir(root, ref);
+  return episodePath(root, ref.channel, ref.series, ref.episode);
+}
+
+/** The directory of a unit that has a cut, which must exist. */
+export function existingCutUnitDir(root: string, ref: UnitRef): string {
+  const dir = cutUnitDir(root, ref);
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) {
+    throw new FilmError(`there is no ${cutLevelOf(root, ref)} ${unitLabel(ref)}`, "no-unit");
   }
   return dir;
 }

@@ -29,7 +29,7 @@ import { FilesBusyError } from "./file-locks.mjs";
 import { foldsCaseAt, realPathOf, rendersNamedIn } from "./file-place.mjs";
 import { Lost, Silent, askOf, isSilent, threads } from "./look-threads.mjs";
 
-/** Where a film's unit keeps the record its cut is held to (film cut-record.ts). */
+/** Where a unit keeps the record its cut is held to: a film's, and a series' episode (film cut-record.ts, ADR-0116). */
 const CUT_RECORD = ["artifacts", "cut-record.json"];
 const SETTINGS = "settings.yaml";
 const MOST_LINKS = 40;
@@ -364,7 +364,7 @@ async function walked(base, project, disk) {
       if (letGo.due()) await letGo();
       const { kind, place, real } = level;
       if (linked.has(level)) await linkedLevel(level);
-      if (CONTAINERS.film.includes(INNER[kind]?.container) || kind === "shot") {
+      if (hasCut(kind)) {
         const artifacts = has(real, CUT_RECORD[0]);
         const folder = artifacts && path.join(real, artifacts);
         level.record = folder !== undefined && disk.listed.has(folder) && has(folder, CUT_RECORD[1]) !== undefined;
@@ -408,7 +408,6 @@ async function walked(base, project, disk) {
   /** Every guarded name of a level that a link is on the way to something of. */
   const linkedLevel = async (level) => {
     const { kind, place, real, linked, golden } = level;
-    const film = kind === "film" || kind === "scene" || kind === "shot";
     const there = new Set([...disk.listed.get(real).keys()].map(named));
     const look = async (record, parts, more) => {
       // In a level kept elsewhere, also one that is not there: where it would be made is no place of a level by its own path.
@@ -427,7 +426,7 @@ async function walked(base, project, disk) {
         say(level, record, path.join(place, ...parts, each), { ...found, linked: folder.linked || found.linked, hops: [...folder.hops, ...found.hops] });
       }
     };
-    if (film) await look("cut-record", CUT_RECORD);
+    if (hasCut(kind)) await look("cut-record", CUT_RECORD);
     // A unit's own say one thing that is a person's, its budget (ADR-0115); those of what it is in are looked at above.
     if (isUnit(level)) await look("settings", [SETTINGS]);
     for (const [record, parts] of RECORDS) await look(record, parts);
@@ -438,7 +437,7 @@ async function walked(base, project, disk) {
     }
     for (const [record, parts] of FOLDERS) await look(record, parts, { folder: true });
     await lookIn("reference-picture", [REFERENCES_DIR], (each) => guardedName(each).endsWith(REFERENCE_SUFFIX));
-    if (isUnit(level) || film) await lookIn("review-thread", [REVIEWS_DIR], isThreadName, { made: true });
+    if (hasCut(kind)) await lookIn("review-thread", [REVIEWS_DIR], isThreadName, { made: true });
     if (there.has("templates") && kind === "series") {
       const templates = await disk.resolve(real, ["templates"]);
       if (linked || templates.linked) {
@@ -745,6 +744,9 @@ const INNER = {
   scene: { kind: "shot", container: CONTAINERS.film[1] },
 };
 
+/** Whether a level of a kind is a unit, which may have a cut and review threads: each of a film's, and an episode. */
+const hasCut = (kind) => kind === "film" || kind === "scene" || kind === "shot" || kind === "episode";
+
 /**
  * What a file would be, by its names below the folder that levels of `kind` are
  * in, of a level that need not be there: it is made with its first file. The
@@ -755,7 +757,7 @@ function ofNewLevel(kind, [level, ...parts]) {
   if (parts.length === 1 && parts[0] === SETTINGS) return "settings";
   if (INNER[kind] && parts.length > 2 && parts[0] === INNER[kind].container) return ofNewLevel(INNER[kind].kind, parts.slice(1));
   if (kind !== "series" && parts.length === 2 && parts[0] === REVIEWS_DIR && isThreadName(parts[1])) return "review-thread";
-  return (kind === "scene" || kind === "shot") && parts.length === 2 && parts[0] === CUT_RECORD[0] && parts[1] === CUT_RECORD[1] ? "cut-record" : null;
+  return hasCut(kind) && parts.length === 2 && parts[0] === CUT_RECORD[0] && parts[1] === CUT_RECORD[1] ? "cut-record" : null;
 }
 
 /** What of the guarded names is not the engine's: a person's, held to the agent alone. */

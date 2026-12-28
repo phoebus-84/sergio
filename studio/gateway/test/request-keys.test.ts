@@ -117,6 +117,7 @@ beforeAll(async () => {
   createShot(library, { film: "tide", scene: "010-shore", slug: "010-sky", title: "The sky", source: "generated" });
   createShot(library, { film: "tide", scene: "010-shore", slug: "020-bare", title: "Bare", source: "generated" });
   editCut(library, shotUnit("tide", "010-shore", "010-sky"), [{ op: "add-clip", track: "v1", clip: { id: "c", source: { color: "#203050" }, duration: 4 } }]);
+  editCut(library, REF, [{ op: "add-clip", track: "v1", clip: { id: "c", source: { color: "#203050" }, duration: 4 } }]);
   clip = join(dir, "Dawn take.mp4");
   if (hasFfmpeg) spawnSync("ffmpeg", ["-f", "lavfi", "-i", "testsrc=size=160x90:rate=24:duration=1", "-pix_fmt", "yuv420p", clip]);
   vi.stubEnv("AVG_LIBRARY_ROOT", undefined);
@@ -171,6 +172,7 @@ const WORK: Record<string, { url: string; body: () => unknown; status: number; d
   [`POST ${UNIT}/execute`]: { url: `${EPISODE}/execute`, body: () => ({}), status: 200, done: () => journal("stage-leased") },
   [`POST ${UNIT}/tool-runs`]: { url: `${EPISODE}/tool-runs`, body: () => ({ tool: "pva_generate_image", params: { prompt: "a boat" } }), status: 202, done: () => events.filter((event) => event.type === "tool-run.started").length },
   "POST /api/films/:film/units/:scene/:shot/cut/render": { url: `${SKY}/cut/render`, body: () => ({ quality: "preview", force: true }), status: 202, done: () => events.filter((event) => event.type === "render.started").length },
+  [`POST ${UNIT}/cut/render`]: { url: `${EPISODE}/cut/render`, body: () => ({ quality: "preview", force: true }), status: 202, done: () => events.filter((event) => event.type === "render.started").length },
   [`POST ${CHANNELS}/music/render`]: { url: "/api/channels/kitchen/music/render", body: () => ({ path: "music/a.strudel", cycles: 1 }), status: 200, done: () => music.made },
   [`POST ${CHANNELS}/series/:series/music/render`]: { url: "/api/channels/kitchen/series/basics/music/render", body: () => ({ path: "music/a.strudel", cycles: 1 }), status: 200, done: () => music.made },
   [`POST ${UNIT}/music/render`]: { url: `${EPISODE}/music/render`, body: () => ({ path: "music/a.strudel", cycles: 1 }), status: 200, done: () => music.made },

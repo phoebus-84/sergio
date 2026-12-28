@@ -136,9 +136,11 @@ that render still is what the shot would give. A section had neither.
     they were last said, whether a render or a changed file did it.
 11. **They are counted in the unit's space, and a person may free them**
     (`sections`): each can be made again, for no money and for the time its render
-    takes; until then a cut that cites one has no picture for it. The space, and
-    the dry run of a freeing, say how many of them the episode's cut cites
-    (`citedByCut`), before anything goes. The records stay, some kilobytes each: by
+    takes. **Those the episode's cut cites stay**, since a clip has no picture for one
+    that went until it is rendered again: the space says how many they are
+    (`citedByCut`) and which (`cited`), and a freeing, its dry run too, which it left
+    (`kept`). A person has them go by asking for them as well (`citedSections`)
+    ([ADR-0116](0116-an-episode-has-a-cut.md)). The records stay, some kilobytes each: by
     them a section is `missing` because its file was freed, and is said to be.
     Files of sections that are gone go with the others. **Only a file whose bytes a
     record names goes**: one put there by hand, or written over since it was
@@ -183,9 +185,11 @@ that render still is what the shot would give. A section had neither.
   what it held is made again.
 - An episode whose `.cache` or `.cache/remotion` was made a link, to keep it on
   another disk, is not rendered until the link is taken away.
-- Until the engine reads an episode's cut, `citedByCut` is null, which says that
-  it is not known; an episode has no cut before that. One function counts them
-  (`citedByCut` in the contracts' `unit-space.mjs`), and nothing else changes.
+- Which sections an episode's cut cites is read from the cut
+  ([ADR-0116](0116-an-episode-has-a-cut.md)) by one function (the contracts'
+  `cited-by-cut.mjs`), for the space and for the list of the sections. Of a cut
+  that is there and cannot be read, `citedByCut` is null: it is not known, and
+  each of the episode's sections is kept as if it were cited.
 - The sections have a cache of their own beside the render's. Pieces drawn apart
   count their time otherwise; the episode's render evens them as it joins them
   (ADR-0034's amendment), so the two caches can become one, and the sections'

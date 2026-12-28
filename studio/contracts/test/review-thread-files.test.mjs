@@ -77,3 +77,16 @@ test("a folder that would become a unit with a thread already in it is a change,
   fs.writeFileSync(at("harbour/series/boats/aside/two/reviews/t1.json"), "{}");
   assert.deepEqual(await came(), [["harbour/series/boats/episodes/two", "review-thread"]]);
 });
+
+test("a thread of any unit kept elsewhere through a link is known where it is, and one that would be made there", async () => {
+  for (const unit of [ONE, "tide", "tide/scenes/shore", "tide/scenes/shore/shots/close"]) {
+    fs.rmSync(at(unit, "reviews"), { recursive: true, force: true });
+    const kept = at("harbour/kept", path.basename(unit));
+    fs.mkdirSync(kept, { recursive: true });
+    fs.writeFileSync(path.join(kept, "t1.json"), "{}");
+    fs.symlinkSync(kept, at(unit, "reviews"));
+    for (const name of ["t1.json", "t2.json"]) await assert.rejects(as("agent", () => putFile(path.join(kept, name), "other words")), { code: "operator" }, `${unit}: ${name}`);
+    await as("agent", () => putFile(path.join(kept, "notes.md"), "beside them"));
+    await as("human", () => putFile(path.join(kept, "t1.json"), "other words"));
+  }
+});
