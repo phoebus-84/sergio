@@ -57,13 +57,19 @@ export const REQUEST_KEY_ROUTES = Object.freeze([
   `POST ${UNIT}/footage`,
 ]);
 
-const PATTERNS = REQUEST_KEY_ROUTES.map((route) => new RegExp(`^${route.replace(/:[a-zA-Z]+/g, "[^/]+")}$`));
+const isOf = (routes) => {
+  const patterns = routes.map((route) => new RegExp(`^${route.replace(/:[a-zA-Z]+/g, "[^/]+")}$`));
+  return (method, path) => {
+    const request = `${method.toUpperCase()} ${path.split(/[?#]/, 1)[0]}`;
+    return patterns.some((pattern) => pattern.test(request));
+  };
+};
 
 /** Whether a request is of a route that takes a key: its method, and its path with or without a query. */
-export const takesRequestKey = (method, path) => {
-  const request = `${method.toUpperCase()} ${path.split(/[?#]/, 1)[0]}`;
-  return PATTERNS.some((pattern) => pattern.test(request));
-};
+export const takesRequestKey = isOf(REQUEST_KEY_ROUTES);
+
+/** Whether a request is of a route that makes a unit, in the same way. */
+export const makesUnit = isOf(UNIT_MAKING_ROUTES);
 
 /** A new key, for one piece of work. Not `crypto.randomUUID`, which a page served over plain http from another machine has not. */
 export const newRequestKey = () =>

@@ -13,5 +13,7 @@ export declare const UNIT_MAKING_ROUTES: readonly string[];
 export declare const REQUEST_KEY_ROUTES: readonly string[];
 /** Whether a request is of a route that takes a key: its method, and its path with or without a query. */
 export declare function takesRequestKey(method: string, path: string): boolean;
+/** Whether a request is of a route that makes a unit, in the same way. */
+export declare function makesUnit(method: string, path: string): boolean;
 /** A new key, for one piece of work: 32 hexadecimal digits. */
 export declare function newRequestKey(): string;

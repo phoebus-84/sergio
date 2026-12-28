@@ -51,3 +51,44 @@ test("a request that starts none has no key", async () => {
   });
   expect(keys).toEqual([undefined, undefined, undefined, undefined]);
 });
+
+/** The gateway's answers to come, in order; `null` is a connection lost. */
+async function making(answers: (Response | null)[], ask: () => Promise<unknown>): Promise<(string | undefined)[]> {
+  const keys: (string | undefined)[] = [];
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    keys.push((init.headers as Record<string, string>)["Idempotency-Key"]);
+    const answer = answers.shift();
+    if (!answer) throw new TypeError("Failed to fetch");
+    return answer;
+  });
+  await ask();
+  return keys;
+}
+const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+const film = (title: string) => filmApi("/api/films", { method: "POST", body: { slug: "tide", title } }).catch((error: unknown) => error);
+
+test("a unit asked for again before there was an answer is asked for with the same key, and after one with another", async () => {
+  const waiting = { error: "REQUEST_KEY_AT_WORK", message: "wait", correlationId: "c", retryable: true };
+  const keys = await making([null, new Response("<html>bad gateway</html>", { status: 502 }), answer(409, waiting), answer(201, {}), answer(409, { error: "name-taken", message: "m", correlationId: "c" }), answer(201, {})], async () => {
+    for (let n = 0; n < 6; n += 1) await film("Tide");
+  });
+  expect(new Set(keys.slice(0, 4)).size).toBe(1);
+  expect(new Set(keys).size).toBe(3);
+});
+
+test("a form that was changed is another request, with a key of its own", async () => {
+  const keys = await making([null, null, answer(201, {})], async () => {
+    await film("Tide one");
+    await film("Tide two");
+    await film("Tide one");
+  });
+  expect(keys[0]).not.toBe(keys[1]);
+  expect(keys[2]).toBe(keys[0]);
+});
+
+test("work that is not a making has a new key each time, its answer lost or not", async () => {
+  const keys = await making([null, null], async () => {
+    for (let n = 0; n < 2; n += 1) await filmApi("/api/films/tide/footage", { method: "POST", body: { files: ["/a"] } }).catch(() => undefined);
+  });
+  expect(new Set(keys).size).toBe(2);
+});
