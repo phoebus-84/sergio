@@ -128,6 +128,92 @@ describe("vpr channel init, of what stays on a machine", () => {
     expect(readFileSync(join(channel(), TALK), "utf-8")).toBe(text);
   });
 
+  const STAGED = [TALK, "series/one/.locks/a"];
+  const once = (warnings: string[]) => { const said = warnings.join("\n"); expect(said.includes("taken off the index") && said.includes("The next commit you make has")).toBe(false); };
+  it.each([
+    ["a first commit of nothing", () => { git("ada", "commit", "-q", "--allow-empty", "-m", "init"); }],
+    ["a commit that took everything out", () => {
+      put("old.md", "old");
+      git("ada", "add", "old.md");
+      git("ada", "commit", "-qm", "one");
+      git("ada", "rm", "-q", "old.md");
+      git("ada", "commit", "-qm", "none");
+    }],
+  ])("after %s, the commit is as a first one: a plain commit after it has nothing that was staged of what stays", (_, make) => {
+    git("ada", "init", "-q", "-b", "main");
+    make();
+    for (const path of STAGED) put(path, "x");
+    put("notes.md", "work");
+    git("ada", "add", "-A");
+    const made = initChannelRepo(channel(), { commit: true, author: AUTHOR });
+    once(made.warnings);
+    expect(made.warnings).toEqual([expect.stringMatching(/^taken off the index/)]);
+    expect(tracked().sort()).toEqual([".gitattributes", ".gitignore", "channel.json", "media.lock.jsonl", "notes.md"]);
+    expect(git("ada", "status", "--porcelain")).toBe("");
+    git("ada", "commit", "-q", "--allow-empty", "-m", "plain");
+    git("ada", "add", "-A");
+    git("ada", "commit", "-q", "--allow-empty", "-m", "all");
+    expect(git("ada", "log", "--all", "--format=", "--name-only").split("\n").filter((path) => path && localPlaceOf(path))).toEqual([]);
+  });
+
+  it("names every file of which something else was staged than the disk has, and how to see it, however many", () => {
+    git("ada", "init", "-q", "-b", "main");
+    const many = Array.from({ length: 9 }, (_, i) => `series/one/.requests/${i}.json`);
+    for (const path of [...many, ...STAGED]) put(path, "as staged");
+    git("ada", "add", "-A");
+    for (const path of many.slice(1)) put(path, "changed");
+    const said = initChannelRepo(channel(), { commit: true, author: AUTHOR }).warnings.join("\n");
+    expect(said).toContain("and 6 more. They are on the disk as they were");
+    const ids = [...said.matchAll(/(\S+) \(git cat-file blob ([0-9a-f]+)\)/g)].map(([, path, id]) => [path, git("ada", "cat-file", "blob", id ?? "")]);
+    expect(ids).toEqual(many.slice(1).map((path) => [path, "as staged"]));
+  });
+
+  it("says of no file that it is on the disk when it is not: one only to be added, and gone since", () => {
+    git("ada", "init", "-q", "-b", "main");
+    put(TALK, "x");
+    git("ada", "add", "-N", TALK);
+    rmSync(join(channel(), TALK));
+    expect(initChannelRepo(channel(), { commit: true, author: AUTHOR }).warnings).toEqual([]);
+    expect(git("ada", "ls-files", "--", TALK)).toBe("");
+  });
+
+  it("does not say so of one that is only written with other line ends", () => {
+    git("ada", "init", "-q", "-b", "main");
+    git("ada", "config", "core.autocrlf", "true");
+    put(TALK, "a\r\nb\r\n");
+    git("ada", "add", TALK);
+    const said = initChannelRepo(channel(), { commit: true, author: AUTHOR }).warnings.join("\n");
+    expect(said).toMatch(/taken off the index/);
+    expect(said).not.toContain("cat-file");
+  });
+
+  it("leaves in the index the only copy there is, out of the commit, and says how to bring it back", () => {
+    git("ada", "init", "-q", "-b", "main");
+    for (const path of STAGED) put(path, "the only copy");
+    git("ada", "add", "-A");
+    rmSync(join(channel(), TALK));
+    const { warnings } = initChannelRepo(channel(), { commit: true, author: AUTHOR });
+    expect(warnings).toEqual([
+      expect.stringMatching(/^taken off the index, as it stays on this machine: series\/one\/\.locks\/a\. It is on the disk as it was$/),
+      expect.stringMatching(/^staged, and not on the disk: series\/one\/episodes\/two\/journal\/agent-session\.jsonl\. The index has the only copy, so it is left there, and is not in this commit\. The next commit you make has it.*git restore -- <file>, and then git reset -- <file>/),
+    ]);
+    expect(tracked().filter((path) => localPlaceOf(path))).toEqual([]);
+    git("ada", "restore", "--", TALK);
+    git("ada", "reset", "-q", "--", TALK);
+    expect(readFileSync(join(channel(), TALK), "utf-8")).toBe("the only copy");
+    expect(git("ada", "status", "--porcelain")).toBe("");
+  });
+
+  it.each([[false], [true]])("a .gitignore staged before the first commit is in it with the rules (after a commit of nothing: %s)", (empty) => {
+    git("ada", "init", "-q", "-b", "main");
+    if (empty) git("ada", "commit", "-q", "--allow-empty", "-m", "init");
+    put(".gitignore", "a/\n");
+    git("ada", "add", "-A");
+    expect(initChannelRepo(channel(), { commit: true, author: AUTHOR }).uncommitted).toEqual([]);
+    expect(git("ada", "show", "HEAD:.gitignore")).toBe(readFileSync(join(channel(), ".gitignore"), "utf-8"));
+    expect(git("ada", "status", "--porcelain")).toBe("");
+  });
+
   it("a conversation staged on a commit that is there is said, with a way off the index that works when it changed since", () => {
     initChannelRepo(channel(), { commit: true, author: AUTHOR });
     put(TALK, "said");
@@ -345,6 +431,13 @@ describe("vpr channel init --untrack-local", () => {
     writeFileSync(lock, "");
     expect(untrackLocal(channel(), { everyoneTold: true, author: AUTHOR }).warnings).toEqual([expect.stringMatching(/index\.lock is there: another git is at work.*When no git is at work there, take that file away/)]);
     expect(existsSync(lock)).toBe(true);
+  });
+
+  it("the dry run says of a lock where there are files to take out, too", () => {
+    before();
+    writeFileSync(join(channel(), ".git", "index.lock"), "");
+    const dry = untrackLocal(channel(), { author: AUTHOR });
+    expect([dry.files.length, dry.warnings]).toEqual([LOCAL.length, [expect.stringMatching(/index\.lock is there/)]]);
   });
 
   it("THE LIMIT: a revert of that commit puts older content over newer", () => {

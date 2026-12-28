@@ -47,7 +47,9 @@ contents of files. The `.gitignore` of a channel said nothing of them.
    or a cut, is said too, and so is a rule of any folder's `.gitignore` that lets a place back
    in. The first commit has none of what stays. What a person had staged of it is taken off the
    index, so that their next commit has none either: the disk is as it was, and the run says
-   which. It is the one thing staged that does not stay so.
+   which, and of which something else was staged. It is the one thing staged that does not stay
+   so. One that the index alone has is left there, and said. A last commit with no files counts
+   as none.
 4. **`vpr channel init <channel> --untrack-local` takes out of git what a channel already has of
    them**, in one commit of that and the rules, and leaves every file on the disk. Without
    `--everyone-told` it writes nothing: it lists the files and says what to tell. It refuses
@@ -63,20 +65,28 @@ contents of files. The `.gitignore` of a channel said nothing of them.
 
 A commit that takes files out of git takes them from the disk of whoever pulls it: git does so.
 So everyone who has the channel runs `--untrack-local --everyone-told` in their own copy before
-they pull; then each keeps their files, and the pull merges by itself, but for two copies with
-a `.gitignore` of their own each: git stops at that file, and nothing is lost. The command says it before
-it commits, the commit's subject says it, and the media check says it in a copy that has not run
-it. Whoever pulls first loses the files that were shared, what undoes a change among them. They
-are still in the commits before.
+they pull; then each keeps their files, and the pull merges by itself, but for two copies with a
+`.gitignore` of their own each: git stops at that file, and nothing is lost. The command says it
+before it commits, the commit's subject says it, and the media check says it in a copy that has
+not run it. Whoever pulls first loses the files that were shared, what undoes a change among
+them. They are still in the commits before.
 
 **Nor from the past, on one's own disk.** git does not look after what it ignores. Whoever
 checks out a commit or a branch from before and comes back, reverts that commit, or merges a
-branch that changed one of the files, has them deleted or overwritten, without a question, and what changed in them since is in no commit. The command
-says it before it commits: copy them out of the channel first.
+branch that changed one of the files, has them deleted or overwritten, without a question, and
+what changed in them since is in no commit. The command says it before it commits: copy them out
+of the channel first.
 
 **The history is not rewritten.** What was shared before, conversations with Sergio included, is
 still in the earlier commits and in every clone. To take it out of the history is a person's own
 act, outside the engine.
+
+## Limits
+
+- A lock that a run of the engine's left is looked at, and then taken away: in between, a second
+  run could take the same one away, and a new git make its own.
+- Whether that run has ended is known by its process on this machine, also on a disk that two
+  machines share.
 
 ## Left open
 

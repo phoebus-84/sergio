@@ -16,6 +16,7 @@
 // ---------------------------------------------------------------------------
 
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { closeSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { entriesIn, noText, openIn, textOf } from "./channel-files.js";
@@ -35,6 +36,9 @@ const OFF: readonly (readonly [string, string])[] = [
   ["core.hooksPath", "/dev/null"],
   ...EVENTS.map((event) => [`hook.${event}.enabled`, "false"] as const),
 ];
+
+/** The id git gives a file's bytes, as long as another of the repository's. */
+const blobId = (content: Buffer, length: number) => createHash(length === 64 ? "sha256" : "sha1").update(`blob ${content.length}\0`).update(content).digest("hex");
 
 const heldBy = (lock: string) => `${lock} is there: another git is at work in this channel, or one ended before it took its lock away. When no git is at work there, take that file away, and run this again`;
 const identityOf = (author?: { name: string; email: string }): Settings => (author ? [["user.name", author.name], ["user.email", author.email]] : []);
@@ -244,6 +248,16 @@ function isAlive(pid: number): boolean {
   }
 }
 
+/**
+ * A path that was staged and is not for a first commit. `taken`: it is off the
+ * index. Not when the index has the only copy there is: that is never thrown
+ * away. `other`, the id of what was staged, where the disk has something else.
+ * `here`, whether the disk has the file.
+ */
+export interface OffIndex { path: string; taken: boolean; here: boolean; other: string | null }
+/** A commit made, by its short id, or null when all was committed already; and what was staged that it could not have. */
+export interface Committed { id: string | null; off: OffIndex[] }
+
 export interface LibraryGit {
   /** Make the repository, from no template. */
   init(): void;
@@ -251,6 +265,8 @@ export interface LibraryGit {
   ask(args: readonly string[], options?: { input?: string; well?: readonly number[] }): string;
   /** Every path the last commit has, in NFC, each with its id: nothing before there is one. */
   committed(): Map<string, string>;
+  /** Whether the next commit is as a first one: there is none, or the last has no file. The one place that says so. */
+  isFirst(): boolean;
   /** Refuses, in git's words, a commit nobody could be said to have made: git knows no name and address. Asked before a word is written. */
   requireIdentity(author?: { name: string; email: string }): void;
   /** Take away what a run of the engine's own left that ended; answers what to say of a lock that is there all the same, or null. With `look`, nothing is taken away. */
@@ -267,7 +283,7 @@ export interface LibraryGit {
   ignored(paths: readonly string[]): Set<string>;
   /**
    * A commit on the one there is, of `files`, paths in the channel: what the
-   * person has staged stays staged, and is not in it. Or the first, whenever the
+   * person has staged stays staged, and is not in it. Or the first (`isFirst`), whenever the
    * repository has none: of all the person has staged, as they staged it, and of
    * every other file it does not ignore, but those of `leaving` (their paths in
    * NFC). Each file is as it is, byte for byte: a
@@ -280,7 +296,7 @@ export interface LibraryGit {
    * next commit would have it. One of `files` that is in
    * `contents` is committed as that says, and not as it is on the disk.
    */
-  commit(message: string, files: readonly string[], { author, leaving }?: { author?: { name: string; email: string }; leaving?: readonly string[]; own?: readonly string[]; gone?: readonly Buffer[]; never?: (path: string) => boolean; contents?: ReadonlyMap<string, Buffer>; telling?: (message: string) => void }): string | null;
+  commit(message: string, files: readonly string[], { author, leaving }?: { author?: { name: string; email: string }; leaving?: readonly string[]; own?: readonly string[]; gone?: readonly Buffer[]; never?: (path: string) => boolean; contents?: ReadonlyMap<string, Buffer>; telling?: (message: string) => void }): Committed;
 }
 
 /** git in the repository `channelDir` is, or is to be. Throws where the engine does not run it, or git does not: nothing is written yet. */
@@ -318,6 +334,36 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
     const paths: Buffer[] = [];
     for (let from = 0, to = stdout.indexOf(0); to >= 0; from = to + 1, to = stdout.indexOf(0, from)) paths.push(stdout.subarray(from, to));
     return paths;
+  }
+
+  const isFirst = () => last() === null || git(["ls-tree", "-z", "HEAD"]).stdout.length === 0;
+
+  /** The person's index: each path, by its bytes, and its id. */
+  const inIndex = () => listed(git(["ls-files", "-z", "--stage"]).stdout).map((row) => {
+    const tab = row.indexOf(0x09);
+    return { path: row.subarray(tab + 1), id: row.subarray(0, tab).toString("utf-8").split(" ")[1] ?? "" };
+  });
+
+  /** What becomes of a staged file that is to leave the index, by what the disk has of it. An empty one, or one only to be added, holds nothing to lose. */
+  function onDisk(path: Buffer, id: string): Omit<OffIndex, "path"> {
+    let now: Buffer | null = null;
+    try {
+      const opened = openIn(dir, path);
+      if ("link" in opened) now = opened.link;
+      else {
+        try {
+          now = readFileSync(opened.fd);
+        } finally {
+          closeSync(opened.fd);
+        }
+      }
+    } catch { /* not there, or something else is in its place */ }
+    if (now && blobId(now, id.length) === id) return { taken: true, here: true, other: null };
+    const staged = git(["cat-file", "blob", id]).stdout;
+    if (staged.length === 0) return { taken: true, here: now !== null, other: null };
+    if (!now) return { taken: false, here: false, other: null };
+    const text = (content: Buffer) => content.toString("latin1").replaceAll("\r\n", "\n");
+    return { taken: true, here: true, other: text(now) === text(staged) ? null : id };
   }
 
   /** Every file git does not know and does not ignore, by its path; none of a machine's own folders, nor one half written. */
@@ -463,6 +509,7 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
       if (!look) clearLeft();
       return existsSync(`${index}.lock`) ? heldBy(`${index}.lock`) : null;
     },
+    isFirst,
     requireIdentity(author) {
       for (const who of ["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"]) ask(dir, [...identityOf(author), ...OFF, ...hooks(dir, waitMs)], ["var", who], { waitMs });
     },
@@ -496,19 +543,20 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
         const left = new Set(leaving);
         const said = files.filter((file) => contents.has(file)); // not as they are on the disk
         const isSaid = (path: Buffer) => said.includes(path.toString("utf-8"));
-        const paths = head ? files.map((file) => Buffer.from(file, "utf-8"))
+        const first = isFirst();
+        const paths = !first ? files.map((file) => Buffer.from(file, "utf-8"))
           : [...others().filter((path) => !left.has(path.toString("utf-8").normalize("NFC")) && !never(path.toString("utf-8"))), ...listed(git(["ls-files", "-z", "--cached", "--", ...files]).stdout)];
         const put = Buffer.concat([kept(paths.filter((path) => !isSaid(path)), telling),
           ...said.map((file) => Buffer.from(`100644 ${line(["hash-object", "-w", "--no-filters", "--stdin"], { input: contents.get(file) ?? "" })}\t${file}\0`))]);
         const none = "0".repeat(head?.length ?? 40);
         const without = (some: readonly Buffer[]) => some.flatMap((path) => [Buffer.from(`0 ${none}\t`), path, Buffer.from([0])]);
-        const apart = head ? [] : listed(git(["ls-files", "-z", "--cached"]).stdout).filter((path) => never(path.toString("utf-8")));
-        const lines = Buffer.concat([put, ...without([...gone, ...apart])]);
+        const off = !first ? [] : inIndex().filter(({ path }) => never(path.toString("utf-8"))).map(({ path, id }) => ({ path, ...onDisk(path, id) }));
+        const lines = Buffer.concat([put, ...without([...gone, ...off.filter(({ taken }) => taken).map(({ path }) => path)])]);
         // The commit's own index: the last commit's files, or what is staged for the first, and these.
         const more = { GIT_INDEX_FILE: own };
-        if (!head) copyIndex(own);
-        git(["read-tree", head ?? (existsSync(own) ? line(["write-tree"], { more, over }) : "--empty")], { more });
-        git(["update-index", "-z", "--add", "--index-info"], { input: lines, more });
+        if (first) copyIndex(own);
+        git(["read-tree", !first && head ? head : (existsSync(own) ? line(["write-tree"], { more, over }) : "--empty")], { more });
+        git(["update-index", "-z", "--add", "--index-info"], { input: Buffer.concat([lines, ...without(off.map(({ path }) => path))]), more });
         const tree = line(["write-tree"], { more });
         alsoStaged(next, lines, over);
         const staged = (file: string) => git(["ls-files", "-z", "--stage"], { more: { GIT_INDEX_FILE: file } }).stdout;
@@ -519,7 +567,7 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
             alsoStaged(next, git(["ls-tree", "-z", "HEAD", "--", ...engines]).stdout, over);
           }
           if (!isStaged) renameSync(next, index);
-          return null;
+          return { id: null, off: [] };
         }
         const identity = identityOf(author);
         const made = line(["commit-tree", tree, ...(head ? ["-p", head] : []), "-m", message], {}, identity);
@@ -534,7 +582,7 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
           else rmSync(index, { force: true });
           throw error;
         }
-        return line(["rev-parse", "--short", made]);
+        return { id: line(["rev-parse", "--short", made]), off: off.map(({ path, ...rest }) => ({ path: path.toString("utf-8"), ...rest })) };
       } finally {
         letGo();
         rmSync(work, { recursive: true, force: true });

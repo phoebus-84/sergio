@@ -149,12 +149,13 @@ say by itself that a person put it there.
     or no file, the channel is refused before anything is written.
 14. **The first commit of a channel holds everything, whenever its repository has none**: what
     the person staged, as they staged it, and every other file git does not ignore, but the
-    media not staged that a `.gitignore` kept from before does not leave out, which are named. A later one
-    holds the engine's own files alone, and what the person has staged stays staged (but, in a first commit, what stays on one machine:
-    [ADR-0129](0129-what-of-a-channel-travels.md)). Every run
-    says which of the engine's files the last commit does not have. The person's index is held
-    by git's own lock while the commit is made, and is written before the branch moves, so
-    that a run that is stopped leaves files staged, and never a commit without them there.
+    media not staged that a `.gitignore` kept from before does not leave out, which are named. A
+    later one holds the engine's own files alone, and what the person has staged stays staged
+    (but, in a first commit, what stays on one machine:
+    [ADR-0129](0129-what-of-a-channel-travels.md)). Every run says which of the engine's files
+    the last commit does not have. The person's index is held by git's own lock while the commit
+    is made, and is written before the branch moves, so that a run that is stopped leaves files
+    staged, and never a commit without them there.
 
 ## What is held, and what is not
 
