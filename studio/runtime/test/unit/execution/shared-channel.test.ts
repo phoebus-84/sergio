@@ -176,12 +176,29 @@ describe("a decision made on another copy", () => {
     expect(sound()).toBe("take 3");
     await holds();
     for (const dryRun of [true, false]) expect(value(await agent.claim(REF, PIPELINE, { stage: "sound", rerun: true, dryRun }))).toMatchObject({ status: "blocked", reasonCode: "operator", reason: expect.stringMatching(/cannot tell whose/) });
-    expect(value(await agent.select(REF, PIPELINE, "sound", { attemptNumber: 2, principal: "agent" }))).toMatchObject({ status: "blocked", reason: expect.stringMatching(/cannot tell whose/) });
+    expect(value(await agent.select(REF, PIPELINE, "sound", { attemptNumber: 2, principal: "agent" }))).toMatchObject({ status: "blocked", reasonCode: "operator", reason: expect.stringMatching(/cannot tell whose/) });
     expect(sound()).toBe("take 3");
     // The person's own studio puts it right, and goes on.
     expect(value(await mine.select(REF, PIPELINE, "sound", { attemptNumber: 1, principal: "operator" })).status).toBe("selected");
     expect(sound()).toBe("take 1");
     expect(value(await mine.claim(REF, PIPELINE, { stage: "sound", rerun: true, dryRun: true })).status).toBe("would-run");
+  });
+
+  it("a completion that names no take still says what its claim kept of what somebody had changed", async () => {
+    const s = studio();
+    const mine = s.of(s.bea);
+    await s.make(mine, "sound", "take 1");
+    await s.make(mine, "sound", "take 2", true);
+    await mine.select(REF, PIPELINE, "sound", { attemptNumber: 1, principal: "operator" });
+    s.share();
+    writeFileSync(join(s.dir, "artifacts/sound.md"), "changed by hand");
+    // The person's studio can tell which take is the stage's, and claims it; a tool that cannot completes it.
+    const claim = value(await mine.claim(REF, PIPELINE, { stage: "sound", rerun: true }));
+    expect(claim.reason).toMatch(/sound\.md had been changed/);
+    writeFileSync(join(s.dir, "artifacts/sound.md"), "take 3");
+    const done = value(await s.of(null).complete(REF, PIPELINE, "sound", { leaseId: claim.leaseId!, outputs: ["artifacts/sound.md"] }));
+    expect(done.reason).toMatch(/cannot tell whose/);
+    expect(done.reason).toContain(claim.reason);
   });
 
   it("a stage that failed since says that it cannot be taken, where a claim of it is refused", async () => {

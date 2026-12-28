@@ -1952,7 +1952,7 @@ export class ExecutionService {
     // the top of this call: this attempt holds `stage:${stageId}` for its
     // whole lease, and `select()` takes the same lock, so no selection can
     // have landed since.
-    const { selected: current, undecided } = deriveTakes(events.value, resolved.value.stages.map((s) => s.definition.id), {
+    const { selected: current, undecided, candidates } = deriveTakes(events.value, resolved.value.stages.map((s) => s.definition.id), {
       people: this.people(ref), episode: episodeSlug(ref),
     }).get(stageId)!;
     const lockedTake = current?.locked && current.outputs ? current : null;
@@ -1961,7 +1961,9 @@ export class ExecutionService {
     const left = [...valid.left, ...await notAStages(episodeDir, going, { going: true })];
     // What the claim kept of what somebody had changed, and the completion keeps still.
     // Not what this attempt made before it was claimed: its take has that.
-    const kept = keptByClaims(events.value, stageId, current?.paths ?? []).filter((edit) => !digests.some((d) => d.path === edit.path && d.sha256.startsWith(revisionIn(edit))));
+    // With no take to tell, the one it was claimed over is among those made.
+    const ofTakes = current?.paths ?? (undecided ? candidates.flatMap(({ outputs }) => outputs.map((o) => o.path)) : []);
+    const kept = keptByClaims(events.value, stageId, ofTakes).filter((edit) => !digests.some((d) => d.path === edit.path && d.sha256.startsWith(revisionIn(edit))));
     const by = { ref, origin: principal === "operator" ? "human" as const : "agent" as const };
 
     // The journal is written before the lease is released. If this process

@@ -386,8 +386,9 @@ export type StageState =
  *   its review), and a claim runs it again only when asked for a rerun (#235).
  * - `retry-limit`: it failed as many times in a row as its retry limit
  *   allows, and no further attempt is granted (#235).
- * - `operator`: an outcome's alone: what was asked is the operator's to do,
- *   and the caller is not the operator (#210: the rejection of a human gate).
+ * - `operator`: what was asked is the operator's to do, and the caller is not
+ *   the operator (#210: the rejection of a human gate); of a stage too, where
+ *   which take is its own is a person's to say first (ADR-0127).
  * - `changed`: a decision's alone (#215): what it says it is about is not
  *   what is there now; nothing was recorded.
  * - `holder`: a completion's or a release's alone (#216, ADR-0068): the
