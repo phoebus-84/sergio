@@ -344,7 +344,6 @@ export function initChannelRepo(
   if (!merge("series/x/episodes/y/journal/events.jsonl")) warnings.push('.gitattributes does not merge stage journals by union: add "**/journal/*.jsonl merge=union"');
 
   let commit: string | null = null;
-  let onlyCopies: string[] = [];
   if (options.commit) {
     const name = channelDir.split(sep).filter(Boolean).pop();
     const mine = OWN.flatMap(([path, content]) => {
@@ -354,8 +353,7 @@ export function initChannelRepo(
     const contents = new Map(mine.filter(([path, wanted]) => !ownBytes(channelDir, path)?.equals(wanted)));
     const made = git.commit(`The ${name} channel as a repository: its media named in ${MEDIA_LOCK}`, [...mine.map(([path]) => path), MEDIA_LOCK], { author: options.author, contents, never: (path) => localPlaceOf(path) !== null, telling: options.telling, leaving: notIgnored, own: [...OWN.map(([path]) => path), MEDIA_LOCK] });
     commit = made.id;
-    warnings.push(...offIndex(made.off));
-    onlyCopies = made.off.filter(({ taken }) => !taken).map(({ path }) => path);
+    warnings.push(...offIndex(channelDir, made.off));
   }
   const committed = git.committed();
   const staged = git.staged();
@@ -377,7 +375,7 @@ export function initChannelRepo(
     warnings.push(`${many} you staged ${one ? "is" : "are"} not in this commit, which holds Sergio's own files alone: ${names}. ${one ? "It stays" : "They stay"} staged`);
   }
   const lock = git.ask(["hash-object", "--no-filters", "--stdin"], { input: ownText(channelDir, MEDIA_LOCK) ?? "" }).trim();
-  warnings.push(...ofLocal(git, channelDir, onlyCopies));
+  warnings.push(...ofLocal(git, channelDir));
   const uncommitted = [...OWN.map(([path]) => path).filter((path) => !isCommitted(git, committed, path)), ...(committed.get(MEDIA_LOCK) === lock ? [] : [MEDIA_LOCK])];
   return { created, kept, added, media, notIgnored, warnings, uncommitted, commit };
 }
@@ -448,16 +446,23 @@ const beforePulling = (channelDir: string) => `Everyone who has this channel mus
 /** How to say of some files that the engine lets git have them, or not: one, or many. */
 const them = (files: readonly string[]) => (files.length === 1 ? "it" : "them");
 
-/** What was done of the staged files a first commit does not have: all is said of what was thrown away, and of what was not. */
-function offIndex(off: readonly OffIndex[]): string[] {
-  const taken = off.filter((one) => one.taken && one.here).map(({ path }) => path);
-  const others = off.filter(({ other }) => other !== null).map(({ path, other }) => `${path} (git cat-file blob ${other})`);
-  const only = off.filter((one) => !one.taken).map(({ path }) => path);
-  const one = taken.length === 1;
+/** A path as a shell takes it for one word, and no program for an option. */
+const word = (path: string) => {
+  const from = path.startsWith("-") ? `./${path}` : path;
+  return /^[\w./-]+$/.test(from) ? from : `'${from.replaceAll("'", "'\\''")}'`;
+};
+
+/** What was done of the staged files a first commit does not have, all of them off the index: of what the disk does not have, each is said, with what brings it back. */
+function offIndex(channelDir: string, off: readonly OffIndex[]): string[] {
+  const back = ({ path, other }: OffIndex) => `${existsSync(join(channelDir, dirname(path))) ? "" : `mkdir -p ${word(dirname(path))} && `}git cat-file blob ${other} > ${word(path)}`;
+  const here = off.filter((one) => one.here).map(({ path }) => path);
+  const others = off.filter((one) => one.here && one.other !== null).map(({ path, other }) => `${path} (git cat-file blob ${other})`);
+  const only = off.filter((one) => !one.here && one.other !== null);
+  const one = here.length === 1;
   return [
-    ...(taken.length > 0 ? [`taken off the index, as ${one ? "it stays" : "they stay"} on this machine: ${few(taken)}. ${one ? "It is" : "They are"} on the disk as ${one ? "it was" : "they were"}` +
+    ...(here.length > 0 ? [`taken off the index, as ${one ? "it stays" : "they stay"} on this machine: ${few(here)}. ${one ? "It is" : "They are"} on the disk as ${one ? "it was" : "they were"}` +
       (others.length > 0 ? `. Something else than the disk has was staged of ${others.join(", ")}: git shows it so until it clears what nothing names` : "")] : []),
-    ...(only.length > 0 ? [`staged, and not on the disk: ${only.join(", ")}. The index has the only copy, so it is left there, and is not in this commit. The next commit you make has ${them(only)}, for good and for whoever shares the channel: bring ${them(only)} back to the disk with git restore -- <file>, and then git reset -- <file>`] : []),
+    ...(only.length > 0 ? [`taken off the index, which had the only copy, as the disk has none: ${only.map(({ path }) => path).join(", ")}. To have ${only.length === 1 ? "it" : "them"} back, run ${only.map(back).join("; ")} in the channel's folder, and soon: git has ${only.length === 1 ? "it" : "them"} only until it clears what nothing names`] : []),
   ];
 }
 
@@ -480,10 +485,9 @@ function letBackIn(git: LibraryGit, channelDir: string): string[] {
   ];
 }
 
-/** What to say of what stays on this machine and of what travels: what git has all the same, and what a rule of the person's lets back in or leaves out. `said`, staged files that something was said of already. */
-function ofLocal(git: LibraryGit, channelDir: string, said: readonly string[] = []): string[] {
-  const { places, committed, staged: all } = localInGit(git);
-  const staged = all.filter((path) => !said.includes(path));
+/** What to say of what stays on this machine and of what travels: what git has all the same, and what a rule of the person's lets back in or leaves out. */
+function ofLocal(git: LibraryGit, channelDir: string): string[] {
+  const { places, committed, staged } = localInGit(git);
   const none = ".none/"; // a folder that is not there, so that no link is on the way
   const ignored = git.ignored([none + TRAVELLING_EXAMPLE, ...WORK_EXAMPLES.map((path) => none + path)]);
   const work = filesOf(channelDir, isWork);

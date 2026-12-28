@@ -249,12 +249,12 @@ function isAlive(pid: number): boolean {
 }
 
 /**
- * A path that was staged and is not for a first commit. `taken`: it is off the
- * index. Not when the index has the only copy there is: that is never thrown
- * away. `other`, the id of what was staged, where the disk has something else.
- * `here`, whether the disk has the file.
+ * A path that was staged and is not for a first commit: it is off the index.
+ * `here`, whether the disk has the file. `other`, the id of what was staged,
+ * where that is something else than the disk has, or all there was: git has it
+ * by that id until it clears what nothing names.
  */
-export interface OffIndex { path: string; taken: boolean; here: boolean; other: string | null }
+export interface OffIndex { path: string; here: boolean; other: string | null }
 /** A commit made, by its short id, or null when all was committed already; and what was staged that it could not have. */
 export interface Committed { id: string | null; off: OffIndex[] }
 
@@ -358,12 +358,12 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
         }
       }
     } catch { /* not there, or something else is in its place */ }
-    if (now && blobId(now, id.length) === id) return { taken: true, here: true, other: null };
+    if (now && blobId(now, id.length) === id) return { here: true, other: null };
     const staged = git(["cat-file", "blob", id]).stdout;
-    if (staged.length === 0) return { taken: true, here: now !== null, other: null };
-    if (!now) return { taken: false, here: false, other: null };
+    if (staged.length === 0) return { here: now !== null, other: null };
+    if (!now) return { here: false, other: id };
     const text = (content: Buffer) => content.toString("latin1").replaceAll("\r\n", "\n");
-    return { taken: true, here: true, other: text(now) === text(staged) ? null : id };
+    return { here: true, other: text(now) === text(staged) ? null : id };
   }
 
   /** Every file git does not know and does not ignore, by its path; none of a machine's own folders, nor one half written. */
@@ -551,12 +551,12 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
         const none = "0".repeat(head?.length ?? 40);
         const without = (some: readonly Buffer[]) => some.flatMap((path) => [Buffer.from(`0 ${none}\t`), path, Buffer.from([0])]);
         const off = !first ? [] : inIndex().filter(({ path }) => never(path.toString("utf-8"))).map(({ path, id }) => ({ path, ...onDisk(path, id) }));
-        const lines = Buffer.concat([put, ...without([...gone, ...off.filter(({ taken }) => taken).map(({ path }) => path)])]);
+        const lines = Buffer.concat([put, ...without([...gone, ...off.map(({ path }) => path)])]);
         // The commit's own index: the last commit's files, or what is staged for the first, and these.
         const more = { GIT_INDEX_FILE: own };
         if (first) copyIndex(own);
         git(["read-tree", !first && head ? head : (existsSync(own) ? line(["write-tree"], { more, over }) : "--empty")], { more });
-        git(["update-index", "-z", "--add", "--index-info"], { input: Buffer.concat([lines, ...without(off.map(({ path }) => path))]), more });
+        git(["update-index", "-z", "--add", "--index-info"], { input: lines, more });
         const tree = line(["write-tree"], { more });
         alsoStaged(next, lines, over);
         const staged = (file: string) => git(["ls-files", "-z", "--stage"], { more: { GIT_INDEX_FILE: file } }).stdout;

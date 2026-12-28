@@ -187,21 +187,26 @@ describe("vpr channel init, of what stays on a machine", () => {
     expect(said).not.toContain("cat-file");
   });
 
-  it("leaves in the index the only copy there is, out of the commit, and says how to bring it back", () => {
+  it.each([["series/one/episodes/two/journal/agent-session.jsonl", ""], ["series/a b's/.locks/$x \"y\".lock", ""], ["series/a b's/.locks/z", "series/a b's"], ["-d/.locks/z", "-d"]])("takes off the index the only copy there is too, and the command it says brings the bytes back: %s (gone with the folder: %j)", (path, gone) => {
     git("ada", "init", "-q", "-b", "main");
-    for (const path of STAGED) put(path, "the only copy");
+    const only = Buffer.from([0, 255, 10, 13, 10, 65]);
+    put(path, only);
+    put("series/one/.locks/a", "x");
     git("ada", "add", "-A");
-    rmSync(join(channel(), TALK));
+    rmSync(join(channel(), gone || path), { recursive: true });
     const { warnings } = initChannelRepo(channel(), { commit: true, author: AUTHOR });
     expect(warnings).toEqual([
       expect.stringMatching(/^taken off the index, as it stays on this machine: series\/one\/\.locks\/a\. It is on the disk as it was$/),
-      expect.stringMatching(/^staged, and not on the disk: series\/one\/episodes\/two\/journal\/agent-session\.jsonl\. The index has the only copy, so it is left there, and is not in this commit\. The next commit you make has it.*git restore -- <file>, and then git reset -- <file>/),
+      expect.stringMatching(/^taken off the index, which had the only copy, as the disk has none: .* in the channel's folder, and soon: git has it only until it clears what nothing names$/),
     ]);
-    expect(tracked().filter((path) => localPlaceOf(path))).toEqual([]);
-    git("ada", "restore", "--", TALK);
-    git("ada", "reset", "-q", "--", TALK);
-    expect(readFileSync(join(channel(), TALK), "utf-8")).toBe("the only copy");
-    expect(git("ada", "status", "--porcelain")).toBe("");
+    expect(warnings[1]).toContain(path);
+    git("ada", "commit", "-q", "--allow-empty", "-m", "plain");
+    git("ada", "add", "-A");
+    git("ada", "commit", "-q", "--allow-empty", "-m", "all");
+    expect(git("ada", "log", "--all", "--format=", "--name-only", "-z").split("\0").filter((one) => localPlaceOf(one.trim()))).toEqual([]);
+    const command = /(?:mkdir -p .* && )?git cat-file blob [0-9a-f]{40} > .*(?= in the channel's folder)/.exec(warnings[1] ?? "")?.[0] ?? "";
+    execFileSync("sh", ["-c", command], { cwd: channel() });
+    expect(readFileSync(join(channel(), path)).equals(only)).toBe(true);
   });
 
   it.each([[false], [true]])("a .gitignore staged before the first commit is in it with the rules (after a commit of nothing: %s)", (empty) => {

@@ -48,8 +48,8 @@ contents of files. The `.gitignore` of a channel said nothing of them.
    in. The first commit has none of what stays. What a person had staged of it is taken off the
    index, so that their next commit has none either: the disk is as it was, and the run says
    which, and of which something else was staged. It is the one thing staged that does not stay
-   so. One that the index alone has is left there, and said. A last commit with no files counts
-   as none.
+   so. Of one that the index alone had, the run says so, and the command that brings it back. A
+   last commit with no files counts as none.
 4. **`vpr channel init <channel> --untrack-local` takes out of git what a channel already has of
    them**, in one commit of that and the rules, and leaves every file on the disk. Without
    `--everyone-told` it writes nothing: it lists the files and says what to tell. It refuses
@@ -85,6 +85,8 @@ act, outside the engine.
 
 - A lock that a run of the engine's left is looked at, and then taken away: in between, a second
   run could take the same one away, and a new git make its own.
+- What was staged and is on no disk can be brought back only until git prunes it, two weeks
+  later as git is set by itself.
 - Whether that run has ended is known by its process on this machine, also on a disk that two
   machines share.
 
