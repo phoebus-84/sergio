@@ -22,7 +22,7 @@ const git = (who: string, ...args: string[]) => execFileSync("git", ["-C", chann
 const put = (path: string, text: string | Buffer, who = "ada") => { const at = join(channel(who), path); mkdirSync(join(at, ".."), { recursive: true }); writeFileSync(at, text); };
 const tracked = (who = "ada") => git(who, "ls-tree", "-r", "-z", "--name-only", "HEAD").split("\0").filter(Boolean);
 const UNITS = { "the channel": "", "a series": "series/one/", "an episode": "series/one/episodes/two/", "a scene": "scenes/one/", "a shot": "scenes/one/shots/two/" };
-const WORK = ["journal/events.jsonl", "journal/turns/a.json", "settings.yaml", "artifacts/cut-timeline.json", "artifacts/cut-record.json", "reviews/a.json", "attempts/a/1/b.json", ".workspace/contract.json", TRAVELLING_EXAMPLE];
+const WORK = ["journal/events.jsonl", "journal/turns/a.json", "settings.yaml", "artifacts/cut.json", "artifacts/cut-record.json", "reviews/a.json", "attempts/a/1/b.json", ".workspace/contract.json", TRAVELLING_EXAMPLE];
 
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "channel-travels-")));
@@ -119,8 +119,8 @@ describe("vpr channel init, of what stays on a machine", () => {
     expect(git("ada", "log", "--all", "--format=", "--name-only")).not.toContain("agent-session");
   });
 
-  it.each([["*.jsonl", "journal/events.jsonl"], ["journal/", "journal/events.jsonl"], ["artifacts/", "artifacts/cut-timeline.json"], ["/scenes/one/artifacts/", "artifacts/cut-timeline.json"]])("says of a rule of the person's that leaves out the work: %s", (rule, path) => {
-    for (const each of ["journal/events.jsonl", "artifacts/cut-timeline.json", "artifacts/edit.1a.bak.json"]) put(`scenes/one/${each}`, "x");
+  it.each([["*.jsonl", "journal/events.jsonl"], ["journal/", "journal/events.jsonl"], ["artifacts/", "artifacts/cut.json"], ["/scenes/one/artifacts/", "artifacts/cut.json"]])("says of a rule of the person's that leaves out the work: %s", (rule, path) => {
+    for (const each of ["journal/events.jsonl", "artifacts/cut.json", "artifacts/edit.1a.bak.json"]) put(`scenes/one/${each}`, "x");
     put(".gitignore", `${rule}\n`);
     const { warnings } = initChannelRepo(channel(), { commit: true, author: AUTHOR });
     expect(warnings.at(-1)).toBe(`a rule of yours leaves out of git what the channel is shared for: scenes/one/${path}. Whoever pulls it does not get it`);
@@ -133,7 +133,7 @@ describe("vpr channel init, of what stays on a machine", () => {
 
   it("says it of the kinds a rule leaves out, before there is a file of them", () => {
     put(".gitignore", "artifacts/\n");
-    expect(initChannelRepo(channel()).warnings).toEqual([expect.stringMatching(/shared for: .*artifacts\/cut-timeline\.json, artifacts\/cut-record\.json\. Whoever/)]);
+    expect(initChannelRepo(channel()).warnings).toEqual([expect.stringMatching(/shared for: .*artifacts\/cut\.json, artifacts\/cut-record\.json\. Whoever/)]);
   });
 
   it("finds the rules it has in a .gitignore with Windows' line ends", () => {

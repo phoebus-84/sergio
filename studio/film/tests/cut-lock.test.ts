@@ -3,10 +3,11 @@
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { localPlaceOf } from "@studio/contracts/src/travels.mjs";
 import { FilmError, createFilm, createScene, createShot, cutPath, editCut, readCut, shotUnit, withCutLock } from "../src/index.js";
 
 const worker = fileURLToPath(new URL("./cut-writer.worker.ts", import.meta.url));
@@ -33,6 +34,19 @@ async function race(root: string, argv: string[][]): Promise<Report[]> {
   writeFileSync(join(root, "go"), "");
   return Promise.all(writers);
 }
+
+it("the lock of a cut stays on the machine, as a shared channel's rules say, and the cut does not", () => {
+  const root = mkdtempSync(join(tmpdir(), "cut-lock-place-"));
+  try {
+    const target = cutPath(root, shotUnit("tide", "010-shore", "010-sky"));
+    const made = withCutLock(target, "a shot", () => readdirSync(dirname(target)));
+    expect(made).toEqual([`${basename(target)}.lock`]);
+    const from = target.slice(join(root, "tide").length + 1);
+    expect([localPlaceOf(from), localPlaceOf(join(dirname(from), made[0] ?? ""))]).toEqual([null, "artifacts/cut.json.lock"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 describe("a cut written by several processes", () => {
   let root: string;

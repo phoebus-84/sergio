@@ -6,7 +6,8 @@ import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { LOCAL_FOLDERS, PAIRINGS_DIR, RECORD_FILES, RECORD_FOLDERS, RECORD_TRAVELS, RENDER_DIR, engineRecordAt } from "../src/engine-records.mjs";
+import { CUT_TIMELINE_PATH } from "../src/cut-timeline.mjs";
+import { LOCAL_FILES, LOCAL_FOLDERS, PAIRINGS_DIR, RECORD_FILES, RECORD_FOLDERS, RECORD_TRAVELS, RENDER_DIR, engineRecordAt } from "../src/engine-records.mjs";
 import { LOCAL_PLACES, TRAVELLING_EXAMPLE, WORK_EXAMPLES, isWork, localPlaceOf } from "../src/travels.mjs";
 import { temporaryFor, removedFor, removingFor } from "../src/write-temporary.mjs";
 
@@ -61,8 +62,13 @@ test("the rules are these, in this order: git takes the last that holds, and loo
   assert.deepEqual(LOCAL_PLACES.flatMap(({ rules }) => rules), [
     ".cache/", ".cut/", "**/journal/steps/",
     "!**/.revisions/", "**/.revisions/*", "!**/.revisions/references/", "**/.revisions/references/*", "!**/.revisions/references/*.reference.json/",
-    ".locks/", ".making/", ".requests/", "**/journal/agent-session.jsonl", "**/artifacts/cut-timeline.json.lock",
+    ".locks/", ".making/", ".requests/", "**/journal/agent-session.jsonl", "**/artifacts/cut.json.lock",
     ".*.[0-9]*.[0-9]*.sergio-write", ".*.[0-9]*.[0-9]*.sergio-removing", ".*.[0-9]*.[0-9]*.sergio-removed"]);
+});
+
+test("the cut is named as the cut's own module names it, and its lock beside it", () => {
+  assert.deepEqual(LOCAL_FILES, [`${CUT_TIMELINE_PATH}.lock`]);
+  assert.ok(WORK_EXAMPLES.includes(CUT_TIMELINE_PATH));
 });
 
 test("the work travels, and is known as the work", () => {
@@ -73,7 +79,7 @@ test("the work travels, and is known as the work", () => {
 });
 
 test("the work travels, and what only looks like a place that stays", () => {
-  for (const path of ["episode-spec.json", "settings.yaml", ".workspace/contract.json", "artifacts/cut-timeline.json", "artifacts/cut-record.json", "attempts/a/1/b.json", "reviews/a.json", "journal/events.jsonl", "journal/turns/a.json", "turns/a", "steps/a", "cut/a", ".cutting/a", ".cut", "agent-session.jsonl", "x.sergio-write", ".notes.sergio-write", "artifacts/cut-timeline.json", "package.json.lock"]) {
+  for (const path of ["episode-spec.json", "settings.yaml", ".workspace/contract.json", "artifacts/cut.json", "artifacts/cut-record.json", "attempts/a/1/b.json", "reviews/a.json", "journal/events.jsonl", "journal/turns/a.json", "turns/a", "steps/a", "cut/a", ".cutting/a", ".cut", "agent-session.jsonl", "x.sergio-write", ".notes.sergio-write", "artifacts/cut.json", "package.json.lock"]) {
     for (const at of Object.values(UNITS)) assert.equal(localPlaceOf(at + path), null, at + path);
   }
 });

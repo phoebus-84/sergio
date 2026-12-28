@@ -72,7 +72,7 @@ const MANIFESTS = new Set(["channel.md", "series.md", "episode.yaml", "episode-s
 export const WORK_EXAMPLES = Object.freeze([
   ...Object.entries(RECORD_FILES).filter(([kind]) => RECORD_TRAVELS[kind]).map(([, place]) => place),
   ...RECORD_FOLDERS.filter(([kind, place]) => RECORD_TRAVELS[kind] && !inLocalFolder(place)).map(([, place]) => `${place}/a.json`),
-  "artifacts/cut-timeline.json", "artifacts/cut-record.json", "reviews/a.json", "settings.yaml", "episode.yaml",
+  "artifacts/cut.json", "artifacts/cut-record.json", "reviews/a.json", "settings.yaml", "episode.yaml",
 ]);
 /** Whether a file is of that work, by its names: a record that travels, what a level is, or what its stages and its reviews wrote. */
 export function isWork(path) {
