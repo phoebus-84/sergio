@@ -1926,7 +1926,7 @@ export class ExecutionService {
     const lockedTake = current?.locked && current.outputs ? current : null;
     // What the take displaced had, and is not a stage's to take away: a take recorded before this was so.
     const going = !lockedTake && current?.outputs ? current.paths.filter((file) => !digests.some((d) => d.path === file)) : [];
-    const left = [...valid.left, ...await notAStages(episodeDir, going, { golden: true })];
+    const left = [...valid.left, ...await notAStages(episodeDir, going, { going: true })];
     // What the claim kept of what somebody had changed, and the completion keeps still.
     // Not what this attempt made before it was claimed: its take has that.
     const kept = keptByClaims(events.value, stageId, current?.paths ?? []).filter((edit) => !digests.some((d) => d.path === edit.path && d.sha256.startsWith(revisionIn(edit))));

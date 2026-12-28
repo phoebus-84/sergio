@@ -17,7 +17,7 @@ import { createHash, randomUUID } from "node:crypto";
 import * as path from "node:path";
 import { candidatePath } from "@studio/contracts/src/takes.mjs";
 import type { ArtifactHash } from "@studio/contracts/src/gate-review.mjs";
-import { LibraryGone, heldFiles, inOneGo, isRefusal, reasonOf } from "@studio/contracts/src/doors.mjs";
+import { LibraryGone, askTheDoors, heldFiles, inOneGo, isRefusal, reasonOf } from "@studio/contracts/src/doors.mjs";
 import { say, type FileHistory } from "@studio/contracts/src/file-history.mjs";
 import { FilesBusyError, withLibraryLocks } from "@studio/contracts/src/file-locks.mjs";
 import { entryPathOf, placeAt } from "@studio/contracts/src/file-place.mjs";
@@ -45,24 +45,30 @@ function insideToWrite(episodeDir: string, relative: string): string {
   return file;
 }
 
-/** A file that a take left as it was; `golden`, a render that a golden reference of the series names. */
+/** What a stage makes and its take puts back, and another take does not take away: a render that a golden reference of the series names, and a cut that the engine keeps a record of. */
+const NOT_TAKEN_AWAY = { "reference-source": "golden", "kept-cut": "cut" } as const;
+/** A file that a take left as it was; `stays`, which of those it is, and null for what is no stage's at all. */
 export interface Left {
   path: string;
-  golden: boolean;
+  stays: "golden" | "cut" | null;
 }
 
 /**
  * Those of `files`, relative to the episode, that are not a stage's to make,
  * replace or take away, whoever asks: a person's files, what says what a unit
  * is (`scene.yaml`, `episode.json`, `pipeline.yaml`), and the engine's records
- * (contracts doors.mjs `heldFiles`). With `golden`, also the renders that a
- * golden reference names: a stage makes one and its take puts it back, and
- * another take, which does not have it, does not take it away.
+ * (contracts doors.mjs `heldFiles`). With `going`, also what another take, which
+ * does not have it, does not take away (`NOT_TAKEN_AWAY`): what a person locked
+ * in a cut is held by its record, and a cut goes by their hand (ADR-0116).
  */
-export async function notAStages(episodeDir: string, files: readonly string[], { golden = false } = {}): Promise<Left[]> {
+export async function notAStages(episodeDir: string, files: readonly string[], { going = false } = {}): Promise<Left[]> {
   const held = await heldFiles(whereUnitIs(episodeDir).root, files.map((file) => path.resolve(episodeDir, file)));
-  return files.map((file, i) => ({ path: file, record: held[i] })).filter(({ record }) => record !== null && (golden || record !== "reference-source"))
-    .map(({ path: file, record }) => ({ path: file, golden: record === "reference-source" }));
+  return files.flatMap((file, i) => {
+    const record = held[i];
+    if (!record) return [];
+    const stays = record in NOT_TAKEN_AWAY ? NOT_TAKEN_AWAY[record as keyof typeof NOT_TAKEN_AWAY] : null;
+    return stays === null || going ? [{ path: file, stays }] : [];
+  });
 }
 
 export const pathsOf = (left: readonly Left[]): string[] => left.map((file) => file.path);
@@ -72,8 +78,9 @@ export function leftAsTheyWere(left: readonly Left[]): string {
   const said = (files: readonly Left[], what: string) =>
     (files.length === 0 ? [] : [`${pathsOf(files).join(", ")} ${files.length === 1 ? "was" : "were"} left as ${files.length === 1 ? "it is" : "they are"}: ${what}`]);
   return [
-    ...said(left.filter((file) => !file.golden), "a person's file, or a record of the engine's, is no part of a take"),
-    ...said(left.filter((file) => file.golden), "a render that a golden reference names is not taken away for another take"),
+    ...said(left.filter((file) => file.stays === null), "a person's file, or a record of the engine's, is no part of a take"),
+    ...said(left.filter((file) => file.stays === "golden"), "a render that a golden reference names is not taken away for another take"),
+    ...said(left.filter((file) => file.stays === "cut"), "a cut that the engine keeps a record of is not taken away for another take"),
   ].join("; ");
 }
 
@@ -296,8 +303,8 @@ export const revisionIn = ({ id }: KeptEdit): string => id.slice(-16);
  * What a file holds that no take has, since somebody changed it, is kept in the
  * unit's history before it is replaced or removed, and answered.
  *
- * Before the first file is replaced, the place of each is asked for, what was
- * changed is kept, and each new file is whole beside its place, so that a link
+ * Before the first file is replaced, the place of each is asked for, of the
+ * disk and of the doors, what was changed is kept, and each new file is whole beside its place, so that a link
  * that leads out, a folder or a file in the way, a folder that cannot be
  * written and a full disk leave every file as it was. What can still stop it
  * between two files is the renames themselves: another process that moves
@@ -311,12 +318,15 @@ export async function materialize(
   const edits = new Edits(episodeDir, by);
   const left = await notAStages(episodeDir, outputs.map((o) => o.path));
   const going = onlyIn(displaced, outputs.map((o) => o.path));
-  const stays = await notAStages(episodeDir, going, { golden: true });
+  const stays = await notAStages(episodeDir, going, { going: true });
   const put = outputs.filter((o) => !pathsOf(left).includes(o.path));
   const remove = going.filter((file) => !pathsOf(stays).includes(file));
   for (const { path: relative } of put) await askPlace(episodeDir, relative);
   // One that is gone already is in nobody's way.
   for (const relative of remove) if (await lstat(insideToWrite(episodeDir, relative)).catch(() => null)) await askPlace(episodeDir, relative);
+  // The doors too: the agent puts nothing in the place of a cut that the engine keeps a record of.
+  const asked = await Promise.all([...put.map((o) => o.path), ...remove].map(async (relative, i) => ({ file: insideToWrite(episodeDir, relative), entry: await entryPathOf(insideToWrite(episodeDir, relative)), brings: i < put.length })));
+  await inOneGo(root, () => asked.forEach(({ file, entry, brings }) => { askTheDoors(file, entry, { gone: true, only: true, tells: true, brings }); }));
   for (const { path: relative, sha256 } of put) await edits.around(relative, sha256, () => undefined);
   for (const relative of remove) await edits.around(relative, null, () => undefined);
 
@@ -420,7 +430,7 @@ async function removeEach(episodeDir: string, files: string[], edits: Edits): Pr
  */
 export async function removeDisplaced(episodeDir: string, incoming: string[], displaced: string[], by: Replacing): Promise<{ left: Left[]; stuck: Stuck[] }> {
   const going = onlyIn(displaced, incoming);
-  const left = await notAStages(episodeDir, going, { golden: true });
+  const left = await notAStages(episodeDir, going, { going: true });
   return { left, stuck: await removeEach(episodeDir, going.filter((file) => !pathsOf(left).includes(file)), new Edits(episodeDir, by)) };
 }
 

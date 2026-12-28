@@ -243,9 +243,12 @@ describe.each(UNITS)("a file of a take of %s that a person changed since", (_wha
     beside = s.root;
     const saves: Promise<{ outcome: string }>[] = [];
     const history = { root: s.root, unit: ref, levelDir: s.dir, origin: "human" as const };
-    // The first file is in place, and the second is kept and about to be.
+    /** Whether the lock of a file of the unit is there: its record names the file. */
+    const isHeld = (path: string) => readdirSync(join(s.root, ".locks")).filter((name) => name !== "moves")
+      .some((name) => { try { return readFileSync(join(s.root, ".locks", name), "utf-8").includes(`${unit}/${path}"`); } catch { return false; } });
+    // The first file is in place, and the second is held: kept, and about to be replaced.
     moves.when = () => {
-      if (saves.length === 0 && s.says("a.md") === "a 1") {
+      if (saves.length === 0 && s.says("a.md") === "a 1" && isHeld("b.md")) {
         saves.push(writeFiles({ ...history, waitMs: 0 }, [{ path: "b.md", content: Buffer.from("told busy") }]), writeFiles(history, [{ path: "b.md", content: Buffer.from("waited") }]));
       }
       return false;
@@ -347,6 +350,82 @@ describe.each(UNITS)("a file of a take of %s that a person changed since", (_wha
     expect([lstatSync(join(s.dir, "linked.md")).isFile(), s.says("linked.md"), s.says("elsewhere.md")]).toEqual([true, "linked 1", "what a link leads to"]);
     expect(s.lines()).toHaveLength(before);
     expect(readdirSync(s.dir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+});
+
+describe.each(UNITS)("the cut of %s, and the takes of a stage", (_what, ref, unit) => {
+  const CUT = "artifacts/cut.json";
+  const cut = (says: string) => JSON.stringify({ tracks: [], says });
+  const RECORD = "artifacts/cut-record.json";
+  const made = async () => {
+    const s = await studio(ref, unit);
+    await s.attempt({ "a.md": "a 1", [CUT]: cut("1") });
+    await s.attempt({ "a.md": "a 2", [CUT]: cut("2") });
+    await s.attempt({ "a.md": "a 3" });
+    const as = (by: "agent" | "human", n: number) => askedThrough({ by, entry: "a test" }, () => atTheDoors(s.root, () => s.select(n, by === "agent" ? "agent" : "operator")));
+    return { ...s, as };
+  };
+
+  it("with no record of it, goes and comes with its take, a person's change of it kept", async () => {
+    const s = await made();
+    expect(s.says(CUT)).toBeNull();
+    expect([(await s.as("agent", 1)).status, s.says(CUT)]).toEqual(["selected", cut("1")]);
+    s.write(CUT, cut("a person's"));
+    const chosen = await s.as("agent", 3);
+    expect([chosen.status, s.says(CUT)]).toEqual(["selected", null]);
+    expect(await s.back(CUT, s.lines().at(-1)!.previous)).toBe(cut("a person's"));
+  });
+
+  it("with a record of it, is not the agent's to replace: refused before any other file is", async () => {
+    const s = await made();
+    await s.as("agent", 1);
+    s.write(RECORD, "{}");
+    const refused = await s.as("agent", 2);
+    expect(refused.status).toBe("blocked");
+    expect(refused.reason).toContain(`${CUT} is a cut that the engine keeps the record of`);
+    expect(refused.reason).toContain("the files in place are those of attempt 1");
+    expect(refused.reason).not.toContain("select it again");
+    expect([s.says("a.md"), s.says(CUT)]).toEqual(["a 1", cut("1")]);
+  });
+
+  it("with a record of it, is put back by a person's choice, what they changed kept; and stays for a take without it", async () => {
+    const s = await made();
+    await s.as("human", 1);
+    s.write(RECORD, "{}");
+    s.write(CUT, cut("a person's"));
+    const without = await s.as("human", 3);
+    expect([without.status, s.says("a.md"), s.says(CUT)]).toEqual(["selected", "a 3", cut("a person's")]);
+    expect(without.reason).toContain(`${CUT} was left as it is: a cut that the engine keeps a record of`);
+    const chosen = await s.as("human", 2);
+    expect([chosen.status, s.says("a.md"), s.says(CUT), s.says(RECORD)]).toEqual(["selected", "a 2", cut("2"), "{}"]);
+    const { previous } = s.lines().at(-1)!;
+    expect(chosen.reason).toContain(previous);
+    expect(s.everHeld(CUT)).toContain(cut("a person's"));
+  });
+
+  it("with a record of it, stays when the stage is made again without it, a change of it kept at the claim", async () => {
+    const s = await made();
+    await s.as("agent", 1);
+    s.write(RECORD, "{}");
+    s.write(CUT, cut("a person's"));
+    const again = await s.attempt({ "a.md": "a 4" });
+    expect(s.lines().at(-1)).toMatchObject({ change: "kept", path: CUT });
+    expect([again.reason, s.says("a.md"), s.says(CUT)]).toEqual([expect.stringContaining(`${CUT} was left as it is`), "a 4", cut("a person's")]);
+  });
+
+  it("with a record of it, beside a take a person chose that has it: put back when a person makes the stage again, their change kept; not when the agent does, and it is said", async () => {
+    const s = await made();
+    await s.as("human", 1);
+    s.write(RECORD, "{}");
+    s.write(CUT, cut("a person's"));
+    const by = (who: "agent" | "human", text: string) => askedThrough({ by: who, entry: "a test" }, () => atTheDoors(s.root, () => s.attempt({ "a.md": text }, who === "agent" ? "agent" : "operator")));
+    const agents = await by("agent", "a 4");
+    expect(agents.reason).toMatch(/its files could not be put back: \S*artifacts\/cut\.json is a cut that the engine keeps the record of/);
+    expect([s.says("a.md"), s.says(CUT)]).toEqual(["a 4", cut("a person's")]);
+    const persons = await by("human", "a 5");
+    expect([s.says("a.md"), s.says(CUT)]).toEqual(["a 1", cut("1")]);
+    expect(persons.reason).toContain(`${CUT} had been changed since`);
+    expect(s.everHeld(CUT)).toContain(cut("a person's"));
   });
 });
 
