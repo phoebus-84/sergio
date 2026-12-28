@@ -20,7 +20,7 @@ import { StyleError, applyStyle, folderFiles, syncStylePin, type StyleSummary, t
 import { unitKeyOf, type UnitRef } from "../agent/session-record.js";
 import type { AppliedStyle, StyleNotApplied } from "../contracts/types.js";
 import { withoutLibraryPlace } from "../errors/index.js";
-import { isThere, type MadeUnit } from "./create-units.js";
+import { MakingNotKnown, areThere, inLog, wayOut, type MadeUnit } from "./create-units.js";
 
 /** What stopped a style, with the code a refusal would carry; what no one expected is logged, and said as the system's. */
 function stoppedBy(error: unknown, root: string, log: FastifyBaseLogger): { code: string; why: string } {
@@ -28,7 +28,7 @@ function stoppedBy(error: unknown, root: string, log: FastifyBaseLogger): { code
     const { code, message } = error as { code: string; message: string };
     return { code, why: reasonOf(withoutLibraryPlace(message, root)) };
   }
-  log.error({ err: error }, "the style of a new unit could not be written");
+  log.error(inLog(error), "the style of a new unit could not be written");
   return { code: "write-failed", why: "the system refused a write" };
 }
 
@@ -102,8 +102,8 @@ async function undoStyle(root: string, dir: string, template: string): Promise<s
 
 /** A refusal after the unit was made and taken back, with what stayed of it because something else wrote into it. */
 export class TakenBack extends Error {
-  /** `place`, the unit's in the library. */
-  constructor(readonly refusal: unknown, readonly left: string[], readonly place: string) {
+  /** `stays`: what a person does about what stayed at the unit's own place; empty where nothing did. */
+  constructor(readonly refusal: unknown, readonly left: string[], readonly stays: string) {
     super("taken back");
   }
 }
@@ -111,15 +111,15 @@ export class TakenBack extends Error {
 /** Whether a unit that could not have its style is not to be either: the style does not hold, or one of its files is not the asker's to write. */
 export const undoesTheUnit = (error: unknown): boolean => error instanceof StyleError || error instanceof DoorRefused;
 
-/** Whether every file of a unit is still there after what this call wrote was to be taken back. */
-export const isWhole = (root: string, createdFiles: readonly string[]): boolean => createdFiles.every((file) => isThere(join(root, file)));
+/** Whether every file of a unit is still there after what this call wrote was to be taken back; null where the disk does not say. */
+export const isWhole = (root: string, createdFiles: readonly string[]): boolean | null => areThere(createdFiles.map((file) => join(root, file)));
 
 interface Made {
   dir: string;
   /** As its answer names it. */
   unit: string;
   /** A channel or a series: taken back whole where its style undoes it. A film stays. */
-  made?: Pick<MadeUnit, "createdFiles" | "undo">;
+  made?: Pick<MadeUnit, "kind" | "createdFiles" | "undo">;
 }
 
 /** Apply the style asked for to the unit just made: what the answer says of it. Throws TakenBack where the unit is not to be. */
@@ -141,7 +141,9 @@ export async function applyToMade(root: string, target: StyleTarget, { dir, unit
     });
     if (made && undoesTheUnit(error)) {
       const left = [...styleLeft, ...(await made.undo())].sort();
-      if (!isWhole(root, made.createdFiles)) throw new TakenBack(error, left, relative(root, dir));
+      const whole = isWhole(root, made.createdFiles);
+      if (whole === null) throw new MakingNotKnown(made.kind, unit, error);
+      if (!whole) throw new TakenBack(error, left, left.includes(relative(root, dir)) ? wayOut(root, made.kind, dir) : "");
     }
     return { style: null, styleNotApplied: madeWithout(error, root, unit, log) };
   }

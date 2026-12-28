@@ -5,13 +5,13 @@
 // about to be made, before it is (`unitStarts`); then that nothing is left of
 // it, when its making failed (`notMade`), and the key is let go (ADR-0124). What
 // fails after (`onceMade`) is said by what the disk has then: a unit that is
-// there, or what stays of one at its place. Both keep the key: a person looks at
+// there, what stays of one at its place, or that it is not known. All keep the key: a person looks at
 // the library before asking again.
 // ---------------------------------------------------------------------------
 
 import { join } from "node:path";
 import type { FastifyRequest } from "fastify";
-import { MadeUnfinished, UnitCreationError, asFound, type BeforeWrite, type MadeKind } from "../workspace/create-units.js";
+import { MadeUnfinished, MakingNotKnown, UnitCreationError, asFound, inLog, type BeforeWrite, type MadeKind } from "../workspace/create-units.js";
 import { TakenBack } from "../workspace/made-style.js";
 import { workLeftNothing, workLeftSome, workStarts } from "./keys.js";
 
@@ -26,7 +26,7 @@ export async function onceMade<T>({ root, kind, unit, dir, createdFiles }: JustM
   try {
     return await rest();
   } catch (error) {
-    if (error instanceof TakenBack || error instanceof UnitCreationError) throw error;
+    if (error instanceof TakenBack || error instanceof UnitCreationError || error instanceof MakingNotKnown) throw error;
     throw asFound(root, { kind, unit, dir, files: createdFiles.map((file) => join(root, file)) }, error)
       ?? new UnitCreationError(`${unit} could not be made: nothing of it was kept`, "write-failed", { unit });
   }
@@ -34,9 +34,9 @@ export async function onceMade<T>({ root, kind, unit, dir, createdFiles }: JustM
 
 /** Say what a making that is about to be refused left. A cause is logged by its code: its words can name a place of the machine. */
 export function notMade(request: FastifyRequest, error: unknown): void {
-  if (error instanceof MadeUnfinished) {
-    const { code, name } = (error.cause ?? {}) as { code?: string; name?: string };
-    request.log.error({ unit: error.details.unit, code: code ?? name ?? "error" }, "what comes after the making of a unit failed");
-  } else if (error instanceof UnitCreationError ? error.stays : error instanceof TakenBack && error.left.includes(error.place)) workLeftSome(request);
+  if (error instanceof MadeUnfinished || error instanceof MakingNotKnown) {
+    request.log.error({ unit: error.details.unit, ...inLog(error.cause) }, error instanceof MadeUnfinished ? "what comes after the making of a unit failed" : "the making of a unit failed, and what it left could not be looked at");
+    workLeftSome(request);
+  } else if (error instanceof UnitCreationError ? error.stays : error instanceof TakenBack && error.stays !== "") workLeftSome(request);
   else workLeftNothing(request);
 }

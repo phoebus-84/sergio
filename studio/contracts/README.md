@@ -362,7 +362,9 @@ reader at an earlier version refuses.
 - `path` in `FilmCreated`, `SceneCreated` and `ShotCreated` is the unit's folder inside the library. It was a full path on the
   gateway's machine, and so was `data.path` in the answer of `…/episodes/{episode}/init`;
 - the lists being closed, a validator of an earlier version refuses `unit` as what a request had started (`RequestStarted`), and
-  `made-unfinished` for an episode (`EpisodeCreationRefusal`): the unit is there, and what comes after its making failed.
+  `made-unfinished` and `making-not-known` for an episode (`EpisodeCreationRefusal`): the unit is there, and what comes after its
+  making failed; or the disk could not be looked at after, and whether it is there is not known;
+- `details.left`, of a unit that was refused, no longer names the folder the unit was to be in: only what stayed at the unit's own place.
 
 **0.46.0** (ADR-0124) has an error say what became of its request's key. `RequestKeyState` is `kept`, `freed` or
 `not-taken`, and `KeyedRefusal` (`gateway-error.schema.json`) an error that says it in `details.requestKey`. A key whose

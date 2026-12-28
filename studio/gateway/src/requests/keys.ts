@@ -55,6 +55,7 @@ import { AGENT_SESSION_PATH, FILM_MANIFEST, SCENE_MANIFEST, SELF, SHOT_MANIFEST,
 import { REPLAYED_HEADER, REQUEST_KEY_HEADER, REQUEST_KEY_ROUTES, UNIT_MAKING_ROUTES, isRequestKey } from "@studio/contracts/src/request-key.mjs";
 import { isWriteTemporary, temporaryFor } from "@studio/contracts/src/write-temporary.mjs";
 import type { RequestKeyErrorCode, RequestKeyRefusal, RequestKeyState, RequestStarted } from "@studio/contracts/bindings/ts/gateway-error.ts";
+import { inWordsOf, shownAt, type MadeKind, type NameHolder } from "../workspace/create-units.js";
 import { ErrorCode, GatewayError, refuse as refuseInOneShape } from "../errors/index.js";
 
 const CHANNEL = "/api/channels/:channel";
@@ -109,15 +110,15 @@ export const LEFT_OUT: Readonly<Record<string, string>> = {
 /** The routes that make a unit. */
 const MAKES = new Set(UNIT_MAKING_ROUTES);
 const INIT = `POST ${UNIT}/init`;
-/** The file each of them makes that says what the unit is: a unit made whole has it, and a folder of that name that is none has not. */
-const SAYS_WHAT: Readonly<Record<string, string>> = {
-  "POST /api/channels": "channel.json",
-  [`POST ${CHANNEL}/series`]: "series.json",
-  [`POST ${SERIES}/episodes`]: "episode.json",
-  [INIT]: "episode.yaml",
-  "POST /api/films": FILM_MANIFEST,
-  "POST /api/films/:film/scenes": SCENE_MANIFEST,
-  "POST /api/films/:film/scenes/:scene/shots": SHOT_MANIFEST,
+/** What each of them makes, and its file that says what it is: a unit made whole has it, and a folder of that name that is none has not. */
+const MADE_BY: Readonly<Record<string, { kind: MadeKind; file: string }>> = {
+  "POST /api/channels": { kind: "channel", file: "channel.json" },
+  [`POST ${CHANNEL}/series`]: { kind: "series", file: "series.json" },
+  [`POST ${SERIES}/episodes`]: { kind: "episode", file: "episode.json" },
+  [INIT]: { kind: "episode", file: "episode.yaml" },
+  "POST /api/films": { kind: "film", file: FILM_MANIFEST },
+  "POST /api/films/:film/scenes": { kind: "scene", file: SCENE_MANIFEST },
+  "POST /api/films/:film/scenes/:scene/shots": { kind: "shot", file: SHOT_MANIFEST },
 };
 
 /** The stage of a run of the whole pipeline: whichever it comes to. */
@@ -511,22 +512,31 @@ async function whatBecameOf(level: string, { route, started, takenAt }: Kept): P
   return became;
 }
 
-/** What has a unit's place in the library, by its names with `/` between: the unit a route makes, something `else`, or nothing (null). */
-async function atUnit(root: string, route: string, id: string): Promise<"unit" | "else" | null> {
+/** What has a unit's place in the library, by its names with `/` between: the unit a route makes, what the listing shows there instead, or nothing (null). */
+async function atUnit(root: string, route: string, id: string): Promise<"unit" | NameHolder | null> {
   const [channel, series, episode] = id.split("/");
   const place = workspacePath(root, { channel, series, episode });
+  const { kind, file } = MADE_BY[route]!;
   const isThere = (at: string) => lstat(at).then(() => true, (error: NodeJS.ErrnoException) => {
     if (["ENOENT", "ENOTDIR"].includes(error.code ?? "")) return false;
     throw error;
   });
-  return !(await isThere(place)) ? null : (await isThere(join(place, SAYS_WHAT[route]!))) ? "unit" : "else";
+  if (!(await isThere(place))) return null;
+  if (await isThere(join(place, file))) return "unit";
+  const shown = shownAt(root, kind, place);
+  if (shown === null) throw new Error("what has the unit's place could not be looked at");
+  return shown;
 }
 
 /** What is known, and what is not, of a unit that was to be made by a gateway that is gone. */
-function saidOfUnit(unit: RequestStarted | undefined, placed: "unit" | "else" | null): string {
+function saidOfUnit(unit: RequestStarted | undefined, placed: "unit" | NameHolder | null): string {
   if (!unit) return "Whether a unit was made is not known: look in the library for it first. A new key makes no second one of its name.";
   if (unit.state === "completed") return `${unit.id} is in the library, made by this request or by another. What comes after a unit is made is not known: whether a scene has the place in its film's sequence that was asked for, whether a style asked for is applied. Open it, and look at it. Asking for it again makes nothing.`;
-  if (unit.state === "not-started") return placed === "else" ? `${unit.id} was not made, and something else has its name: move that away or remove it, then send a new key.` : `${unit.id} was not made: send a new key to have it made.`;
+  if (unit.state === "not-started") {
+    if (placed === null || placed === "unit") return `${unit.id} was not made: send a new key to have it made.`;
+    if (placed === "folder") return `${unit.id} was not made, and a file or folder that is no unit has its name: look at what is in it, and move it away or remove it, then send a new key.`;
+    return `${unit.id} was not made by this request, and ${unit.id} is ${inWordsOf(placed)} of the library: look at it, or send a new key with another name.`;
+  }
   return `Whether ${unit.id} was made whole is not known: look at it first. A new key makes no second one.`;
 }
 

@@ -41,7 +41,7 @@ import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { byOf, journalEdit, originOf } from "../journal/edits.js";
 import { makeFilm, makeScene, makeShot } from "../workspace/create-film-units.js";
-import { MadeUnfinished, UnitCreationError } from "../workspace/create-units.js";
+import { MadeUnfinished, MakingNotKnown, UnitCreationError } from "../workspace/create-units.js";
 import { applyToMade, pinned } from "../workspace/made-style.js";
 import { withoutLibraryPlace, refuse, refuseCarried } from "../errors/index.js";
 import { workStarts } from "../requests/keys.js";
@@ -67,7 +67,7 @@ const STATUS_OF: Record<string, number> = {
   "no-unit": 404, "not-a-film": 404, "no-footage": 404, "missing-file": 404, "no-cut": 409, "revision-conflict": 409, "nothing-to-undo": 409, "nothing-to-redo": 409, "cut-exists": 409,
   "name-taken": 409, locked: 409, blocked: 409, "no-media": 409, "no-units": 409, cancelled: 499,
   "cut-busy": 409, "history-damaged": 409, "render-in-progress": 409, "outside-change": 409, operator: 403,
-  "outside-library": 403, "write-failed": 500, "made-unfinished": 500,
+  "outside-library": 403, "write-failed": 500, "made-unfinished": 500, "making-not-known": 500,
 };
 
 /**
@@ -79,7 +79,7 @@ export function sendError(reply: FastifyReply, error: unknown, root: string): Fa
   if (error instanceof StyleError) {
     return refuseCarried(reply, error.code === "no-style" ? 404 : error.code === "ambiguous-style" ? 409 : 422, root, error);
   }
-  if (error instanceof UnitCreationError || error instanceof MadeUnfinished) return refuseCarried(reply, STATUS_OF[error.code] ?? 500, root, error, error.details);
+  if (error instanceof UnitCreationError || error instanceof MadeUnfinished || error instanceof MakingNotKnown) return refuseCarried(reply, STATUS_OF[error.code] ?? 500, root, error, error.details);
   if (error instanceof FilmError) {
     return refuseCarried(reply, STATUS_OF[error.code] ?? 500, root, error);
   }

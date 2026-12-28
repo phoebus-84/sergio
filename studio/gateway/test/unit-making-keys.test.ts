@@ -21,6 +21,7 @@ import { resolveOperatorKey, resolveToken } from "../src/auth/index.js";
 import { loadConfig } from "../src/config/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
 import { RuntimeClient } from "../src/runtime/client.js";
+import { DoorRefused } from "@studio/contracts/src/doors.mjs";
 import { StyleError } from "@studio/style";
 import { notMade } from "../src/requests/making.js";
 import { MadeUnfinished } from "../src/workspace/create-units.js";
@@ -28,7 +29,12 @@ import { FileSystemWorkspaceService } from "../src/workspace/filesystem-service.
 
 /** Where a making is held or fails: `disk`, before the unit has its name; `after`, once it has. */
 /** What the disk does as a test asks it to: before a file is put or taken away, and once a unit has its name. */
-const disk = vi.hoisted(() => ({ put: null as ((file: string) => void) | null, take: null as ((file: string) => void) | null, named: null as ((file: string) => void) | null, styled: null as (() => void) | null }));
+const disk = vi.hoisted(() => ({ put: null as ((file: string) => void) | null, take: null as ((file: string) => void) | null, named: null as ((file: string) => void) | null, styled: null as (() => void) | null, look: null as ((file: string) => void) | null, gone: null as ((file: string) => void) | null }));
+vi.mock("node:fs", async (original) => {
+  const real = await original<typeof import("node:fs")>();
+  const lstatSync = ((file: string, ...rest: [never]) => { disk.look?.(String(file)); return real.lstatSync(file, ...rest); }) as unknown as typeof real.lstatSync;
+  return { ...real, lstatSync, default: { ...real, lstatSync } };
+});
 const step = vi.hoisted(() => ({ disk: false, after: false, reached: 0, gate: null as Promise<void> | null }));
 vi.mock("@studio/contracts/src/guarded-write.mjs", async (original) => {
   const real = await original<typeof import("@studio/contracts/src/guarded-write.mjs")>();
@@ -38,7 +44,7 @@ vi.mock("@studio/contracts/src/guarded-write.mjs", async (original) => {
     putFile: ((file: string, ...rest: [never]) => { if (file.endsWith("metadata.json")) refused(file); disk.put?.(file); return real.putFile(file, ...rest); }) as typeof real.putFile,
     putMade: ((from: string, file: string, ...rest: [never]) => { refused(file); real.putMade(from, file, ...rest); disk.named?.(file); }) as typeof real.putMade,
     takeAway: ((file: string, ...rest: [never]) => { disk.take?.(file); return real.takeAway(file, ...rest); }) as typeof real.takeAway,
-    takeFolder: ((file: string, ...rest: [never]) => { disk.take?.(file); return real.takeFolder(file, ...rest); }) as typeof real.takeFolder,
+    takeFolder: ((file: string, ...rest: [never]) => { disk.take?.(file); real.takeFolder(file, ...rest); disk.gone?.(file); }) as typeof real.takeFolder,
   };
 });
 vi.mock("@studio/style", async (original) => {
@@ -127,7 +133,7 @@ afterAll(async () => {
 let release = () => {};
 /** Hold every making once its unit is on the disk, until what this answers is called; a test's end calls it too. */
 const held = () => { step.reached = 0; step.gate = new Promise((resolve) => { release = resolve; }); return () => release(); };
-afterEach(() => { release(); Object.assign(step, { disk: false, after: false, reached: 0, gate: null }); Object.assign(disk, { put: null, take: null, named: null, styled: null }); });
+afterEach(() => { release(); Object.assign(step, { disk: false, after: false, reached: 0, gate: null }); Object.assign(disk, { put: null, take: null, named: null, styled: null, look: null, gone: null }); });
 
 interface Kind {
   /** Where it is asked for, in one parent and in another; a channel and a film have the library alone. */
@@ -325,6 +331,23 @@ describe.each(Object.entries(KINDS))("a %s", (kind, { url, other, nowhere, more,
     expect(beside().filter((name) => name.startsWith("."))).toEqual([]);
   });
 
+  it("whose name was given, where the folder it was built in cannot be looked for, is said to be there", async () => {
+    const [key, slug] = [newRequestKey(), `${kind}-unseen`];
+    disk.named = () => { disk.look = (at) => { if (at.includes(".sergio-write")) failing("EIO")(at); }; failing("EIO")(""); };
+    const failed = await post(url, body(slug), { key });
+    expect([failed.status, failed.json.error, failed.json.details], failed.text).toEqual([500, "made-unfinished", { unit: unit(slug), kind, made: true, requestKey: "kept" }]);
+    expect(existsSync(join(folder(slug), file))).toBe(true);
+  });
+
+  it("whose place cannot be looked at once its name was given is said not to be known", async () => {
+    const [key, slug] = [newRequestKey(), `${kind}-blind`];
+    disk.named = () => { disk.look = failing("EIO"); failing("EIO")(""); };
+    const failed = await post(url, body(slug), { key });
+    expect([failed.status, failed.json.error, failed.json.details], failed.text).toEqual([500, "making-not-known", { unit: unit(slug), kind, requestKey: "kept" }]);
+    expect(failed.json.message).toMatch(/not known/);
+    expect(kind === "episode" ? validateSeriesAnswer("EpisodeCreationRefusal", failed.json) : ["channel", "series"].includes(kind) ? validateLibraryAnswer("UnitCreationRefusal", failed.json) : validateFilmUnits("FilmRefusal", failed.json)).toEqual([]);
+  });
+
   it("whose answer was not kept says where to read it, and that address answers", async () => {
     const [key, slug, before] = [newRequestKey(), `${kind}-large`, keyFiles()];
     expect((await post(url, body(slug), { key })).status).toBe(201);
@@ -354,7 +377,10 @@ describe.each(Object.entries(KINDS))("a %s", (kind, { url, other, nowhere, more,
     mkdirSync(folder(slug));
     const gone = await post(url, body(slug), { key });
     expect(gone.json.details, gone.text).toMatchObject({ started: [{ what: "unit", id: unit(slug), state: "not-started" }], work: "not-begun", requestKey: "freed" });
-    expect(gone.json.message).toMatch(/something else has its name/);
+    // As `name-taken` names it: a folder that the listing shows is not one to remove.
+    const listed = !["scene", "shot"].includes(kind);
+    expect(gone.json.message).toMatch(listed ? new RegExp(`is a${kind === "episode" ? "n episode" : kind === "series" ? " series" : " channel"} of the library`) : /move it away or remove it/);
+    if (listed) expect(gone.json.message).not.toMatch(/remove/);
   });
 
   it("whose gateway was gone before it answered is said to be there or not, and is not made by its key", async () => {
@@ -443,6 +469,29 @@ describe("a scene that joins a sequence of its film", () => {
     expect((await post(url, scene(slug), { key: newRequestKey() })).json.details).toMatchObject({ takenBy: "scene", unit: `storm/${slug}` });
   });
 
+  it("taken back whole, where its place cannot be looked at after, is said not to be known", async () => {
+    const [key, slug] = [newRequestKey(), "060-blind"];
+    silent();
+    disk.gone = (folder) => { if (folder === at(slug)) disk.look = (file) => { if (file.startsWith(at(slug))) failing("EIO")(file); }; };
+    const failed = await post(url, scene(slug), { key });
+    expect([failed.status, failed.json.error, failed.json.details], failed.text).toEqual([500, "making-not-known", { unit: `storm/${slug}`, kind: "scene", requestKey: "kept" }]);
+    disk.look = null;
+    expect(existsSync(at(slug))).toBe(false);
+  });
+
+  it("taken back by one file alone is said to be a scene still, as the next that asks for it is told", async () => {
+    const slug = "070-most";
+    silent();
+    let taken = 0;
+    disk.take = (file) => { if ((taken += 1) > 1) failing("EROFS")(file); };
+    const failed = await post(url, scene(slug), { key: newRequestKey() });
+    expect([failed.status, failed.json.error, failed.json.details.left], failed.text).toEqual([500, "write-failed", [`storm/scenes/${slug}`]]);
+    expect(failed.json.message).toMatch(/shows it as a scene/);
+    expect(failed.json.message).not.toMatch(/remove/);
+    Object.assign(disk, { put: null, take: null });
+    expect((await post(url, scene(slug), { key: newRequestKey() })).json.message).toMatch(/is already a scene/);
+  });
+
   it("taken back, but for what somebody wrote in its folder meanwhile, is not said to be there, and what stayed is", async () => {
     const [key, slug] = [newRequestKey(), "050-shared"];
     silent(() => writeFileSync(join(at(slug), "notes.md"), "theirs"));
@@ -494,6 +543,18 @@ describe("an episode the runtime begins", () => {
   });
 });
 
+it("a channel that was not made, whose gateway was gone, and a film made since by its name: the film is named, and never to be removed", async () => {
+  const [key, before] = [newRequestKey(), keyFiles()];
+  expect((await post("/api/channels", { slug: "since", title: "One" }, { key })).status).toBe(201);
+  killed(before);
+  rmSync(join(library, "since"), { recursive: true });
+  expect((await post("/api/films", { slug: "since", title: "Theirs" })).status).toBe(201);
+  const gone = await post("/api/channels", { slug: "since", title: "One" }, { key });
+  expect(gone.json.details, gone.text).toMatchObject({ started: [{ state: "not-started" }], requestKey: "freed" });
+  expect(gone.json.message).toMatch(/since is a film of the library/);
+  expect(gone.json.message).not.toMatch(/remove|move/);
+});
+
 describe("a unit taken back half way", () => {
   it.each([
     ["an episode", "/api/channels/harbour/series/tides/episodes", "harbour/series/tides/episodes", "harbour/tides", {}],
@@ -506,8 +567,52 @@ describe("a unit taken back half way", () => {
     disk.take = (file) => { if ((taken += 1) > 2) failing("EROFS")(file); };
     const failed = await post(url, { slug, title: "Half", ...more }, { key: newRequestKey() });
     expect([failed.status, failed.json.error, failed.json.details], failed.text).toEqual([500, "write-failed", { unit: join(above, slug), left: [join(within, slug)], requestKey: "kept" }]);
-    expect(failed.json.message).toMatch(/move it away or remove it/);
+    expect(failed.json.message).toMatch(new RegExp(`shows it as ${what}`));
+    expect(failed.json.message).not.toMatch(/remove/);
     expect(existsSync(join(library, within, slug))).toBe(true);
+  });
+
+  it.each([
+    ["an episode", "/api/channels/harbour/series/tides/episodes", "harbour/series/tides/episodes", {}],
+    ["a series", "/api/channels/harbour/series", "harbour/series", { style: "risograph" }],
+    ["a channel", "/api/channels", "", { style: "risograph" }],
+  ] as const)("%s refused for its style, where somebody wrote in its folder meanwhile, keeps its key and says what stayed", async (what, url, within, more) => {
+    for (const refusal of [() => new StyleError("the style does not hold", "bad-style"), () => new DoorRefused("operator", "a file of it is a person's", {})]) {
+      const slug = `${what.split(" ")[1]}-shared-${refusal() instanceof DoorRefused ? "door" : "style"}`;
+      disk.styled = () => { writeFileSync(join(library, within, slug, "notes.md"), "theirs"); throw refusal(); };
+      const refused = await post(url, { slug, title: "Shared", ...more }, { key: newRequestKey() });
+      expect(refused.status, refused.text).toBeGreaterThanOrEqual(400);
+      expect([refused.json.error, refused.json.details.left, refused.json.details.requestKey], refused.text).toEqual([what === "an episode" && slug.endsWith("style") ? "write-failed" : refusal().code, [join(within, slug)], "kept"]);
+      expect(refused.json.message).toMatch(new RegExp(`shows it as ${what}`));
+      expect(readdirSync(join(library, within, slug))).toEqual(["notes.md"]);
+    }
+  });
+
+  it.each([
+    ["an episode", "/api/channels/harbour/series/tides/episodes", {}],
+    ["a series", "/api/channels/harbour/series", { style: "risograph" }],
+    ["a channel", "/api/channels", { style: "risograph" }],
+  ] as const)("%s refused for its style, whose place cannot be looked at after, is not said to be made", async (what, url, more) => {
+    const slug = `${what.split(" ")[1]}-dark`;
+    disk.styled = () => { throw new StyleError("the style does not hold", "bad-style"); };
+    disk.gone = (folder) => { if (folder.endsWith(`/${slug}`)) disk.look = (at) => { if (at.includes(slug)) failing("EIO")(at); }; };
+    const refused = await post(url, { slug, title: "Dark", ...more }, { key: newRequestKey() });
+    expect([refused.status, refused.json.error, refused.json.details.made, refused.json.details.requestKey], refused.text).toEqual([500, "making-not-known", undefined, "kept"]);
+  });
+
+  it("does not name the folder it was to be in, which holds another's", async () => {
+    expect((await post("/api/channels/harbour/series", { slug: "bare", title: "Bare" })).status).toBe(201);
+    const episodes = join(library, "harbour/series/bare/episodes");
+    rmSync(episodes, { recursive: true });
+    disk.styled = () => {
+      mkdirSync(join(episodes, "theirs"));
+      writeFileSync(join(episodes, "theirs/episode.json"), "{}");
+      throw new StyleError("the style does not hold", "bad-style");
+    };
+    const refused = await post("/api/channels/harbour/series/bare/episodes", { slug: "mine", title: "Mine" }, { key: newRequestKey() });
+    expect([refused.status, refused.json.details], refused.text).toEqual([500, { unit: "harbour/bare/mine", requestKey: "freed" }]);
+    expect(refused.json.message).not.toMatch(/stayed|remove/);
+    expect(readdirSync(episodes)).toEqual(["theirs"]);
   });
 });
 

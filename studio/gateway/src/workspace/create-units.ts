@@ -26,7 +26,7 @@ import { lstat, readdir, realpath, rm } from "node:fs/promises";
 import { PathRefused, refuseLinkToNothing } from "@studio/contracts/src/write-place.mjs";
 import * as path from "node:path";
 import {
-  CHANNEL_KNOWLEDGE, EPISODES_CONTAINER, SCENES_CONTAINER, SERIES_CONTAINER, SERIES_KNOWLEDGE, SHOTS_CONTAINER, WORKSPACE_DIR,
+  CHANNEL_KNOWLEDGE, EPISODES_CONTAINER, FILM_MANIFEST, SCENES_CONTAINER, SCENE_MANIFEST, SERIES_CONTAINER, SERIES_KNOWLEDGE, SHOTS_CONTAINER, SHOT_MANIFEST, WORKSPACE_DIR,
   channelPath, episodesContainerPath, seriesContainerPath, seriesPath,
 } from "@studio/contracts/src/layout.mjs";
 import { MovedMeanwhile, inOneGo, isRefusal } from "@studio/contracts/src/doors.mjs";
@@ -63,6 +63,17 @@ export class MadeUnfinished extends Error {
     super(`${unit} is made and is in the library, but its making did not end as it should${lacks && `: ${lacks}`}. Open it, and look at it. Asking for it again makes nothing`, { cause });
     this.name = "MadeUnfinished";
     this.details = { unit, kind, made: true };
+  }
+}
+
+/** Whether a unit is there is not known: the disk did not say when it was looked at. */
+export class MakingNotKnown extends Error {
+  readonly code = "making-not-known";
+  readonly details: { unit: string; kind: MadeKind };
+  constructor(kind: MadeKind, unit: string, cause: unknown) {
+    super(`Whether ${unit} is made is not known: its making failed, and the disk could not be looked at after. Look in the library for it before asking again`, { cause });
+    this.name = "MakingNotKnown";
+    this.details = { unit, kind };
   }
 }
 
@@ -163,18 +174,14 @@ export function approachMade(value: unknown): Approach | undefined {
   throw new UnitCreationError(`the approach does not hold: ${inWords(problems, left)}`, "bad-input", { field: "approach", problems, ...(left > 0 ? { problemsLeft: left } : {}) });
 }
 
-export function refuseTaken(kind: MadeKind, holder: NameHolder, unit: string, left: string[] = []): never {
-  const what = holder === "folder" ? "a file or folder of the library" : holder === "episode" ? "an episode" : `a ${holder}`;
+export function refuseTaken(kind: MadeKind, holder: NameHolder, unit: string): never {
+  const what = `${inWordsOf(holder)}${holder === "folder" ? " of the library" : ""}`;
   throw new UnitCreationError(
-    `${unit} is already ${what}: ${kind === "episode" ? "an" : "a"} ${kind} needs a name of its own${stayed(left)}`,
+    `${unit} is already ${what}: ${kind === "episode" ? "an" : "a"} ${kind} needs a name of its own`,
     "name-taken",
-    { takenBy: holder, unit, ...(left.length > 0 ? { left } : {}) },
+    { takenBy: holder, unit },
   );
 }
-
-/** What a refusal says of a unit taken back: only what is true of it. */
-const stayed = (left: string[]): string =>
-  left.length > 0 ? `. What this call wrote was taken back, but ${left.join(", ")} stayed: something else wrote into it` : "";
 
 /** What holds the channel's name, if anything does. */
 export function projectHolder(root: string, name: string): NameHolder | null {
@@ -189,33 +196,75 @@ function seriesHolder(root: string, channel: string, name: string): NameHolder |
   return pathTaken(seriesPath(root, channel, name)) ? "folder" : null;
 }
 
-/** Whether something is at a path, as far as the disk says: only one that says that nothing is, is believed. */
-export function isThere(target: string): boolean {
+/** Whether something is at a path; null where the disk does not say. */
+function isAt(target: string): boolean | null {
   try {
     lstatSync(target);
     return true;
   } catch (error) {
-    return !["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
+    return ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "") ? false : null;
   }
 }
 
-/** Said of what stays at a unit's place that is not the unit: what a person does about it. */
-export const wayOut = (left: string[], place: string): string =>
-  (left.includes(place) ? `. ${place} has the name and is not the unit: look at what is in it, and move it away or remove it before you ask again` : "");
+/** Which folder is at a path, by the disk's own number for it: the same after a rename. Null where the disk does not say. */
+function folderAt(target: string): string | null {
+  try {
+    const { dev, ino } = lstatSync(target);
+    return ino ? `${dev}:${ino}` : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether every file of a unit is there: false once one is not, and null where the disk does not say of one. */
+export function areThere(files: readonly string[]): boolean | null {
+  const there = files.map(isAt);
+  return there.includes(false) ? false : there.includes(null) ? null : true;
+}
+
+/** What each unit has that says what it is; a channel, a series and an episode are a folder where the listing looks. */
+const SAYS_WHAT: Partial<Record<MadeKind, string>> = { film: FILM_MANIFEST, scene: SCENE_MANIFEST, shot: SHOT_MANIFEST };
+
+/** What the listing shows at a unit's place, as `name-taken` says it: a unit, or `folder` for what is none. Null where the disk does not say. */
+export function shownAt(root: string, kind: MadeKind, dir: string): NameHolder | null {
+  const name = path.basename(dir);
+  if (kind === "channel" || kind === "film") return isAt(dir) === null || isAt(path.join(dir, FILM_MANIFEST)) === null ? null : listedProject(root, name) ?? "folder";
+  const says = isAt(SAYS_WHAT[kind] === undefined ? dir : path.join(dir, SAYS_WHAT[kind]));
+  return says === null ? null : says && listedEntry(name, lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() === true) ? kind : "folder";
+}
+
+/** What a person does about a name that something else has. What the listing shows as a unit may be somebody's work: nobody is told to remove it. */
+export function wayOut(root: string, kind: MadeKind, dir: string): string {
+  const [place, shown] = [path.relative(root, dir), shownAt(root, kind, dir)];
+  return shown === "folder" ? `. ${place} has the name and is no unit: look at what is in it, and move it away or remove it before you ask again`
+    : shown === null ? `. ${place} could not be looked at: look at what is there before you ask again`
+    : `. The library shows it as ${inWordsOf(shown)}, and it is not the one asked for: look at what is in it, and ask again with another name`;
+}
+
+export const inWordsOf = (holder: NameHolder): string => (holder === "folder" ? "a file or folder" : holder === "episode" ? "an episode" : `a ${holder}`);
+
+/** An error as the log has it: by its code, since its words can name a place of the machine. */
+export const inLog = (error: unknown): { code: string } => {
+  const { code, name } = (error ?? {}) as { code?: string; name?: string };
+  return { code: code ?? name ?? "error" };
+};
 
 /**
  * What a making that failed says, once the disk was looked at: never what the
  * failure, or the attempt to take the unit back, lets one suppose. A unit whose
  * files are all there is made; of one that is not, what stays at its place is
- * named, with what to do about it; and one of which nothing stays is null, its
- * failure being the caller's to say.
+ * named, with what to do about it; one of which nothing stays is null, its
+ * failure being the caller's to say; and where the disk does not say, no more
+ * is said than that.
  */
-export function asFound(root: string, { kind, unit, dir, files }: { kind: MadeKind; unit: string; dir: string; files: readonly string[] }, cause: unknown, lacks?: string): MadeUnfinished | UnitCreationError | null {
-  if (!isThere(dir)) return null;
-  if (files.every(isThere)) return new MadeUnfinished(kind, unit, cause, lacks);
+export function asFound(root: string, { kind, unit, dir, files }: { kind: MadeKind; unit: string; dir: string; files: readonly string[] }, cause: unknown, lacks?: string): MadeUnfinished | MakingNotKnown | UnitCreationError | null {
+  const there = isAt(dir);
+  if (there === false) return null;
+  const whole = there === null ? null : areThere(files);
+  if (whole === null) return new MakingNotKnown(kind, unit, cause);
+  if (whole) return new MadeUnfinished(kind, unit, cause, lacks);
   const place = path.relative(root, dir);
-  const { code = "error" } = (cause ?? {}) as { code?: string };
-  return new UnitCreationError(`${unit} could not be made (${code}). What this call wrote was taken back as far as it could be, but ${place} stayed${wayOut([place], place)}`, "write-failed", { unit, left: [place] }, true);
+  return new UnitCreationError(`${unit} could not be made (${inLog(cause).code}). What this call wrote was taken back as far as it could be, but ${place} stayed${wayOut(root, kind, dir)}`, "write-failed", { unit, left: [place] }, true);
 }
 
 /** Something is at the path: a file, a folder or a link, even one that leads nowhere. */
@@ -258,6 +307,8 @@ const isErrno = (error: unknown, code: string) => (error as NodeJS.ErrnoExceptio
 export class Written {
   readonly files: string[] = [];
   readonly folders: string[] = [];
+  /** The folder the unit was to be in, where this call made it: it goes when it is empty, and is no part of the unit where another's is in it. */
+  readonly around: string[] = [];
 
   constructor(private readonly root: string) {}
 
@@ -310,6 +361,7 @@ export class Written {
       for (const dir of [...this.folders].sort((a, b) => b.length - a.length)) {
         if (!take(() => takeFolder(dir, { empty: true }))) stayed.push(path.relative(this.root, dir));
       }
+      for (const dir of this.around) take(() => takeFolder(dir, { empty: true }));
     }).catch((error: unknown) => {
       if (!isRefusal(error)) throw error;
       stayed.push(...this.folders.map((dir) => path.relative(this.root, dir)));
@@ -346,12 +398,9 @@ export async function makeUnit(
 ): Promise<Written> {
   const building = temporaryFor(dir);
   const inPlace = (at: string) => path.join(dir, path.relative(building, at));
-  /** What stayed of the folder made for it to be in: something else wrote into it. */
-  let left: string[] = [];
   let notJoined: { error: unknown } | null = null;
   try {
     const all = await inOneGo(root, () => {
-      left = [];
       if (inside !== undefined) refuseLinkToNothing(root, inside);
       placeAsked(dir, { here: true });
       for (const [relative, content] of files) placeAsked(path.join(dir, relative), { own: "journal", content });
@@ -373,33 +422,33 @@ export async function makeUnit(
           made.file(target, content);
         }
         for (const each of folders) folder(path.join(building, each));
+        const built = folderAt(building);
         try {
           // An episode is made with its journal, empty.
           putMade(building, dir, { own: "journal" });
         } catch (error) {
-          // A name can be given and the disk say that it was not, as one on a network does: what was built is no longer where it was, and is there.
-          if (!isThere(building)) {
+          // A name can be given and the disk say that it was not, as one on a network does. The place is looked at, whatever is seen where it was built.
+          const [placed, still] = [folderAt(dir), isAt(building)];
+          if (still === false || (built !== null && placed === built)) {
             const found = asFound(root, { kind, unit, dir, files: made.files.map(inPlace) }, error, beside && NOT_JOINED);
-            if (found instanceof MadeUnfinished) throw found;
-          }
+            if (found) throw found;
+          } else if (isAt(dir) !== false && (still === null || placed === null)) throw new MakingNotKnown(kind, unit, error);
           if (TAKEN.has((error as NodeJS.ErrnoException).code ?? "") && pathTaken(dir)) throw new Taken();
           throw error;
         }
       } catch (error) {
         // Its name is this call's alone: nothing in it is another's. The folder it was made in may be, by now.
-        rmSync(building, { recursive: true, force: true });
-        for (const each of container.folders) {
+        for (const away of [() => rmSync(building, { recursive: true, force: true }), ...container.folders.map((each) => () => rmdirSync(each))]) {
           try {
-            rmdirSync(each);
-          } catch {
-            left = [path.relative(root, each)];
-          }
+            away();
+          } catch { /* what was built is swept later (sweepUnfinished); the folder around it holds another's */ }
         }
         throw error;
       }
       const written = new Written(root);
       written.files.push(...made.files.map(inPlace));
-      written.folders.push(...container.folders, ...made.folders.map(inPlace));
+      written.folders.push(...made.folders.map(inPlace));
+      written.around.push(...container.folders);
       try {
         beside?.join();
       } catch (error) {
@@ -413,13 +462,13 @@ export async function makeUnit(
     await all.undo().catch(() => undefined);
     throw asFound(root, { kind, unit, dir, files: all.files }, error, NOT_JOINED) ?? error;
   } catch (error) {
-    if (error instanceof Taken) refuseTaken(kind, holder(), unit, left);
-    if (isRefusal(error) || error instanceof MadeUnfinished || error instanceof UnitCreationError || (notJoined as { error: unknown } | null)?.error === error) throw error;
+    if (error instanceof Taken) refuseTaken(kind, holder(), unit);
+    if (isRefusal(error) || error instanceof MadeUnfinished || error instanceof MakingNotKnown || error instanceof UnitCreationError || (notJoined as { error: unknown } | null)?.error === error) throw error;
     if (error instanceof PathRefused) throw new UnitCreationError(error.message, "outside-library");
     const { code = "error", path: at } = error as NodeJS.ErrnoException;
     const where = at && !path.relative(building, at).startsWith("..") ? path.relative(root, inPlace(at)) : unit;
     throw new UnitCreationError(
-      `${unit} could not be written (${code} at ${where})${stayed(left) || ": nothing of it was kept"}`, "write-failed", { unit, ...(left.length > 0 ? { left } : {}) },
+      `${unit} could not be written (${code} at ${where}): nothing of it was kept`, "write-failed", { unit },
     );
   }
 }

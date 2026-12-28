@@ -43,7 +43,7 @@ import { makeExecutionService } from "../runtime/service.js";
 import { seriesWaiting } from "../runtime/series-waiting.js";
 import { createEpisode, type EpisodeInput } from "../workspace/create-episode.js";
 import { notMade, onceMade, unitStarts } from "../requests/making.js";
-import { MadeUnfinished, UnitCreationError, wayOut } from "../workspace/create-units.js";
+import { MadeUnfinished, MakingNotKnown, UnitCreationError, inLog, wayOut } from "../workspace/create-units.js";
 import { TakenBack, isWhole, madeUnpinned } from "../workspace/made-style.js";
 import { FileSystemWorkspaceService, missingIn } from "../workspace/filesystem-service.js";
 import { listedEpisodes } from "../workspace/listed.js";
@@ -82,10 +82,10 @@ function sendError(reply: FastifyReply, error: unknown, root: string): FastifyRe
     return refuseCarried(reply, STATUS_OF[error.code] ?? 500, root, error, error.details);
   }
   if (error instanceof TakenBack && error.refusal instanceof DoorRefused) {
-    const { refusal, left, place } = error;
-    return refuse(reply, 403, refusal.code, `${withoutLibraryPlace(refusal.message, root)}${wayOut(left, place)}`, { ...refusal.details, ...(left.length > 0 ? { left } : {}) });
+    const { refusal, left, stays } = error;
+    return refuse(reply, 403, refusal.code, `${withoutLibraryPlace(refusal.message, root)}${stays}`, { ...refusal.details, ...(left.length > 0 ? { left } : {}) });
   }
-  if (error instanceof MadeUnfinished) return refuseCarried(reply, 500, root, error, error.details);
+  if (error instanceof MadeUnfinished || error instanceof MakingNotKnown) return refuseCarried(reply, 500, root, error, error.details);
   if (error instanceof SeriesManifestError && error.refusal) return refuseChange(reply, error.refusal);
   if (error instanceof EpisodeManifestError || error instanceof SeriesManifestError) return refuseCarried(reply, error.code === "revision-conflict" ? 409 : 422, root, error, error.details);
   throw error;
@@ -118,14 +118,16 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
         } catch (error) {
           // A library that is busy leaves it made. A style that does not hold, or a place that is not the asker's, does not.
           const left = error instanceof FilesBusyError ? [] : await made.undo();
-          if (!isWhole(root, made.createdFiles)) {
+          const whole = isWhole(root, made.createdFiles);
+          if (whole === null) throw new MakingNotKnown("episode", unitKeyOf(ref), error);
+          if (!whole) {
             const kept = left.length > 0 ? { left } : {};
-            const place = relative(root, made.dir);
-            if (error instanceof DoorRefused) throw new TakenBack(error, left, place);
-            request.log.error({ err: error }, "the style pin of a new episode could not be written");
+            const stays = left.includes(relative(root, made.dir)) ? wayOut(root, "episode", made.dir) : "";
+            if (error instanceof DoorRefused) throw new TakenBack(error, left, stays);
+            request.log.error({ unit: unitKeyOf(ref), ...inLog(error) }, "the style pin of a new episode could not be written");
             throw new UnitCreationError(
-              `the style of its series could not be pinned for ${unitKeyOf(ref)}: ${left.length > 0 ? `what this call wrote was taken back, but ${left.join(", ")} stayed${wayOut(left, place)}` : "nothing of it was kept"}`,
-              "write-failed", { unit: unitKeyOf(ref), ...kept }, left.includes(place),
+              `the style of its series could not be pinned for ${unitKeyOf(ref)}: ${left.length > 0 ? `what this call wrote was taken back, but ${left.join(", ")} stayed${stays}` : "nothing of it was kept"}`,
+              "write-failed", { unit: unitKeyOf(ref), ...kept }, stays !== "",
             );
           }
           unnoted = { styleNotApplied: madeUnpinned(error, root, unitKeyOf(ref), request.log) };

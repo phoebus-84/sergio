@@ -53,7 +53,8 @@ the third left a film with two.
      so nothing has to tell it from one that a person emptied.
    - *After it, the disk is looked at*, and not the failure believed, nor the attempt to take the unit
      back: a disk can refuse both, and one on a network can give a name and say that it did not.
-     Either every file of the unit is there, or not.
+     It has three answers: every file of the unit is there, or one is not, or the disk does not say.
+     Where the folder that was built is, is known by the disk's own number for it, which a rename keeps.
      Where they all are, the unit is there, whole, and something beside it failed. That is `500
      made-unfinished`, with `details.unit`, `details.kind` and `details.made: true`: it says to open
      the unit, and is given again, its key `kept`. It is a refusal that names the unit rather than a second try at the
@@ -61,13 +62,18 @@ the third left a film with two.
 
      Where they are not, but something stays at its place (what somebody wrote there meanwhile, or
      files the disk would not give up), it is `write-failed`, or the refusal it was taken back for, with
-     `details.left`. The message says that the place has the name and is not the unit, and to move it
-     away or remove it. The key is `kept` here too: a person looks at the library before asking again.
+     `details.left`: the unit's own folder and folders in it, never the one the unit was to be in, which
+     can hold another's. The message says what the listing shows there, as `name-taken` would to the
+     next request. What it shows as a unit may be somebody's work, and nobody is told to remove it: the
+     way out is another name. Only what it shows as none is to be moved away or removed.
+
+     Where the disk does not say, it is `500 making-not-known`, with no `details.made`: look in the
+     library first. The key is `kept` in all three: a person looks before asking again.
    - *A gateway killed at it* had noted the unit beside the key before making it (`workStarts`). A
      repeat is `409 REQUEST_KEY_UNANSWERED`, and `details.started` has `{ what: "unit", id, state }`:
      `completed` when the unit is in the library, by the file that says what it is, made by this request
      or by another; `not-started` when it is not, where a new key is safe (`details.work: "not-begun"`),
-     though the message says so when a folder that is not the unit has its name. `completed` is of the
+     though the message names what has its name now, if something does, as `name-taken` does. `completed` is of the
      unit alone: what comes after its making, a scene's place in a sequence, a style, a line in a
      journal, is not known, and the message says that.
 6. **`init` keeps ensuring.** The runtime finds an episode that is there and changes nothing of it. It
@@ -102,7 +108,9 @@ the rename alone: one has the name, the other is refused.
   tools still do both. No route mends a unit's missing scaffold.
 - **The web studio** sends the same key for the same film, scene or shot until it is answered, so a
   press after a lost answer gets that unit, and not `name-taken`. A changed form is another request. A
-  page loaded again has forgotten the key.
+  page loaded again has forgotten the key. And where an answer was lost and the person then deletes or
+  renames that unit, the same form in the same page is answered with the first `201`: nothing is made
+  by that press, and the next one, with a new key, makes it.
 - `path` in the films' answers is the unit's folder in the library, as `createdFiles` are. It was a full
   path on the gateway's machine (#307).
 - `existingFiles` in the films' answers is always empty, and stays for clients that read it.

@@ -293,8 +293,9 @@ describe("a making that fails takes back what it wrote, and nothing else (#299)"
       if (++writes === 2) throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC", syscall: "write", path: target });
     };
     const error = await refusal(createSeries(root, "lessons", { slug: "physics", title: "Physics" }));
-    expect([error.code, error.details?.left]).toEqual(["write-failed", [join("lessons", "series")]]);
-    expect(error.message).not.toMatch(/nothing of it was kept/);
+    // The folder both were to be in holds the other's alone: it is nothing of this one.
+    expect([error.code, error.details]).toEqual(["write-failed", { unit: "lessons/physics" }]);
+    expect(error.message).toMatch(/nothing of it was kept/);
     expect(snapshot(join(root, "lessons"))).toEqual({ "series/": "", "series/chemistry/": "", "series/chemistry/series.json": "{}\n" });
   });
 

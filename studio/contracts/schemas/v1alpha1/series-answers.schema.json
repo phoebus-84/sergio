@@ -83,7 +83,7 @@
           "$ref": "gateway-error.schema.json#/$defs/GatewayError"
         }
       ],
-      "description": "How the making of an episode refuses, as a channel's and a series' does (UnitCreationRefusal): 400 `bad-slug` or `bad-input` with `details.field`, `BAD_REQUEST` for a channel or a series that is no unit's name (ADR-0097); 404 `CHANNEL_NOT_FOUND` (no channel, or a film) or `SERIES_NOT_FOUND`; 409 `name-taken`; 403 `outside-library` (a link on the way leads out of the library, or to nothing), and `operator` or `ENGINE_RECORD` for a file it is made with that is not the asker's to write; 409 `FILE_BUSY` (retryable) while the library is; 500 `write-failed`. Nothing the call wrote is kept, but what `details.left` names; and 500 `made-unfinished` when the episode is made and is there, and what comes after failed (`details.unit`, `details.kind`, `details.made`): asking again makes nothing.",
+      "description": "How the making of an episode refuses, as a channel's and a series' does (UnitCreationRefusal): 400 `bad-slug` or `bad-input` with `details.field`, `BAD_REQUEST` for a channel or a series that is no unit's name (ADR-0097); 404 `CHANNEL_NOT_FOUND` (no channel, or a film) or `SERIES_NOT_FOUND`; 409 `name-taken`; 403 `outside-library` (a link on the way leads out of the library, or to nothing), and `operator` or `ENGINE_RECORD` for a file it is made with that is not the asker's to write; 409 `FILE_BUSY` (retryable) while the library is; 500 `write-failed`. Nothing the call wrote is kept, but what `details.left` names; and 500 `made-unfinished` when the episode is made and is there, and what comes after failed (`details.unit`, `details.kind`, `details.made`): asking again makes nothing. 500 `making-not-known` when the disk could not be looked at after the making failed (`details.unit`, `details.kind`, and no `details.made`): look in the library before asking again.",
       "properties": {
         "error": {
           "enum": [
@@ -94,6 +94,7 @@
             "outside-library",
             "write-failed",
             "made-unfinished",
+            "making-not-known",
             "operator",
             "ENGINE_RECORD",
             "FILE_BUSY",
@@ -111,7 +112,7 @@
             },
             "kind": {
               "const": "episode",
-              "description": "With `made-unfinished`: what `unit` is."
+              "description": "With `made-unfinished` and `making-not-known`: what `unit` is."
             },
             "made": {
               "const": true,
@@ -142,7 +143,7 @@
                 "type": "string",
                 "minLength": 1
               },
-              "description": "What stayed at the place of an episode taken back, because something else wrote into it, or the disk refused: it has the name and is not the episode."
+              "description": "What stayed at the unit's own place, by its place in the library: the unit's folder, and folders in it. It was made by the refused call, and holds what somebody else wrote there meanwhile, or what the disk would not give up; never the folder the unit was to be in, nor another's unit. It has the name asked for. The message says what the library shows there now: what it shows as a unit may be somebody's work, so ask with another name; only what is no unit is to be moved away or removed. The request's key is `kept`. Absent when nothing stayed."
             }
           }
         }

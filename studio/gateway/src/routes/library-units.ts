@@ -24,7 +24,7 @@ import type { ChannelCreated, SeriesCreated } from "../contracts/types.js";
 import { refuse, refuseCarried, withoutLibraryPlace } from "../errors/index.js";
 import { EventBus, createEvent } from "../events/bus.js";
 import { notMade, onceMade, unitStarts } from "../requests/making.js";
-import { MadeUnfinished, UnitCreationError, createChannel, createSeries, wayOut, type UnitInput } from "../workspace/create-units.js";
+import { MadeUnfinished, MakingNotKnown, UnitCreationError, createChannel, createSeries, type UnitInput } from "../workspace/create-units.js";
 import { TakenBack, applyToMade } from "../workspace/made-style.js";
 
 interface LibraryCreationOptions {
@@ -46,7 +46,7 @@ function sendError(reply: FastifyReply, error: unknown, root: string, details: R
     if (error.code === "no-channel") return refuse(reply, 404, "CHANNEL_NOT_FOUND", error.message, error.details);
     return refuseCarried(reply, STATUS_OF[error.code] ?? 500, root, error, { ...error.details, ...details });
   }
-  if (error instanceof MadeUnfinished) return refuseCarried(reply, 500, root, error, error.details);
+  if (error instanceof MadeUnfinished || error instanceof MakingNotKnown) return refuseCarried(reply, 500, root, error, error.details);
   if (error instanceof StyleError) return refuseCarried(reply, STYLE_STATUS[error.code] ?? 422, root, error, details);
   if (error instanceof DoorRefused) return refuse(reply, 403, error.code, withoutLibraryPlace(error.message, root), { ...error.details, ...details });
   throw error;
@@ -68,7 +68,7 @@ function refuseMaking(reply: FastifyReply, error: unknown, root: string): Fastif
   if (error.left.length === 0) return sendError(reply, error.refusal, root);
   const refusal = error.refusal as { message?: unknown };
   if (refusal && typeof refusal.message === "string") {
-    refusal.message = `${refusal.message}. What this call wrote was taken back, but ${error.left.join(", ")} stayed: something else wrote into it${wayOut(error.left, error.place)}`;
+    refusal.message = `${refusal.message}. What this call wrote was taken back, but ${error.left.join(", ")} stayed: something else wrote into it${error.stays}`;
   }
   return sendError(reply, error.refusal, root, { left: error.left });
 }

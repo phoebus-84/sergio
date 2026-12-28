@@ -143,15 +143,22 @@ Idempotency-Key: 2f0f3c1e-8a4b-4f0e-9d62-6f1f6f3f2b11
   - `500 made-unfinished`, with `details: { unit, kind, made: true }`, is a unit
     that is made and is there, whole, and something after it that failed. Open
     it. The key is `kept`, the same answer is given again, and nothing makes it twice;
+  - `500 making-not-known`, with `details: { unit, kind }`, is a making that
+    failed on a disk that could not be looked at after: the unit may be there or
+    not. Look in the library before asking again. The key is `kept`;
   - an error with `details.left` is of a unit that is not made, and of which
-    something stayed at its place, which has its name: move it away or remove
-    it, then ask with a new key. The key is `kept`;
+    something stayed at its own place: its folder, which this call made, with
+    what somebody else wrote there meanwhile or what the disk would not give up.
+    It is never the folder the unit was to be in, nor another's unit. The name
+    is taken by it, and `message` says how. What the library shows there as a
+    unit may hold somebody's work: look at it, and ask with another name. Only
+    what it shows as none is to be moved away or removed. The key is `kept`;
   - after a gateway that was killed, `409 REQUEST_KEY_UNANSWERED` has in
     `details.started` `{ what: "unit", id, state }`, `id` its names with `/`
     between: `completed` when it is in the library, made by this request or by
     another, which says nothing of what comes after (a scene's place in a
     sequence, a style): open it and look. And `not-started` when it is not, with `details.work: "not-begun"`:
-    a new key makes it. An episode begun by `init` that is there is `not-known`;
+    a new key makes it, unless `message` says what has its name now. An episode begun by `init` that is there is `not-known`;
   - `init` can do part of its work before it refuses, so an error once it has
     begun leaves the key `kept`: a new key finds the episode, or begins it.
 - **A cut's render** replays its `202` though the gateway that rendered has
@@ -576,7 +583,7 @@ series are no units: their journal says the changes of their own files alone
 
 | Route | Answer |
 |---|---|
-| `POST /api/channels` | `201 ChannelCreated`: `{ kind, slug, title, createdFiles, style, styleNotApplied? }`, the files by their place in the library; `400 bad-slug` or `bad-input` with `details.field` (`slug`, `title` up to 120 characters, `description` up to 2000, `pipeline`); `409 name-taken` with `details.takenBy` (`channel`, `film`, or `folder` for what the listing does not show) and `details.unit`; `404 no-style`, `409 ambiguous-style`, `422` for a style that cannot be applied to a channel; `500 write-failed` for a write the system refused, nothing kept; `500 made-unfinished` for a unit that is there though what comes after failed. Takes an `Idempotency-Key` |
+| `POST /api/channels` | `201 ChannelCreated`: `{ kind, slug, title, createdFiles, style, styleNotApplied? }`, the files by their place in the library; `400 bad-slug` or `bad-input` with `details.field` (`slug`, `title` up to 120 characters, `description` up to 2000, `pipeline`); `409 name-taken` with `details.takenBy` (`channel`, `film`, or `folder` for what the listing does not show) and `details.unit`; `404 no-style`, `409 ambiguous-style`, `422` for a style that cannot be applied to a channel; `500 write-failed` for a write the system refused, nothing kept; `500 made-unfinished` for a unit that is there though what comes after failed, `500 making-not-known` where the disk does not say. Takes an `Idempotency-Key` |
 | `POST /api/channels/:channel/series` | `201 SeriesCreated`: `{ kind, channel, slug, title, createdFiles, style, styleNotApplied? }`; `404 CHANNEL_NOT_FOUND` (`details.level`, `details.unit`) for a channel the listing does not show, or a film; `400` as above (a series' `description` up to 4000; `approach`, how its episodes are meant to be made); `409 name-taken` (`takenBy: "series"`, `unit: "channel/series"`); a style, and `500`, as above. Takes an `Idempotency-Key` |
 
 ### A series and its episodes (authenticated)
@@ -591,7 +598,7 @@ film's routes. A name that is no unit's is `400 BAD_REQUEST`, `UNIT_NAME`
 
 | Route | Answer |
 |---|---|
-| `POST …/episodes` | An episode, made once, as a channel and a series are: `EpisodeCreation`, `{ title, slug?, description?, request?, pipeline?, approach? }`. `slug` left out is made from the title; `request` is the words it is asked for with, written in `artifacts/episode-request.md`; `pipeline` is the text of its own `pipeline.yaml`, when it is not to run its series'; `approach`, its own parts of how it is made (below). `201 EpisodeCreated`: `{ kind, channel, series, episode, createdFiles, styleNotApplied? }`, `episode` as the listing gives it, `styleNotApplied` when which style it reads could not be noted, the library being busy. `400 bad-slug` or `bad-input` with `details.field` (a field that is none of these, a title no name can be made of, a pipeline that is not found); `404 CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND`; `409 name-taken` (`takenBy`: `episode` or `folder`); `403 outside-library`; `500 write-failed`, `500 made-unfinished` as a channel's. Takes an `Idempotency-Key`. Journaled in the episode as `unit-created`, said as `workspace` `unit-created` |
+| `POST …/episodes` | An episode, made once, as a channel and a series are: `EpisodeCreation`, `{ title, slug?, description?, request?, pipeline?, approach? }`. `slug` left out is made from the title; `request` is the words it is asked for with, written in `artifacts/episode-request.md`; `pipeline` is the text of its own `pipeline.yaml`, when it is not to run its series'; `approach`, its own parts of how it is made (below). `201 EpisodeCreated`: `{ kind, channel, series, episode, createdFiles, styleNotApplied? }`, `episode` as the listing gives it, `styleNotApplied` when which style it reads could not be noted, the library being busy. `400 bad-slug` or `bad-input` with `details.field` (a field that is none of these, a title no name can be made of, a pipeline that is not found); `404 CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND`; `409 name-taken` (`takenBy`: `episode` or `folder`); `403 outside-library`; `500 write-failed`, `500 made-unfinished` and `making-not-known` as a channel's. Takes an `Idempotency-Key`. Journaled in the episode as `unit-created`, said as `workspace` `unit-created` |
 | `GET` · `PUT …/episodes/:episode/manifest` | The episode's own record · `EpisodeManifestChange`, `{ set?: { title?, description?, approach? }, expectedHash? }`. Both answer `EpisodeManifestAnswer`: `{ unit, level, title, description, manifest, identity, approach, approachUnread, problems, problemsLeft, hash }`: what the listing calls it by, `episode.json` and `episode.yaml` whole, and in `problems` each file that is `missing`, `unreadable` or `differs` from `episode.json`. A change is written in every file that says the title or the description (`episode.json`, `episode.yaml`, `.workspace/metadata.json`), making those missing that have some of it to say; a title nobody gave stays missing; with `expectedHash`, only when none of the three moved since, else `409 revision-conflict` and nothing written. `422 bad-manifest` for an `episode.json` that does not parse. Journaled as `manifest-changed`, said as `pipeline` `unit.manifest-changed`, when what the episode is called or about changed; like a film's manifest, what was there is not kept, and its entry has no `undo` |
 | `GET` · `PUT …/manifest` | The series' own record, `series.json`, with how its episodes are meant to be made · `SeriesManifestChange`, `{ set?: { approach }, expectedHash? }`, which changes that alone. Both answer `SeriesManifestAnswer`: `{ unit, level, title, description, manifest, approach, approachUnread, problems, problemsLeft, hash }`. With `expectedHash`, only when the file has not moved since, else `409 revision-conflict`; without, a change that finds it moved is made again on what is there. A change is a line of the series' own journal (`GET …/journal?own=true`), `file-changed` of `series.json`, with its `undo`, except the line that makes the file (`change` `created`), whose `undo` is null. `409 FILE_BUSY` (retryable); `422 bad-manifest` for a `series.json` that cannot be read, or an approach that would not hold |
 | `GET` · `PUT /api/channels/:channel/manifest` | `400 bad-unit`, always: a channel has no approach, each of its series says its own |
@@ -766,7 +773,7 @@ folder, and the two lists are files, all as paths inside the library (`path` was
 gateway's machine until #307), `existingFiles` always empty. A unit is made whole or not at all, and once: where something has
 its name it is `409 name-taken`, whatever the unit there lacks, with `details.takenBy` (`film`, `channel`,
 `scene`, `shot`, or `folder` for what is none) and `details.unit`; until ADR-0125 it was a `201` that filled in what
-was missing. `500 write-failed` keeps nothing, or says in `details.left` what stayed; `500 made-unfinished` names a unit that is there (above). A client holds these
+was missing. `500 write-failed` keeps nothing, or says in `details.left` what stayed; `500 made-unfinished` names a unit that is there, and `500 making-not-known` one that may be (above). A client holds these
 answers with `validateFilmUnits` from `@studio/contracts/src/film-units.mjs`.
 What a film route refuses is the gateway's one error (below), `FilmRefusal`
 of the same schema: `error` the code (`bad-input`, `bad-unit` for a shot
