@@ -86,6 +86,13 @@ the third left a film with two.
      not begun to copy, and the unit is not taken from under a style just applied to it. The note of the style a unit
      reads (its pin) is likewise written only into the folder that was made.
 
+     One case is not held. Our copying fails on the disk as the binding is written, and before we take the copies
+     back, somebody else applies the same style to the unit with `replace: true`. Ours is set aside, and theirs has
+     the same bytes as ours, so the copies we take back are theirs: of their style only its `style.yaml` stays,
+     though they were answered `201`. Our answer names `style/` and `style.yaml` as what stayed, and does not say
+     that the other files are gone. It takes a failed write, a `replace: true` and a few milliseconds together. The
+     way out is to apply the style again with `replace: true`.
+
      Where a rename failed and it cannot be told whether it was done, what was built is left as it is: if
      the rename was not done, a hidden folder stays beside the place, whole. No answer and no listing
      shows it, and a gateway that starts removes it once it is an hour old (`sweepUnfinished`).

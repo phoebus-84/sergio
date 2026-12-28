@@ -795,6 +795,29 @@ describe("a unit taken back half way", () => {
     }
   });
 
+  it.each(["none", "theirs"])("a film whose place somebody's own is moved to between its style and its pin has none written there (their pin: %s)", async (pin) => {
+    const [slug, theirs] = [`film-between-${pin}`, `film-between-own-${pin}`];
+    expect((await post("/api/films", { slug: theirs, title: "Own", ...(pin === "none" ? {} : { style: "risograph" }) })).status).toBe(201);
+    const before = bytes(join(library, theirs));
+    expect(existsSync(join(library, theirs, "source/pins/style.json"))).toBe(pin === "theirs");
+    let swapped = 0;
+    disk.put = (file) => {
+      if (!file.endsWith(join(slug, "style", "style.yaml"))) return;
+      disk.put = null;
+      // The next look is the pin's: the style is copied whole by then.
+      disk.looks = [() => {
+        swapped += 1;
+        expect(existsSync(join(library, slug, "style/style.yaml"))).toBe(true);
+        renameSync(join(library, slug), join(dir, `aside-${slug}`));
+        renameSync(join(library, theirs), join(library, slug));
+      }];
+    };
+    const refused = await post("/api/films", { slug, title: "Mine", style: "risograph" }, { key: newRequestKey() });
+    expect(swapped).toBe(1);
+    expect([refused.status, refused.json.error, refused.json.details?.requestKey], refused.text).toEqual([409, "name-taken", "kept"]);
+    expect(bytes(join(library, slug))).toEqual(before);
+  });
+
   it.each(STYLED)("%s whose place somebody's own, with no style, is moved to before the style is copied has none written in it", async (what, url, within) => {
     const [slug, theirs] = [`${what.split(" ")[1]}-early`, `${what.split(" ")[1]}-unstyled`];
     expect((await post(url, { slug: theirs, title: "Plain" })).status).toBe(201);
