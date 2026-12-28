@@ -400,6 +400,7 @@ describe("a series' journal and its episodes'", () => {
     for (const at of [`${SERIES}/episodes/neap`, SERIES, CHANNEL]) {
       const s = await studio();
       const put = (name: string, content: string) => { mkdirSync(join(s.episode, name, ".."), { recursive: true }); writeFileSync(join(s.episode, name), content); };
+      await markCache(s.root, s.episode); // the records of one that is not marked name no file (ADR-0117)
       for (const id of ["cup", "opening"]) {
         const hash = createHash("sha256").update(id).digest("hex");
         put(`output/sections/${id}.mp4`, id);
