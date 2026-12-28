@@ -1715,8 +1715,10 @@ No stage makes one, nor any other person's file or record of the engine's, nor
 what says what a unit is (`film.yaml`, `scene.yaml`, `shot.yaml`,
 `episode.json`, `episode.yaml`, `.workspace/metadata.json`) or its
 `pipeline.yaml`, nor `.workspace/contract.json` and `reviews/threads.jsonl`,
-wherever the unit is kept (a link its owner made, ADR-0097): a completion that names one among its `outputs` fails with the reason, and one in a
-folder it names is left out of the take. A take chosen or replaced leaves such a
+wherever the unit is kept (a link its owner made, ADR-0097). One that is itself a
+link to a file of another project does not protect that file: a stage of that
+project may replace or remove it. A completion that names one among its `outputs`
+fails with the reason, and one in a folder it names is left out of the take. A take chosen or replaced leaves such a
 file as it is, and the outcome's `reason` says which. A render that a golden
 reference names is put back with its take as any file of it, and is not taken away
 for a take that does not have it. A take that could not be put in place answers

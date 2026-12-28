@@ -47,17 +47,17 @@ async function studio(ref: Ref, unit: string) {
   });
   const write = (path: string, says: string) => { mkdirSync(dirname(join(dir, path)), { recursive: true }); writeFileSync(join(dir, path), says); };
   const says = (path: string) => (existsSync(join(dir, path)) ? readFileSync(join(dir, path), "utf-8") : null);
-  const claim = async (principal: Who) => {
-    const claimed = await svc.claim(ref, "review-chain", { stage: "upstream", principal, rerun: true });
+  const claim = async (principal: Who, stage = "upstream") => {
+    const claimed = await svc.claim(ref, "review-chain", { stage, principal, rerun: true });
     if (!claimed.ok) throw new Error(JSON.stringify(claimed));
     return claimed.value;
   };
   const giveBack = async (leaseId: string) => {
     expect(await svc.complete(ref, "review-chain", "upstream", { leaseId, released: true, principal: "agent" })).toMatchObject({ ok: true });
   };
-  const complete = async (principal: Who, leaseId: string, files: Record<string, string>) => {
+  const complete = async (principal: Who, leaseId: string, files: Record<string, string>, stage = "upstream") => {
     for (const [path, text] of Object.entries(files)) write(path, text);
-    const done = await svc.complete(ref, "review-chain", "upstream", { leaseId, outputs: Object.keys(files), principal });
+    const done = await svc.complete(ref, "review-chain", stage, { leaseId, outputs: Object.keys(files), principal });
     if (!done.ok) throw new Error(JSON.stringify(done));
     return done.value;
   };
@@ -143,6 +143,33 @@ describe.each(UNITS)("a file of a take of %s that a person changed since", (_wha
       expect(beside.reason).toContain(id);
       expect(await s.back(path, id)).toBe(says);
     }
+  });
+
+  it("is named where it was changed after the claim, and a person's chosen take is put back over it", async () => {
+    const s = await studio(ref, unit);
+    await s.attempt({ "script.md": "take 1", "notes.md": "notes 1" });
+    await s.select(1);
+    const { leaseId } = await s.claim("agent");
+    s.write("notes.md", "a person's notes");
+    const beside = await s.complete("agent", leaseId!, { "script.md": "take 2" });
+    expect([s.says("script.md"), s.says("notes.md")]).toEqual(["take 1", "notes 1"]);
+    const [line] = s.lines();
+    expect(beside.reason).toContain(`notes.md had been changed since its take was made: what it held is kept in its history, as ${line!.previous}`);
+    expect(await s.back("notes.md", line!.previous)).toBe("a person's notes");
+  });
+
+  it("is named by its own stage, and by no other performed beside it", async () => {
+    const s = await studio(ref, unit);
+    await s.attempt({ "script.md": "take 1" });
+    const performed = async (stage: string, text: string) => s.complete("operator", (await s.claim("operator", stage)).leaseId!, { [`${stage}.md`]: text }, stage);
+    for (const stage of ["skilled", "attended"]) await performed(stage, "1");
+    s.write("attended.md", "a person's words");
+    const skilled = await s.claim("operator", "skilled");
+    const attended = await s.claim("operator", "attended");
+    expect([skilled.reason, attended.reason?.includes("attended.md had been changed")]).toEqual([undefined, true]);
+    const other = await s.complete("operator", skilled.leaseId!, { "skilled.md": "2" }, "skilled");
+    expect(other.reason ?? "").not.toContain("attended.md");
+    expect((await s.complete("operator", attended.leaseId!, { "attended.md": "2" }, "attended")).reason).toContain("attended.md had been changed");
   });
 
   it("is not touched where it cannot be kept, by a selection nor by a claim", async () => {
