@@ -18,6 +18,7 @@
 // series-answers.schema.json's.
 // ---------------------------------------------------------------------------
 
+import { relative } from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   EpisodeManifestError, SeriesManifestError, changeEpisodeManifest, changeSeriesManifest, readEpisodeManifest, readSeriesManifest,
@@ -42,8 +43,8 @@ import { makeExecutionService } from "../runtime/service.js";
 import { seriesWaiting } from "../runtime/series-waiting.js";
 import { createEpisode, type EpisodeInput } from "../workspace/create-episode.js";
 import { notMade, onceMade, unitStarts } from "../requests/making.js";
-import { MadeUnfinished, UnitCreationError } from "../workspace/create-units.js";
-import { isWhole, madeUnpinned } from "../workspace/made-style.js";
+import { MadeUnfinished, UnitCreationError, wayOut } from "../workspace/create-units.js";
+import { TakenBack, isWhole, madeUnpinned } from "../workspace/made-style.js";
 import { FileSystemWorkspaceService, missingIn } from "../workspace/filesystem-service.js";
 import { listedEpisodes } from "../workspace/listed.js";
 import { mergedJournal, problems, queryOf } from "./journal.js";
@@ -80,6 +81,10 @@ function sendError(reply: FastifyReply, error: unknown, root: string): FastifyRe
     if (missing) return refuse(reply, 404, missing, error.message, error.details);
     return refuseCarried(reply, STATUS_OF[error.code] ?? 500, root, error, error.details);
   }
+  if (error instanceof TakenBack && error.refusal instanceof DoorRefused) {
+    const { refusal, left, place } = error;
+    return refuse(reply, 403, refusal.code, `${withoutLibraryPlace(refusal.message, root)}${wayOut(left, place)}`, { ...refusal.details, ...(left.length > 0 ? { left } : {}) });
+  }
   if (error instanceof MadeUnfinished) return refuseCarried(reply, 500, root, error, error.details);
   if (error instanceof SeriesManifestError && error.refusal) return refuseChange(reply, error.refusal);
   if (error instanceof EpisodeManifestError || error instanceof SeriesManifestError) return refuseCarried(reply, error.code === "revision-conflict" ? 409 : 422, root, error, error.details);
@@ -105,7 +110,7 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
     try {
       const made = await createEpisode(root, channel, series, body as EpisodeInput, unitStarts(request));
       const ref: UnitRef = { channel, series, episode: made.slug };
-      const answered = await onceMade("episode", unitKeyOf(ref), async () => {
+      const answered = await onceMade({ root, kind: "episode", unit: unitKeyOf(ref), dir: made.dir, createdFiles: made.createdFiles }, async () => {
         // An episode made under a style reads it from the start, as the agent's does (ADR-0054).
         let unnoted: { styleNotApplied?: StyleNotApplied } = {};
         try {
@@ -115,11 +120,12 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
           const left = error instanceof FilesBusyError ? [] : await made.undo();
           if (!isWhole(root, made.createdFiles)) {
             const kept = left.length > 0 ? { left } : {};
-            if (error instanceof DoorRefused) return () => refuse(reply, 403, error.code, withoutLibraryPlace(error.message, root), { ...error.details, ...kept });
+            const place = relative(root, made.dir);
+            if (error instanceof DoorRefused) throw new TakenBack(error, left, place);
             request.log.error({ err: error }, "the style pin of a new episode could not be written");
             throw new UnitCreationError(
-              `the style of its series could not be pinned for ${unitKeyOf(ref)}: ${left.length > 0 ? `what this call wrote was taken back, but ${left.join(", ")} stayed` : "nothing of it was kept"}`,
-              "write-failed", { unit: unitKeyOf(ref), ...kept },
+              `the style of its series could not be pinned for ${unitKeyOf(ref)}: ${left.length > 0 ? `what this call wrote was taken back, but ${left.join(", ")} stayed${wayOut(left, place)}` : "nothing of it was kept"}`,
+              "write-failed", { unit: unitKeyOf(ref), ...kept }, left.includes(place),
             );
           }
           unnoted = { styleNotApplied: madeUnpinned(error, root, unitKeyOf(ref), request.log) };
@@ -129,9 +135,9 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
           kind: "episode", channel, series, episode: await listing.episodeSummary(root, channel, series, made.slug), createdFiles: made.createdFiles, ...unnoted,
         };
         bus?.publish(createEvent("workspace", "unit-created", { kind: "episode", channel, series, episode: made.slug, unit: unitKeyOf(ref) }));
-        return () => reply.status(201).send(answer);
+        return answer;
       });
-      return answered();
+      return reply.status(201).send(answered);
     } catch (error) {
       notMade(request, error);
       return sendError(reply, error, root);

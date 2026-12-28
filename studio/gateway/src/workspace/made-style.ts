@@ -20,7 +20,7 @@ import { StyleError, applyStyle, folderFiles, syncStylePin, type StyleSummary, t
 import { unitKeyOf, type UnitRef } from "../agent/session-record.js";
 import type { AppliedStyle, StyleNotApplied } from "../contracts/types.js";
 import { withoutLibraryPlace } from "../errors/index.js";
-import type { MadeUnit } from "./create-units.js";
+import { isThere, type MadeUnit } from "./create-units.js";
 
 /** What stopped a style, with the code a refusal would carry; what no one expected is logged, and said as the system's. */
 function stoppedBy(error: unknown, root: string, log: FastifyBaseLogger): { code: string; why: string } {
@@ -102,7 +102,8 @@ async function undoStyle(root: string, dir: string, template: string): Promise<s
 
 /** A refusal after the unit was made and taken back, with what stayed of it because something else wrote into it. */
 export class TakenBack extends Error {
-  constructor(readonly refusal: unknown, readonly left: string[]) {
+  /** `place`, the unit's in the library. */
+  constructor(readonly refusal: unknown, readonly left: string[], readonly place: string) {
     super("taken back");
   }
 }
@@ -111,7 +112,7 @@ export class TakenBack extends Error {
 export const undoesTheUnit = (error: unknown): boolean => error instanceof StyleError || error instanceof DoorRefused;
 
 /** Whether every file of a unit is still there after what this call wrote was to be taken back. */
-export const isWhole = (root: string, createdFiles: readonly string[]): boolean => createdFiles.every((file) => existsSync(join(root, file)));
+export const isWhole = (root: string, createdFiles: readonly string[]): boolean => createdFiles.every((file) => isThere(join(root, file)));
 
 interface Made {
   dir: string;
@@ -140,7 +141,7 @@ export async function applyToMade(root: string, target: StyleTarget, { dir, unit
     });
     if (made && undoesTheUnit(error)) {
       const left = [...styleLeft, ...(await made.undo())].sort();
-      if (!isWhole(root, made.createdFiles)) throw new TakenBack(error, left);
+      if (!isWhole(root, made.createdFiles)) throw new TakenBack(error, left, relative(root, dir));
     }
     return { style: null, styleNotApplied: madeWithout(error, root, unit, log) };
   }

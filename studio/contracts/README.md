@@ -355,12 +355,12 @@ reader at an earlier version refuses.
 
 **0.50.0** (ADR-0125) has the making of a unit take a request's key, and be made once. `UNIT_MAKING_ROUTES`
 (`src/request-key.mjs`) is the seven routes that make a channel, a series, an episode, a film, a scene or a shot; they are among
-`REQUEST_KEY_ROUTES`. A key is one making's in the whole library, whatever it is to be made in. **What breaks for a client**:
+`REQUEST_KEY_ROUTES`. A key is one making's in the whole library, whatever it is to be made in. `makesUnit` says whether a request is of one of them. **What breaks for a client**:
 
 - `POST /api/films`, its scenes and its shots refuse a name taken, `409 name-taken`, whatever the unit there lacks. They answered `201`
   and made what was missing. `existingFiles` is always empty, and `styleNotApplied.code` is no longer `film-exists`;
 - `path` in `FilmCreated`, `SceneCreated` and `ShotCreated` is the unit's folder inside the library. It was a full path on the
-  gateway's machine;
+  gateway's machine, and so was `data.path` in the answer of `…/episodes/{episode}/init`;
 - the lists being closed, a validator of an earlier version refuses `unit` as what a request had started (`RequestStarted`), and
   `made-unfinished` for an episode (`EpisodeCreationRefusal`): the unit is there, and what comes after its making failed.
 
@@ -469,7 +469,7 @@ and cannot be read; `prices` among what is `Guarded` (`guarded-names.mjs`); `REN
 
 **0.38.0** (ADR-0073, amended) says of a unit that is made what of its style is not there: `styleNotApplied`, `{ code, message }`
 (`StyleNotApplied`, `film-units.schema.json`), may be in `FilmCreated`, `SceneCreated`, `ShotCreated`, `ChannelCreated`, `SeriesCreated`
-and `EpisodeCreated`, with `201`; it is there only then. A film found already there with a style asked for says so there too, `film-exists`.
+and `EpisodeCreated`, with `201`; it is there only then. A film found already there with a style asked for says so there too, `film-exists` (since 0.50.0 it is refused, `name-taken`).
 **What changes for a client**, the schemas being closed: a validator of 0.37.0 refuses an answer that has it; and what was
 answered `409 FILE_BUSY` for a unit that had been made is `201`. A channel or a series is still refused, and not there, for a
 style that does not hold or a file that is not the asker's to write. `EpisodeCreationRefusal` names the codes the route has

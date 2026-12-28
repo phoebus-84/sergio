@@ -52,7 +52,7 @@ export type EpisodeCreationRefusal = GatewayError & {
     level?: "channel" | "series";
     /** The name refused, or what is not there. */
     unit?: string;
-    /** What stayed of an episode taken back, because something else wrote into it. */
+    /** What stayed at the place of an episode taken back, because something else wrote into it, or the disk refused: it has the name and is not the episode. */
     left?: string[];
   };
 };

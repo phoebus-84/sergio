@@ -55,6 +55,6 @@ export interface RequestStarted {
   id: string;
   /** A stage's attempt: the id of its lease. */
   attempt?: string;
-  /** How it ended, by the records: a message's is its turn's. `not-started` when it was about to be and the records, which are written first, have nothing of it. `not-known` when they do not say: it was in flight when the gateway stopped. Of a unit: `completed` when it is in the library, made by this request or by another, `not-started` when it is not, and `not-known` for an episode of `POST …/init` that is there and may lack a file. */
+  /** How it ended, by the records: a message's is its turn's. `not-started` when it was about to be and the records, which are written first, have nothing of it. `not-known` when they do not say: it was in flight when the gateway stopped. Of a unit: `completed` when it is in the library, made by this request or by another, which says nothing of what comes after its making (a scene's place in a sequence, a style); `not-started` when it is not, and `not-known` for an episode of `POST …/init` that is there and may lack a file. */
   state: "not-started" | "completed" | "failed" | "cancelled" | "released" | "not-known";
 }

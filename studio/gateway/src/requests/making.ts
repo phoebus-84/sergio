@@ -4,30 +4,39 @@
 // A unit is made whole or not at all, so its key can be told which: the unit
 // about to be made, before it is (`unitStarts`); then that nothing is left of
 // it, when its making failed (`notMade`), and the key is let go (ADR-0124). What
-// fails once the unit is there (`onceMade`) is said as such, with its name, and
-// is given again: no request with that key makes it twice.
+// fails after (`onceMade`) is said by what the disk has then: a unit that is
+// there, or what stays of one at its place. Both keep the key: a person looks at
+// the library before asking again.
 // ---------------------------------------------------------------------------
 
+import { join } from "node:path";
 import type { FastifyRequest } from "fastify";
-import { MadeUnfinished, UnitCreationError, type BeforeWrite, type MadeKind } from "../workspace/create-units.js";
+import { MadeUnfinished, UnitCreationError, asFound, type BeforeWrite, type MadeKind } from "../workspace/create-units.js";
 import { TakenBack } from "../workspace/made-style.js";
-import { workLeftNothing, workStarts } from "./keys.js";
+import { workLeftNothing, workLeftSome, workStarts } from "./keys.js";
 
 /** Note the unit beside its request's key: what a making is handed to call before it writes. */
 export const unitStarts = (request: FastifyRequest): BeforeWrite => (unit) => workStarts(request, { what: "unit", id: unit });
 
-/** Do what comes after a unit is made. What was taken back, or refused in words of its own, goes as it is; anything else names the unit as there. */
-export async function onceMade<T>(kind: MadeKind, unit: string, rest: () => Promise<T>): Promise<T> {
+/** A unit just made: its folder, and its files by their places in the library. */
+export interface JustMade { root: string; kind: MadeKind; unit: string; dir: string; createdFiles: readonly string[] }
+
+/** Do what comes after a unit is made. What was taken back, or refused in words of its own, goes as it is; for anything else the disk is looked at. */
+export async function onceMade<T>({ root, kind, unit, dir, createdFiles }: JustMade, rest: () => Promise<T>): Promise<T> {
   try {
     return await rest();
   } catch (error) {
     if (error instanceof TakenBack || error instanceof UnitCreationError) throw error;
-    throw new MadeUnfinished(kind, unit, error);
+    throw asFound(root, { kind, unit, dir, files: createdFiles.map((file) => join(root, file)) }, error)
+      ?? new UnitCreationError(`${unit} could not be made: nothing of it was kept`, "write-failed", { unit });
   }
 }
 
-/** Say what a making that is about to be refused left: nothing, unless its unit is there. */
+/** Say what a making that is about to be refused left. A cause is logged by its code: its words can name a place of the machine. */
 export function notMade(request: FastifyRequest, error: unknown): void {
-  if (error instanceof MadeUnfinished) request.log.error({ err: error.cause }, "what comes after the making of a unit failed");
+  if (error instanceof MadeUnfinished) {
+    const { code, name } = (error.cause ?? {}) as { code?: string; name?: string };
+    request.log.error({ unit: error.details.unit, code: code ?? name ?? "error" }, "what comes after the making of a unit failed");
+  } else if (error instanceof UnitCreationError ? error.stays : error instanceof TakenBack && error.left.includes(error.place)) workLeftSome(request);
   else workLeftNothing(request);
 }

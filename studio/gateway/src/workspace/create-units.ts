@@ -48,7 +48,8 @@ export type NameHolder = "channel" | "series" | "film" | "scene" | "shot" | "epi
 export type MadeKind = "channel" | "series" | "episode" | "film" | "scene" | "shot";
 
 export class UnitCreationError extends Error {
-  constructor(message: string, readonly code: UnitCreationCode, readonly details?: Record<string, unknown>) {
+  /** `stays`: something is still at the unit's place, which its making could not take back whole. */
+  constructor(message: string, readonly code: UnitCreationCode, readonly details?: Record<string, unknown>, readonly stays = false) {
     super(message);
     this.name = "UnitCreationError";
   }
@@ -58,8 +59,8 @@ export class UnitCreationError extends Error {
 export class MadeUnfinished extends Error {
   readonly code = "made-unfinished";
   readonly details: { unit: string; kind: MadeKind; made: true };
-  constructor(kind: MadeKind, unit: string, cause: unknown) {
-    super(`${unit} is made and is in the library, but its making did not end as it should: open it, and look at it. Asking for it again makes nothing`, { cause });
+  constructor(kind: MadeKind, unit: string, cause: unknown, lacks = "") {
+    super(`${unit} is made and is in the library, but its making did not end as it should${lacks && `: ${lacks}`}. Open it, and look at it. Asking for it again makes nothing`, { cause });
     this.name = "MadeUnfinished";
     this.details = { unit, kind, made: true };
   }
@@ -188,6 +189,35 @@ function seriesHolder(root: string, channel: string, name: string): NameHolder |
   return pathTaken(seriesPath(root, channel, name)) ? "folder" : null;
 }
 
+/** Whether something is at a path, as far as the disk says: only one that says that nothing is, is believed. */
+export function isThere(target: string): boolean {
+  try {
+    lstatSync(target);
+    return true;
+  } catch (error) {
+    return !["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
+  }
+}
+
+/** Said of what stays at a unit's place that is not the unit: what a person does about it. */
+export const wayOut = (left: string[], place: string): string =>
+  (left.includes(place) ? `. ${place} has the name and is not the unit: look at what is in it, and move it away or remove it before you ask again` : "");
+
+/**
+ * What a making that failed says, once the disk was looked at: never what the
+ * failure, or the attempt to take the unit back, lets one suppose. A unit whose
+ * files are all there is made; of one that is not, what stays at its place is
+ * named, with what to do about it; and one of which nothing stays is null, its
+ * failure being the caller's to say.
+ */
+export function asFound(root: string, { kind, unit, dir, files }: { kind: MadeKind; unit: string; dir: string; files: readonly string[] }, cause: unknown, lacks?: string): MadeUnfinished | UnitCreationError | null {
+  if (!isThere(dir)) return null;
+  if (files.every(isThere)) return new MadeUnfinished(kind, unit, cause, lacks);
+  const place = path.relative(root, dir);
+  const { code = "error" } = (cause ?? {}) as { code?: string };
+  return new UnitCreationError(`${unit} could not be made (${code}). What this call wrote was taken back as far as it could be, but ${place} stayed${wayOut([place], place)}`, "write-failed", { unit, left: [place] }, true);
+}
+
 /** Something is at the path: a file, a folder or a link, even one that leads nowhere. */
 export function pathTaken(target: string): boolean {
   try {
@@ -288,6 +318,9 @@ export class Written {
   }
 }
 
+/** Said of a scene whose film could not be told of it. */
+const NOT_JOINED = "it may not be in the sequence of its film that was asked for";
+
 /** What a rename onto a name something else took fails with, by system. */
 const TAKEN = new Set(["ENOTEMPTY", "EEXIST", "ENOTDIR", "EISDIR", "EPERM", "EACCES"]);
 
@@ -344,6 +377,11 @@ export async function makeUnit(
           // An episode is made with its journal, empty.
           putMade(building, dir, { own: "journal" });
         } catch (error) {
+          // A name can be given and the disk say that it was not, as one on a network does: what was built is no longer where it was, and is there.
+          if (!isThere(building)) {
+            const found = asFound(root, { kind, unit, dir, files: made.files.map(inPlace) }, error, beside && NOT_JOINED);
+            if (found instanceof MadeUnfinished) throw found;
+          }
           if (TAKEN.has((error as NodeJS.ErrnoException).code ?? "") && pathTaken(dir)) throw new Taken();
           throw error;
         }
@@ -370,11 +408,13 @@ export async function makeUnit(
       return written;
     });
     if (!notJoined) return all;
-    if ((await all.undo()).length > 0) throw new MadeUnfinished(kind, unit, (notJoined as { error: unknown }).error);
-    throw (notJoined as { error: unknown }).error;
+    const { error } = notJoined as { error: unknown };
+    // What cannot be taken back is found there.
+    await all.undo().catch(() => undefined);
+    throw asFound(root, { kind, unit, dir, files: all.files }, error, NOT_JOINED) ?? error;
   } catch (error) {
     if (error instanceof Taken) refuseTaken(kind, holder(), unit, left);
-    if (isRefusal(error) || error instanceof MadeUnfinished || (notJoined as { error: unknown } | null)?.error === error) throw error;
+    if (isRefusal(error) || error instanceof MadeUnfinished || error instanceof UnitCreationError || (notJoined as { error: unknown } | null)?.error === error) throw error;
     if (error instanceof PathRefused) throw new UnitCreationError(error.message, "outside-library");
     const { code = "error", path: at } = error as NodeJS.ErrnoException;
     const where = at && !path.relative(building, at).startsWith("..") ? path.relative(root, inPlace(at)) : unit;

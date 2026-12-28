@@ -51,7 +51,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { EngineFolderRefused, engineFolder, makeEngineFolder } from "@studio/contracts/src/engine-folder.mjs";
 import { REQUESTS_DIR } from "@studio/contracts/src/engine-records.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
-import { AGENT_SESSION_PATH, SELF, UnitNameError, workspacePath } from "@studio/contracts/src/layout.mjs";
+import { AGENT_SESSION_PATH, FILM_MANIFEST, SCENE_MANIFEST, SELF, SHOT_MANIFEST, UnitNameError, workspacePath } from "@studio/contracts/src/layout.mjs";
 import { REPLAYED_HEADER, REQUEST_KEY_HEADER, REQUEST_KEY_ROUTES, UNIT_MAKING_ROUTES, isRequestKey } from "@studio/contracts/src/request-key.mjs";
 import { isWriteTemporary, temporaryFor } from "@studio/contracts/src/write-temporary.mjs";
 import type { RequestKeyErrorCode, RequestKeyRefusal, RequestKeyState, RequestStarted } from "@studio/contracts/bindings/ts/gateway-error.ts";
@@ -109,6 +109,16 @@ export const LEFT_OUT: Readonly<Record<string, string>> = {
 /** The routes that make a unit. */
 const MAKES = new Set(UNIT_MAKING_ROUTES);
 const INIT = `POST ${UNIT}/init`;
+/** The file each of them makes that says what the unit is: a unit made whole has it, and a folder of that name that is none has not. */
+const SAYS_WHAT: Readonly<Record<string, string>> = {
+  "POST /api/channels": "channel.json",
+  [`POST ${CHANNEL}/series`]: "series.json",
+  [`POST ${SERIES}/episodes`]: "episode.json",
+  [INIT]: "episode.yaml",
+  "POST /api/films": FILM_MANIFEST,
+  "POST /api/films/:film/scenes": SCENE_MANIFEST,
+  "POST /api/films/:film/scenes/:scene/shots": SHOT_MANIFEST,
+};
 
 /** The stage of a run of the whole pipeline: whichever it comes to. */
 export const EVERY_STAGE = "*";
@@ -283,6 +293,12 @@ export function workLeftNothing(request: FastifyRequest): void {
   if (!key) return;
   key.begins = false;
   key.started = [];
+}
+
+/** Say that some of what was noted as about to start is left: whatever is answered after this keeps the key. */
+export function workLeftSome(request: FastifyRequest): void {
+  const key = taken.get(request);
+  if (key) key.began = true;
 }
 
 const hash = (...parts: string[]): string => {
@@ -468,7 +484,7 @@ async function whatBecameOf(level: string, { route, started, takenAt }: Kept): P
   for (const { what, id } of started) {
     if (what === "footage") became.push({ what, id, state: "completed" });
     // Whole or not at all, but for an episode the runtime makes file by file.
-    if (what === "unit") became.push({ what, id, state: await isUnitThere(level, id).then((there) => (!there ? "not-started" : route === INIT ? "not-known" : "completed"), () => "not-known" as const) });
+    if (what === "unit") became.push({ what, id, state: await atUnit(level, route, id).then((at) => (at === null ? "not-started" : route === INIT ? "not-known" : at === "unit" ? "completed" : "not-started"), () => "not-known" as const) });
     if (what === "run") {
       const line = journal.lines.find((event) => event.type === "tool-run" && (event.data as { correlationId?: unknown }).correlationId === id);
       became.push({ what, id, state: line ? (line.data as { outcome: "completed" }).outcome : "not-known" });
@@ -495,15 +511,23 @@ async function whatBecameOf(level: string, { route, started, takenAt }: Kept): P
   return became;
 }
 
-/** Whether a unit is in the library, by its names with `/` between. */
-async function isUnitThere(root: string, id: string): Promise<boolean> {
+/** What has a unit's place in the library, by its names with `/` between: the unit a route makes, something `else`, or nothing (null). */
+async function atUnit(root: string, route: string, id: string): Promise<"unit" | "else" | null> {
   const [channel, series, episode] = id.split("/");
-  try {
-    return (await stat(workspacePath(root, { channel, series, episode }))).isDirectory();
-  } catch (error) {
-    if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return false;
+  const place = workspacePath(root, { channel, series, episode });
+  const isThere = (at: string) => lstat(at).then(() => true, (error: NodeJS.ErrnoException) => {
+    if (["ENOENT", "ENOTDIR"].includes(error.code ?? "")) return false;
     throw error;
-  }
+  });
+  return !(await isThere(place)) ? null : (await isThere(join(place, SAYS_WHAT[route]!))) ? "unit" : "else";
+}
+
+/** What is known, and what is not, of a unit that was to be made by a gateway that is gone. */
+function saidOfUnit(unit: RequestStarted | undefined, placed: "unit" | "else" | null): string {
+  if (!unit) return "Whether a unit was made is not known: look in the library for it first. A new key makes no second one of its name.";
+  if (unit.state === "completed") return `${unit.id} is in the library, made by this request or by another. What comes after a unit is made is not known: whether a scene has the place in its film's sequence that was asked for, whether a style asked for is applied. Open it, and look at it. Asking for it again makes nothing.`;
+  if (unit.state === "not-started") return placed === "else" ? `${unit.id} was not made, and something else has its name: move that away or remove it, then send a new key.` : `${unit.id} was not made: send a new key to have it made.`;
+  return `Whether ${unit.id} was made whole is not known: look at it first. A new key makes no second one.`;
 }
 
 /** How the turn a person's message began ended, by the session's record: the first turn open is the one an end ends (ADR-0064). */
@@ -699,10 +723,10 @@ export function registerRequestKeys(app: FastifyInstance, { root }: { root: stri
         const started = before ? await whatBecameOf(level, before) : [];
         // Known only where the work is noted before it starts: a record says so, or there is none that it was about to.
         const unit = started.find(({ what }) => what === "unit");
+        const placed = unit ? await atUnit(level, route, unit.id).catch(() => null) : null;
         const work = before && (!before.begins || (started.length > 0 && started.every(({ state }) => state === "not-started"))) ? "not-begun" : "not-known";
-        return refuse(reply, 409, "REQUEST_KEY_UNANSWERED", `A request with this ${REQUEST_KEY_HEADER} was taken${before ? ` at ${before.takenAt}` : ""}, and its answer is not known: the gateway that took it is gone, or could not write it. Nothing was started now, nor will be with this key. ${work === "not-begun"
+        return refuse(reply, 409, "REQUEST_KEY_UNANSWERED", `A request with this ${REQUEST_KEY_HEADER} was taken${before ? ` at ${before.takenAt}` : ""}, and its answer is not known: the gateway that took it is gone, or could not write it. Nothing was started now, nor will be with this key. ${MAKES.has(route) && (unit || work === "not-known") ? saidOfUnit(unit, placed) : work === "not-begun"
           ? "Its work had not begun: send a new key to have it done."
-          : unit ? `${unit.id} is ${unit.state === "completed" ? "in the library, made by this request or by another: open it. Nothing more is to be asked for" : "in the library, or was being made: look at it first. A new key makes no second one"}.`
           : "Whether its work was done is not known, and it may have been paid for: look first at what the unit has, and at `details.started`. A new key has the work done again, and may pay for it twice."}`, { ...since, ...(before ? { started } : {}), work, requestKey: work === "not-begun" ? "freed" : "kept" });
       } catch (error) {
         end(null);

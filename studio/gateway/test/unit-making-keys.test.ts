@@ -21,17 +21,32 @@ import { resolveOperatorKey, resolveToken } from "../src/auth/index.js";
 import { loadConfig } from "../src/config/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
 import { RuntimeClient } from "../src/runtime/client.js";
+import { StyleError } from "@studio/style";
+import { notMade } from "../src/requests/making.js";
+import { MadeUnfinished } from "../src/workspace/create-units.js";
 import { FileSystemWorkspaceService } from "../src/workspace/filesystem-service.js";
 
 /** Where a making is held or fails: `disk`, before the unit has its name; `after`, once it has. */
+/** What the disk does as a test asks it to: before a file is put or taken away, and once a unit has its name. */
+const disk = vi.hoisted(() => ({ put: null as ((file: string) => void) | null, take: null as ((file: string) => void) | null, named: null as ((file: string) => void) | null, styled: null as (() => void) | null }));
 const step = vi.hoisted(() => ({ disk: false, after: false, reached: 0, gate: null as Promise<void> | null }));
 vi.mock("@studio/contracts/src/guarded-write.mjs", async (original) => {
   const real = await original<typeof import("@studio/contracts/src/guarded-write.mjs")>();
   const refused = (at: string) => { if (step.disk) throw Object.assign(new Error(`EIO: i/o error, '${at}'`), { code: "EIO", syscall: "write", path: at }); };
   return {
     ...real,
-    putFile: ((file: string, ...rest: [never]) => { if (file.endsWith("metadata.json")) refused(file); return real.putFile(file, ...rest); }) as typeof real.putFile,
-    putMade: ((from: string, file: string, ...rest: [never]) => { refused(file); return real.putMade(from, file, ...rest); }) as typeof real.putMade,
+    putFile: ((file: string, ...rest: [never]) => { if (file.endsWith("metadata.json")) refused(file); disk.put?.(file); return real.putFile(file, ...rest); }) as typeof real.putFile,
+    putMade: ((from: string, file: string, ...rest: [never]) => { refused(file); real.putMade(from, file, ...rest); disk.named?.(file); }) as typeof real.putMade,
+    takeAway: ((file: string, ...rest: [never]) => { disk.take?.(file); return real.takeAway(file, ...rest); }) as typeof real.takeAway,
+    takeFolder: ((file: string, ...rest: [never]) => { disk.take?.(file); return real.takeFolder(file, ...rest); }) as typeof real.takeFolder,
+  };
+});
+vi.mock("@studio/style", async (original) => {
+  const real = await original<typeof import("@studio/style")>();
+  return {
+    ...real,
+    syncStylePin: (async (...asked: Parameters<typeof real.syncStylePin>) => { disk.styled?.(); return real.syncStylePin(...asked); }) as typeof real.syncStylePin,
+    applyStyle: (async (...asked: Parameters<typeof real.applyStyle>) => { disk.styled?.(); return real.applyStyle(...asked); }) as typeof real.applyStyle,
   };
 });
 const made = vi.hoisted(() => async () => {
@@ -74,10 +89,8 @@ async function post(url: string, body: unknown, { key, as = "operator", to = one
   });
   const text = await response.text();
   const json = JSON.parse(text);
-  if (response.status >= 400) {
-    expect(validateGatewayError(json), text).toEqual([]);
-    expect(text).not.toContain(library);
-  }
+  if (response.status >= 400) expect(validateGatewayError(json), text).toEqual([]);
+  expect(text).not.toContain(library);
   if (key) expect(text).not.toContain(key);
   return { status: response.status, text, json, replayed: response.headers.get(REPLAYED_HEADER) };
 }
@@ -114,7 +127,7 @@ afterAll(async () => {
 let release = () => {};
 /** Hold every making once its unit is on the disk, until what this answers is called; a test's end calls it too. */
 const held = () => { step.reached = 0; step.gate = new Promise((resolve) => { release = resolve; }); return () => release(); };
-afterEach(() => { release(); Object.assign(step, { disk: false, after: false, reached: 0, gate: null }); });
+afterEach(() => { release(); Object.assign(step, { disk: false, after: false, reached: 0, gate: null }); Object.assign(disk, { put: null, take: null, named: null, styled: null }); });
 
 interface Kind {
   /** Where it is asked for, in one parent and in another; a channel and a film have the library alone. */
@@ -149,6 +162,9 @@ const KINDS: Record<string, Kind> = {
     nowhere: ["/api/films/storm/scenes/later/shots", () => post("/api/films/storm/scenes", { slug: "later", title: "Later" })],
   },
 };
+
+/** The disk, once: it refuses with `code`. */
+const failing = (code: string) => (at: string) => { throw Object.assign(new Error(`${code}: refused, '${at}'`), { code, syscall: "write", path: at }); };
 
 /** An episode the runtime makes, in a process of its own: it ensures one, and answers 200. */
 const INIT = "/api/channels/harbour/series/tides/episodes/begun/init";
@@ -296,6 +312,51 @@ describe.each(Object.entries(KINDS))("a %s", (kind, { url, other, nowhere, more,
     expect((await post(url, body(slug), { key: newRequestKey() })).json).toMatchObject({ error: "name-taken", details: { unit: unit(slug), takenBy: kind } });
   });
 
+  it("whose name was given, though the disk said that it was not, is said to be there", async () => {
+    const [key, slug] = [newRequestKey(), `${kind}-renamed`];
+    for (const code of ["EIO", "EPERM"]) {
+      const each = `${slug}-${code.toLowerCase()}`;
+      disk.named = failing(code);
+      const failed = await post(url, body(each), { key: code === "EIO" ? key : newRequestKey() });
+      expect([failed.status, failed.json.error, failed.json.details], failed.text).toEqual([500, "made-unfinished", { unit: unit(each), kind, made: true, requestKey: "kept" }]);
+      expect(existsSync(join(folder(each), file))).toBe(true);
+      disk.named = null;
+    }
+    expect(beside().filter((name) => name.startsWith("."))).toEqual([]);
+  });
+
+  it("whose answer was not kept says where to read it, and that address answers", async () => {
+    const [key, slug, before] = [newRequestKey(), `${kind}-large`, keyFiles()];
+    expect((await post(url, body(slug), { key })).status).toBe(201);
+    const kept = join(library, ".requests", keyFiles().find((name) => !before.includes(name))!);
+    writeFileSync(kept, JSON.stringify({ ...JSON.parse(readFileSync(kept, "utf-8")), answer: null, done: 201 }));
+    const again = await post(url, body(slug), { key });
+    expect([again.status, again.json.error, again.json.details.status], again.text).toEqual([409, "REQUEST_KEY_ANSWER_NOT_KEPT", 201]);
+    const answer = await fetch(one.base + again.json.details.read, { headers: { authorization: `Bearer ${one.operator}` } });
+    expect([answer.status, (await answer.text()).includes(slug)], again.json.details.read).toEqual([200, true]);
+  });
+
+  it("whose key says nothing that can be read is not spoken of as work that is paid", async () => {
+    const [key, slug, before] = [newRequestKey(), `${kind}-torn`, keyFiles()];
+    expect((await post(url, body(slug), { key })).status).toBe(201);
+    writeFileSync(join(library, ".requests", keyFiles().find((name) => !before.includes(name))!), "{\"requ");
+    const torn = await post(url, body(slug), { key });
+    expect([torn.status, torn.json.error, torn.json.details.requestKey], torn.text).toEqual([409, "REQUEST_KEY_UNANSWERED", "kept"]);
+    expect(torn.json.message).not.toMatch(/paid|pay/);
+    expect(torn.json.message).toMatch(/look in the library/i);
+  });
+
+  it("whose gateway was gone, and a folder that is not it has its name, is not said to be there", async () => {
+    const [key, slug, before] = [newRequestKey(), `${kind}-folder`, keyFiles()];
+    expect((await post(url, body(slug), { key })).status).toBe(201);
+    killed(before);
+    rmSync(folder(slug), { recursive: true });
+    mkdirSync(folder(slug));
+    const gone = await post(url, body(slug), { key });
+    expect(gone.json.details, gone.text).toMatchObject({ started: [{ what: "unit", id: unit(slug), state: "not-started" }], work: "not-begun", requestKey: "freed" });
+    expect(gone.json.message).toMatch(/something else has its name/);
+  });
+
   it("whose gateway was gone before it answered is said to be there or not, and is not made by its key", async () => {
     const [key, slug, before] = [newRequestKey(), `${kind}-gone`, keyFiles()];
     expect((await post(url, body(slug), { key })).status).toBe(201);
@@ -304,6 +365,9 @@ describe.each(Object.entries(KINDS))("a %s", (kind, { url, other, nowhere, more,
     expect([there.status, there.json.error], there.text).toEqual([409, "REQUEST_KEY_UNANSWERED"]);
     expect(there.json.details).toMatchObject({ started: [{ what: "unit", id: unit(slug), state: "completed" }], work: "not-known", requestKey: "kept" });
     expect(there.json.message).toContain(unit(slug));
+    // What comes after the making is not known: a gateway can be gone before it.
+    expect(there.json.message).toMatch(/not known: .*sequence.*style/);
+    expect(there.json.message).not.toMatch(/nothing more/i);
     expect(there.json.message).not.toMatch(/paid|pay/);
     expect(validateGatewayError(there.json, "RequestKeyRefusal")).toEqual([]);
     rmSync(folder(slug), { recursive: true });
@@ -362,6 +426,36 @@ describe.each(Object.entries(KINDS))("a %s", (kind, { url, other, nowhere, more,
 
 describe("a scene that joins a sequence of its film", () => {
   const url = "/api/films/storm/scenes";
+  const at = (slug: string) => join(library, "storm/scenes", slug);
+  const scene = (slug: string) => ({ slug, title: "Joins", sequence: "one" });
+  /** Its film cannot be told of it. */
+  const silent = (meanwhile = () => {}) => { disk.put = (file) => { if (file.endsWith("film.yaml")) { meanwhile(); failing("EROFS")(file); } }; };
+
+  it("whose film cannot be told of it, and that cannot be taken back, is said to be there", async () => {
+    const [key, slug] = [newRequestKey(), "040-stays"];
+    silent();
+    disk.take = failing("EROFS");
+    const failed = await post(url, scene(slug), { key });
+    expect([failed.status, failed.json.error, failed.json.details], failed.text).toEqual([500, "made-unfinished", { unit: `storm/${slug}`, kind: "scene", made: true, requestKey: "kept" }]);
+    expect(failed.json.message).toMatch(/sequence/);
+    expect(existsSync(join(at(slug), "scene.yaml"))).toBe(true);
+    Object.assign(disk, { put: null, take: null });
+    expect((await post(url, scene(slug), { key: newRequestKey() })).json.details).toMatchObject({ takenBy: "scene", unit: `storm/${slug}` });
+  });
+
+  it("taken back, but for what somebody wrote in its folder meanwhile, is not said to be there, and what stayed is", async () => {
+    const [key, slug] = [newRequestKey(), "050-shared"];
+    silent(() => writeFileSync(join(at(slug), "notes.md"), "theirs"));
+    const failed = await post(url, scene(slug), { key });
+    expect([failed.status, failed.json.error, failed.json.details], failed.text).toEqual([500, "write-failed", { unit: `storm/${slug}`, left: [`storm/scenes/${slug}`], requestKey: "kept" }]);
+    expect(failed.json.message).toMatch(/stayed.*move it away or remove it/);
+    expect(readdirSync(at(slug))).toEqual(["notes.md"]);
+    // The way out it says is one.
+    disk.put = null;
+    rmSync(at(slug), { recursive: true });
+    expect((await post(url, scene(slug), { key: newRequestKey() })).status).toBe(201);
+  });
+
   it("is not made where its film cannot be told of it", async () => {
     const [key, film] = [newRequestKey(), join(library, "storm/film.yaml")];
     const was = readFileSync(film, "utf-8");
@@ -387,6 +481,7 @@ describe("an episode the runtime begins", () => {
     const key = newRequestKey();
     const first = await post(INIT, {}, { key });
     expect([first.status, first.replayed], first.text).toEqual([200, null]);
+    expect(first.json.data.path).toBe(join("harbour", "series", "tides", "episodes", "begun"));
     const yaml = join(episode(), "episode.yaml");
     const made = statSync(yaml).mtimeMs;
     // Its answer again: the runtime is not asked.
@@ -397,6 +492,30 @@ describe("an episode the runtime begins", () => {
     expect((await post(INIT, {}, { key: newRequestKey() })).status).toBe(200);
     expect(statSync(yaml).mtimeMs).toBe(made);
   });
+});
+
+describe("a unit taken back half way", () => {
+  it.each([
+    ["an episode", "/api/channels/harbour/series/tides/episodes", "harbour/series/tides/episodes", "harbour/tides", {}],
+    ["a series", "/api/channels/harbour/series", "harbour/series", "harbour", { style: "risograph" }],
+    ["a channel", "/api/channels", "", "", { style: "risograph" }],
+  ] as const)("%s is not said to be there, and what stayed of it is", async (what, url, within, above, more) => {
+    const slug = `${what.split(" ")[1]}-half`;
+    disk.styled = () => { throw new StyleError("the style does not hold", "bad-style"); };
+    let taken = 0;
+    disk.take = (file) => { if ((taken += 1) > 2) failing("EROFS")(file); };
+    const failed = await post(url, { slug, title: "Half", ...more }, { key: newRequestKey() });
+    expect([failed.status, failed.json.error, failed.json.details], failed.text).toEqual([500, "write-failed", { unit: join(above, slug), left: [join(within, slug)], requestKey: "kept" }]);
+    expect(failed.json.message).toMatch(/move it away or remove it/);
+    expect(existsSync(join(library, within, slug))).toBe(true);
+  });
+});
+
+it("what is logged of a unit that is there names no place of the machine", () => {
+  const error = vi.fn();
+  notMade({ log: { error } } as never, new MadeUnfinished("film", "storm", Object.assign(new Error("EROFS: read-only, open '/srv/library/storm/film.yaml'"), { code: "EROFS", path: "/srv/library/storm/film.yaml" })));
+  expect(error).toHaveBeenCalledTimes(1);
+  expect(error.mock.calls[0]![0]).toEqual({ unit: "storm", code: "EROFS" });
 });
 
 describe("an episode the runtime begins, not to its end", () => {

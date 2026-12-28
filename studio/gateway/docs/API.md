@@ -143,10 +143,14 @@ Idempotency-Key: 2f0f3c1e-8a4b-4f0e-9d62-6f1f6f3f2b11
   - `500 made-unfinished`, with `details: { unit, kind, made: true }`, is a unit
     that is made and is there, whole, and something after it that failed. Open
     it. The key is `kept`, the same answer is given again, and nothing makes it twice;
+  - an error with `details.left` is of a unit that is not made, and of which
+    something stayed at its place, which has its name: move it away or remove
+    it, then ask with a new key. The key is `kept`;
   - after a gateway that was killed, `409 REQUEST_KEY_UNANSWERED` has in
     `details.started` `{ what: "unit", id, state }`, `id` its names with `/`
     between: `completed` when it is in the library, made by this request or by
-    another, and `not-started` when it is not, with `details.work: "not-begun"`:
+    another, which says nothing of what comes after (a scene's place in a
+    sequence, a style): open it and look. And `not-started` when it is not, with `details.work: "not-begun"`:
     a new key makes it. An episode begun by `init` that is there is `not-known`;
   - `init` can do part of its work before it refuses, so an error once it has
     begun leaves the key `kept`: a new key finds the episode, or begins it.
@@ -553,8 +557,7 @@ before anything is made and applied once the unit is.
 
 A route makes a unit once and never over anything (ADR-0083): a person who
 asks for a new channel never lands on one that is there. (The agent's
-`pva_create_channel` and `pva_create_series` ensure a unit instead, and
-`POST /api/films` still answers 201 for a film that is there.) What is a
+`pva_create_channel` and `pva_create_series` ensure a unit instead.) What is a
 channel, a film or a series is what the listing shows: a series can be made
 in any channel `GET /api/channels` lists, and a name it lists is taken by
 what it lists it as. Two clients making the same unit at once get one 201
@@ -763,7 +766,7 @@ folder, and the two lists are files, all as paths inside the library (`path` was
 gateway's machine until #307), `existingFiles` always empty. A unit is made whole or not at all, and once: where something has
 its name it is `409 name-taken`, whatever the unit there lacks, with `details.takenBy` (`film`, `channel`,
 `scene`, `shot`, or `folder` for what is none) and `details.unit`; until ADR-0125 it was a `201` that filled in what
-was missing. `500 write-failed` keeps nothing; `500 made-unfinished` names a unit that is there (above). A client holds these
+was missing. `500 write-failed` keeps nothing, or says in `details.left` what stayed; `500 made-unfinished` names a unit that is there (above). A client holds these
 answers with `validateFilmUnits` from `@studio/contracts/src/film-units.mjs`.
 What a film route refuses is the gateway's one error (below), `FilmRefusal`
 of the same schema: `error` the code (`bad-input`, `bad-unit` for a shot
@@ -1354,8 +1357,9 @@ refused `404` with the first missing level's code (`CHANNEL_NOT_FOUND`,
 were asked (#200). A runtime that ran and refused is `422 RUNTIME_REFUSED`;
 one that could not be reached `503 RUNTIME_UNREACHABLE` or
 `RUNTIME_TIMEOUT`. Init answers `200 { ok: true, data }`, for an episode it
-begins and for one that is there, which it leaves as it is; it takes an
-`Idempotency-Key`.
+begins and for one that is there, which it leaves as it is; `data.path` is
+its folder by its place in the library (it was a full path on the machine). It
+takes an `Idempotency-Key`.
 
 A unit's stages are read and moved under
 `/api/channels/:channel/series/:series/episodes/:episode` (a film's unit with

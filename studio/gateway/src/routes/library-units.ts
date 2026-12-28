@@ -24,7 +24,7 @@ import type { ChannelCreated, SeriesCreated } from "../contracts/types.js";
 import { refuse, refuseCarried, withoutLibraryPlace } from "../errors/index.js";
 import { EventBus, createEvent } from "../events/bus.js";
 import { notMade, onceMade, unitStarts } from "../requests/making.js";
-import { MadeUnfinished, UnitCreationError, createChannel, createSeries, type UnitInput } from "../workspace/create-units.js";
+import { MadeUnfinished, UnitCreationError, createChannel, createSeries, wayOut, type UnitInput } from "../workspace/create-units.js";
 import { TakenBack, applyToMade } from "../workspace/made-style.js";
 
 interface LibraryCreationOptions {
@@ -68,7 +68,7 @@ function refuseMaking(reply: FastifyReply, error: unknown, root: string): Fastif
   if (error.left.length === 0) return sendError(reply, error.refusal, root);
   const refusal = error.refusal as { message?: unknown };
   if (refusal && typeof refusal.message === "string") {
-    refusal.message = `${refusal.message}. What this call wrote was taken back, but ${error.left.join(", ")} stayed: something else wrote into it`;
+    refusal.message = `${refusal.message}. What this call wrote was taken back, but ${error.left.join(", ")} stayed: something else wrote into it${wayOut(error.left, error.place)}`;
   }
   return sendError(reply, error.refusal, root, { left: error.left });
 }
@@ -92,7 +92,7 @@ export function registerLibraryCreationRoutes(app: FastifyInstance, options: Lib
         chosen = chosenStyle(root, body.style, body.slug as string, "channel");
         return unitStarts(request)(unit);
       });
-      const answer = await onceMade("channel", made.slug, async (): Promise<ChannelCreated> => {
+      const answer = await onceMade({ root, kind: "channel", unit: made.slug, dir: made.dir, createdFiles: made.createdFiles }, async (): Promise<ChannelCreated> => {
         const worn = await applyToMade(root, { project: made.slug }, { dir: made.dir, unit: made.slug, made }, chosen, request.log);
         said("channel", made.slug, null);
         return { kind: "channel", slug: made.slug, title: made.title, createdFiles: made.createdFiles, ...worn };
@@ -119,7 +119,7 @@ export function registerLibraryCreationRoutes(app: FastifyInstance, options: Lib
         return unitStarts(request)(unit);
       });
       const unit = `${channel}/${made.slug}`;
-      const answer = await onceMade("series", unit, async (): Promise<SeriesCreated> => {
+      const answer = await onceMade({ root, kind: "series", unit, dir: made.dir, createdFiles: made.createdFiles }, async (): Promise<SeriesCreated> => {
         const worn = await applyToMade(root, { project: channel, series: made.slug }, { dir: made.dir, unit, made }, chosen, request.log);
         said("series", channel, made.slug);
         return { kind: "series", channel, slug: made.slug, title: made.title, createdFiles: made.createdFiles, ...worn };
