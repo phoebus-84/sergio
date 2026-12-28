@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { syncBuiltinESMExports } from "node:module";
 import { parse as parseYaml } from "yaml";
 import { markCache } from "../src/cache-mark.mjs";
-import { MovedMeanwhile, askedThrough } from "../src/doors.mjs";
+import { MovedMeanwhile, askedThrough, atTheDoors, whoAsks } from "../src/doors.mjs";
 import { FilesBusyError, fileLockAsked, withLibraryLocks } from "../src/file-locks.mjs";
 import { journalChange, moveFile, writeFiles } from "../src/file-history.mjs";
 import { ownerOf, placeIn } from "../src/file-place.mjs";
@@ -53,6 +53,17 @@ async function stopped(at, dir, put, n) {
   const killed = spawnSync(process.execPath, [KILLED, at.root, "null", JSON.stringify({ dir, put }), String(n)], { encoding: "utf-8" });
   assert.equal(killed.signal, "SIGKILL", killed.stderr);
 }
+
+test("what is asked for as a step, by a writer, is said so in the history, after a look at the doors too", async (t) => {
+  const at = await library(t);
+  const asked = { by: "agent", entry: "a test", step: "step_theirs", writer: "gateway" };
+  await askedThrough(asked, () => atTheDoors(at.root, async () => {
+    assert.deepEqual(whoAsks(), { origin: "agent", step: "step_theirs", writer: "gateway" });
+    await keptInOneGo(at.root, at.series, ["a.md"], () => putFile(path.join(at.series, "a.md"), "a"));
+  }));
+  const said = (await at.lines(at.series)).map(({ actor, correlationId, data }) => [actor, correlationId, data.path]);
+  assert.deepEqual(said, [["gateway", "step_theirs", "a.md"]]);
+});
 
 test("a level itself is named for its history alone: it is no unit's folder", async (t) => {
   const at = await library(t);

@@ -11,6 +11,7 @@
 
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
+import peopleSchema from "../schemas/v1alpha1/people.schema.json" with { type: "json" };
 import cutSchema from "../schemas/v1alpha1/cut-timeline.schema.json" with { type: "json" };
 import filmSchema from "../schemas/v1alpha1/film.schema.json" with { type: "json" };
 import libraryAnswers from "../schemas/v1alpha1/library-answers.schema.json" with { type: "json" };
@@ -70,6 +71,7 @@ export const FILM_CUT_DEFINITIONS = Object.freeze([...new Set(Object.values(FILM
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);
+ajv.addSchema(peopleSchema);
 ajv.addSchema(cutSchema).addSchema(filmSchema).addSchema(libraryAnswers).addSchema(schema);
 
 /** `/transition/type` as `$.transition.type`. */

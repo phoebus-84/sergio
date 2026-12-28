@@ -24,7 +24,7 @@
 import * as path from "node:path";
 import * as fs from "./disk.mjs";
 import { CONTAINERS, FILM_MANIFEST, isLevelName } from "./layout.mjs";
-import { PAIRINGS_DIR, PRICE_FILES, RECORD_FILES, RECORD_FOLDERS, REFERENCES_DIR, REFERENCE_SUFFIX, RENDER_CACHES, RENDER_DIR, RENTAL_FILES, RENTAL_FOLDERS, REVIEWS_DIR, guardedName, isThreadName, isThreadPlace } from "./engine-records.mjs";
+import { PAIRINGS_DIR, PEOPLE_DIR, PRICE_FILES, RECORD_FILES, RECORD_FOLDERS, REFERENCES_DIR, REFERENCE_SUFFIX, RENDER_CACHES, RENDER_DIR, RENTAL_FILES, RENTAL_FOLDERS, REVIEWS_DIR, guardedName, isPeoplePlace, isThreadName, isThreadPlace } from "./engine-records.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
 import { foldsCaseAt, realPathOf, rendersNamedIn } from "./file-place.mjs";
 import { Lost, Silent, askOf, isSilent, threads } from "./look-threads.mjs";
@@ -437,6 +437,7 @@ async function walked(base, project, disk) {
     }
     for (const [record, parts] of FOLDERS) await look(record, parts, { folder: true });
     await lookIn("reference-picture", [REFERENCES_DIR], (each) => guardedName(each).endsWith(REFERENCE_SUFFIX));
+    if (kind === "channel" || kind === "film") await look("people", [PEOPLE_DIR], { folder: true });
     if (hasCut(kind)) await lookIn("review-thread", [REVIEWS_DIR], isThreadName, { made: true });
     if (there.has("templates") && kind === "series") {
       const templates = await disk.resolve(real, ["templates"]);
@@ -741,7 +742,7 @@ const isOfRenders = (place, name) => {
 };
 /** The folders in those that hold what is guarded too: a link there is looked for as well. */
 const DEEPER = { artifacts: ["layout-sheet"], ".cache": CACHES.map(([, name]) => name) };
-const HEADS = new Set([...LISTED, ...FOLDERS.map(([, parts]) => parts[0])]);
+const HEADS = new Set([PEOPLE_DIR, ...LISTED, ...FOLDERS.map(([, parts]) => parts[0])]);
 const INNER = {
   channel: { kind: "series", container: CONTAINERS.channel[0] },
   series: { kind: "episode", container: CONTAINERS.channel[1] },
@@ -766,7 +767,7 @@ function ofNewLevel(kind, [level, ...parts]) {
 }
 
 /** What of the guarded names is not the engine's: a person's, held to the agent alone. */
-const A_PERSONS = new Set(["settings", "cut-record", "reference-picture", "prices", "review-thread"]);
+const A_PERSONS = new Set(["settings", "cut-record", "reference-picture", "prices", "review-thread", "people"]);
 export const isPersons = (record) => A_PERSONS.has(record);
 
 /** Whether a level's settings are read from the file at `real`, by whatever name: a move is judged by what they say. */
@@ -871,7 +872,7 @@ export function cacheWaysIn(library, real) {
 /** Whether what is made at `place` is nothing to anything guarded in the library as `library` has it: no guarded name, no settings, and nothing that makes a level or a person's file of what is not one. `{ quiet: place }` is a settings file made with its unit, which sets nothing: it counts only where a link has it read. */
 export const isUntouchedBy = (library, place) => {
   const at = place.quiet ?? place;
-  return guardedAt(library, at).length === 0 && madeAt(library, at) === null && (at !== place || !COUNTED_NAMES.has(guardedName(path.basename(at)))) && !isReferencePicture(at) && !isThreadPlace(path.relative(library.root, at).split(path.sep), true);
+  return guardedAt(library, at).length === 0 && madeAt(library, at) === null && (at !== place || !COUNTED_NAMES.has(guardedName(path.basename(at)))) && !isReferencePicture(at) && !isThreadPlace(path.relative(library.root, at).split(path.sep), true) && !isPeoplePlace(path.relative(library.root, at).split(path.sep));
 };
 
 const isReferencePicture = (place) => guardedName(path.basename(place)).endsWith(REFERENCE_SUFFIX);
@@ -894,6 +895,7 @@ async function heldIn(library, level) {
   };
   if ((await list([REFERENCES_DIR])).some((name) => guardedName(name).endsWith(REFERENCE_SUFFIX))) return "reference-picture";
   if ((isUnit(level) || level.kind === "film") && (await list([REVIEWS_DIR])).some(isThreadName)) return "review-thread";
+  if ((level.kind === "channel" || level.kind === "film") && (await disk.resolve(level.real, [PEOPLE_DIR])).kind !== null) return "people";
   if (level.kind === "series") {
     for (const id of await list(["templates"])) {
       if ((await list(["templates", id, "references"])).some((name) => guardedName(name).endsWith(".json"))) return "reference";

@@ -11,6 +11,7 @@
 
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
+import peopleSchema from "../schemas/v1alpha1/people.schema.json" with { type: "json" };
 import filmSchema from "../schemas/v1alpha1/film.schema.json" with { type: "json" };
 import gatewayError from "../schemas/v1alpha1/gateway-error.schema.json" with { type: "json" };
 import filmUnits from "../schemas/v1alpha1/film-units.schema.json" with { type: "json" };
@@ -36,6 +37,7 @@ export const LIBRARY_ANSWERS = Object.freeze([...Object.values(LIBRARY_ROUTES), 
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);
+ajv.addSchema(peopleSchema);
 ajv.addSchema(gatewayError);
 // A channel or a series made answers the style applied as a film made does (film-units' AppliedStyle, #299).
 ajv.addSchema(filmSchema).addSchema(styleSchema).addSchema(filmUnits).addSchema(schema);

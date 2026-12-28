@@ -405,6 +405,7 @@ const QUIET: Record<string, Quiet> = {
   "POST /api/library/signatures": { ask: (s) => s.ask("person", "POST", "/api/library/signatures", { paths: ["/library/tide/film.yaml"] }) },
   "POST /api/pi/start": { ask: (s) => s.ask("person", "POST", "/api/pi/start", { episode: "lessons/physics/tides" }) },
   "POST /api/pi/stop": { first: (s) => s.ask("person", "POST", "/api/pi/start", { episode: "lessons/physics/tides" }), ask: (s) => s.ask("person", "POST", "/api/pi/stop", { episode: "lessons/physics/tides" }) },
+  "PUT /api/person": { ask: (s) => s.ask("person", "PUT", "/api/person", { name: "Ada" }) },
   "PUT /api/channels/:channel/manifest": { ask: (s) => s.ask("person", "PUT", "/api/channels/lessons/manifest", { set: { approach: { direction: "Slow." } } }).catch(() => undefined) },
   "PUT /api/agent/choice": { ask: (s) => s.ask("person", "PUT", "/api/agent/choice", { model: null, effort: null }) },
 };

@@ -14,6 +14,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { episodePath, seriesPath, seriesReferencePath, seriesReferenceWithdrawalPath } from "@studio/contracts/src/layout.mjs";
 import type { GateReview } from "@studio/contracts/src/gate-review.mjs";
+import { peopleOf } from "@studio/contracts/src/people.mjs";
 import { signReceipt } from "@studio/contracts/src/receipt.mjs";
 import {
   buildReferenceApproval,
@@ -100,6 +101,7 @@ export function approveReference(input: {
     templateId,
     referenceId,
     key,
+    people: peopleOf(libraryRoot, ref.channel, { key }),
     descriptor: text,
   });
   if (verdict.state !== "trusted") {
@@ -172,6 +174,7 @@ export function listReferences(input: { libraryRoot: string; channel: string; se
   const seriesDir = seriesPath(input.libraryRoot, input.channel, input.series);
   const templates = join(seriesDir, "templates");
   if (!existsSync(templates)) return [];
+  const people = peopleOf(input.libraryRoot, input.channel, { key: input.key });
   const out = [];
   for (const templateId of readdirSync(templates).sort()) {
     const refs = join(templates, templateId, "references");
@@ -179,7 +182,7 @@ export function listReferences(input: { libraryRoot: string; channel: string; se
     for (const file of readdirSync(refs).sort()) {
       if (!file.endsWith(".json") || file.endsWith(".withdrawal.json")) continue;
       const referenceId = file.slice(0, -".json".length);
-      out.push({ templateId, referenceId, verdict: verifySeriesReference({ seriesDir, templateId, referenceId, key: input.key }) });
+      out.push({ templateId, referenceId, verdict: verifySeriesReference({ seriesDir, templateId, referenceId, key: input.key, people }) });
     }
   }
   return out;

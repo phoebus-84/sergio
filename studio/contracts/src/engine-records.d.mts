@@ -41,6 +41,10 @@ export declare const STAGING_DIR = ".making";
 export declare const PAIRINGS_DIR: ".pairings";
 /** The folder of the library where its machines, its own ledger and its runs are kept. */
 export declare const RENDER_DIR: ".render";
+/** The folder of a channel, a film and the library with who decides there (people.mjs): a person's. */
+export declare const PEOPLE_DIR: ".people";
+/** Whether a path, by its names from the library's folder, is that folder or in it. */
+export declare function isPeoplePlace(parts: readonly string[]): boolean;
 /** What the engine records of rented machines there: folders, with all they hold, and files (ADR-0115). */
 export declare const RENTAL_FOLDERS: readonly string[];
 export declare const RENTAL_FILES: readonly string[];

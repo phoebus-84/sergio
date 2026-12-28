@@ -105,6 +105,7 @@
       "required": ["state", "files"],
       "description": "The review of a stage that follows the unit's files (ADR-0099): the decision on record, whether it holds, and what a decision made now is about.",
       "properties": {
+        "who": { "$ref": "people.schema.json#/$defs/Decider", "description": "Whose the decision is: only in a channel that several people decide in (ADR-0127)." },
         "state": { "enum": ["unreviewed", "requested", "approved", "rejected", "changed", "invalid", "unverifiable"], "description": "`unreviewed`: nobody asked and nobody decided. `changed`: the files are no longer the ones the decision was made on. `invalid`: the decision on record does not hold for another reason. `unverifiable`: the reader holds no operator key." },
         "reviewOf": { "$ref": "#/$defs/ReviewOf", "description": "What a decision made now is about, sent back with it; its attempt is 0 when no claim made the files. Absent when a file cannot be read." },
         "files": {
@@ -121,7 +122,7 @@
         "at": { "type": "string", "format": "date-time" },
         "origin": { "enum": ["human", "agent", "policy"] },
         "note": { "type": "string" },
-        "reason": { "type": "string", "minLength": 1, "description": "Why it is `changed`, `invalid` or `unverifiable`, a sentence to show." },
+        "reason": { "type": "string", "minLength": 1, "description": "Why it is `changed`, `invalid` or `unverifiable`, or whose a rejection is that holds with nothing to show it is a person's of the channel: a sentence to show." },
         "reasonCode": { "$ref": "#/$defs/ReviewReasonCode" },
         "detail": { "type": "string", "minLength": 1, "description": "The engine's own words of why, alone: `reason` without what it is said of. Absent when there is no more to say than the code does." }
       }
@@ -278,6 +279,7 @@
       "required": ["attemptNumber", "origin", "locked", "at", "paths", "verified", "legacy"],
       "description": "A stage's selected take, as the takes' listing gives it.",
       "properties": {
+        "who": { "$ref": "people.schema.json#/$defs/Decider", "description": "Whose the selection is: only in a channel that several people decide in (ADR-0127)." },
         "attemptNumber": { "type": "integer", "minimum": 1 },
         "origin": { "enum": ["human", "agent", "policy"] },
         "locked": { "type": "boolean" },

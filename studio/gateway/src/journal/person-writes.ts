@@ -139,6 +139,7 @@ const WRITES_NOTHING: Record<string, string> = {
   "POST /api/library/signatures": "signs addresses",
   "POST /api/pi/start": "starts the agent's sessions",
   "POST /api/pi/stop": "stops them",
+  "PUT /api/person": "writes beside the operator key, outside the library",
   "PUT /api/agent/choice": "writes the gateway's own file, outside the library",
 };
 

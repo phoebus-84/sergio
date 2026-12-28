@@ -23,6 +23,7 @@ import {
   EpisodeManifestError, SeriesManifestError, changeEpisodeManifest, changeSeriesManifest, readEpisodeManifest, readSeriesManifest,
 } from "@studio/episode";
 import { syncStylePin } from "@studio/style";
+import { peopleOf } from "@studio/contracts/src/people.mjs";
 import { DoorRefused } from "@studio/contracts/src/doors.mjs";
 import { FilesBusyError } from "@studio/contracts/src/file-locks.mjs";
 import { SELF, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
@@ -272,7 +273,7 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
       const query = await asked<SeriesWaitingQuery>(request, reply, "SeriesWaitingQuery");
       if (!query) return reply;
       const service = makeExecutionService((message) => request.log.info(message), root, operatorKey);
-      const answer: SeriesWaiting = await seriesWaiting({ root, ...request.params, service, principal: request.principal ?? "agent", ...query });
+      const answer: SeriesWaiting = await seriesWaiting({ root, ...request.params, service, people: peopleOf(root, request.params.channel, { key: operatorKey }), principal: request.principal ?? "agent", ...query });
       return answer;
     } catch (error) {
       return sendError(reply, error, root);

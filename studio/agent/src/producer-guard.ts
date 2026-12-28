@@ -10,7 +10,7 @@
 // A session started anywhere else in the checkout is its developer's.
 // The same two tools are kept off research's records in the library (ADR-0095),
 // off what the engine keeps of cuts and renders and off its locks (ADR-0116,
-// ADR-0117), and off a unit's journal.
+// ADR-0117), off a unit's journal, and off who decides in a channel (ADR-0127).
 //
 // Bash is not parsed: the brief and the executive producer's skill say the
 // code is not the producer's, and a defect goes to pva_report_issue.
@@ -21,7 +21,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { isJournal, isResearchRecord, isSectionRecord } from "../cli/code-denials.mjs";
+import { isJournal, isPeopleFile, isResearchRecord, isSectionRecord } from "../cli/code-denials.mjs";
 import { engineRecordAt } from "@studio/contracts/src/engine-records.mjs";
 import { PRODUCER_BRIEF } from "./producer-brief.js";
 
@@ -93,6 +93,9 @@ export function blockedEdit(call: {
   }
   if (libraries.some((library) => inside(target, library) && isJournal(relative(library, target)))) {
     return `${call.path} is a unit's journal: only the engine writes there, a line for each thing that is done. What a tool does is in it without being asked.`;
+  }
+  if (libraries.some((library) => inside(target, library) && isPeopleFile(relative(library, target)))) {
+    return `${call.path} is where a person says whose decisions count (ADR-0127): it is a person's to change, not yours. Ask them.`;
   }
   const cwd = realpathOr(call.cwd);
   // A session in the checkout is its developer's, unless it runs in a library kept there.

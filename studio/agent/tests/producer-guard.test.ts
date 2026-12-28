@@ -10,12 +10,22 @@ import { mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { PRODUCER_BRIEF } from "../src/producer-brief.js";
+import { recordDenials } from "../cli/code-denials.mjs";
 import { blockedEdit, registerProducerGuard } from "../src/producer-guard.js";
 
 const ROOT = realpathSync(resolve(__dirname, "..", "..", ".."));
 const STUDIO = "/home/ada/sergio-studio";
 
 describe("blockedEdit", () => {
+  it("keeps the producer off the files that say whose decisions count, by any host's own tools", () => {
+    const library = join(STUDIO, "library");
+    expect(recordDenials("/work/library")).toContain("Edit(//work/library/**/.people/**)");
+    for (const path of [".people/accepted.json", "harbour/.people/list.json", "harbour/.people/vouched/a.json", "tide/.People/LIST.json"]) {
+      for (const toolName of ["edit", "write"]) expect(blockedEdit({ toolName, path: join(library, path), cwd: STUDIO, root: ROOT, library }), path).toMatch(/a person's to change/);
+    }
+    for (const path of ["harbour/people/list.json", "harbour/.peoples/list.json"]) expect(blockedEdit({ toolName: "write", path: join(library, path), cwd: STUDIO, root: ROOT, library })).toBeNull();
+  });
+
   it("refuses an edit or a write into Sergio's code from a studio folder", () => {
     for (const toolName of ["edit", "write"]) {
       const reason = blockedEdit({ toolName, path: join(ROOT, "studio", "agent", "src", "x.ts"), cwd: STUDIO, root: ROOT });

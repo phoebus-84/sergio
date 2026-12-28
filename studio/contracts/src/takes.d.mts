@@ -2,6 +2,7 @@
 // Kept alongside takes.mjs so TypeScript consumers get the same contract the
 // runtime relies on at runtime.
 
+import type { Decider, Judge } from "./people.mjs";
 import type { JournalActor, JournalEvent } from "./journal.mjs";
 import type { ArtifactHash, ReviewOrigin } from "./gate-review.mjs";
 
@@ -30,6 +31,10 @@ export interface SelectedTake {
   locked: boolean;
   /** Whether an operator's signature verified; null when nothing was checked. */
   verified: boolean | null;
+  /** Whose the selection is, in a shared channel. */
+  who?: Decider;
+  /** It is held by a receipt that this reader cannot check. */
+  unsure?: true;
 }
 
 /** A record that would have displaced the operator's take, and did not. */
@@ -44,9 +49,14 @@ export interface StageTakes {
   stageId: string;
   candidates: Candidate[];
   selected: SelectedTake | null;
+  /** The attempts that may be the stage's take, where that turns on a receipt this reader cannot check: `selected` is then null. */
+  undecided?: number[];
   /** Records after the operator's selection that only the operator could have made count; in file order. */
   refused: RefusedSelection[];
 }
+
+/** Said where which take is a stage's turns on a receipt that the reader cannot check. */
+export declare const UNDECIDED: string;
 
 export interface TakeSelection {
   stageId: string;
@@ -77,5 +87,5 @@ export declare function buildTakeSelection(input: {
 export declare function deriveTakes(
   events: JournalEvent[],
   stageIds: string[],
-  opts?: { key?: string | null; episode?: string },
+  opts?: { /** Whose each decision is (people.mjs); absent, `key` alone tells. */ people?: Judge; key?: string | null; episode?: string },
 ): Map<string, StageTakes>;

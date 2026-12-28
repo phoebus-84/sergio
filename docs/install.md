@@ -173,10 +173,10 @@ without the key is **headless**: `vpr approve`/`vpr reject` still run, but
 the decision is recorded as a request and the command exits non-zero, the
 same as an unauthenticated gateway caller.
 
-Rotating it (stop the gateway, delete the file, start it again) is
-deliberately destructive: every existing signed human decision then reads
-`does not verify` and must be re-granted (`unsigned` is what pre-v2 legacy
-records read, under any key). See
+To replace it, `vpr person replace-key` makes another and carries over what you
+decided with the one before. Deleting the file instead leaves every signed human
+decision reading `does not verify`, which the gateway says when it starts, until
+the key before is given to that command or you decide again. See
 [Running the agent → The operator key](running.md#the-operator-key) for the
 full story, including `AVG_OPERATOR_KEY_FILE` and its default-path pitfall.
 

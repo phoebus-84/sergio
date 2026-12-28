@@ -54,10 +54,12 @@ const SECTION_RECORDS = [".cut/**", ".cache/media/**", "artifacts/cut.json.lock"
 
 /** A unit's journal: what its stages' state, its takes and its signed decisions are read from. */
 const JOURNAL = "journal/events.jsonl";
+/** Where a person says whose decisions count (ADR-0127): of a channel, a film and the library. A person's alone to write. */
+const PEOPLE = ".people/**";
 
-/** Permission rules that keep the host's own edit tools off research's records, off what the engine keeps of cuts and renders, off its locks, and off a unit's journal. A shell is not held by them. */
+/** Permission rules that keep the host's own edit tools off research's records, off what the engine keeps of cuts and renders, off its locks, off a unit's journal and off who decides. A shell is not held by them. */
 export function recordDenials(library) {
-  return [...RESEARCH_RECORDS, ...SECTION_RECORDS, JOURNAL].map((record) => `Edit(/${library}/**/${record})`);
+  return [...RESEARCH_RECORDS, ...SECTION_RECORDS, JOURNAL, PEOPLE].map((record) => `Edit(/${library}/**/${record})`);
 }
 
 const RECORD = new RegExp(`(^|/)(${RESEARCH_RECORDS.map((record) => record.replace(/\./g, "\\.").replace(/\*\*/g, ".+").replace(/(^|[^.])\*/g, "$1[^/]*")).join("|")})$`, "i");
@@ -75,6 +77,11 @@ export function isSectionRecord(path) {
 /** Whether a path relative to a library is a unit's journal. */
 export function isJournal(path) {
   return /(^|\/)journal\/events\.jsonl$/i.test(path.replaceAll("\\", "/"));
+}
+
+/** Whether a path relative to a library is one of the files that say whose decisions count. */
+export function isPeopleFile(path) {
+  return /(^|\/)\.people(\/|$)/i.test(path.replaceAll("\\", "/"));
 }
 
 function isDirectory(path) {
