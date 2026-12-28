@@ -2,8 +2,8 @@
 // renders with FFmpeg — a few seconds of generated picture and tone.
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, existsSync, readdirSync, writeFileSync } from "node:fs";
+import * as programs from "node:child_process";
+import { chmodSync, mkdtempSync, rmSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -13,8 +13,14 @@ import {
 } from "../src/index.js";
 import { duckExpression, pictureEncoding, pictureJob, soundJob } from "../src/cut/graph.js";
 import { buses, cutFiles } from "../src/cut/plan.js";
+import { holdMaster } from "../src/cut/render.js";
 import { effectFilters, tempoFilters } from "../src/cut/effects.js";
 import type { MediaInfo } from "../src/cut/types.js";
+
+/** A program a test runs, ended if it is stuck: a test that times out does not end what it started. */
+const BOUND = { timeout: 30_000, killSignal: "SIGKILL" } as const;
+const execFileSync = ((command: string, args: string[], options = {}) => programs.execFileSync(command, args, { ...BOUND, ...options })) as typeof programs.execFileSync;
+const spawnSync = ((command: string, args: string[], options = {}) => programs.spawnSync(command, args, { ...BOUND, ...options })) as typeof programs.spawnSync;
 
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0 && spawnSync("ffprobe", ["-version"]).status === 0;
 
@@ -191,6 +197,119 @@ describe("a window as an FFmpeg run", () => {
   });
 });
 
+describe("a bed ducked under many phrases", () => {
+  const phrases = (count: number) => Array.from({ length: count }, (_, k): [number, number] => [0.1 + k * 0.1, 0.14 + k * 0.1]);
+
+  it("writes up to fifty to the letter as they were, so that no kept piece is rendered again", () => {
+    // As it was written before many phrases were divided in time.
+    const number = (value: number) => String(Math.round(value * 1e6) / 1e6);
+    const nested = (spans: [number, number][]) => `-10*${spans
+      .map(([start, end]) => `min(clip((t-${number(start - 0.01)})/0.01\\,0\\,1)\\,clip((${number(end + 0.01)}-t)/0.01\\,0\\,1))`)
+      .reduce((all, x) => `max(${all}\\,${x})`)}`;
+    for (const count of [1, 2, 5, 50]) expect(duckExpression(phrases(count), -10, 0.01, 0.01), `${count}`).toBe(nested(phrases(count)));
+  });
+
+  it("nests a thousand no deeper than FFmpeg reads", () => {
+    const depth = (expr: string) => {
+      let now = 0;
+      return Math.max(...[...expr].map((c) => (c === "(" ? ++now : c === ")" ? now-- : now)));
+    };
+    expect(depth(duckExpression(phrases(1000), -10, 0.01, 0.01))).toBeLessThan(20);
+    for (const count of [50, 51, 99, 100, 101]) expect(depth(duckExpression(phrases(count), -10, 0.01, 0.01)), `${count}`).toBeLessThan(60);
+  });
+
+  it.skipIf(!hasFfmpeg)("is a level FFmpeg can read, for as many as there are: a thousand", () => {
+    const level = (count: number, from: number) => {
+      const run = spawnSync("ffmpeg", ["-hide_banner", "-f", "lavfi", "-i", "aevalsrc=0.5*sin(2*PI*1000*t):s=48000:d=101", "-af",
+        `asetnsamples=n=64:p=0,volume='pow(10\\,(${duckExpression(phrases(count), -20, 0.01, 0.01)})/20)':eval=frame,atrim=start=${from}:duration=0.02,volumedetect`, "-f", "null", "-"], { encoding: "utf8" });
+      expect(run.status, run.stderr.slice(-300)).toBe(0);
+      return Number(/max_volume: (-?[0-9.]+) dB/.exec(run.stderr)?.[1]);
+    };
+    for (const k of [0, 499, 999]) expect(level(1000, 0.11 + k * 0.1), `phrase ${k}`).toBeCloseTo(-26, 0);
+    expect(level(1000, 0.165 + 499 * 0.1)).toBeCloseTo(-6, 0);
+    expect(level(5, 0.31)).toBeCloseTo(-26, 0);
+  }, 60_000);
+});
+
+describe("a master held under its true-peak ceiling as it is encoded (#117)", () => {
+  const target = { integrated: -16, truePeak: -1 };
+  /** A maker whose masters measure what `measured` says, in the order they are made. */
+  const maker = (...measured: [integrated: number | null, truePeak: number | null][]) => {
+    const made: string[][] = [];
+    const make = async (filters: string[]) => {
+      made.push(filters);
+      const [integrated, truePeak] = measured[made.length - 1]!;
+      return { name: made.length, loudness: { integrated, truePeak, range: 1 } };
+    };
+    /** Where each master's limiter aimed, dB; null for a gain alone. */
+    const aims = () => made.map((filters) => {
+      const limit = /limit=([0-9.]+)/.exec(filters.join())?.[1];
+      return limit ? Math.round(200 * Math.log10(Number(limit))) / 10 : null;
+    });
+    return { make, made, aims };
+  };
+
+  it("is one gain where the peaks stay under it", async () => {
+    const m = maker([-16, -3]);
+    expect(await holdMaster(target, { gainDb: 4, truePeak: -7 }, 4, m.make)).toMatchObject({ name: 1, limited: false });
+    expect(m.made).toEqual([["volume=4dB"]]);
+  });
+
+  it("limits what the gain puts over it, between the samples too", async () => {
+    const m = maker([-16.2, -1.1]);
+    expect(await holdMaster(target, { gainDb: 6, truePeak: -2 }, 4, m.make)).toMatchObject({ name: 1, limited: true });
+    expect(m.made[0]!.slice(1).map((f) => f.split("=")[0])).toEqual(["aresample", "alimiter", "aresample"]);
+    expect(m.made[0]![1]).toBe("aresample=192000");
+    expect(m.aims()).toEqual([-1.5]);
+  });
+
+  it("aims lower by what the encoder added, until it holds", async () => {
+    const m = maker([-16, -0.4], [-16.1, -0.9], [-16.2, -1.2]);
+    expect(await holdMaster(target, { gainDb: 4, truePeak: -5.1 }, 4, m.make)).toMatchObject({ name: 3, limited: true });
+    expect(m.aims()).toEqual([null, -1.8, -2.1]);
+  });
+
+  it("says why, where what it delivers is over the ceiling, and nothing where it is not", async () => {
+    const mix = { gainDb: 6, truePeak: -2 };
+    const over = async (tries: number, ...measured: [number, number][]) => (await holdMaster(target, mix, tries, maker(...measured).make)).over;
+    expect(await over(4, [-16, -1.2])).toBeUndefined();
+    expect(await over(4, [-16, -0.5], [-16.1, -1])).toBeUndefined();
+    // The next would lose the level; or the first did, and the lighter limiter lets more through.
+    expect(await over(4, [-16.6, -0.5], [-17.1, -1.2])).toBe("level");
+    expect(await over(4, [-17.1, -1.2], [-16.8, 0.9])).toBe("level");
+    expect(await over(4, [-17.1, -1.2], [-16.8, -1.1])).toBeUndefined();
+    expect(await over(4, [-16, 1], [-16, 0.5], [-16, 0.4], [-16, 0.2])).toBe("tries");
+    expect(await over(1, [-16, 1])).toBe("tries");
+  });
+
+  it("stops after its tries, with the lowest peaks it made", async () => {
+    const m = maker([-16, 1], [-16.1, 0], [-16.2, 0.3], [-16.3, -0.2]);
+    expect(await holdMaster(target, { gainDb: 4, truePeak: -5.1 }, 4, m.make)).toMatchObject({ name: 4 });
+    expect(m.made).toHaveLength(4);
+    const once = maker([-16, 1]);
+    expect(await holdMaster(target, { gainDb: 4, truePeak: -5.1 }, 1, once.make)).toMatchObject({ name: 1, limited: false });
+  });
+
+  it("aims no lower than FFmpeg's limiter can, whatever the encoder made of a peak", async () => {
+    // FFmpeg 6.1's encoder can put a hard mix's peaks 15 dB over.
+    const m = maker([-16, 14.4], [-16.4, 14], [-16.8, 13]);
+    expect(await holdMaster(target, { gainDb: 4, truePeak: -5.1 }, 3, m.make)).toMatchObject({ name: 3 });
+    expect(m.aims()).toEqual([null, -16.6, -24]);
+  });
+
+  it("never takes a level that was on its target off it", async () => {
+    // A try that lost the level: the one before it.
+    const lower = maker([-16.6, -0.5], [-17.1, -1.2]);
+    expect(await holdMaster(target, { gainDb: 6, truePeak: -2 }, 4, lower.make)).toMatchObject({ name: 1 });
+    expect(lower.made).toHaveLength(2);
+    // The first one lost it: the limiter that takes the least, as every master was held before this one, and not late as it was.
+    const light = maker([-17.1, -1.2], [-16.8, -0.3]);
+    expect(await holdMaster(target, { gainDb: 6, truePeak: -2 }, 4, light.make)).toMatchObject({ name: 2, limited: true });
+    expect(light.made).toHaveLength(2);
+    expect(light.made[1]).toEqual(["volume=6dB", "alimiter=limit=0.891251:level=disabled:attack=5:release=80:latency=1", "aresample=48000"]);
+  });
+});
+
 describe.skipIf(!hasFfmpeg)("rendering with FFmpeg", () => {
   let dir: string;
   const file = (name: string) => join(dir, name);
@@ -290,6 +409,154 @@ describe.skipIf(!hasFfmpeg)("rendering with FFmpeg", () => {
     expect(third.sha256).not.toBe(result.sha256);
   }, 180_000);
 
+  it("delivers its peaks under the ceiling, its level where it was, and an ordinary mix's samples as they were (#117)", async () => {
+    const sounds: Record<string, string> = {
+      // Peaks a gain leaves far under the ceiling.
+      ordinary: "aevalsrc='0.3*sin(2*PI*180*t)*(0.4+0.6*sin(2*PI*2.3*t))+0.1*sin(2*PI*1300*t)*sin(2*PI*3.1*t)':s=48000:d=10",
+      // Noise in bursts: its level is reached only past the ceiling.
+      bursts: "anoisesrc=color=pink:seed=3:r=48000:d=10,volume=2,aeval='val(0)*(0.2+0.8*exp(-mod(t,0.5)*12))':c=same",
+      // High tones struck hard, whose peaks are between the samples.
+      struck: "aevalsrc='0.9*sin(2*PI*11025*t+0.7)*exp(-mod(t,0.5)*20)+0.12*sin(2*PI*330*t)|0.9*sin(2*PI*9000*t)*exp(-mod(t,0.37)*20)+0.12*sin(2*PI*331*t)':s=48000:d=10",
+    };
+    for (const [name, source] of Object.entries(sounds)) ffmpeg("-f", "lavfi", "-i", source, "-ac", "2", "-c:a", "pcm_f32le", file(`${name}.wav`));
+    const samples = (path: string) => execFileSync("ffmpeg", ["-v", "error", "-i", path, "-vn", "-f", "md5", "-"]).toString();
+    const master = async (name: string, integrated: number) => {
+      const cut = cutOf([
+        { id: "v", kind: "video", clips: [{ id: "black", media: { color: "#000000" }, at: 0, duration: 240 }] },
+        { id: "a", kind: "audio", clips: [{ id: "sound", media: { file: file(`${name}.wav`) }, at: 0, duration: 240 }] },
+      ], { loudness: { integrated, truePeak: -1 } });
+      const result = await renderCut(cut, { output: file(`out/${name}${integrated}.mp4`), workDir: file("work-master") });
+      const delivered = await measureLoudness(result.output);
+      // What the render says is what the file holds.
+      expect(result.loudness!.after).toEqual({ integrated: delivered.integrated, truePeak: delivered.truePeak, range: delivered.range });
+      // The master as every one was made before: a gain, and a limiter of the samples at the ceiling.
+      const before = (limited: boolean) => {
+        ffmpeg("-i", file(`${name}.wav`), "-af", `volume=${result.loudness!.gainDb}dB${limited ? ",alimiter=limit=0.891251:level=disabled:attack=5:release=80,aresample=48000" : ""}`, "-c:a", "pcm_s24le", file("was.wav"));
+        ffmpeg("-i", file("was.wav"), "-c:a", "aac", "-b:a", "256k", file("was.mp4"));
+        return file("was.mp4");
+      };
+      return { result, delivered, before, off: Math.abs(delivered.integrated! - integrated) };
+    };
+
+    const ordinary = await master("ordinary", -16);
+    expect(ordinary.result.loudness!.limited).toBe(false);
+    expect(samples(ordinary.result.output)).toBe(samples(ordinary.before(false)));
+
+    const held = await master("bursts", -16);
+    expect(held.result.loudness!.limited).toBe(true);
+    expect((await measureLoudness(held.before(true))).truePeak!).toBeGreaterThan(-1);
+    expect(held.delivered.truePeak!).toBeLessThanOrEqual(-1);
+    expect(held.off).toBeLessThanOrEqual(1);
+
+    expect(ordinary.result.warnings).toEqual([]);
+    expect(held.result.warnings).toEqual([]);
+
+    // Louder than their peaks let them be: a level an audit let through still is, and one it did not is no further off.
+    for (const [name, integrated] of [["bursts", -14], ["struck", -12], ["struck", -9]] as const) {
+      const loud = await master(name, integrated);
+      const { truePeak } = loud.delivered;
+      expect(loud.result.warnings.map((w) => w.code), `${name} at ${integrated}: ${truePeak}`).toEqual(truePeak! > -1 ? ["true-peak-over"] : []);
+      const was = Math.abs((await measureLoudness(loud.before(loud.result.loudness!.before!.truePeak! + loud.result.loudness!.gainDb > -1))).integrated! - integrated);
+      expect(loud.off, `${name} at ${integrated}`).toBeLessThanOrEqual(Math.max(1, was + 0.05));
+    }
+  }, 120_000);
+
+  it("keeps the sound with the picture, and all of it, where only the encoding asked for a limiter (#117)", async () => {
+    // A click at sample 4,800 and one 100 samples before the end.
+    ffmpeg("-f", "lavfi", "-i", "aevalsrc='0.4*(eq(n,4800)+eq(n,23900))':s=48000:d=0.5", "-ac", "2", "-c:a", "pcm_f32le", file("clicks.wav"));
+    const heard: { samples: number; clicks: number[] }[] = [];
+    let levels = [-16, -16];
+    const make = async (filters: string[]) => {
+      const pcm = execFileSync("ffmpeg", ["-v", "error", "-i", file("clicks.wav"), "-af", filters.join(","), "-ac", "1", "-f", "f32le", "-"]);
+      const samples = Array.from({ length: pcm.length / 4 }, (_, k) => Math.abs(pcm.readFloatLE(k * 4)));
+      const loudest = (from: number, to: number) => samples.slice(from, to).reduce((best, v, k, all) => (v > all[best]! ? k : best), 0) + from;
+      heard.push({ samples: samples.length, clicks: [loudest(0, 12_000), loudest(12_000, samples.length)] });
+      // The encoder is said to put the first over the ceiling, whichever FFmpeg this is.
+      return { loudness: { integrated: levels[heard.length - 1]!, truePeak: heard.length === 1 ? 2 : -2, range: 1 } };
+    };
+    const made = await holdMaster({ integrated: -16, truePeak: -1 }, { gainDb: 0, truePeak: -8 }, 4, make);
+    expect(made.limited).toBe(true);
+    const inTime = { samples: 24_000, clicks: [4800, 23_900] };
+    expect(heard).toEqual([inTime, inTime]);
+    // And where a mix needs a limiter and its level the lighter one: both that are tried.
+    heard.length = 0;
+    levels = [-20, -16];
+    await holdMaster({ integrated: -16, truePeak: -1 }, { gainDb: 0, truePeak: 3 }, 4, make);
+    expect(heard).toEqual([inTime, inTime]);
+  });
+
+  it("keeps a clip's, a track's and the master's limiter effect in time, and all of the sound", async () => {
+    // A click at sample 4,800 and one 100 samples before the end of a second.
+    ffmpeg("-f", "lavfi", "-i", "aevalsrc='0.4*(eq(n,4800)+eq(n,47900))':s=48000:d=1", "-ac", "2", "-c:a", "pcm_f32le", file("two-clicks.wav"));
+    const effects = [{ type: "limiter" }];
+    for (const where of ["none", "clip", "track", "master"]) {
+      const cut = cutOf([{ id: "a", kind: "audio", ...(where === "track" ? { effects } : {}), clips: [
+        { id: "clicks", media: { file: file("two-clicks.wav") }, at: 0, duration: 24, ...(where === "clip" ? { effects } : {}) },
+      ] }], where === "master" ? { audio: effects } : {});
+      const { mix } = await renderCut(cut, { output: file(`out/limiter-${where}.mp4`), workDir: file("work-limiter"), keepMix: true });
+      const pcm = execFileSync("ffmpeg", ["-v", "error", "-i", mix!, "-ac", "1", "-f", "f32le", "-"]);
+      const samples = Array.from({ length: pcm.length / 4 }, (_, k) => Math.abs(pcm.readFloatLE(k * 4)));
+      const loudest = (from: number, to: number) => samples.slice(from, to).reduce((best, v, k, all) => (v > all[best]! ? k : best), 0) + from;
+      expect([samples.length, loudest(0, 24_000), loudest(24_000, 48_000)], where).toEqual([48_000, 4800, 47_900]);
+    }
+  }, 60_000);
+
+  it.skipIf(process.platform === "win32")("makes a final render's master again up to three times, a preview's never, and keeps only the one it takes", async () => {
+    // FFmpeg, but every encoding measures as far over the ceiling as it is told: its own answer to a loudness, for each in turn.
+    const log = file("asked.log");
+    const standIn = (peaks: number[]) => {
+      rmSync(log, { force: true });
+      writeFileSync(file("ffmpeg-over"), [
+        "#!/bin/sh",
+        `case "$*" in *.m4a*loudnorm*) echo measure >> "${log}"; set -- ${peaks.join(" ")}; shift $(( $(grep -c measure "${log}") - 1 ))`,
+        `  printf '{"input_i":"-18.0","input_tp":"%s","input_lra":"1.0","input_thresh":"-28.0"}\\n' "$1" >&2; exit 0;; esac`,
+        `case "$*" in *pcm_s24le*) echo master >> "${log}";; *"-c:a aac"*) echo encode >> "${log}";; esac`,
+        'exec ffmpeg "$@"', "",
+      ].join("\n"));
+      chmodSync(file("ffmpeg-over"), 0o755);
+      return file("ffmpeg-over");
+    };
+    const cut = cutOf([{ id: "a", kind: "audio", clips: [{ id: "tone", media: { file: file("music.wav") }, at: 0, duration: 48 }] }], { loudness: { integrated: -18, truePeak: -1 } });
+    const render = async (work: string, peaks: number[], quality: "preview" | "final") => {
+      const result = await renderCut(cut, { output: file(`out/${work}.mp4`), workDir: file(work), quality, ffmpegPath: standIn(peaks) });
+      const asked = readFileSync(log, "utf8").trim().split("\n");
+      const count = (what: string) => asked.filter((line) => line === what).length;
+      const masters = readdirSync(file(`${work}/pieces`)).filter((name) => name.endsWith(".wav") && execFileSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0", file(`${work}/pieces/${name}`)]).toString().trim() === "pcm_s24le");
+      return { made: count("master"), encoded: count("encode"), measured: count("measure"), kept: masters.length, truePeak: result.loudness!.after!.truePeak, said: result.warnings.map((w) => w.message) };
+    };
+    const over = (peak: number, why: string) => [`the true peak of the file delivered is ${peak} dBTP, over the ceiling of -1 dBTP: ${why}`];
+    // Never under it: the first and three more, and the lowest is delivered.
+    expect(await render("work-over", [0.4, 0.2, -0.5, 0.1, 9, 9, 9, 9], "final")).toEqual({ made: 4, encoded: 4, measured: 4, kept: 1, truePeak: -0.5, said: over(-0.5, "limited lower 3 times, the encoded sound still passed it. Tame the mix's peaks, or lower the ceiling") });
+    // As soon as it is under it, no more.
+    expect(await render("work-under", [0.4, -1.1, 9, 9], "final")).toEqual({ made: 2, encoded: 2, measured: 2, kept: 1, truePeak: -1.1, said: [] });
+    // The same cut again: measured again, and nothing is made or encoded a second time.
+    expect(await render("work-under", [0.4, -1.1, 9, 9], "final")).toEqual({ made: 0, encoded: 0, measured: 2, kept: 1, truePeak: -1.1, said: [] });
+    expect(await render("work-look", [0.4, -1.1, 9, 9], "preview")).toEqual({ made: 1, encoded: 1, measured: 1, kept: 1, truePeak: 0.4, said: over(0.4, "a preview is not made again to hold it, a final render is") });
+  }, 60_000);
+
+  it.skipIf(process.platform === "win32")("leaves no master behind when it fails, or is stopped, between two of them", async () => {
+    const cut = cutOf([{ id: "a", kind: "audio", clips: [{ id: "tone", media: { file: file("music.wav") }, at: 0, duration: 48 }] }], { loudness: { integrated: -18, truePeak: -1 } });
+    for (const how of ["fails", "is stopped"]) {
+      const work = `work-${how.replace(" ", "-")}`;
+      const stopping = new AbortController();
+      const seen: number[] = [];
+      const masters = () => readdirSync(file(`${work}/pieces`)).filter((name) => name.endsWith(".wav") && execFileSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0", file(`${work}/pieces/${name}`)]).toString().trim() === "pcm_s24le").length;
+      // The first encoding is over the ceiling; the second cannot be measured.
+      writeFileSync(file("ffmpeg-ends"), [
+        "#!/bin/sh", `case "$*" in *.m4a*loudnorm*) [ -e "${file(`${work}/once`)}" ] && exit 1; : > "${file(`${work}/once`)}"`,
+        `  printf '{"input_i":"-18.0","input_tp":"0.4","input_lra":"1.0","input_thresh":"-28.0"}\\n' >&2; exit 0;; esac`, 'exec ffmpeg "$@"', "",
+      ].join("\n"));
+      chmodSync(file("ffmpeg-ends"), 0o755);
+      await expect(renderCut(cut, {
+        output: file(`out/${work}.mp4`), workDir: file(work), ffmpegPath: file("ffmpeg-ends"), signal: stopping.signal,
+        onProgress: (p) => { if (p.phase === "master" && p.detail) { seen.push(masters()); if (how === "is stopped") stopping.abort(); } },
+      }), how).rejects.toThrow();
+      expect(seen, `${how}: one was made before`).toEqual([1]);
+      expect(masters(), how).toBe(0);
+      expect(existsSync(file(`out/${work}.mp4`))).toBe(false);
+    }
+  }, 60_000);
+
   it("shows the frame the timeline shows: a dissolve halfway, a fade to black", async () => {
     const cut = film();
     cut.master = {};
@@ -303,6 +570,103 @@ describe.skipIf(!hasFfmpeg)("rendering with FFmpeg", () => {
     expect(ym).toBeLessThan(yw - 15);
     expect(yb).toBeLessThan(20);
   }, 60_000);
+
+  it("keys black out from under a white title and leaves the white (#116)", async () => {
+    // A title card: white and grey on black, over a red shot.
+    ffmpeg("-f", "lavfi", "-i", "color=black:s=320x180,drawbox=x=40:y=40:w=80:h=60:color=white:t=fill,drawbox=x=160:y=40:w=80:h=60:color=0x808080:t=fill", "-frames:v", "1", file("card.png"));
+    ffmpeg("-loop", "1", "-t", "2", "-i", file("card.png"), "-r", "24", "-c:v", "libx264", "-pix_fmt", "yuv420p", file("card.mp4"));
+    const over = async (card: string, effect: { type: string; params: Record<string, string | number> }, extra: Partial<Cut["tracks"][number]["clips"][number]> = {}) => {
+      const cut = cutOf([
+        { id: "v1", kind: "video", clips: [{ id: "shot", media: { color: "#c00000" }, at: 0, duration: 24 }] },
+        { id: "v2", kind: "video", clips: [{ id: "card", media: { file: file(card) }, at: 0, duration: 24, effects: [effect], ...extra }] },
+      ]);
+      const shown = await renderCutFrame(cut, 12, file("frames/keyed.png"));
+      const rgb = execFileSync("ffmpeg", ["-v", "error", "-i", shown, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
+      const at = (x: number, y: number) => [...rgb.subarray((y * 320 + x) * 3, (y * 320 + x) * 3 + 3)];
+      return { white: at(80, 70), grey: at(200, 70), black: at(20, 150), warnings: await checkCut(cut) };
+    };
+    const near = (got: number[], wanted: number[], what: string) => got.forEach((v, k) => expect(Math.abs(v - wanted[k]!), `${what}: ${got.join(",")}`).toBeLessThanOrEqual(8));
+    const key = { type: "color-key", params: { color: "#000000", similarity: 0.08, blend: 0.2 } };
+    for (const [card, extra] of [["card.png", {}], ["card.mp4", {}], ["card.png", { transitionIn: { type: "wipe-right", duration: 6 } }], ["card.png", { opacity: 0.999 }]] as const) {
+      const keyed = await over(card, key, extra);
+      near(keyed.white, [255, 255, 255], `${card} white`);
+      near(keyed.grey, [128, 128, 128], `${card} grey`);
+      near(keyed.black, [192, 0, 0], `${card} black`);
+      expect(keyed.warnings).toEqual([]);
+    }
+    // White is a colour to it too.
+    const white = await over("card.png", { type: "color-key", params: { color: "#ffffff" } });
+    near(white.white, [192, 0, 0], "white keyed");
+    near(white.black, [0, 0, 0], "black kept");
+    // The chroma key is what it was, and says that this is not what it is for.
+    const chroma = await over("card.png", { type: "chroma-key", params: { color: "#000000", similarity: 0.08, blend: 0.2 } });
+    near(chroma.white, [192, 0, 0], "chroma white");
+    expect(chroma.warnings).toMatchObject([{ code: "key-without-hue", severity: "warning", path: "$.tracks[1].clips[0].effects[0].params.color", message: expect.stringMatching(/color-key/) }]);
+  }, 60_000);
+
+  it("leaves every colour a colour key keeps as it was, of a BT.709 clip too, on two clips and twice on one", async () => {
+    // Red and blue on black, tagged as a camera's or a phone's clip is.
+    ffmpeg("-f", "lavfi", "-i", "color=black:s=320x180:r=24:d=1,drawbox=x=40:y=40:w=80:h=60:color=0xdf2020:t=fill,drawbox=x=160:y=40:w=80:h=60:color=0x2040c0:t=fill",
+      "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-c:v", "libx264", "-crf", "10", file("colours.mp4"));
+    const key = (color: string) => ({ type: "color-key", params: { color, similarity: 0.08, blend: 0.1 } });
+    const shown = async (name: string, effects: ReturnType<typeof key>[]) => {
+      const clip = { media: { file: file("colours.mp4") }, at: 0, duration: 24, ...(effects.length > 0 ? { effects } : {}) };
+      const cut = cutOf([{ id: "v1", kind: "video", clips: [{ id: "a", ...clip }] }, { id: "v2", kind: "video", clips: [{ id: "b", ...clip }] }]);
+      const { output } = await renderCut(cut, { output: file(`out/${name}.mp4`), workDir: file("work-colours") });
+      const yuv = execFileSync("ffmpeg", ["-v", "error", "-i", output, "-frames:v", "1", "-pix_fmt", "yuv444p", "-f", "rawvideo", "-"]);
+      const at = (x: number, y: number) => [0, 1, 2].map((plane) => yuv[plane * 320 * 180 + y * 320 + x]!);
+      return { red: at(80, 70), blue: at(200, 70) };
+    };
+    const plain = await shown("colours", []);
+    for (const [name, effects] of [["one-key", [key("#000000")]], ["two-keys", [key("#000000"), key("#ffffff")]]] as const) {
+      const keyed = await shown(name, [...effects]);
+      for (const part of ["red", "blue"] as const) {
+        keyed[part].forEach((v, k) => expect(Math.abs(v - plain[part][k]!), `${name}, ${part}: ${keyed[part].join()} was ${plain[part].join()}`).toBeLessThanOrEqual(2));
+      }
+    }
+  }, 60_000);
+
+  it("adds a second key to the first, and to a picture's own transparency, in either order", async () => {
+    // Red, black, white and green, side by side; the last quarter of the PNG is clear already.
+    const bars = "color=red:s=320x180,drawbox=x=80:y=0:w=80:h=180:color=black:t=fill,drawbox=x=160:y=0:w=80:h=180:color=white:t=fill,drawbox=x=240:y=0:w=80:h=180:color=0x00ff00:t=fill";
+    ffmpeg("-f", "lavfi", "-i", bars, "-frames:v", "1", file("bars.png"));
+    ffmpeg("-f", "lavfi", "-i", bars, "-vf", "format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(gte(X,240),0,255)'", "-frames:v", "1", file("bars-clear.png"));
+    const key = (type: string, color: string) => ({ type, params: { color } });
+    const black = key("color-key", "#000000");
+    const white = key("color-key", "#ffffff");
+    const green = key("chroma-key", "#00ff00");
+    const blue = [0, 0, 255];
+    const [redBar, blackBar, whiteBar, greenBar] = [[255, 0, 0], [0, 0, 0], [255, 255, 255], [0, 255, 0]];
+    for (const [card, effects, wanted] of [
+      ["bars.png", [black], [redBar, blue, whiteBar, greenBar]],
+      ["bars.png", [black, white], [redBar, blue, blue, greenBar]],
+      ["bars.png", [white, black], [redBar, blue, blue, greenBar]],
+      ["bars.png", [black, green], [redBar, blue, whiteBar, blue]],
+      ["bars.png", [green, black], [redBar, blue, whiteBar, blue]],
+      ["bars-clear.png", [white], [redBar, blackBar, blue, blue]],
+    ] as const) {
+      const cut = cutOf([
+        { id: "v1", kind: "video", clips: [{ id: "under", media: { color: "#0000ff" }, at: 0, duration: 24 }] },
+        { id: "v2", kind: "video", clips: [{ id: "over", media: { file: file(card) }, at: 0, duration: 24, effects: [...effects] }] },
+      ]);
+      const shown = await renderCutFrame(cut, 12, file("frames/bars.png"));
+      const rgb = execFileSync("ffmpeg", ["-v", "error", "-i", shown, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
+      wanted.forEach((colour, k) => {
+        const got = [...rgb.subarray((90 * 320 + k * 80 + 40) * 3, (90 * 320 + k * 80 + 40) * 3 + 3)];
+        got.forEach((v, c) => expect(Math.abs(v - colour![c]!), `${card}, ${effects.map((e) => `${e.type} ${e.params.color}`).join(" then ")}, bar ${k + 1}: ${got.join()}`).toBeLessThanOrEqual(12));
+      });
+    }
+  }, 60_000);
+
+  it("warns of a chroma key on a colour with no hue, and of no other", () => {
+    const said = (type: string, color?: string, enabled = true) => validateCut(cutOf([{ id: "v", kind: "video", clips: [
+      { id: "a", media: { color: "#000000" }, at: 0, duration: 24, effects: [{ type, enabled, ...(color ? { params: { color } } : {}) }] },
+    ] }])).map((p) => `${p.severity} ${p.code}`);
+    for (const grey of ["#000000", "#ffffff", "#808080", "#0a0c10"]) expect(said("chroma-key", grey), grey).toEqual(["warning key-without-hue"]);
+    for (const hue of [undefined, "#00ff00", "#0000ff", "#1f7a3c", "#203018"]) expect(said("chroma-key", hue), String(hue)).toEqual([]);
+    expect(said("chroma-key", "#000000", false)).toEqual([]);
+    expect(said("color-key", "#000000")).toEqual([]);
+  });
 
   it("renders a range, and a preview no wider than 960", async () => {
     const result = await renderCut({ ...film(), width: 1920, height: 1080 }, {

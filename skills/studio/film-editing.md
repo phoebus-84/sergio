@@ -159,7 +159,7 @@ defaults — read it rather than guessing a name. In outline:
 | Texture | `grain`, `denoise` |
 | Repair | `deinterlace`, `stabilize` |
 | Frame | `crop`, `zoom` (a move from one framing to another), `flip`, `rotate`, `letterbox` |
-| Matte | `chroma-key` |
+| Matte | `chroma-key` (a green or blue screen), `color-key` (one exact colour, black or white too) |
 
 | sound | |
 | --- | --- |
@@ -185,7 +185,10 @@ its settings, for comparing with and without.
 
 A second picture track is drawn over the first: a title card
 (`pva_render_graphics`, then a clip of it with `fit: contain`), an insert,
-a keyed element (`chroma-key`), a letterbox. Its clips need not be
+a keyed element (`chroma-key`; `color-key` where the backing is black,
+white or grey, which a chroma key cannot tell apart), a letterbox. A PNG or a
+ProRes 4444 with transparency needs no key. Colour keys add up on a clip; a
+second `chroma-key` replaces the first. Its clips need not be
 contiguous. Titles and credits belong to the film's cut; the credits must
 carry what `artifacts/score.json` and the footage log's licences require.
 
@@ -263,7 +266,11 @@ and `episode` in place of `film`, `scene` and `shot`. What differs:
   does not change while the sound goes on, a hole in the sound, samples at
   full scale. A film's true peak over its ceiling, with the level on
   target, is a warning too (`true-peak-over`; in the report under
-  `audit.reported`). They stop nothing. A held still or a second of black
+  `audit.reported`): the level comes before the peaks, so a loud mix can
+  be delivered over its ceiling. The warning gives the peak measured, the
+  ceiling and why; tell the person, and tame the mix's peaks or lower its
+  loudness. Holding it can make a
+  final render longer, by up to half an hour for a film of two hours. They stop nothing. A held still or a second of black
   the script asks for is not a fault; one it does not ask for is, at the
   timecode given.
 - A **range** (`from`, `to`) is held to no loudness, and neither is a film

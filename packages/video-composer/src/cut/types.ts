@@ -181,7 +181,14 @@ export interface RenderCutResult {
   size: number;
   sha256: string;
   hasAudio: boolean;
-  loudness: { target: CutLoudness | null; before: LoudnessReport | null; after: LoudnessReport | null; gainDb: number; limited: boolean } | null;
+  /**
+   * The mix, `before`; and `after`, where a target was set, the encoded sound
+   * of the file delivered. With no target both are the mix. `limited`: the
+   * peaks were held by a limiter, not by the gain alone. `over`: the file is
+   * over its true-peak ceiling, because holding it would have cost the level
+   * asked, or because every try was made; there is a warning that says so.
+   */
+  loudness: { target: CutLoudness | null; before: LoudnessReport | null; after: LoudnessReport | null; gainDb: number; limited: boolean; over?: "level" | "tries" } | null;
   /** How much was rendered and how much came from the previous render. */
   work: { pictureChunks: number; pictureReused: number; soundChunks: number; soundReused: number };
   /** Every source file the render read, with what it was. */

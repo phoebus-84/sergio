@@ -6,6 +6,7 @@ import { fileInput } from "@av/media-input";
 import { spawn } from "node:child_process";
 import { AudioEditError } from "./errors.js";
 import { ffmpegOf } from "@av/media-input/programs";
+import { endsWithRender } from "./media.js";
 import type { Placement } from "./types.js";
 
 export interface JoinReport {
@@ -21,6 +22,7 @@ export interface JoinReport {
 
 async function samples(file: string, from: number, seconds: number, sampleRate: number): Promise<Float32Array> {
   const ff = spawn(ffmpegOf(), ["-hide_banner", "-v", "error", "-ss", String(Math.max(0, from)), "-t", String(seconds), ...fileInput(file), "-ac", "1", "-ar", String(sampleRate), "-f", "f32le", "-"], { stdio: ["ignore", "pipe", "pipe"] });
+  endsWithRender(ff);
   const chunks: Buffer[] = [];
   let stderr = "";
   ff.stderr.on("data", (d) => (stderr += d));
