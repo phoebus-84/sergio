@@ -77,6 +77,28 @@ describe("vpr channel", { timeout: 120_000 }, () => {
     for (const args of [["init", "sample", "--everyone-told"], ["init", "sample", "--untrack-local", "--commit"], ["media", "sample", "--untrack-local"], ["init", "sample", "--dry-run"]]) expect(vpr(root, args).status, args.join(" ")).toBe(1);
   });
 
+  it.each([[[]], [["--json"]]])("writes to a terminal no control a file's name holds (%j)", (json) => {
+    const root = mkdtempSync(path.join(tmpdir(), "cli-channel-"));
+    roots.push(root);
+    const channel = path.join(root, "sample");
+    mkdirSync(path.join(channel, ".locks"), { recursive: true });
+    writeFileSync(path.join(channel, "channel.json"), "{}\n");
+    const odd = "\u001b[31m\u007f\u009b\n.png";
+    writeFileSync(path.join(channel, ".locks", odd), "x");
+    writeFileSync(path.join(channel, odd), "x");
+    writeFileSync(path.join(channel, ".gitignore"), "a/\n");
+    execFileSync("git", ["-C", channel, "init", "-q"]);
+    execFileSync("git", ["-C", channel, "add", "-f", ".locks"]);
+    rmSync(path.join(channel, ".locks", odd));
+    for (const args of [["init", "sample", "--commit"], ["init", "sample"], ["init", "sample", "--untrack-local"], ["media", "sample", "--check"], ["media", "sample"]]) {
+      const run = spawnSync(process.execPath, ["--import", "tsx", cliPath, "channel", ...args, "--library", root, ...json], {
+        encoding: "latin1", env: { ...process.env, GIT_AUTHOR_NAME: "T", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "T", GIT_COMMITTER_EMAIL: "t@example.invalid" },
+      });
+      expect(run.status, run.stderr).toBe(0);
+      expect(`${run.stdout}${run.stderr}`, args.join(" ")).not.toMatch(/[\0-\x08\x0b-\x1f\x7f]|\xc2[\x80-\x9f]/);
+    }
+  });
+
   it("refuses a channel that is not there, and a bad command", () => {
     const root = mkdtempSync(path.join(tmpdir(), "cli-channel-"));
     roots.push(root);

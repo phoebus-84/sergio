@@ -48,8 +48,31 @@ export function entriesIn(folder: string): { name: string; isText: boolean; entr
   });
 }
 
+const escaped = (byte: number) => `\\x${byte.toString(16).padStart(2, "0")}`;
+/** What a terminal or an eye could take for something else than a letter: controls, what turns the direction of a text, a line's end by another name. */
+const UNSEEN = /[\p{Cc}\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
+
+/** A path to be said to a person: each byte that is no text, and each control character, as an escape; a backslash as two. No two paths are said the same. */
+export function shown(path: string | Buffer): string {
+  const bytes = typeof path === "string" ? Buffer.from(path, "utf-8") : path;
+  let said = "";
+  for (let at = 0; at < bytes.length;) {
+    const first = bytes[at] ?? 0;
+    const length = first < 0x80 ? 1 : first < 0xe0 ? 2 : first < 0xf0 ? 3 : 4;
+    const letter = textOf(bytes.subarray(at, at + length));
+    if (letter === null || [...letter].length !== 1) {
+      said += escaped(first);
+      at += 1;
+      continue;
+    }
+    said += letter === "\\" ? "\\\\" : first < 0x80 && UNSEEN.test(letter) ? escaped(first) : UNSEEN.test(letter) ? `\\u${letter.charCodeAt(0).toString(16).padStart(4, "0")}` : letter;
+    at += length;
+  }
+  return said;
+}
+
 /** What is said, before anything is written, of a name in a folder of the channel by which nothing can be opened. */
-export const noText = (folder: string, entry: Dirent<Buffer>, name: string, mend = "Give it another name") => new Error(`${folder.split(sep).join("/") || "The channel's folder"} holds ${entry.isDirectory() ? "a folder" : "a file"} whose name is no text (UTF-8), which reads as ${JSON.stringify(name)}. Nothing was written. ${mend}, and run this again`);
+export const noText = (folder: string, entry: Dirent<Buffer>, mend = "Give it another name") => new Error(`${shown(folder.split(sep).join("/")) || "The channel's folder"} holds ${entry.isDirectory() ? "a folder" : "a file"} whose name is no text (UTF-8), which reads as ${shown(entry.name)}. Nothing was written. ${mend}, and run this again`);
 
 /** Refuses a path with a link, or what is no folder, on its way. Whether the folder is there. */
 function wayTo(channel: string, folder: Buffer, note = ""): boolean {

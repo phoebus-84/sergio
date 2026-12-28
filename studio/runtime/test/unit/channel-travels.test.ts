@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LOCAL_PLACES, localPlaceOf, TRAVELLING_EXAMPLE } from "@studio/contracts/src/travels.mjs";
@@ -164,8 +164,10 @@ describe("vpr channel init, of what stays on a machine", () => {
     for (const path of many.slice(1)) put(path, "changed");
     const said = initChannelRepo(channel(), { commit: true, author: AUTHOR }).warnings.join("\n");
     expect(said).toContain("and 6 more. They are on the disk as they were");
-    const ids = [...said.matchAll(/(\S+) \(git cat-file blob ([0-9a-f]+)\)/g)].map(([, path, id]) => [path, git("ada", "cat-file", "blob", id ?? "")]);
-    expect(ids).toEqual(many.slice(1).map((path) => [path, "as staged"]));
+    const id = execFileSync("git", ["-C", channel(), "hash-object", "--no-filters", "--stdin"], { input: "as staged", encoding: "utf-8" }).trim();
+    const lines = said.split("\n").filter((line) => line.startsWith("  "));
+    expect(lines).toEqual(many.slice(1).map((path) => `  ${path}: ${id}`));
+    expect(said).toContain("to see or bring back what was staged: git cat-file blob <id> >");
   });
 
   it("says of no file that it is on the disk when it is not: one only to be added, and gone since", () => {
@@ -187,26 +189,107 @@ describe("vpr channel init, of what stays on a machine", () => {
     expect(said).not.toContain("cat-file");
   });
 
-  it.each([["series/one/episodes/two/journal/agent-session.jsonl", ""], ["series/a b's/.locks/$x \"y\".lock", ""], ["series/a b's/.locks/z", "series/a b's"], ["-d/.locks/z", "-d"]])("takes off the index the only copy there is too, and the command it says brings the bytes back: %s (gone with the folder: %j)", (path, gone) => {
-    git("ada", "init", "-q", "-b", "main");
-    const only = Buffer.from([0, 255, 10, 13, 10, 65]);
-    put(path, only);
-    put("series/one/.locks/a", "x");
-    git("ada", "add", "-A");
-    rmSync(join(channel(), gone || path), { recursive: true });
-    const { warnings } = initChannelRepo(channel(), { commit: true, author: AUTHOR });
-    expect(warnings).toEqual([
-      expect.stringMatching(/^taken off the index, as it stays on this machine: series\/one\/\.locks\/a\. It is on the disk as it was$/),
-      expect.stringMatching(/^taken off the index, which had the only copy, as the disk has none: .* in the channel's folder, and soon: git has it only until it clears what nothing names$/),
-    ]);
-    expect(warnings[1]).toContain(path);
-    git("ada", "commit", "-q", "--allow-empty", "-m", "plain");
-    git("ada", "add", "-A");
-    git("ada", "commit", "-q", "--allow-empty", "-m", "all");
-    expect(git("ada", "log", "--all", "--format=", "--name-only", "-z").split("\0").filter((one) => localPlaceOf(one.trim()))).toEqual([]);
-    const command = /(?:mkdir -p .* && )?git cat-file blob [0-9a-f]{40} > .*(?= in the channel's folder)/.exec(warnings[1] ?? "")?.[0] ?? "";
-    execFileSync("sh", ["-c", command], { cwd: channel() });
-    expect(readFileSync(join(channel(), path)).equals(only)).toBe(true);
+  describe("of a staged file that is not on the disk as it was, in the first commit", () => {
+    const GENERAL = /^to see or bring back what was staged: git cat-file blob <id> > <a file you choose>, in the channel's folder, and soon.* a file that is not there/;
+    const start = () => git("ada", "init", "-q", "-b", "main");
+    /** The run, then the person's own commits; answers what it said. */
+    const run = () => {
+      const { warnings } = initChannelRepo(channel(), { commit: true, author: AUTHOR });
+      git("ada", "commit", "-q", "--allow-empty", "-m", "plain");
+      git("ada", "add", "-A");
+      git("ada", "commit", "-q", "--allow-empty", "-m", "all");
+      expect(git("ada", "log", "--all", "--format=", "--name-only", "-z").split("\0").filter((one) => localPlaceOf(one.trim()))).toEqual([]);
+      return warnings;
+    };
+    const idOf = (content: string | Buffer) => execFileSync("git", ["-C", channel(), "hash-object", "--no-filters", "--stdin"], { input: content, encoding: "utf-8" }).trim();
+    const bytesOf = (id: string) => execFileSync("git", ["-C", channel(), "cat-file", "blob", id]);
+
+    it("is off the index too: its name and its id are said, a line each, and no command has a name in it", () => {
+      start();
+      const only = Buffer.from([0, 255, 10, 13, 10, 65]);
+      for (const [path, content] of [[TALK, only], ["series/a b's/.locks/$x", "x"], ["series/one/.locks/empty", ""], ["series/one/.locks/run", "run"]] as const) put(path, content);
+      chmodSync(join(channel(), "series/one/.locks/run"), 0o755);
+      symlinkSync("elsewhere", join(channel(), "series/one/.locks/link"));
+      git("ada", "add", "-A");
+      rmSync(join(channel(), "series"), { recursive: true });
+      const said = run();
+      expect(said).toEqual([
+        `taken off the index, which had the only copy, as the disk has none:\n  series/a b's/.locks/$x: ${idOf("x")}\n  series/one/.locks/empty: ${idOf("")} (an empty file)\n  series/one/.locks/link: ${idOf("elsewhere")} (a link: where it led)\n` +
+          `  series/one/.locks/run: ${idOf("run")} (a program)\n  ${TALK}: ${idOf(only)}`,
+        expect.stringMatching(GENERAL)]);
+      expect(bytesOf(idOf(only)).equals(only)).toBe(true);
+    });
+
+    it("behind a folder that is a link, it says so, and never that it was the only copy: a newer file there is as it was", () => {
+      start();
+      put(TALK, "as staged");
+      git("ada", "add", "-A");
+      const [folder, elsewhere] = [join(channel(), TALK, ".."), join(root, "another-disk")];
+      renameSync(folder, elsewhere);
+      symlinkSync(elsewhere, folder);
+      writeFileSync(join(elsewhere, "agent-session.jsonl"), "newer");
+      const said = run();
+      expect(said.join("\n")).not.toMatch(/only copy|on the disk as/);
+      expect(said).toContain(`taken off the index, and not compared with the disk:\n  ${TALK}: ${idOf("as staged")} (series/one/episodes/two/journal is a link to a folder)`);
+      expect(readFileSync(join(elsewhere, "agent-session.jsonl"), "utf-8")).toBe("newer");
+    });
+
+    it.each([
+      ["a folder is there now", (at: string) => { mkdirSync(at); }],
+      ["what is there now is no file", (at: string) => { execFileSync("mkfifo", [at]); }],
+    ])("where %s, it says that", (what, make) => {
+      start();
+      put(TALK, "as staged");
+      git("ada", "add", "-A");
+      rmSync(join(channel(), TALK));
+      make(join(channel(), TALK));
+      expect(run()).toContain(`taken off the index, and not compared with the disk:\n  ${TALK}: ${idOf("as staged")} (${what})`);
+    });
+
+    it("a submodule there is off the index, and said to have nothing to bring back", () => {
+      start();
+      git("ada", "update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},series/one/.making/y`);
+      expect(run()).toEqual(["taken off the index, and not compared with the disk:\n  series/one/.making/y: a submodule's entry, of which git has nothing to bring back"]);
+      expect(git("ada", "status", "--porcelain")).toBe("");
+    });
+
+    it("no byte of a name that a terminal could take for more is said as it is, and two names are told apart", () => {
+      start();
+      const at = (...name: number[]) => Buffer.concat([Buffer.from(join(channel(), "series/one/.locks/")), Buffer.from(name)]);
+      mkdirSync(join(channel(), "series/one/.locks"), { recursive: true });
+      const names = [at(0x61, 0xff), at(0x61, 0xfe), at(0x1b, 0x5b, 0x41, 0x0a, 0x62), at(0xc2, 0x9b, 0x7f), Buffer.from(join(channel(), "series/one/.locks/\\xff é"))];
+      names.forEach((name, i) => writeFileSync(name, `${i}`));
+      git("ada", "add", "-A");
+      for (const name of names) rmSync(name);
+      const [said = ""] = run();
+      expect(said).not.toMatch(/[\0-\x09\x0b-\x1f\x7f-\x9f\uFFFD]/);
+      expect(said.split("\n").slice(1).sort()).toEqual([
+        `  series/one/.locks/\\x1b[A\\x0ab: ${idOf("2")}`, `  series/one/.locks/\\\\xff é: ${idOf("4")}`, `  series/one/.locks/\\u009b\\x7f: ${idOf("3")}`, `  series/one/.locks/a\\xfe: ${idOf("1")}`, `  series/one/.locks/a\\xff: ${idOf("0")}`].sort());
+    });
+
+    it("in a new repository whose ids are SHA-256 too", () => {
+      git("ada", "init", "-q", "-b", "main", "--object-format=sha256");
+      put(TALK, "x");
+      git("ada", "add", "-A");
+      expect(run()).toEqual([expect.stringMatching(/^taken off the index, as it stays on this machine/)]);
+    });
+  });
+
+  it("no sentence has a raw byte of a name: what is staged, what a rule lets in, what a dry run lists", () => {
+    const odd = "\u001b[31m\u0085.lock";
+    before();
+    put(`series/one/.locks/${odd}`, "x");
+    put("series/one/.gitignore", `!.locks/\n`);
+    put(`scenes/one/artifacts/${odd}.json`, "x");
+    put("scenes/one/.gitignore", "artifacts/\n");
+    const raw = /[\0-\x09\x0b-\x1f\x7f-\x9f]/;
+    const let_ = initChannelRepo(channel()).warnings.join("\n");
+    git("ada", "add", "-Af");
+    const staged = initChannelRepo(channel()).warnings.join("\n");
+    git("ada", "commit", "-qm", "all");
+    const dry = untrackLocal(channel(), { author: AUTHOR });
+    for (const said of [let_, staged, dry.said, dry.files.join("\n")]) expect(said).not.toMatch(raw);
+    for (const said of [let_, staged, dry.files.join("\n")]) expect(said).toContain("\\x1b[31m\\u0085.lock");
   });
 
   it.each([[false], [true]])("a .gitignore staged before the first commit is in it with the rules (after a commit of nothing: %s)", (empty) => {

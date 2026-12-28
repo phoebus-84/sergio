@@ -98,7 +98,7 @@ describe("a channel's own files are never links", () => {
     if (folder) mkdirSync(path); else writeFileSync(path, "x");
     const names = () => [channel(), join(channel(), "assets")].map((dir) => readdirSync(dir, { encoding: "latin1" }).sort());
     const before = names();
-    for (const call of [...Object.values(CALLS), () => checkMedia(channel())]) expect(call).toThrow(/^assets holds (a file|a folder) whose name is no text \(UTF-8\).*sea-\uFFFD/);
+    for (const call of [...Object.values(CALLS), () => checkMedia(channel())]) expect(call).toThrow(/^assets holds (a file|a folder) whose name is no text \(UTF-8\).*sea-\\xff/);
     expect(CALLS["vpr channel init"]!).toThrow(/Nothing was written/);
     expect(names()).toEqual(before);
   });

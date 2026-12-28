@@ -19,7 +19,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { entriesIn, noText, openIn, textOf } from "./channel-files.js";
+import { entriesIn, noText, openIn, shown, textOf } from "./channel-files.js";
 
 /** Settings are given to git by the environment from this version on. */
 const LEAST_GIT = [2, 31] as const;
@@ -172,7 +172,7 @@ function requirePlain(dir: string, folder: string, top = false): void {
   for (const { name, isText, entry } of listing(folder)) {
     const path = join(folder, name);
     if (top && NOT_OPENED.has(name)) continue;
-    if (!isText) throw noText(relative(dir, folder), entry, name, "Give it another name (a branch, with git branch -m) or take it away");
+    if (!isText) throw noText(relative(dir, folder), entry, "Give it another name (a branch, with git branch -m) or take it away");
     if (entry.isDirectory()) requirePlain(dir, path);
     else if (!entry.isFile() && !entry.isSocket()) {
       throw new Error(`${relative(dir, path).split(sep).join("/")} is ${entry.isSymbolicLink() ? "a link" : "no file (a pipe or a device)"}, and the engine runs git only in a channel whose repository is all in its own .git. Nothing was written. ` +
@@ -219,7 +219,7 @@ function nested(channel: string, dir: string): string | null {
     if (name.toLowerCase() === ".git") {
       if (dir !== channel) return said(dir);
     } else if (entry.isDirectory()) {
-      if (!isText) throw noText(relative(channel, dir), entry, name);
+      if (!isText) throw noText(relative(channel, dir), entry);
       const found = (LOCAL_FOLDERS as readonly string[]).includes(name) ? null : nested(channel, join(dir, name));
       if (found) return found;
     } else if (READ_ANYWHERE.has(name) && !entry.isFile() && !entry.isSymbolicLink()) {
@@ -250,11 +250,12 @@ function isAlive(pid: number): boolean {
 
 /**
  * A path that was staged and is not for a first commit: it is off the index.
- * `here`, whether the disk has the file. `other`, the id of what was staged,
- * where that is something else than the disk has, or all there was: git has it
- * by that id until it clears what nothing names.
+ * `disk`: "same", what was staged is there; "other", something else is, in a
+ * file; "none", there is no file, and no link on its way; or in words, what is
+ * in the way of knowing. `id`: by which git has what was staged, until it clears
+ * what nothing names; null for a submodule's entry, which is none of git's here.
  */
-export interface OffIndex { path: string; here: boolean; other: string | null }
+export interface OffIndex { path: Buffer; disk: "same" | "other" | "none" | { inTheWay: string }; id: string | null; what: "a file" | "an empty file" | "a program" | "a link" | "a submodule" }
 /** A commit made, by its short id, or null when all was committed already; and what was staged that it could not have. */
 export interface Committed { id: string | null; off: OffIndex[] }
 
@@ -338,32 +339,58 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
 
   const isFirst = () => last() === null || git(["ls-tree", "-z", "HEAD"]).stdout.length === 0;
 
-  /** The person's index: each path, by its bytes, and its id. */
+  /** The person's index: each path, by its bytes, its mode and its id. */
   const inIndex = () => listed(git(["ls-files", "-z", "--stage"]).stdout).map((row) => {
     const tab = row.indexOf(0x09);
-    return { path: row.subarray(tab + 1), id: row.subarray(0, tab).toString("utf-8").split(" ")[1] ?? "" };
+    const [mode = "", id = ""] = row.subarray(0, tab).toString("utf-8").split(" ");
+    return { path: row.subarray(tab + 1), mode, id };
   });
 
-  /** What becomes of a staged file that is to leave the index, by what the disk has of it. An empty one, or one only to be added, holds nothing to lose. */
-  function onDisk(path: Buffer, id: string): Omit<OffIndex, "path"> {
-    let now: Buffer | null = null;
+  /** What the disk has at a path of the channel: its bytes, null for nothing, or in words what is in the way of knowing. No link is followed. */
+  function atPath(path: Buffer): Buffer | null | { inTheWay: string } {
+    const parts = path.toString("latin1").split("/");
+    for (let i = 1; i <= parts.length; i++) {
+      const upTo = Buffer.from(parts.slice(0, i).join("/"), "latin1");
+      const there = lstatSync(Buffer.concat([Buffer.from(`${dir}/`), upTo]), { throwIfNoEntry: false });
+      if (!there) return null;
+      if (i < parts.length && !there.isDirectory()) return { inTheWay: `${shown(upTo)} is ${there.isSymbolicLink() ? "a link to a folder" : "no folder"}` };
+      if (i === parts.length && there.isDirectory()) return { inTheWay: "a folder is there now" };
+      if (i === parts.length && !there.isFile() && !there.isSymbolicLink()) return { inTheWay: "what is there now is no file" };
+    }
     try {
       const opened = openIn(dir, path);
-      if ("link" in opened) now = opened.link;
-      else {
-        try {
-          now = readFileSync(opened.fd);
-        } finally {
-          closeSync(opened.fd);
-        }
+      if ("link" in opened) return opened.link;
+      try {
+        return readFileSync(opened.fd);
+      } finally {
+        closeSync(opened.fd);
       }
-    } catch { /* not there, or something else is in its place */ }
-    if (now && blobId(now, id.length) === id) return { here: true, other: null };
-    const staged = git(["cat-file", "blob", id]).stdout;
-    if (staged.length === 0) return { here: now !== null, other: null };
-    if (!now) return { here: false, other: id };
+    } catch {
+      return { inTheWay: "the file there now cannot be read" };
+    }
+  }
+
+  /** What is to be said of a staged file that is to leave the index, beside what the disk has. */
+  function offIndex({ path, mode, id }: ReturnType<typeof inIndex>[number]): OffIndex {
+    if (mode === "160000") return { path, disk: { inTheWay: "" }, id: null, what: "a submodule" };
+    const isEmpty = id === blobId(Buffer.alloc(0), id.length);
+    const what = mode === "120000" ? "a link" : isEmpty ? "an empty file" : mode === "100755" ? "a program" : "a file";
+    const now = atPath(path);
+    if (now === null) return { path, disk: "none", id, what };
+    if (!Buffer.isBuffer(now)) return { path, disk: now, id, what };
+    // an empty one that was staged is nothing the disk lacks; line ends are git's to write
+    const isSame = blobId(now, id.length) === id || isEmpty || isTextOf(now, id);
+    return { path, disk: isSame ? "same" : "other", id, what };
+  }
+
+  /** Whether these bytes are those git has by an id, but for line ends. */
+  function isTextOf(now: Buffer, id: string): boolean {
     const text = (content: Buffer) => content.toString("latin1").replaceAll("\r\n", "\n");
-    return { here: true, other: text(now) === text(staged) ? null : id };
+    try {
+      return text(now) === text(git(["cat-file", "blob", id]).stdout);
+    } catch {
+      return false; // too large to be compared: it is said to be another
+    }
   }
 
   /** Every file git does not know and does not ignore, by its path; none of a machine's own folders, nor one half written. */
@@ -410,7 +437,7 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
           // a program, or a file
           row.mode = (opened.stat.mode & 0o100n) !== 0n ? "100755" : "100644";
           if (opened.stat.size > LARGE) {
-            if (opened.stat.size > HUGE) telling(`keeping ${path.toString("utf-8")} in git (${Math.round(Number(opened.stat.size) / 1e6)} MB)`);
+            if (opened.stat.size > HUGE) telling(`keeping ${shown(path)} in git (${Math.round(Number(opened.stat.size) / 1e6)} MB)`);
             row.object = line(["hash-object", "-w", "--no-filters", "--stdin"], { from: opened.fd });
             continue;
           }
@@ -548,14 +575,18 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
           : [...others().filter((path) => !left.has(path.toString("utf-8").normalize("NFC")) && !never(path.toString("utf-8"))), ...listed(git(["ls-files", "-z", "--cached", "--", ...files]).stdout)];
         const put = Buffer.concat([kept(paths.filter((path) => !isSaid(path)), telling),
           ...said.map((file) => Buffer.from(`100644 ${line(["hash-object", "-w", "--no-filters", "--stdin"], { input: contents.get(file) ?? "" })}\t${file}\0`))]);
-        const none = "0".repeat(head?.length ?? 40);
+        const none = "0".repeat(line(["hash-object", "--stdin"], { input: "" }).length);
         const without = (some: readonly Buffer[]) => some.flatMap((path) => [Buffer.from(`0 ${none}\t`), path, Buffer.from([0])]);
-        const off = !first ? [] : inIndex().filter(({ path }) => never(path.toString("utf-8"))).map(({ path, id }) => ({ path, ...onDisk(path, id) }));
-        const lines = Buffer.concat([put, ...without([...gone, ...off.map(({ path }) => path)])]);
         // The commit's own index: the last commit's files, or what is staged for the first, and these.
         const more = { GIT_INDEX_FILE: own };
         if (first) copyIndex(own);
-        git(["read-tree", !first && head ? head : (existsSync(own) ? line(["write-tree"], { more, over }) : "--empty")], { more });
+        const base = !first && head ? head : existsSync(own) ? line(["write-tree"], { more, over }) : null;
+        // one that is only marked to be added is in the index, and in no tree of it: it holds nothing
+        const holds = first && base ? new Set(listed(git(["ls-tree", "-r", "-z", "--name-only", base]).stdout).map((path) => path.toString("latin1"))) : new Set<string>();
+        const staying = !first ? [] : inIndex().filter(({ path }) => never(path.toString("utf-8")));
+        const off = staying.map(offIndex).filter(({ path, disk }) => holds.has(path.toString("latin1")) || disk === "same");
+        const lines = Buffer.concat([put, ...without([...gone, ...staying.map(({ path }) => path)])]);
+        git(["read-tree", base ?? "--empty"], { more });
         git(["update-index", "-z", "--add", "--index-info"], { input: lines, more });
         const tree = line(["write-tree"], { more });
         alsoStaged(next, lines, over);
@@ -582,7 +613,7 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
           else rmSync(index, { force: true });
           throw error;
         }
-        return { id: line(["rev-parse", "--short", made]), off: off.map(({ path, ...rest }) => ({ path: path.toString("utf-8"), ...rest })) };
+        return { id: line(["rev-parse", "--short", made]), off };
       } finally {
         letGo();
         rmSync(work, { recursive: true, force: true });
