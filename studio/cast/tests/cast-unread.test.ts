@@ -4,10 +4,10 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { RECORD_LONGEST, castRole, castSeen, checkAsks, createCharacter, readCast } from "../src/index.js";
+import { RECORD_LONGEST, castRole, castSeen, castsAsked, checkAsks, createCharacter, readCast, rolesSeen, serializeYaml, uncastRole } from "../src/index.js";
 
 const FILM = { film: "tide" }, SCENE = { channel: "tide", series: "010-shore" };
 let box: string;
@@ -76,4 +76,61 @@ it("a link that leads to a cast is followed, and one that is not there is no cas
   expect(who()).toEqual([["host", "fox", "film"], ["guide", "fox", "film"]]);
   symlinkSync(join(box, "kept.yaml"), at.scene());
   expect(who()).toEqual([["host", "owl", "scene"], ["guide", "fox", "film"]]);
+});
+
+it("stops at a cast that cannot be read: nothing above it is asked", () => {
+  const asked: unknown[] = [];
+  expect(rolesSeen(castsAsked(root, SCENE), (production) => { asked.push(production); return production === FILM ? [] : null; })).toEqual([]);
+  expect(asked).toEqual([SCENE]);
+});
+
+describe("a cast that would be longer than one is read", () => {
+  const names = () => readCast(root, FILM).cast!.roles.map(({ role }) => role);
+  const length = () => readFileSync(at.film()).length;
+  const REFUSED = /the cast was not written: it would be \d+ bytes, over the 262144 a cast is read to\. Shorten the notes of its roles, or take out those that are not used/;
+  /** A film's cast as the engine writes it, of many roles, this many bytes short of the longest that is read. */
+  const fill = (short: number) => {
+    const roles = Array.from({ length: 420 }, (_, n) => ({ role: `r${n}`, character: "fox", note: "x".repeat(600) }));
+    const text = () => serializeYaml({ apiVersion: "studio.video/v1alpha1", kind: "Cast", roles });
+    for (let over = text().length - (RECORD_LONGEST - short); over > 0;) {
+      const cut = Math.min(over, 599);
+      const role = roles.find(({ note }) => note.length === 600)!;
+      role.note = role.note.slice(cut);
+      over -= cut;
+    }
+    writeFileSync(at.film(), text());
+    expect(length()).toBe(RECORD_LONGEST - short);
+  };
+
+  it("is not written by casting one role more, and stays as it was: read, and changed by what shortens it", () => {
+    fill(700);
+    const before = readFileSync(at.film());
+    // Counted in bytes, as it is read, and not in characters.
+    expect(() => castRole(root, FILM, { role: "more", character: "fox", note: "é".repeat(400) })).toThrow(REFUSED);
+    expect(readFileSync(at.film()).equals(before)).toBe(true);
+    expect(names()).toHaveLength(420);
+    uncastRole(root, FILM, "r419");
+    castRole(root, FILM, { role: "more", character: "fox", note: "é".repeat(400) });
+    expect(names().slice(-2)).toEqual(["r418", "more"]);
+  });
+
+  it("is written up to the last byte that is read", () => {
+    const before = length();
+    castRole(root, FILM, { role: "more", character: "fox", note: "x" });
+    const one = length() - before;
+    fill(one);
+    expect(() => castRole(root, FILM, { role: "more", character: "fox", note: "xx" })).toThrow(REFUSED);
+    castRole(root, FILM, { role: "more", character: "fox", note: "x" });
+    expect([length(), names().at(-1)]).toEqual([RECORD_LONGEST, "more"]);
+  });
+
+  it("is not written by taking a role out either, where writing it anew makes it longer", () => {
+    // By hand, on one line each: the engine writes a line for every key.
+    const role = (n: number) => `{role: r${n}, character: fox, name: n, voice: v, note: a}`;
+    writeFileSync(at.film(), `{apiVersion: studio.video/v1alpha1, kind: Cast, roles: [${Array.from({ length: 4_400 }, (_, n) => role(n)).join(",")}]}`);
+    const before = readFileSync(at.film());
+    expect(before.length).toBeLessThan(RECORD_LONGEST);
+    expect(() => uncastRole(root, FILM, "r0")).toThrow(REFUSED);
+    expect(readFileSync(at.film()).equals(before)).toBe(true);
+  });
 });
