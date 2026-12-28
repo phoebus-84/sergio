@@ -49,9 +49,9 @@ contents of files. The `.gitignore` of a channel said nothing of them.
    index, so that their next commit has none either: the disk is as it was, and the run says
    which, and of which something else was staged. It is the one thing staged that does not stay
    so. Of one that the index alone had, or that could not be compared with the disk, the run
-   says so, with the id by which git still has it. No command it prints has a file's name in it,
-   and a name is said with its controls and what is no text as escapes. A last commit with no
-   files counts as none.
+   says so, with the id by which git still has it. A last commit with no files counts as none.
+   No command that is printed, nor a commit's words, has a name of a file or a folder in it, the
+   channel's own included. A name is said with what is no text, and what is not seen, as escapes.
 4. **`vpr channel init <channel> --untrack-local` takes out of git what a channel already has of
    them**, in one commit of that and the rules, and leaves every file on the disk. Without
    `--everyone-told` it writes nothing: it lists the files and says what to tell. It refuses
@@ -90,6 +90,9 @@ act, outside the engine.
 - What was staged and is on no disk can be brought back only until git prunes it, two weeks
   later as git is set by itself. A run that is killed after it wrote the index and before it
   spoke has said nothing of it: `git fsck --lost-found` finds it.
+- A staged file of over 2 GB is said to be one that cannot be read, and is not compared.
+- Two names that differ only by letters that look alike, or in how an accent is written, look the
+  same when they are said.
 - Whether that run has ended is known by its process on this machine, also on a disk that two
   machines share.
 

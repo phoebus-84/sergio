@@ -21,7 +21,7 @@ vi.mock("node:fs", async (original) => {
 const fs = await vi.importActual<typeof Fs>("node:fs");
 const { openIn, putOwn } = await import("../../src/channel-files.js");
 const { libraryGit } = await import("../../src/library-git.js");
-const { initChannelRepo } = await import("../../src/channel-repo.js");
+const { initChannelRepo, writeMediaLock } = await import("../../src/channel-repo.js");
 
 const PRIVATE = "not the channel's";
 let root: string;
@@ -150,6 +150,19 @@ it("the engine's file is whole before it has its name, and nothing is left of on
   calls.before = (name) => { if (name === "renameSync") fs.mkdirSync(at); };
   expect(() => putOwn(channel(), "notes/hashes.json", "{}")).toThrow(/EISDIR/);
   expect(fs.readdirSync(join(channel(), "notes")).sort()).toEqual(["deep", "hashes.json", "link", "one.md"]);
+});
+
+it.each(["EACCES", "EPERM"])("a folder that cannot be entered is refused in words, before anything is written (%s)", (code) => {
+  const closed = join(channel(), "notes", "a\nb");
+  fs.mkdirSync(closed);
+  calls.before = (name, at) => { if (name === "accessSync" && String(at) === closed) throw Object.assign(new Error(`${code}: raw words`), { code }); };
+  for (const ask of [() => initChannelRepo(channel()), () => writeMediaLock(channel())]) expect(ask).toThrow(/notes\/a\\x0ab cannot be listed and entered/);
+  expect(fs.readdirSync(channel())).toEqual(["notes"]);
+});
+
+it("a file that cannot be read is refused in words", () => {
+  calls.before = (name, at) => { if (name === "openSync" && String(at).endsWith("/one.md")) throw Object.assign(new Error("EACCES: raw words"), { code: "EACCES" }); };
+  expect(() => openIn(channel(), "notes/one.md")).toThrow("notes/one.md cannot be read by whoever runs this");
 });
 
 it("the index is locked too on a disk with no hard links", () => {

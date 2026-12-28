@@ -234,6 +234,20 @@ describe("vpr channel init, of what stays on a machine", () => {
       expect(readFileSync(join(elsewhere, "agent-session.jsonl"), "utf-8")).toBe("newer");
     });
 
+    it("behind a link that leads nowhere, or to a file, it says that", () => {
+      start();
+      put(TALK, "as staged");
+      put("scenes/one/.locks/a", "x");
+      git("ada", "add", "-A");
+      rmSync(join(channel(), TALK, ".."), { recursive: true });
+      symlinkSync("nowhere", join(channel(), TALK, ".."));
+      rmSync(join(channel(), "scenes/one/.locks"), { recursive: true });
+      symlinkSync("../../channel.json", join(channel(), "scenes/one/.locks"));
+      const said = run().join("\n");
+      expect(said).toContain("(series/one/episodes/two/journal is a link to nothing)");
+      expect(said).toContain("(scenes/one/.locks is a link to what is no folder)");
+    });
+
     it.each([
       ["a folder is there now", (at: string) => { mkdirSync(at); }],
       ["what is there now is no file", (at: string) => { execFileSync("mkfifo", [at]); }],
@@ -399,7 +413,7 @@ describe("vpr channel init --untrack-local", () => {
     const [files, head] = [all(), git("ada", "rev-parse", "HEAD")];
     const dry = untrackLocal(channel(), { author: AUTHOR });
     expect([dry.commit, dry.files.sort(), dry.places]).toEqual([null, [...LOCAL].sort(), { ".revisions/": 1, ".locks/": 1, ".cut/": 1, "journal/agent-session.jsonl": 1 }]);
-    expect(dry.said).toMatch(/Nothing was written\. Everyone who has this channel must run vpr channel init sample --untrack-local --everyone-told in their own copy BEFORE they pull that\. Whoever pulls first loses those files from their disk/);
+    expect(dry.said).toMatch(/Nothing was written\. Everyone who has this channel must run vpr channel init <channel> --untrack-local --everyone-told in their own copy BEFORE they pull that\. Whoever pulls first loses those files from their disk/);
     expect([all(), git("ada", "rev-parse", "HEAD"), git("ada", "status", "--porcelain")]).toEqual([files, head, ""]);
   });
 
@@ -413,7 +427,7 @@ describe("vpr channel init --untrack-local", () => {
     expect(told).toEqual([expect.stringMatching(/BEFORE they pull/)]);
     expect(done.warnings).toEqual([]);
     expect(git("ada", "show", "--name-status", "--format=%s", "HEAD").trim().split("\n").filter(Boolean).sort()).toEqual([
-      ...LOCAL.map((path) => `D\t${path}`), "A\t.gitignore", "What stays on one machine leaves git: run `vpr channel init sample --untrack-local --everyone-told` before pulling this"].sort());
+      ...LOCAL.map((path) => `D\t${path}`), "A\t.gitignore", "What stays on one machine leaves git: run `vpr channel init <channel> --untrack-local --everyone-told` before pulling this"].sort());
     for (const path of LOCAL) expect(readFileSync(join(channel(), path), "utf-8")).toBe(`${path}\n`);
     expect(git("ada", "status", "--porcelain").trimEnd().split("\n").sort()).toEqual([" M channel.json", "A  draft.md"]);
     expect(untrackLocal(channel(), { everyoneTold: true, author: AUTHOR })).toMatchObject({ commit: null, files: [], said: "git has nothing of what stays on this machine" });
@@ -456,7 +470,7 @@ describe("vpr channel init --untrack-local", () => {
   it("the check of the media says it, before the next pull; and that it did not look, where git is not run", () => {
     expect(localTracked(channel())).toBeNull();
     before();
-    expect(localTracked(channel())).toMatchObject({ places: { ".revisions/": 1 }, said: expect.stringMatching(/run vpr channel init sample --untrack-local before your next pull, which may take them from your disk/) });
+    expect(localTracked(channel())).toMatchObject({ places: { ".revisions/": 1 }, said: expect.stringMatching(/run vpr channel init <channel> --untrack-local before your next pull, which may take them from your disk/) });
     expect(initChannelRepo(channel()).warnings).toEqual([expect.stringMatching(/^git has 4 files .* of what stays on one machine/)]);
     writeFileSync(join(channel(), ".git", "objects", "info", "alternates"), `${join(root, "home")}\n`);
     expect(localTracked(channel())).toEqual({ notLooked: expect.stringMatching(/alternates says/) });

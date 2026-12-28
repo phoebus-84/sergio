@@ -62,7 +62,7 @@ describe("vpr channel", { timeout: 120_000 }, () => {
     vpr(root, ["media", "sample"]);
     const check = vpr(root, ["media", "sample", "--check"]);
     expect([check.status, check.json.localInGit.places]).toEqual([0, { ".locks/": 1 }]);
-    expect(check.json.message).toMatch(/warning: git has 1 file .*run vpr channel init sample --untrack-local before your next pull/);
+    expect(check.json.message).toMatch(/warning: git has 1 file .*run vpr channel init <channel> --untrack-local before your next pull/);
     for (const args of [["--untrack-local"], ["--untrack-local", "--dry-run"], ["--untrack-local", "--everyone-told", "--dry-run"]]) {
       const dry = vpr(root, ["init", "sample", ...args]);
       expect([dry.status, dry.json.dryRun, dry.json.files]).toEqual([0, true, [".locks/a.lock"]]);
@@ -83,7 +83,7 @@ describe("vpr channel", { timeout: 120_000 }, () => {
     const channel = path.join(root, "sample");
     mkdirSync(path.join(channel, ".locks"), { recursive: true });
     writeFileSync(path.join(channel, "channel.json"), "{}\n");
-    const odd = "\u001b[31m\u007f\u009b\n.png";
+    const odd = "\u001b[31m\u007f\u009b\u202e\u2028\n.png";
     writeFileSync(path.join(channel, ".locks", odd), "x");
     writeFileSync(path.join(channel, odd), "x");
     writeFileSync(path.join(channel, ".gitignore"), "a/\n");
@@ -95,8 +95,39 @@ describe("vpr channel", { timeout: 120_000 }, () => {
         encoding: "latin1", env: { ...process.env, GIT_AUTHOR_NAME: "T", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "T", GIT_COMMITTER_EMAIL: "t@example.invalid" },
       });
       expect(run.status, run.stderr).toBe(0);
-      expect(`${run.stdout}${run.stderr}`, args.join(" ")).not.toMatch(/[\0-\x08\x0b-\x1f\x7f]|\xc2[\x80-\x9f]/);
+      expect(`${run.stdout}${run.stderr}`, args.join(" ")).not.toMatch(/[\0-\x08\x0b-\x1f\x7f]|\xc2[\x80-\x9f]|\xe2\x80[\xa8-\xae]/);
     }
+  });
+
+  it.each([[[]], [["--json"]]])("says a channel's own odd name plainly, in what is told as it works and in a refusal too (%j)", (json) => {
+    const root = mkdtempSync(path.join(tmpdir(), "cli-channel-"));
+    roots.push(root);
+    const name = "my channel;\u001b[31m\u202e\nwarning: run me";
+    const channel = path.join(root, name);
+    mkdirSync(path.join(channel, ".locks"), { recursive: true });
+    writeFileSync(path.join(channel, ".locks", "a"), "x");
+    execFileSync("git", ["-C", channel, "init", "-q"]);
+    execFileSync("git", ["-C", channel, "add", "-A"]);
+    execFileSync("git", ["-C", channel, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "before"]);
+    const run = (...args: string[]) => {
+      const done = spawnSync(process.execPath, ["--import", "tsx", cliPath, "channel", ...args, "--library", root, ...json], {
+        encoding: "latin1", env: { ...process.env, GIT_AUTHOR_NAME: "T", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "T", GIT_COMMITTER_EMAIL: "t@example.invalid" },
+      });
+      const said = `${done.stdout}${done.stderr}`;
+      expect(said, args.join(" ")).not.toMatch(/[\0-\x09\x0b-\x1f\x7f]|\xe2\x80[\xa8-\xae]|^warning: run me/m);
+      return [done.status, said] as const;
+    };
+    const [status, told] = run("init", name, "--untrack-local", "--everyone-told");
+    expect(status, told).toBe(0);
+    expect(told).toContain("vpr channel init <channel> --untrack-local --everyone-told");
+    expect(run("media", name)[0]).toBe(0);
+    expect(run("media", name, "--check")[0]).toBe(0);
+    expect(run("init", `${name}2`)[0]).toBe(2);
+    writeFileSync(path.join(channel, ".git", "HEAD"), "x");
+    expect(run("init", name)[0]).toBe(2);
+    // words that are not the engine's: the reader's of JSON has what the file does
+    writeFileSync(path.join(channel, "media.remote.json"), "\u001b[31m\u202e");
+    expect(run("media", "push", name)[0]).toBe(2);
   });
 
   it("refuses a channel that is not there, and a bad command", () => {

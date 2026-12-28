@@ -42,7 +42,7 @@ describe("initChannelRepo", () => {
     expect(made.created).toEqual([".gitignore", ".gitattributes", MEDIA_LOCK]);
     expect(existsSync(join(channel(), ".git"))).toBe(true);
     expect(git("ls-files").trim().split("\n").sort()).toEqual([".gitattributes", ".gitignore", "channel.json", MEDIA_LOCK, `${EP}/episode-spec.json`, `${EP}/journal/events.jsonl`]);
-    expect(git("log", "--format=%s").trim()).toBe("The sample channel as a repository: its media named in media.lock.jsonl");
+    expect(git("log", "--format=%s").trim()).toBe("The channel as a repository: its media named in media.lock.jsonl");
     const attributes = readFileSync(join(channel(), ".gitattributes"), "utf-8");
     // Two people appending to one stage journal, or naming new media, merge by union, never by hand.
     expect(attributes).toContain("**/journal/*.jsonl merge=union");

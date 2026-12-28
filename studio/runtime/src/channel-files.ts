@@ -12,7 +12,7 @@
 // there the folders are looked at before and after.
 // ---------------------------------------------------------------------------
 
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync, type BigIntStats, type Dirent } from "node:fs";
+import { accessSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync, type BigIntStats, type Dirent } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { movingIn } from "@studio/contracts/src/move-at-once.mjs";
 import { temporaryFor } from "@studio/contracts/src/write-temporary.mjs";
@@ -20,7 +20,7 @@ import { temporaryFor } from "@studio/contracts/src/write-temporary.mjs";
 /** A path in the channel, `/`-separated: bytes, for a name that is no text. */
 type Path = string | Buffer;
 const bytes = (path: Path) => (typeof path === "string" ? Buffer.from(path, "utf-8") : path);
-const said = (path: Path) => path.toString("utf-8") || "The channel's folder";
+const said = (path: Path) => shown(path) || "The channel's folder";
 
 const linked = (path: Path, note = "") => new Error(`${said(path)} is a link, and the engine reads and writes a channel's own files in the channel alone. ${note}Take the link away, or put what it leads to in its place, and run this again`);
 const noFile = (path: Path, note = "") => new Error(`${said(path)} is no file (a folder, a pipe or a device). ${note}Move it away, and run this again`);
@@ -40,19 +40,32 @@ export function textOf(content: Buffer): string | null {
   return Buffer.from(text, "utf-8").equals(content) ? text : null;
 }
 
-/** What a folder holds, each by its name; `isText` is false for a name that is no text, by which nothing can be opened. */
+/** The disk's refusal of whoever runs this. */
+const isRefused = (error: unknown) => ["EACCES", "EPERM"].includes(code(error) ?? "");
+
+/** What a folder holds, each by its name; `isText` is false for a name that is no text, by which nothing can be opened. Refuses, in words, one whose files whoever runs this cannot come to. */
 export function entriesIn(folder: string): { name: string; isText: boolean; entry: Dirent<Buffer> }[] {
-  return readdirSync(folder, { withFileTypes: true, encoding: "buffer" }).map((entry) => {
-    const name = textOf(entry.name);
-    return { name: name ?? entry.name.toString("utf-8"), isText: name !== null, entry };
-  });
+  try {
+    accessSync(folder, constants.R_OK | constants.X_OK);
+    return readdirSync(folder, { withFileTypes: true, encoding: "buffer" }).map((entry) => {
+      const name = textOf(entry.name);
+      return { name: name ?? entry.name.toString("utf-8"), isText: name !== null, entry };
+    });
+  } catch (error) {
+    if (!isRefused(error)) throw error;
+    throw new Error(`${shown(folder)} cannot be listed and entered by whoever runs this . Its owner lets them in with chmod u+rx; then run this again`, { cause: error });
+  }
 }
 
 const escaped = (byte: number) => `\\x${byte.toString(16).padStart(2, "0")}`;
-/** What a terminal or an eye could take for something else than a letter: controls, what turns the direction of a text, a line's end by another name. */
-const UNSEEN = /[\p{Cc}\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
+/** What a terminal obeys, or an eye does not see or takes for another place: controls, a line's end by another name, what turns the direction of a text, what has no width. */
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029]/u;
+const asEscape = (letter: string) => (letter < "\x80" ? escaped(letter.charCodeAt(0)) : letter.split("").map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""));
 
-/** A path to be said to a person: each byte that is no text, and each control character, as an escape; a backslash as two. No two paths are said the same. */
+/** A text of more than one line, with all that is unseen in it as escapes but its line ends: the last net, for words that are not the engine's. A name goes through `shown`, before it is part of any. */
+export const unseenAway = (text: string) => text.replace(new RegExp(UNSEEN, "gu"), (letter) => (letter === "\n" ? letter : asEscape(letter)));
+
+/** A path to be said to a person: each byte that is no text, and each character that is not seen, as an escape; a backslash as two. No two paths are said by the same characters. */
 export function shown(path: string | Buffer): string {
   const bytes = typeof path === "string" ? Buffer.from(path, "utf-8") : path;
   let said = "";
@@ -65,7 +78,7 @@ export function shown(path: string | Buffer): string {
       at += 1;
       continue;
     }
-    said += letter === "\\" ? "\\\\" : first < 0x80 && UNSEEN.test(letter) ? escaped(first) : UNSEEN.test(letter) ? `\\u${letter.charCodeAt(0).toString(16).padStart(4, "0")}` : letter;
+    said += letter === "\\" ? "\\\\" : UNSEEN.test(letter) ? asEscape(letter) : letter;
     at += length;
   }
   return said;
@@ -151,6 +164,7 @@ export function openIn(channelDir: string, path: Path): Opened {
     });
   } catch (error) {
     if (fd !== undefined) closeSync(fd);
+    if (isRefused(error)) throw new Error(`${said(path)} cannot be read by whoever runs this`, { cause: error });
     throw error;
   }
 }
