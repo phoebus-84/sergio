@@ -34,7 +34,7 @@ import {
   type StageAct, type StageFraming, type StageLimb, type StagePart, type StagePlace, type StagePlayer, type StageShotReport, type StageShotRequest,
 } from "@av/blender/stage-shot";
 import { channelPath, episodePath, projectKind } from "@studio/contracts/src/layout.mjs";
-import { CLIP_NAME, resolveRig } from "./rig-source.js";
+import { CLIP_NAME, playedBy, resolveRig } from "./rig-source.js";
 import { THROUGH_MARK, throughText } from "./rig-sheet-tools.js";
 import { guardEpisodePath, guardPath } from "./trust-guards.js";
 import { blenderApprovalAnswer, blenderKey, MACHINE_PARAM, placeBlender, placeLines, runBlenderAt } from "./blender-place.js";
@@ -234,7 +234,7 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
       setMove: Type.Optional(Type.String({ description: "For a .glb set: where its origin goes on the stage, \"x, y, z\" in metres (z up). Default 0, 0, 0" })),
       players: Type.Array(Type.Object({
         name: Type.Optional(Type.String({ description: "How the player is called in towards, on and the report. Default: its role, or its rig's file name" })),
-        role: Type.Optional(Type.String({ description: "A role of the series' cast (pva_cast): the released form the role pins" })),
+        role: Type.Optional(Type.String({ description: "A role of the series' cast, or in a film of the scene's and then the film's (pva_cast): the released form the role pins" })),
         rigPath: Type.Optional(Type.String({ description: "In place of role: a rig of the episode, assets/models/<rigId>.glb" })),
         faces: Type.Optional(StringEnum(RIG_FACINGS as unknown as [RigFacing, ...RigFacing[]], { description: "For a rigPath: which way the body faces in its file. Default +z. A released one faces +z" })),
         at: Type.Optional(Type.String({ description: "Where it starts: a mark's name, or \"x, y\" in metres. Default the middle of the stage" })),
@@ -382,7 +382,7 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
         staged.push({
           name, ...(player.at !== undefined ? { at: player.at } : {}),
           does: (player.does ?? []).map((act) => ({ ...(act.clip ? { clip: act.clip } : {}), ...(act.to ? { to: act.to } : {}), ...(act.towards ? { towards: act.towards } : {}), ...(act.turn !== undefined ? { turn: act.turn } : {}), ...(act.says !== undefined ? { says: act.says } : {}) })),
-          who: rig.cast ? `the role ${rig.cast.role}: ${rig.cast.character} as "${rig.cast.form}" ${rig.cast.release}` : rig.rigShown,
+          who: rig.cast ? playedBy(rig.cast) : rig.rigShown,
         });
         kept.push({ name, ...(rig.cast ? { cast: rig.cast } : {}), rig: rig.rigShown, rigSha256: fileSha(rig.rigFull), ...(Object.keys(clips).length ? { clips } : {}), ...(face ? { face: { dir: face.shown, says: [] as unknown[] } } : {}), asked: player });
       }

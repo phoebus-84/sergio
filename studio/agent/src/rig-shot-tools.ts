@@ -29,7 +29,7 @@ import { RIG_FACINGS, type RigFacing } from "@av/blender/rig-sheet";
 import { blenderApprovalAnswer, blenderKey, MACHINE_PARAM, placeBlender, placeLines, runBlenderAt } from "./blender-place.js";
 import { APPROVED_USD_PARAM } from "./rented.js";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
-import { CLIP_NAME, resolveRig } from "./rig-source.js";
+import { CLIP_NAME, playedBy, resolveRig } from "./rig-source.js";
 import { rigShotFrames } from "./shot-frames.js";
 import { directionOf, faceOf, feelingAfter, lineOf, noFace, restOf, speechTrack, syncOf, syncWords, turnedWords } from "./face-shots.js";
 import { needsFfmpeg } from "./media-programs.js";
@@ -61,7 +61,7 @@ export function registerRigShotTools(pi: ExtensionAPI): void {
       episode: Type.String({ description: "Episode slug" }),
       shotId: Type.String({ description: "Safe name (letters, digits, _ and -) for the clip of video" }),
       rigPath: Type.Optional(Type.String({ description: "The rig, episode-relative: assets/models/<rigId>.glb. Or give `role`" })),
-      role: Type.Optional(Type.String({ description: "A role of the series' cast (pva_cast), in place of rigPath: the released rig the role pins is filmed" })),
+      role: Type.Optional(Type.String({ description: "A role of the series' cast, or in a film of the scene's and then the film's (pva_cast), in place of rigPath: the released rig the role pins is filmed" })),
       clip: Type.Optional(Type.String({ description: "One of the rig's clips, by name: the <name> of <rig>.clip.<name>.glb, or one of the actions of the role's form. Without it the character stands at rest" })),
       camera: Type.Optional(StringEnum(SHOT_CAMERAS as unknown as [ShotCamera, ...ShotCamera[]], { default: RIG_SHOT_DEFAULTS.camera, description: "Where the camera stands, seen from the body" })),
       framing: Type.Optional(StringEnum(SHOT_FRAMINGS as unknown as [ShotFraming, ...ShotFraming[]], { default: RIG_SHOT_DEFAULTS.framing, description: "full: the whole body. medium: from the waist up. close: head and shoulders. Each holds the whole head, however big" })),
@@ -161,7 +161,7 @@ export function registerRigShotTools(pi: ExtensionAPI): void {
               ...(line && sync ? [syncWords(line.take, sync)] : []),
               ...(line && face ? turnedWords(cast ? cast.role : "it", line.take, report.face?.turned, report.fps, 0, line.built.audioSeconds, face.holdsTo) : []),
               ...(face && !line ? [`   it wears its face (${face.shown}) at rest`] : []),
-              ...(cast ? [`   the role ${cast.role}: ${cast.character} as "${cast.form}" ${cast.release}, as released`] : []),
+              ...(cast ? [`   ${playedBy(cast)}, as released`] : []),
               `   ${report.camera}, ${report.framing}; ` + (report.action ? `the clip ${params.clip} (${report.clipSeconds}s) played ${moved}` : "the character at rest: name a `clip` to see it move"),
               ...(report.action && report.seconds > report.clipSeconds * 1.05 && report.travel >= 0.1 ? ["   ⚠️ the clip travels and is played more than once: the body jumps back each time it repeats"] : []),
               ...placeLines(where, machine),

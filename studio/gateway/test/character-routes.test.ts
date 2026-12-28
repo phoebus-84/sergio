@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { RecordNotRead, castRole, createCharacter, releaseForm, resolveCast, updateCharacter, type Owner, type Production, type RecordAsked, type RecordOptions, type RecordRead } from "@studio/cast";
+import { RecordNotRead, castRole, castSeen, createCharacter, releaseForm, resolveCast, updateCharacter, type Owner, type Production, type RecordAsked, type RecordOptions, type RecordRead } from "@studio/cast";
 import { validateCharacterAnswer, type CharacterAnswer } from "@studio/contracts/src/character-answers.mjs";
 import type { CastMember, CastRead, CharacterList, CharacterRelease, PlaceList, SeenCharacter } from "@studio/contracts/bindings/ts/character-answers.ts";
 import { loadConfig } from "../src/config/index.js";
@@ -261,14 +261,95 @@ describe("a cast", () => {
       role: "guide", name: "The guide", standing: "lead", voice: "low", note: "calm", character: "fox", pinned: { form: "rig", release: "v1", treeSha256: role.treeSha256 },
       state: "ready", reason: 'Fox as "rig" v1', found: { id: "fox", name: "Fox", at: { level: "channel", channel: "lessons" }, path: "characters/fox" },
       medium: "rig-3d", releasePath: "characters/fox/forms/rig/v1", current: "v1",
+      castAt: { level: "series", channel: "lessons", series: "physics" },
     }]);
   });
 
-  it("none is no cast, not a broken one; a film's is its own", async () => {
+  it("none is no cast, not a broken one", async () => {
     expect(await cast(AT.series)).toMatchObject({ exists: false, roles: [], problems: [] });
     castRole(root, FILM, { role: "guide", character: "lessons/fox" });
     expect(await roles(AT.film)).toMatchObject([{ state: "ready", character: "lessons/fox", found: { at: { level: "channel", channel: "lessons" } } }]);
-    expect(await cast(AT.scene)).toMatchObject({ at: { level: "scene" }, exists: false });
+  });
+
+  describe("of a film's scene (issue 429)", () => {
+    const SCENE: Production = { channel: "tide", series: "010-shore" };
+    const AT_FILM = { level: "film", channel: "tide" }, AT_SCENE = { level: "scene", channel: "tide", series: "010-shore" };
+    const who = (members: readonly CastMember[]) => members.map(({ role, standing, castAt }) => [role, standing, castAt]);
+    /** What the tools take, by the same names. */
+    const tools = (production: Production) => castSeen(root, production, { verify: true }).roles.map(({ role, castIn }) => [role.role, role.standing ?? null, "film" in castIn ? AT_FILM : AT_SCENE]);
+
+    beforeEach(() => {
+      for (const role of ["guide", "keeper"]) castRole(root, FILM, { role, character: "lessons/fox", standing: "lead" });
+    });
+
+    it("has the film's roles, and says that they are the film's and that it has no cast of its own", async () => {
+      const answer = await cast(AT.scene);
+      expect(answer).toMatchObject({ at: AT_SCENE, exists: false, problems: [], limits: [] });
+      expect(answer.roles.map(({ state }) => state)).toEqual(["ready", "ready"]);
+      expect(who(answer.roles)).toEqual([["guide", "lead", AT_FILM], ["keeper", "lead", AT_FILM]]);
+      expect(who(answer.roles)).toEqual(tools(SCENE));
+    });
+
+    it("has its own in the place of the film's of that name, and the film keeps its own", async () => {
+      castRole(root, SCENE, { role: "keeper", character: "lessons/fox", standing: "guest" });
+      const answer = await cast(AT.scene);
+      expect(answer.exists).toBe(true);
+      expect(who(answer.roles)).toEqual([["keeper", "guest", AT_SCENE], ["guide", "lead", AT_FILM]]);
+      expect(who(answer.roles)).toEqual(tools(SCENE));
+      expect(who(await roles(AT.film))).toEqual([["guide", "lead", AT_FILM], ["keeper", "lead", AT_FILM]]);
+    });
+
+    it("has none of the film's while its own cannot be read, and its own while the film's cannot", async () => {
+      castRole(root, SCENE, { role: "keeper", character: "lessons/fox" });
+      const own = readFileSync(join(root, "tide/scenes/010-shore/cast.yaml"), "utf8");
+      put("tide/scenes/010-shore/cast.yaml", "roles: [");
+      expect(await cast(AT.scene)).toMatchObject({ exists: true, roles: [], problems: [{ code: "invalid", at: AT_SCENE, path: "cast.yaml" }] });
+      expect(() => castSeen(root, SCENE)).toThrow(/tide\/010-shore cannot be read/);
+      put("tide/scenes/010-shore/cast.yaml", own);
+      put("tide/cast.yaml", "roles: [");
+      const answer = await cast(AT.scene);
+      expect(answer).toMatchObject({ exists: true, problems: [{ code: "invalid", at: AT_FILM, path: "cast.yaml" }] });
+      expect(who(answer.roles)).toEqual([["keeper", null, AT_SCENE]]);
+      expect(who(answer.roles)).toEqual(tools(SCENE));
+    });
+
+    it("finds a film role's character in the film, whatever the scene has of that name", async () => {
+      createCharacter(root, ["tide"], { id: "seal", name: "The film's" });
+      createCharacter(root, ["tide", "010-shore"], { id: "seal", name: "The scene's" });
+      castRole(root, FILM, { role: "swimmer", character: "seal" });
+      const found = async () => (await roles(AT.scene)).find(({ role }) => role === "swimmer")!.found;
+      expect(await found()).toMatchObject({ name: "The film's", at: AT_FILM });
+      expect(castSeen(root, SCENE).roles.find(({ role }) => role.role === "swimmer")!.character!.name).toBe("The film's");
+      castRole(root, SCENE, { role: "swimmer", character: "seal" });
+      expect(await found()).toMatchObject({ name: "The scene's", at: AT_SCENE });
+    });
+
+    it("says of a film's role that its files changed, as the tools do when they read them", async () => {
+      appendFileSync(join(root, `${RIG}/rig.glb`), "!");
+      expect((await roles(AT.scene)).map(({ state }) => state)).toEqual(["broken", "broken"]);
+      expect(castSeen(root, SCENE, { verify: true }).roles.map(({ state }) => state)).toEqual(["broken", "broken"]);
+    });
+
+    it("has no role where the tools refuse the scene's name, and says why", async () => {
+      mkdirSync(join(root, "tide/scenes/010.shore"));
+      const answer = await cast("/api/channels/tide/series/010.shore");
+      expect(answer).toMatchObject({ exists: false, roles: [], problems: [{ code: "name", at: { level: "scene", series: "010.shore" }, path: "cast.yaml", message: expect.stringMatching(/"010\.shore" must be lowercase letters, digits and single hyphens/) }] });
+      expect(() => castSeen(root, { channel: "tide", series: "010.shore" })).toThrow(/"010\.shore" must be lowercase/);
+    });
+
+    it("asks nothing of the film's cast while its own cannot be read", async () => {
+      put("tide/scenes/010-shore/cast.yaml", "roles: [");
+      put("tide/cast.yaml", "roles: [");
+      expect((await cast(AT.scene)).problems.map(({ at }) => at)).toEqual([AT_SCENE]);
+    });
+
+    it("is cut at one ceiling for both casts, said where the first left out is", async () => {
+      castRole(root, SCENE, { role: "keeper", character: "lessons/fox" });
+      await start({ roles: 1 });
+      const answer = await cast(AT.scene);
+      expect(who(answer.roles)).toEqual([["keeper", null, AT_SCENE]]);
+      expect(answer.limits).toEqual([{ what: "roles", most: 1, left: 1, at: AT_FILM, path: "cast.yaml" }]);
+    });
   });
 
   // Whatever is done to the character, the answer is what the engine's own check of the same disk says.

@@ -899,12 +899,17 @@
         "found",
         "medium",
         "releasePath",
-        "current"
+        "current",
+        "castAt"
       ],
       "description": "A role and who plays it.",
       "properties": {
         "role": {
           "type": "string"
+        },
+        "castAt": {
+          "$ref": "research.schema.json#/$defs/Level",
+          "description": "The level whose cast.yaml gives the role: the one asked, or for a film's scene that does not cast it, the film."
         },
         "name": {
           "type": [
@@ -1005,7 +1010,7 @@
         "problems",
         "limits"
       ],
-      "description": "Who plays what in a series or a film.",
+      "description": "Who plays what in a series, a film or a film's scene: what a shot there is filmed with. A scene has its own roles, and those of its film that it does not cast itself.",
       "properties": {
         "at": {
           "$ref": "research.schema.json#/$defs/Level",
@@ -1017,7 +1022,7 @@
         },
         "exists": {
           "type": "boolean",
-          "description": "Whether there is one: without it nobody is cast."
+          "description": "Whether the level has one of its own. Without it nobody is cast in a series or a film, and a scene has the roles of its film."
         },
         "roles": {
           "type": "array",

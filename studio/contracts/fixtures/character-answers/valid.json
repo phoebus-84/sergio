@@ -379,7 +379,12 @@
      },
      "medium": "rig-3d",
      "releasePath": "characters/fox/forms/rig/v1",
-     "current": "v1"
+     "current": "v1",
+     "castAt": {
+      "level": "series",
+      "channel": "lessons",
+      "series": "physics"
+     }
     }
    ],
    "problems": [],
@@ -393,6 +398,50 @@
    "path": "cast.yaml",
    "exists": false,
    "roles": [],
+   "problems": [],
+   "limits": []
+  },
+  {
+   "at": {
+    "level": "scene",
+    "channel": "tide",
+    "series": "010-shore"
+   },
+   "path": "cast.yaml",
+   "exists": false,
+   "roles": [
+    {
+     "role": "guide",
+     "name": null,
+     "standing": "lead",
+     "voice": null,
+     "note": null,
+     "character": "fox",
+     "pinned": {
+      "form": "rig",
+      "release": "v1",
+      "treeSha256": "208b8be455f5cc43449281802aa002b454d673dea9d765635f8a2382e1cf9411"
+     },
+     "state": "ready",
+     "reason": "Fox as \"rig\" v1",
+     "found": {
+      "id": "fox",
+      "name": "Fox",
+      "at": {
+       "level": "film",
+       "channel": "tide"
+      },
+      "path": "characters/fox"
+     },
+     "medium": "rig-3d",
+     "releasePath": "characters/fox/forms/rig/v1",
+     "current": "v1",
+     "castAt": {
+      "level": "film",
+      "channel": "tide"
+     }
+    }
+   ],
    "problems": [],
    "limits": []
   }

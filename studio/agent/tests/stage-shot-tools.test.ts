@@ -126,6 +126,16 @@ describe("pva_stage_shot", () => {
     expect(tool.description).toContain("Local (Blender and FFmpeg), free");
   });
 
+  it("stages a film's role in a shot of a scene that does not cast it, and says whose cast it is of (issue 429)", async () => {
+    mkdirSync(join(root, "sample-film", "scenes", "010-shore", "shots", "0100"), { recursive: true });
+    writeFileSync(join(root, "sample-film", "film.yaml"), "title: A film\n");
+    castRole(root, { film: "sample-film" }, { role: "host", character: `${REF.channel}/guide` });
+    const result = await tool.execute("call", { channel: "sample-film", series: "010-shore", episode: "0100", shotId: "meeting", players: [{ role: "host", does: [{ clip: "wave" }] }] }, undefined, undefined);
+    expect(result.content[0]!.text).toContain(`host (the role host, of the film's cast (sample-film): ${REF.channel}/guide as "rig" v1)`);
+    const kept = JSON.parse(readFileSync(join(root, "sample-film/scenes/010-shore/shots/0100/assets/video/meeting.provenance.json"), "utf8"));
+    expect(kept.staged[0].cast).toMatchObject({ role: "host", castIn: "sample-film" });
+  });
+
   it("stages a role of the cast and a rig of the episode on a set, and says what each did", async () => {
     const result = await stage();
     expect(readdirSync(join(dir, "assets", "video")).sort()).toEqual(["meeting.mp4", "meeting.provenance.json"]);

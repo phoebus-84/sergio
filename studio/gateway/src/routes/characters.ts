@@ -54,9 +54,9 @@ export function registerCharacterRoutes(app: FastifyInstance, { root, hashOf, ce
   for (const prefix of LEVELS) {
     read<CharacterList>(`${prefix}/characters`, "The characters the level sees, its own and those of the level above that none of its own hides, with their forms, their releases and what each holds: CharacterList in character-answers.schema.json.", "characters",
       (request, _reply, options) => charactersSeen(root, request.params as CastingLevel, options));
-    read<CastRead>(`${prefix}/cast`, "Who plays what in a series or a film, and whether what each role pins is still what was released: CastRead in character-answers.schema.json. 404 no-cast for a channel, which casts nobody.", "characters",
+    read<CastRead>(`${prefix}/cast`, "Who plays what in a series, a film or a film's scene, whose roles are its own and those of the film that it does not cast itself, and whether what each role pins is still what was released: CastRead in character-answers.schema.json. 404 no-cast for a channel, which casts nobody.", "characters",
       async (request, reply, options) => await castRead(root, request.params as CastingLevel, { ...options, hashOf: (file) => hashOf(file, options.signal) })
-        ?? refuse(reply, 404, "no-cast", "A channel casts nobody: a cast belongs to one of its series, or to a film."));
+        ?? refuse(reply, 404, "no-cast", "A channel casts nobody: a cast belongs to one of its series, to a film or to a film's scene."));
   }
   read<PlaceList>("/api/films/:film/places", "The places of a film, each with its text and its sets: PlaceList in character-answers.schema.json.", "films", async (request, reply, options) => {
     const { film } = request.params as { film: string };
