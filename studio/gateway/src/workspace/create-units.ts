@@ -358,10 +358,9 @@ export class Written {
     if (this.files.length + this.folders.length === 0) return stayed;
     await inOneGo(this.root, () => {
       for (const file of [...this.files].reverse()) take(() => takeAway(file, { own: "journal", quiet: true }));
-      for (const dir of [...this.folders].sort((a, b) => b.length - a.length)) {
-        if (!take(() => takeFolder(dir, { empty: true }))) stayed.push(path.relative(this.root, dir));
+      for (const dir of [...this.around, ...this.folders].sort((a, b) => b.length - a.length)) {
+        if (!take(() => takeFolder(dir, { empty: true })) && !this.around.includes(dir)) stayed.push(path.relative(this.root, dir));
       }
-      for (const dir of this.around) take(() => takeFolder(dir, { empty: true }));
     }).catch((error: unknown) => {
       if (!isRefusal(error)) throw error;
       stayed.push(...this.folders.map((dir) => path.relative(this.root, dir)));
