@@ -36,6 +36,7 @@ const OFF: readonly (readonly [string, string])[] = [
   ...EVENTS.map((event) => [`hook.${event}.enabled`, "false"] as const),
 ];
 
+const heldBy = (lock: string) => `${lock} is there: another git is at work in this channel, or one ended before it took its lock away. When no git is at work there, take that file away, and run this again`;
 const identityOf = (author?: { name: string; email: string }): Settings => (author ? [["user.name", author.name], ["user.email", author.email]] : []);
 
 /** How long one git is waited for: far more than any takes, so that it is said, and not for ever, when what git reads never answers. */
@@ -252,7 +253,9 @@ export interface LibraryGit {
   committed(): Map<string, string>;
   /** Refuses, in git's words, a commit nobody could be said to have made: git knows no name and address. Asked before a word is written. */
   requireIdentity(author?: { name: string; email: string }): void;
-  /** What is under way in the repository, which a commit beside it would come between, or that no branch is checked out; null when nothing is. */
+  /** Take away what a run of the engine's own left that ended; answers what to say of a lock that is there all the same, or null. With `look`, nothing is taken away. */
+  clear(look?: boolean): string | null;
+  /** What is under way in the repository, which a commit beside it would come between, or that no branch is checked out, and what puts older files back then; null when nothing is. */
   underWay(): string | null;
   /** Every entry of the last commit, or of the person's index, by the bytes of its path; `what` is its mode and its id. */
   entries(of: "commit" | "index"): { path: Buffer; what: string }[];
@@ -273,7 +276,8 @@ export interface LibraryGit {
    * the last commit has, is given them, as one left behind by it. `gone`, paths
    * of the last commit, are not in the one made, nor in the index any more:
    * nothing of them is touched on the disk. The first commit has no path that is
-   * `never`, staged or not: what is staged stays so. One of `files` that is in
+   * `never`, and what was staged of one is taken off the index, or the person's
+   * next commit would have it. One of `files` that is in
    * `contents` is committed as that says, and not as it is on the disk.
    */
   commit(message: string, files: readonly string[], { author, leaving }?: { author?: { name: string; email: string }; leaving?: readonly string[]; own?: readonly string[]; gone?: readonly Buffer[]; never?: (path: string) => boolean; contents?: ReadonlyMap<string, Buffer>; telling?: (message: string) => void }): string | null;
@@ -418,7 +422,7 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      throw new Error(`${lock} is there: another git is at work in this channel, or one ended before it took its lock away. Nothing was committed. When no git is at work there, take that file away, and run this again`, { cause: error });
+      throw new Error(`${heldBy(lock)}. Nothing was committed`, { cause: error });
     }
     return () => rmSync(lock, { force: true });
   }
@@ -455,16 +459,20 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
       const [what = "", ...path] = row.toString("utf-8").split("\t");
       return [path.join("\t").normalize("NFC"), what.split(" ")[2] ?? ""];
     })),
+    clear(look = false) {
+      if (!look) clearLeft();
+      return existsSync(`${index}.lock`) ? heldBy(`${index}.lock`) : null;
+    },
     requireIdentity(author) {
       for (const who of ["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"]) ask(dir, [...identityOf(author), ...OFF, ...hooks(dir, waitMs)], ["var", who], { waitMs });
     },
     underWay() {
       const there = (...names: string[]) => names.some((name) => existsSync(join(dir, ".git", name)));
-      if (there("rebase-merge", "rebase-apply")) return "a rebase is under way";
-      if (there("MERGE_HEAD")) return "a merge is under way";
-      if (there("CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer")) return "a cherry-pick or a revert is under way";
-      if (there("BISECT_LOG")) return "a bisect is under way";
-      return git(["symbolic-ref", "-q", "HEAD"], { well: [0, 1] }).status === 0 ? null : "no branch is checked out (a detached HEAD)";
+      const what = there(join("rebase-apply", "applying")) ? "a git am" : there("rebase-merge", "rebase-apply") ? "a rebase"
+        : there("MERGE_HEAD") ? "a merge" : there("REVERT_HEAD") ? "a revert" : there("CHERRY_PICK_HEAD", "sequencer") ? "a cherry-pick" : null;
+      if (what) return `${what} is under way, and to abort it`;
+      if (there("BISECT_LOG")) return "a bisect is under way, and each step of it";
+      return git(["symbolic-ref", "-q", "HEAD"], { well: [0, 1] }).status === 0 ? null : "no branch is checked out (a detached HEAD), and to switch to one from before";
     },
     entries: (of) => (of === "commit" && last() === null ? [] : listed(git(of === "commit" ? ["ls-tree", "-r", "-z", "HEAD"] : ["ls-files", "-z", "--stage"]).stdout)).map((row) => {
       const tab = row.indexOf(0x09);
@@ -494,14 +502,13 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
           ...said.map((file) => Buffer.from(`100644 ${line(["hash-object", "-w", "--no-filters", "--stdin"], { input: contents.get(file) ?? "" })}\t${file}\0`))]);
         const none = "0".repeat(head?.length ?? 40);
         const without = (some: readonly Buffer[]) => some.flatMap((path) => [Buffer.from(`0 ${none}\t`), path, Buffer.from([0])]);
-        const lines = Buffer.concat([put, ...without(gone)]);
-        // of the first commit alone, not of the person's index
         const apart = head ? [] : listed(git(["ls-files", "-z", "--cached"]).stdout).filter((path) => never(path.toString("utf-8")));
+        const lines = Buffer.concat([put, ...without([...gone, ...apart])]);
         // The commit's own index: the last commit's files, or what is staged for the first, and these.
         const more = { GIT_INDEX_FILE: own };
         if (!head) copyIndex(own);
         git(["read-tree", head ?? (existsSync(own) ? line(["write-tree"], { more, over }) : "--empty")], { more });
-        git(["update-index", "-z", "--add", "--index-info"], { input: Buffer.concat([lines, ...without(apart)]), more });
+        git(["update-index", "-z", "--add", "--index-info"], { input: lines, more });
         const tree = line(["write-tree"], { more });
         alsoStaged(next, lines, over);
         const staged = (file: string) => git(["ls-files", "-z", "--stage"], { more: { GIT_INDEX_FILE: file } }).stdout;

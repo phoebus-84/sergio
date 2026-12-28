@@ -44,8 +44,10 @@ contents of files. The `.gitignore` of a channel said nothing of them.
    A rule of theirs below that lets a place back in stands, and is said. With `--commit` the
    file is committed when nothing in it is changed but by the engine, on the disk or staged;
    line ends are git's to write. A rule of a person's that leaves out the work itself, a journal
-   or a cut, is said too. The first commit has none of what stays, also where a person had
-   staged it, which stays staged, and is said.
+   or a cut, is said too, and so is a rule of any folder's `.gitignore` that lets a place back
+   in. The first commit has none of what stays. What a person had staged of it is taken off the
+   index, so that their next commit has none either: the disk is as it was, and the run says
+   which. It is the one thing staged that does not stay so.
 4. **`vpr channel init <channel> --untrack-local` takes out of git what a channel already has of
    them**, in one commit of that and the rules, and leaves every file on the disk. Without
    `--everyone-told` it writes nothing: it lists the files and says what to tell. It refuses
@@ -68,8 +70,8 @@ it. Whoever pulls first loses the files that were shared, what undoes a change a
 are still in the commits before.
 
 **Nor from the past, on one's own disk.** git does not look after what it ignores. Whoever
-checks out a commit or a branch from before, and comes back, has these files deleted or
-overwritten, without a question, and what changed in them since is in no commit. The command
+checks out a commit or a branch from before and comes back, reverts that commit, or merges a
+branch that changed one of the files, has them deleted or overwritten, without a question, and what changed in them since is in no commit. The command
 says it before it commits: copy them out of the channel first.
 
 **The history is not rewritten.** What was shared before, conversations with Sergio included, is

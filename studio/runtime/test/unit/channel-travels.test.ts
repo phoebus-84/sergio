@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LOCAL_PLACES, localPlaceOf, TRAVELLING_EXAMPLE } from "@studio/contracts/src/travels.mjs";
@@ -106,7 +106,41 @@ describe("vpr channel init, of what stays on a machine", () => {
     expect(readFileSync(join(channel(), ".gitignore"), "utf-8")).toBe(`${with_}!.locks/\n.revisions/\n`);
   });
 
-  it("the first commit has none of them, staged before or let back in by a rule of a folder; and what is staged is said", () => {
+  const TALK = "series/one/episodes/two/journal/agent-session.jsonl";
+  it.each([
+    ["added with everything", () => { git("ada", "add", "-A"); }, "said"],
+    ["added, and changed since", () => { git("ada", "add", TALK); put(TALK, "said later"); }, "said later"],
+    ["added by force", () => { put(".gitignore", "*.jsonl\n!events.jsonl\n"); git("ada", "add", "-f", TALK, "series/one/journal/events.jsonl"); }, "said"],
+    ["to be added", () => { git("ada", "add", "-N", TALK); }, "said"],
+  ])("a conversation that was staged is in no commit after the first, the person's own next one included: %s", (_, stage, text) => {
+    git("ada", "init", "-q", "-b", "main");
+    put(TALK, "said");
+    put("series/one/journal/events.jsonl", "x");
+    stage();
+    const made = initChannelRepo(channel(), { commit: true, author: AUTHOR });
+    expect(made.warnings.join("\n")).toContain(`taken off the index, as it stays on this machine: ${TALK}. It is on the disk as it was`);
+    expect(git("ada", "ls-files", "--stage", "--", TALK)).toBe("");
+    put("notes.md", "work");
+    git("ada", "add", "-A");
+    git("ada", "commit", "-qm", "the person's own");
+    expect(git("ada", "log", "--all", "--format=", "--name-only")).toContain("series/one/journal/events.jsonl");
+    expect(git("ada", "log", "--all", "--format=", "--name-only")).not.toContain("agent-session");
+    expect(readFileSync(join(channel(), TALK), "utf-8")).toBe(text);
+  });
+
+  it("a conversation staged on a commit that is there is said, with a way off the index that works when it changed since", () => {
+    initChannelRepo(channel(), { commit: true, author: AUTHOR });
+    put(TALK, "said");
+    git("ada", "add", "-f", TALK);
+    put(TALK, "said later");
+    const { warnings } = initChannelRepo(channel(), { commit: true, author: AUTHOR });
+    expect(warnings).toEqual([expect.stringMatching(/The next commit you make has it.*git reset -- <file>/)]);
+    git("ada", "reset", "-q", "--", TALK);
+    expect(initChannelRepo(channel()).warnings).toEqual([]);
+    expect(readFileSync(join(channel(), TALK), "utf-8")).toBe("said later");
+  });
+
+  it("the first commit has none of them, staged before or let back in by a rule of a folder; and each such rule is said", () => {
     git("ada", "init", "-q", "-b", "main");
     const talk = "series/one/episodes/two/journal/agent-session.jsonl";
     for (const path of [talk, "series/one/.locks/a", "series/one/journal/events.jsonl"]) put(path, "x");
@@ -114,8 +148,8 @@ describe("vpr channel init, of what stays on a machine", () => {
     git("ada", "add", talk);
     const made = initChannelRepo(channel(), { commit: true, author: AUTHOR });
     expect(tracked().sort()).toEqual([".gitattributes", ".gitignore", "channel.json", "media.lock.jsonl", "series/one/.gitignore", "series/one/journal/events.jsonl"]);
-    expect(git("ada", "diff", "--cached", "--name-status").trim()).toBe(`A\t${talk}`);
-    expect(made.warnings).toEqual([expect.stringMatching(/^staged, and of what stays on one machine: .*agent-session\.jsonl\. The next commit you make has it.*git rm --cached/)]);
+    expect(git("ada", "diff", "--cached", "--name-status").trim()).toBe("");
+    expect(made.warnings).toEqual([expect.stringMatching(/^taken off the index/), expect.stringMatching(/^a rule of yours in series\/one\/\.gitignore lets back in what stays on this machine: \.locks\/, journal\/agent-session\.jsonl\. A git add takes it/)]);
     expect(git("ada", "log", "--all", "--format=", "--name-only")).not.toContain("agent-session");
   });
 
@@ -142,6 +176,25 @@ describe("vpr channel init, of what stays on a machine", () => {
     put(".gitignore", crlf);
     expect(initChannelRepo(channel()).added).toEqual([]);
     expect(readFileSync(join(channel(), ".gitignore"), "utf-8")).toBe(crlf);
+  });
+
+  it("asks of every folder that has rules, and says each that lets something back in, or a file one does by its own path", () => {
+    put("scenes/one/.gitignore", "!.requests/\n");
+    put("scenes/one/shots/two/.gitignore", "!.making/\n");
+    put("series/.gitignore", "notes/\n");
+    put("series/one/.gitignore", "!/episodes/two/.locks/\n");
+    put("series/one/episodes/two/.locks/a", "x");
+    expect(initChannelRepo(channel()).warnings).toEqual([
+      expect.stringMatching(/^a rule of yours in scenes\/one\/\.gitignore lets back in what stays on this machine: \.requests\/\./),
+      expect.stringMatching(/^a rule of yours in scenes\/one\/shots\/two\/\.gitignore lets back in what stays on this machine: \.making\/, \.requests\/\./),
+      expect.stringMatching(/^a rule of yours lets back in files that stay on this machine: series\/one\/episodes\/two\/\.locks\/a\./),
+    ]);
+  });
+
+  it("says once of a file git has already that it has it, and not that a rule lets it in", () => {
+    before();
+    put("series/one/.gitignore", "!/episodes/two/.locks/\n");
+    expect(initChannelRepo(channel()).warnings).toEqual([expect.stringMatching(/^git has 4 files/)]);
   });
 
   it("the lock names no media of those places, nor asks for any that an older one names", () => {
@@ -254,7 +307,7 @@ describe("vpr channel init --untrack-local", () => {
 
   it("says, before it commits, that this disk loses them too at an older commit, and that they are to be copied first", () => {
     before();
-    const says = /ON YOUR OWN DISK TOO: git deletes and overwrites these files without asking when you check out a commit or a branch from before this and come back.* copy them out of the channel first/;
+    const says = /ON YOUR OWN DISK TOO: git deletes and overwrites these files without asking when you check out a commit or a branch from before this and come back, when you revert that commit, and when you merge or pull a branch that changed one of them.* copy them out of the channel first/;
     expect(untrackLocal(channel(), { author: AUTHOR }).said).toMatch(says);
     const told: string[] = [];
     untrackLocal(channel(), { everyoneTold: true, author: AUTHOR, telling: (message) => told.push(message) });
@@ -270,22 +323,79 @@ describe("vpr channel init --untrack-local", () => {
     expect(LOCAL.filter((path) => existsSync(join(channel(), path)))).toEqual([]);
   });
 
+  /** Two branches that changed one file each its own way: ada is on main. */
+  const sides = () => {
+    git("ada", "checkout", "-q", "-b", "side", "HEAD");
+    put("channel.json", "side\n"); git("ada", "commit", "-qam", "side");
+    git("ada", "checkout", "-q", "main");
+    put("channel.json", "main\n"); git("ada", "commit", "-qam", "main");
+  };
+  it("clears the lock a run of the engine's own left that ended, though there is nothing more to take out; another's is said", () => {
+    before();
+    untrack();
+    const ended = spawnSync(process.execPath, ["-e", ""]).pid;
+    const [work, lock] = [join(channel(), ".git", `sergio-${ended}-aaaaaa`), join(channel(), ".git", "index.lock")];
+    mkdirSync(work);
+    writeFileSync(join(work, "lock"), "");
+    linkSync(join(work, "lock"), lock);
+    expect(untrackLocal(channel(), { author: AUTHOR }).warnings).toEqual([expect.stringMatching(/index\.lock is there/)]);
+    expect(existsSync(lock)).toBe(true); // a dry run writes nothing
+    expect(untrackLocal(channel(), { everyoneTold: true, author: AUTHOR }).warnings).toEqual([]);
+    expect([existsSync(lock), existsSync(work)]).toEqual([false, false]);
+    writeFileSync(lock, "");
+    expect(untrackLocal(channel(), { everyoneTold: true, author: AUTHOR }).warnings).toEqual([expect.stringMatching(/index\.lock is there: another git is at work.*When no git is at work there, take that file away/)]);
+    expect(existsSync(lock)).toBe(true);
+  });
+
+  it("THE LIMIT: a revert of that commit puts older content over newer", () => {
+    before();
+    untrack();
+    put(LOCAL[0] ?? "", "newer");
+    git("ada", "revert", "--no-edit", "HEAD");
+    expect(readFileSync(join(channel(), LOCAL[0] ?? ""), "utf-8")).toBe(`${LOCAL[0]}\n`);
+  });
+
+  it("THE LIMIT: and so does a merge of a branch that changed one of them", () => {
+    before();
+    git("ada", "checkout", "-q", "-b", "side");
+    put(LOCAL[0] ?? "", "side");
+    git("ada", "commit", "-qam", "side");
+    git("ada", "checkout", "-q", "main");
+    untrack();
+    put(LOCAL[0] ?? "", "newer");
+    expect(() => git("ada", "merge", "--no-edit", "side")).toThrow();
+    expect(readFileSync(join(channel(), LOCAL[0] ?? ""), "utf-8")).toBe("side");
+  });
+
   it.each([
-    ["no branch checked out", () => git("ada", "checkout", "-q", "--detach"), /^no branch is checked out/],
+    ["no branch checked out", () => git("ada", "checkout", "-q", "--detach"), /^no branch is checked out.*to switch to one from before/],
     ["a rebase", () => {
       git("ada", "checkout", "-q", "-b", "side", "HEAD");
       put("channel.json", "side\n"); git("ada", "commit", "-qam", "side");
       git("ada", "checkout", "-q", "main");
       put("channel.json", "main\n"); git("ada", "commit", "-qam", "main");
       expect(() => git("ada", "rebase", "side")).toThrow();
-    }, /^a rebase is under way/],
+    }, /^a rebase is under way, and to abort it/],
     ["a merge", () => {
       git("ada", "checkout", "-q", "-b", "side", "HEAD");
       put(LOCAL[0] ?? "", "side\n"); git("ada", "commit", "-qam", "side");
       git("ada", "checkout", "-q", "main");
       put(LOCAL[0] ?? "", "main\n"); git("ada", "commit", "-qam", "main");
       expect(() => git("ada", "merge", "side")).toThrow();
-    }, /^a merge is under way/],
+    }, /^a merge is under way, and to abort it/],
+    ["a cherry-pick", () => { sides(); expect(() => git("ada", "cherry-pick", "side")).toThrow(); }, /^a cherry-pick is under way, and to abort it/],
+    ["a revert", () => {
+      put("channel.json", "one\n"); git("ada", "commit", "-qam", "one");
+      put("channel.json", "two\n"); git("ada", "commit", "-qam", "two");
+      expect(() => git("ada", "revert", "--no-edit", "HEAD~1")).toThrow();
+    }, /^a revert is under way, and to abort it/],
+    ["a bisect", () => { git("ada", "bisect", "start"); }, /^a bisect is under way, and each step of it/],
+    ["mail being applied", () => {
+      sides();
+      const patch = join(root, "side.patch");
+      writeFileSync(patch, git("ada", "format-patch", "-1", "--stdout", "side"));
+      expect(() => git("ada", "am", patch)).toThrow();
+    }, /^a git am is under way, and to abort it/],
   ])("refuses with %s, and nothing is written", (_, make, says) => {
     before();
     make();

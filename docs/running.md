@@ -1975,7 +1975,9 @@ runs nothing the channel's own repository names: no hook, no filter, no signing.
 Your own filters (git-lfs, line endings) and your signing do not run in its one
 commit either: each file is in it as it is on the disk. Sign or amend it yourself if
 you want them. The first commit of a repository holds everything: what you have
-staged, as you staged it, and every file git does not ignore. Heavy media you have
+staged, as you staged it, and every file git does not ignore. What stays on your
+machine (below) is not in it: had you staged some, it is taken off the index, is on
+the disk as it was, and the run says which. Heavy media you have
 not staged stay out of it even where your own `.gitignore` does not name them, and
 the run says which: they stay files git does not know, so a `git clean` of yours
 would delete them. A later one holds only the files Sergio keeps there
@@ -2015,8 +2017,9 @@ them from the disk of whoever pulls that change:
    from each other as always.
 
 **On your own disk too:** from then on git does not look after these files. When you
-check out a commit or a branch from before, and come back, git deletes them or puts
-old content over them, without asking. What changed in them since is in no commit:
+check out a commit or a branch from before and come back, revert that commit, or merge
+or pull a branch that changed one of them, git deletes them or puts old content over
+them, without asking. What changed in them since is in no commit:
 copy them out of the channel before you go back that far. The command refuses
 while a rebase, a merge or the like is under way, and where no branch is checked out.
 
