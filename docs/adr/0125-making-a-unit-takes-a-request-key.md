@@ -71,8 +71,17 @@ the third left a film with two.
      was written with, and only while the folder at the place is the one that was made. A file that
      somebody wrote in meanwhile stays, and is in `details.left`. Where somebody's own folder is at the
      place, moved or made there, nothing in it is looked at or changed: it is `409 name-taken`, with
-     `details.left` too. The look and the taking away are one step in this process; another process that
-     writes between the two, a moment of microseconds, is not seen.
+     `details.left` too, and so is a unit whose place another's has by the time it is answered. The same
+     holds of a style's copies, by the template's bytes, and of its binding, by the words it was written
+     with; and a style is copied only into the folder that was made. The folder and the bytes are asked
+     for just before each file and each empty folder goes, after the library was looked at and with nothing waited for between:
+     no other request of this gateway comes in there. Another process can still come between the asking
+     and the taking of one of them, which is not seen. `vpr init`, which makes its episode file by file,
+     takes back its own two files by the same rule.
+
+     Where a rename failed and it cannot be told whether it was done, what was built is left as it is: if
+     the rename was not done, a hidden folder stays beside the place, whole. No answer and no listing
+     shows it, and a gateway that starts removes it once it is an hour old (`sweepUnfinished`).
 
      Where the disk does not say, it is `500 making-not-known`, with no `details.made`: look in the
      library first. The key is `kept` in all three: a person looks before asking again.

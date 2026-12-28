@@ -138,9 +138,12 @@ function setAside(root: string, target: StyleTarget, now: Date): string {
 /**
  * Apply a template (or the level above's style) to a channel, a series, a film
  * or a scene: copy it into the level's style/, record where it came from, and
- * pin it for every unit under the level that reads it.
+ * pin it for every unit under the level that reads it. Of a level
+ * that is being made: `first` is asked just before anything is written, and
+ * refuses by throwing; `bound` is told the words of the record, by which a maker
+ * that takes it all back knows its own.
  */
-export async function applyStyle(root: string, target: StyleTarget, input: ApplyInput, now = new Date(), { withItsLevel = false } = {}): Promise<ApplyResult> {
+export async function applyStyle(root: string, target: StyleTarget, input: ApplyInput, now = new Date(), { withItsLevel = false, first, bound: tell }: { withItsLevel?: boolean; first?: () => void; bound?: (text: string) => void } = {}): Promise<ApplyResult> {
   const t = normalTarget(target);
   // Of a level being made with it, it is how the level begins and no change of it: its history starts empty. Its maker says so, never a request.
   const inHistory = <T>(work: () => T) => (withItsLevel ? inOneGo(root, work) : changeStyle(root, t, work));
@@ -186,6 +189,7 @@ export async function applyStyle(root: string, target: StyleTarget, input: Apply
   ].join("\n");
   // In one go, and asked for whole before the old one is set aside: a level is never left with half a style, or with none.
   const replaced = await inHistory(() => {
+    first?.();
     styleWritePlace(root, targetDir(root, t), dir);
     const there = existsSync(dir);
     if (there && !input.replace) {
@@ -197,6 +201,7 @@ export async function applyStyle(root: string, target: StyleTarget, input: Apply
     for (const path of [...files, STYLE_BINDING]) placeAsked(join(dir, path), { here: true });
     const aside = there ? setAside(root, t, now) : null;
     for (const path of files) putCopy(join(source.dir, path), join(dir, path));
+    tell?.(bound);
     writeAtomically(join(dir, STYLE_BINDING), bound);
     return aside;
   });

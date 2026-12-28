@@ -134,6 +134,7 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
           }
           unnoted = { styleNotApplied: madeUnpinned(error, root, unitKeyOf(ref), request.log) };
         }
+        refuseAnothers(root, placed, undefined);
         await journalEdit(root, ref, { type: "unit-created", data: { kind: "episode", title: made.title, origin: originOf(request) } }, request.log, stepOf(request));
         const answer: EpisodeCreated = {
           kind: "episode", channel, series, episode: await listing.episodeSummary(root, channel, series, made.slug), createdFiles: made.createdFiles, ...unnoted,

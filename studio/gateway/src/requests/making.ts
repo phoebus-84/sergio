@@ -11,7 +11,7 @@
 
 import { join } from "node:path";
 import type { FastifyRequest } from "fastify";
-import { MadeUnfinished, MakingNotKnown, UnitCreationError, asFound, inLog, type BeforeWrite, type Placed } from "../workspace/create-units.js";
+import { MadeUnfinished, MakingNotKnown, UnitCreationError, asFound, inLog, refuseAnothers, type BeforeWrite, type Placed } from "../workspace/create-units.js";
 import { TakenBack } from "../workspace/made-style.js";
 import { workLeftNothing, workLeftSome, workStarts } from "./keys.js";
 
@@ -24,7 +24,10 @@ export interface JustMade extends Placed { root: string; createdFiles: readonly 
 /** Do what comes after a unit is made. What was taken back, or refused in words of its own, goes as it is; for anything else the disk is looked at. */
 export async function onceMade<T>({ root, createdFiles, ...placed }: JustMade, rest: () => Promise<T>): Promise<T> {
   try {
-    return await rest();
+    const done = await rest();
+    // Said to be made only while what has its place is what was made.
+    refuseAnothers(root, placed, undefined);
+    return done;
   } catch (error) {
     if (error instanceof TakenBack || error instanceof UnitCreationError || error instanceof MakingNotKnown) throw error;
     throw asFound(root, { ...placed, files: createdFiles.map((file) => join(root, file)) }, error)

@@ -29,6 +29,7 @@ vi.mock("@studio/style", async (importOriginal) => {
         mkdirSync(dirname(join(dir, file)), { recursive: true });
         copyFileSync(join(template, file), join(dir, file));
       }
+      args[4]?.bound?.("kind: StyleBinding\n");
       writeFileSync(join(dir, "style.yaml"), "kind: StyleBinding\n");
       during.apply(root, target);
       if (during.fault) throw during.fault;

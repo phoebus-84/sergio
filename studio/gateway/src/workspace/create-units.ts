@@ -199,7 +199,7 @@ function seriesHolder(root: string, channel: string, name: string): NameHolder |
 }
 
 /** Whether something is at a path; null where the disk does not say. */
-function isAt(target: string): boolean | null {
+export function isAt(target: string): boolean | null {
   try {
     lstatSync(target);
     return true;
@@ -329,6 +329,20 @@ function workspaceFiles(kind: "channel" | "series", title: string, description: 
 
 const isErrno = (error: unknown, code: string) => (error as NodeJS.ErrnoException)?.code === code;
 
+/** Whether the folder at a unit's place is the one that was made, where the disk tells one from another. */
+export const isStillIt = ({ dir, folder }: Pick<Placed, "dir" | "folder">): boolean => folder === null || folderAt(dir) === folder;
+
+/** Whether a file has the bytes it was written with: asked just before it is taken away, with nothing waited for between. One that cannot be read is not said to have them. */
+export function isAsWritten(file: string, wrote: string | Buffer | undefined): boolean {
+  if (wrote === undefined) return false;
+  try {
+    const stat = lstatSync(file);
+    return stat.isFile() && stat.size === Buffer.byteLength(wrote) && readFileSync(file).equals(Buffer.from(wrote));
+  } catch {
+    return false;
+  }
+}
+
 /** What this call wrote, in the order it wrote it, and how to take it back. */
 export class Written {
   readonly files: string[] = [];
@@ -367,17 +381,6 @@ export class Written {
     return true;
   }
 
-  /** Whether a file is as this call wrote it. One the disk does not let be read is not said to be. */
-  private isAsWritten(file: string): boolean {
-    try {
-      const wrote = this.wrote.get(file);
-      const stat = lstatSync(file);
-      return wrote !== undefined && stat.isFile() && stat.size === Buffer.byteLength(wrote) && readFileSync(file, "utf-8") === wrote;
-    } catch {
-      return false;
-    }
-  }
-
   /**
    * Remove this call's files, then its folders, deepest first, each only when
    * empty, and only while they are this call's: a file that has the bytes it
@@ -403,15 +406,16 @@ export class Written {
     if (this.files.length + this.folders.length === 0) return [];
     await inOneGo(this.root, () => {
       stayed.clear();
-      if (this.place && this.place.folder !== null && folderAt(this.place.dir) !== this.place.folder) {
-        if (isAt(this.place.dir) !== false) stays(this.place.dir);
-        return;
-      }
+      const { place } = this;
+      /** Somebody else's own has the unit's place: asked before each is taken, of a place that is there still. */
+      const isAnothers = () => place !== null && isAt(place.dir) !== false && !isStillIt(place);
       for (const file of [...this.files].reverse()) {
         if (isAt(file) === false) continue;
-        if (!this.isAsWritten(file) || !take(() => takeAway(file, { own: "journal", quiet: true }))) stays(file);
+        if (isAnothers()) return void stays(place!.dir);
+        if (!isAsWritten(file, this.wrote.get(file)) || !take(() => takeAway(file, { own: "journal", quiet: true }))) stays(file);
       }
       for (const dir of [...this.around, ...this.folders].sort((a, b) => b.length - a.length)) {
+        if (isAnothers()) return void stays(place!.dir);
         if (!take(() => takeFolder(dir, { empty: true })) && !this.around.includes(dir)) stays(dir);
       }
     }).catch((error: unknown) => {
