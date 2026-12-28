@@ -50,6 +50,9 @@ vi.mock("../src/rpc/client.js", () => ({
 
 import { PiRpcClient } from "../src/rpc/client.js";
 
+/** Said without a Pi: these count the ones started, and what each is asked. */
+const askModels = async () => ({ models: [{ id: "local/tiny", label: "Tiny", isDefault: true, takesEffort: false, efforts: [] }] });
+
 // ── Tests ───────────────────────────────────────────────────────────────────
 
 describe("PiProcessManager", () => {
@@ -63,13 +66,13 @@ describe("PiProcessManager", () => {
       idleTimeoutMs: 500,
       maxProcesses: 2,
       evictionScanMs: 200,
-      versionOf: () => "0.84.2",
+      askModels, versionOf: () => "0.84.2",
     }) };
   }
 
   it("hands each Pi session the gateway's address and token", async () => {
     const gateway = { url: "http://127.0.0.1:5198", token: "live-token" };
-    const mgr = new PiProcessManager({ libraryRoot: "/tmp/test-library", bus: new EventBus(), gateway, versionOf: () => "0.84.2" });
+    const mgr = new PiProcessManager({ libraryRoot: "/tmp/test-library", bus: new EventBus(), gateway, askModels, versionOf: () => "0.84.2" });
     await mgr.session("ch1/series1/ep1");
     expect(vi.mocked(PiRpcClient).mock.calls[0]![0]).toMatchObject({ gateway });
   });
@@ -167,7 +170,7 @@ describe("PiProcessManager", () => {
     const bus = new EventBus();
     const published: GatewayEvent[] = [];
     bus.subscribe({ send: (e) => { if (e.channel === "pi" && !["state-changed", "session-created"].includes(e.type)) published.push(e); }, close: () => {}, isAlive: () => true });
-    const mgr = new PiProcessManager({ libraryRoot: "/tmp/test-library", bus, versionOf: () => "0.84.2" });
+    const mgr = new PiProcessManager({ libraryRoot: "/tmp/test-library", bus, askModels, versionOf: () => "0.84.2" });
     const handle = await mgr.session("ch1/series1/ep1");
     const client = vi.mocked(PiRpcClient).mock.results.at(-1)!.value;
     const pi = (event: Record<string, unknown>) => {
@@ -187,7 +190,7 @@ describe("PiProcessManager", () => {
       request: vi.fn(async () => { throw new Error("Pi process exited (code=1, signal=null): No models available."); }),
       currentState: "connected", processPid: 1,
     })) as any);
-    const mgr = new PiProcessManager({ libraryRoot: "/tmp/test-library", bus: new EventBus(), versionOf: () => "0.84.2" });
+    const mgr = new PiProcessManager({ libraryRoot: "/tmp/test-library", bus: new EventBus(), askModels, versionOf: () => "0.84.2" });
     await expect(mgr.session("ch1/series1/ep2")).rejects.toThrow(/^Pi did not start: .*No models available\./);
     expect(mgr.activeSessions).toBe(0);
 
@@ -197,7 +200,7 @@ describe("PiProcessManager", () => {
       request: vi.fn(async () => { throw new Error("RPC request rpc-1 timed out after 30000ms"); }),
       currentState: "connected", processPid: 1, lastStderr: "Loading extension: waiting for a confirmation",
     })) as any);
-    const silent = new PiProcessManager({ libraryRoot: "/tmp/test-library", bus: new EventBus(), versionOf: () => "0.84.2" });
+    const silent = new PiProcessManager({ libraryRoot: "/tmp/test-library", bus: new EventBus(), askModels, versionOf: () => "0.84.2" });
     await expect(silent.session("ch1/series1/ep3")).rejects.toThrow("Pi did not start: RPC request rpc-1 timed out after 30000ms; Pi said last on stderr: Loading extension: waiting for a confirmation");
   });
 
@@ -304,7 +307,7 @@ describe("PiProcessManager", () => {
     const bus = new EventBus();
     const lines: string[] = [];
     bus.subscribe({ send: (e) => { if (e.type === "pi-stderr") lines.push(String(e.data.line)); }, close: () => {}, isAlive: () => true });
-    const mgr = new PiProcessManager({ libraryRoot: "/tmp/test-library", bus, versionOf: () => "0.84.2" });
+    const mgr = new PiProcessManager({ libraryRoot: "/tmp/test-library", bus, askModels, versionOf: () => "0.84.2" });
     await mgr.session("ch1/series1/ep1");
     const client = vi.mocked(PiRpcClient).mock.results.at(-1)!.value;
     client._emit("ui-request", { id: "n1", method: "notify", message: "No gateway token found", notifyType: "warning", dialog: false });

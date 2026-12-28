@@ -12,6 +12,7 @@ import { spawn } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
 import * as path from "node:path";
 import { fileInput, regularFile } from "@av/media-input";
+import { ffmpegOf, ffprobeOf } from "@av/media-input/programs";
 import { guardPath, writePlace } from "./trust-guards.js";
 import { jsonText, putInUnit, withStaging } from "./unit-writes.js";
 
@@ -91,7 +92,7 @@ async function run(binary: string, args: string[], signal?: AbortSignal): Promis
 }
 
 async function probe(filePath: string, signal?: AbortSignal): Promise<{ durationSeconds: number; fileSize: number }> {
-  const result = await run("ffprobe", [
+  const result = await run(ffprobeOf(), [
     "-v", "error",
     "-show_entries", "format=duration,size",
     "-of", "json",
@@ -113,7 +114,7 @@ interface LoudnessMeasurement {
 }
 
 async function measureLoudness(filePath: string, signal?: AbortSignal): Promise<LoudnessMeasurement> {
-  const result = await run("ffmpeg", [
+  const result = await run(ffmpegOf(), [
     "-hide_banner", ...fileInput(filePath),
     "-af", "loudnorm=I=-14:TP=-1.2:LRA=11:print_format=json",
     "-f", "null", "-",
@@ -196,12 +197,12 @@ export async function composeMultitrackVideo(options: {
     mixArgs.push("-c:a", "pcm_s24le", "-ar", "48000", mixPath);
 
     let loudness: LoudnessMeasurement | undefined;
-    await run("ffmpeg", mixArgs, options.signal);
+    await run(ffmpegOf(), mixArgs, options.signal);
     let finalAudioPath = mixPath;
     let correctionDb = 0;
     if (audioCues.length > 0) {
       loudness = await measureLoudness(mixPath, options.signal);
-      await run("ffmpeg", [
+      await run(ffmpegOf(), [
         "-y", "-i", mixPath,
         "-af", `loudnorm=I=-14:TP=-1.2:LRA=11:measured_I=${loudness.input_i}:measured_TP=${loudness.input_tp}:measured_LRA=${loudness.input_lra}:measured_thresh=${loudness.input_thresh}:offset=${loudness.target_offset}:linear=true`,
         "-c:a", "pcm_s24le", "-ar", "48000", normalizedPath,
@@ -225,7 +226,7 @@ export async function composeMultitrackVideo(options: {
       "-movflags", "+faststart",
       madePath,
     );
-    await run("ffmpeg", finalArgs, options.signal);
+    await run(ffmpegOf(), finalArgs, options.signal);
 
     const media = await probe(madePath, options.signal);
     const measuredOutput = audioCues.length > 0 ? await measureLoudness(madePath, options.signal) : undefined;

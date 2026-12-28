@@ -28,6 +28,7 @@
 // times no words: the take is aligned afterwards like any other.
 // ---------------------------------------------------------------------------
 
+import { ffmpegOf } from "@av/media-input/programs";
 import { shownAddress } from "@av/start-environment";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -234,7 +235,7 @@ async function flacToWav(flac: Buffer, canonical = false, signal?: AbortSignal):
     const output = join(work, "speech.wav");
     writeFileSync(input, flac);
     const { status, stderr } = await new Promise<{ status: number | null; stderr: string }>((resolve) => {
-      const child = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", input, "-map_metadata", "-1", ...(canonical ? ["-ar", "24000", "-ac", "1"] : []), "-c:a", "pcm_s16le", output], { stdio: ["ignore", "ignore", "pipe"], windowsHide: true, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000) });
+      const child = spawn(ffmpegOf(), ["-hide_banner", "-loglevel", "error", "-y", "-i", input, "-map_metadata", "-1", ...(canonical ? ["-ar", "24000", "-ac", "1"] : []), "-c:a", "pcm_s16le", output], { stdio: ["ignore", "ignore", "pipe"], windowsHide: true, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000) });
       let err = "";
       child.stderr.on("data", (chunk: Buffer) => { err += chunk.toString("utf-8"); });
       child.on("error", (e) => resolve({ status: null, stderr: e.message }));

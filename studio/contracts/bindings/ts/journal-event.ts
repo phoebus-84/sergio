@@ -12,7 +12,7 @@ export interface EpisodeRef {
 
 export type Actor = "pi" | "gateway" | "runtime" | "human" | "system";
 
-export type EventType = "stage-leased" | "stage-started" | "stage-completed" | "stage-failed" | "stage-released" | "stage-retry-granted" | "attempt-recorded" | "approval-granted" | "approval-requested" | "approval-rejected" | "comment-added" | "artifact-written" | "staleness-marked" | "take-selected" | "spend-reserved" | "spend-settled" | "spend-released" | "spend-carried" | "supersession-recorded" | "deliverable-current-changed" | "cut-changed" | "file-changed" | "manifest-changed" | "unit-created" | "tool-run" | "tool-run-started" | "result-chosen" | "step-undone" | "step-dropped" | "turn-unrecorded" | "space-freed" | "pairing-made" | "episode.created" | "episode.status_changed" | "stage.started" | "stage.completed" | "stage.failed" | "artifact.created" | "artifact.updated" | "budget.updated" | "review.created" | "review.resolved" | "settings.changed" | "snapshot.created";
+export type EventType = "stage-leased" | "stage-started" | "stage-completed" | "stage-failed" | "stage-released" | "stage-retry-granted" | "attempt-recorded" | "approval-granted" | "approval-requested" | "approval-rejected" | "comment-added" | "artifact-written" | "staleness-marked" | "take-selected" | "spend-reserved" | "spend-settled" | "spend-released" | "spend-carried" | "supersession-recorded" | "deliverable-current-changed" | "cut-changed" | "file-changed" | "manifest-changed" | "unit-created" | "tool-run" | "tool-run-started" | "result-chosen" | "step-undone" | "step-dropped" | "step-finished" | "turn-unrecorded" | "space-freed" | "pairing-made" | "episode.created" | "episode.status_changed" | "stage.started" | "stage.completed" | "stage.failed" | "artifact.created" | "artifact.updated" | "budget.updated" | "review.created" | "review.resolved" | "settings.changed" | "snapshot.created";
 
 export type EventData = Record<string, unknown>;
 
@@ -42,7 +42,7 @@ export interface CutChangedData {
 }
 
 export interface FileChangedData {
-  /** `kept` (ADR-0106): a content a run made for the file, one of several results, was put among its kept versions and not in place: no file changed, and `revision` is the content's. */
+  /** `kept` (ADR-0106): a content a run made for the file, one of several results, was put among its kept versions and not in place: no file changed, and `revision` is the content's. Or what somebody had changed of a take's file, kept before its stage is performed again: `previous` is then the id it is kept under. */
   change: "created" | "written" | "uploaded" | "moved" | "deleted" | "restored" | "kept";
   /** The file or folder changed; for a move, where it was. */
   path: string;
@@ -208,6 +208,13 @@ export interface StepDroppedData {
   /** Who dropped it, or asked for the step that made it go. */
   origin: Origin;
   /** The `correlationId` of the step dropped; the name of its record when that could not be read. */
+  step: string;
+}
+
+export interface StepFinishedData {
+  /** Who finished it. */
+  origin: Origin;
+  /** The `correlationId` of the step finished, and this line's. */
   step: string;
 }
 

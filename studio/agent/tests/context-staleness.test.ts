@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gatherContext } from "../src/context.js";
 
-const GATEWAY = "http://127.0.0.1:5198";
+const GATEWAY = "http://gateway.test";
 let library: string;
 let asked: string[];
 

@@ -36,7 +36,7 @@ curl -fsSL https://raw.githubusercontent.com/phoebus-84/sergio/main/install.sh |
 
 To read it first, download it (`… -o install.sh`), read it, then
 `sh install.sh`. It needs `git` and [mise](https://mise.jdx.dev) (or Node 22+,
-Bun 1.2 and, for local speech, Python 3.12), and it:
+Bun 1.5 and, for local speech, Python 3.12), and it:
 
 1. clones Sergio into `~/sergio` at the **newest release** (`--dir=`,
    `--ref=vX.Y.Z` for another release);
@@ -116,14 +116,41 @@ a person working on Sergio needs.
 | Tool | Needed for | Notes |
 |---|---|---|
 | Node ≥ 22 | everything | |
-| Bun | dependency installation | the workspace lockfile is a `bun.lock` |
-| FFmpeg + ffprobe | `video.compose`, `media.probe`, `graphics.animate` | `brew install ffmpeg` |
+| Bun | dependency installation | the workspace lockfile is a `bun.lock`; the release `package.json` names, which `mise install` brings ([when it moves](#when-the-bun-version-moves)) |
+| FFmpeg + ffprobe | `video.compose`, `media.probe`, `graphics.animate` | `brew install ffmpeg`; see [which FFmpeg](#which-ffmpeg) |
 | Headless Chrome | `video.compose` (Remotion renders in it) | nothing to install: the first render downloads `chrome-headless-shell` into the engine (`packages/remotion-composer/node_modules/.remotion`; `~/.cache/sergio/browser` where the engine cannot be written, or the folder `SERGIO_BROWSER_DIR` names), and `npm run browser --workspace @av/remotion-composer` does so beforehand; a browser in a studio or library folder is not used. `bun run doctor` says whether it is there |
 | A Chrome for music | `pva_music_render`, `pva_music_check` (Strudel is rendered in it, ADR-0053) | nothing to install once a video has been rendered, or the engine's Chrome downloaded as above: that one is used. Before that, any Chrome or Chromium on the machine, or the one `STRUDEL_CHROME_PATH` names; `bun run doctor` shows which under `music` |
 | ImageMagick | vector animation in the agent | `brew install imagemagick` |
 | Python 3.12 | `packages/voice` (local speech) | MLX on Apple Silicon; PyTorch for CPU/CUDA/ROCm — see [portable backends](reference/voice/docs/backends.md) |
 | A picture and text model | finding media by what they show (ADR-0087) | `sergio meaning install`, about 800 MB with ONNX Runtime, never fetched otherwise; without it media are found by their words. `bun run doctor` shows it under `meaning` |
 | Blender 4.2–4.x or 5.2.x LTS | `scene.create`, `scene.render` | 5.2.1 live tested; bundled Python; set `BLENDER_BIN` if needed |
+
+### Which FFmpeg
+
+The engine is tested with FFmpeg 9: the build `packages/render-worker/engine.env`
+names, which the test runner and the render engines install. An older one works
+for most of it. Before FFmpeg 7, audio edits (`pva_edit_audio`) and long
+extensions cannot be made, and the tests of them fail, each saying so. `bun run
+doctor` says which FFmpeg and FFprobe the engine holds, with a `!` when one is
+older than the tested one.
+
+Every part of the engine finds them in one way: the program `FFMPEG_PATH` names,
+else the one `FFMPEG_BIN` does, else `QA_FFMPEG`, else `ffmpeg` on the PATH; for
+FFprobe `FFPROBE_PATH`, `FFPROBE_BIN`, `QA_FFPROBE`, then `ffprobe` on the PATH.
+An empty variable is not set. Use the first name of each; the others are kept
+for who has set them. Give the whole path, or the bare name of a program on the
+PATH: a relative one (`./ffmpeg`, `bin/ffmpeg`) is refused, before anything is
+paid, since each program is started in a folder of its own. Set both, to
+programs of one build, in the environment and not in a `.env`:
+
+```bash
+export FFMPEG_PATH="$HOME/ffmpeg-9/bin/ffmpeg" FFPROBE_PATH="$HOME/ffmpeg-9/bin/ffprobe"
+```
+
+Two parts do not read them yet and look on the PATH alone: what reads footage
+and renders a cut (`pva_render_cut`, a film's footage and its proxies), and the
+gateway, with what it measures and draws for the browser. Until they do, keep
+the same FFmpeg on the PATH too.
 
 Credentials are environment-only (ADR-0030) — never committed:
 
@@ -276,7 +303,7 @@ The agent's own operating skill (`pva-executive-producer`) ships inside
 ## Verifying
 
 ```bash
-bun run check     # paths + boundaries + typecheck + tests
+bun run check     # paths, boundaries, integrations, contracts, pipelines, docs, types and tests
 ```
 
 Two of those checks exist to stop specific past failures returning:
@@ -288,6 +315,27 @@ Two of those checks exist to stop specific past failures returning:
 - **`check:boundaries`** — `packages/*` may not depend on `studio/*`. A package
   that imports the studio's contracts is not a reusable tool any more.
 
+## When the Bun version moves
+
+An update of Sergio can name a newer Bun. The person key needs a newer Bun, so
+the repository now names Bun 1.5.0.
+
+- **You use the packaged engine:** nothing to do. It carries its own Node and
+  needs no Bun.
+- **You installed with `install.sh`:** `sergio update` brings it where Bun comes
+  from mise. Without mise, put that release on your machine yourself:
+  `curl -fsSL https://bun.sh/install | bash -s "bun-v1.5.0"` (`bun upgrade`
+  brings the newest one instead, which Sergio's checks may not have run on).
+- **You work on the code:** run `mise install` in the checkout, or the same line
+  as above without mise. `bun --version` says which you have.
+- **You have a render engine** (a machine that renders for another over SSH):
+  run its `packages/render-worker/setup.sh` again. Until then it still renders,
+  and each render warns that its Bun is not the one `engine.env` pins.
+- **You rent machines from a prepared image:** the image was made with the
+  earlier Bun, so each start updates the engine first, 3 to 4 minutes more,
+  until `sergio machines build-image` makes a new one
+  ([prepared images](running.md#rented-machines-and-default-executors)).
+
 ## Troubleshooting
 
 **`Cannot resolve @studio/runtime`** — run `bun install` at the repository
@@ -297,4 +345,5 @@ root, not inside a module.
 `doctor` prints which binary or variable. Nothing is substituted automatically.
 
 **Tests fail with `spawn magick ENOENT` or ffmpeg errors** — install the system
-tools above. These are genuine environment gaps, not code failures.
+tools above. These are genuine environment gaps, not code failures. A test that
+needs a newer FFmpeg than the machine's [says so](#which-ffmpeg).

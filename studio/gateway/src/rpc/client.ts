@@ -8,6 +8,7 @@
 
 import { holdStartFolder, ownWord } from "./start-folder.js";
 import { ChildProcess, spawn } from "node:child_process";
+import { hearPipes } from "../lib/pipes.js";
 import { EventEmitter } from "node:events";
 import { OPERATOR_KEY_ENV, HEADLESS_ENV } from "@studio/contracts/src/operator-key.mjs";
 import { MAX_LINE_BYTES, readLines } from "./lines.js";
@@ -73,6 +74,8 @@ export interface RpcClientOptions {
   env?: NodeJS.ProcessEnv;
   /** The gateway that starts Pi: its address and token, handed to Pi (see piSpawnEnv). */
   gateway?: AgentGateway;
+  /** The unit Pi works on, whose events alone its extension acts on (see piSpawnEnv). */
+  unit?: string;
 }
 
 /** Where an agent the gateway starts reaches it, and the token it may use. */
@@ -99,8 +102,11 @@ export type RpcState =
  * would otherwise hand that same pointer to every Pi session, and Pi holds
  * only the agent token.
  */
-export function piSpawnEnv(env: NodeJS.ProcessEnv = process.env, gateway?: AgentGateway): NodeJS.ProcessEnv {
+export function piSpawnEnv(env: NodeJS.ProcessEnv = process.env, gateway?: AgentGateway, unit?: string): NodeJS.ProcessEnv {
   const { [OPERATOR_KEY_ENV]: _operatorKeyFile, ...rest } = env;
+  // Another agent's, when this gateway was started from one.
+  delete rest.AVG_AGENT_UNIT;
+  delete rest.AVG_GATEWAY_EVENTS;
   // Headless (avg-qr4.3 final review, I4): Pi's bash tool runs `vpr` as the
   // operator's own user, and the CLI's default key path made that shell the
   // operator by accident. With this set, `resolveCliCredential` answers
@@ -114,6 +120,16 @@ export function piSpawnEnv(env: NodeJS.ProcessEnv = process.env, gateway?: Agent
     // folder or in the library finds no .gateway-token there, and a .env may
     // hold an old one. The environment comes before any file the agent reads.
     ...(gateway ? { AVG_GATEWAY_URL: gateway.url, AVG_GATEWAY_TOKEN: gateway.token } : {}),
+    // Only a Pi given its unit listens to the gateway's events. Claude Code and
+    // Codex are woken by the gateway itself, and the MCP server each starts runs
+    // the same extension: listening too, it would put a review to its agent again,
+    // and those of other units.
+    //
+    // Every Pi hears one stream, where a person's review of any unit is: without
+    // its own unit each would start a turn, which is paid, for each review. The
+    // folder Pi starts in does not say it: a project may be a link to another
+    // disk.
+    ...(unit ? { AVG_AGENT_UNIT: unit } : { AVG_GATEWAY_EVENTS: "off" }),
   };
 }
 
@@ -187,12 +203,16 @@ export class PiRpcClient extends EventEmitter {
   private reqCounter = 0;
   private stderrBuf: string[] = [];
   private lastStderrLine: string | null = null;
+  /** Why Pi is gone, once it is. */
+  private ended: string | null = null;
   private readonly gateway: AgentGateway | undefined;
+  private readonly unit: string | undefined;
   private readonly env: NodeJS.ProcessEnv;
 
   constructor(options: RpcClientOptions = {}) {
     super();
     this.gateway = options.gateway;
+    this.unit = options.unit;
     this.env = options.env ?? process.env;
     this.piCmd = options.piCommand ?? "pi";
     this.piArgs = options.piArgs ?? [];
@@ -207,19 +227,24 @@ export class PiRpcClient extends EventEmitter {
     if (this.state === "connected") return;
     holdStartFolder("Pi", this.cwd);
     this.setState("starting");
+    this.ended = null;
 
     return new Promise<void>((resolveCb, rejectCb) => {
       const p = spawn(this.piCmd, this.piArgs, {
         cwd: this.cwd,
         stdio: ["pipe", "pipe", "pipe"],
         // Not a bare `{ ...process.env }` (avg-qr4.3): see `piSpawnEnv`.
-        env: piSpawnEnv(this.env, this.gateway),
+        env: piSpawnEnv(this.env, this.gateway, this.unit),
         windowsHide: true,
       });
 
+      hearPipes(p);
       p.on("error", (err) => {
+        const why = `Failed to start Pi process: ${err.message}`;
+        rejectCb(new Error(why));
+        // connect() resolved before the system said so: what was asked meanwhile is told.
+        if (p.pid === undefined) this.refuseWaiting(why);
         this.setState("disconnected");
-        rejectCb(new Error(`Failed to start Pi process: ${err.message}`));
       });
 
       // Gone once its output has been read to the end ("close"), so what it
@@ -320,7 +345,7 @@ export class PiRpcClient extends EventEmitter {
    * followed at once by its turn's first events).
    */
   async request(command: PiCommand, timeoutMs?: number, onAnswer?: (response: PiResponse) => void): Promise<unknown> {
-    if (this.state !== "connected") throw new RpcDisconnectedError();
+    if (this.state !== "connected") throw new RpcDisconnectedError(this.ended ?? undefined);
 
     const id = this.nextId();
     const timeout = timeoutMs ?? this.defaultTimeoutMs;
@@ -335,20 +360,10 @@ export class PiRpcClient extends EventEmitter {
 
       this.pending.set(id, { command: command.type, resolve: resolveCb, reject: rejectCb, timer, ...(onAnswer ? { onAnswer } : {}) });
 
-      if (!this.proc?.stdin?.writable) {
-        clearTimeout(timer);
-        this.pending.delete(id);
-        rejectCb(new RpcDisconnectedError("Pi stdin not writable"));
-        return;
-      }
-
-      this.proc.stdin.write(JSON.stringify({ ...command, id }) + "\n", (err) => {
-        if (err) {
-          clearTimeout(timer);
-          this.pending.delete(id);
-          rejectCb(new Error(`Failed to write RPC request: ${err.message}`));
-        }
-      });
+      // A Pi that reads no more is ending: its end refuses what waits, with
+      // what it said last. One that goes on without reading is given up at
+      // the request's own time.
+      if (this.proc?.stdin?.writable) this.proc.stdin.write(JSON.stringify({ ...command, id }) + "\n");
     });
   }
 
@@ -401,19 +416,23 @@ export class PiRpcClient extends EventEmitter {
     }
   }
 
+  /** Pi is gone: why is told to what waits for it, and to what is asked later. */
+  private refuseWaiting(why: string): void {
+    this.ended ??= why;
+    for (const [, pen] of this.pending) {
+      clearTimeout(pen.timer);
+      pen.reject(new RpcDisconnectedError(this.ended));
+    }
+    this.pending.clear();
+  }
+
   private onDisconnect(code: number | null, signal: NodeJS.Signals | null): void {
     const wasConnected = this.state === "connected";
     this.setState("disconnected");
     // What Pi last said on stderr is why it stopped, as often as not ("No
     // models available"): it goes with the refusal of what was waiting.
     const last = this.stderrBuf.at(-1);
-    const said = last ? `: ${last}` : "";
-
-    for (const [, pen] of this.pending) {
-      clearTimeout(pen.timer);
-      pen.reject(new RpcDisconnectedError(`Pi process exited (code=${code}, signal=${signal})${said}`));
-    }
-    this.pending.clear();
+    this.refuseWaiting(`Pi process exited (code=${code}, signal=${signal})${last ? `: ${last}` : ""}`);
 
     if (this.parser) {
       this.parser.close();

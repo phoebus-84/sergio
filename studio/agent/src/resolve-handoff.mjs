@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /** Offline studio-to-editor preflight. Live Resolve control stays in upstream MCP. */
 import { fileInput } from "@av/media-input";
+import { ffprobeOf } from "@av/media-input/programs";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { readFile, realpath, stat, mkdir, writeFile, link, rm } from "node:fs/promises";
@@ -42,7 +43,7 @@ async function checksum(path, signal) {
   return hash.digest("hex");
 }
 export async function probeResolveMedia(path, { signal } = {}) {
-  const { stdout } = await exec(process.env.FFPROBE_BIN || "ffprobe", [
+  const { stdout } = await exec(ffprobeOf(), [
     "-v", "error", "-show_streams", "-show_format", "-of", "json", ...fileInput(path),
   ], { timeout: 30_000, maxBuffer: 1024 * 1024, signal });
   return JSON.parse(stdout);
@@ -206,7 +207,7 @@ export async function buildResolveHandoff(manifest, { mediaRoot, probeMedia = pr
 async function main() {
   const args = process.argv.slice(2), values = {};
   if (args.length === 1 && args[0] === "--help") {
-    console.log("Usage: node studio/agent/src/resolve-handoff.mjs --manifest <json> --media-root <directory> [--out <new-json>]\nOffline preflight only; requires ffprobe (or FFPROBE_BIN). Does not control Resolve.");
+    console.log("Usage: node studio/agent/src/resolve-handoff.mjs --manifest <json> --media-root <directory> [--out <new-json>]\nOffline preflight only; requires ffprobe (on PATH, or named in FFPROBE_PATH). Does not control Resolve.");
     return;
   }
   for (let i = 0; i < args.length; i += 2) {

@@ -7,6 +7,7 @@
 // ---------------------------------------------------------------------------
 
 import { fileInput } from "@av/media-input";
+import { ffmpegOf } from "@av/media-input/programs";
 import { spawn } from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
@@ -162,7 +163,7 @@ export async function composeVideo(
 
   args.push("-y", options.output);
 
-  const ffmpegBin = options.ffmpegPath ?? "ffmpeg";
+  const ffmpegBin = ffmpegOf({ ffmpeg: options.ffmpegPath });
   const cmd = [ffmpegBin, ...args.map((a) => `'${a}'`)].join(" ");
   console.log("Composing:", cmd.substring(0, 200) + "...");
 

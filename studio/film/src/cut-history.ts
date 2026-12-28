@@ -34,7 +34,7 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { engineFolderSync, makeEngineFolderSync } from "@studio/contracts/src/engine-folder-now.mjs";
 import { askTheDoors, lookedAt } from "@studio/contracts/src/doors.mjs";
@@ -43,9 +43,10 @@ import { movingIn } from "@studio/contracts/src/move-at-once.mjs";
 import { EngineFolderRefused } from "@studio/contracts/src/engine-folder.mjs";
 import { CUT_HISTORY_DIR as HISTORY } from "@studio/contracts/src/engine-records.mjs";
 import { hasCutErrors, validateCutTimeline, type CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
+import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 import { writeAtomically } from "./authoring.js";
 import type { CutRecord } from "./cut-record.js";
-import { unitDir, unitLabel, type UnitRef } from "./units.js";
+import { cutUnitDir, unitLabel, type UnitRef } from "./units.js";
 
 /** Where a unit keeps its cut's history: in the engine's own folder for the cut, beside the pieces of its renders. */
 export const CUT_HISTORY_DIR: readonly string[] = HISTORY.split("/");
@@ -160,7 +161,7 @@ const isStep = (step: unknown): step is Step => {
 /** The history's folder when it is there, a folder of its own; null when there is none, or a link stands at one of its names. */
 function folder(root: string, ref: UnitRef): string | null {
   try {
-    return engineFolderSync(unitDir(root, ref), ...CUT_HISTORY_DIR);
+    return engineFolderSync(cutUnitDir(root, ref), ...CUT_HISTORY_DIR);
   } catch {
     return null;
   }
@@ -182,7 +183,7 @@ function readIndex(dir: string | null): Read {
   const unreadable = { index: empty(), damaged: "the list of its steps cannot be read, so none of those made until now can be taken" };
   let text: string;
   try {
-    text = readFileSync(join(dir, INDEX), "utf-8");
+    text = readRegularFileSync(join(dir, INDEX)).toString("utf-8");
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT" ? { index: empty(), damaged: null } : unreadable;
   }
@@ -207,7 +208,7 @@ function readIndex(dir: string | null): Read {
 function readState(dir: string, kept: Kept): CutTimeline | null {
   let bytes: Buffer;
   try {
-    bytes = readFileSync(join(dir, `${kept.state}.json`));
+    bytes = readRegularFileSync(join(dir, `${kept.state}.json`));
   } catch {
     return null;
   }
@@ -277,7 +278,7 @@ export const isAgentsToTake = (way: "undo" | "redo", step: StepMaker): boolean =
 // In the engine's own name, `cut-history`, and nowhere else in this package.
 
 const OWN = "cut-history";
-const historyFolder = (root: string, ref: UnitRef): string => makeEngineFolderSync(unitDir(root, ref), ...CUT_HISTORY_DIR);
+const historyFolder = (root: string, ref: UnitRef): string => makeEngineFolderSync(cutUnitDir(root, ref), ...CUT_HISTORY_DIR);
 const putState = (dir: string, state: number, text: string): void => writeAtomically(join(dir, `${state}.json`), text, OWN);
 const putIndex = (dir: string, index: Index): void => writeAtomically(join(dir, INDEX), `${JSON.stringify(index, null, 2)}\n`, OWN);
 /** By the look of what is being served; with none taken, the library's other processes are told all the same (contracts move-at-once.mjs). */
@@ -308,7 +309,7 @@ class Changing {
 
   constructor(private readonly root: string, ref: UnitRef) {
     this.dir = historyFolder(root, ref);
-    this.was = statSync(join(this.dir, INDEX), { throwIfNoEntry: false })?.isFile() ? readFileSync(join(this.dir, INDEX), "utf-8") : null;
+    this.was = statSync(join(this.dir, INDEX), { throwIfNoEntry: false })?.isFile() ? readRegularFileSync(join(this.dir, INDEX)).toString("utf-8") : null;
     ({ index: this.index, damaged: this.damaged } = readIndex(this.dir));
   }
 
@@ -395,7 +396,7 @@ class Changing {
     for (const name of readdirSync(this.dir)) {
       const state = /^([0-9]+)\.json$/.exec(name)?.[1];
       if (state === undefined || named.has(Number(state))) continue;
-      gone.push([Number(state), readFileSync(join(this.dir, name), "utf-8")]);
+      gone.push([Number(state), readRegularFileSync(join(this.dir, name)).toString("utf-8")]);
       dropState(this.root, this.dir, name);
     }
     return () => {

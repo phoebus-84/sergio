@@ -5,7 +5,7 @@
  */
 
 import type { ModelId, EffortLevel, RunChoice, DefaultModel, ChoiceTakesHold } from "./gateway-info.js";
-import type { GatewayError } from "./gateway-error.js";
+import type { GatewayError, RequestKeyState } from "./gateway-error.js";
 
 export type EntryId = string;
 
@@ -173,6 +173,8 @@ export interface NotHandedOver {
     outcome: "failed";
     answers: EntryId;
   };
+  /** What became of the request's key, when it sent one (ADR-0124): `kept`, since the message is recorded. Sent again with the same key it gets this answer; a new key records the message a second time. */
+  requestKey?: RequestKeyState;
 }
 
 export type AgentMessageAnswer = HandedOver | NotHandedOver;
@@ -181,7 +183,7 @@ export interface AgentStopAnswer {
   stopped: boolean;
 }
 
-export type AgentSessionErrorCode = "BAD_REQUEST" | "UNIT_NOT_FOUND" | "AGENT_NOT_WIRED" | "REQUEST_KEY_MALFORMED" | "REQUEST_KEY_REUSED" | "REQUEST_KEY_AT_WORK" | "REQUEST_KEY_UNANSWERED" | "REQUEST_KEY_ANSWER_NOT_KEPT";
+export type AgentSessionErrorCode = "BAD_REQUEST" | "UNIT_NOT_FOUND" | "AGENT_NOT_WIRED" | "REQUEST_KEY_MALFORMED" | "REQUEST_KEY_REUSED" | "REQUEST_KEY_AT_WORK" | "REQUEST_KEY_UNANSWERED" | "REQUEST_KEY_ANSWER_NOT_KEPT" | "REQUEST_KEY_LET_GO";
 
 export type AgentSessionError = GatewayError & {
   error?: AgentSessionErrorCode;

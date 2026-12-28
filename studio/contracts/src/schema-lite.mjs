@@ -79,9 +79,26 @@ const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
  * @param {string} [path] the JSON path of `value`, for the problems
  */
 export function check(root, schema, value, path = "$") {
-  const out = [];
+  return checkInto([], root, schema, value, path);
+}
+
+/** The same, each problem given to `out.push`, for one that keeps a few of them (problems-said.mjs). */
+export function checkInto(out, root, schema, value, path = "$") {
   walk(root, schema, value, path, out);
   return out;
+}
+
+const NOT = Symbol("a problem");
+
+/** Whether `value` holds under `schema`: asked up to the first problem. */
+export function holds(root, schema, value) {
+  try {
+    walk(root, schema, value, "$", { push: () => { throw NOT; } });
+    return true;
+  } catch (error) {
+    if (error === NOT) return false;
+    throw error;
+  }
 }
 
 function walk(root, schema, value, path, out) {

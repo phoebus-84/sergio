@@ -209,7 +209,7 @@ export const UNKNOWN_COST_TOOLS: Readonly<Record<string, string>> = {
 
 /** Tools no call of which is paid. */
 export const FREE_TOOLS: readonly string[] = `
-  pva_add_research_source pva_analyze_audio pva_apply_style pva_assemble_cut pva_blender_create_scene pva_blender_probe pva_budget_status pva_build_timeline
+  pva_add_research_source pva_analyze_audio pva_apply_style pva_approach pva_assemble_cut pva_blender_create_scene pva_blender_probe pva_budget_status pva_build_timeline
   pva_capability_status pva_cast pva_channels pva_characters pva_check_cut pva_check_episode pva_check_provenance pva_check_staleness pva_choose_generation
   pva_citations pva_claim_stage pva_clean_voice pva_comfyui_workflows pva_compare_versions pva_complete_stage pva_compose_multitrack_video pva_config
   pva_create_channel pva_create_character pva_create_episode pva_create_film pva_create_scene pva_create_series pva_create_shot
@@ -220,7 +220,7 @@ export const FREE_TOOLS: readonly string[] = `
   pva_mapillary pva_music pva_music_check pva_music_render pva_pick_different_media pva_plan_free_space pva_plan_rerun pva_poly_haven pva_probe_media
   pva_propose_reference pva_record_sheet_reading pva_reference_pictures pva_register_take pva_release_model pva_render_cut pva_render_sections pva_render_terminal
   pva_render_vector_animation pva_report_issue pva_request_approval pva_research_sources pva_retarget_clip pva_reuse_local_media pva_rpc_health
-  pva_save_reference_picture pva_save_style pva_search_local_media pva_search_media pva_search_reference_pictures pva_series pva_set_style
+  pva_save_reference_picture pva_save_style pva_search_local_media pva_search_media pva_search_reference_pictures pva_series pva_set_approach pva_set_style
   pva_snapshot pva_sources pva_stitch_video_clips pva_stock_clips pva_style pva_styles
   pva_synthesize_nonverbal_audio pva_synthesize_sound pva_update_character pva_update_unit pva_upgrade_spec pva_verify_take pva_version
   pva_voices pva_write_narration_manifest

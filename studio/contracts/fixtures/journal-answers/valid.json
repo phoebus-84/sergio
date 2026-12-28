@@ -744,6 +744,22 @@
       "method": "DELETE",
       "path": "/api/channels/lighthouse/series/010-shore/episodes/020-close/files?path=assets%2Fsky.png&expectedRevision=0123456789abcdef",
       "body": null
+    },
+    {
+      "kind": "cut-undo",
+      "method": "POST",
+      "path": "/api/films/lighthouse/units/010-shore/020-close/cut/undo",
+      "body": {
+        "expectedRevision": 4
+      }
+    },
+    {
+      "kind": "cut-undo",
+      "method": "POST",
+      "path": "/api/channels/lessons/series/physics/episodes/tides/cut/undo",
+      "body": {
+        "expectedRevision": 4
+      }
     }
   ]
 }

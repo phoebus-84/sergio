@@ -18,11 +18,14 @@ export declare function decidedAtMs(decision: { at?: unknown } | null | undefine
  */
 export declare function personsRejection(events: readonly unknown[], input: { unit: string; key?: string | null; people?: Judge }): GateReview | null;
 
+/** Why a person's approval given since does not count: its signature does not verify, or it was given under another name of the episode (`as`). */
+export type ApprovalLapsed = { why: "unverified" } | { why: "renamed"; as: string };
+
 /**
  * That rejection with what is said of it: what is held, why, what became of
  * an approval since that does not count here, and how a person frees it.
  */
-export declare function sentBack(events: readonly unknown[], input: { unit: string; key?: string | null; people?: Judge }): { rejection: GateReview; message: string } | null;
+export declare function sentBack(events: readonly unknown[], input: { unit: string; key?: string | null; people?: Judge }): { rejection: GateReview; lapsed?: ApprovalLapsed; message: string } | null;
 
 /** When a person's decision on the spec made now is dated: now, or just after the latest in the journal when that is later. */
 export declare function decisionTime(events: readonly unknown[], now?: number, channel?: { shared?: boolean }): string;

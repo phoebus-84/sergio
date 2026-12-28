@@ -1,0 +1,1475 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.studio.video/v1alpha1/character-answers.schema.json",
+  "title": "Characters, casts and places as a client reads them",
+  "description": "What the gateway answers to `GET {level}/characters`, `GET {level}/cast` and `GET /api/films/:film/places` (ADR-0120). Like the gateway's other answers these carry no `apiVersion` or `kind`: they are versioned by the contracts version the gateway reports at `GET /`.",
+  "$defs": {
+    "ReadProblem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "at",
+        "path",
+        "message"
+      ],
+      "description": "Something that is there and was not read, or is wrong. It never fails the list it is in.",
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "link",
+            "not-regular",
+            "missing",
+            "too-large",
+            "unreadable",
+            "invalid",
+            "name",
+            "too-costly",
+            "not-read"
+          ],
+          "description": "`link`: a symbolic link, which is named and not followed. `not-regular`: neither a file nor a folder, or a folder where a file should be, or the other way about. `missing`: named by a record and not there. `too-large`: over the size that is parsed. `unreadable`: neither YAML nor JSON, or the system, or the engine, could not read it. `invalid`: read, and not what it should be. `name`: a name or a path that is not held. `too-costly`: a record that takes more time or memory to read than one is given. `not-read`: past a ceiling of the reading, or its turn did not come in time."
+        },
+        "at": {
+          "$ref": "research.schema.json#/$defs/Level",
+          "description": "The level whose folder the paths here are relative to: `GET {that level}/file/<path>` serves each."
+        },
+        "path": {
+          "type": "string",
+          "description": "Relative to `at`."
+        },
+        "message": {
+          "type": "string",
+          "description": "For a person."
+        }
+      }
+    },
+    "ReadLimit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "what",
+        "most",
+        "left",
+        "at",
+        "path"
+      ],
+      "description": "A ceiling the reading reached.",
+      "properties": {
+        "what": {
+          "type": "string",
+          "enum": [
+            "entries",
+            "listed",
+            "characters",
+            "forms",
+            "releases",
+            "roles",
+            "places",
+            "sets",
+            "views",
+            "clips",
+            "left-out",
+            "makers",
+            "tags",
+            "names",
+            "pictures",
+            "posed",
+            "splats",
+            "meshes",
+            "stills",
+            "pending",
+            "files",
+            "bytes",
+            "time",
+            "waiting",
+            "hashed-bytes",
+            "entry-problems",
+            "problems",
+            "answer"
+          ],
+          "description": "What there was too much of. In the whole answer: `characters`, `places`, `roles`; names `listed` of its folders; `files` looked at; `bytes` of records read; `time` in milliseconds to read those in YAML, and `waiting` for their turn to be read; `hashed-bytes` of released files compared with what is pinned; `problems`; and the bytes of the `answer` itself. In one entry or one folder: the rest by their name, `entries` being the names of one folder and `names` those of one kind that a form can do."
+        },
+        "most": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The ceiling."
+        },
+        "left": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "How many were left out, in all the places where it was reached; null when it is not known. Of `characters`, the names not looked into."
+        },
+        "at": {
+          "oneOf": [
+            {
+              "$ref": "research.schema.json#/$defs/Level",
+              "description": "The level of `path`."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The first place where it was reached; null when it is of no one place."
+        }
+      }
+    },
+    "HeldFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "there",
+        "bytes",
+        "contentType"
+      ],
+      "description": "A file named by a record, or found in its folder.",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative to the `at` around it."
+        },
+        "there": {
+          "type": "boolean",
+          "description": "Whether it is there and is a regular file."
+        },
+        "bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "contentType": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The type the file routes serve it with; null when they know none."
+        }
+      }
+    },
+    "FormMedium": {
+      "type": "string",
+      "enum": [
+        "rig-3d",
+        "model-3d",
+        "puppet-2d",
+        "sprites",
+        "vector",
+        "images",
+        "photo",
+        "graphic",
+        "sound",
+        "voice",
+        "other"
+      ],
+      "description": "What a form is made of: `medium` of a character's form."
+    },
+    "ReleaseClip": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "file",
+        "seconds",
+        "travel",
+        "made",
+        "sheet"
+      ],
+      "description": "An action a released rig plays.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "file": {
+          "$ref": "#/$defs/HeldFile"
+        },
+        "seconds": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "travel": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "How far the body goes, in its own heights; 0 is on the spot."
+        },
+        "made": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What made it."
+        },
+        "sheet": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/HeldFile"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "ReleaseFace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "layer",
+        "sheet",
+        "picture",
+        "found"
+      ],
+      "description": "The face released with a rig (ADR-0059).",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Its folder."
+        },
+        "layer": {
+          "$ref": "#/$defs/HeldFile"
+        },
+        "sheet": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/HeldFile"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "picture": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/HeldFile"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "found": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "How it was found on the head."
+        }
+      }
+    },
+    "ReleaseRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "medium",
+        "faces",
+        "size",
+        "skeleton",
+        "leftOut",
+        "from",
+        "madeAt"
+      ],
+      "description": "What the release's own `form.json` says. A release that was not made by `pva_release_model` has none.",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "medium": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "faces": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The way it faces in its file."
+        },
+        "size": {
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "description": "Across, tall, front to back, in the file's units."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "skeleton": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "joints",
+                "kind"
+              ],
+              "description": "Its bones.",
+              "properties": {
+                "joints": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "kind": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "leftOut": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "why"
+            ],
+            "description": "A clip that was not released.",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "why": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "from": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "channel",
+                "series",
+                "episode",
+                "path"
+              ],
+              "description": "The file of the episode it was made from.",
+              "properties": {
+                "channel": {
+                  "type": "string"
+                },
+                "series": {
+                  "type": "string"
+                },
+                "episode": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "madeAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "CharacterRelease": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "path",
+        "current",
+        "state",
+        "tree",
+        "createdAt",
+        "note",
+        "licence",
+        "madeWith",
+        "entry",
+        "preview",
+        "clips",
+        "sheets",
+        "face",
+        "record",
+        "problems"
+      ],
+      "description": "A release of a form, as the character's record has it, and what its folder holds.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string",
+          "description": "Its folder."
+        },
+        "current": {
+          "type": "boolean",
+          "description": "Whether it is what a new casting takes."
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "there",
+            "missing",
+            "not-read"
+          ],
+          "description": "`there`: the folder is there and was looked into. `not-read`: it is a link, or no folder, or past a ceiling."
+        },
+        "tree": {
+          "$ref": "character.schema.json#/$defs/Tree",
+          "description": "The folder as it was recorded. Whether the files are still that is said where it is pinned (`GET {level}/cast`)."
+        },
+        "createdAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "licence": {
+          "oneOf": [
+            {
+              "$ref": "character.schema.json#/$defs/Licence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "madeWith": {
+          "type": "array",
+          "items": {
+            "$ref": "character.schema.json#/$defs/Maker"
+          }
+        },
+        "entry": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/HeldFile",
+              "description": "The file to open; null when none is named."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "preview": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/HeldFile",
+              "description": "A picture to show it by; null when there is none."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "clips": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReleaseClip"
+          }
+        },
+        "sheets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HeldFile"
+          },
+          "description": "Its sheets of known poses."
+        },
+        "face": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ReleaseFace"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "record": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ReleaseRecord"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReadProblem"
+          }
+        }
+      }
+    },
+    "CharacterForm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "medium",
+        "mediumNote",
+        "title",
+        "description",
+        "can",
+        "isDefault",
+        "current",
+        "releases"
+      ],
+      "description": "One way a character appears.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "medium": {
+          "$ref": "#/$defs/FormMedium"
+        },
+        "mediumNote": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "can": {
+          "oneOf": [
+            {
+              "$ref": "character.schema.json#/$defs/Can"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "isDefault": {
+          "type": "boolean",
+          "description": "Whether a role that names no form wears it."
+        },
+        "current": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The release a new casting takes: the one the form names, or its only one."
+        },
+        "releases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CharacterRelease"
+          }
+        }
+      }
+    },
+    "HiddenCharacter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "path"
+      ],
+      "description": "A character of a level above that is not seen from here.",
+      "properties": {
+        "at": {
+          "$ref": "research.schema.json#/$defs/Level",
+          "description": "The level whose folder the paths here are relative to: `GET {that level}/file/<path>` serves each."
+        },
+        "path": {
+          "type": "string",
+          "description": "Its folder."
+        }
+      }
+    },
+    "SeenCharacter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "at",
+        "path",
+        "state",
+        "name",
+        "summary",
+        "nature",
+        "status",
+        "voice",
+        "tags",
+        "documents",
+        "forms",
+        "hides",
+        "problems"
+      ],
+      "description": "A character a level sees.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "at": {
+          "$ref": "research.schema.json#/$defs/Level",
+          "description": "The level whose folder the paths here are relative to: `GET {that level}/file/<path>` serves each."
+        },
+        "path": {
+          "type": "string",
+          "description": "Its folder."
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "usable",
+            "broken",
+            "not-read"
+          ],
+          "description": "`usable`: it can be cast. `broken`: its record is not one, and a casting passes it over for the one of the level above. `not-read`: it is a link, or past a ceiling: which of the two a casting takes is not known here."
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "nature": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "draft",
+                "ready",
+                "retired"
+              ],
+              "description": "How far it is."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "voice": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The voice it speaks with."
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "documents": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "as",
+              "file"
+            ],
+            "description": "A text that says who it is.",
+            "properties": {
+              "as": {
+                "type": "string",
+                "enum": [
+                  "identity",
+                  "backstory",
+                  "performance"
+                ],
+                "description": "What it says."
+              },
+              "file": {
+                "$ref": "#/$defs/HeldFile"
+              }
+            }
+          }
+        },
+        "forms": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CharacterForm"
+          }
+        },
+        "hides": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/HiddenCharacter",
+              "description": "The whole character of the same id that this one is seen in place of. They are never merged."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReadProblem"
+          }
+        }
+      }
+    },
+    "CharacterList": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "characters",
+        "problems",
+        "limits"
+      ],
+      "description": "The characters a level sees: its own, then those of the level above that none of its own hides.",
+      "properties": {
+        "at": {
+          "$ref": "research.schema.json#/$defs/Level",
+          "description": "The level whose folder the paths here are relative to: `GET {that level}/file/<path>` serves each."
+        },
+        "characters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SeenCharacter"
+          }
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReadProblem"
+          },
+          "description": "What could not be read beside them."
+        },
+        "limits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReadLimit"
+          },
+          "description": "The ceilings the reading reached: what is beyond them is not here. Empty when all was read."
+        }
+      }
+    },
+    "RoleState": {
+      "type": "string",
+      "enum": [
+        "ready",
+        "behind",
+        "on-paper",
+        "unpinned",
+        "broken",
+        "not-checked"
+      ],
+      "description": "`ready`: what the role pins is on record, and the files are what was released. `behind`: so, and the form has a newer release. `on-paper`: there is nothing to pin. `unpinned`: the form has releases and none is pinned. `broken`: the character, the form or the release is not there, or is not what was pinned. `not-checked`: it could not be told here, and `reason` says why: it is not to be taken for `ready`."
+    },
+    "RolePin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "form",
+        "release",
+        "treeSha256"
+      ],
+      "description": "What cast.yaml pins.",
+      "properties": {
+        "form": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "release": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "treeSha256": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "FoundCharacter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "at",
+        "path"
+      ],
+      "description": "The character a role is played by, where it was found.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "at": {
+          "$ref": "research.schema.json#/$defs/Level",
+          "description": "The level whose folder the paths here are relative to: `GET {that level}/file/<path>` serves each."
+        },
+        "path": {
+          "type": "string",
+          "description": "Its folder."
+        }
+      }
+    },
+    "CastMember": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "name",
+        "standing",
+        "voice",
+        "note",
+        "character",
+        "pinned",
+        "state",
+        "reason",
+        "found",
+        "medium",
+        "releasePath",
+        "current",
+        "castAt"
+      ],
+      "description": "A role and who plays it.",
+      "properties": {
+        "role": {
+          "type": "string"
+        },
+        "castAt": {
+          "$ref": "research.schema.json#/$defs/Level",
+          "description": "The level whose cast.yaml gives the role: the one asked, or for a film's scene that does not cast it, the film."
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The part's name on screen, when it is not the character's."
+        },
+        "standing": {
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "lead",
+                "regular",
+                "guest",
+                "cameo",
+                "extra"
+              ],
+              "description": "How much of a part it is."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "voice": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The voice the part speaks with: the role's, or the character's."
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "character": {
+          "type": "string",
+          "description": "The character as cast.yaml names it."
+        },
+        "pinned": {
+          "$ref": "#/$defs/RolePin"
+        },
+        "state": {
+          "$ref": "#/$defs/RoleState"
+        },
+        "reason": {
+          "type": "string",
+          "description": "One sentence for a person."
+        },
+        "found": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/FoundCharacter"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "medium": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/FormMedium"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "releasePath": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The pinned release's folder, relative to `found.at`."
+        },
+        "current": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The release a new casting would take."
+        }
+      }
+    },
+    "CastRead": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "path",
+        "exists",
+        "roles",
+        "problems",
+        "limits"
+      ],
+      "description": "Who plays what in a series, a film or a film's scene: what a shot there is filmed with. A scene has its own roles, and those of its film that it does not cast itself.",
+      "properties": {
+        "at": {
+          "$ref": "research.schema.json#/$defs/Level",
+          "description": "The level whose folder the paths here are relative to: `GET {that level}/file/<path>` serves each."
+        },
+        "path": {
+          "type": "string",
+          "description": "cast.yaml's."
+        },
+        "exists": {
+          "type": "boolean",
+          "description": "Whether the level has one of its own. Without it nobody is cast in a series or a film, and a scene has the roles of its film."
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CastMember"
+          }
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReadProblem"
+          },
+          "description": "What could not be read of it."
+        },
+        "limits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReadLimit"
+          },
+          "description": "The ceilings the reading reached: what is beyond them is not here. Empty when all was read."
+        }
+      }
+    },
+    "PlaceSplat": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "quality",
+        "file",
+        "at",
+        "frames",
+        "splats",
+        "approvedBy"
+      ],
+      "description": "The Gaussian splat of a set.",
+      "properties": {
+        "quality": {
+          "type": "string"
+        },
+        "file": {
+          "$ref": "#/$defs/HeldFile"
+        },
+        "at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "When it was made."
+        },
+        "frames": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "splats": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "approvedBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "PlaceMesh": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "file",
+        "from",
+        "at",
+        "texture",
+        "targetFaces"
+      ],
+      "description": "A mesh of a set.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "file": {
+          "$ref": "#/$defs/HeldFile"
+        },
+        "from": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The quality of the splat it was made from."
+        },
+        "at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "When it was made."
+        },
+        "texture": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "targetFaces": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      }
+    },
+    "PlaceViews": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "path",
+        "at",
+        "along",
+        "width",
+        "height",
+        "depth",
+        "stills",
+        "plate"
+      ],
+      "description": "The place seen from a path of cameras.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string",
+          "description": "Their folder."
+        },
+        "at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "When they were made."
+        },
+        "along": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The path of the cameras, in words."
+        },
+        "width": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "height": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "depth": {
+          "type": "boolean",
+          "description": "Whether they have depth."
+        },
+        "stills": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HeldFile"
+          }
+        },
+        "plate": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/HeldFile"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "PlacePosed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "frames",
+        "files"
+      ],
+      "description": "Its pictures posed.",
+      "properties": {
+        "at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "When."
+        },
+        "frames": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HeldFile"
+          },
+          "description": "Their maps of depth and confidence."
+        }
+      }
+    },
+    "PlaceSet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "path",
+        "state",
+        "provider",
+        "createdAt",
+        "size",
+        "prompt",
+        "pictures",
+        "posed",
+        "splats",
+        "meshes",
+        "views",
+        "licence",
+        "pending",
+        "problems"
+      ],
+      "description": "A set of a place: the place in three dimensions, made from pictures (ADR-0057).",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string",
+          "description": "Its folder."
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "there",
+            "not-read"
+          ],
+          "description": "`not-read`: it is a link, or no folder, or past a ceiling."
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The grid it is on, width x height."
+        },
+        "prompt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pictures": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HeldFile"
+          },
+          "description": "The pictures it was made from."
+        },
+        "posed": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/PlacePosed"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "splats": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlaceSplat"
+          }
+        },
+        "meshes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlaceMesh"
+          }
+        },
+        "views": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlaceViews"
+          }
+        },
+        "licence": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "plan",
+                "commercialUse"
+              ],
+              "description": "Under which terms it may be used.",
+              "properties": {
+                "plan": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "commercialUse": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pending": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The steps asked for and not collected yet."
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReadProblem"
+          }
+        }
+      }
+    },
+    "FilmPlace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "path",
+        "description",
+        "sets",
+        "problems"
+      ],
+      "description": "A place of a film.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string",
+          "description": "Its folder, whether or not there is one."
+        },
+        "description": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/HeldFile",
+              "description": "Its text, `locations/<name>.md`."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlaceSet"
+          }
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReadProblem"
+          }
+        }
+      }
+    },
+    "PlaceList": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "places",
+        "problems",
+        "limits"
+      ],
+      "description": "The places of a film, by name.",
+      "properties": {
+        "at": {
+          "$ref": "research.schema.json#/$defs/Level",
+          "description": "The level whose folder the paths here are relative to: `GET {that level}/file/<path>` serves each."
+        },
+        "places": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FilmPlace"
+          }
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReadProblem"
+          },
+          "description": "What could not be read beside them."
+        },
+        "limits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReadLimit"
+          },
+          "description": "The ceilings the reading reached: what is beyond them is not here. Empty when all was read."
+        }
+      }
+    }
+  }
+}

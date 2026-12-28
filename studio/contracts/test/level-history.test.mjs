@@ -12,6 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { syncBuiltinESMExports } from "node:module";
 import { parse as parseYaml } from "yaml";
+import { markCache } from "../src/cache-mark.mjs";
 import { MovedMeanwhile, askedThrough, atTheDoors, whoAsks } from "../src/doors.mjs";
 import { FilesBusyError, fileLockAsked, withLibraryLocks } from "../src/file-locks.mjs";
 import { journalChange, moveFile, writeFiles } from "../src/file-history.mjs";
@@ -25,6 +26,7 @@ import { UnitNameError, episodePath, historyPath } from "../src/layout.mjs";
 import { LEVEL_EVENTS, appendLevelEvent, levelItself, levelJournal } from "../src/level-journal.mjs";
 import { unfinishedSteps } from "../src/step-record.mjs";
 import { freeSpace, sayLeftFreeing, unitSpace } from "../src/unit-space.mjs";
+import { validateUnitSpace } from "../src/unit-space-answers.mjs";
 import { changeOutputs, placeOutputs } from "../src/unit-outputs.mjs";
 
 const CHANNEL = { channel: "lessons", series: "_", episode: "_" };
@@ -151,7 +153,7 @@ test("a step stopped in a source is its channel's to list and to finish, and unt
   const done = await finishStep({ ...history(at, at.channel), unit: CHANNEL }, "run_killed");
   assert.deepEqual([done.outcome, done.files?.map((file) => file.path).sort()], ["finished", names]);
   assert.deepEqual(["a.md", "b.md"].map((name) => readFileSync(path.join(source, name), "utf-8")), ["a2", "b2"]);
-  assert.deepEqual([(await unfinishedSteps(at.root, at.channel)).length, (await at.lines(at.channel)).filter((line) => line.correlationId === "run_killed").map(({ actor, data }) => [actor, data.path]).sort()], [0, names.map((name) => ["pi", name])]);
+  assert.deepEqual([(await unfinishedSteps(at.root, at.channel)).length, (await at.lines(at.channel)).filter((line) => line.correlationId === "run_killed").map(({ actor, data }) => [actor, data.path ?? data.step])], [0, [...names.map((name) => ["pi", name]), ["human", "run_killed"]]]);
   assert.equal((await undoStep({ ...history(at, at.channel), unit: CHANNEL }, "run_killed")).outcome, "undone");
   assert.deepEqual([readFileSync(path.join(source, "a.md"), "utf-8"), existsSync(path.join(source, "b.md"))], ["a1", false]);
   // Whoever puts them is told of each as it named them.
@@ -466,11 +468,94 @@ test("the files of an episode's sections are counted and freed from its series a
     for (const folder of ["output/sections", ".cut/sections"]) await mkdir(path.join(at.episode, folder), { recursive: true });
     await writeFile(path.join(at.episode, "output/sections/opening.mp4"), "opening");
     await writeFile(path.join(at.episode, `.cut/sections/opening~${hash.slice(0, 16)}.json`), JSON.stringify({ apiVersion: "studio.video/v1alpha1", kind: "SectionRender", section: "opening", file: { path: "output/sections/opening.mp4", bytes: 7, hash: `sha256:${hash}` } }));
+    // Until the engine has marked the episode as its own, its records are believed from here no more than from itself.
+    const asked = { keptVersions: false, sections: true };
+    const by = { as: "level", origin: "human", correlationId: "step_1", parseYaml };
+    const stays = [{ what: "sections", of: "lessons/physics/tides", path: "output/sections/opening.mp4" }];
+    const unmarked = await unitSpace(at.root, ref, { as: "level" });
+    assert.deepEqual([unmarked.sections.files, unmarked.strays], [0, stays], level);
+    const left = await freeSpace(at.root, ref, { dryRun: false, ...asked }, by);
+    assert.deepEqual([left.sections.files, left.strays, left.journaled, existsSync(path.join(at.episode, "output/sections/opening.mp4"))], [0, stays, false, true], level);
+    const record = await readFile(path.join(at.episode, `.cut/sections/opening~${hash.slice(0, 16)}.json`));
+    await markCache(at.root, at.episode);
+    await writeFile(path.join(at.episode, `.cut/sections/opening~${hash.slice(0, 16)}.json`), record);
     const space = await unitSpace(at.root, ref, { as: "level" });
     assert.deepEqual([space.sections.files, space.sections.bytes], [1, 7], level);
-    const freed = await freeSpace(at.root, ref, { dryRun: false, keptVersions: false, sections: true }, { as: "level", origin: "human", correlationId: "step_1", parseYaml });
+    const freed = await freeSpace(at.root, ref, { dryRun: false, ...asked }, by);
     assert.deepEqual([freed.sections.files, freed.journaled, existsSync(path.join(at.episode, "output/sections/opening.mp4"))], [1, true, false], level);
     assert.deepEqual((await at.lines(at[level])).map(({ type, data }) => [type, data.sections]), [["space-freed", { files: 1, bytes: 7 }]]);
     assert.deepEqual(await at.lines(at.episode), []);
+  }
+});
+
+test("asked of a series or a channel, each episode's sections go by that episode's own mark", async (t) => {
+  const names = ["ebb", "flow", "tides"];
+  for (const [ref, level] of [[SERIES, "series"], [CHANNEL, "channel"]]) {
+    for (const marked of names) {
+      const at = await library(t);
+      const file = (name) => path.join(at.series, "episodes", name, "output/sections/opening.mp4");
+      for (const name of names) {
+        const dir = path.join(at.series, "episodes", name);
+        await mkdir(dir, { recursive: true });
+        if (name === marked) await markCache(at.root, dir);
+        const hash = createHash("sha256").update(name).digest("hex");
+        for (const folder of ["output/sections", ".cut/sections"]) await mkdir(path.join(dir, folder), { recursive: true });
+        await writeFile(file(name), name);
+        await writeFile(path.join(dir, `.cut/sections/opening~${hash.slice(0, 16)}.json`), JSON.stringify({ apiVersion: "studio.video/v1alpha1", kind: "SectionRender", section: "opening", file: { path: "output/sections/opening.mp4", bytes: name.length, hash: `sha256:${hash}` } }));
+      }
+      const others = names.filter((name) => name !== marked);
+      const strays = others.map((name) => `lessons/physics/${name}`);
+      const space = await unitSpace(at.root, ref, { as: "level" });
+      assert.deepEqual([space.sections.files, space.sections.bytes, space.strays.map(({ of }) => of).sort()], [1, marked.length, strays], `${level}, ${marked}`);
+      const freed = await freeSpace(at.root, ref, { dryRun: false, keptVersions: false, sections: true }, { as: "level", origin: "human", correlationId: "step_1", parseYaml });
+      assert.deepEqual([freed.sections.files, freed.strays.map(({ of }) => of).sort(), names.filter((name) => existsSync(file(name)))], [1, strays, others], `${level}, ${marked}`);
+    }
+  }
+});
+
+test("freed from its series, its channel or itself, a section that an episode's cut cites stays, and all of one whose cut cannot be read, until a person asks for them too", async (t) => {
+  for (const [ref, as] of [[SERIES, "level"], [CHANNEL, "level"], [{ channel: "lessons", series: "physics", episode: "tides" }, "unit"]]) {
+    const at = await library(t);
+    const what = `${ref.series}/${ref.episode}`;
+    const more = as === "level";
+    const waves = path.join(at.series, "episodes/waves");
+    const section = async (dir, id) => {
+      const hash = createHash("sha256").update(id).digest("hex");
+      for (const folder of ["output/sections", ".cut/sections", "artifacts"]) await mkdir(path.join(dir, folder), { recursive: true });
+      await writeFile(path.join(dir, `output/sections/${id}.mp4`), id);
+      await writeFile(path.join(dir, `.cut/sections/${id}~${hash.slice(0, 16)}.json`), JSON.stringify({ apiVersion: "studio.video/v1alpha1", kind: "SectionRender", section: id, file: { path: `output/sections/${id}.mp4`, bytes: id.length, hash: `sha256:${hash}` } }));
+    };
+    // Both marked as the engine's own (ADR-0117): the records of one that is not name no file.
+    for (const dir of [at.episode, waves]) {
+      await mkdir(dir, { recursive: true });
+      await markCache(at.root, dir);
+    }
+    for (const id of ["cup", "opening"]) await section(at.episode, id);
+    await section(waves, "opening");
+    // Of the same name in both: each is its own episode's.
+    await writeFile(path.join(at.episode, "artifacts/cut.json"), JSON.stringify({ tracks: [{ clips: [{ source: { path: "output/sections/opening.mp4" } }] }] }));
+    await writeFile(path.join(waves, "artifacts/cut.json"), "{");
+    // An episode that has a second name is one, and so are its files.
+    await symlink("tides", path.join(at.series, "episodes/zz-again"));
+    const opening = (unit) => ({ unit: `lessons/physics/${unit}`, path: "output/sections/opening.mp4" });
+    const space = await unitSpace(at.root, ref, { as });
+    assert.deepEqual(validateUnitSpace("UnitSpace", space), []);
+    assert.deepEqual([space.sections.files, space.sections.citedByCut, space.sections.cited, space.sections.unread], more ? [3, null, [opening("tides")], ["lessons/physics/waves"]] : [2, 1, [opening("tides")], []], what);
+    const ask = async (more = {}) => {
+      const run = (dryRun) => freeSpace(at.root, ref, { dryRun, keptVersions: false, sections: true, ...more }, { as, origin: dryRun ? "agent" : "human", correlationId: "step_1", parseYaml });
+      const planned = await run(true);
+      const freed = await run(false);
+      for (const one of [planned, freed]) assert.deepEqual(validateUnitSpace("SpaceFreed", one), []);
+      assert.deepEqual([freed.sections, freed.bytes], [planned.sections, planned.bytes], what);
+      const { again, ...said } = freed.sections;
+      return said;
+    };
+    const there = () => [[at.episode, "cup"], [at.episode, "opening"], [waves, "opening"]].map(([dir, id]) => existsSync(path.join(dir, `output/sections/${id}.mp4`)));
+    const each = [{ ...opening("tides"), why: "cited" }, ...(more ? [{ ...opening("waves"), why: "unread" }] : [])];
+    assert.deepEqual(await ask(), { files: 1, bytes: 3, kept: { files: each.length, bytes: 7 * each.length, each }, citedByCut: 0, cited: [], unread: more ? ["lessons/physics/waves"] : [] }, what);
+    assert.deepEqual(there(), [false, true, true], what);
+    const all = await ask({ citedSections: true });
+    assert.deepEqual([all.files, all.kept, all.citedByCut, all.cited], [each.length, { files: 0, bytes: 0, each: [] }, more ? null : 1, [opening("tides")]], what);
+    assert.deepEqual(there(), [false, false, !more], what);
   }
 });

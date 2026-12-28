@@ -10,7 +10,7 @@ import type { WorkspaceService, NotInLibrary } from "../workspace/service.js";
 import { ErrorCode, GatewayError, type ErrorCodeType } from "../errors/index.js";
 import { EPISODE_SKELETON, type ExecutionError, type Result, type StageOutcome } from "@studio/runtime";
 import type { RerunMode } from "@studio/runtime";
-import { EVERY_STAGE, workStarted } from "../requests/keys.js";
+import { EVERY_STAGE, workBegins } from "../requests/keys.js";
 import { makeExecutionService, DEFAULT_PIPELINE } from "../runtime/service.js";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -313,7 +313,7 @@ export function registerProductionRoutes(
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
 
     const service = serviceFor(request);
-    if (!dryRun) await workStarted(request, { what: "stage", id: stageId });
+    if (!dryRun) await workBegins(request, { what: "stage", id: stageId });
     const outcome = await service.run(ref, pipeline, {
       stage: stageId, dryRun: dryRun ?? false, principal: request.principal ?? "agent", rerun: rerun ?? false,
     });
@@ -536,7 +536,7 @@ export function registerProductionRoutes(
         : { ok: false, dryRun: true, error: outcome.error };
     }
 
-    await workStarted(request, { what: "stage", id: EVERY_STAGE });
+    await workBegins(request, { what: "stage", id: EVERY_STAGE });
     // The loop the gateway used to own is now just a caller's choice: keep
     // going while stages complete, stop at the first one that does not.
     const startedAt = Date.now();

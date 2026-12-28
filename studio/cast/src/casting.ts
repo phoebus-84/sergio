@@ -8,16 +8,18 @@
 // whether what it pins is still there and still what it was.
 // ---------------------------------------------------------------------------
 
-import { existsSync, readFileSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
 import {
   CAST_MANIFEST, CHARACTER_API_VERSION, cannot, currentReleaseOf, defaultFormOf, parseCharacterRef, validateCast,
   type CastManifest, type CastRole, type CharacterForm, type CharacterManifest, type FormCan, type FormRelease, type RoleStanding,
 } from "@studio/contracts/src/character.mjs";
-import { readCharacter, serializeYaml, writeAtomically, type Problem } from "./characters.js";
-import { verifyRelease } from "./forms.js";
-import { CastError, assertSlug, castWritePlace, castingOwners, ownerLabel, productionDir, productionLabel, productionOwner, type Owner, type Production } from "./owners.js";
+import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
+import { readCharacter, serializeYaml, writeAtomically, type Problem, type StoredCharacter } from "./characters.js";
+import { verifyRelease, type ReleaseState } from "./forms.js";
+import { CastError, assertSlug, castWritePlace, castingOwners, castsAsked, ownerLabel, productionDir, productionLabel, productionOwner, type Owner, type Production } from "./owners.js";
+import { LONGEST } from "./record-reader.js";
 
 export const castPath = (root: string, production: Production): string => join(productionDir(root, production), CAST_MANIFEST);
 
@@ -27,13 +29,44 @@ export interface StoredCast {
   problems: Problem[];
 }
 
-/** A production's cast as it is on disk. A production with no cast.yaml has an empty cast, not a broken one. */
+/**
+ * A production's cast as it is on disk. A production with no cast.yaml has an
+ * empty cast, not a broken one: that is nothing at that name, and only that.
+ * One that is there and out of reach — a link whose target is away, a folder
+ * that may not be searched — is a cast that cannot be read, or a scene's roles
+ * would be taken from its film. A regular file is read, no longer than a record
+ * is anywhere; a link to one is followed, and a pipe is not waited on.
+ */
 export function readCast(root: string, production: Production): StoredCast {
   const file = castPath(root, production);
-  if (!existsSync(file)) return { cast: null, exists: false, problems: [] };
+  let link = false;
+  let text: string;
+  try {
+    const there = lstatSync(file, { throwIfNoEntry: false });
+    if (!there) return { cast: null, exists: false, problems: [] };
+    link = there.isSymbolicLink();
+    text = readRegularFileSync(file, { maxBytes: LONGEST }).toString("utf-8");
+  } catch (error) {
+    return { cast: null, exists: true, problems: [{ path: "$", ...notRead(error, link) }] };
+  }
+  return castFrom(() => text);
+}
+
+/** Why a cast.yaml that is there was not read. What the system says names the machine's own path, so only its code is said. */
+function notRead(error: unknown, link: boolean): { code: string; message: string } {
+  const code = (error as NodeJS.ErrnoException).code ?? "unknown";
+  if (link && code === "ENOENT") return { code: "link", message: `${CAST_MANIFEST} is a link that leads to nothing` };
+  if (link && code === "ELOOP") return { code: "link", message: `${CAST_MANIFEST} is a link that leads round to itself` };
+  if (code === "FILE_TOO_LARGE") return { code: "too-large", message: `${CAST_MANIFEST} is longer than the ${LONGEST} bytes a record is read to` };
+  if (error instanceof Error && error.name === "NotRegularFile") return { code: "not-regular", message: `${CAST_MANIFEST} is not a regular file` };
+  return { code: "unreadable", message: `${CAST_MANIFEST} could not be read (${code})` };
+}
+
+/** What the text of a cast.yaml says, for whoever read it in its own way; `read`, a reading of YAML that gives what `parse` does. */
+export function castFrom(text: () => string, read: (text: string) => unknown = parse): StoredCast {
   let doc: unknown;
   try {
-    doc = parse(readFileSync(file, "utf-8"));
+    doc = read(text());
   } catch (error) {
     return { cast: null, exists: true, problems: [{ code: "yaml", path: "$", message: `${CAST_MANIFEST} is not YAML: ${error instanceof Error ? error.message : String(error)}` }] };
   }
@@ -60,13 +93,24 @@ export interface FoundCharacter {
  * owners (a series, then its channel; a film), or another owner's as owner/id.
  */
 export function findCharacter(root: string, production: Production, ref: string): FoundCharacter | { missing: string } {
+  return findCharacterBy(production, ref, (owner, id) => readCharacter(root, owner, id));
+}
+
+/** Where a character a production names is looked for, the nearest owner first. */
+export function ownersAsked(production: Production, ref: string): { owners: Owner[]; id: string } {
   const { owner, id } = parseCharacterRef(ref);
-  const owners: Owner[] = owner ? [owner as unknown as Owner] : castingOwners(production);
+  return { owners: owner ? [owner as unknown as Owner] : castingOwners(production), id };
+}
+
+/** The same choice, among characters that `look` gives as they are on disk. A CastError it throws is an owner that is not there. */
+export function findCharacterBy(production: Production, ref: string, look: (owner: Owner, id: string) => StoredCharacter): FoundCharacter | { missing: string } {
+  const { owners, id } = ownersAsked(production, ref);
+  const owner = ref.includes("/");
   let broken: string | null = null;
   for (const candidate of owners) {
     let stored;
     try {
-      stored = readCharacter(root, candidate, id);
+      stored = look(candidate, id);
     } catch (error) {
       if (error instanceof CastError && owner) return { missing: error.message };
       continue;
@@ -79,6 +123,16 @@ export function findCharacter(root: string, production: Production, ref: string)
     return { owner: candidate, manifest: stored.manifest, dir: stored.dir };
   }
   return { missing: broken ?? `there is no character "${id}" in ${owners.map(ownerLabel).join(" or ")}` };
+}
+
+/** Write a production's cast whole; one longer than `readCast` reads is refused, and the file left as it was. */
+function writeCast(root: string, production: Production, cast: CastManifest): void {
+  const text = serializeYaml(cast);
+  const bytes = Buffer.byteLength(text);
+  if (bytes > LONGEST) {
+    throw new CastError(`the cast was not written: it would be ${bytes} bytes, over the ${LONGEST} a cast is read to. Shorten the notes of its roles, or take out those that are not used`, "too-large");
+  }
+  writeAtomically(castWritePlace(root, productionOwner(production), castPath(root, production)), text);
 }
 
 export interface CastRoleInput {
@@ -144,7 +198,7 @@ export function castRole(root: string, production: Production, input: CastRoleIn
   else cast.roles.push(role);
   const problems = validateCast(cast);
   if (problems.length > 0) throw new CastError(`the cast was not written: ${problems.map((p) => `${p.path} ${p.message}`).slice(0, 5).join("; ")}`, "invalid-cast", problems);
-  writeAtomically(castWritePlace(root, productionOwner(production), castPath(root, production)), serializeYaml(cast));
+  writeCast(root, production, cast);
   return { cast, role };
 }
 
@@ -154,7 +208,7 @@ export function uncastRole(root: string, production: Production, role: string): 
   const index = cast.roles.findIndex((entry) => entry.role === role);
   if (index < 0) throw new CastError(`${productionLabel(production)} has no role "${role}"`, "no-role");
   cast.roles.splice(index, 1);
-  writeAtomically(castWritePlace(root, productionOwner(production), castPath(root, production)), serializeYaml(cast));
+  writeCast(root, production, cast);
   return cast;
 }
 
@@ -190,43 +244,89 @@ export interface ResolveOptions {
   verify?: boolean;
 }
 
-/** Every role of a production with the character, the form and the release it resolves to. */
+/** Every role of a production's own cast with the character, the form and the release it resolves to. What its shots have is `castSeen`. */
 export function resolveCast(root: string, production: Production, options: ResolveOptions = {}): ResolvedRole[] {
-  return usableCast(root, production).roles.map((role): ResolvedRole => {
-    const none = { owner: null, character: null, dir: null, form: null, release: null, voice: role.voice ?? null };
-    const found = findCharacter(root, production, role.character);
-    if ("missing" in found) return { role, state: "broken", reason: found.missing, ...none };
-    const { owner, manifest, dir } = found;
-    const base = { role, owner, character: manifest, dir, voice: role.voice ?? manifest.voice?.profile ?? null };
+  return usableCast(root, production).roles.map((role) => judgeRole(role, findCharacter(root, production, role.character), options.verify ? (dir, release) => verifyRelease(dir, release).state : undefined));
+}
 
-    const form = role.form ? manifest.forms?.find((entry) => entry.id === role.form) ?? null : defaultFormOf(manifest);
-    if (role.form && !form) return { ...base, state: "broken", reason: `${manifest.name} no longer has the form "${role.form}"`, form: null, release: null };
-    if (!form) {
-      const many = (manifest.forms?.length ?? 0) > 1;
-      return { ...base, state: many ? "unpinned" : "on-paper", reason: many ? `${manifest.name} has several forms: cast the role again and say which it wears` : `${manifest.name} has no form yet`, form: null, release: null };
+/**
+ * The roles a production has, each with the production whose cast gives it:
+ * its own, and those of the casts above it that no nearer one casts (a film's
+ * scene has the film's). `rolesOf` gives a cast's roles; null for one that
+ * cannot be read, and then nothing above it is taken, since a role up there
+ * may be cast anew in what was not read. Reads no file itself.
+ */
+export function rolesSeen<T extends { role: CastRole }>(casts: readonly Production[], rolesOf: (production: Production) => readonly T[] | null): (T & { castIn: Production })[] {
+  const seen: (T & { castIn: Production })[] = [];
+  const taken = new Set<string>();
+  for (const castIn of casts) {
+    const roles = rolesOf(castIn);
+    if (roles === null) break;
+    seen.push(...roles.filter(({ role }) => !taken.has(role.role)).map((entry) => ({ ...entry, castIn })));
+    for (const { role } of roles) taken.add(role.role);
+  }
+  return seen;
+}
+
+export type SeenRole = ResolvedRole & { castIn: Production };
+
+/**
+ * The cast a production's shots are filmed with, resolved: `rolesSeen` of the
+ * casts on disk. The production's own cast that cannot be read throws; one
+ * above it is `unread`, to be thrown by who asks for a role that is not here.
+ */
+export function castSeen(root: string, production: Production, options: ResolveOptions = {}): { roles: SeenRole[]; unread: CastError | null } {
+  let unread: CastError | null = null;
+  const roles = rolesSeen(castsAsked(root, production), (castIn) => {
+    try {
+      return resolveCast(root, castIn, options);
+    } catch (error) {
+      if (castIn === production || !(error instanceof CastError)) throw error;
+      unread = error;
+      return null;
     }
-    const current = currentReleaseOf(form);
-    if (!role.release) {
-      return (form.releases?.length ?? 0) === 0
-        ? { ...base, state: "on-paper", reason: `the form "${form.id}" of ${manifest.name} has nothing released yet`, form, release: null }
-        : { ...base, state: "unpinned", reason: `the role pins no release of "${form.id}": cast it again to pin ${current?.id ?? "one"}`, form, release: null };
-    }
-    const release = form.releases?.find((entry) => entry.id === role.release) ?? null;
-    if (!release) return { ...base, state: "broken", reason: `the release "${role.release}" of "${form.id}" is no longer on ${manifest.name}'s record`, form, release: null };
-    if (role.treeSha256 && role.treeSha256 !== release.tree.sha256) {
-      return { ...base, state: "broken", reason: `the release "${release.id}" of "${form.id}" is not the one this role was cast with: its record changed`, form, release };
-    }
-    if (options.verify) {
-      const { state } = verifyRelease(dir, release);
-      if (state !== "as-released") {
-        return { ...base, state: "broken", reason: `the files of "${form.id}" ${release.id} ${state === "missing" ? "are not there" : "are not what was released"}`, form, release };
-      }
-    }
-    if (current && current.id !== release.id) {
-      return { ...base, state: "behind", reason: `pinned to ${release.id}; ${manifest.name} now has ${current.id}. Cast the role again to take it`, form, release };
-    }
-    return { ...base, state: "ready", reason: `${manifest.name} as "${form.id}" ${release.id}`, form, release };
   });
+  return { roles, unread };
+}
+
+/**
+ * What a role resolves to, given the character found for it. `stateOf` says
+ * whether a release's files are what was recorded; without it the records
+ * alone are compared. Reads no file itself.
+ */
+export function judgeRole(role: CastRole, found: FoundCharacter | { missing: string }, stateOf?: (dir: string, release: FormRelease) => ReleaseState): ResolvedRole {
+  const none = { owner: null, character: null, dir: null, form: null, release: null, voice: role.voice ?? null };
+  if ("missing" in found) return { role, state: "broken", reason: found.missing, ...none };
+  const { owner, manifest, dir } = found;
+  const base = { role, owner, character: manifest, dir, voice: role.voice ?? manifest.voice?.profile ?? null };
+
+  const form = role.form ? manifest.forms?.find((entry) => entry.id === role.form) ?? null : defaultFormOf(manifest);
+  if (role.form && !form) return { ...base, state: "broken", reason: `${manifest.name} no longer has the form "${role.form}"`, form: null, release: null };
+  if (!form) {
+    const many = (manifest.forms?.length ?? 0) > 1;
+    return { ...base, state: many ? "unpinned" : "on-paper", reason: many ? `${manifest.name} has several forms: cast the role again and say which it wears` : `${manifest.name} has no form yet`, form: null, release: null };
+  }
+  const current = currentReleaseOf(form);
+  if (!role.release) {
+    return (form.releases?.length ?? 0) === 0
+      ? { ...base, state: "on-paper", reason: `the form "${form.id}" of ${manifest.name} has nothing released yet`, form, release: null }
+      : { ...base, state: "unpinned", reason: `the role pins no release of "${form.id}": cast it again to pin ${current?.id ?? "one"}`, form, release: null };
+  }
+  const release = form.releases?.find((entry) => entry.id === role.release) ?? null;
+  if (!release) return { ...base, state: "broken", reason: `the release "${role.release}" of "${form.id}" is no longer on ${manifest.name}'s record`, form, release: null };
+  if (role.treeSha256 && role.treeSha256 !== release.tree.sha256) {
+    return { ...base, state: "broken", reason: `the release "${release.id}" of "${form.id}" is not the one this role was cast with: its record changed`, form, release };
+  }
+  if (stateOf) {
+    const state = stateOf(dir, release);
+    if (state !== "as-released") {
+      return { ...base, state: "broken", reason: `the files of "${form.id}" ${release.id} ${state === "missing" ? "are not there" : "are not what was released"}`, form, release };
+    }
+  }
+  if (current && current.id !== release.id) {
+    return { ...base, state: "behind", reason: `pinned to ${release.id}; ${manifest.name} now has ${current.id}. Cast the role again to take it`, form, release };
+  }
+  return { ...base, state: "ready", reason: `${manifest.name} as "${form.id}" ${release.id}`, form, release };
 }
 
 export interface Ask {
@@ -244,12 +344,14 @@ export interface Ask {
  * holds, an action or an expression the form it wears does not have.
  */
 export function checkAsks(root: string, production: Production, asks: readonly Ask[]): Problem[] {
-  const resolved = new Map(resolveCast(root, production).map((entry) => [entry.role.role, entry]));
+  const { roles, unread } = castSeen(root, production);
+  const resolved = new Map(roles.map((entry) => [entry.role.role, entry]));
   const problems: Problem[] = [];
   asks.forEach((ask, index) => {
     const at = `$[${index}]`;
     const entry = resolved.get(ask.role);
     if (!entry) {
+      if (unread) throw unread;
       problems.push({ code: "no-role", path: `${at}.role`, message: `nobody is cast as "${ask.role}"`, severity: "error" });
       return;
     }

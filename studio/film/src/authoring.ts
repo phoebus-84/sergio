@@ -22,7 +22,7 @@ import {
   filmPath, projectKind, scenePath, shotPath,
 } from "@studio/contracts/src/layout.mjs";
 import {
-  DEFAULT_FILM_FORMAT, FILM_API_VERSION, filmFormat, validateManifest,
+  DEFAULT_FILM_FORMAT, FILM_API_VERSION, changedApproach, filmFormat, validateManifest, writtenApproach,
   type Approach, type FilmFormat, type FilmManifest, type SceneManifest, type ShotManifest, type ShotSource,
 } from "@studio/contracts/src/film.mjs";
 import { placeAsked, putFile } from "@studio/contracts/src/guarded-write.mjs";
@@ -93,7 +93,7 @@ function refuseElsewhere(root: string, within: string, dir: string): void {
 }
 
 /** Write through a temporary file, so no reader ever sees half a document; `own`, the record it is that this package keeps. */
-export function writeAtomically(target: string, content: string, own?: "cut-record" | "cut-history"): void {
+export function writeAtomically(target: string, content: string, own?: "cut-record" | "cut-history" | "cut-work"): void {
   putFile(target, content, own ? { own } : {});
 }
 
@@ -125,56 +125,6 @@ function scaffoldOf(dir: string, level: CreateResult["level"], title: string, de
 }
 
 const clean = <T extends object>(value: T): T => Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined && !(Array.isArray(v) && v.length === 0))) as T;
-
-const isMapping = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
-
-/** The parts of an approach whose fields are each a choice of their own: changed field by field. */
-const PARTS_BY_FIELD = new Set(["picture", "sound"]);
-
-/** A part's fields as written: a field null (or undefined) left out, and nothing when no field is left. */
-function writtenFields(value: Record<string, unknown>): Record<string, unknown> | undefined {
-  const fields = Object.entries(value).filter(([, field]) => field !== undefined && field !== null);
-  return fields.length > 0 ? Object.fromEntries(fields) : undefined;
-}
-
-/**
- * An approach as it is written (#300): its direction trimmed, a field of
- * the picture or the sound that is null left out, a part that says nothing
- * (an empty mapping, a blank direction) left out, and no block at all when
- * no part is left. Anything that is not a mapping is given back as it is,
- * for the manifest's contract to refuse where it is.
- */
-function writtenApproach(approach: unknown): unknown {
-  if (!isMapping(approach)) return approach;
-  const parts = Object.entries(approach).flatMap(([part, value]): [string, unknown][] => {
-    if (value === undefined || value === null) return [];
-    if (typeof value === "string") return value.trim() ? [[part, value.trim()]] : [];
-    if (isMapping(value)) {
-      const fields = PARTS_BY_FIELD.has(part) ? writtenFields(value) : Object.keys(value).length > 0 ? value : undefined;
-      return fields ? [[part, fields]] : [];
-    }
-    return [[part, value]];
-  });
-  return parts.length > 0 ? Object.fromEntries(parts) : undefined;
-}
-
-/**
- * An approach changed (#300): part by part, and inside the picture and the
- * sound field by field. A part or a field given replaces it (`sources` given
- * replaces the sources), null removes it, one not named stays; a part left
- * with no field goes, and so does a block left with no part.
- */
-function changedApproach(current: unknown, change: unknown): unknown {
-  if (!isMapping(change)) return change;
-  const merged: Record<string, unknown> = { ...(isMapping(current) ? current : {}) };
-  for (const [part, value] of Object.entries(change)) {
-    merged[part] = PARTS_BY_FIELD.has(part) && isMapping(value) && isMapping(merged[part])
-      ? { ...(merged[part] as Record<string, unknown>), ...value }
-      : value;
-  }
-  return writtenApproach(merged);
-}
 
 function refuseBadManifest(level: "film" | "scene" | "shot", manifest: unknown): void {
   const problems = validateManifest(level, manifest);

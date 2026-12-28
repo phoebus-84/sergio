@@ -9,6 +9,7 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { spawn, spawnSync } from "node:child_process";
 import * as path from "node:path";
+import { ffmpegOf } from "@av/media-input/programs";
 
 export type VectorProperty = "x" | "y" | "rotation" | "scaleX" | "scaleY" | "opacity";
 export type VectorEasing = "linear" | "ease-in" | "ease-out" | "ease-in-out" | "hold";
@@ -354,7 +355,7 @@ export async function renderVectorAnimation(options: {
       options.onProgress?.(completed, spec.durationInFrames);
     });
 
-    await run("ffmpeg", [
+    await run(ffmpegOf(), [
       "-y",
       "-framerate", String(spec.fps),
       "-i", path.join(frameDir, "frame-%05d.png"),

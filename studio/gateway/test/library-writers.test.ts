@@ -33,7 +33,7 @@ const APART: Record<string, readonly [string, string]> = {
   "agent/src/comfyui-speech.ts": ["in a temporary folder", "rmSync writeFileSync"],
   "agent/src/comfyui-workflows.ts": ["in a run's staging", "writeFileSync"],
   "agent/src/issue-report.ts": ["a draft beside the studio's folder, not in a level", "writeFileSync"],
-  "agent/src/job-tools.ts": ["the run's own folder in the library's .render: its staging, its record, and a result that may not have its place", "copyFile renameSync×2 rmSync×2 writeFileSync"],
+  "agent/src/job-tools.ts": ["the run's own folder in the library's .render: its staging, its record, and a result that may not have its place", "copyFile renameSync×2 rmSync×3 writeFileSync×2"],
   "agent/src/location-tools.ts": ["in a run's staging", "writeFile"],
   "agent/src/long-extend-tools.ts": ["in a run's staging", "writeFileSync×3"],
   "agent/src/media-meaning.ts": ["the cache of an index", "renameSync rmSync"],
@@ -46,6 +46,7 @@ const APART: Record<string, readonly [string, string]> = {
   "agent/src/resolve-handoff.mjs": ["a file the person who runs it names", "link rm writeFile"],
   "agent/src/rig-tools.ts": ["a temporary folder", "rmSync"],
   "agent/src/vector-animation.ts": ["in a run's staging", "rm×3 writeFile"],
+  "contracts/src/cache-mark.mjs": ["what is kept of an episode's renders, emptied once, and the engine's mark that it was", "rename rm×2 rmdir×2 writeFile"],
   "contracts/src/disk.mjs": ["the wrapper the history function asks the disk by: what is called by it is counted where it is", "fs[…]×2"],
   "contracts/src/file-history.mjs": ["the history function", "copyFile×4 link×2 rename×9 renameSync×2 rm×15 rmdir symlink×2 writeFile×2"],
   "contracts/src/file-place.mjs": ["the probe of whether a disk folds case, removed as it is made", "….writeFile"],
@@ -55,7 +56,7 @@ const APART: Record<string, readonly [string, string]> = {
   "contracts/src/journal.mjs": ["the journal's own appender", "appendFile"],
   "contracts/src/level-journal.mjs": ["the same of a channel's or a series' own journal", "appendFile"],
   "contracts/src/library-moves.mjs": ["the engine's count of the library's moves", "appendFile"],
-  "contracts/src/lock-file.mjs": ["locks", "open unlink×4 writeFile×2"],
+  "contracts/src/lock-file.mjs": ["locks", "open unlink×5 writeFile×2"],
   "contracts/src/model-pairings.mjs": ["the engine's record of proven pairings", "renameSync rmSync×2 writeFileSync"],
   "contracts/src/move-at-once.mjs": ["the same, for what cannot wait", "appendFileSync×2"],
   "contracts/src/people.mjs": ["the lists this copy's person accepted, beside the operator key, and their copy in the library's own .people", "renameSync rmSync×3 writeFileSync"],
@@ -74,15 +75,16 @@ const APART: Record<string, readonly [string, string]> = {
   "episode/src/media-output.ts": ["a making's own hidden folder", "rmSync"],
   "episode/src/section-draw.ts": ["the cache of what the sections are drawn from", "copyFile link"],
   "episode/src/sections.ts": ["in a run's staging; what is put in place is asked for (putMade, placeOutputs)", "rmSync writeFileSync"],
-  "episode/src/speech-align.ts": ["a temporary folder of the system's", "open rm"],
+  "episode/src/speech-align.ts": ["a temporary folder of the system's", "open rm×2 writeFile"],
   "episode/src/take-register.ts": ["in a run's staging", "writeFileSync×2"],
   "episode/src/template-code.ts": ["a fixture's own folder, until it is whole and is asked for (putMade)", "rmSync writeFileSync"],
   "episode/src/testing.ts": ["what tests make their libraries with", "appendFileSync cpSync×2 renameSync×2 writeFileSync×6"],
   "episode/src/version-compare.ts": ["a comparison's own hidden folders, until it is whole and is asked for; and the one before it, put back", "renameSync×2 rmSync×5 writeFileSync×2"],
   "film/src/cut-history.ts": ["a cut kept that no step names any more, where nobody took a look: the door is asked and the others told (movingIn); else by takeAway", "rmSync"],
-  "film/src/cut-lock.ts": ["a lock", "openSync unlinkSync×2 writeSync"],
+  "film/src/cut-lock.ts": ["a lock", "copyFileSync linkSync renameSync rmSync rmdirSync unlinkSync×2 writeFileSync"],
+  "film/src/cut-render.ts": ["the engine's own folders of a render: the one it is laid out in, emptied, and where its pieces were kept before", "rm×2"],
   "film/src/footage.ts": ["a link the person's own file is brought in by, asked for before (placeAsked), and what a stopped making leaves", "rmSync symlinkSync"],
-  "film/src/render-lease.ts": ["a lock", "openSync unlinkSync×2 writeSync"],
+  "film/src/render-lease.ts": ["a lock", "openSync rmSync unlinkSync writeSync"],
   "gateway/src/agent/session-record.ts": ["the engine's record of a unit's session, by its own appender", "open×5 ….appendFile"],
   "gateway/src/auth/token.ts": ["the credentials, outside the library", "writeFileSync"],
   "gateway/src/previews/previews.ts": ["the archives' previews, in a cache outside the library", "rename rm×3"],
@@ -94,9 +96,10 @@ const APART: Record<string, readonly [string, string]> = {
   "gateway/src/workspace/media-measures.ts": ["in a measure's own folder until it is whole: that, and every name given or taken away in the store, is asked for by media-store.ts", "writeFile×2"],
   "gateway/src/workspace/create-units.ts": ["a unit's own hidden folder, until it is whole and is asked for (putMade), and those a gateway that was killed left", "rm rmSync rmdirSync writeFileSync"],
   "integrations/graphics/src/index.ts": ["in a run's staging", "writeFileSync"],
-  "runtime/src/channel-repo.ts": ["the command line's: a channel's repository", "renameSync×2 writeFileSync×3"],
+  "runtime/src/channel-files.ts": ["the command line's: the files the engine keeps in a channel's folder, made there and never through a link", "renameSync rmSync writeFileSync"],
   "runtime/src/cli.ts": ["the command line's: the pairings Sergio ships", "writeFileSync"],
-  "runtime/src/execution/takes.ts": ["the engine's store of takes, and a copy beside its place before it is asked for (putMade)", "copyFile×2 rename rm×3"],
+  "runtime/src/execution/takes.ts": ["the engine's store of takes, and a copy beside its place before it is asked for (putMade); the folders it made for one that is not put, empty", "copyFile×2 rename rm×3 rmdir"],
+  "runtime/src/library-git.ts": ["the command line's: git's own folder of a channel, where a commit has a folder of its own, and the index and its lock", "copyFileSync linkSync renameSync×3 rmSync×6 writeFileSync×2"],
   "runtime/src/media-remote.ts": ["the command line's: a channel's media", "createWriteStream linkSync rmSync×2 symlinkSync"],
   "runtime/src/person.ts": ["the operator key, and the one before it: beside it, outside the library", "copyFileSync renameSync rmSync×2 writeFileSync"],
   "runtime/src/ports/file-lock.ts": ["a lock", "unlink×2 writeFile×3"],
@@ -109,7 +112,7 @@ const APART: Record<string, readonly [string, string]> = {
 /** Those that move, take away or link something of a level by a call of their own, and tell the library's other processes. */
 const TELLING = [
   "contracts/src/file-history.mjs", "contracts/src/guarded-write.mjs", "episode/src/version-compare.ts", "film/src/cut-history.ts", "film/src/footage.ts",
-  "runtime/src/channel-repo.ts", "runtime/src/media-remote.ts", "runtime/src/ports/filesystem.ts", "runtime/src/theme-release.ts",
+  "runtime/src/channel-files.ts", "runtime/src/media-remote.ts", "runtime/src/ports/filesystem.ts", "runtime/src/theme-release.ts",
 ];
 /** Those that do it where no level is read: outside the library, in a staging, a cache, a lock, or a store of the engine's own, as said above. */
 const QUIET = [
@@ -128,6 +131,7 @@ const QUIET = [
   "agent/src/resolve-handoff.mjs",
   "agent/src/rig-tools.ts",
   "agent/src/vector-animation.ts",
+  "contracts/src/cache-mark.mjs",
   "contracts/src/file-revisions-now.mjs",
   "contracts/src/file-revisions.mjs",
   "contracts/src/lock-file.mjs",
@@ -147,6 +151,8 @@ const QUIET = [
   "episode/src/template-code.ts",
   "episode/src/testing.ts",
   "film/src/cut-lock.ts",
+  // What only the engine writes, and no look reads by a link: emptied before a render, or taken away for good.
+  "film/src/cut-render.ts",
   "film/src/render-lease.ts",
   "gateway/src/previews/previews.ts",
   "gateway/src/requests/keys.ts",
@@ -159,6 +165,7 @@ const QUIET = [
   "runtime/src/person.ts",
   "runtime/src/ports/file-lock.ts",
   "runtime/src/sheet-review.ts",
+  "runtime/src/library-git.ts",
 ];
 
 /** Those that run a program, and what it does with files. */
@@ -180,6 +187,7 @@ const PROGRAMS: Record<string, string> = {
   "agent/src/job-tools.ts": "a declared job's commands: each result it names, and the file its final step names, is asked for; what a program writes under other names is not",
   "agent/src/location-tools.ts": "FFmpeg, in the folder a set of views is being made in",
   "agent/src/long-extend-tools.ts": "FFmpeg, into a run's staging",
+  "agent/src/media-programs.ts": "FFmpeg and ffprobe, asked for their version",
   "agent/src/multitrack-compose.ts": "FFmpeg, into a run's staging",
   "agent/src/resolve-handoff.mjs": "ffprobe, which reads",
   "agent/src/vector-animation.ts": "ImageMagick and FFmpeg, into a run's staging",
@@ -195,7 +203,7 @@ const PROGRAMS: Record<string, string> = {
   "gateway/src/rpc/client.ts": "the agent itself, which has its own hands (ADR-0073)",
   "gateway/src/rpc/codex-client.ts": "the agent itself, which has its own hands (ADR-0073)",
   "gateway/src/runtime/client.ts": "the runtime's command line: a snapshot, and a new episode, each of whose files the route asks for before",
-  "runtime/src/channel-repo.ts": "git, from the command line: a channel's repository",
+  "runtime/src/library-git.ts": "git, from the command line: a channel's repository",
   "integrations/graphics/src/index.ts": "FFmpeg, into a run's staging",
 };
 
@@ -342,7 +350,7 @@ it("every source of studio/ and integrations/ that writes files, or runs a progr
     "contracts/src/doors.mjs: undefined",
     "episode/src/version-compare.ts: whereUnitIs(episodeDir).root",
     "film/src/cut-history.ts: root",
-    "runtime/src/channel-repo.ts: dirname(resolve(channelDir))",
+    "runtime/src/channel-files.ts: dirname(resolve(channelDir))",
     "runtime/src/media-remote.ts: dirname(resolve(channelDir))",
     "runtime/src/ports/filesystem.ts: this.library!", "runtime/src/ports/filesystem.ts: this.library!",
     "runtime/src/theme-release.ts: library", "runtime/src/theme-release.ts: whereUnitIs(seriesDir).root",

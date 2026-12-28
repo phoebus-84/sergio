@@ -20,7 +20,7 @@ import { faceSheetCells, makeFace, type MakeFaceReport } from "@av/blender/face-
 import { RIG_FACINGS, type RigFacing } from "@av/blender/rig-sheet";
 import { blenderApprovalAnswer, blenderKey, MACHINE_PARAM, placeBlender, placeLines, runBlenderAt } from "./blender-place.js";
 import { APPROVED_USD_PARAM } from "./rented.js";
-import { resolveRig } from "./rig-source.js";
+import { playedBy, resolveRig } from "./rig-source.js";
 import { faceTrack, parseFeels, parseLooks, type FaceTrack } from "@av/face";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { validateWordTiming } from "@studio/contracts/src/word-timing.mjs";
@@ -210,7 +210,7 @@ export function registerFaceTools(pi: ExtensionAPI): void {
       series: Type.String({ description: "Series slug; in a film, the scene, or _ for the film itself" }),
       episode: Type.String({ description: "Episode slug; in a film, the shot, or _ for the scene itself" }),
       rigPath: Type.Optional(Type.String({ description: "The rig, episode-relative: assets/models/<rigId>.glb. Or give `role`" })),
-      role: Type.Optional(Type.String({ description: "A role of the series' cast, in place of rigPath: its released rig" })),
+      role: Type.Optional(Type.String({ description: "A role of the series' cast, or in a film of the scene's and then the film's, in place of rigPath: its released rig" })),
       faces: Type.Optional(StringEnum(RIG_FACINGS as unknown as [RigFacing, ...RigFacing[]], { default: "+z", description: "Which way the body faces in its file" })),
       landmarks: Type.Optional(Type.Object({
         eyes: Type.Optional(Type.Array(Type.Array(Type.Number({ minimum: 0, maximum: 1 }), { minItems: 2, maxItems: 2 }), { minItems: 2, maxItems: 2 })),
@@ -252,7 +252,7 @@ export function registerFaceTools(pi: ExtensionAPI): void {
         ]);
         const shown = `artifacts/face/${name}`;
         return {
-          content: [{ type: "text" as const, text: [describeFaceSheet(made.report, shown), ...placeLines(where, made.machine)].join("\n") }],
+          content: [{ type: "text" as const, text: [describeFaceSheet(made.report, shown), ...(rig.cast?.castIn ? [playedBy(rig.cast)] : []), ...placeLines(where, made.machine)].join("\n") }],
           details: { faceDir: kept, sheetPath: join(kept, "sheet.png"), report: sheet },
         };
       });

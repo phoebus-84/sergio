@@ -60,7 +60,7 @@ Idempotency-Key: 2f0f3c1e-8a4b-4f0e-9d62-6f1f6f3f2b11
 | `POST {unit}/reviews`, `POST {unit}/reviews/:threadId/messages` | a thread or a message, and a turn of the agent when the unit's session is live |
 | `POST {unit}/stages/:stage/execute`, `POST {unit}/execute` | the stage's attempt, or each stage's until one stops |
 | `POST {unit}/tool-runs` | a run, a `readOnly` tool's too |
-| `POST /api/films/:film/units/:scene/:shot/cut/render` | a render, preview or final |
+| `POST /api/films/:film/units/:scene/:shot/cut/render`, `POST {unit}/cut/render` of an episode | a render, preview or final |
 | `POST {level}/music/render` | a piece's render |
 | `POST /api/films/:film/footage`, `POST {unit}/footage` | files brought in: copied, probed, their proxies made |
 
@@ -78,12 +78,33 @@ Idempotency-Key: 2f0f3c1e-8a4b-4f0e-9d62-6f1f6f3f2b11
   thirty days, and after that while it is among the unit's latest thousand: a run's `202` is given again though the run itself
   is held no longer. A key is known for the unit (for music, the level) it was
   sent to, and for the credential that sent it.
-- **What frees it.** What started nothing: a `4xx`, a `503`, or a `500` that
-  came before the work. The same request may be sent again with the same key,
-  as `retryable` says. Once the work was about to begin its key is kept through
-  a `500` or a `502` `NotHandedOver`, and once some of it is done through a
-  `4xx` too (footage refused after one of its files was in). An answer `200`
-  that says a stage is `blocked` is an answer, and is kept.
+- **An error says what became of the key**, whatever refused the request but a
+  gateway that is closing (its bare `503` is not in the one shape, and says none:
+  read it as `kept`):
+  `details.requestKey` (`KeyedRefusal`, ADR-0124; a `502` `NotHandedOver` has it
+  beside its other fields). It says with which key to ask again:
+  - `kept`: the key is held, for as long as said above, and the same request with
+    it gets this same answer (`409 REQUEST_KEY_ANSWER_NOT_KEPT` where it was too
+    large to keep, or made room). The work may have begun: a new key may pay for it twice, so look at
+    the unit first. A `500` or a `502` once the work was about to begin, and a
+    `4xx` once some of it is done (footage refused after one of its files was in);
+  - `freed`: nothing was done that was paid for or is left, and for thirty
+    days nothing will be with this key, even by a request that arrives late: a new
+    key is safe (but for a gateway that was silent for five minutes, was thought
+    gone, `REQUEST_KEY_UNANSWERED`, and goes on after all), and
+    the old one is refused, `409 REQUEST_KEY_LET_GO`. A `4xx`, a `503`, or a `500`
+    that came before the work. A `retryable` refusal that says `freed` is asked
+    again with a new key;
+  - `not-taken`: refused before the key was looked at (`401`, a body that is not
+    one, a level that is not there), or what became of it could not be written, as
+    on a full disk: mend it, and send the same key.
+  An answer `200` that says a stage is `blocked` is an answer, and is kept.
+- **One new key for each piece of work**, however many answers the old key gets. A
+  request can be answered twice, by two gateways or for two sendings: a client
+  that has sent a new key after one `freed` sends no other when a second comes,
+  as the late `503`, `retryable`, of a gateway that was suspended.
+- **No answer at all**, a connection that dropped: send the same request with the
+  same key, and do what its answer says.
 - **Refused** (`RequestKeyRefusal`), with nothing started. No refusal and no log
   line says the key:
   - `400 REQUEST_KEY_MALFORMED`;
@@ -105,9 +126,11 @@ Idempotency-Key: 2f0f3c1e-8a4b-4f0e-9d62-6f1f6f3f2b11
     ones (a level's keys take 16 MiB together). `details.read` is the path to
     `GET` that says what it made. A tool's run is held until the gateway
     restarts: once it answers `404 RUN_NOT_FOUND`, the unit's journal has the
-    run's line, `GET {unit}/journal?correlationId=<run>`.
+    run's line, `GET {unit}/journal?correlationId=<run>`;
+  - `409 REQUEST_KEY_LET_GO`: a request with this key was refused before anything
+    was started, `details.status`. Send it with a new key.
 - **A cut's render** replays its `202` though the gateway that rendered has
-  stopped: when `rendering` is null in the film's tree and the cut's `status`
+  stopped: when `rendering` is null in the film's tree, or in an episode's `GET …/cut/render`, and the cut's `status`
   names no newer render, it is gone, and a new key starts it again.
 - **Without the header** nothing is told from anything else, and nothing is
   kept. Every other route ignores it.
@@ -168,21 +191,26 @@ Reports independent readiness of four components:
   "timestamp": "2024-01-01T00:00:00.000Z",
   "gateway": {
     "status": "ready",
+    "askedAt": "2024-01-01T00:00:00.000Z",
     "lastChecked": "2024-01-01T00:00:00.000Z"
   },
   "runtime": {
-    "status": "unknown",
-    "detail": "Runtime connection not yet wired",
+    "status": "ready",
+    "detail": "vpr 0.11.0",
+    "askedAt": "2024-01-01T00:00:00.000Z",
     "lastChecked": "2024-01-01T00:00:00.000Z"
   },
+  "agent": { "backend": "pi", "label": "Pi" },
   "pi": {
     "status": "ready",
     "detail": "Pi 0.84.2 (pi on PATH): 0 live sessions",
+    "askedAt": "2024-01-01T00:00:00.000Z",
     "lastChecked": "2024-01-01T00:00:00.000Z"
   },
   "adapter": {
-    "status": "unknown",
-    "detail": "Adapter bridge not yet wired",
+    "status": "ready",
+    "detail": "3 providers: fal: unknown (FAL_KEY set; not checked here: POST /api/keys/fal/check), tts: ready (model=none), ffmpeg: ready (ffmpeg 7.1)",
+    "askedAt": "2024-01-01T00:00:00.000Z",
     "lastChecked": "2024-01-01T00:00:00.000Z"
   }
 }
@@ -192,16 +220,54 @@ Reports independent readiness of four components:
 
 **Overall:** `healthy` when no component is `down`, otherwise `unhealthy`.
 
-The `pi` part is the agent's. On Pi it says which Pi the gateway starts, its
-version and the sessions live, from the gateway's start; it is `down` with why
+**What it asks.** Nothing: a read starts no program and calls nobody, with a
+credential or without. It answers what is kept, and each part says when it last
+said it (`askedAt`, `null` before it did). The runtime (its doctor) and the
+adapter (FFmpeg, the speech worker) are asked when the gateway starts; a read
+that carries the token or the operator key has them asked again, behind its
+answer, when the last asking began a minute ago or more. The agent is asked as
+below.
+
+The `pi` part is the agent's, whichever the gateway runs: `agent` names it
+(`backend`, `label`; `null` when there is none). It is `ready` when the agent
+can converse as far as is known without a turn, `degraded` when it was found and
+has nothing to converse with, `down` when none can be used or the last session
+did not start, `unknown` when that is not known yet or only a turn would say;
+`detail` says why and what to do. What a program of the agent's printed is not in
+it: a message's answer, the unit's session and `GET /api/agent/models` have that. A
+start the gateway itself refused, for a file in the folder, is said in its own words,
+and looked at again at each read.
+A login made since is not seen here until a request that carries a credential
+asks again: `GET /api/agent/models` does, for each agent that can be asked
+without a turn (Pi, Codex), when the answer is old. No part's `detail` names a
+place of the machine.
+
+On Pi it says which Pi the gateway starts, its version and the sessions live.
+With no session live it says what that Pi said of its models, and when: with
+none it can run, for want of a provider's key or a login, the part is
+`degraded`; until it has said, `unknown`. Pi is asked once when the gateway
+starts, and again by `GET /api/agent/models` and a session's start when the
+answer is over ten minutes old (ten seconds, when it had none or could not
+say). It is a Pi started only for the question, offline and with no prompt, in
+the home of the person who runs the gateway, since that is where its login is:
+it reads `settings.json`, `auth.json`, `models.json` and `models-store.json` in
+Pi's own folder (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`). It changes none of
+them; as any start of Pi, it locks each while it reads it, and makes an empty
+`auth.json` and `models-store.json` where there is none. It is `down` with why
 when no Pi can be used (none found, or none of 0.80.4 or later, each named with
 its version, or that it did not say one within 5 s) or when the last session
-did not start (with what Pi said), until one does. A choice that found no Pi to
+did not start (with what Pi said), until one does; when what refused it was a
+file of the folder it starts in, the folder is looked at again at each question. A choice that found no Pi to
 drive is made again when next asked for, 10 s or more after it settled, so a Pi
 slow to answer or installed meanwhile is taken without a restart; until the new
-choice settles, the part says the last one. Codex is chosen the same way. On Claude it is what it was before Pi was driven: `unknown` until
-`POST /api/pi/start`, then `Claude agent connected (N sessions)`. On either,
-`POST /api/pi/stop` or a failed `POST /api/pi/start` makes it `down` with that.
+choice settles, the part says the last one; reading `/health` is not asking. Codex is chosen the same way, and is `down`
+when it is not logged in. On Claude the part is `down` when this installation
+holds no Claude Code; `ready` once a turn was taken, or when the gateway's
+environment holds what logs it in (`ANTHROPIC_API_KEY`…, set, not checked);
+`degraded` when the last turn was refused for the account; else `unknown`: a
+login Claude Code keeps itself is not looked for, and is known at the first turn.
+On any of them, `POST /api/pi/stop` of every session or a failed
+`POST /api/pi/start` makes it `down` with that, until a session is live.
 
 Both this answer and `GET /`'s have a schema in `@studio/contracts`,
 `gateway-info.schema.json` (#185): `HealthReport` and `GatewayInfo`, held to
@@ -310,7 +376,19 @@ NOT_FOUND` in the one error shape (it was a 404 with an empty body).
 Messages are JSON-encoded, newline-delimited (JSONL),
 each an event as below; the first is `workspace` `connected` with
 `{ protocol: "websocket" }`. A client may send `{"type": "subscribe",
-"channels": [...]}` to receive only those channels.
+"channels": [...]}` to receive only those channels; one whose `channels` is
+not a list of names is passed over, and the client keeps what it had.
+
+Two more parameters of the address narrow what is sent, from the first event on:
+- `unit=<channel>/<series>/<episode>` (`<film>/<scene>/<shot>`, `_` for a level
+  itself): of the units' events only that one's; an event that names no unit is
+  still sent.
+- `notByAgent=true`: not the review threads and replies written with the
+  gateway's token, which are the agent's. An agent asks it, so that its own
+  words never wake it. Only `true` is a yes.
+
+The unit named there is in the gateway's log, in the line of the request (level
+`info`, the default); the token is not.
 
 Client-initiated ping/pong:
 ```json
@@ -517,7 +595,7 @@ series are no units: their journal says the changes of their own files alone
 | Route | Answer |
 |---|---|
 | `POST /api/channels` | `201 ChannelCreated`: `{ kind, slug, title, createdFiles, style, styleNotApplied? }`, the files by their place in the library; `400 bad-slug` or `bad-input` with `details.field` (`slug`, `title` up to 120 characters, `description` up to 2000, `pipeline`); `409 name-taken` with `details.takenBy` (`channel`, `film`, or `folder` for what the listing does not show) and `details.unit`; `404 no-style`, `409 ambiguous-style`, `422` for a style that cannot be applied to a channel; `500 write-failed` for a write the system refused |
-| `POST /api/channels/:channel/series` | `201 SeriesCreated`: `{ kind, channel, slug, title, createdFiles, style, styleNotApplied? }`; `404 CHANNEL_NOT_FOUND` (`details.level`, `details.unit`) for a channel the listing does not show, or a film; `400` as above (a series' `description` up to 4000); `409 name-taken` (`takenBy: "series"`, `unit: "channel/series"`); a style refused as above |
+| `POST /api/channels/:channel/series` | `201 SeriesCreated`: `{ kind, channel, slug, title, createdFiles, style, styleNotApplied? }`; `404 CHANNEL_NOT_FOUND` (`details.level`, `details.unit`) for a channel the listing does not show, or a film; `400` as above (a series' `description` up to 4000; `approach`, how its episodes are meant to be made); `409 name-taken` (`takenBy: "series"`, `unit: "channel/series"`); a style refused as above |
 
 ### A series and its episodes (authenticated)
 
@@ -531,10 +609,27 @@ film's routes. A name that is no unit's is `400 BAD_REQUEST`, `UNIT_NAME`
 
 | Route | Answer |
 |---|---|
-| `POST …/episodes` | An episode, made once, as a channel and a series are: `EpisodeCreation`, `{ title, slug?, description?, request?, pipeline? }`. `slug` left out is made from the title; `request` is the words it is asked for with, written in `artifacts/episode-request.md`; `pipeline` is the text of its own `pipeline.yaml`, when it is not to run its series'. `201 EpisodeCreated`: `{ kind, channel, series, episode, createdFiles, styleNotApplied? }`, `episode` as the listing gives it, `styleNotApplied` when which style it reads could not be noted, the library being busy. `400 bad-slug` or `bad-input` with `details.field` (a field that is none of these, a title no name can be made of, a pipeline that is not found); `404 CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND`; `409 name-taken` (`takenBy`: `episode` or `folder`); `403 outside-library`; `500 write-failed`. Journaled in the episode as `unit-created`, said as `workspace` `unit-created` |
-| `GET` · `PUT …/episodes/:episode/manifest` | The episode's own record · `EpisodeManifestChange`, `{ set?: { title?, description? }, expectedHash? }`. Both answer `EpisodeManifestAnswer`: `{ unit, level, title, description, manifest, identity, problems, hash }`: what the listing calls it by, `episode.json` and `episode.yaml` whole, and in `problems` each file that is `missing`, `unreadable` or `differs` from `episode.json`. A change is written in every file that says the title or the description (`episode.json`, `episode.yaml`, `.workspace/metadata.json`), making those missing that have some of it to say; a title nobody gave stays missing; with `expectedHash`, only when none of the three moved since, else `409 revision-conflict` and nothing written. `422 bad-manifest` for an `episode.json` that does not parse. Journaled as `manifest-changed`, said as `pipeline` `unit.manifest-changed`, when what the episode is called or about changed; like a film's manifest, what was there is not kept, and its entry has no `undo` |
+| `POST …/episodes` | An episode, made once, as a channel and a series are: `EpisodeCreation`, `{ title, slug?, description?, request?, pipeline?, approach? }`. `slug` left out is made from the title; `request` is the words it is asked for with, written in `artifacts/episode-request.md`; `pipeline` is the text of its own `pipeline.yaml`, when it is not to run its series'; `approach`, its own parts of how it is made (below). `201 EpisodeCreated`: `{ kind, channel, series, episode, createdFiles, styleNotApplied? }`, `episode` as the listing gives it, `styleNotApplied` when which style it reads could not be noted, the library being busy. `400 bad-slug` or `bad-input` with `details.field` (a field that is none of these, a title no name can be made of, a pipeline that is not found); `404 CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND`; `409 name-taken` (`takenBy`: `episode` or `folder`); `403 outside-library`; `500 write-failed`. Journaled in the episode as `unit-created`, said as `workspace` `unit-created` |
+| `GET` · `PUT …/episodes/:episode/manifest` | The episode's own record · `EpisodeManifestChange`, `{ set?: { title?, description?, approach? }, expectedHash? }`. Both answer `EpisodeManifestAnswer`: `{ unit, level, title, description, manifest, identity, approach, approachUnread, problems, problemsLeft, hash }`: what the listing calls it by, `episode.json` and `episode.yaml` whole, and in `problems` each file that is `missing`, `unreadable` or `differs` from `episode.json`. A change is written in every file that says the title or the description (`episode.json`, `episode.yaml`, `.workspace/metadata.json`), making those missing that have some of it to say; a title nobody gave stays missing; with `expectedHash`, only when none of the three moved since, else `409 revision-conflict` and nothing written. `422 bad-manifest` for an `episode.json` that does not parse. Journaled as `manifest-changed`, said as `pipeline` `unit.manifest-changed`, when what the episode is called or about changed; like a film's manifest, what was there is not kept, and its entry has no `undo` |
+| `GET` · `PUT …/manifest` | The series' own record, `series.json`, with how its episodes are meant to be made · `SeriesManifestChange`, `{ set?: { approach }, expectedHash? }`, which changes that alone. Both answer `SeriesManifestAnswer`: `{ unit, level, title, description, manifest, approach, approachUnread, problems, problemsLeft, hash }`. With `expectedHash`, only when the file has not moved since, else `409 revision-conflict`; without, a change that finds it moved is made again on what is there. A change is a line of the series' own journal (`GET …/journal?own=true`), `file-changed` of `series.json`, with its `undo`, except the line that makes the file (`change` `created`), whose `undo` is null. `409 FILE_BUSY` (retryable); `422 bad-manifest` for a `series.json` that cannot be read, or an approach that would not hold |
+| `GET` · `PUT /api/channels/:channel/manifest` | `400 bad-unit`, always: a channel has no approach, each of its series says its own |
 | `GET …/waiting` | `SeriesWaiting`: `{ channel, series, waiting, next, episodesRead, unread }`: each stage of each episode that waits for a person, by the episodes' names, with `unit`, `ref`, `kind`, `source`, `since`, `stage` (as the status route gives it to the caller, `reviewOf` with it), `request` and `rejection`. `kind`, the same whoever asks: `review`; `attendance` (only a person may take it, stale or not, and no other stage comes first); `holder` (a person has claimed it); `retry-limit`; `budget`. A layout sheet to sign is a `review` with `source: "files"`; so is an episode's spec asked, sent back or changed since (`stage.review`), whose `since` is when it was asked or sent back, null otherwise. `limit` 1 to 200, 50 by default; `after`, what `next` named: a call reads at most 200 episodes, so a short page can have a `next`. `review.requested`, `review.answered`, `review.invalidated` and the stages' events say when to ask again |
 | `GET …/journal` | `SeriesJournal`: `{ channel, series, entries, earlier, unread, malformed, unfinished }`: the journal of the series' own files and its episodes' as one list, newest first by event id, each entry with its `unit` and `level` (`<channel>/<series>/_` and `series` for the series itself), paged and with `undo` as a film's; `limit`, `before`, `type` and `correlationId`; `own=true` for the series' own lines alone |
+
+**How it is meant to be made** (`approach`, ADR-0082) is a film's, on a series and an
+episode: `picture` (`sources`, `mostly`), `sound` (`voice`, `music`, `effects`, `ambience`) and
+`direction`, every part optional. A series is made with one (`approach` in the body of
+`POST /api/channels/:channel/series`), and so is an episode; one that does not hold is `400 bad-input`
+there, with `details.field` `approach` and `details.problems`. In an answer, `approach` is what holds,
+part by part and the sound field by field, each `{ value, from }`, `from` `episode` or `series`, or null
+when neither says. In a change, `approach` is merged the same way: what is given replaces what it names,
+null takes it back (an episode's part is its series' again), what is not named stays; one that would not
+hold is `422 bad-manifest` with `details.problems`. Where a file is there and could not be read,
+`approachUnread` names its level (`episode`, `series`), and a null is then *not known*, not *unsaid*. A
+part written by hand that does not hold is read as not given, and `problems` has it, `invalid` with its `path`.
+`problems` says the first few, 5 of each approach, 16 and 8 KiB in all, and `problemsLeft` counts the others; so do the
+`details` of a refusal, 5 and `problemsLeft` when there are more. A `series.json` over 256 KiB, like a file of an episode's
+record over 8 MiB, is not read, and is `unreadable`.
 
 ### Films (authenticated)
 
@@ -563,6 +658,19 @@ works on a film's unit.
 | `POST …/cut/render` | Start a render: `{ quality, from?, to?, cascade?, force? }`, `quality` `final` or `preview`, left out or `null` it is final; any other quality is `400 bad-input` and starts nothing. Answers `202` at once; one render runs per film |
 | `DELETE /api/films/:film/render` | Stop the film's render in progress |
 
+**A series' episode has a cut too** ([ADR-0116](../../../docs/adr/0116-an-episode-has-a-cut.md)), by the same routes under the episode:
+`/api/channels/:channel/series/:series/episodes/:episode/cut`, and `…/cut/check`, `/accept`, `/undo`, `/redo`, `/assemble`, `/frame` and
+`/render`, with a film's bodies, answers, refusals and events (`EPISODE_CUT_ROUTES`), and `level: "episode"`. What is its own:
+
+- `GET …/cut/render` is the render in progress, `{ rendering }` (`CutRendering`), null when none is; `DELETE …/cut/render` stops it. One render
+  runs per episode.
+- `POST …/cut/assemble` is refused `409 no-sections` and writes nothing: an episode's cut is not assembled yet.
+- Its format is that of its compiled timeline when it is first written; `409 no-format` for a spec-driven episode whose timeline is not built.
+- A clip's `project` is a file of the channel, by its path there: the channel's shared folders, its own series' (`series/<series>/…`), and the
+  files of a channel source or another episode that the episode pins. Any other is a problem of the cut, `outside`.
+- Its renders are in `output/cut/` (`status.final.path` is `cut/<id>.mp4`): `output/current.json`, the episode's deliverable, does not move.
+- A film's unit asked for here is `404 not-an-episode`; an episode asked for as a film's unit `404 not-a-film`.
+
 An entry of `GET /api/films/:film/journal` carries `undo` (and a unit's own
 journal, for each of its `events`, the same in its `undo`; ADR-0084), what a client
 asks to put back what its event changed, where the engine keeps what was
@@ -586,7 +694,7 @@ gives `{ kind: "select", method: "POST", path: "…/stages/:stage/select",
 body: { attempt, expected } }`, refused when the take changed since. A
 `cut-changed` line that is the cut's **last step** gives `{ kind: "cut-undo",
 method: "POST", path: "/api/films/…/units/…/…/cut/undo", body: {
-expectedRevision } }`: the cut's own undo (ADR-0112), the same request the
+expectedRevision } }` (an episode's at its own address, `…/episodes/…/cut/undo`): the cut's own undo (ADR-0112), the same request the
 cut's routes take, at the revision the cut had when the page was read. A cut
 is taken back a step at a time, so every other `cut-changed` line has `undo:
 null` and `cutStep` beside it says why (null for every other entry; in a
@@ -645,8 +753,8 @@ of their episodes ([ADR-0118](../../../docs/adr/0118-a-series-and-a-channel-have
 in a journal and a store like a unit's. In a line, an entry and an event the
 channel itself is `<channel>/_/_` and the series itself `<channel>/<series>/_`.
 Neither is a unit: the unit's address with those names is refused `400` as
-before, and their journal takes `file-changed`, `step-undone`, `step-dropped` and
-`space-freed` lines, never a spend's, a run's or a stage's.
+before, and their journal takes `file-changed`, `step-undone`, `step-dropped`,
+`step-finished` and `space-freed` lines, never a spend's, a run's or a stage's.
 
 | Route | |
 |---|---|
@@ -662,8 +770,8 @@ channel is one of its own journal, so an episode's is `404 STEP_NOT_FOUND` there
 A film named so is `404`: it has its own routes.
 
 `sections: true` at a level frees the files of the sections of every episode below
-it, but for those being made. One that a cut cites is not kept, there or at an
-episode: `citedByCut` is null, since the engine does not read an episode's cut yet.
+it, but for those being made and those its episode's cut cites, which stay as they do
+at the [episode](#the-sections-of-an-episode).
 
 A file belongs to the deepest level that holds it, whichever route or tool names
 it: a series' file written through the channel's routes is in the series'
@@ -784,6 +892,18 @@ it was, or does not hold as a cut, its step and those past it are left out, and
 `damaged` says so in a sentence. An answer to a write has `historyNotKept`, why,
 when the cut was written and its step back could not be kept. No route of files
 writes in `.cut/history/` (`403 ENGINE_RECORD`, `record: "cut-history"`).
+
+A cut that was recorded and whose file is not there is no unit's first (ADR-0116):
+`exists` is false, and `outside` says it is gone, with `hash` null and the
+`recorded` revision. `takenAway` in it is a person's word: they deleted the file
+or moved it, or kept it gone with `POST …/cut/accept`; nothing holds any more for
+what they had locked. With no such word and something locked in it, it is `held`:
+a new cut is refused to the agent, 409 `outside-change`. The next cut is written
+with `expectedRevision` 0, or the recorded one, goes on from the recorded
+revision, and the one before it is its step back. The agent's credential is
+refused, 403 `operator`, a delete or a move of a cut that has a record or a
+history, by every route of files; and a write of `artifacts/cut-record.json` in
+any folder of a project, one set aside too.
 
 It is the journal's history, not one
 beside it: every step is a `cut-changed` line, whoever made it, and the
@@ -1051,16 +1171,24 @@ withdrawal (`reference`), anything in an episode's `reviews/references/`
 (`reference-snapshot`), the render and report a reference that is not
 withdrawn names (`reference-source`), anything in a `.revisions`
 (`revisions`), anything in a `.locks` (`locks`: the lock files of a unit's
-stages and of its spend ledger; the library's own hold the mark of each open
+stages and of its spend ledger, and the mark that what is kept of an episode's
+renders is the engine's, without which none of it is used and no section's record
+is believed, ADR-0117; the library's own hold the mark of each open
 turn too), anything in a `.making` (`staging`: what its tools at work are
 making, which no listing shows), anything in a unit's `.cache/turns`
 (`turns`: there while the agent's turn is, ADR-0090; so `.cache` itself is not
 removed then) or `journal/turns` (`turns` too), anything in a unit's
-`.cut/history` (`cut-history`: the cuts an undo puts back, ADR-0112), anything
+`.cut/history` (`cut-history`: the cuts an undo puts back, ADR-0112), what is
+kept of its cut while it is written or rendered (`cut-work`, ADR-0116: anything
+in `.cache/media/cut-journal`, the lines of renders that wait for the journal;
+`artifacts/cut.json.lock`, whoever writes the cut; `.cut/render.lease.json`,
+whoever renders it; anything in `.cut/scratch`, what that render lays out), anything
 in an episode's `.cut/sections` (`sections`: what each file of its sections was
 made from), in the `segments`, `video`, `audio`, `loudness` or `stills`
-of its `.cache/remotion` or its `.cache/remotion-sections` (`render-cache`: what its renders are made from without being drawn again,
-ADR-0117; the room it takes is had back by taking the folder away on the disk),
+of its `.cache/remotion` or its `.cache/remotion-sections` and in a unit's `.cache/media/cut-pieces`, and `.cut/pieces` where they were before (`render-cache`: what its renders, and its cut's, are made from without being drawn again,
+ADR-0117, ADR-0116; no link is moved to one of an episode's, or on the way to one, and the agent makes no
+unit that has one, nor renames it, nor puts a file at `.cache`, `.cache/remotion` or
+`.cache/remotion-sections`, by itself or in a folder it moves; the room it takes is had back by taking the folder away on the disk),
 and anything in a project's `.cache/media` (`media-copies`: what is measured of
 its files, and their proxies, ADR-0111; a person drops either with
 `POST {unit}/space/free`, and a project's `.cache` that holds any is removed by
@@ -1350,12 +1478,33 @@ sentence `stateReason`, a stage carries:
   has not completed), `attendance` (a person has to take it), `review` (a
   review is outstanding, on a stage it depends on or on its own work, or the
   review gate could not be asked), `budget` (no budget guard, or the guard
-  refuses), `stale` (what it was built on changed after it ran),
+  refuses: `budgetRefusal` then has the ledger's own code, `BUDGET_EXHAUSTED`, or
+  `BUDGET_UNREADABLE` with the `level` and the `file` a person has to mend), `stale` (what it was built on changed after it ran),
   `retry-limit` (a failed stage that may not be retried), `spec-sent-back` (it
   is built from a spec a person sent back, ADR-0107). Absent when
   nothing holds it, and when the stages follow a series episode's files
   (`source: "files"`).
 - `attended: true` on a stage that declares `autopilot: false`, whoever asks.
+- `acceptance`, who accepts what it makes, on every stage, whoever asks and
+  whatever its state: before it runs, while it waits and after
+  ([ADR-0126](../../../docs/adr/0126-a-stages-status-says-who-accepts-it.md)).
+  `{ by }` is `nobody` (it is done when its work is done), `person` (only a
+  decision signed by a person accepts it), `agent` (the agent's own approval is
+  enough, and a person's counts too), `files` (the stage follows the episode's
+  files: nobody is asked, and the files being there and matching complete it) or
+  `unknown` (the series' template cannot be read, or the pipeline asks for a
+  review no approval satisfies, `auto`: the stage then never completes, whoever
+  approves it, and holds those after it; no shipped pipeline asks for it); `{ by: "rule", rule }` is
+  a check the engine runs, by its name, which no approval stands for. On a film's units and an
+  episode without a spec it is what the pipeline asks. On an episode that
+  follows its files (`source: "files"`) `check` is the series rules its template
+  names (`<id>@<version>`), `sheet` a person, or the agent where the operator set
+  `sheet.approval: auto`, `render` the rule `render-audit`, and the others
+  `files`; its `spec` becomes what the pipeline asks once somebody asks for its
+  review or decides on it. A spec a person sent back is a person's.
+  It says who can accept a stage, not that a person's rejection holds: where it is
+  `agent`, the agent can approve again what a person has just rejected, and the
+  stage completes.
 
 A failed stage keeps the state `failed`, and carries the code a claim by the
 caller would be refused with: to the agent, `attendance` for an attended
@@ -1418,7 +1567,7 @@ A spec-driven episode's stages follow its files (`source: "files"`) and no claim
 completes them, so its status says where that review stands in the stage's
 `review`: `state` (`unreviewed`, `requested`, `approved`, `rejected`, `changed`,
 `invalid`, `unverifiable`), the last `decision` with its `at`, `origin` and
-`note`, a `reason`, `reviewOf`, what to send back with a decision, and `files`,
+`note`, a `reason` with its `reasonCode` and the engine's own words alone in `detail`, `reviewOf`, what to send back with a decision, and `files`,
 each with its revision as the file routes answer it: a client shows the spec at
 that revision and sends that `reviewOf`. The status is asked again when the two
 differ. A spec nobody was asked about is `completed` when its file is; one that
@@ -1428,14 +1577,16 @@ was sent back, asked about, or changed since it was decided on is
 A spec changed after a decision writes no line in the journal: it is said as
 `review.invalidated` (`unit`, `stageId`, `code`, `changed` or `invalid`,
 `decision?`, `at?`, `reason`). A decision on a spec with placeholders left, or
-that does not load, is `blocked` with the reason.
+that does not load, is `blocked` with the reason and `reasonCode: "unfinished"`; one
+on a stage that a run holds for a moment is `blocked`, `stage-held`: it may be sent again.
 
 **A spec sent back holds the building of its episode**
 ([ADR-0107](../../../docs/adr/0107-a-spec-sent-back-holds-the-building-of-its-episode.md)) until a
 person approves it: an edit of the spec, a request for its review, the agent's approval, another
 pipeline or another name for the episode does not free it. While it holds, the status' `data` and its
 `spec` stage have `hold` (`SpecHold` of the contracts): `code` `spec-sent-back`, `unit`, `stage`,
-`origin` (`human`), `at`, `note?`, `reviewOf?`, the `stages` and the `tools` held, and `message`, a
+`origin` (`human`), `at`, `note?`, `reviewOf?`, the `stages` and the `tools` held, `lapsed?`, why an approval given since does not
+count (`{ why: "unverified" }`, or `{ why: "renamed", as }`: the spec's `episodeRef` has then to name the episode as it is now before it can be approved), and `message`, a
 sentence to show. A client offers no build then, and says why.
 
 - `POST …/stages/spec/approve`, with the operator's key and the hold's `reviewOf`, frees it. It is taken
@@ -1554,6 +1705,12 @@ bad-input`. A note (`PATCH`), an episode's or a film's, takes `tags`, `notes`, `
 `origin`, `scene` and `shot`, never what the ingest found. On a film's own unit (`_/_`) it is the film's log; a scene's or a shot's
 is `400 bad-unit`.
 
+A file that is no media does not stop the others, on an episode and on a film alike: the answer is `201` with
+`refused`, each such file by its place in `files` and its name, with `error` `unreadable-media` and why. When none came
+in it is `422 unreadable-media`, the same list in `details.refused`. Any other refusal (a file that is not there, `404 missing-file`) ends the request where it is met and is the
+whole answer: files of no media met before it are not said, and those that came in stay in. With no FFprobe on the gateway's machine no file can be told, and the
+answer is `503 FFMPEG_UNAVAILABLE`.
+
 ### A unit's review threads (authenticated)
 
 A review thread is a person's and the agent's conversation about one thing of
@@ -1568,10 +1725,16 @@ by a client with `validateReviewThread` from
 |---|---|
 | `GET …/episodes/:episode/reviews` | `ReviewThreadList`: `{ threads }`, the unit's threads and those written where threads went before layout 2, each once. A file of `reviews/` that is not a thread is not listed |
 | `GET …/reviews/:threadId` | `ReviewThread`; `404 THREAD_NOT_FOUND` for none by that id, `500 INTERNAL` for a file that is there and is not a thread |
-| `POST …/reviews` | `{ anchor, body? }` · `201` `ReviewThread`, with one message `open` when there is a body; a unit that is not there is refused 404 (ADR-0079) and nothing is made |
+| `POST …/reviews` | `{ anchor, body? }` · `201` `ReviewThread`, with one message `open` when there is a body; a unit that is not there, or is removed meanwhile, is refused 404 (ADR-0079) and nothing is made |
 | `POST …/reviews/:threadId/messages` | `{ body, status?, agentStatus? }` · `201` `ReviewMessageAdded`: `{ thread, message }`. An `author` in the body is taken and ignored |
 | `PATCH …/reviews/:threadId/messages/:messageId` | `{ status?, agentStatus?, body? }` · `ReviewThread`; `404 MESSAGE_NOT_FOUND`; `403 NOT_THE_AUTHOR` for a `body` sent with another credential than its author's: nothing of the request is made |
 | `PATCH …/reviews/:threadId/resolve` | `ReviewThread`, every message `resolved` |
+
+Each change of a thread is made on the thread the one before it left: of
+several sent at once none is lost, and a reply is in the thread's order as its
+answer has it. An event is sent for what the thread holds. That holds in one
+gateway: two gateways on one library do not wait for each other, and may still
+write over one another's change of a thread.
 
 A message is of whoever's credential sent it: `operator`, a person, with the
 operator's key; `pi`, the agent, with the gateway's token. A client that has
@@ -1581,12 +1744,43 @@ agent, nor does a thread it opens. The words of a message are changed with its a
 keeps the author it was stored with. The thread's file is a
 person's to change, move or delete by the file routes (`403 operator` for the
 agent's credential); a unit renamed or deleted whole takes its threads with it.
-No stage makes one, nor any other person's file or record of the engine's: a
-completion that names one among its `outputs` fails with the reason, and one in a
-folder it names is left out of the take. A take chosen or replaced leaves such a
+No stage makes one, nor any other person's file or record of the engine's, nor
+what says what a unit is (`film.yaml`, `scene.yaml`, `shot.yaml`,
+`episode.json`, `episode.yaml`, `.workspace/metadata.json`) or its
+`pipeline.yaml`, nor `.workspace/contract.json` and `reviews/threads.jsonl`,
+wherever the unit is kept (a link its owner made, ADR-0097). One that is itself a
+link to a file of another project does not protect that file: a stage of that
+project may replace or remove it. A completion that names one among its `outputs`
+fails with the reason, and one in a folder it names is left out of the take. A take chosen or replaced leaves such a
 file as it is, and the outcome's `reason` says which. A render that a golden
 reference names is put back with its take as any file of it, and is not taken away
-for a take that does not have it.
+for a take that does not have it. A unit's cut (`artifacts/cut.json`) that the engine
+keeps a record of is not taken away for another take either; the take that has one
+puts it back when a person asks, what was changed of it kept, and when the agent does
+the selection is refused before any file is replaced (ADR-0116). A take that could not be put in place answers
+`blocked`: its `reason` names what is in the way, of which attempt the files in
+place are, and which take is still selected; it says to select it again only
+where that alone can finish it. So does the `reason` of a completion beside a take
+a person chose, when that take could not be put back.
+
+What somebody changed of a take's file is in no take. Before a selection, a
+completion or the claim of a rerun lets it be replaced or removed, it is kept in the
+unit's file history as the file routes keep what they replace: the journal says it
+(`file-changed`, with the id in `previous`; `kept` at a claim, when the file is not
+changed yet), and the outcome's `reason` names the file and the id, which `POST
+…/revisions/restore` takes. Where it cannot be kept the file is not touched, and
+the answer says so. Three things this does not do:
+
+- **An edit made while a stage is performed is lost** when the performer writes
+  that file: nothing of the engine's is there then. The completion answers
+  `completed`, with no reason, and nothing was kept.
+- What a performer wrote before it claimed the stage reads as an edit: the claim
+  keeps it and names it. The completion does not, when the attempt has it.
+- So does what a failed attempt left. Each next claim keeps it whole, and says it
+  "had been changed since its take was made", though nobody edited it: two files
+  and two failed attempts are four copies. A render is copied in full each time
+  where the disk cannot share a copy's blocks. The stage's retry limit bounds it,
+  and a person frees the space as that of any kept version.
 
 A thread is `{ id, anchor, episodeSlug, messages, createdAt, updatedAt }`:
 `anchor` is a string, `<kind>/<target>` (`render/<file>`, `script/scene-3`,
@@ -1692,8 +1886,20 @@ recorded. Each entry, once written, is published on the event stream's
 no listing of a unit's files offers it, and the `workspace` channel's
 `file-changed` never names it.
 
-The web studio's agent bar posts to `/api/intent`, which no gateway mounts
-(nor `/api/ui/pending` and `/api/ui/respond`): they answer 404.
+The web studio's agent bar sends its message here. One whose answer was lost is
+sent again as it was first sent, under its first key, whatever the page shows by
+then; the same words meant for another file by now are that message, and the bar
+says so: written once more, they are a message about it. The tab keeps it, a
+reload included, until an answer comes. After `409 REQUEST_KEY_UNANSWERED` the
+bar says that it is not known whether the agent has it, and after
+`409 REQUEST_KEY_LET_GO` that the agent never had it; only "Send as a new
+message" sends its words under another key. Two limits: another tab knows nothing
+of it, and the same words written there are another message; and in a browser
+whose storage for the page is full or off, a reload forgets it, so that its words
+sent after one can reach the agent a second time.
+
+`/api/intent`, `/api/ui/pending` and `/api/ui/respond` are mounted by no gateway: they
+answer 404.
 
 ### This copy's person (authenticated)
 
@@ -1748,8 +1954,11 @@ generated again.
   from a query started without a message and closed once it answers; Pi's
   `get_available_models`, from a Pi started only for the question (a Pi
   with no provider's key lists none); Codex's `model/list`, from a live
-  app-server or one started for it, without a login. It is kept ten
-  minutes, a failure ten seconds. Each question is bounded (a live Claude
+  app-server or one started for it, without a login. So a read of this
+  route can cost the start of a process, and under Claude one that reaches
+  Anthropic's servers and writes Claude Code's own files in its home, logged in
+  or not. The answer is kept ten minutes; a failure, or a list with no model,
+  ten seconds. Each question is bounded (a live Claude
   session 10 s, a query started for it 30 s). When the backend cannot be
   asked, or does not answer in time, `known` is `false`, `models` is empty
   and `reason` says why.
@@ -1876,6 +2085,62 @@ A run keeps a mebibyte of `details`: past it they are null, the previews with th
 candidates are within it whatever the archives, and several hundred of most: ask fewer archives at once, or a smaller
 `limit`, to have more.
 
+### Characters, casts and places (authenticated)
+
+| Route | Answer |
+|---|---|
+| `GET {level}/characters` | `200 CharacterList`: `{ at, characters, problems, limits }` |
+| `GET {level}/cast` | `200 CastRead`: `{ at, path, exists, roles, problems, limits }` |
+| `GET /api/films/:film/places` | `200 PlaceList`: `{ at, places, problems, limits }` |
+
+`{level}` is `/api/channels/:channel` (a channel or a film) or that with `/series/:series` (a
+series, or a film's scene). Read only, by a person's credential and the agent's alike (ADR-0120);
+in `character-answers.schema.json`, held with `validateCharacterAnswer`.
+
+**Characters**: the level's own, then those of the level above that none of its own hides: a series
+sees its channel's, a scene its film's. One that takes the place of another says which in `hides`;
+the two are never merged. `state` is `usable`, `broken` (its record cannot be used, and a casting
+passes it over) or `not-read`. Each has its `forms`, each form its `releases`, and each release what
+its folder holds: the `entry` to open, a `preview` picture, `clips`, `sheets`, `face`, and in
+`record` what its `form.json` says. Every path is relative to the `at` of its character:
+`GET {that level}/file/<path>` serves it.
+
+**A cast**: each role with what it pins and its `state`: `ready`, `behind`, `on-paper`, `unpinned`
+or `broken` as `pva_cast` says them, with the released files read again and compared; or
+`not-checked`, when that could not be told, with why in `reason`: it is not to be shown as ready.
+`castAt` is the level whose `cast.yaml` gives the role. A film's scene has its own roles, then those
+of the film that it does not cast itself: the ones a shot there is filmed with. `exists` is whether
+the level has a `cast.yaml` of its own: `false` is a series or a film that has cast nobody, or a scene
+that has the film's cast as it is. While a scene's own cannot be read, none of the film's is given: which
+the scene casts anew is not known. A level whose name the tools refuse has no role, and a problem `name`.
+
+**Places**: a film's, each with its text (`locations/<name>.md`) and its `sets`, each with its
+pictures, posed files, splats, meshes, views with their stills and plate, licence, and the steps
+that are `pending`.
+
+**What is not read is said.** No link is followed below the level's folder, nothing that is no
+regular file is opened, and a `form.json` or a `set.json` over 512 KB, a `character.yaml` or a `cast.yaml` over
+256 KB, is not parsed: each is a problem
+`{ code, at, path, message }` on its entry, or beside the list: 20 an entry, 500 an answer. A role
+behind a link is `not-checked`, though the agent's tools follow the link and use what it leads to.
+`too-costly` is a YAML record that took over 5 seconds, or more memory than it is given, to read;
+`not-read` one whose turn did not come while the engine read others'; `too-large` also one that says
+over 1 MB with its aliases written out, or whose merges copy as much. A `too-costly` one is tried
+again after a minute, and until then answered as it was: its `message` says in how many seconds to
+ask again. One that could not be read otherwise is tried at every ask. The agent's tools have none of these limits, but that they too read no
+`cast.yaml` over 256 KB: such a record is to be shown as not known here, and not as one that cannot be used.
+
+**Ceilings.** An answer has at most 500 characters, 500 places and 200 roles; 50 forms of a
+character, 100 releases of a form, 50 sets of a place, 50 views of a set and 500 stills of a view;
+of a record, 100 clips, 200 pictures, 500 posed files, 50 meshes, 10 splats. It looks at 20,000
+files, lists 10,000 names of a folder and 40,000 in all, reads 4 MiB of records, for 10 seconds
+those in YAML (5 for one) and waits 10 for their turns, compares 2 GiB of released files, and is itself about 4 MiB. One that was
+reached is in `limits`: `{ what, most, left, at, path }`, how many were left out, when that is
+known, and the first place where. There is no paging.
+
+Refused: `404 CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND` or `SCENE_NOT_FOUND`; `404 no-cast` for the
+cast of a channel; `404 not-a-film` for the places of one.
+
 ### What a level's research holds (authenticated)
 
 | Route | Answer |
@@ -1919,8 +2184,18 @@ draws on the gateway's machine, at no cost. The file is the
 episode's as any other, in its history: one changed or put back by hand is told
 by its bytes, and is current only when they are what would be drawn. What each
 was made from is recorded in `.cut/sections/`, where no route of files writes
-(`403 ENGINE_RECORD`, `record: "sections"`). A person frees the files, and not the records, with the unit's
-space (`sections: true`): those whose bytes a record names. One put there by
+(`403 ENGINE_RECORD`, `record: "sections"`). In an episode that no engine which keeps
+them so has rendered yet, they are not believed: a file is `stale`, for `record`. A person frees the files, and not the records, with the unit's
+space (`sections: true`): those whose bytes a record names. Which of them a clip
+of the episode's cut cites is said: here by `citedByCut` on each section and each
+of `leftOver` (true while its file is not there, too), and in a `UnitSpace` and a `SpaceFreed`, a dry
+run's included, by `sections.citedByCut`, how many, and `sections.cited`, their
+episodes and paths. **Freeing space keeps those**, at the episode, its series and its
+channel, and says them in `sections.kept`: `files`, `bytes` and `each`, `{ unit, path,
+why }`, `why` being `cited`. Where the cut is there and cannot be read, `citedByCut` is
+null, the episode is in `sections.unread`, and all its sections are kept, `why`
+`unread`. A person has those go too with `citedSections: true` beside `sections: true`:
+a clip whose section went has no picture until it is rendered again. One put there by
 hand, or written over since, stays, and is among the answer's `strays`. A
 section whose id no file can be named after (longer than 128 characters, or
 another's) has the reason `name`, and is not rendered.
@@ -1947,14 +2222,15 @@ freed is in its own journal.
 | Route | Body | Answer |
 |---|---|---|
 | `GET {unit}/space` | — | `200 UnitSpace`: the kept versions, file by file and the largest first; the previews; the media index (the channel's or the film's, one for all its units); the proxies of the files (`proxies`, the channel's or the film's too, kept by a file's bytes: ADR-0111; `halfMade`, those being made or left by a gateway that was killed); what is measured of the same files, their posters, sheets and drawings of sound (`mediaMeasures`, with its own `halfMade`); the cuts that the units' cuts replaced (`cutHistory`, ADR-0112: what an undo puts back, never freed); the files the episode's sections were rendered to, with their records (`sections`, ADR-0117); the records of the agent's turns; what tools could not put in place. Each with its bytes and `again`: whether it can be made again, how, and what that costs. `bytes` is their total and not all there is: `notMeasured` says what it leaves out (the pieces of a cut, a channel's own files' versions, other caches), to be shown with it |
-| `POST {unit}/space/free` | `SpaceFreeRequest`: `{ dryRun, olderThanDays?, keepLast?, keptVersions?, previews?, mediaIndex?, proxies?, mediaMeasures?, sections? }` | `200 SpaceFreed`. With `dryRun: true`, what the same request would drop, file by file, and nothing changes. With `false`, **operator only**, the drop, which cannot be undone |
+| `POST {unit}/space/free` | `SpaceFreeRequest`: `{ dryRun, olderThanDays?, keepLast?, keptVersions?, previews?, mediaIndex?, proxies?, mediaMeasures?, sections?, citedSections? }` | `200 SpaceFreed`. With `dryRun: true`, what the same request would drop, file by file, and nothing changes. With `false`, **operator only**, the drop, which cannot be undone |
 
 Versions replaced more than `olderThanDays` days ago go (30 by default, 1 at least),
 never the last `keepLast` of a file (5, 1 at least), nor one a file holds now or a
 record still points at: `spared` says how many stay, and why. `previews: true` and
 `mediaIndex: true` drop those whole; `proxies: true` drops every proxy of the channel's or
 the film's files, and `mediaMeasures: true` what is measured of them (posters, sheets, the
-drawings of sounds), each made again when it is next asked for. A file being changed at that moment is left, and
+drawings of sounds), each made again when it is next asked for. `sections: true` drops the
+files of the episodes' sections, but for those a cut cites; `citedSections: true` those too. A file being changed at that moment is left, and
 is in `skipped`. The journal of the unit asked has one line, `space-freed`; `journaled`
 is false when nothing went, or when the line could not be written, and it is then written
 at the gateway's next start or the next run. Refused: `400 BAD_REQUEST` with
@@ -2106,7 +2382,8 @@ journal, the records and the kept versions, so it is the same after a restart.
 
 - **A generation**: `run`, `asset`, `kind`, `tool`, `by` (`human` or `agent`),
   `at`, `endedAt`, `state` (`running`, `completed`, `failed`, `cancelled`, or
-  `unknown`: it began, and whoever ran it is gone with no word), `error`,
+  `unknown`: it began, whoever ran it is gone with no word, and no line of the journal says
+  that the asset was put in place whole), `afterStop`, `error`,
   `prompt` (`text`; `path` and `textRevision`, the file and the version of it
   that is that text; `revision`, when this run wrote it; `keptId` when the file holds another
   now), `params`, `seed`,
@@ -2126,7 +2403,8 @@ journal, the records and the kept versions, so it is the same after a restart.
   `record` beside it, said the same way. It has its number in the run, `result`, its `seed`, what was
   `reserved` and `settled` for it, and `choosable`: whether it can be put in place.
 - **After the gateway stopped with no time to end a run**, that run reads `running` until its name's lease is over (30 s at
-  most), then `unknown`. Meanwhile `{unit}/tool-runs` does not have it, a new run of the asset is taken (`202`), and
+  most), then `unknown`; or `completed`, where the journal says that the asset's file was put in place with its record, or that the step was finished, and nothing of the run is `unfinished`: `afterStop` then says by whom (`by`, null when no line does) and how many results had been `asked`, `endedAt` when, and
+  `settled` stays null while what was put aside is open. It is not a lost one to make again; that the file was taken away by hand since is told by its result's `inPlace`, not by `state`. Meanwhile `{unit}/tool-runs` does not have it, a new run of the asset is taken (`202`), and
   choosing a result of the asset is refused, `409 TOOL_RUNNING`, `retryable`.
 - **Several results of one run** (`count` of `pva_generate_image`) are one generation: `results`
   has each that was made, the first in place unless another was chosen, and `notMade` each that was not, with why.
@@ -2154,7 +2432,7 @@ journal, the records and the kept versions, so it is the same after a restart.
 
 The last three are also at a series' address and a channel's, for a step of its own files.
 Each is one step of the history (ADR-0106): every file or none, each change with its line in the
-journal under the `step` answered, and a line that says what it was, `result-chosen` or `step-undone`; a step dropped has one too, `step-dropped`.
+journal under the `step` answered, and a line that says what it was, `result-chosen` or `step-undone`; a step dropped has one too, `step-dropped`, and one finished after a stop, `step-finished`, with who finished it.
 
 - **Choosing** puts a result in place with its record. `result` is its number in the run, 1 when it is not
   said; `expectedRevision` the asset's `revision` as the listing said it, null for no file. What it takes the
@@ -2241,12 +2519,13 @@ Uploads are multipart and capped on their own.
 | `FILE_BUSY` | 409 | A change of a file, or of a folder, another change holds, which did not come free, or was taken while it was changed; one whose turn in the library did not come; the agent's, when something in the library was moved since its request began: ask again; and the agent's, while a project of the library is on a disk that does not answer. `message` says which; `retryable`, and nothing changed but the files `details.written` names (an upload); `details.path` when a file's own route refuses |
 | `REVISION_DAMAGED` | 409 | A restore of a kept version whose bytes are no longer those that were kept (their hash is not its id's), with `details.path` and `details.id`; nothing changed (ADR-0088) |
 | `REVISION_NOT_KEPT` | 410 | A restore, or a read, of a version that is no longer kept: a person freed its space, `details.droppedAt`, or removed it by hand (null), with `details.path` and `details.id`; nothing changed (ADR-0094) |
-| `ENGINE_FOLDER` | 409 | One of the engine's own folders in the unit (`.making`, `.revisions`, `.requests`, `.cut`, `.cache/previews`), or the project's `.cache/media`, is a link, or a file: nothing was written, read or removed through it. Take it away and ask again (ADR-0088). For `.cache/media`, `GET {level}/media/*` and `GET {unit}/space` answer it, and it is taken away on the disk: no route of files writes there, for anyone (ADR-0111) |
+| `ENGINE_FOLDER` | 409 | One of the engine's own folders in the unit (`.making`, `.revisions`, `.requests`, `.cut`, `.cache/previews`), or the project's `.cache/media`, is a link, or a file: nothing was written, read or removed through it. Take it away and ask again (ADR-0088). For `.cache/media`, `GET {level}/media/*` and `GET {unit}/space` answer it, and it is taken away on the disk: no route of files writes there, for anyone (ADR-0111). A render of an episode or of its sections is refused by the same code for `.locks`, `.cut`, `.cache/remotion` and `.cache/remotion-sections`, and what is in them (ADR-0117): no route answers it for those, and a tool's run ends `failed` with the folder named in its `error` |
 | `REQUEST_KEY_MALFORMED` | 400 | An `Idempotency-Key` that is not one, on a route that takes it, with `details.header`; nothing was started (ADR-0103) |
 | `REQUEST_KEY_REUSED` | 422 | An `Idempotency-Key` sent before with another route or body, with `details.takenAt` when that request is over; nothing was started |
 | `REQUEST_KEY_AT_WORK` | 409 | An `Idempotency-Key` whose request is at work in another gateway on the library; `retryable`, with `Retry-After` |
 | `REQUEST_KEY_UNANSWERED` | 409 | An `Idempotency-Key` whose gateway is gone and whose answer is not known, with `details.takenAt`, `details.started` and `details.work`; nothing was started again |
 | `REQUEST_KEY_ANSWER_NOT_KEPT` | 409 | An `Idempotency-Key` whose work was done and whose answer is not kept, with `details.status` and `details.read` |
+| `REQUEST_KEY_LET_GO` | 409 | An `Idempotency-Key` whose request was refused before anything was started, with `details.status`: nothing starts with it; a new key is safe (ADR-0124) |
 | `operator` | 403 | The agent's credential asked, of any route that writes in the library, a change of what is a person's (a cut's record, a reference picture's, the settings that choose `agent.mode`, what makes a film, a unit that holds one of these), by whatever path or link leads there, with `details.path`; `message` says what to do; nothing changed. A film's routes answer it also for keeping a cut |
 | `ENGINE_RECORD` | 403 | Any route that writes in the library asked, by whatever path or link leads there, to change a record only the engine writes (a unit's journal, its session record, a signed review or reference, a reference's snapshot or the render it names, a `.revisions` store, a `.making`, a `.requests`, a `.cut/history`, a project's `.cache/media`), or to read or list a `.requests`, which no route does (ADR-0103), with `details.path` and `details.record`; nothing changed |
 | `FORBIDDEN` | 403 | A path the library mount will not serve (e.g. one with `..`); a library address whose signature does not open it, with `details.reason` (`SIGNATURE_INVALID`, `SIGNATURE_EXPIRED`, `SIGNATURE_TOO_LONG`); any request under a `Host` the gateway is not configured for, `details.reason: "UNKNOWN_HOST"` |

@@ -114,6 +114,30 @@ describe("registerProducerGuard", () => {
   });
 });
 
+describe("a cut's record and a unit's journal", () => {
+  it("are blocked to Pi's edit and write as it is given them, at every level, and nothing beside them is", () => {
+    const studio = mkdtempSync(join(tmpdir(), "sergio-guard-"));
+    const on = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+    registerProducerGuard({ on: (name: string, fn: (event: unknown, ctx: unknown) => unknown) => on.set(name, fn) } as never);
+    const asked = (toolName: string, path: string) => on.get("tool_call")!({ toolName, input: { path } }, { cwd: studio }) as { block: boolean; reason: string } | undefined;
+    const env = process.env.AVG_LIBRARY_ROOT;
+    delete process.env.AVG_LIBRARY_ROOT;
+    try {
+      for (const unit of ["lessons/series/physics/episodes/tides", "tide", "tide/scenes/010-shore", "tide/scenes/010-shore/shots/010-sky"]) {
+        for (const tool of ["edit", "write"]) {
+          for (const file of ["artifacts/cut-record.json", "Artifacts/Cut-Record.json", "artifacts/../artifacts/cut-record.json"]) expect(asked(tool, `library/${unit}/${file}`)?.reason, file).toMatch(/only the engine writes there\. pva_edit_cut/);
+          for (const file of ["journal/events.jsonl", "Journal/Events.JSONL"]) expect(asked(tool, `library/${unit}/${file}`)?.reason, file).toMatch(/is a unit's journal: only the engine writes there/);
+          for (const file of ["artifacts/cut.json", "artifacts/my-cut-record.json", "artifacts/cut-record.json.md", "cut-record.json", "journal/my-events.jsonl", "journal/notes.md", "events.jsonl"]) expect(asked(tool, `library/${unit}/${file}`), file).toBeUndefined();
+        }
+        expect(asked("read", `library/${unit}/journal/events.jsonl`)).toBeUndefined();
+      }
+    } finally {
+      if (env !== undefined) process.env.AVG_LIBRARY_ROOT = env;
+      rmSync(studio, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("the brief", () => {
   it("says the same thing to every harness", () => {
     expect(PRODUCER_BRIEF).toContain("pva-executive-producer");

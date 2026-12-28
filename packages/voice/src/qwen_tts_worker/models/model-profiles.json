@@ -43,9 +43,6 @@
             "min": 1,
             "max": 5000
           },
-          "limitsAt": [
-            "this-machine"
-          ],
           "description": "What to say."
         },
         {
@@ -154,9 +151,6 @@
             "min": 1,
             "max": 5000
           },
-          "limitsAt": [
-            "this-machine"
-          ],
           "description": "What to say."
         },
         {
@@ -167,10 +161,7 @@
           "seconds": {
             "min": 3,
             "max": 30
-          },
-          "limitsAt": [
-            "this-machine"
-          ]
+          }
         },
         {
           "name": "reference_text",
@@ -181,9 +172,6 @@
             "min": 1,
             "max": 2000
           },
-          "limitsAt": [
-            "this-machine"
-          ],
           "description": "Exactly what the recording says."
         }
       ],

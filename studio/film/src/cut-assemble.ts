@@ -27,9 +27,10 @@ import {
 import { timecode, type ShotManifest } from "@studio/contracts/src/film.mjs";
 import { referenceLook } from "@studio/contracts/src/research.mjs";
 import { readPointer } from "./cut-render.js";
+import { whenCutIsFree } from "./cut-lock.js";
 import { cutOrEmpty, readCut, revisionOf, writeCut, type WriteCutOptions } from "./cut-store.js";
 import { leadsOut } from "./footage.js";
-import { FilmError, childUnits, existingUnitDir, levelOf, readManifest, unitLabel, type UnitRef } from "./units.js";
+import { FilmError, childUnits, cutLevelOf, existingCutUnitDir, existingUnitDir, levelOf, readManifest, unitLabel, type UnitRef } from "./units.js";
 
 const VIDEO = /\.(mp4|mov|mkv|webm|m4v|mxf|avi)$/i;
 const IMAGE = /\.(png|jpe?g|webp|tiff?|bmp)$/i;
@@ -174,13 +175,15 @@ async function assembleShot(root: string, ref: UnitRef, options: AssembleOptions
     notes.push(`the shot asks for ${seconds.toFixed(2)} s and its media has ${available.toFixed(2)} s from ${start} s: the last frame holds for the rest`);
   }
   track.clips = [{ id: "take", source, at: 0, duration: secondsToFrames(seconds, fps), ...(start > 0 ? { in: start } : {}) }];
-  const written = writeCut(root, ref, cut, assembled(options, cut));
+  const written = await whenCutIsFree(root, () => writeCut(root, ref, cut, assembled(options, cut)));
   notes.unshift(`cut from ${"path" in source ? source.path : `the film's ${source.project}`}: ${seconds.toFixed(2)} s${start > 0 ? ` from ${start} s` : ""}`);
   return { cut: written, notes, frames: cutDuration(written), seconds: cutDuration(written) / fps };
 }
 
 /**
  * Assemble a unit's cut.
+ *
+ * An episode's is not assembled yet: refused, with nothing written (ADR-0116).
  *
  * A shot: one clip of its media. A scene or the film: its units in order on
  * the picture track. Units already in the cut keep their clip — its effects,
@@ -192,6 +195,13 @@ async function assembleShot(root: string, ref: UnitRef, options: AssembleOptions
  * when that moved it.
  */
 export async function assembleCut(root: string, ref: UnitRef, options: AssembleOptions = {}): Promise<AssembleResult> {
+  if (cutLevelOf(root, ref) === "episode") {
+    existingCutUnitDir(root, ref);
+    throw new FilmError(
+      `the cut of ${unitLabel(ref)} is not assembled: an episode's is to be laid from its sections, and this engine does not do that yet. Nothing was written. Lay the cut by hand, with operations that add its clips: each section rendered to a file (pva_render_sections) is cited by its path, output/sections/<section>.mp4`,
+      "no-sections",
+    );
+  }
   if (levelOf(ref) === "shot") return assembleShot(root, ref, options);
   existingUnitDir(root, ref);
   const cut = cutOrEmpty(root, ref);
@@ -264,7 +274,7 @@ export async function assembleCut(root: string, ref: UnitRef, options: AssembleO
     laid.push(clip);
   }
   track.clips = laid;
-  const written = writeCut(root, ref, cut, assembled(options, cut));
+  const written = await whenCutIsFree(root, () => writeCut(root, ref, cut, assembled(options, cut)));
   if (notes.length === 0) notes.push(`already in step with its ${order.length} ${what}${order.length === 1 ? "" : "s"}`);
   return { cut: written, notes, frames: cutDuration(written), seconds: cutDuration(written) / fps };
 }

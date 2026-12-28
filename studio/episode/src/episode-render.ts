@@ -16,7 +16,8 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { defectFindings, measureDefects, type DefectFinding } from "@av/media-measure";
 import { auditExpectation, auditRender, EditTimelineSchema, renderTimeline, type AuditFinding, type AuditResult, type RenderResult, type RenderTimelineOptions } from "@av/remotion-composer";
-import { orRescue, newStepId, placeOutputs, withStaging, type ChangeBy, type Output } from "@studio/contracts/src/unit-outputs.mjs";
+import { markCache } from "@studio/contracts/src/cache-mark.mjs";
+import { orRescue, newStepId, placeOutputs, whereUnitIs, withStaging, type ChangeBy, type Output } from "@studio/contracts/src/unit-outputs.mjs";
 import { validateEditTimeline } from "@studio/contracts/src/edit-timeline.mjs";
 import { outputProfile } from "@studio/contracts/src/output-profiles.mjs";
 import { placeAsked, putCopy, putFile } from "@studio/contracts/src/guarded-write.mjs";
@@ -34,7 +35,7 @@ import { requireNotSentBack } from "@studio/contracts/src/spec-hold.mjs";
 import { provenanceBeforeRender } from "./render-provenance.js";
 import { referencesInTimeline } from "./reference-pictures.js";
 import { notWritable } from "./inside.js";
-import { renderCacheOf } from "./render-cache.js";
+import { renderCacheOf, requireSameCache } from "./render-cache.js";
 
 const LABEL = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
@@ -67,13 +68,16 @@ export class SeriesRulesError extends TimelineBuildError {
   }
 }
 
+/** The name of the check a render passes before it becomes current: what it is refused by. */
+export const RENDER_AUDIT = "render-audit";
+
 /**
  * The rendered file is not what its timeline promised (avg-3th.3). The video,
  * its timeline and its report stay in output/ to be looked at; current.json
  * was not moved.
  */
 export class RenderAuditError extends Error {
-  readonly code = "render-audit";
+  readonly code = RENDER_AUDIT;
   readonly problems: { code: string; message: string; path: string }[];
   constructor(readonly renderId: string, readonly findings: (AuditFinding | { code: "audit-unavailable"; message: string })[]) {
     super(`the render ${renderId} failed its audit (${findings.length} finding${findings.length === 1 ? "" : "s"}), so it did not become current`);
@@ -468,6 +472,7 @@ export async function renderEpisode(episodeDir: string, options: EpisodeRenderOp
   // Refused before anything is written: not even a rebuilt timeline.
   const provenance = requireRenderable(episodeDir, options, decision);
   const cacheDir = renderCacheOf(episodeDir);
+  await markCache(whereUnitIs(episodeDir).root, episodeDir);
   const current = { ...decision, warnings: [...decision.warnings, ...provenance] };
 
   const outputDir = join(episodeDir, "output");
@@ -501,6 +506,7 @@ export async function renderEpisode(episodeDir: string, options: EpisodeRenderOp
     result = { ...result, path: outputPath };
     // Drawn, on a machine that may be paid for: whatever fails from here to its placing, it is kept and said (ADR-0088).
     return orRescue(episodeDir, [{ path: outputPath, temporary: madePath }], by, async () => {
+      requireSameCache(episodeDir);
       // Measured beside the audit, which reads the same file: what it finds is reported, and so is not finding out.
       const measuring: Promise<RenderDefects> = measureDefects(madePath, options.signal ? { signal: options.signal } : {}).then(
         (found): RenderDefects => ({ measured: true, findings: defectFindings(found) }),

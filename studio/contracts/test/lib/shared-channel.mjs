@@ -30,7 +30,7 @@ export const signed = (doc, key) => ({ ...unsigned(doc), signature: signAs(key, 
 
 /** A list by `owner`, an operator key, of `people`: `{ key, name, standing? }`, each an operator key too. */
 export const listBy = (owner, people, more = {}) => signed(of("PeopleList", {
-  id: "abcdefghijklmnopqrstuvwxyz", revision: 1, readableFrom: "0.42.0", owner: personKeyOf(owner),
+  id: "abcdefghijklmnopqrstuvwxyz", revision: 1, readableFrom: "0.52.0", owner: personKeyOf(owner),
   people: people.map(({ key, name, standing = "trusted" }) => ({ key: personKeyOf(key), name, standing, since: AT, ...(standing === "trusted" ? {} : { until: AT }) })), ...more,
 }), owner);
 

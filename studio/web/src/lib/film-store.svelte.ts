@@ -12,11 +12,12 @@
 import { filmApi, FilmApiError } from "./film-api";
 import { onGatewayEvent } from "./gateway.svelte.ts";
 import type { SceneCreated, ShotCreated } from "@studio/contracts/bindings/ts/film-units.ts";
+import type { FootageIngested } from "@studio/contracts/bindings/ts/footage-answers.ts";
 import { library } from "./library-store.svelte.ts";
 import { renderWork } from "./film-format";
 import {
   unitKey, unitPath,
-  nameUnits, type EffectDefinition, type FilmLevel, type FilmTree, type FootageClip, type SceneNode, type ShotNode, type UnitNode,
+  nameUnits, type EffectDefinition, type FilmLevel, type FilmTree, type FootageClip, type NotBroughtIn, type SceneNode, type ShotNode, type UnitNode,
 } from "./film-types";
 import type { FilmFormat } from "@studio/contracts/src/film.mjs";
 
@@ -270,12 +271,13 @@ class FilmStore {
     }
   }
 
-  async ingest(files: string[], options: Record<string, unknown> = {}): Promise<boolean> {
+  /** Bring files in: answers those that are no media, each with its path, which stay out while the others come in; null when none came in, `notice` then saying why. */
+  async ingest(files: string[], options: Record<string, unknown> = {}): Promise<NotBroughtIn[] | null> {
     const film = this.film;
-    if (!film) return false;
-    const done = await this.#request(() => filmApi(`/api/films/${encodeURIComponent(film)}/footage`, { method: "POST", body: { files, ...options } }));
+    if (!film) return null;
+    const done = await this.#request(() => filmApi<FootageIngested>(`/api/films/${encodeURIComponent(film)}/footage`, { method: "POST", body: { files, ...options } }));
     await this.loadFootage(true);
-    return done !== null;
+    return done && (done.refused ?? []).map((one) => ({ ...one, path: files[one.index]! }));
   }
 
   async annotate(id: string, change: Record<string, unknown>): Promise<void> {

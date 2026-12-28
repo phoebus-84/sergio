@@ -377,6 +377,21 @@ describe("a picture says what made it", () => {
     });
   });
 
+  it("a picture to be scaled is asked of nobody where FFmpeg does not run, and one that is not is drawn", async () => {
+    const broken = join(root, "broken-ffmpeg");
+    writeFileSync(broken, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    for (const program of [join(root, "no-ffmpeg"), broken]) {
+      vi.stubEnv("FFMPEG_PATH", program);
+      for (const provider of ["fal", "openai-codex"]) {
+        await expect(draw({ provider, outputWidth: 64, outputHeight: 96 })).rejects.toThrow(`a picture is scaled to its output size with FFmpeg, and it was not found, or does not run (${program}): install it, or name it in FFMPEG_PATH. Nothing was reserved or spent`);
+      }
+    }
+    expect([sent, journal()]).toEqual([[], []]);
+    await draw();
+    expect(sent).toHaveLength(1);
+    vi.unstubAllEnvs();
+  });
+
   it("a picture scaled to a size is described with the one it was made from", async () => {
     await draw({ provider: "openai-codex", outputWidth: 64, outputHeight: 96 });
     const made = record();

@@ -6,6 +6,7 @@
 
 import {spawn} from 'node:child_process';
 import {availableParallelism} from 'node:os';
+import {ffmpegOf, ffprobeOf} from '@av/media-input/programs';
 import type {LoudnessTarget} from './loudness.js';
 import {isAudioItem, type EditTimeline} from './schema.js';
 
@@ -129,8 +130,8 @@ async function decode(ffmpeg: string, ffprobe: string, file: string, parts: numb
 }
 
 export async function auditRender(file: string, expect: AuditExpectation, tools: AuditTools = {}): Promise<AuditResult> {
-  const ffmpeg = tools.ffmpeg ?? (process.env.FFMPEG_PATH || 'ffmpeg');
-  const ffprobe = tools.ffprobe ?? (process.env.FFPROBE_PATH || 'ffprobe');
+  const ffmpeg = ffmpegOf(tools);
+  const ffprobe = ffprobeOf(tools);
   const checks: string[] = [];
   const findings: AuditFinding[] = [];
 

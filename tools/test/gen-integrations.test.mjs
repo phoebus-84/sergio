@@ -105,3 +105,13 @@ test("it writes the list and the agent's dependency on each integration, and --c
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("a folder with its code and no package.json is said, and not left out", () => {
+  const root = checkout({ forgotten: null });
+  try {
+    mkdirSync(join(root, "integrations", "forgotten", "src"));
+    assert.throws(() => findIntegrations(root), /integrations\/forgotten: it has its code in src\/ and no package\.json/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

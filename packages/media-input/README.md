@@ -47,6 +47,29 @@ is not followed. For sounds and clips; FFmpeg 5 or later.
 `withoutWhitelists(args)` is a command without these options, to name a cache
 by, or to record. `refusedAsList` turns the refusal into a sentence.
 
+## Which FFmpeg is started
+
+```ts
+import { ffmpegOf, ffprobeOf } from "@av/media-input/programs";
+
+spawnSync(ffmpegOf(), ["-version"]);
+```
+
+`ffmpegOf()` and `ffprobeOf()` name the programs to start, the same for whoever
+asks. For FFmpeg, in this order: the one the caller passes
+(`ffmpegOf({ ffmpeg })`), `FFMPEG_PATH`, `FFMPEG_BIN`, `QA_FFMPEG`, and
+`ffmpeg` on the PATH. For FFprobe: the caller's, `FFPROBE_PATH`, `FFPROBE_BIN`,
+`QA_FFPROBE`, and `ffprobe` on the PATH. The first that is set is taken; an
+empty one is not set, and a relative path in one throws, since programs are
+started in folders of their own. `FFMPEG_PATH` and `FFPROBE_PATH` are the names to use:
+the others are older names of the same thing, kept for who has set them.
+`PROGRAM_VARIABLES` lists all six, for who starts a process with an
+environment it chooses.
+
+This entry is plain JavaScript and needs no build.
+
+## What it needs
+
 It starts no program and has no dependency. `fileInput` needs FFmpeg 2.5 or
 later. A numbered sequence a program made itself is not opened by this package,
 and where a file is, is not its to hold.

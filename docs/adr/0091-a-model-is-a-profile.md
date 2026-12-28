@@ -97,18 +97,19 @@ declare or choose: neither is read.
 
 ### Left
 
-- **A recording to clone is held to 3–30 seconds by this machine's worker
-  only.** The batch on a rented GPU takes any length, and any length of text. The
-  profile says so (`limitsAt`); the check is still to add.
+- **An instruction's length is held by this machine's worker only**, and the
+  profile says so (`limitsAt`). A recording to clone (3–30 seconds), its words
+  and the text were too, until the batch on a rented GPU was held to the same
+  data before it rents (#326).
 - **`fal-ai/flux/fill` stays in the registry** though fal answered that it does
   not exist (ADR-0089). The list says it (`notFound`); no call is refused for it.
 - **A workflow linked to a file outside the library** is not read for this list,
   as the files' routes do not read one. `pva_comfyui_workflows` and
   `pva_comfyui_run` read it as before.
-- **A workflow's own check does not hold an input's `min` and `max` to be
+- **A workflow's own check did not hold an input's `min` and `max` to be
   numbers** (`checkWorkflow` in `@av/comfyui`), so a workflow of the operator's
-  can pass it and break the shape. The check is as it was. Meanwhile the list
-  holds each workflow to the contract, and names such a one in `unusable`.
+  could pass it and break the shape. It does since #325, and refuses such a
+  workflow as the list does (`unusable`).
 
 ## Risks
 

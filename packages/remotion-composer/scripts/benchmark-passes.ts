@@ -11,6 +11,7 @@ import {readFile, mkdtemp, mkdir, rm} from 'node:fs/promises';
 import {tmpdir, cpus} from 'node:os';
 import path from 'node:path';
 import {performance} from 'node:perf_hooks';
+import {ffmpegOf} from '@av/media-input/programs';
 import {bundle} from '@remotion/bundler';
 import {openBrowser, renderMedia, selectComposition} from '../src/browser.js';
 import {stageAssets, sha256} from '../dist/assets.js';
@@ -44,7 +45,7 @@ const concurrency = config.concurrency ?? 4, repetitions = config.repetitions ??
 const browsers = config.browsers ?? [1, 2];
 assert.ok(Number.isInteger(repetitions) && repetitions > 0 && Number.isInteger(concurrency) && concurrency > 0
   && timeline.durationInFrames > 0 && browsers.length > 0 && browsers.every((n) => Number.isInteger(n) && n >= 1 && n <= concurrency));
-const ffmpeg = process.env.FFMPEG_PATH || 'ffmpeg';
+const ffmpeg = ffmpegOf();
 console.log(JSON.stringify({machine: cpus()[0]?.model, platform: process.platform, arch: process.arch, node: process.version,
   ffmpeg: execFileSync(ffmpeg, ['-version'], {encoding: 'utf8'}).split('\n')[0],
   frames: timeline.durationInFrames, fps: timeline.fps, resolution: timeline.resolution, concurrency, browsers, repetitions}));

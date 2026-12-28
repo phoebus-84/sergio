@@ -1,9 +1,4 @@
 {
-  "integrations/wan/src/index.ts": {
-    "Wan": 7,
-    "assets/video/wan": 3,
-    "wan": 3
-  },
   "packages/comfyui-speech/src/speech.ts": {
     "FB_Qwen3TTSCustomVoice": 1,
     "FB_Qwen3TTSLoadSpeaker": 2,
@@ -157,7 +152,6 @@
   "studio/agent/src/location-tools.ts": {
     "atlasGenerate": 4,
     "atlasGenerate.perView": 1,
-    "atlasTextToImage": 1,
     "images2PosedRGBD": 4,
     "posedImages2Splats": 11,
     "posedImages2Splats.draft": 1,

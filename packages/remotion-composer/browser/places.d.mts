@@ -1,5 +1,7 @@
 /** The variable that names another folder for the browser, in the environment alone. */
 export const BROWSER_DIR_ENV: 'SERGIO_BROWSER_DIR';
+/** How ensure.mjs ends when there is no browser: it can be kept nowhere, or could not be fetched. */
+export const NO_BROWSER_EXITS: Readonly<{'not-writable': 3; 'not-fetched': 4}>;
 /** The folders the headless Chrome may be kept under, in the order they are looked in. Throws when SERGIO_BROWSER_DIR is no whole path. */
 export function browserPlaces(home?: string, env?: Record<string, string | undefined>): string[];
 /** Where Remotion keeps the browsers it fetches when it is started in `folder`. */

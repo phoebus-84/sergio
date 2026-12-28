@@ -12,7 +12,7 @@
 // the operator's word (with a reboot). Machine names are made up.
 // ---------------------------------------------------------------------------
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,6 +20,7 @@ import { dirname, join } from "node:path";
 import { TunnelPool, type Exec, type SignalSource } from "@av/machines";
 import { fakeAws, noSleep } from "@av/machines/testing/cloud-fakes";
 import { remotionRecipe } from "@av/render-worker";
+import { isCacheMarked, markCache } from "@studio/contracts/src/cache-mark.mjs";
 import { readBudget } from "@studio/contracts/src/budget.mjs";
 import { episodePath, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { validateProductionAnswer } from "@studio/contracts/src/production-answers.mjs";
@@ -27,6 +28,9 @@ import { decideSpec } from "@studio/episode/testing";
 import { setMachineDeps } from "../src/machines.js";
 import { withFileLocks } from "@studio/contracts/src/file-locks.mjs";
 import { planRentedRender, rentedInCall, setRentedRenderDeps, shareEpisodes, type RentedRenderDeps } from "../src/rented-render.js";
+
+// Loaded here, not in the first test, whose time it would take.
+beforeAll(async () => { await import("../src/rented-render-tools.js"); await import("../src/capability-tools.js"); }, 60_000);
 
 vi.mock("@av/remotion-composer", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@av/remotion-composer")>();
@@ -312,6 +316,16 @@ describe("a batch of episodes on one rented machine start", () => {
     expect((await ledger("ep-empty")).rentedMachines).toHaveLength(0);
   });
 
+  it.each(["FFMPEG_PATH", "FFPROBE_PATH"])("no machine is paid for where the program %s names, which checks the render that comes back, does not run", async (name) => {
+    episode("ep-a");
+    vi.stubEnv(name, join(root, "not-here"));
+    const result = await batchTool({ channel: CH, series: SER, episodes: ["ep-a"], machine: "cloud-render" }).finally(() => vi.unstubAllEnvs());
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toMatch(new RegExp(`does not run \\(.*not-here\\).*${name}.*Nothing was reserved or spent`));
+    expect(runs()).toHaveLength(0);
+    expect((await ledger("ep-a")).rentedMachines).toHaveLength(0);
+  });
+
   it("an episode whose render cache is a link is refused before a machine is paid for", async () => {
     episode("ep-a");
     const dir = episodePath(root, CH, SER, "ep-a");
@@ -324,6 +338,44 @@ describe("a batch of episodes on one rented machine start", () => {
     expect(runs()).toHaveLength(0);
     expect(readdirSync(join(dir, "elsewhere"))).toEqual([]);
     expect((await ledger("ep-a")).rentedMachines).toHaveLength(0);
+  });
+
+  it("an estimate is refused as the render would be, where a folder the mark speaks for is a link; an episode that is marked has its price", async () => {
+    episode("ep-a");
+    const dir = episodePath(root, CH, SER, "ep-a");
+    mkdirSync(join(dir, "elsewhere"));
+    const linked = join(dir, ".cut", "sections");
+    mkdirSync(join(dir, ".cut"), { recursive: true });
+    symlinkSync(join(dir, "elsewhere"), linked, "junction");
+    const estimate = async () => (await batchTool({ channel: CH, series: SER, machine: "cloud-render", estimateOnly: true })).content[0]!.text;
+    const refused = /ep-a: ❌ not rendered \(nothing started for it\): ENGINE_FOLDER: \.cut\/sections is not a folder of its own/;
+    expect(await estimate()).toMatch(refused);
+    expect(await isCacheMarked(dir)).toBe(false);
+    rmSync(linked);
+    await markCache(root, dir);
+    symlinkSync(join(dir, "elsewhere"), linked, "junction");
+    expect(await estimate()).not.toMatch(/ENGINE_FOLDER/);
+    expect(runs()).toHaveLength(0);
+  });
+
+  it("what an earlier version kept of a render is taken away before a machine is paid for, and by no estimate; an episode where it cannot be starts none", async () => {
+    const dir = episode("ep-a") ?? episodePath(root, CH, SER, "ep-a");
+    const [video, locks] = [join(dir, ".cache", "remotion", "video"), join(dir, ".locks")];
+    mkdirSync(video, { recursive: true });
+    writeFileSync(join(video, "a.mp4"), "planted");
+    await batchTool({ channel: CH, series: SER, machine: "cloud-render", estimateOnly: true });
+    expect([readdirSync(video), await isCacheMarked(dir)]).toEqual([["a.mp4"], false]);
+    mkdirSync(join(dir, "elsewhere"));
+    symlinkSync(join(dir, "elsewhere"), locks, "junction");
+    const result = await batchTool({ channel: CH, series: SER, machine: "cloud-render" });
+    expect(result.content[0]!.text).toMatch(/ep-a: ❌ not rendered \(nothing started for it\): ENGINE_FOLDER: \.locks is not a folder of its own/);
+    expect(runs()).toHaveLength(0);
+    expect((await ledger("ep-a")).rentedMachines).toHaveLength(0);
+    rmSync(locks);
+    let found: string[] | null = null;
+    during = () => { found ??= readdirSync(video); };
+    expect((await batchTool({ channel: CH, series: SER, machine: "cloud-render" })).isError).toBeUndefined();
+    expect([found, await isCacheMarked(dir)]).toEqual([[], true]);
   });
 
   it("an episode whose spec was sent back is refused before a machine is paid for, and the others render; one sent back while it renders ends (ADR-0107)", async () => {

@@ -9,7 +9,7 @@
 // where. No real cloud, no GPU. Machine names are made up.
 // ---------------------------------------------------------------------------
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -20,6 +20,9 @@ import { fakeRunPod, noSleep, RUNPOD_KEY } from "@av/machines/testing/cloud-fake
 import { readBudget } from "@studio/contracts/src/budget.mjs";
 import { episodePath, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { setMachineDeps } from "../src/machines.js";
+
+// Loaded here, not in the first test, whose time it would take.
+beforeAll(async () => { await import("../src/capability-tools.js"); }, 60_000);
 
 const REF = { channel: "chan", series: "ser", episode: "ep1" };
 const sha = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
@@ -136,6 +139,27 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
+/** A WAV of silence, `seconds` long: 8 kHz, 16 bit, mono. */
+const wavOf = (seconds: number) => {
+  const data = Buffer.alloc(Math.round(seconds * 8000) * 2);
+  const head = Buffer.alloc(44);
+  head.write("RIFF", 0); head.writeUInt32LE(36 + data.length, 4); head.write("WAVEfmt ", 8); head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22); head.writeUInt32LE(8000, 24); head.writeUInt32LE(16000, 28); head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34);
+  head.write("data", 36); head.writeUInt32LE(data.length, 40);
+  return Buffer.concat([head, data]);
+};
+
+/** A clone's line, with its recording and the consent to it in the episode. */
+const cloneOf = (sceneId: string, recording: Buffer) => {
+  const path = `assets/audio/${sceneId}`;
+  writeFileSync(join(dir, `${path}.wav`), recording);
+  writeFileSync(join(dir, `${path}.consent.json`), JSON.stringify({
+    confirmed: true, source: "self_recorded", statement: "I agree that my voice is cloned for this film.", license_or_terms: "family",
+    recorded_at: "2026-11-01T10:00:00Z", reference_audio_sha256: sha(recording),
+  }));
+  return { sceneId, text: "Vieni, che è pronto.", referenceAudioPath: `${path}.wav`, referenceText: "Ciao, sono la nonna.", voiceConsentPath: `${path}.consent.json`, language: "italian" };
+};
+
 const LINES = [
   { sceneId: "n1", text: "C'era una volta un faro sulla scogliera.", voice: "serena", language: "italian" },
   { sceneId: "n2", text: "Il guardiano accendeva la lampada ogni sera.", voice: "Ryan", language: "italian", instruct: "calmo" },
@@ -216,7 +240,7 @@ describe("many lines of Qwen speech on one rented machine", () => {
   });
 
   it("clones a voice only with its reference, its words and the operator's consent bound to the reference", async () => {
-    const ref = Buffer.from("RIFF a reference");
+    const ref = wavOf(5);
     writeFileSync(join(dir, "assets", "audio", "nonna.wav"), ref);
     const clone = { sceneId: "c1", text: "Vieni, che è pronto.", referenceAudioPath: "assets/audio/nonna.wav", referenceText: "Ciao, sono la nonna.", language: "italian" };
     const noConsent = await speak({ provider: "qwen", machine: "cloud-gpu", approvedUsd: 5, lines: [clone] });
@@ -236,6 +260,28 @@ describe("many lines of Qwen speech on one rented machine", () => {
     const receipt = JSON.parse(readFileSync(narration("c1.synthesis.json"), "utf-8"));
     expect(receipt.binding).toMatchObject({ role: "speech-like-a-transcribed-sample", model: `local:${receipt.model.repository}`, declared: true, where: ["rented"] });
     expect(receipt).toMatchObject({ method: "voice-clone", reference: { path: "assets/audio/nonna.wav", sha256: sha(ref) }, consent: { source: "self_recorded", referenceAudioSha256: sha(ref) } });
+  });
+
+  it("refuses before anything is rented a recording too short, too long or that is none, and a text too long, as the worker on this machine does (#326)", async () => {
+    const lines = [
+      cloneOf("short", wavOf(2)), cloneOf("long", wavOf(240)), cloneOf("none", Buffer.from("RIFF a reference")),
+      { ...cloneOf("words", wavOf(5)), referenceText: "a".repeat(2001) }, { ...cloneOf("said", wavOf(5)), text: "a".repeat(5001) },
+      { sceneId: "own", text: "a".repeat(5001), voice: "serena" },
+    ];
+    const refused = await speak({ provider: "qwen", machine: "cloud-gpu", approvedUsd: 5, lines });
+    expect(refused.error).toBe(true);
+    expect(refused.text).toMatch(/the batch was not started: line 1 \(short\): assets\/audio\/short\.wav lasts 2\.0 s: a voice is cloned from a recording of 3 to 30 s; line 2 \(long\): assets\/audio\/long\.wav lasts 240\.0 s: a voice/);
+    expect(refused.text).toMatch(/line 3 \(none\): assets\/audio\/none\.wav cannot be measured, so nothing is rented for it: /);
+    expect(refused.text).toMatch(/line 4 \(words\): referenceText is 2001 characters long; at most 2000; line 5 \(said\): text is 5001 characters long; at most 5000; line 6 \(own\): text is 5001 characters long; at most 5000/);
+    expect(refused.text).not.toContain(root);
+    // Nobody was asked for a machine, and nothing is held or owed.
+    expect(rp.requests).toEqual([]);
+    expect(scripts).toEqual([]);
+    expect(leaseFiles()).toEqual([]);
+    expect((await readBudget(dir)).rentedMachines).toEqual([]);
+    // At the edges, and by the character and not by its bytes: spoken.
+    const edges = await speak({ provider: "qwen", machine: "cloud-gpu", approvedUsd: 5, lines: [cloneOf("three", wavOf(3)), cloneOf("thirty", wavOf(30)), { sceneId: "full", text: "🌊".repeat(5000), voice: "serena" }] });
+    expect(edges.error, edges.text).toBe(false);
   });
 
   it("refuses before anything is rented: a bad line, a machine without a GPU role, the budget", async () => {

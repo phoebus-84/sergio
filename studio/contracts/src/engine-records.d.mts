@@ -2,7 +2,7 @@
 // Kept alongside engine-records.mjs so TypeScript consumers get the same contract.
 
 /** Which record a path is. */
-export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions" | "locks" | "steps" | "staging" | "turns" | "pairings" | "rentals" | "requests" | "media-copies" | "cut-history" | "sections" | "render-cache";
+export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions" | "locks" | "steps" | "staging" | "turns" | "pairings" | "rentals" | "requests" | "media-copies" | "cut-history" | "cut-work" | "sections" | "render-cache";
 /** The folder of a level's earlier contents (file-revisions.mjs). */
 export declare const REVISIONS_DIR = ".revisions";
 /** The folder of a unit's lock files, and of the library's (file-locks.mjs). */
@@ -15,6 +15,17 @@ export declare const STEPS_DIR: "journal/steps";
 export declare const MEDIA_COPIES_DIR: ".cache/media";
 /** The folder of a unit where the cuts its cut replaced are kept (ADR-0112). */
 export declare const CUT_HISTORY_DIR: ".cut/history";
+/** The folder of a unit where the lines of its renders wait for a journal that could not be written. */
+export declare const CUT_JOURNAL_DIR: ".cache/media/cut-journal";
+/** The lock of whoever writes a unit's cut. */
+export declare const CUT_LOCK_PATH: "artifacts/cut.json.lock";
+/** The lease of whoever renders a film, or an episode. */
+export declare const RENDER_LEASE_PATH: ".cut/render.lease.json";
+/** The folder of a unit where what its cut's renders are made from is kept, and the one where they are laid out. */
+export declare const CUT_PIECES_DIR: ".cache/media/cut-pieces";
+/** Where they were kept before: read by nothing, and taken away by a render of the unit's cut. */
+export declare const EARLIER_PIECES_DIR: ".cut/pieces";
+export declare const CUT_SCRATCH_DIR: ".cut/scratch";
 /** The folder of an episode where the files of its sections are (ADR-0117). */
 export declare const SECTIONS_DIR: "output/sections";
 /** The folder of an episode where the engine records what each of those was made from. */

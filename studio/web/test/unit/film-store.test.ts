@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 
 /* The gateway makes a unit and says, beside it, what of its style is not there (made 201, `styleNotApplied`). */
-const answers: { styleNotApplied?: { code: string; message: string } }[] = [];
+const answers: { styleNotApplied?: { code: string; message: string }; results?: unknown[]; refused?: unknown[] }[] = [];
 
 vi.mock("$lib/film-api", () => ({
   FilmApiError: class extends Error {},
@@ -24,4 +24,13 @@ test("a scene or a shot made without its style noted is made, and the gateway's 
     expect(await make()).toBe(true);
     expect(film.notice).toBeNull();
   }
+});
+
+test("a file that is no media is answered with its path and why, and is not taken for one that came in", async () => {
+  film.film = "tide";
+  const refused = { index: 1, file: "list.mp4", error: "unreadable-media", message: "list.mp4 is not media FFmpeg can read" };
+  answers.push({ results: [{}], refused: [refused] });
+  expect(await film.ingest(["/card/dawn.mp4", "/card/list.mp4"])).toEqual([{ ...refused, path: "/card/list.mp4" }]);
+  answers.push({ results: [{}] });
+  expect(await film.ingest(["/card/dawn.mp4"])).toEqual([]);
 });

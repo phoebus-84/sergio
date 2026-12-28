@@ -94,7 +94,9 @@ What reads which, at #187:
    stage names is no part of its take, and a take put in place, or taken away for
    another, leaves it as it is, whoever chooses. The journal's line (`left`) and
    the answer say which were left. Which files they are is the doors' one table
-   (contracts `guarded-names.mjs`, asked by `heldFiles`). A render that a golden
+   (contracts `guarded-names.mjs`, asked by `heldFiles`), and with them what
+   says what a unit is or which pipeline it runs (`film.yaml`, `scene.yaml`,
+   `shot.yaml`, an episode's manifest, `pipeline.yaml`). A render that a golden
    reference names is a stage's: its take puts it back as any of its files, and
    another take, which does not have it, does not take it away.
 
@@ -121,9 +123,11 @@ What reads which, at #187:
 - **What points 4 and 5 do not hold.** A message keeps the author it was stored with. `operator` is
   a credential, not one person of several (ADR-0070). This is held by the
   engine's routes and tools: a shell, and an agent's own editor, are not held
-  by them (ADR-0073). Under Pi the agent hears of a thread it opened itself,
-  in words that say there is then nothing to answer: the event does not say
-  who opened it. A take recorded before point 5 may hold a copy of a thread, under
+  by them (ADR-0073). A Pi the gateway starts is not told of a thread or an
+  answer of the agent's. A Pi a person starts is told of a thread it opened
+  itself, in words that say there is then nothing to answer, since the event
+  does not say who opened it: that is a turn, and one that opens a thread at
+  each turn wakes itself without end (ADR-0075). A take recorded before point 5 may hold a copy of a thread, under
   the unit's `attempts/`: it stays there, is no thread, and is put nowhere; where
   such a take is the stage's, the thread answered since reads as a file of it that
   changed, until the stage is made again or another take is chosen. A take that
