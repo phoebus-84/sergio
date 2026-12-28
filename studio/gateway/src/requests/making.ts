@@ -11,7 +11,7 @@
 
 import { join } from "node:path";
 import type { FastifyRequest } from "fastify";
-import { MadeUnfinished, MakingNotKnown, UnitCreationError, asFound, inLog, type BeforeWrite, type MadeKind } from "../workspace/create-units.js";
+import { MadeUnfinished, MakingNotKnown, UnitCreationError, asFound, inLog, type BeforeWrite, type Placed } from "../workspace/create-units.js";
 import { TakenBack } from "../workspace/made-style.js";
 import { workLeftNothing, workLeftSome, workStarts } from "./keys.js";
 
@@ -19,16 +19,16 @@ import { workLeftNothing, workLeftSome, workStarts } from "./keys.js";
 export const unitStarts = (request: FastifyRequest): BeforeWrite => (unit) => workStarts(request, { what: "unit", id: unit });
 
 /** A unit just made: its folder, and its files by their places in the library. */
-export interface JustMade { root: string; kind: MadeKind; unit: string; dir: string; createdFiles: readonly string[] }
+export interface JustMade extends Placed { root: string; createdFiles: readonly string[] }
 
 /** Do what comes after a unit is made. What was taken back, or refused in words of its own, goes as it is; for anything else the disk is looked at. */
-export async function onceMade<T>({ root, kind, unit, dir, createdFiles }: JustMade, rest: () => Promise<T>): Promise<T> {
+export async function onceMade<T>({ root, createdFiles, ...placed }: JustMade, rest: () => Promise<T>): Promise<T> {
   try {
     return await rest();
   } catch (error) {
     if (error instanceof TakenBack || error instanceof UnitCreationError || error instanceof MakingNotKnown) throw error;
-    throw asFound(root, { kind, unit, dir, files: createdFiles.map((file) => join(root, file)) }, error)
-      ?? new UnitCreationError(`${unit} could not be made: nothing of it was kept`, "write-failed", { unit });
+    throw asFound(root, { ...placed, files: createdFiles.map((file) => join(root, file)) }, error)
+      ?? new UnitCreationError(`${placed.unit} could not be made: nothing of it was kept`, "write-failed", { unit: placed.unit });
   }
 }
 

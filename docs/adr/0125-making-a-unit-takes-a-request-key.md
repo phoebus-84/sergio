@@ -62,10 +62,17 @@ the third left a film with two.
 
      Where they are not, but something stays at its place (what somebody wrote there meanwhile, or
      files the disk would not give up), it is `write-failed`, or the refusal it was taken back for, with
-     `details.left`: the unit's own folder and folders in it, never the one the unit was to be in, which
+     `details.left`: what is at the unit's own place, never the folder the unit was to be in, which
      can hold another's. The message says what the listing shows there, as `name-taken` would to the
      next request. What it shows as a unit may be somebody's work, and nobody is told to remove it: the
      way out is another name. Only what it shows as none is to be moved away or removed.
+
+     *What is taken back is what this making wrote*: a file is taken away only while it has the bytes it
+     was written with, and only while the folder at the place is the one that was made. A file that
+     somebody wrote in meanwhile stays, and is in `details.left`. Where somebody's own folder is at the
+     place, moved or made there, nothing in it is looked at or changed: it is `409 name-taken`, with
+     `details.left` too. The look and the taking away are one step in this process; another process that
+     writes between the two, a moment of microseconds, is not seen.
 
      Where the disk does not say, it is `500 making-not-known`, with no `details.made`: look in the
      library first. The key is `kept` in all three: a person looks before asking again.

@@ -364,7 +364,8 @@ reader at an earlier version refuses.
 - the lists being closed, a validator of an earlier version refuses `unit` as what a request had started (`RequestStarted`), and
   `made-unfinished` and `making-not-known` for an episode (`EpisodeCreationRefusal`): the unit is there, and what comes after its
   making failed; or the disk could not be looked at after, and whether it is there is not known;
-- `details.left`, of a unit that was refused, no longer names the folder the unit was to be in: only what stayed at the unit's own place.
+- `details.left`, of a unit that was refused, no longer names the folder the unit was to be in: only what is at the unit's own place and is not the unit; with
+  `name-taken`, a folder somebody else put there while the unit was made.
 
 **0.46.0** (ADR-0124) has an error say what became of its request's key. `RequestKeyState` is `kept`, `freed` or
 `not-taken`, and `KeyedRefusal` (`gateway-error.schema.json`) an error that says it in `details.requestKey`. A key whose

@@ -43,7 +43,7 @@ import { makeExecutionService } from "../runtime/service.js";
 import { seriesWaiting } from "../runtime/series-waiting.js";
 import { createEpisode, type EpisodeInput } from "../workspace/create-episode.js";
 import { notMade, onceMade, unitStarts } from "../requests/making.js";
-import { MadeUnfinished, MakingNotKnown, UnitCreationError, inLog, wayOut } from "../workspace/create-units.js";
+import { MadeUnfinished, MakingNotKnown, UnitCreationError, inLog, refuseAnothers, wayOut } from "../workspace/create-units.js";
 import { TakenBack, isWhole, madeUnpinned } from "../workspace/made-style.js";
 import { FileSystemWorkspaceService, missingIn } from "../workspace/filesystem-service.js";
 import { listedEpisodes } from "../workspace/listed.js";
@@ -110,7 +110,8 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
     try {
       const made = await createEpisode(root, channel, series, body as EpisodeInput, unitStarts(request));
       const ref: UnitRef = { channel, series, episode: made.slug };
-      const answered = await onceMade({ root, kind: "episode", unit: unitKeyOf(ref), dir: made.dir, createdFiles: made.createdFiles }, async () => {
+      const placed = { kind: "episode" as const, unit: unitKeyOf(ref), dir: made.dir, folder: made.folder };
+      const answered = await onceMade({ root, ...placed, createdFiles: made.createdFiles }, async () => {
         // An episode made under a style reads it from the start, as the agent's does (ADR-0054).
         let unnoted: { styleNotApplied?: StyleNotApplied } = {};
         try {
@@ -118,6 +119,7 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
         } catch (error) {
           // A library that is busy leaves it made. A style that does not hold, or a place that is not the asker's, does not.
           const left = error instanceof FilesBusyError ? [] : await made.undo();
+          refuseAnothers(root, placed, error);
           const whole = isWhole(root, made.createdFiles);
           if (whole === null) throw new MakingNotKnown("episode", unitKeyOf(ref), error);
           if (!whole) {

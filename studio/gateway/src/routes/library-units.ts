@@ -92,8 +92,8 @@ export function registerLibraryCreationRoutes(app: FastifyInstance, options: Lib
         chosen = chosenStyle(root, body.style, body.slug as string, "channel");
         return unitStarts(request)(unit);
       });
-      const answer = await onceMade({ root, kind: "channel", unit: made.slug, dir: made.dir, createdFiles: made.createdFiles }, async (): Promise<ChannelCreated> => {
-        const worn = await applyToMade(root, { project: made.slug }, { dir: made.dir, unit: made.slug, made }, chosen, request.log);
+      const answer = await onceMade({ root, kind: "channel", unit: made.slug, dir: made.dir, folder: made.folder, createdFiles: made.createdFiles }, async (): Promise<ChannelCreated> => {
+        const worn = await applyToMade(root, { project: made.slug }, { kind: "channel", dir: made.dir, folder: made.folder, unit: made.slug, made }, chosen, request.log);
         said("channel", made.slug, null);
         return { kind: "channel", slug: made.slug, title: made.title, createdFiles: made.createdFiles, ...worn };
       });
@@ -119,8 +119,8 @@ export function registerLibraryCreationRoutes(app: FastifyInstance, options: Lib
         return unitStarts(request)(unit);
       });
       const unit = `${channel}/${made.slug}`;
-      const answer = await onceMade({ root, kind: "series", unit, dir: made.dir, createdFiles: made.createdFiles }, async (): Promise<SeriesCreated> => {
-        const worn = await applyToMade(root, { project: channel, series: made.slug }, { dir: made.dir, unit, made }, chosen, request.log);
+      const answer = await onceMade({ root, kind: "series", unit, dir: made.dir, folder: made.folder, createdFiles: made.createdFiles }, async (): Promise<SeriesCreated> => {
+        const worn = await applyToMade(root, { project: channel, series: made.slug }, { kind: "series", dir: made.dir, folder: made.folder, unit, made }, chosen, request.log);
         said("series", channel, made.slug);
         return { kind: "series", channel, slug: made.slug, title: made.title, createdFiles: made.createdFiles, ...worn };
       });

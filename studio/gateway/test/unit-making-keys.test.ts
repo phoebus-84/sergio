@@ -8,7 +8,7 @@
 // ---------------------------------------------------------------------------
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -30,10 +30,13 @@ import { FileSystemWorkspaceService } from "../src/workspace/filesystem-service.
 /** Where a making is held or fails: `disk`, before the unit has its name; `after`, once it has. */
 /** What the disk does as a test asks it to: before a file is put or taken away, and once a unit has its name. */
 const disk = vi.hoisted(() => ({ put: null as ((file: string) => void) | null, take: null as ((file: string) => void) | null, named: null as ((file: string) => void) | null, styled: null as (() => void) | null, look: null as ((file: string) => void) | null, gone: null as ((file: string) => void) | null }));
+const stale = vi.hoisted(() => ({ to: null as string | null, removed: [] as string[] }));
 vi.mock("node:fs", async (original) => {
   const real = await original<typeof import("node:fs")>();
   const lstatSync = ((file: string, ...rest: [never]) => { disk.look?.(String(file)); return real.lstatSync(file, ...rest); }) as unknown as typeof real.lstatSync;
-  return { ...real, lstatSync, default: { ...real, lstatSync } };
+  // What the gateway removes whole, by its name, while a test holds that an old name leads to a folder that has a new one.
+  const rmSync = ((file: string, ...rest: [never]) => { if (stale.to !== null && String(file).includes(".sergio-write")) { stale.removed.push(String(file)); return; } real.rmSync(file, ...rest); }) as unknown as typeof real.rmSync;
+  return { ...real, lstatSync, rmSync, default: { ...real, lstatSync, rmSync } };
 });
 const step = vi.hoisted(() => ({ disk: false, after: false, reached: 0, gate: null as Promise<void> | null }));
 vi.mock("@studio/contracts/src/guarded-write.mjs", async (original) => {
@@ -598,6 +601,110 @@ describe("a unit taken back half way", () => {
     disk.gone = (folder) => { if (folder.endsWith(`/${slug}`)) disk.look = (at) => { if (at.includes(slug)) failing("EIO")(at); }; };
     const refused = await post(url, { slug, title: "Dark", ...more }, { key: newRequestKey() });
     expect([refused.status, refused.json.error, refused.json.details.made, refused.json.details.requestKey], refused.text).toEqual([500, "making-not-known", undefined, "kept"]);
+  });
+
+  /** Every file under a folder, with its bytes. */
+  const bytes = (at: string) => Object.fromEntries((readdirSync(at, { recursive: true, encoding: "utf-8" })).filter((name) => statSync(join(at, name)).isFile()).sort().map((name) => [name, readFileSync(join(at, name), "utf-8")]));
+  const SCENES = "/api/films/storm/scenes";
+  const TAKEN_BACK = [
+    ["an episode", "/api/channels/harbour/series/tides/episodes", "harbour/series/tides/episodes", "episode.json", {}],
+    ["a series", "/api/channels/harbour/series", "harbour/series", "series.json", { style: "risograph" }],
+    ["a channel", "/api/channels", "", "channel.json", { style: "risograph" }],
+    ["a scene", SCENES, "storm/scenes", "scene.yaml", { sequence: "one" }],
+  ] as const;
+  /** Have what comes after the making fail for good, once `meanwhile` is done. */
+  const failsAfter = (what: string, meanwhile: () => void) => {
+    if (what === "a scene") disk.put = (file) => { if (file.endsWith("film.yaml")) { disk.put = null; meanwhile(); failing("EROFS")(file); } };
+    else disk.styled = () => { disk.styled = null; meanwhile(); throw new StyleError("the style does not hold", "bad-style"); };
+  };
+
+  it.each(TAKEN_BACK)("%s taken back leaves a file of it that somebody wrote in meanwhile, and says so", async (what, url, within, file, more) => {
+    const slug = `${what.split(" ")[1]}-written`;
+    const place = join(within, slug);
+    // Of the length it had, so that its bytes alone tell.
+    let theirs = "";
+    failsAfter(what, () => {
+      theirs = readFileSync(join(library, place, file), "utf-8").replace("Written", "Theirs!");
+      writeFileSync(join(library, place, file), theirs);
+    });
+    const refused = await post(url, { slug, title: "Written", ...more }, { key: newRequestKey() });
+    expect([refused.status >= 400, refused.json.details.left, refused.json.details.requestKey, refused.json.details.made], refused.text).toEqual([true, [place, join(place, file)], "kept", undefined]);
+    expect(refused.json.message).toContain(`${join(place, file)} stayed`);
+    expect(refused.json.message).not.toMatch(/nothing of it was kept|remove/);
+    expect(bytes(join(library, place))).toEqual({ [file]: theirs });
+    expect(theirs).toContain("Theirs!");
+  });
+
+  it.each(TAKEN_BACK)("%s whose place somebody's own was moved to meanwhile leaves that whole, and says that the name is taken", async (what, url, within, _file, more) => {
+    const [slug, theirs] = [`${what.split(" ")[1]}-swapped`, `${what.split(" ")[1]}-theirs`];
+    expect((await post(url, { slug: theirs, title: "Theirs", ...more })).status).toBe(201);
+    writeFileSync(join(library, within, theirs, "notes.md"), "theirs");
+    const before = bytes(join(library, within, theirs));
+    failsAfter(what, () => {
+      renameSync(join(library, within, slug), join(dir, `aside-${slug}`));
+      renameSync(join(library, within, theirs), join(library, within, slug));
+    });
+    const refused = await post(url, { slug, title: "Mine", ...more }, { key: newRequestKey() });
+    expect([refused.status, refused.json.error, refused.json.details.takenBy, refused.json.details.left, refused.json.details.requestKey], refused.text).toEqual([409, "name-taken", what.split(" ")[1], [join(within, slug)], "kept"]);
+    expect(refused.json.message).not.toMatch(/taken back|nothing of it was kept|remove/);
+    expect(bytes(join(library, within, slug))).toEqual(before);
+  });
+
+  it("a channel whose style failed leaves the binding to another style that somebody put in it", async () => {
+    const at = join(library, "channel-bound/style/style.yaml");
+    failsAfter("a channel", () => {
+      mkdirSync(dirname(at), { recursive: true });
+      writeFileSync(at, "kind: StyleBinding\ntemplate: { id: theirs }\n");
+    });
+    const refused = await post("/api/channels", { slug: "channel-bound", title: "Mine", style: "risograph" }, { key: newRequestKey() });
+    expect([refused.json.details.left, refused.json.details.requestKey], refused.text).toEqual([["channel-bound", join("channel-bound", "style")], "kept"]);
+    expect(readFileSync(at, "utf-8")).toContain("theirs");
+  });
+
+  it("a film whose place somebody's own was moved to, its style failing, keeps the style that one has", async () => {
+    expect((await post("/api/films", { slug: "film-theirs", title: "Theirs", style: "risograph" })).status).toBe(201);
+    const before = bytes(join(library, "film-theirs"));
+    disk.styled = () => {
+      disk.styled = null;
+      renameSync(join(library, "film-swapped"), join(dir, "aside-film"));
+      renameSync(join(library, "film-theirs"), join(library, "film-swapped"));
+      throw new StyleError("the style does not hold", "bad-style");
+    };
+    const refused = await post("/api/films", { slug: "film-swapped", title: "Mine", style: "risograph" }, { key: newRequestKey() });
+    expect([refused.status, refused.json.error, refused.json.details.requestKey], refused.text).toEqual([409, "name-taken", "kept"]);
+    expect(bytes(join(library, "film-swapped"))).toEqual(before);
+  });
+
+  it("whose folder was gone from its place, where somebody made one, is told that the name is taken", async () => {
+    const at = join(library, "taken-since");
+    disk.named = () => { renameSync(at, join(dir, "aside-since")); mkdirSync(at); writeFileSync(join(at, "notes.md"), "theirs"); failing("EIO")(at); };
+    const refused = await post("/api/channels", { slug: "taken-since", title: "Mine" }, { key: newRequestKey() });
+    expect([refused.status, refused.json.error, refused.json.details], refused.text).toEqual([409, "name-taken", { unit: "taken-since", takenBy: "channel", left: ["taken-since"], requestKey: "kept" }]);
+    expect(refused.json.message).not.toMatch(/taken back/);
+    expect(readdirSync(at)).toEqual(["notes.md"]);
+  });
+
+  it("whose name was given though the disk said not has nothing removed by the name it was built under", async () => {
+    // As a stale view of a network disk has it: the old name still leads to the folder.
+    disk.named = (file) => { stale.to = file; failing("EIO")(file); };
+    try {
+      const failed = await post("/api/channels", { slug: "stale-view", title: "Mine" }, { key: newRequestKey() });
+      expect([failed.status, failed.json.error], failed.text).toEqual([500, "made-unfinished"]);
+      expect(stale.removed).toEqual([]);
+      expect(existsSync(join(library, "stale-view", "channel.json"))).toBe(true);
+    } finally {
+      stale.to = null;
+    }
+  });
+
+  it("with nobody else's in it, takes back the folder it was to be in too, where its making made that", async () => {
+    expect((await post("/api/channels/harbour/series", { slug: "bare-alone", title: "Bare" })).status).toBe(201);
+    const episodes = join(library, "harbour/series/bare-alone/episodes");
+    rmSync(episodes, { recursive: true });
+    failsAfter("an episode", () => {});
+    const refused = await post("/api/channels/harbour/series/bare-alone/episodes", { slug: "mine", title: "Mine" }, { key: newRequestKey() });
+    expect([refused.status, refused.json.details], refused.text).toEqual([500, { unit: "harbour/bare-alone/mine", requestKey: "freed" }]);
+    expect(existsSync(episodes)).toBe(false);
   });
 
   it("does not name the folder it was to be in, which holds another's", async () => {

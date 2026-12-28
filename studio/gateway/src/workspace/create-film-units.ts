@@ -20,14 +20,17 @@ import { listedEntry } from "./listed.js";
 
 type Level = "film" | "scene" | "shot";
 
-async function make<L extends Level>(root: string, level: L, unit: string, holder: () => NameHolder | null, layout: () => NewUnit<L>, beforeWrite?: BeforeWrite): Promise<CreateResult<L>> {
+/** A unit of a film made: what is said of it, and which folder it is (Placed). */
+export interface MadeFilmUnit<L extends Level> { created: CreateResult<L>; folder: string | null }
+
+async function make<L extends Level>(root: string, level: L, unit: string, holder: () => NameHolder | null, layout: () => NewUnit<L>, beforeWrite?: BeforeWrite): Promise<MadeFilmUnit<L>> {
   return withoutPlaces(root, async () => {
     const taken = holder();
     if (taken) refuseTaken(level, taken, unit);
     const { path, ref, files, folders, joins } = layout();
     await beforeWrite?.(unit);
     const written = await makeUnit(root, path, level, unit, () => holder() ?? "folder", files, folders, level === "film" ? undefined : dirname(path), joins);
-    return { level, ref, path, createdFiles: written.files.map((file) => relative(root, file)), existingFiles: [] };
+    return { created: { level, ref, path, createdFiles: written.files.map((file) => relative(root, file)), existingFiles: [] }, folder: written.place?.folder ?? null };
   });
 }
 
@@ -36,13 +39,13 @@ const holderAt = (at: string, name: string, level: "scene" | "shot") => (): Name
   (!pathTaken(at) ? null : listedEntry(name, pathTaken(join(at, manifestName(level)))) ? level : "folder");
 
 /** Make a film: refused when its name is taken by a film, a channel, or anything else at the library's top. */
-export async function makeFilm(root: string, input: CreateFilmInput, beforeWrite?: BeforeWrite): Promise<CreateResult<"film">> {
+export async function makeFilm(root: string, input: CreateFilmInput, beforeWrite?: BeforeWrite): Promise<MadeFilmUnit<"film">> {
   assertSlug("film", input.slug);
   return make(root, "film", input.slug, () => projectHolder(root, input.slug), () => newFilm(root, input), beforeWrite);
 }
 
 /** Make a scene of a film that is there. */
-export async function makeScene(root: string, input: CreateSceneInput, beforeWrite?: BeforeWrite): Promise<CreateResult<"scene">> {
+export async function makeScene(root: string, input: CreateSceneInput, beforeWrite?: BeforeWrite): Promise<MadeFilmUnit<"scene">> {
   assertSlug("film", input.film);
   assertSlug("scene", input.slug);
   const holder = projectKind(root, input.film) === "film" ? holderAt(scenePath(root, input.film, input.slug), input.slug, "scene") : () => null;
@@ -50,7 +53,7 @@ export async function makeScene(root: string, input: CreateSceneInput, beforeWri
 }
 
 /** Make a shot of a scene that is there. */
-export async function makeShot(root: string, input: CreateShotInput, beforeWrite?: BeforeWrite): Promise<CreateResult<"shot">> {
+export async function makeShot(root: string, input: CreateShotInput, beforeWrite?: BeforeWrite): Promise<MadeFilmUnit<"shot">> {
   assertSlug("film", input.film);
   assertSlug("scene", input.scene);
   assertSlug("shot", input.slug);

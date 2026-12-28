@@ -215,8 +215,9 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       // Before the styles of the film's own folder are looked for by it.
       if (style) assertSlug("film", input.slug);
       const chosen = style ? findStyle(root, style, { project: input.slug }) : null;
-      const created = await makeFilm(root, { ...input, format: input.format ?? chosen?.scaffold.filmFormat } as CreateFilmInput, unitStarts(request));
-      const worn = await onceMade({ root, kind: "film", unit: input.slug, dir: created.path, createdFiles: created.createdFiles }, () => applyToMade(root, { project: input.slug }, { dir: created.path, unit: input.slug }, chosen, request.log));
+      const { created, folder } = await makeFilm(root, { ...input, format: input.format ?? chosen?.scaffold.filmFormat } as CreateFilmInput, unitStarts(request));
+      const placed = { kind: "film" as const, unit: input.slug, dir: created.path, folder };
+      const worn = await onceMade({ root, ...placed, createdFiles: created.createdFiles }, () => applyToMade(root, { project: input.slug }, placed, chosen, request.log));
       const answer: FilmCreated = { ...created, path: path.relative(root, created.path), ...worn };
       return reply.status(201).send(answer);
     } catch (error) {
@@ -229,9 +230,9 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     try {
       const { film } = request.params as { film: string };
       const input = { ...(request.body as Omit<CreateSceneInput, "film">), film };
-      const created = await makeScene(root, input, unitStarts(request));
+      const { created, folder } = await makeScene(root, input, unitStarts(request));
       // A unit made under a style reads it from the start (ADR-0054).
-      const answer: SceneCreated = { ...created, path: path.relative(root, created.path), ...(await onceMade({ root, kind: "scene", unit: `${film}/${input.slug}`, dir: created.path, createdFiles: created.createdFiles }, () => pinned(root, created.ref, request.log))) };
+      const answer: SceneCreated = { ...created, path: path.relative(root, created.path), ...(await onceMade({ root, kind: "scene", unit: `${film}/${input.slug}`, dir: created.path, folder, createdFiles: created.createdFiles }, () => pinned(root, created.ref, request.log))) };
       return reply.status(201).send(answer);
     } catch (error) {
       notMade(request, error);
@@ -243,8 +244,8 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     try {
       const { film, scene } = request.params as { film: string; scene: string };
       const input = { ...(request.body as Omit<CreateShotInput, "film" | "scene">), film, scene };
-      const created = await makeShot(root, input, unitStarts(request));
-      const answer: ShotCreated = { ...created, path: path.relative(root, created.path), ...(await onceMade({ root, kind: "shot", unit: `${film}/${scene}/${input.slug}`, dir: created.path, createdFiles: created.createdFiles }, () => pinned(root, created.ref, request.log))) };
+      const { created, folder } = await makeShot(root, input, unitStarts(request));
+      const answer: ShotCreated = { ...created, path: path.relative(root, created.path), ...(await onceMade({ root, kind: "shot", unit: `${film}/${scene}/${input.slug}`, dir: created.path, folder, createdFiles: created.createdFiles }, () => pinned(root, created.ref, request.log))) };
       return reply.status(201).send(answer);
     } catch (error) {
       notMade(request, error);

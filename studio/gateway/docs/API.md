@@ -147,10 +147,11 @@ Idempotency-Key: 2f0f3c1e-8a4b-4f0e-9d62-6f1f6f3f2b11
     failed on a disk that could not be looked at after: the unit may be there or
     not. Look in the library before asking again. The key is `kept`;
   - an error with `details.left` is of a unit that is not made, and of which
-    something stayed at its own place: its folder, which this call made, with
-    what somebody else wrote there meanwhile or what the disk would not give up.
-    It is never the folder the unit was to be in, nor another's unit. The name
-    is taken by it, and `message` says how. What the library shows there as a
+    something is at its own place: files that somebody else wrote in it
+    meanwhile, or that the disk would not give up, with the folders they are in;
+    or, with `409 name-taken`, a folder that somebody else put there meanwhile,
+    of which nothing was changed. It is never the folder the unit was to be in.
+    The name is taken by it, and `message` says how. What the library shows there as a
     unit may hold somebody's work: look at it, and ask with another name. Only
     what it shows as none is to be moved away or removed. The key is `kept`;
   - after a gateway that was killed, `409 REQUEST_KEY_UNANSWERED` has in
@@ -569,7 +570,8 @@ channel, a film or a series is what the listing shows: a series can be made
 in any channel `GET /api/channels` lists, and a name it lists is taken by
 what it lists it as. Two clients making the same unit at once get one 201
 and one 409. A refused call keeps nothing it wrote, and removes nothing it
-did not write: a unit is built whole beside its place and given its name
+did not write: a file is taken back only while it is as the call wrote it, in
+the folder the call made. A unit is built whole beside its place and given its name
 in one step, so another writer making it, or a write the system refused, is
 found before any of it is there (ADR-0098). On a style that does not hold, or one
 with a file that is not the asker's to write, the unit's files and the style's copy are taken back, and whatever

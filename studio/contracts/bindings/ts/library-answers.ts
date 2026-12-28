@@ -353,7 +353,7 @@ export type UnitCreationRefusal = GatewayError & {
     made?: true;
     /** The name refused, or the channel that is not there: `channel` or `channel/series`. */
     unit?: string;
-    /** What stayed at the unit's own place, by its place in the library: the unit's folder, and folders in it. It was made by the refused call, and holds what somebody else wrote there meanwhile, or what the disk would not give up; never the folder the unit was to be in, nor another's unit. It has the name asked for. The message says what the library shows there now: what it shows as a unit may be somebody's work, so ask with another name; only what is no unit is to be moved away or removed. The request's key is `kept`. Absent when nothing stayed. */
+    /** What is at the unit's own place, by its place in the library, and is not the unit asked for. What stayed of a unit that was taken back: files in it that somebody else wrote meanwhile, or that the disk would not give up, and the folders they are in, its own first; a file is taken away only while it is as the refused call wrote it. Or, with `name-taken`, the folder that somebody else put there meanwhile, of which nothing was changed. Never the folder the unit was to be in. It has the name asked for, and the message says what the library shows there now: what it shows as a unit may be somebody's work, so ask with another name; only what is no unit is to be moved away or removed. The request's key is `kept`. Absent when nothing is there. */
     left?: string[];
   };
 };

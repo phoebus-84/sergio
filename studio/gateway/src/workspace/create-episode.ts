@@ -42,6 +42,8 @@ export interface MadeEpisode {
   title: string;
   /** The episode's folder on this machine: never sent to a client. */
   dir: string;
+  /** Which folder it is (Placed). */
+  folder: string | null;
   createdFiles: string[];
   undo(): Promise<string[]>;
 }
@@ -109,7 +111,7 @@ async function make(root: string, channel: string, series: string, input: Episod
   // A series with no `episodes/` yet (git keeps no empty folder) gets it; it is taken back with the episode only when empty.
   const written = await makeUnit(root, dir, "episode", unit, () => holder() ?? "folder", files, folders, container);
   return {
-    channel, series, slug: name, title, dir,
+    channel, series, slug: name, title, dir, folder: written.place?.folder ?? null,
     createdFiles: written.files.map((file) => path.relative(root, file)),
     undo: () => written.undo(),
   };
