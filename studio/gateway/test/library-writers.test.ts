@@ -99,7 +99,7 @@ const APART: Record<string, readonly [string, string]> = {
   "runtime/src/library-git.ts": ["the command line's: git's own folder of a channel, where a commit has a folder of its own, and the index and its lock", "copyFileSync linkSync renameSync×3 rmSync×6 writeFileSync×2"],
   "runtime/src/media-remote.ts": ["the command line's: a channel's media", "createWriteStream linkSync rmSync×2 symlinkSync"],
   "runtime/src/ports/file-lock.ts": ["a lock", "unlink×2 writeFile×3"],
-  "runtime/src/ports/filesystem.ts": ["the port a new workspace is made by, from the command line, in a folder the route that asks for it has asked for", "rmSync×2 writeFileSync"],
+  "runtime/src/ports/filesystem.ts": ["the port a new workspace is made by, from the command line, in a folder the route that asks for it has asked for", "rmSync×3 rmdirSync writeFileSync"],
   "runtime/src/references.ts": ["the command line's: a signed reference", "writeFileSync×2"],
   "runtime/src/sheet-review.ts": ["the engine's record of a person's review", "renameSync writeFileSync"],
   "runtime/src/theme-release.ts": ["the command line's: a theme's release", "cpSync renameSync×2 rmSync×2 writeFileSync×2"],
@@ -342,7 +342,7 @@ it("every source of studio/ and integrations/ that writes files, or runs a progr
     "film/src/cut-history.ts: root",
     "runtime/src/channel-files.ts: dirname(resolve(channelDir))",
     "runtime/src/media-remote.ts: dirname(resolve(channelDir))",
-    "runtime/src/ports/filesystem.ts: this.library!", "runtime/src/ports/filesystem.ts: this.library!",
+    "runtime/src/ports/filesystem.ts: this.library!", "runtime/src/ports/filesystem.ts: this.library!", "runtime/src/ports/filesystem.ts: this.library!",
     "runtime/src/theme-release.ts: library", "runtime/src/theme-release.ts: whereUnitIs(seriesDir).root",
   ]);
   expect(programs.sort(), "say what the program does with files").toEqual(Object.keys(PROGRAMS).sort());
