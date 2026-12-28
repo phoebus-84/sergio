@@ -450,6 +450,18 @@ describe("a workspace whose first files cannot be written", () => {
           expect((await initChannel(library, "harbour", {}, { clock, fs: new Refusing(library, name, () => {}, cut) })).ok).toBe(false);
           expect(readdirSync(library).filter((each) => each !== ".locks")).toEqual([]);
         }
+        // A contract they edited is theirs, whatever else it says; so is one of the same length.
+        const contract = join(library, "harbour", WORKSPACE_DIR, CONTRACT_FILE);
+        for (const edited of [(was: string) => `${was}\n`, (was: string) => was.replace("{", "[")]) {
+          let page = "";
+          expect((await initChannel(library, "harbour", {}, { clock, fs: new Refusing(library, name, () => {
+            page = edited(readFileSync(contract, "utf-8"));
+            writeFileSync(contract, page);
+          }, name === CONTRACT_FILE) })).ok).toBe(false);
+          expect(page).not.toBe("");
+          expect(readFileSync(contract, "utf-8")).toBe(page);
+          rmSync(join(library, "harbour"), { recursive: true });
+        }
         const theirs = join(library, "harbour", "series", "nets");
         expect((await initChannel(library, "harbour", {}, { clock, fs: new Refusing(library, name, () => {
           mkdirSync(theirs, { recursive: true });

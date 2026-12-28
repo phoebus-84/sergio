@@ -115,7 +115,7 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
         // An episode made under a style reads it from the start, as the agent's does (ADR-0054).
         let unnoted: { styleNotApplied?: StyleNotApplied } = {};
         try {
-          await syncStylePin(root, ref);
+          await syncStylePin(root, ref, undefined, { first: () => refuseAnothers(root, placed, undefined) });
         } catch (error) {
           // A library that is busy leaves it made. A style that does not hold, or a place that is not the asker's, does not.
           const left = error instanceof FilesBusyError ? [] : await made.undo();

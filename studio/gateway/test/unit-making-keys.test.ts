@@ -29,7 +29,7 @@ import { FileSystemWorkspaceService } from "../src/workspace/filesystem-service.
 
 /** Where a making is held or fails: `disk`, before the unit has its name; `after`, once it has. */
 /** What the disk does as a test asks it to: before a file is put or taken away, and once a unit has its name. */
-const disk = vi.hoisted(() => ({ put: null as ((file: string) => void) | null, take: null as ((file: string) => void) | null, named: null as ((file: string) => void) | null, styled: null as (() => void) | null, look: null as ((file: string) => void) | null, gone: null as ((file: string) => void) | null, applied: null as (() => void) | null, away: null as ((file: string) => void) | null, unnamed: null as ((file: string) => void) | null, looks: [] as (() => void)[] }));
+const disk = vi.hoisted(() => ({ put: null as ((file: string) => void) | null, take: null as ((file: string) => void) | null, named: null as ((file: string) => void) | null, styled: null as (() => unknown) | null, pinning: null as (() => void) | null, look: null as ((file: string) => void) | null, gone: null as ((file: string) => void) | null, applied: null as (() => void) | null, away: null as ((file: string) => void) | null, unnamed: null as ((file: string) => void) | null, looks: [] as (() => void)[] }));
 /** Between what a taking back has looked at and what it takes: the library is looked at for it, each time by the next of `looks`. */
 vi.mock("@studio/contracts/src/doors.mjs", async (original) => {
   const real = await original<typeof import("@studio/contracts/src/doors.mjs")>();
@@ -59,8 +59,8 @@ vi.mock("@studio/style", async (original) => {
   const real = await original<typeof import("@studio/style")>();
   return {
     ...real,
-    syncStylePin: (async (...asked: Parameters<typeof real.syncStylePin>) => { disk.styled?.(); return real.syncStylePin(...asked); }) as typeof real.syncStylePin,
-    applyStyle: (async (...asked: Parameters<typeof real.applyStyle>) => { disk.styled?.(); const applied = await real.applyStyle(...asked); disk.applied?.(); return applied; }) as typeof real.applyStyle,
+    syncStylePin: (async (...asked: Parameters<typeof real.syncStylePin>) => { await disk.styled?.(); if (disk.pinning) disk.looks = [disk.pinning]; return real.syncStylePin(...asked); }) as typeof real.syncStylePin,
+    applyStyle: (async (...asked: Parameters<typeof real.applyStyle>) => { await disk.styled?.(); const applied = await real.applyStyle(...asked); disk.applied?.(); return applied; }) as typeof real.applyStyle,
   };
 });
 const made = vi.hoisted(() => async () => {
@@ -141,7 +141,7 @@ afterAll(async () => {
 let release = () => {};
 /** Hold every making once its unit is on the disk, until what this answers is called; a test's end calls it too. */
 const held = () => { step.reached = 0; step.gate = new Promise((resolve) => { release = resolve; }); return () => release(); };
-afterEach(() => { release(); Object.assign(step, { disk: false, after: false, reached: 0, gate: null }); Object.assign(disk, { put: null, take: null, named: null, styled: null, look: null, gone: null, applied: null, away: null, unnamed: null, looks: [] }); });
+afterEach(() => { release(); Object.assign(step, { disk: false, after: false, reached: 0, gate: null }); Object.assign(disk, { put: null, take: null, named: null, styled: null, look: null, gone: null, applied: null, away: null, pinning: null, unnamed: null, looks: [] }); });
 
 interface Kind {
   /** Where it is asked for, in one parent and in another; a channel and a film have the library alone. */
@@ -692,7 +692,10 @@ describe("a unit taken back half way", () => {
     expect(theirs).not.toBe("");
     expect(readFileSync(join(library, page), "utf-8")).toBe(theirs);
     expect(readdirSync(join(library, within, slug, "style"))).toEqual(["STYLE.md"]);
-    if (what === "a film") return expect(answer.json.styleNotApplied.message).toMatch(/is made, without its style/);
+    if (what === "a film") {
+      expect(answer.json.styleNotApplied.message).toMatch(/is made, without its style/);
+      return expect(answer.json.styleNotApplied.message).toMatch(new RegExp(`${page}.* stayed: something else wrote into it`));
+    }
     expect([answer.json.details.left, answer.json.details.requestKey]).toEqual([[join(within, slug), join(within, slug, "style"), page], "kept"]);
     expect(answer.json.message).toContain(`${page} stayed`);
   });
@@ -740,6 +743,56 @@ describe("a unit taken back half way", () => {
     expect([refused.status, refused.json.error, refused.json.details?.requestKey], refused.text).toEqual([409, "name-taken", "kept"]);
     expect(before.length).toBeGreaterThan(5);
     expect(all()).toEqual(before);
+  });
+
+  it.each(STYLED)("%s that somebody else gave the same style first is made, says that its own was not applied, and leaves theirs whole", async (what, url, within) => {
+    const slug = `${what.split(" ")[1]}-outrun`;
+    const theirs = join(library, within, slug, "style");
+    let [status, before] = [0, {}];
+    disk.styled = async () => {
+      disk.styled = null;
+      // Asked as it is: this route's answer says where the style is on the machine (#307), which `post` refuses.
+      status = (await fetch(`${one.base}/api/style/${what === "a series" ? `harbour/${slug}` : `${slug}/_`}`, {
+        method: "POST", headers: { authorization: `Bearer ${one.operator}`, "content-type": "application/json" }, body: JSON.stringify({ style: "risograph" }),
+      })).status;
+      before = bytes(theirs);
+    };
+    const answer = await post(url, { slug, title: "Mine", style: "risograph" }, { key: newRequestKey() });
+    expect([status, answer.status, answer.json.style, answer.json.styleNotApplied?.code], answer.text).toEqual([201, 201, null, "style-exists"]);
+    expect(answer.json.styleNotApplied.message).toMatch(/is made.*already has risograph/);
+    expect(answer.json.styleNotApplied.message).not.toMatch(/taken back|without its style/);
+    expect(Object.keys(before).length).toBeGreaterThan(3);
+    expect(bytes(theirs)).toEqual(before);
+    // The unit's own files stay under it.
+    for (const file of answer.json.createdFiles as string[]) expect(existsSync(join(library, file)), file).toBe(true);
+  });
+
+  it.each([
+    ["an episode", "/api/channels/harbour/series/pinned/episodes", "harbour/series/pinned/episodes", {}],
+    ["a scene", "/api/films/pinned/scenes", "pinned/scenes", {}],
+    ["a shot", "/api/films/pinned/scenes/one/shots", "pinned/scenes/one/shots", { source: "generated" }],
+  ] as const)("%s whose place somebody's own is moved to as the style it reads is noted has no pin added there, nor its own replaced", async (what, url, within, more) => {
+    for (const [at, body] of [["/api/channels/harbour/series", { slug: "pinned" }], ["/api/films", { slug: "pinned" }], ["/api/films/pinned/scenes", { slug: "one" }]] as const) {
+      if (!existsSync(join(library, at.includes("channels") ? "harbour/series/pinned" : at.endsWith("scenes") ? "pinned/scenes/one" : "pinned"))) {
+        expect((await post(at, { ...body, title: "Pinned", ...(at.endsWith("scenes") ? {} : { style: "risograph" }) })).status, at).toBe(201);
+      }
+    }
+    for (const pin of ["none", "theirs"]) {
+      const [slug, theirs] = [`${what.split(" ")[1]}-pin-${pin}`, `${what.split(" ")[1]}-own-pin-${pin}`];
+      expect((await post(url, { slug: theirs, title: "Own", ...more })).status).toBe(201);
+      const file = join(library, within, theirs, "source/pins/style.json");
+      if (pin === "none") rmSync(file);
+      else writeFileSync(file, readFileSync(file, "utf-8").replace(/"project": "[^"]+"|"path": "[^"]+"|"channel": "[^"]+"/, (was) => was.replace(/: ".*"/, ': "elsewhere"')).replace(/"pinnedAt": "[^"]+"/, '"pinnedAt": "2020-01-01T00:00:00.000Z"'));
+      const before = bytes(join(library, within, theirs));
+      disk.pinning = () => {
+        disk.pinning = null;
+        renameSync(join(library, within, slug), join(dir, `aside-${slug}`));
+        renameSync(join(library, within, theirs), join(library, within, slug));
+      };
+      const refused = await post(url, { slug, title: "Mine", ...more }, { key: newRequestKey() });
+      expect([refused.status, refused.json.error, refused.json.details?.requestKey], refused.text).toEqual([409, "name-taken", "kept"]);
+      expect(bytes(join(library, within, slug))).toEqual(before);
+    }
   });
 
   it.each(STYLED)("%s whose place somebody's own, with no style, is moved to before the style is copied has none written in it", async (what, url, within) => {

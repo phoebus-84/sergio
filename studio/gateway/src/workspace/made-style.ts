@@ -33,9 +33,12 @@ function stoppedBy(error: unknown, root: string, log: FastifyBaseLogger): { code
 }
 
 /** Said of a unit that is made, and has no style of its own though one was asked for. */
-export function madeWithout(error: unknown, root: string, unit: string, log: FastifyBaseLogger): StyleNotApplied {
+export function madeWithout(error: unknown, root: string, unit: string, log: FastifyBaseLogger, left: readonly string[] = []): StyleNotApplied {
   const { code, why } = stoppedBy(error, root, log);
-  return { code, message: `${unit} is made, without its style: ${why}. ${code === "style-exists" ? "" : "Its style alone is to be asked for: apply one to it."}`.trim() };
+  // Somebody else gave it one first: it has that, and is not without.
+  if (code === "style-exists") return { code, message: `${unit} is made, and the style asked for with it was not applied: ${why}.` };
+  const stayed = left.length > 0 ? ` Of what was copied, ${left.join(", ")} stayed: something else wrote into it.` : "";
+  return { code, message: `${unit} is made, without its style: ${why}.${stayed} Its style alone is to be asked for: apply one to it.` };
 }
 
 /** Said of a unit that is made and reads a style, of which its pin does not say so yet. */
@@ -45,9 +48,9 @@ export function madeUnpinned(error: unknown, root: string, unit: string, log: Fa
 }
 
 /** Pin a film's scene or shot to the style it reads (ADR-0054); what could not be noted is said, and the unit is there. */
-export async function pinned(root: string, ref: UnitRef, log: FastifyBaseLogger): Promise<{ styleNotApplied?: StyleNotApplied }> {
+export async function pinned(root: string, ref: UnitRef, placed: Placed, log: FastifyBaseLogger): Promise<{ styleNotApplied?: StyleNotApplied }> {
   try {
-    await syncStylePin(root, ref);
+    await syncStylePin(root, ref, undefined, { first: () => refuseAnothers(root, placed, undefined) });
     return {};
   } catch (error) {
     return { styleNotApplied: madeUnpinned(error, root, unitKeyOf(ref), log) };
@@ -111,8 +114,12 @@ export class TakenBack extends Error {
   }
 }
 
-/** Whether a unit that could not have its style is not to be either: the style does not hold, or one of its files is not the asker's to write. */
-export const undoesTheUnit = (error: unknown): boolean => error instanceof StyleError || error instanceof DoorRefused;
+/**
+ * Whether a unit that could not have its style is not to be either: the style
+ * does not hold, or one of its files is not the asker's to write. Not where
+ * somebody else gave it one first: the unit is made, and that style is theirs.
+ */
+export const undoesTheUnit = (error: unknown): boolean => (error instanceof StyleError && error.code !== "style-exists") || error instanceof DoorRefused;
 
 /** Whether every file of a unit is still there after what this call wrote was to be taken back; null where the disk does not say. */
 export const isWhole = (root: string, createdFiles: readonly string[]): boolean | null => areThere(createdFiles.map((file) => join(root, file)));
@@ -128,8 +135,10 @@ export async function applyToMade(root: string, target: StyleTarget, placed: Mad
   const { dir, unit, made } = placed;
   const had = existsSync(join(dir, STYLE_DIR));
   let bound: string | null = null;
+  /** Something of it may be written: until then nothing there is this call's, whatever bytes it has. */
+  let began = false;
   try {
-    const { template, scaffold } = await atTheDoors(root, () => applyStyle(root, target, { style: chosen.id }, undefined, { withItsLevel: true, first: () => refuseAnothers(root, placed, undefined), bound: (text) => { bound = text; } }));
+    const { template, scaffold } = await atTheDoors(root, () => applyStyle(root, target, { style: chosen.id }, undefined, { withItsLevel: true, first: () => { refuseAnothers(root, placed, undefined); began = true; }, bound: (text) => { bound = text; } }));
     return { style: { id: template.id, title: template.title, scaffold } };
   } catch (error) {
     refuseAnothers(root, placed, error);
@@ -138,7 +147,8 @@ export async function applyToMade(root: string, target: StyleTarget, placed: Mad
       return { style: { id: chosen.id, title: chosen.title, scaffold: chosen.scaffold }, styleNotApplied: madeUnpinned(error, root, unit, log) };
     }
     // Looked at again: the unit and its style were made since.
-    const styleLeft = had ? [] : await undoStyle(root, placed, chosen.path, bound).catch((refused: unknown) => {
+    const style = join(dir, STYLE_DIR);
+    const styleLeft = !began ? (!had && existsSync(style) ? [relative(root, style)] : []) : await undoStyle(root, placed, chosen.path, bound).catch((refused: unknown) => {
       if (!isRefusal(refused)) throw refused;
       return [relative(root, join(dir, STYLE_DIR))];
     });
@@ -150,6 +160,6 @@ export async function applyToMade(root: string, target: StyleTarget, placed: Mad
       if (whole === null) throw new MakingNotKnown(placed.kind, unit, error);
       if (!whole) throw new TakenBack(error, left, left.includes(relative(root, dir)) ? wayOut(root, placed.kind, dir) : "");
     }
-    return { style: null, styleNotApplied: madeWithout(error, root, unit, log) };
+    return { style: null, styleNotApplied: madeWithout(error, root, unit, log, began ? styleLeft : []) };
   }
 }

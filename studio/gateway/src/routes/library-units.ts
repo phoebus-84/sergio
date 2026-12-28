@@ -8,7 +8,8 @@
 //
 // A style asked for is found before anything is made and applied once the
 // unit is there (ADR-0054). When it cannot be applied, the unit stays, and the
-// answer says why (`styleNotApplied`); but for a style that does not hold, or
+// answer says why (`styleNotApplied`), as when somebody else applied the same
+// style first; but for a style that does not hold, or
 // one of whose files would be a person's, what this call wrote is taken back,
 // and only that: the style's copy of the template and its
 // binding, then the unit's files, each folder only when empty; a folder something else wrote into stays, and the

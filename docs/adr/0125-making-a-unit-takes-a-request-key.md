@@ -77,11 +77,20 @@ the third left a film with two.
      for just before each file and each empty folder goes, after the library was looked at and with nothing waited for between:
      no other request of this gateway comes in there. Another process can still come between the asking
      and the taking of one of them, which is not seen. `vpr init`, which makes its episode file by file,
-     takes back its own two files by the same rule.
+     takes back its own two files by the same rule. It holds a file cut short by the disk to be its own, so an
+     empty `contract.json` or `metadata.json` somebody put there as it failed counts as one, and is taken.
+
+     *A style somebody else applied first is theirs.* A unit has its name before its style, so another request can
+     apply the same template to it in between. Ours is then answered `201`, with `styleNotApplied.code`
+     `style-exists`, for a channel and a series as for a film: nothing of a style is taken back that this making had
+     not begun to copy, and the unit is not taken from under a style just applied to it. The note of the style a unit
+     reads (its pin) is likewise written only into the folder that was made.
 
      Where a rename failed and it cannot be told whether it was done, what was built is left as it is: if
      the rename was not done, a hidden folder stays beside the place, whole. No answer and no listing
      shows it, and a gateway that starts removes it once it is an hour old (`sweepUnfinished`).
+     So it does with the hidden folder of a making still alive after an hour, in another process: that making is then
+     answered `write-failed`, with nothing kept and its key `freed`, which is true.
 
      Where the disk does not say, it is `500 making-not-known`, with no `details.made`: look in the
      library first. The key is `kept` in all three: a person looks before asking again.

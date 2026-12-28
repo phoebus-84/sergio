@@ -232,7 +232,8 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       const input = { ...(request.body as Omit<CreateSceneInput, "film">), film };
       const { created, folder } = await makeScene(root, input, unitStarts(request));
       // A unit made under a style reads it from the start (ADR-0054).
-      const answer: SceneCreated = { ...created, path: path.relative(root, created.path), ...(await onceMade({ root, kind: "scene", unit: `${film}/${input.slug}`, dir: created.path, folder, createdFiles: created.createdFiles }, () => pinned(root, created.ref, request.log))) };
+      const placed = { kind: "scene" as const, unit: `${film}/${input.slug}`, dir: created.path, folder };
+      const answer: SceneCreated = { ...created, path: path.relative(root, created.path), ...(await onceMade({ root, ...placed, createdFiles: created.createdFiles }, () => pinned(root, created.ref, placed, request.log))) };
       return reply.status(201).send(answer);
     } catch (error) {
       notMade(request, error);
@@ -245,7 +246,8 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       const { film, scene } = request.params as { film: string; scene: string };
       const input = { ...(request.body as Omit<CreateShotInput, "film" | "scene">), film, scene };
       const { created, folder } = await makeShot(root, input, unitStarts(request));
-      const answer: ShotCreated = { ...created, path: path.relative(root, created.path), ...(await onceMade({ root, kind: "shot", unit: `${film}/${scene}/${input.slug}`, dir: created.path, folder, createdFiles: created.createdFiles }, () => pinned(root, created.ref, request.log))) };
+      const placed = { kind: "shot" as const, unit: `${film}/${scene}/${input.slug}`, dir: created.path, folder };
+      const answer: ShotCreated = { ...created, path: path.relative(root, created.path), ...(await onceMade({ root, ...placed, createdFiles: created.createdFiles }, () => pinned(root, created.ref, placed, request.log))) };
       return reply.status(201).send(answer);
     } catch (error) {
       notMade(request, error);

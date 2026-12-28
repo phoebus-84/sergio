@@ -576,7 +576,8 @@ in one step, so another writer making it, or a write the system refused, is
 found before any of it is there (ADR-0098). On a style that does not hold, or one
 with a file that is not the asker's to write, the unit's files and the style's copy are taken back, and whatever
 something else wrote into it meanwhile stays, named in `details.left`. On a style that
-could not be applied because the library was busy, the unit stays: `201`, with `style: null` and
+could not be applied because the library was busy, or because somebody else applied the same one to the
+unit first (`style-exists`; theirs is left whole), the unit stays: `201`, with `style: null` and
 `styleNotApplied: { code, message }`, a sentence that says why and what to do. No route refuses
 a unit that is there whole. A channel and a
 series are no units: their journal says the changes of their own files alone
