@@ -170,6 +170,13 @@ describe("character tools", () => {
       expect(removed.text).toContain('✅ "guest" is no longer in the cast of reef/010-shore');
     });
 
+    it("says of a role to take away that the film's cast could not be read, so whether it is there is not known", async () => {
+      writeFileSync(film(), "roles: [");
+      const removed = await run("pva_cast", { ...scene, role: "host", remove: true });
+      expect(removed.isError).toBe(true);
+      expect(removed.text).toMatch(/no-role: reef\/010-shore has no role "host" of its own, and whether the film casts it is not known: the cast of reef cannot be read/);
+    });
+
     it("does not take away a role that is the film's, and says that it is", async () => {
       const removed = await run("pva_cast", { ...scene, role: "host", remove: true });
       expect(removed.isError).toBe(true);

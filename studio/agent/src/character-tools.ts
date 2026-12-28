@@ -94,7 +94,10 @@ function takeOut(library: string, production: Production, role: string): void {
   try {
     uncastRole(library, production, role);
   } catch (error) {
-    const above = error instanceof CastError && error.code === "no-role" ? castSeen(library, production).roles.find((entry) => entry.role.role === role) : undefined;
+    if (!(error instanceof CastError) || error.code !== "no-role") throw error;
+    const { roles, unread } = castSeen(library, production);
+    if (unread) throw new CastError(`${productionLabel(production)} has no role "${role}" of its own, and whether the film casts it is not known: ${unread.message}`, "no-role");
+    const above = roles.find((entry) => entry.role.role === role);
     if (!above || !("film" in above.castIn)) throw error;
     const { film } = above.castIn;
     throw new CastError(
