@@ -354,6 +354,12 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
+**0.53.0** (ADR-0129) has a person cast: `CastRoleChange`, `CastRoleRemoval`, `CastRoleChanged` and
+`CastRefusal` (`character-answers.schema.json`), of `PUT` and `DELETE {level}/cast/:role`. **What breaks for a client**, the
+schemas being closed: `CastRead` has one more required field, `revision`, so a validator of an earlier version refuses every
+answer of `GET {level}/cast`. In `src/`: `CHARACTER_REQUESTS` and `CHARACTER_REFUSALS`; the guarded name `cast`, a production's
+`cast.yaml`, which the agent changes by a writer that says `own: "cast"` alone.
+
 **0.52.0** (ADR-0127) has whose decisions count in a channel that several people decide in, and this copy's person.
 `people.schema.json` is new, with `GET` and `PUT /api/person`. An answer may say whose a decision is, `who`: a stage's
 `review`, a chosen take, an answer to a review in the lists of what waits and in `review.answered`. A `GateReview`, a

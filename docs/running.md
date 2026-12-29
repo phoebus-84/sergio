@@ -1198,7 +1198,8 @@ then `character-forms`. What it does:
   the film's of the same name.
   Another owner's character is named `owner/id` and read where it lives. With
   `asks` it checks what a script wants of each role against what its form
-  can do; with `verify` it reads every pinned file again.
+  can do; with `verify` it reads every pinned file again. What it replaces is
+  kept in the history. A person casts too, from an application (ADR-0129).
 - **What is there:** `pva_characters` lists an owner's characters, or shows
   one in full and verifies its released files.
 

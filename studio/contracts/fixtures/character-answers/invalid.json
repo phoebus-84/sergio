@@ -12,5 +12,12 @@
   {"name":"a role in a state there is not","definition":"CastRead","base":0,"code":"enum","patch":[{"op":"replace","path":"/roles/0/state","value":"fine"}]},
   {"name":"a cast that does not say whether there is one","definition":"CastRead","base":1,"code":"required","patch":[{"op":"remove","path":"/exists"}]},
   {"name":"a set with no list of its views","definition":"PlaceList","base":0,"code":"required","patch":[{"op":"remove","path":"/places/0/sets/0/views"}]},
-  {"name":"a problem of a kind there is not","definition":"PlaceList","base":0,"code":"enum","patch":[{"op":"add","path":"/problems/-","value":{"code":"odd","at":{"level":"film","channel":"tide"},"path":"x","message":"x"}}]}
+  {"name":"a problem of a kind there is not","definition":"PlaceList","base":0,"code":"enum","patch":[{"op":"add","path":"/problems/-","value":{"code":"odd","at":{"level":"film","channel":"tide"},"path":"x","message":"x"}}]},
+  {"name": "a cast that does not say its revision", "definition": "CastRead", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/revision"}]},
+  {"name": "a character by a path", "definition": "CastRoleChange", "base": 0, "code": "pattern", "patch": [{"op": "replace", "path": "/character", "value": "lessons/../fox"}]},
+  {"name": "a change with no revision named", "definition": "CastRoleChange", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/expectedRevision"}]},
+  {"name": "a tree given by hand", "definition": "CastRoleChange", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/treeSha256", "value": "0000000000000000000000000000000000000000000000000000000000000000"}]},
+  {"name": "a role taken out of no cast", "definition": "CastRoleRemoval", "base": 0, "code": "type", "patch": [{"op": "replace", "path": "/expectedRevision", "value": null}]},
+  {"name": "a change answered with no state", "definition": "CastRoleChanged", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/revision"}]},
+  {"name": "a refusal of another route's", "definition": "CastRefusal", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/error", "value": "bad-manifest"}]}
 ]

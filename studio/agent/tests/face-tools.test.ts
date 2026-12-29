@@ -227,7 +227,7 @@ describe("pva_make_face", () => {
     writeFileSync(join(released, "rig.glb"), "the rig, a face painted on it");
     updateCharacter(root, ["sample-film"], "keeper", { form: { id: "rig", medium: "rig-3d" } });
     releaseForm(root, ["sample-film"], "keeper", { form: "rig", release: "v1", entry: "rig.glb" });
-    castRole(root, { film: "sample-film" }, { role: "host", character: "keeper" });
+    await castRole(root, { film: "sample-film" }, { role: "host", character: "keeper" });
     const result = await make({ channel: "sample-film", series: "010-shore", episode: "0100", role: "host" });
     expect(result.content[0]!.text).toContain('the role host, of the film\'s cast (sample-film): keeper as "rig" v1');
     const sheet = JSON.parse(readFileSync(join(root, "sample-film/scenes/010-shore/shots/0100/artifacts/face/host/sheet.json"), "utf8"));
