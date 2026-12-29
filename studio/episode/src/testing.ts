@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, cpSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { ffmpegOf } from "@av/media-input/programs";
 import { buildGateReview, REVIEW_EVENT_FOR, type GateDecision, type GateReview } from "@studio/contracts/src/gate-review.mjs";
 import { buildJournalEvent, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { signReceipt } from "@studio/contracts/src/receipt.mjs";
@@ -168,7 +169,7 @@ export async function releaseCodeEpisode(
  * What an assembly of its cut lays.
  */
 export async function narratedEpisode(episodeDir: string, episodeRef: { channel: string; series: string; episode: string }): Promise<void> {
-  const ffmpeg = (...args: string[]) => execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", ...args]);
+  const ffmpeg = (...args: string[]) => execFileSync(ffmpegOf(), ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", ...args]);
   for (const folder of ["assets/images", "artifacts/narration", "journal"]) mkdirSync(join(episodeDir, folder), { recursive: true });
   writeFileSync(join(episodeDir, "assets/images/s1.png"), "an image");
   writeFileSync(join(episodeDir, "artifacts/timing.json"), JSON.stringify({ scenes: [{ sceneId: "s1", durationSeconds: 1 }] }));

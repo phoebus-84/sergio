@@ -61,7 +61,8 @@ test("the cut is copied whole and open; the answer around it is closed (#190)", 
   assert.deepEqual(validateFilmCut("CutAnswer", answer), []);
   answer.etag = answer.hash;
   assert.deepEqual(validateFilmCut("CutAnswer", answer).map((p) => [p.code, p.path]), [["additionalProperties", "$.etag"]]);
-  assert.deepEqual(Object.keys(schema.$defs.CutAssembled.properties), [...Object.keys(schema.$defs.CutAnswer.properties), "notes"]);
+  assert.deepEqual(Object.keys(schema.$defs.CutAssembled.properties), [...Object.keys(schema.$defs.CutAnswer.properties), "notes", "notLaid"]);
+  assert.ok(!schema.$defs.CutAssembled.required.includes("notLaid"), "of an episode alone");
 });
 
 test("every document in the fixtures holds", () => {
