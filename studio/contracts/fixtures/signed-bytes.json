@@ -1,0 +1,102 @@
+[
+  {
+    "what": "an empty object",
+    "document": "{}",
+    "signed": "{}"
+  },
+  {
+    "what": "names in the order of their code units",
+    "document": "{\"b\":1,\"a\":2,\"B\":3,\"_\":4}",
+    "signed": "{\"B\":3,\"_\":4,\"a\":2,\"b\":1}"
+  },
+  {
+    "what": "whole-number names first, ascending",
+    "document": "{\"b\":1,\"10\":2,\"9\":3,\"a\":4}",
+    "signed": "{\"9\":3,\"10\":2,\"a\":4,\"b\":1}"
+  },
+  {
+    "what": "a name that only looks like a number is a text",
+    "document": "{\"01\":1,\"1\":2,\"-1\":3,\"1.5\":4}",
+    "signed": "{\"1\":2,\"-1\":3,\"01\":1,\"1.5\":4}"
+  },
+  {
+    "what": "the largest name that is a number, and the one after it",
+    "document": "{\"4294967295\":1,\"4294967294\":2,\"a\":3}",
+    "signed": "{\"4294967294\":2,\"4294967295\":1,\"a\":3}"
+  },
+  {
+    "what": "names by UTF-16 code units, not by code points",
+    "document": "{\"\uffee\":1,\"\ud83d\ude00\":2,\"\u00e9\":3,\"z\":4}",
+    "signed": "{\"z\":4,\"\u00e9\":3,\"\ud83d\ude00\":2,\"\uffee\":1}"
+  },
+  {
+    "what": "every depth, and lists as they are",
+    "document": "{\"o\":{\"d\":1,\"c\":[{\"z\":1,\"y\":2},3,1]},\"l\":[2,1]}",
+    "signed": "{\"l\":[2,1],\"o\":{\"c\":[{\"y\":2,\"z\":1},3,1],\"d\":1}}"
+  },
+  {
+    "what": "space and line ends between are nothing",
+    "document": "{ \"b\" : [ 1 ,\r\n 2 ] ,\n\t\"a\" : null }",
+    "signed": "{\"a\":null,\"b\":[1,2]}"
+  },
+  {
+    "what": "numbers, one spelling each",
+    "document": "{\"a\":1.0,\"b\":1e3,\"c\":0.10,\"d\":-0,\"e\":1E-7,\"f\":0.000001}",
+    "signed": "{\"a\":1,\"b\":1000,\"c\":0.1,\"d\":0,\"e\":1e-7,\"f\":0.000001}"
+  },
+  {
+    "what": "a number is a double",
+    "document": "{\"a\":9007199254740993,\"b\":0.30000000000000004,\"c\":1e21,\"d\":100000000000000000000}",
+    "signed": "{\"a\":9007199254740992,\"b\":0.30000000000000004,\"c\":1e+21,\"d\":100000000000000000000}"
+  },
+  {
+    "what": "true, false and null",
+    "document": "{\"n\":null,\"t\":true,\"f\":false}",
+    "signed": "{\"f\":false,\"n\":null,\"t\":true}"
+  },
+  {
+    "what": "escapes that JSON needs",
+    "document": "{\"a\":\"\\\"\\\\\\/\\b\\f\\n\\r\\t\"}",
+    "signed": "{\"a\":\"\\\"\\\\/\\b\\f\\n\\r\\t\"}"
+  },
+  {
+    "what": "other control characters, in small letters",
+    "document": "{\"a\":\"\\u0000\\u001F\\u007f\"}",
+    "signed": "{\"a\":\"\\u0000\\u001f\u007f\"}"
+  },
+  {
+    "what": "an escape of a letter is the letter",
+    "document": "{\"\\u0061\":\"\\u00e9\\ud83d\\ude00\"}",
+    "signed": "{\"a\":\"\u00e9\ud83d\ude00\"}"
+  },
+  {
+    "what": "a text is not normalised",
+    "document": "{\"a\":\"\u00e9\",\"b\":\"e\u0301\"}",
+    "signed": "{\"a\":\"\u00e9\",\"b\":\"e\u0301\"}"
+  },
+  {
+    "what": "line and paragraph separators as they are",
+    "document": "{\"a\":\"\\u2028\\u2029\"}",
+    "signed": "{\"a\":\"\u2028\u2029\"}"
+  },
+  {
+    "what": "half of a pair is written as an escape",
+    "document": "{\"a\":\"\\uD83D\"}",
+    "signed": "{\"a\":\"\\ud83d\"}"
+  },
+  {
+    "what": "a name said twice is the last",
+    "document": "{\"a\":1,\"b\":2,\"a\":3}",
+    "signed": "{\"a\":3,\"b\":2}"
+  },
+  {
+    "what": "names that are methods elsewhere",
+    "document": "{\"toString\":1,\"constructor\":2,\"hasOwnProperty\":3}",
+    "signed": "{\"constructor\":2,\"hasOwnProperty\":3,\"toString\":1}"
+  },
+  {
+    "what": "a decision",
+    "document": "{\"stageId\":\"spec\",\"decision\":\"approved\",\"origin\":\"human\",\"at\":\"2026-01-01T00:00:00.000Z\",\"episode\":\"harbour/boats/one\",\"binding\":{\"planHash\":\"00\",\"outputs\":[{\"path\":\"artifacts/a.md\",\"sha256\":\"11\"}],\"inputs\":[]}}",
+    "signed": "{\"at\":\"2026-01-01T00:00:00.000Z\",\"binding\":{\"inputs\":[],\"outputs\":[{\"path\":\"artifacts/a.md\",\"sha256\":\"11\"}],\"planHash\":\"00\"},\"decision\":\"approved\",\"episode\":\"harbour/boats/one\",\"origin\":\"human\",\"stageId\":\"spec\"}"
+  }
+]

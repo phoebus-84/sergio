@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { parse } from "yaml";
 import {
   CastError, castRole, checkAsks, checkCharacter, createCharacter, hashTree, listCharacters, readCast, readCharacter, releaseForm,
-  resolveCast, uncastRole, updateCharacter, verifyRelease,
+  castSeen, castsAsked, productionAt, resolveCast, uncastRole, updateCharacter, verifyRelease,
 } from "../src/index.js";
 
 describe("a channel's cast", () => {
@@ -99,24 +99,38 @@ describe("a channel's cast", () => {
     expect(() => releaseForm(root, channel, "sergeant", { form: "puppet", release: "v9", path: "../elsewhere" })).toThrow(/inside the character's own/);
   });
 
-  it("casts a role in a series, pinned to the release the form has", () => {
-    expect(readCast(root, series)).toEqual({ cast: null, exists: false, problems: [] });
-    const { role } = castRole(root, series, { role: "sergeant", character: "sergeant", standing: "regular" });
+  it("casts a role in a series, pinned to the release the form has", async () => {
+    expect(readCast(root, series)).toEqual({ cast: null, exists: false, problems: [], revision: null });
+    const { role } = await castRole(root, series, { role: "sergeant", character: "sergeant", standing: "regular" });
     expect(role).toMatchObject({ character: "sergeant", form: "puppet", release: "v1", standing: "regular" });
     expect(role.treeSha256).toMatch(/^[0-9a-f]{64}$/);
     expect(parse(readFileSync(join(root, "jokes", "series", "sketches", "cast.yaml"), "utf-8"))).toMatchObject({ kind: "Cast", roles: [role] });
     const [resolved] = resolveCast(root, series, { verify: true });
     expect(resolved).toMatchObject({ state: "ready", reason: 'Sergeant Hale as "puppet" v1', voice: "sergeant", owner: ["jokes"] });
-    expect(() => castRole(root, series, { role: "ghost", character: "nobody" })).toThrow(/no character "nobody" in jokes\/sketches or jokes/);
-    expect(() => castRole(root, series, { role: "sergeant", character: "sergeant", form: "statue" })).toThrow(/has no form "statue" \(it has: puppet, hum\)/);
+    await expect(castRole(root, series, { role: "ghost", character: "nobody" })).rejects.toThrow(/no character "nobody" in jokes\/sketches or jokes/);
+    await expect(castRole(root, series, { role: "sergeant", character: "sergeant", form: "statue" })).rejects.toThrow(/has no form "statue" \(it has: puppet, hum\)/);
   });
 
-  it("lets the same character hold another role elsewhere, in another form, by its owner's path", () => {
+  it("lets the same character hold another role elsewhere, in another form, by its owner's path", async () => {
     const film = { film: "tide" };
-    expect(() => castRole(root, film, { role: "keeper", character: "sergeant" })).toThrow(/no character "sergeant" in tide/);
-    const { role } = castRole(root, film, { role: "keeper", name: "The lighthouse keeper", character: "jokes/sergeant", form: "hum", voice: "keeper-low" });
+    await expect(castRole(root, film, { role: "keeper", character: "sergeant" })).rejects.toThrow(/no character "sergeant" in tide/);
+    const { role } = await castRole(root, film, { role: "keeper", name: "The lighthouse keeper", character: "jokes/sergeant", form: "hum", voice: "keeper-low" });
     expect(role).toEqual({ role: "keeper", name: "The lighthouse keeper", character: "jokes/sergeant", form: "hum", voice: "keeper-low" });
     expect(resolveCast(root, film)[0]).toMatchObject({ state: "on-paper", voice: "keeper-low", owner: ["jokes"] });
+  });
+
+  it("has one cast for a series, and for a film's scene its own and then the film's (issue 429)", async () => {
+    const scene = { channel: "tide", series: "010-shore" };
+    mkdirSync(join(root, "tide", "scenes", "010-shore"), { recursive: true });
+    expect([productionAt(root, series), productionAt(root, scene), productionAt(root, { channel: "tide", series: "_" }), productionAt(root, { channel: "tide" }), productionAt(root, { channel: "jokes" })])
+      .toEqual([series, scene, { film: "tide" }, { film: "tide" }, null]);
+    expect(castsAsked(root, series)).toEqual([series]);
+    expect(castsAsked(root, scene)).toEqual([scene, { film: "tide" }]);
+    const who = () => castSeen(root, scene).roles.map(({ role, castIn }) => [role.role, role.voice ?? null, castIn]);
+    expect(who()).toEqual([["keeper", "keeper-low", { film: "tide" }]]);
+    await castRole(root, scene, { role: "keeper", character: "jokes/sergeant", form: "hum" });
+    expect(who()).toEqual([["keeper", "keeper-low", scene]]);
+    expect(castSeen(root, series).roles).toEqual(resolveCast(root, series).map((entry) => ({ ...entry, castIn: series })));
   });
 
   it("finds a series' own character before the channel's of the same id", () => {
@@ -126,21 +140,21 @@ describe("a channel's cast", () => {
     expect(resolveCast(root, series)[0]).toMatchObject({ owner: ["jokes"], state: "ready" });
   });
 
-  it("keeps a role on the release it was cast with when the character gets a newer one", () => {
+  it("keeps a role on the release it was cast with when the character gets a newer one", async () => {
     const folder = join(character("sergeant"), "forms", "puppet", "v2");
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, "puppet.blend"), "the rig, with a new cap");
     releaseForm(root, channel, "sergeant", { form: "puppet", release: "v2", entry: "puppet.blend" });
     expect(resolveCast(root, series)[0]).toMatchObject({ state: "behind", release: { id: "v1" } });
-    expect(castRole(root, series, { role: "sergeant", character: "sergeant", standing: "regular" }).role.release).toBe("v2");
+    expect((await castRole(root, series, { role: "sergeant", character: "sergeant", standing: "regular" })).role.release).toBe("v2");
     expect(resolveCast(root, series)[0]).toMatchObject({ state: "ready", release: { id: "v2" } });
   });
 
-  it("keeps what belongs to the part when the role is cast again, unless it is given anew", () => {
-    castRole(root, series, { role: "sergeant", character: "sergeant", name: "The Sergeant", standing: "lead", voice: "gruff", note: "always late" });
+  it("keeps what belongs to the part when the role is cast again, unless it is given anew", async () => {
+    await castRole(root, series, { role: "sergeant", character: "sergeant", name: "The Sergeant", standing: "lead", voice: "gruff", note: "always late" });
     // Casting again is how a role takes a newer release: it names the role and the character, nothing else.
-    expect(castRole(root, series, { role: "sergeant", character: "sergeant" }).role).toMatchObject({ name: "The Sergeant", standing: "lead", voice: "gruff", note: "always late" });
-    expect(castRole(root, series, { role: "sergeant", character: "sergeant", standing: "guest" }).role).toMatchObject({ name: "The Sergeant", standing: "guest", voice: "gruff" });
+    expect((await castRole(root, series, { role: "sergeant", character: "sergeant" })).role).toMatchObject({ name: "The Sergeant", standing: "lead", voice: "gruff", note: "always late" });
+    expect((await castRole(root, series, { role: "sergeant", character: "sergeant", standing: "guest" })).role).toMatchObject({ name: "The Sergeant", standing: "guest", voice: "gruff" });
     expect(readCast(root, series).cast?.roles).toHaveLength(1);
   });
 
@@ -176,9 +190,31 @@ describe("a channel's cast", () => {
     expect(codes(checkCharacter(root, ["clinic"], "doctor"))).not.toContain("likeness-unstated");
   });
 
-  it("takes a role away, and reads a cast or a character that is broken without throwing", () => {
-    expect(uncastRole(root, series, "sergeant").roles).toEqual([]);
-    expect(() => uncastRole(root, series, "sergeant")).toThrow(/has no role "sergeant"/);
+  it("begins a scene's role from the film's once: what is taken away there does not come back, and nothing damaged is copied", async () => {
+    const film = { film: "gulls" }, scene = { channel: "gulls", series: "010-cliff" };
+    mkdirSync(join(root, "gulls", "scenes", "010-cliff"), { recursive: true });
+    writeFileSync(join(root, "gulls", "film.yaml"), "title: Gulls\n");
+    createCharacter(root, ["gulls"], { id: "gull", name: "Gull" });
+    for (const role of ["host", "guest"]) await castRole(root, film, { role, character: "gull", name: "The gull", note: "calm" });
+    expect((await castRole(root, scene, { role: "host", character: "gull", name: "" })).role).toEqual({ role: "host", character: "gull", note: "calm" });
+    expect((await castRole(root, scene, { role: "host", character: "gull" })).role).toEqual({ role: "host", character: "gull", note: "calm" });
+
+    const file = join(root, "gulls", "cast.yaml");
+    writeFileSync(file, Buffer.from(readFileSync(file, "latin1").replaceAll("calm", "cal\xe9"), "latin1"));
+    expect((await castRole(root, scene, { role: "guest", character: "gull" })).role).toEqual({ role: "guest", character: "gull" });
+  });
+
+  it("loses none of several roles cast at once", async () => {
+    const crowd = { channel: "jokes", series: "crowds" };
+    mkdirSync(join(root, "jokes", "series", "crowds"), { recursive: true });
+    const names = ["one", "two", "three", "four", "five"];
+    await Promise.all(names.map((role) => castRole(root, crowd, { role, character: "sergeant" })));
+    expect(readCast(root, crowd).cast!.roles.map(({ role }) => role).sort()).toEqual([...names].sort());
+  });
+
+  it("takes a role away, and reads a cast or a character that is broken without throwing", async () => {
+    expect((await uncastRole(root, series, "sergeant")).roles).toEqual([]);
+    await expect(uncastRole(root, series, "sergeant")).rejects.toThrow(/has no role "sergeant"/);
     writeFileSync(join(root, "jokes", "series", "sketches", "cast.yaml"), "kind: Cast\nroles: nobody\n");
     expect(readCast(root, series).cast).toBeNull();
     expect(() => resolveCast(root, series)).toThrow(/cannot be read/);

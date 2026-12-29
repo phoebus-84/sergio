@@ -9,7 +9,8 @@ session), [ADR-0085](0085-the-gateway-runs-the-agents-tools-for-the-operator.md)
 and [ADR-0097](0097-a-unit-is-addressed-by-names-held-in-one-place.md) (a unit's names). Amends
 [ADR-0079](0079-the-gateway-refuses-in-one-shape.md) in one point, said below. Amended on 2026-12-27 by
 [ADR-0124](0124-an-error-says-whether-its-requests-key-is-still-held.md): a key whose request started
-nothing is refused from then on, and is not free to be sent again (decision 6).
+nothing is refused from then on, and is not free to be sent again (decision 6). Extended by
+[ADR-0125](0125-making-a-unit-takes-a-request-key.md): what makes a unit takes a key too.
 
 ## Context
 
@@ -154,7 +155,7 @@ without; what a route notes adds one write of the file.
 - `snapshot`, `rerun-plan`, `pins/:pin/renew`, `music/check`, the styles' routes: moments, no spend.
 - Files made, uploaded, moved and restored: what they replace is kept, and an upload's body is a
   stream, which would be read whole to be compared.
-- What makes a unit: ADR-0083 makes it once.
+- What makes a unit: ADR-0083 makes it once. (It takes a key since ADR-0125.)
 - `space/free`: a second finds gone what the first dropped.
 - `pi/start`: one session a unit, and no turn.
 - `keys/:provider/check`: nothing is made, and its answer is kept a while.

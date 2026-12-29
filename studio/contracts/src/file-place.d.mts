@@ -83,7 +83,11 @@ export declare function recordTouched(levelDir: string, target: string, named: s
   to?: {
     target: string;
     named: string;
+    /** It is a file that is moved, and no folder or link. */
+    file?: boolean;
   };
+  /** What is made is a folder, and no file. */
+  folder?: boolean;
   /** The library's root: with it, a record a person keeps through links is known too. Whoever changes a file of a library gives it. */
   root?: string;
   /** Held between the calls of one step, which is judged by one look at the library. */

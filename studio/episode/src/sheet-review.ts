@@ -15,6 +15,8 @@
 
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { peopleOf } from "@studio/contracts/src/people.mjs";
+import { whereUnitIs } from "@studio/contracts/src/unit-outputs.mjs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { join } from "node:path";
 import { load as parseYaml } from "js-yaml";
@@ -109,6 +111,7 @@ export function sheetReviewOf(
   const verdict = verifySheetReview({
     review,
     key,
+    people: peopleOf(whereUnitIs(episodeDir).root, channel, { key }),
     episode: `${channel}/${series}/${episode}`,
     inputsHash: status.inputsHash,
     sheetHash: status.sheetHash,

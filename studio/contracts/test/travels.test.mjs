@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { CUT_TIMELINE_PATH } from "../src/cut-timeline.mjs";
-import { LOCAL_FILES, LOCAL_FOLDERS, PAIRINGS_DIR, RECORD_FILES, RECORD_FOLDERS, RECORD_TRAVELS, RENDER_DIR, engineRecordAt } from "../src/engine-records.mjs";
+import { CUT_LOCK_PATH, LOCAL_FOLDERS, PEOPLE_DIR, PAIRINGS_DIR, RECORD_FILES, RECORD_FOLDERS, RECORD_TRAVELS, RENDER_DIR, engineRecordAt } from "../src/engine-records.mjs";
 import { LOCAL_PLACES, TRAVELLING_EXAMPLE, WORK_EXAMPLES, isWork, localPlaceOf } from "../src/travels.mjs";
 import { temporaryFor, removedFor, removingFor } from "../src/write-temporary.mjs";
 
@@ -22,9 +22,9 @@ test("every kind of record says whether it travels, and no other name does", () 
   for (const [kind, travels] of Object.entries(RECORD_TRAVELS)) assert.equal(typeof travels, "boolean", kind);
 });
 
-test("which kinds stay is the decision of ADR-0129: another answer is another decision", () => {
+test("which kinds stay is the decision of ADR-0130: another answer is another decision", () => {
   assert.deepEqual(Object.entries(RECORD_TRAVELS).filter(([, travels]) => !travels).map(([kind]) => kind).sort(), [
-    "agent-session", "cut-history", "locks", "media-copies", "pairings", "render-cache", "rentals", "requests", "revisions", "sections", "staging", "steps"]);
+    "agent-session", "cut-history", "cut-work", "locks", "media-copies", "pairings", "render-cache", "rentals", "requests", "revisions", "sections", "staging", "steps"]);
   assert.deepEqual(LOCAL_FOLDERS, [".cache", ".cut"]);
 });
 
@@ -67,7 +67,8 @@ test("the rules are these, in this order: git takes the last that holds, and loo
 });
 
 test("the cut is named as the cut's own module names it, and its lock beside it", () => {
-  assert.deepEqual(LOCAL_FILES, [`${CUT_TIMELINE_PATH}.lock`]);
+  assert.equal(CUT_LOCK_PATH, `${CUT_TIMELINE_PATH}.lock`);
+  for (const at of Object.values(UNITS)) assert.equal(localPlaceOf(at + CUT_LOCK_PATH), CUT_LOCK_PATH);
   assert.ok(WORK_EXAMPLES.includes(CUT_TIMELINE_PATH));
 });
 
@@ -76,6 +77,10 @@ test("the work travels, and is known as the work", () => {
     for (const path of WORK_EXAMPLES) assert.deepEqual([localPlaceOf(at + path), isWork(at + path)], [null, true], at + path);
     for (const path of ["artifacts/a.bak.json", "assets/a.png", "notes.md", ...LOCAL_PLACES.map(({ example }) => example)]) assert.equal(isWork(at + path), false, at + path);
   }
+});
+
+test("who decides in a channel travels with it, and who decides is known as the work", () => {
+  for (const path of [`${PEOPLE_DIR}/list.json`, `${PEOPLE_DIR}/vouched/a.json`]) assert.deepEqual([localPlaceOf(path), isWork(path)], [null, true]);
 });
 
 test("the work travels, and what only looks like a place that stays", () => {

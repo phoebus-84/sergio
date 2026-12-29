@@ -25,10 +25,12 @@ vi.mock("@studio/style", async (importOriginal) => {
       // The template's copy and its binding written, as applyStyle writes them, then a refusal.
       const dir = target.series ? join(root, target.project, "series", target.series, "style") : join(root, target.project, "style");
       const template = actual.findStyle(root, args[2].style!, { project: target.project }).path;
+      args[4]?.first?.();
       for (const file of actual.folderFiles(template)) {
         mkdirSync(dirname(join(dir, file)), { recursive: true });
         copyFileSync(join(template, file), join(dir, file));
       }
+      args[4]?.bound?.("kind: StyleBinding\n");
       writeFileSync(join(dir, "style.yaml"), "kind: StyleBinding\n");
       during.apply(root, target);
       if (during.fault) throw during.fault;

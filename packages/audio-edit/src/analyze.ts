@@ -7,7 +7,7 @@ import { fileInput } from "@av/media-input";
 import { spawn } from "node:child_process";
 import { AudioEditError } from "./errors.js";
 import { ffmpegOf } from "@av/media-input/programs";
-import { run } from "./media.js";
+import { endsWithRender, run } from "./media.js";
 
 export const WINDOW = 0.01;
 
@@ -91,6 +91,7 @@ export async function scan(file: string, options: ScanOptions = {}): Promise<Sca
   const stopped = () => new AudioEditError("cancelled", `${file}: the scan was stopped`);
   if (signal?.aborted) throw stopped();
   const ff = spawn(ffmpegOf(), ["-hide_banner", "-nostats", "-v", "error", ...fileInput(file), "-ac", String(channels), "-ar", String(sampleRate), "-f", "f32le", "-"], { stdio: ["ignore", "pipe", "pipe"] });
+  endsWithRender(ff);
   const closed: Promise<number> = new Promise((resolve) => ff.on("close", (code) => resolve(code ?? -1)));
   const spawnFailed: Promise<never> = new Promise((_, reject) => ff.on("error", reject));
   spawnFailed.catch(() => undefined);

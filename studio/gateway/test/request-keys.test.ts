@@ -17,7 +17,7 @@ import { join } from "node:path";
 import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
 import { JOURNAL_RELATIVE_PATH, appendJournalEvent, parseJournal } from "@studio/contracts/src/journal.mjs";
-import { REPLAYED_HEADER, REQUEST_KEY_HEADER, REQUEST_KEY_ROUTES, newRequestKey } from "@studio/contracts/src/request-key.mjs";
+import { REPLAYED_HEADER, REQUEST_KEY_HEADER, REQUEST_KEY_ROUTES, UNIT_MAKING_ROUTES, newRequestKey } from "@studio/contracts/src/request-key.mjs";
 import { createFilm, createScene, createShot, editCut, shotUnit } from "@studio/film";
 import { journalChange } from "@studio/contracts/src/file-history.mjs";
 import { placeOutputs, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
@@ -117,6 +117,7 @@ beforeAll(async () => {
   createShot(library, { film: "tide", scene: "010-shore", slug: "010-sky", title: "The sky", source: "generated" });
   createShot(library, { film: "tide", scene: "010-shore", slug: "020-bare", title: "Bare", source: "generated" });
   editCut(library, shotUnit("tide", "010-shore", "010-sky"), [{ op: "add-clip", track: "v1", clip: { id: "c", source: { color: "#203050" }, duration: 4 } }]);
+  editCut(library, REF, [{ op: "add-clip", track: "v1", clip: { id: "c", source: { color: "#203050" }, duration: 4 } }]);
   clip = join(dir, "Dawn take.mp4");
   if (hasFfmpeg) spawnSync("ffmpeg", ["-f", "lavfi", "-i", "testsrc=size=160x90:rate=24:duration=1", "-pix_fmt", "yuv420p", clip]);
   vi.stubEnv("AVG_LIBRARY_ROOT", undefined);
@@ -171,6 +172,7 @@ const WORK: Record<string, { url: string; body: () => unknown; status: number; d
   [`POST ${UNIT}/execute`]: { url: `${EPISODE}/execute`, body: () => ({}), status: 200, done: () => journal("stage-leased") },
   [`POST ${UNIT}/tool-runs`]: { url: `${EPISODE}/tool-runs`, body: () => ({ tool: "pva_generate_image", params: { prompt: "a boat" } }), status: 202, done: () => events.filter((event) => event.type === "tool-run.started").length },
   "POST /api/films/:film/units/:scene/:shot/cut/render": { url: `${SKY}/cut/render`, body: () => ({ quality: "preview", force: true }), status: 202, done: () => events.filter((event) => event.type === "render.started").length },
+  [`POST ${UNIT}/cut/render`]: { url: `${EPISODE}/cut/render`, body: () => ({ quality: "preview", force: true }), status: 202, done: () => events.filter((event) => event.type === "render.started").length },
   [`POST ${CHANNELS}/music/render`]: { url: "/api/channels/kitchen/music/render", body: () => ({ path: "music/a.strudel", cycles: 1 }), status: 200, done: () => music.made },
   [`POST ${CHANNELS}/series/:series/music/render`]: { url: "/api/channels/kitchen/series/basics/music/render", body: () => ({ path: "music/a.strudel", cycles: 1 }), status: 200, done: () => music.made },
   [`POST ${UNIT}/music/render`]: { url: `${EPISODE}/music/render`, body: () => ({ path: "music/a.strudel", cycles: 1 }), status: 200, done: () => music.made },
@@ -180,7 +182,8 @@ const WORK: Record<string, { url: string; body: () => unknown; status: number; d
 
 describe("every route where a repeat is a second piece of work takes a key", () => {
   it("each is in the contract's list, and has its case here", () => {
-    expect(Object.keys(WORK).sort()).toEqual([...REQUEST_KEY_ROUTES].sort());
+    // Those that make a unit have theirs in unit-making-keys.test.ts.
+    expect([...Object.keys(WORK), ...UNIT_MAKING_ROUTES].sort()).toEqual([...REQUEST_KEY_ROUTES].sort());
     const served = one.gateway.routes.map(({ method, url }) => `${method} ${url}`);
     for (const route of REQUEST_KEY_ROUTES) expect(served).toContain(route);
   });

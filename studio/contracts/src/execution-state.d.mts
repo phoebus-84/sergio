@@ -1,3 +1,4 @@
+import type { Judge } from "./people.mjs";
 import type { JournalEvent } from "./journal.d.mts";
 
 export type StageStatus = "pending" | "running" | "completed" | "failed";
@@ -63,6 +64,7 @@ export declare function deriveExecutionState(
   events: JournalEvent[],
   stageIds: string[],
   now?: Date,
+  channel?: { people?: Judge | null; episode?: string },
 ): Map<string, StageInstance>;
 
 export interface LeaseState {

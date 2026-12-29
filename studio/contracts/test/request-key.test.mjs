@@ -9,7 +9,7 @@ import { validateGatewayError } from "../src/gateway-error.mjs";
 import { validateAgentSession } from "../src/agent-session.mjs";
 import { validateToolRuns } from "../src/tool-runs.mjs";
 import { engineRecordAt } from "../src/engine-records.mjs";
-import { REPLAYED_HEADER, REQUEST_KEY_HEADER, REQUEST_KEY_ROUTES, isRequestKey, newRequestKey, takesRequestKey } from "../src/request-key.mjs";
+import { REPLAYED_HEADER, REQUEST_KEY_HEADER, REQUEST_KEY_ROUTES, UNIT_MAKING_ROUTES, isRequestKey, makesUnit, newRequestKey, takesRequestKey } from "../src/request-key.mjs";
 
 const schema = JSON.parse(readFileSync(new URL("../schemas/v1alpha1/gateway-error.schema.json", import.meta.url), "utf-8"));
 
@@ -32,6 +32,7 @@ test("a request is told to take a key by its method and its path", () => {
     const [method, path] = route.split(" ");
     const asked = path.replace(/:[a-zA-Z]+/g, "caff%C3%A8%2F1");
     assert.ok(takesRequestKey(method, asked), route);
+    assert.equal(makesUnit(method, asked), UNIT_MAKING_ROUTES.includes(route), route);
     assert.ok(takesRequestKey("post", `${asked}?token=x`), route);
     assert.ok(!takesRequestKey("GET", asked), route);
     assert.ok(!takesRequestKey(method, `${asked}/more`), route);

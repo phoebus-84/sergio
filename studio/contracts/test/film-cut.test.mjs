@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { FILM_CUT_ANSWERS, FILM_CUT_BODIES, FILM_CUT_DEFINITIONS, FILM_CUT_ROUTES, validateFilmCut } from "../src/film-cut.mjs";
+import { EPISODE_CUT_BODIES, EPISODE_CUT_ROUTES, FILM_CUT_ANSWERS, FILM_CUT_BODIES, FILM_CUT_DEFINITIONS, FILM_CUT_ROUTES, validateFilmCut } from "../src/film-cut.mjs";
 import { applyPatch } from "../scripts/lib/json-patch.mjs";
 
 const read = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf-8"));
@@ -44,6 +44,15 @@ test("each route of a unit's cut names the answer it gives (#190)", () => {
     "DELETE /api/films/:film/render": "RenderStopping",
   });
   for (const name of FILM_CUT_ANSWERS) assert.ok(FILM_CUT_DEFINITIONS.includes(name) && schema.$defs[name], name);
+});
+
+test("each route of an episode's cut takes the body a film's takes, and gives the answer it gives (ADR-0116)", () => {
+  const [film, episode] = ["/api/films/:film/units/:scene/:shot", "/api/channels/:channel/series/:series/episodes/:episode"];
+  const moved = (routes) => Object.fromEntries(Object.entries(routes).map(([route, name]) => [route.replace("/api/films/:film/render", `${film}/cut/render`).replace(film, episode), name]));
+  assert.deepEqual(EPISODE_CUT_BODIES, moved(FILM_CUT_BODIES));
+  // And the render in progress, which a film's tree says.
+  assert.deepEqual(EPISODE_CUT_ROUTES, { ...moved(FILM_CUT_ROUTES), [`GET ${episode}/cut/render`]: "CutRendering" });
+  assert.deepEqual(schema.$defs.CutLevel.enum, ["film", "scene", "shot", "episode"]);
 });
 
 test("the cut is copied whole and open; the answer around it is closed (#190)", () => {

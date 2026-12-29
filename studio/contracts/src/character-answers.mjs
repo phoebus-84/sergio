@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Characters, casts and places as a client reads them (ADR-0120)
+// Characters, casts and places as a client reads them, and a cast as it changes it (ADR-0120, ADR-0129)
 // ---------------------------------------------------------------------------
 // What the gateway answers of the characters a level sees, of a production's
 // cast and of a film's places. `{level}` stands for `/api/channels/:channel`
@@ -11,6 +11,7 @@
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import character from "../schemas/v1alpha1/character.schema.json" with { type: "json" };
+import gatewayError from "../schemas/v1alpha1/gateway-error.schema.json" with { type: "json" };
 import research from "../schemas/v1alpha1/research.schema.json" with { type: "json" };
 import schema from "../schemas/v1alpha1/character-answers.schema.json" with { type: "json" };
 
@@ -19,14 +20,28 @@ export const CHARACTER_ROUTES = Object.freeze({
   "GET {level}/characters": "CharacterList",
   "GET {level}/cast": "CastRead",
   "GET /api/films/:film/places": "PlaceList",
+  "PUT {level}/cast/:role": "CastRoleChanged",
+  "DELETE {level}/cast/:role": "CastRoleChanged",
+});
+
+/** What each route that changes a cast takes, in its body or its query, by its definition. */
+export const CHARACTER_REQUESTS = Object.freeze({
+  "PUT {level}/cast/:role": "CastRoleChange",
+  "DELETE {level}/cast/:role": "CastRoleRemoval",
+});
+
+/** How each of those refuses, by its definition. */
+export const CHARACTER_REFUSALS = Object.freeze({
+  "PUT {level}/cast/:role": "CastRefusal",
+  "DELETE {level}/cast/:role": "CastRefusal",
 });
 
 /** Every definition a document can be held to. */
-export const CHARACTER_ANSWERS = Object.freeze(Object.values(CHARACTER_ROUTES));
+export const CHARACTER_ANSWERS = Object.freeze([...new Set([CHARACTER_ROUTES, CHARACTER_REQUESTS, CHARACTER_REFUSALS].flatMap((routes) => Object.values(routes)))]);
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, strictTypes: false, strictRequired: false, ownProperties: true });
 addFormats(ajv);
-for (const known of [character, research, schema]) ajv.addSchema(known);
+for (const known of [character, gatewayError, research, schema]) ajv.addSchema(known);
 
 /** `/characters/0/id` as `$.characters[0].id`. */
 const pathOf = (pointer) => `$${pointer

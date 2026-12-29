@@ -372,10 +372,10 @@
     "CutDrift": {
       "type": "object",
       "additionalProperties": false,
-      "description": "A unit's artifacts/cut.json that is not the cut the studio last stored (its record, artifacts/cut-record.json): it was changed outside the studio's tools (ADR-0073). Whether the change went against what a person locked, and whether the operator's mode holds the cut for it.",
+      "description": "A unit's artifacts/cut.json that is not the cut the studio last stored (its record, artifacts/cut-record.json): it was changed outside the studio's tools (ADR-0073), or is not there any more (ADR-0116). Whether the change went against what a person locked, and whether the operator's mode holds the cut for it.",
       "required": ["hash", "revision", "recorded", "touched", "mode", "held"],
       "properties": {
-        "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The SHA-256 of the cut file's bytes as found." },
+        "hash": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$", "description": "The SHA-256 of the cut file's bytes as found; null when it is not there." },
         "revision": { "type": ["integer", "null"], "minimum": 1, "description": "The revision the found cut carries; null when it has none a cut can have." },
         "recorded": {
           "type": "object",
@@ -390,7 +390,14 @@
         },
         "touched": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "What a person had locked that the change went against (a clip or a track changed, moved or removed; a lock set or lifted), a phrase each; empty when nothing locked was touched." },
         "mode": { "enum": ["guarded", "free"], "description": "The operator's mode for the unit, from the film's settings.yaml (`agent.mode`)." },
-        "held": { "type": "boolean", "description": "True in guarded mode when the change touched something locked and the cut still reads as one (a cut that cannot be read is `invalid-cut`, not held): the cut is not edited by the agent, assembled or rendered until a person keeps it (`POST …/cut/accept`, or a save of the cut by a person) or what was locked is put back." }
+        "held": { "type": "boolean", "description": "True in guarded mode when the change touched something locked and the cut still reads as one (a cut that cannot be read is `invalid-cut`, not held): the cut is not edited by the agent, assembled or rendered until a person keeps it (`POST …/cut/accept`, or a save of the cut by a person) or what was locked is put back." },
+        "takenAway": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["by", "at"],
+          "description": "The cut's file is not there because a person took it away (deleted it, moved it, or kept it gone with `POST …/cut/accept`): nothing holds for what was locked in it. The next cut is written with `expectedRevision` 0, or the recorded one, and goes on from the recorded revision. Left out while it is gone and nobody said so: with something locked, `held`.",
+          "properties": { "by": { "const": "person" }, "at": { "type": "string", "format": "date-time" } }
+        }
       }
     },
     "UnitRender": {
@@ -456,7 +463,7 @@
     "UnitCreationRefusal": {
       "type": "object",
       "allOf": [{ "$ref": "gateway-error.schema.json#/$defs/GatewayError" }],
-      "description": "How POST /api/channels and POST /api/channels/{channel}/series refuse, in the gateway's error (ADR-0079): 400 `bad-slug` or `bad-input` for a name, a title, a description, a pipeline or a series' approach it does not take (`details.field`, and `details.problems` where an approach does not hold; a channel has no approach; a pipeline is refused when the runtime would refuse it for every unit under it); 404 `CHANNEL_NOT_FOUND` for a series in what the listing does not show as a channel, or in a film (`details.level`, `details.unit`); 409 `name-taken` for a name the listing shows as a channel, a series or a film, or anything else at its place (`details.takenBy`, `details.unit`), and for a unit another writer was making at the same time; 403 `outside-library` when a link on the way leads out of the library, or to nothing; 500 `write-failed` for a write the system refused. A style asked for is refused as the style routes refuse it (404 `no-style`, 409 `ambiguous-style`, 422 for one that cannot be applied), found before anything is made or as it is applied; one of whose files is not the asker's to write, as any file is (403 `operator`, 403 `ENGINE_RECORD`). A library that is busy as the style is applied refuses nothing: the unit is made, and its answer says so (`styleNotApplied`). Nothing written by a refused call is kept: what it wrote is taken back, and only that; a folder something else wrote into stays, named in `details.left`.",
+      "description": "How POST /api/channels and POST /api/channels/{channel}/series refuse, in the gateway's error (ADR-0079): 400 `bad-slug` or `bad-input` for a name, a title, a description, a pipeline or a series' approach it does not take (`details.field`, and `details.problems` where an approach does not hold; a channel has no approach; a pipeline is refused when the runtime would refuse it for every unit under it); 404 `CHANNEL_NOT_FOUND` for a series in what the listing does not show as a channel, or in a film (`details.level`, `details.unit`); 409 `name-taken` for a name the listing shows as a channel, a series or a film, or anything else at its place (`details.takenBy`, `details.unit`), and for a unit another writer was making at the same time; 403 `outside-library` when a link on the way leads out of the library, or to nothing; 500 `write-failed` for a write the system refused, with nothing of the unit kept but what `details.left` names; 500 `made-unfinished` when the unit is made and is there, and what comes after failed (`details.unit`, `details.kind`, `details.made`): asking again makes nothing. 500 `making-not-known` when the disk could not be looked at after the making failed (`details.unit`, `details.kind`, and no `details.made`): look in the library before asking again. A style asked for is refused as the style routes refuse it (404 `no-style`, 409 `ambiguous-style`, 422 for one that cannot be applied), found before anything is made or as it is applied; one of whose files is not the asker's to write, as any file is (403 `operator`, 403 `ENGINE_RECORD`). A library that is busy as the style is applied, or the same style applied to the unit by somebody else first (`style-exists`), refuses nothing: the unit is made, and its answer says so (`styleNotApplied`). Nothing written by a refused call is kept: what it wrote is taken back, and only that; a folder something else wrote into stays, named in `details.left`.",
       "properties": {
         "details": {
           "type": "object",
@@ -464,8 +471,10 @@
             "field": { "enum": ["slug", "channel", "title", "description", "pipeline", "approach"], "description": "With `bad-slug` and `bad-input`: what of the body is refused." },
             "takenBy": { "enum": ["channel", "series", "film", "folder"], "description": "With `name-taken`: what the library's listing shows at the name; `folder` for what it does not show (a file, a link, a reserved folder)." },
             "level": { "const": "channel" },
+            "kind": { "enum": ["channel", "series"], "description": "With `made-unfinished` and `making-not-known`: what `unit` is." },
+            "made": { "const": true, "description": "With `made-unfinished`: `unit` is in the library." },
             "unit": { "type": "string", "minLength": 1, "description": "The name refused, or the channel that is not there: `channel` or `channel/series`." },
-            "left": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "description": "What stayed of the unit, by its place in the library, whenever the call took back what it wrote and could not remove the whole of it because something else wrote into it: after another writer made the same unit (`name-taken`), a write the system refused (`write-failed`), or a style that could not be applied. Absent when nothing stayed." }
+            "left": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "description": "What is at the unit's own place, by its place in the library, and is not the unit asked for. What stayed of a unit that was taken back: files in it that somebody else wrote meanwhile, or that the disk would not give up, and the folders they are in, its own first; a file is taken away only while it is as the refused call wrote it. Or, with `name-taken`, the folder that somebody else put there meanwhile, of which nothing was changed. Never the folder the unit was to be in. It has the name asked for, and the message says what the library shows there now: what it shows as a unit may be somebody's work, so ask with another name; only what is no unit is to be moved away or removed. The request's key is `kept`. Absent when nothing is there." }
           }
         }
       }
@@ -759,6 +768,7 @@
       "description": "A review record of the unit's journal (`approval-requested`, `approval-rejected`), as it is written there: the gate verifies a person's decision against the operator's key, and the stage's `state` is what it concluded.",
       "required": ["at", "origin", "note"],
       "properties": {
+          "who": { "$ref": "people.schema.json#/$defs/Decider", "description": "Whose the answer is: only a person's, in a channel that several people decide in (ADR-0127)." },
         "at": { "type": "string", "minLength": 1, "description": "When it was written, as the record says (ISO-8601)." },
         "origin": { "$ref": "#/$defs/ReviewOrigin" },
         "note": { "type": ["string", "null"], "description": "What it says to the person or the agent; null when it says nothing." }

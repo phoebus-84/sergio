@@ -152,7 +152,7 @@ say by itself that a person put it there.
     media not staged that a `.gitignore` kept from before does not leave out, which are named. A
     later one holds the engine's own files alone, and what the person has staged stays staged
     (but, in a first commit, what stays on one machine:
-    [ADR-0129](0129-what-of-a-channel-travels.md)). Every run says which of the engine's files
+    [ADR-0130](0130-what-of-a-channel-travels.md)). Every run says which of the engine's files
     the last commit does not have. The person's index is held by git's own lock while the commit
     is made, and is written before the branch moves, so that a run that is stopped leaves files
     staged, and never a commit without them there.

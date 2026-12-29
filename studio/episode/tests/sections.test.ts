@@ -537,7 +537,7 @@ describe("a section no file can be named after", () => {
     expect(upper).toMatchObject({ id: "Cat", state: folds ? "stale" : "missing", reasons: [{ code: "name" }] });
     expect(lower).toMatchObject({ id: "cat", state: "stale", reasons: [{ code: "name" }], file: { path: "output/sections/cat.mp4", bytes: statSync(file("cat")).size, by: "agent" } });
     const { leftOver } = await readSections(dir(), opts);
-    expect(leftOver).toEqual([{ path: "output/sections/opening.mp4", bytes: statSync(file("opening")).size }]);
+    expect(leftOver).toEqual([{ path: "output/sections/opening.mp4", bytes: statSync(file("opening")).size, citedByCut: false }]);
   });
 });
 
@@ -565,6 +565,21 @@ it("draws nothing into a cache that is a link, wherever it leads", async () => {
   } finally {
     rmSync(outside, { recursive: true, force: true });
   }
+});
+
+it("puts no section in place when a folder of either cache became a link while it was drawn, and says which", async () => {
+  editSpec(dir(), (spec) => { spec.data.holdSeconds += 1; });
+  mkdirSync(at(".cache", "remotion"), { recursive: true });
+  mkdirSync(at("elsewhere"));
+  const before = [readFileSync(file("cat")), readFileSync(record("cat"))];
+  for (const place of [".cache/remotion-sections/segments", ".cache/remotion/segments"]) {
+    const fake = fakeSegments(() => { rmSync(at(place), { recursive: true, force: true }); symlinkSync(at("elsewhere"), at(place), "junction"); });
+    expect((await render({ sections: ["cat"] }, fake)).failed).toEqual([{ id: "cat", message: expect.stringMatching(new RegExp(`^${place} became a link, or a file, while it was drawn`)) }]);
+    rmSync(at(place));
+    expect([readFileSync(file("cat")), readFileSync(record("cat"))]).toEqual(before);
+    expect(await one("cat")).toMatchObject({ state: "failed" });
+  }
+  expect(await render({ sections: ["cat"] })).toMatchObject({ rendered: [{ id: "cat" }], failed: [] });
 });
 
 it("keeps what it draws in a cache of the sections' own, and nothing in the render's", async () => {
@@ -613,11 +628,28 @@ it("says which is being made, and of what is there where it stands", async () =>
   expect(await one("cat")).toMatchObject({ state: "current", rendering: false });
 });
 
+it("says which files the episode's cut cites, there or not; and that it is not known of a cut that cannot be read", async () => {
+  const said = async () => Object.fromEntries((await read()).map(({ id, citedByCut }) => [id, citedByCut]));
+  expect(await said()).toEqual({ opening: false, cup: false, cat: false });
+  const cut = (text: string) => { mkdirSync(at("artifacts"), { recursive: true }); writeFileSync(at("artifacts", "cut.json"), text); };
+  cut(JSON.stringify({ tracks: [{ clips: [{ source: { path: "output/sections/cup.mp4" } }, { enabled: false, source: { path: "output/sections/cat.mp4" } }, { source: { path: "output/sections/more.mp4" } }] }] }));
+  expect(await said()).toEqual({ opening: false, cup: true, cat: true });
+  // Gone, as one freed is, its clip cites it still: by its path, however that is written.
+  for (const id of ["cup", "cat"]) rmSync(file(id), { force: true });
+  cut(JSON.stringify({ tracks: [{ clips: [{ source: { path: "output/sections/cup.mp4" } }, { source: { path: "./output//sections/cat.mp4" } }, { source: { path: "output/sections/more.mp4" } }] }] }));
+  expect(await said()).toEqual({ opening: false, cup: true, cat: true });
+  mkdirSync(at("output", "sections"), { recursive: true });
+  for (const id of ["more", "other"]) writeFileSync(at("output", "sections", `${id}.mp4`), "x");
+  expect((await readSections(dir(), opts)).leftOver.map(({ path, citedByCut }) => [path, citedByCut])).toEqual([["output/sections/more.mp4", true], ["output/sections/other.mp4", false]]);
+  cut("{");
+  expect(await said()).toEqual({ opening: null, cup: null, cat: null });
+});
+
 it("names the files of sections the episode has no more", async () => {
   editSpec(dir(), (spec) => { spec.data.panels.pop(); });
   const answer = await readSections(dir(), opts);
   expect(answer.sections.map(({ id }) => id)).toEqual(["opening", "cup"]);
-  expect(answer.leftOver).toEqual([{ path: "output/sections/cat.mp4", bytes: statSync(file("cat")).size }]);
+  expect(answer.leftOver).toEqual([{ path: "output/sections/cat.mp4", bytes: statSync(file("cat")).size, citedByCut: false }]);
 });
 
 function copyPicture(from: string, to: string): void {

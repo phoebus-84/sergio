@@ -1,4 +1,4 @@
-# ADR-0129: What of a channel travels, and what stays on each machine
+# ADR-0130: What of a channel travels, and what stays on each machine
 
 ## Status
 
@@ -24,6 +24,7 @@ contents of files. The `.gitignore` of a channel said nothing of them.
    | What | Travels | Why |
    |---|---|---|
    | The journal of a unit, a series, a channel | yes | its state and its history are read from it |
+   | `.people/`: the people list, and what each vouched for (ADR-0127) | yes | by it a copy tells whose a decision is |
    | `journal/turns/` | yes | the whole lists that a line of the journal names the first of |
    | A layout sheet's review, a reference and what it approves | yes | they are decisions |
    | `.revisions/references/*.reference.json/` | yes | by it a still a provider gave stays known as a reference only (ADR-0095) |
@@ -103,7 +104,7 @@ act, outside the engine.
 - A section's file that comes with the media is said not to be current, and is drawn again.
 - `.gitignore` is not merged by a union of lines: the order of its rules says what they mean, and
   a line one side took out would come back.
-- A decision signed on one machine is not yet verified on another; that belongs to the work on
-  who.
+- A decision signed on one machine counts on another as ADR-0127 says: by the channel's people
+  list, once a person there has accepted it.
 - How two copies of a journal merge beyond a union of lines, numbers of attempts that are the
   same in two copies, a command that syncs, and who may commit.

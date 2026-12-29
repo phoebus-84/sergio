@@ -21,12 +21,13 @@ import { parseJournal, JOURNAL_RELATIVE_PATH, appendJournalEvent } from "@studio
 import type { JournalEvent } from "@studio/contracts/src/journal.mjs";
 import { deriveExecutionState, leaseState } from "@studio/contracts/src/execution-state.mjs";
 import type { StageAttempt, StageInstance } from "@studio/contracts/src/execution-state.mjs";
-import { buildGateReview, deriveGateState, hashArtifacts, reviewOfTake, REVIEW_EVENT_FOR, REVIEW_OF_PATTERN } from "@studio/contracts/src/gate-review.mjs";
-import { signReceipt, planHashOf, verifyReceipt } from "@studio/contracts/src/receipt.mjs";
-import { deriveTakes, buildTakeSelection } from "@studio/contracts/src/takes.mjs";
+import { buildGateReview, deriveGateState, governingReview, hashArtifacts, reviewOfTake, REVIEW_EVENT_FOR, REVIEW_OF_PATTERN } from "@studio/contracts/src/gate-review.mjs";
+import { peopleOf, type People } from "@studio/contracts/src/people.mjs";
+import { signReceipt, planHashOf } from "@studio/contracts/src/receipt.mjs";
+import { UNDECIDED, deriveTakes, buildTakeSelection } from "@studio/contracts/src/takes.mjs";
 import { realPlaceWithin } from "@studio/contracts/src/path-guard.mjs";
 import type { ArtifactHash, GateReview } from "@studio/contracts/src/gate-review.mjs";
-import { expandOutputs, preserveCandidate, verifyCandidate, materialize, removeDisplaced, notAStages, leftAsTheyWere, pathsOf, driftOf, quickDriftOf, currentFilesOf, type Left } from "./takes.js";
+import { expandOutputs, preserveCandidate, verifyCandidate, materialize, removeDisplaced, notAStages, leftAsTheyWere, pathsOf, driftOf, quickDriftOf, currentFilesOf, whoseInPlace, whyNotInPlace, whyNot, keepEdits, saidKept, revisionIn, type KeptEdit, type Left, type Replacing, type Stuck } from "./takes.js";
 import { resolvePipeline } from "../pipeline/resolver.js";
 import { createDefaultLoader } from "../pipeline/fs-loader.js";
 import type { ResolvedPipeline, ResolvedStage } from "../pipeline/types.js";
@@ -77,12 +78,13 @@ function staleStages(
   stages: ResolvedStage[],
   derived: Map<string, { status: string }>,
   pinned: Map<string, string>,
+  people: People,
 ): Map<string, Staleness> {
   const stale = new Map<string, Staleness>();
   for (const stage of stages) {
     const id = stage.definition.id;
     if (derived.get(id)?.status !== "completed") continue;
-    const staleness = stalenessOfStage(events, id, pinned);
+    const staleness = stalenessOfStage(events, id, pinned, people);
     if (staleness) stale.set(id, staleness);
   }
   return stale;
@@ -191,13 +193,17 @@ function claimKindOf(instance: { status: string; attempts: { outcome?: string }[
   return instance.attempts.every((a) => a.outcome === "released") ? "first" : "retry";
 }
 
+/** Whether an `approval-granted` line is an approval here: in a shared channel a person's is when it is shown to be of somebody who decides there. */
+const isApproval = (event: JournalEvent, people: People): boolean =>
+  !people.shared || (event.data as { origin?: string } | undefined)?.origin !== "human" || people.standingOf(event.data).permits === true;
+
 /**
  * Why a completed stage is stale, or null (avg-qr4.3, avg-7zp.5): a
  * `staleness-marked` naming it that came after both its last completion and
  * its last approval (`marked`), or a pinned source that changed under it.
  * Shared by `status` and a claim's refusal (#235), so the two say the same.
  */
-function stalenessOfStage(events: readonly JournalEvent[], id: string, pinned: Map<string, string>): Staleness | null {
+function stalenessOfStage(events: readonly JournalEvent[], id: string, pinned: Map<string, string>, people: People): Staleness | null {
   // Reverse loops rather than `Array.prototype.findLastIndex`: that needs
   // `lib: es2023`, which this tsconfig does not declare.
   const last = (test: (e: JournalEvent) => boolean): number => {
@@ -207,7 +213,9 @@ function stalenessOfStage(events: readonly JournalEvent[], id: string, pinned: M
   const of = (type: string) => last((e) => e.type === type && (e.data as { stageId?: string })?.stageId === id);
   const marked = last((e) => e.type === "staleness-marked" &&
     ((e.data as { affected?: { stageId: string }[] })?.affected ?? []).some((a) => a.stageId === id));
-  if (marked > of("stage-completed") && marked > of("approval-granted")) {
+  // In a shared channel an approval that does not count ends nothing.
+  const approved = last((e) => e.type === "approval-granted" && (e.data as { stageId?: string })?.stageId === id && isApproval(e, people));
+  if (marked > of("stage-completed") && marked > approved) {
     const { trigger, removed } = (events[marked]!.data ?? {}) as { trigger?: string; removed?: boolean };
     return {
       marked: true,
@@ -289,6 +297,22 @@ async function reviewOfNow(
   return reviewOfTake(take.attemptNumber, files);
 }
 
+/**
+ * What claims of a stage kept of what somebody had changed of its files
+ * `paths`, since it last completed or a take of it was chosen: by the claim that
+ * is completed, or by one given back or failed before it, which said it.
+ */
+function keptByClaims(events: readonly JournalEvent[], stageId: string, paths: readonly string[]): KeptEdit[] {
+  const kept = new Map<string, KeptEdit>();
+  for (const event of events) {
+    const { stageId: of, change, path: file, previous } = event.data as { stageId?: string; change?: string; path?: string; previous?: string | null };
+    if ((event.type === "stage-completed" || event.type === "take-selected") && of === stageId) kept.clear();
+    if (event.type !== "file-changed" || change !== "kept" || event.correlationId !== undefined || !file || !previous || !paths.includes(file)) continue;
+    kept.set(`${previous} ${file}`, { path: file, id: previous });
+  }
+  return [...kept.values()];
+}
+
 /** Who accepts a stage: what its manifest asks, or a person for a spec one of them sent back, whatever it asks (ADR-0107). */
 const acceptedNow = (stage: ResolvedStage, hold: SpecHold | null): StageAcceptance =>
   hold && stage.definition.id === SPEC_STAGE ? { by: "person" } : acceptanceOf(stage.definition.gates.review);
@@ -298,6 +322,18 @@ export class ExecutionService {
 
   private now(): Date {
     return this.options.now?.() ?? new Date();
+  }
+
+  /** Whose decisions count in the unit's channel, or its film (ADR-0127): every reader of a person's decision here asks this. */
+  private people(ref: EpisodeRef): People {
+    return peopleOf(this.options.libraryRoot, ref.channel, {
+      key: this.options.operatorKey ?? null, ...(this.options.log ? { warn: this.options.log } : {}),
+    });
+  }
+
+  /** The same, for a replay: whether a stage was taken for the agent by a person of the channel. */
+  private whose(ref: EpisodeRef): { people: People; episode: string } {
+    return { people: this.people(ref), episode: episodeSlug(ref) };
   }
 
   private episodeDir(ref: EpisodeRef): string {
@@ -383,7 +419,7 @@ export class ExecutionService {
 
   /** What a spec sent back holds of the unit (ADR-0107); `events` null: a journal the service could not read strictly, read for this alone. */
   private async holdOf(ref: EpisodeRef, stages: ResolvedStage[], events: JournalEvent[] | null): Promise<SpecHold | null> {
-    const asked = { libraryRoot: this.options.libraryRoot, ref, stages, key: this.options.operatorKey ?? null };
+    const asked = { libraryRoot: this.options.libraryRoot, ref, stages, people: this.people(ref) };
     // Not readable at all: the status says so already, in the stage's review.
     return events ? specHold({ ...asked, events }) : specHold(asked).catch(() => null);
   }
@@ -391,7 +427,7 @@ export class ExecutionService {
   /** The person's rejection of the unit's spec that stands, or null (ADR-0107). */
   private rejectionOf(ref: EpisodeRef, episodeDir: string): GateReview | null {
     try {
-      return personsRejection(journalLines(episodeDir), { unit: episodeSlug(ref), key: this.options.operatorKey ?? null });
+      return personsRejection(journalLines(episodeDir), { unit: episodeSlug(ref), people: this.people(ref) });
     } catch {
       // A journal that cannot be read at all: the reading below refuses for it.
       return null;
@@ -403,7 +439,7 @@ export class ExecutionService {
     ref: EpisodeRef, stage: ResolvedStage, stageIds: string[], episodeDir: string, paths: string[], events: JournalEvent[],
   ): Promise<StageReviewReport> {
     const stageId = stage.definition.id;
-    const key = this.options.operatorKey ?? null;
+    const people = this.people(ref);
     let now: ArtifactHash[] = [];
     let unread: string | null = null;
     try {
@@ -415,10 +451,10 @@ export class ExecutionService {
       ...(unread ? {} : { reviewOf: reviewOfTake(this.attemptOf(events, stageIds, stageId, ref), now) }),
       files: now.map(({ path: file, sha256 }) => ({ path: file, revision: sha256.slice(0, 16) })),
     };
-    const gate = await deriveGateState(events, stageId, episodeDir, { key, planHash: planHashOf(stage.definition), episode: episodeSlug(ref) });
+    const gate = await deriveGateState(events, stageId, episodeDir, { people, planHash: planHashOf(stage.definition), episode: episodeSlug(ref) });
     if (gate.state === "none") return { state: "unreviewed", ...about };
-    const last = [...events].reverse().find((e) => Object.values(REVIEW_EVENT_FOR).includes(e.type as never) &&
-      (e.data as { stageId?: string } | undefined)?.stageId === stageId)!;
+    const governing = governingReview(events, stageId, { people, episode: episodeSlug(ref) });
+    const last = (governing.event ?? governing.passed?.event)!;
     const record = last.data as unknown as GateReview;
     if (gate.state === "requested") {
       return { state: "requested", ...about, at: gate.at ?? last.at, origin: gate.origin ?? "agent", ...(record.note ? { note: record.note } : {}) };
@@ -429,13 +465,14 @@ export class ExecutionService {
       at: record.at ?? last.at,
       ...(record.origin ? { origin: record.origin } : {}),
       ...(record.note ? { note: record.note } : {}),
+      ...(gate.who ? { who: gate.who } : {}),
     };
     if (gate.state === "unverifiable") return { state: "unverifiable", ...said, reason: `has a decision that cannot be verified: ${gate.reason}`, reasonCode: gate.code!, detail: gate.reason! };
     // A decision is about the bytes it was made on: one that is what it says
     // it is, on other bytes, is told from one that never held.
     const made = new Map((record.binding?.outputs ?? []).map((o) => [o.path, o.sha256]));
     const same = !unread && made.size === now.length && now.every((o) => made.get(o.path) === o.sha256);
-    const genuine = record.origin !== "human" || (key !== null && verifyReceipt(record, key) && record.episode === episodeSlug(ref));
+    const genuine = record.origin !== "human" || (people.standingOf(record).permits === true && record.episode === episodeSlug(ref));
     if (!same && genuine) {
       return { state: "changed", ...said, reason: `changed since it was ${record.decision === "rejected" ? "sent back" : "approved"}: it is to be read again`, reasonCode: "files-changed" };
     }
@@ -443,19 +480,19 @@ export class ExecutionService {
     if (gate.state === "approved" && !(REVIEW_SATISFIED_BY[stage.definition.gates.review] ?? []).includes(gate.origin ?? "agent")) {
       return { state: "invalid", ...said, reason: `requires ${stage.definition.gates.review} review, and the approval on record is from ${gate.origin ?? "agent"}`, reasonCode: "reviewer" };
     }
-    return { state: gate.state, ...said };
+    return { state: gate.state, ...said, ...(gate.reason ? { reason: gate.reason } : {}) };
   }
 
   /** The attempt a stage of files stands on: the journal's, when a claim made one; 0 when its files were written by no claim. */
   private attemptOf(events: JournalEvent[], stageIds: string[], stageId: string, ref: EpisodeRef): number {
-    const selected = deriveTakes(events, stageIds, { key: this.options.operatorKey ?? null, episode: episodeSlug(ref) }).get(stageId)?.selected ?? null;
-    return attemptDecided(selected, this.attemptsIn(events, stageIds, stageId));
+    const selected = deriveTakes(events, stageIds, { people: this.people(ref), episode: episodeSlug(ref) }).get(stageId)?.selected ?? null;
+    return attemptDecided(selected, this.attemptsIn(events, stageIds, stageId, ref));
   }
 
   /** A stage's attempts, as the journal replays them; none when it does not. */
-  private attemptsIn(events: JournalEvent[], stageIds: string[], stageId: string): StageInstance["attempts"] {
+  private attemptsIn(events: JournalEvent[], stageIds: string[], stageId: string, ref: EpisodeRef): StageInstance["attempts"] {
     try {
-      return deriveExecutionState(events, stageIds, this.now()).get(stageId)?.attempts ?? [];
+      return deriveExecutionState(events, stageIds, this.now(), this.whose(ref)).get(stageId)?.attempts ?? [];
     } catch {
       return [];
     }
@@ -561,7 +598,7 @@ export class ExecutionService {
 
     let derived;
     try {
-      derived = deriveExecutionState(events.value, stageIds, now);
+      derived = deriveExecutionState(events.value, stageIds, now, this.whose(ref));
     } catch (e) {
       return err({
         code: "REPLAY_INVALID",
@@ -580,7 +617,7 @@ export class ExecutionService {
     // modified since the take was recorded; except a stage that waits for its
     // review, whose every file is read through its remembered digest (#215).
     const takes = deriveTakes(events.value, stageIds, {
-      key: this.options.operatorKey ?? null, episode: episodeSlug(ref),
+      people: this.people(ref), episode: episodeSlug(ref),
     });
 
     // Shared material this episode pinned (avg-7zp.5): a changed source makes
@@ -589,7 +626,7 @@ export class ExecutionService {
     const pinned = await pinStaleness(this.options.libraryRoot, ref, episodeDir, resolved.value);
     // Which completed stages are stale, computed once: the report below says
     // so of the stage itself, and `whyBlocked` refuses its dependents for it.
-    const stale = staleStages(events.value, stages, derived, pinned);
+    const stale = staleStages(events.value, stages, derived, pinned, this.people(ref));
     // What a spec sent back holds (ADR-0107), read once: said of the `spec`
     // stage, and what refuses the stages it holds.
     const hold = await this.holdOf(ref, stages, events.value);
@@ -731,7 +768,7 @@ export class ExecutionService {
           stateReasonCode = refusal.code;
           refusedBudget = refusal.budget;
         } else if (failures >= DEFAULT_ENGINE_CONFIG.maxAttempts &&
-            !currentRetryGrant(events.value, episodeSlug(ref), stage, engine, this.options.operatorKey)) {
+            !currentRetryGrant(events.value, episodeSlug(ref), stage, engine, this.people(ref))) {
           stateReason = retryLimitRefusal(stage.definition.id, failures, DEFAULT_ENGINE_CONFIG.maxAttempts);
           stateReasonCode = "retry-limit";
         }
@@ -745,7 +782,13 @@ export class ExecutionService {
         state = stateReason ? "blocked" : "runnable";
       }
 
-      const take = takes.get(stage.definition.id)!.selected;
+      const { selected: take, undecided } = takes.get(stage.definition.id)!;
+      // What a claim of it is refused for: said of one that could be taken, and of one that could be tried again.
+      if (undecided && (state === "runnable" || state === "failed")) {
+        if (state === "runnable") state = "blocked";
+        stateReason = UNDECIDED;
+        stateReasonCode = "operator";
+      }
       // What a decision about it would be about (#215), for a stage a person
       // or the agent decides on: every file of its take as it is now, as
       // `review()` hashes them, so what the status names is what a decision
@@ -1133,7 +1176,7 @@ export class ExecutionService {
 
     let derived;
     try {
-      derived = deriveExecutionState(events.value, stageIds, now);
+      derived = deriveExecutionState(events.value, stageIds, now, this.whose(ref));
     } catch (e) {
       return err({
         code: "REPLAY_INVALID",
@@ -1203,6 +1246,7 @@ export class ExecutionService {
     const stale = staleStages(
       events.value, stages, derived,
       await pinStaleness(this.options.libraryRoot, ref, episodeDir, resolved.value),
+      this.people(ref),
     );
     const kind = claimKindOf(derived.get(stageId)!);
     const taken = derived.get(stageId)!.status === "running";
@@ -1243,6 +1287,10 @@ export class ExecutionService {
         });
       }
     }
+
+    // Which take is the stage's is a person's to say first: what is made now could not be put beside it.
+    const { undecided } = deriveTakes(events.value, [stageId], { people: this.people(ref), episode: episodeSlug(ref) }).get(stageId)!;
+    if (undecided) return blocked(`${UNDECIDED}. Nothing was claimed`, "operator");
 
     // ── Finished work ─────────────────────────────────────────────────────
     // A completed stage — one that waits for its review is one — is run
@@ -1323,7 +1371,7 @@ export class ExecutionService {
     if (instance.status === "running") {
       return blocked(`"${stageId}" cannot start from its current state ("running")`);
     }
-    const retryGrant = currentRetryGrant(events.value, episodeSlug(ref), stage, instance, this.options.operatorKey);
+    const retryGrant = currentRetryGrant(events.value, episodeSlug(ref), stage, instance, this.people(ref));
     if (instance.status === "failed" && !sm.canRetry(instance) && !retryGrant) {
       return blocked(
         retryLimitRefusal(stageId, attemptsSinceLastSuccess(instance).length, engineConfig.maxAttempts),
@@ -1386,9 +1434,9 @@ export class ExecutionService {
       try {
         const latest = await this.readJournal(episodeDir);
         if (!latest.ok) { await sm.releaseAll(); return latest; }
-        const fresh = deriveExecutionState(latest.value, stages.map((s) => s.definition.id), this.now());
+        const fresh = deriveExecutionState(latest.value, stages.map((s) => s.definition.id), this.now(), this.whose(ref));
         const freshInstance = this.toEngineInstance(fresh.get(stageId)!, stage);
-        const freshGrant = currentRetryGrant(latest.value, episodeSlug(ref), stage, freshInstance, this.options.operatorKey);
+        const freshGrant = currentRetryGrant(latest.value, episodeSlug(ref), stage, freshInstance, this.people(ref));
         if (freshGrant?.id !== retryGrant.id || freshInstance.attempts.length + 1 !== instance.attempts.length) {
           await sm.releaseAll();
           return blocked(`the retry grant for "${stageId}" is no longer current; nothing was started`);
@@ -1397,6 +1445,18 @@ export class ExecutionService {
         await sm.releaseAll();
         return err({ code: "REPLAY_INVALID", message: `Cannot recheck retry grant: ${e instanceof Error ? e.message : String(e)}` });
       }
+    }
+
+    // What somebody changed of the take's files since is kept before the stage
+    // is performed again: its performer writes over them. Where it cannot be
+    // kept nothing is started, and the files are as they were.
+    let edits: Awaited<ReturnType<typeof keepEdits>> | null = null;
+    try {
+      const current = deriveTakes(events.value, stageIds, { people: this.people(ref), episode: episodeSlug(ref) }).get(stageId)!.selected;
+      if (current?.outputs) edits = await keepEdits(episodeDir, current.outputs, { ref, origin: principal === "operator" ? "human" : "agent", known: [current.outputs] }, keptByClaims(events.value, stageId, current.paths));
+    } catch (e) {
+      await sm.releaseAll();
+      return blocked(`"${stageId}" was not started: ${whyNot(episodeDir, e)}`);
     }
 
     // A malformed event below throws rather than returning null (see
@@ -1470,12 +1530,14 @@ export class ExecutionService {
       // anyway produces work whose record is already incomplete.
       return blocked(`"${stageId}" could not be started: the journal write for its start did not land`);
     }
+    await edits?.sayKept();
 
     return ok({
       outcome: {
         stageId, status: "claimed", outputs: [],
         ...(kind ? { claimKind: kind } : {}),
         ...(opts.forAgent ? { forAgent: true as const } : {}),
+        ...(edits && edits.kept.length > 0 ? { reason: saidKept(edits.kept) } : {}),
         attemptNumber, leaseId, expiresAt,
         durationMs: Date.now() - startedAt,
       },
@@ -1515,7 +1577,7 @@ export class ExecutionService {
       if (!events.ok) return events;
       let derived;
       try {
-        derived = deriveExecutionState(events.value, resolved.value.stages.map((s) => s.definition.id), this.now());
+        derived = deriveExecutionState(events.value, resolved.value.stages.map((s) => s.definition.id), this.now(), this.whose(ref));
       } catch (e) {
         return err({ code: "REPLAY_INVALID", message: `Journal and pipeline disagree: ${e instanceof Error ? e.message : String(e)}` });
       }
@@ -1526,7 +1588,7 @@ export class ExecutionService {
       if (last.number !== input.afterAttempt) return blocked(`"${stageId}" changed: last attempt is ${last.number}, not ${input.afterAttempt}`);
       const sm = new StageStateMachine(lock, DEFAULT_ENGINE_CONFIG);
       if (sm.canRetry(instance)) return blocked(`"${stageId}" still has ordinary retries; no grant is needed`);
-      const prior = currentRetryGrant(events.value, episodeSlug(ref), stage, instance, this.options.operatorKey);
+      const prior = currentRetryGrant(events.value, episodeSlug(ref), stage, instance, this.people(ref));
       if (input.dryRun || prior) {
         return ok({ stageId, status: input.dryRun ? "would-run" : "retry_granted",
           reason: prior ? "one further attempt is already granted" : "would grant one further attempt",
@@ -1614,7 +1676,7 @@ export class ExecutionService {
     let derived;
     try {
       derived = deriveExecutionState(
-        events.value, resolved.value.stages.map((s) => s.definition.id), now,
+        events.value, resolved.value.stages.map((s) => s.definition.id), now, this.whose(ref),
       );
     } catch (e) {
       return err({
@@ -1890,13 +1952,19 @@ export class ExecutionService {
     // the top of this call: this attempt holds `stage:${stageId}` for its
     // whole lease, and `select()` takes the same lock, so no selection can
     // have landed since.
-    const current = deriveTakes(events.value, resolved.value.stages.map((s) => s.definition.id), {
-      key: this.options.operatorKey ?? null, episode: episodeSlug(ref),
-    }).get(stageId)!.selected;
+    const { selected: current, undecided, candidates } = deriveTakes(events.value, resolved.value.stages.map((s) => s.definition.id), {
+      people: this.people(ref), episode: episodeSlug(ref),
+    }).get(stageId)!;
     const lockedTake = current?.locked && current.outputs ? current : null;
     // What the take displaced had, and is not a stage's to take away: a take recorded before this was so.
     const going = !lockedTake && current?.outputs ? current.paths.filter((file) => !digests.some((d) => d.path === file)) : [];
-    const left = [...valid.left, ...await notAStages(episodeDir, going, { golden: true })];
+    const left = [...valid.left, ...await notAStages(episodeDir, going, { going: true })];
+    // What the claim kept of what somebody had changed, and the completion keeps still.
+    // Not what this attempt made before it was claimed: its take has that.
+    // With no take to tell, the one it was claimed over is among those made.
+    const ofTakes = current?.paths ?? (undecided ? candidates.flatMap(({ outputs }) => outputs.map((o) => o.path)) : []);
+    const kept = keptByClaims(events.value, stageId, ofTakes).filter((edit) => !digests.some((d) => d.path === edit.path && d.sha256.startsWith(revisionIn(edit))));
+    const by = { ref, origin: principal === "operator" ? "human" as const : "agent" as const };
 
     // The journal is written before the lease is released. If this process
     // dies in between, the record says what happened and the lease expires on
@@ -1904,7 +1972,7 @@ export class ExecutionService {
     if (!held()) return lapsed(open);
     const completed = await appendJournalEvent(episodeDir, {
       type: "stage-completed", actor: "runtime", episode: ref,
-      data: { stageId, leaseId, attemptNumber, outputs: relative, digests, ...(lockedTake ? { selected: false } : {}), ...(left.length > 0 ? { left: pathsOf(left) } : {}) },
+      data: { stageId, leaseId, attemptNumber, outputs: relative, digests, ...(lockedTake || undecided ? { selected: false } : {}), ...(left.length > 0 ? { left: pathsOf(left) } : {}) },
     });
     // The `stage-leased` append is checked and rolled back; this one is
     // checked and surfaced. Both are dropped writes; only the first can be
@@ -1918,25 +1986,27 @@ export class ExecutionService {
     // awaiting_review because that is what the caller needs.
     const needsReview = stage.definition.gates.review !== "none";
 
-    if (lockedTake) {
+    if (lockedTake || undecided) {
       return ok(await this.keepBesideLockedTake(
         episodeDir, ref, stage, sm, instance, lockedTake, digests,
-        { stageId, outputs: relative, attemptNumber, leaseId, startedAt },
+        { stageId, outputs: relative, attemptNumber, leaseId, startedAt, kept, origin: by.origin },
       ));
     }
 
     // The candidate is the take now. Files only the displaced take had are
     // removed, so a directory output does not keep frames nobody selected;
     // that take's own copy under `attempts/` keeps them. Best-effort: the
-    // completion is already recorded, and a leftover file is reported by
-    // nothing worse than its presence.
+    // completion is already recorded, and one that stays is said.
+    let stuck: Stuck[] = [];
     if (current?.outputs) {
       try {
-        await removeDisplaced(episodeDir, digests.map((d) => d.path), current.paths);
-      } catch (e) {
-        this.options.log?.(`files of the displaced take of "${stageId}" could not be removed: ${e instanceof Error ? e.message : String(e)}`);
+        const removed = await removeDisplaced(episodeDir, digests.map((d) => d.path), current.paths, { ...by, known: [current.outputs], kept });
+        stuck = removed.stuck;
+      } catch (error) {
+        stuck = going.map((file) => ({ path: file, error }));
       }
     }
+    const stayed = stuck.map(({ path: file, error }) => `${file}, of attempt ${current?.attemptNumber}, is still there: it could not be removed (${whyNot(episodeDir, error)})`);
 
     // avg-2n7 deleted the loop that used to write this, so nothing told an
     // operator a stage was waiting for them (avg-qr4.3 notes, point 1).
@@ -1993,6 +2063,8 @@ export class ExecutionService {
     // one thing that tells a first completion (nothing to be stale about yet)
     // apart from a stage that ran again after being accepted (everything
     // downstream of it now rests on artifacts nobody has looked at since).
+    // Any of them, of whoever it is in a shared channel: what was built on it, here
+    // or on another copy, is to be looked at again either way.
     // Best-effort and outside the lease: unlike the request above, nothing
     // here governs whether THIS stage counts as accepted.
     const hadApproval = events.value.some(
@@ -2022,7 +2094,8 @@ export class ExecutionService {
       status: needsReview ? "awaiting_review" : "completed",
       outputs: relative, attemptNumber, leaseId,
       durationMs: Date.now() - startedAt,
-      ...(base || left.length > 0 ? { reason: [base, requestNote, left.length > 0 ? leftAsTheyWere(left) : undefined].filter(Boolean).join("; ") } : {}),
+      ...(base || left.length > 0 || kept.length > 0 || stayed.length > 0
+        ? { reason: [base, requestNote, left.length > 0 ? leftAsTheyWere(left) : undefined, saidKept(kept), ...stayed].filter(Boolean).join("; ") } : {}),
     });
   }
 
@@ -2140,7 +2213,7 @@ export class ExecutionService {
       if (!events.ok) return { answer: events };
       // The spec sent back, where the pipeline has no way to say it is finished: its files say whether it is.
       const asSentBack = async () => {
-        const { paths, attempts } = specUnderReview(events.value, sentBack!, { unit: episodeSlug(ref), key: this.options.operatorKey ?? null, now: this.now() });
+        const { paths, attempts } = specUnderReview(events.value, sentBack!, { unit: episodeSlug(ref), people: this.people(ref), now: this.now() });
         const verdict = await this.options.stageEvidence?.stages({ ref, episodeDir, operatorKey: this.options.operatorKey ?? null }).then((all) => all[stageId], () => undefined);
         if (verdict && verdict.state !== "completed") return { answer: blocked(`"${stageId}" is not finished, so there is nothing to review: ${verdict.reason}`, "unfinished") };
         bySpec = true;
@@ -2157,11 +2230,11 @@ export class ExecutionService {
         if (verdict?.state !== "completed") {
           return { answer: blocked(`"${stageId}" is not finished, so there is nothing to review: ${verdict?.reason ?? "the episode's files say nothing about it"}`, "unfinished") };
         }
-        return { events: events.value, instance: { attempts: this.attemptsIn(events.value, stageIds, stageId), outputArtifacts: ownFiles } };
+        return { events: events.value, instance: { attempts: this.attemptsIn(events.value, stageIds, stageId, ref), outputArtifacts: ownFiles } };
       }
       let derived;
       try {
-        derived = deriveExecutionState(events.value, stageIds, this.now());
+        derived = deriveExecutionState(events.value, stageIds, this.now(), this.whose(ref));
       } catch (e) {
         if (always) return asSentBack();
         return { answer: err({ code: "REPLAY_INVALID", message: `Journal and pipeline disagree: ${e instanceof Error ? e.message : String(e)}` }) };
@@ -2204,7 +2277,7 @@ export class ExecutionService {
       // stands on (avg-qr4.6). A completion from before candidates were kept
       // has only the paths it reported.
       const selected = deriveTakes(fresh.events, stageIds, {
-        key: this.options.operatorKey ?? null, episode: episodeSlug(ref),
+        people: this.people(ref), episode: episodeSlug(ref),
       }).get(stageId)!.selected;
       const reviewed = selected?.outputs && !ownFiles && !bySpec ? selected.paths : instance.outputArtifacts;
       const attemptNumber = attemptDecided(selected, instance.attempts);
@@ -2271,7 +2344,7 @@ export class ExecutionService {
           actor: "runtime",
           // A person's decision on the spec, of either kind, is dated after every one before it,
           // also on a clock put back since: they are told by when they were signed (ADR-0107).
-          ...(stageId === SPEC_STAGE && origin === "human" && decision !== "requested" ? { at: decisionTime(fresh.events) } : {}),
+          ...(stageId === SPEC_STAGE && origin === "human" && decision !== "requested" ? { at: decisionTime(fresh.events, undefined, this.people(ref)) } : {}),
           binding: { planHash: planHashOf(stage?.definition ?? { id: stageId }), outputs },
           // Signed with the decision (avg-qr4.3 final review), so the receipt
           // cannot be carried into a sibling episode that shares its plan.
@@ -2323,6 +2396,11 @@ export class ExecutionService {
     });
   }
 
+  /** `whoseInPlace` for an answer, which is given all the same where the files cannot be read. */
+  private async whoseInPlace(...asked: Parameters<typeof whoseInPlace>): Promise<string> {
+    return whoseInPlace(...asked).catch(() => "which take's files are in place could not be read");
+  }
+
   /**
    * Finish a completion whose candidate does not become the take, because the
    * operator selected one (avg-qr4.6).
@@ -2332,29 +2410,37 @@ export class ExecutionService {
    * nothing can read the canonical paths in between and nothing can select
    * in between. No review request is written: the take did not change, and a
    * request would bury the decision that stands on it.
+   *
+   * With no locked take, a person chose one and this program cannot tell which
+   * (takes.mjs `undecided`): none is put in place.
    */
   private async keepBesideLockedTake(
     episodeDir: string, ref: EpisodeRef, stage: ResolvedStage, sm: StageStateMachine,
-    instance: EngineStageInstance, lockedTake: { attemptNumber: number; outputs: ArtifactHash[] | null },
+    instance: EngineStageInstance, lockedTake: { attemptNumber: number; outputs: ArtifactHash[] | null } | null,
     digests: ArtifactHash[],
-    done: { stageId: string; outputs: string[]; attemptNumber: number; leaseId: string; startedAt: number },
+    done: { stageId: string; outputs: string[]; attemptNumber: number; leaseId: string; startedAt: number; kept: KeptEdit[]; origin: "human" | "agent" },
   ): Promise<StageOutcome> {
     const { stageId } = done;
     const notes = [
       `"${stageId}" attempt ${done.attemptNumber} was kept as a candidate; ` +
-      `the operator's take, attempt ${lockedTake.attemptNumber}, stays selected`,
+      (lockedTake ? `the operator's take, attempt ${lockedTake.attemptNumber}, stays selected` : `${UNDECIDED}. Until then the files there are this attempt's`),
     ];
-    try {
+    const kept = [...done.kept];
+    const whereItStands = async () => (lockedTake
+      ? `now ${await this.whoseInPlace(episodeDir, { ...lockedTake, outputs: lockedTake.outputs! }, { attemptNumber: done.attemptNumber, outputs: digests })}` : "");
+    if (lockedTake) try {
       const bad = await verifyCandidate(episodeDir, stageId, lockedTake.attemptNumber, lockedTake.outputs!);
       if (bad) {
-        notes.push(`its files could not be put back: ${bad}`);
+        notes.push(`its files could not be put back: ${bad}`, await whereItStands());
       } else {
-        const left = await materialize(episodeDir, stageId, lockedTake.attemptNumber, lockedTake.outputs!, digests.map((d) => d.path));
+        const left = await materialize(episodeDir, stageId, lockedTake.attemptNumber, lockedTake.outputs!, digests.map((d) => d.path),
+          { ref, origin: done.origin, known: [lockedTake.outputs!, digests], kept });
         if (left.length > 0) notes.push(leftAsTheyWere(left));
       }
     } catch (e) {
-      notes.push(`its files could not be put back: ${e instanceof Error ? e.message : String(e)}`);
+      notes.push(`its files could not be put back: ${whyNotInPlace(episodeDir, e)}`, await whereItStands());
     }
+    if (kept.length > 0) notes.push(saidKept(kept));
 
     await sm.complete(instance);
 
@@ -2425,7 +2511,7 @@ export class ExecutionService {
         const stageIds = resolved.value.stages.map((s) => s.definition.id);
         let derived;
         try {
-          derived = deriveExecutionState(events.value, stageIds, this.now());
+          derived = deriveExecutionState(events.value, stageIds, this.now(), this.whose(ref));
         } catch (e) {
           return err({ code: "REPLAY_INVALID", message: `Journal and pipeline disagree: ${e instanceof Error ? e.message : String(e)}` });
         }
@@ -2436,7 +2522,7 @@ export class ExecutionService {
         }
 
         const takes = deriveTakes(events.value, stageIds, {
-          key: this.options.operatorKey ?? null, episode: episodeSlug(ref),
+          people: this.people(ref), episode: episodeSlug(ref),
         }).get(stageId)!;
         const current = takes.selected;
         const currentNumber = current?.attemptNumber ?? null;
@@ -2455,6 +2541,7 @@ export class ExecutionService {
             `or it completed before candidates were kept`,
           );
         }
+        if (takes.undecided && origin !== "human") return blocked(UNDECIDED, "operator");
         const same = currentNumber === candidate.attemptNumber;
         if (current?.locked && origin !== "human" && !same) {
           return blocked(`the operator selected attempt ${currentNumber} of "${stageId}"; only the operator can change it`);
@@ -2468,14 +2555,19 @@ export class ExecutionService {
         if (bad) return blocked(`attempt ${candidate.attemptNumber} of "${stageId}" cannot be selected: ${bad}`);
 
         const displaced = !same && current?.outputs ? current.paths : [];
+        // Whose files are there, and which take the record still has: nothing was written in it.
+        const whereItStands = async () =>
+          `Now ${await this.whoseInPlace(episodeDir, { attemptNumber: candidate.attemptNumber, outputs: chosen }, current)}; the selected take is still ${describe(currentNumber)}`;
+        const kept: KeptEdit[] = [];
+        const by: Replacing = { ref, origin, known: [chosen, ...(current?.outputs ? [current.outputs] : [])], kept };
         let left: Left[];
         try {
-          const others = await materialize(episodeDir, stageId, candidate.attemptNumber, chosen, displaced);
+          const others = await materialize(episodeDir, stageId, candidate.attemptNumber, chosen, displaced, by);
           left = [...foreign, ...others.filter((file) => !pathsOf(foreign).includes(file.path))];
         } catch (e) {
           return blocked(
             `attempt ${candidate.attemptNumber} of "${stageId}" could not be put in place: ` +
-            `${e instanceof Error ? e.message : String(e)}; select it again to finish`,
+            `${whyNotInPlace(episodeDir, e)}${kept.length > 0 ? `; ${saidKept(kept)}` : ""}. ${await whereItStands()}`,
           );
         }
         const paths = chosen.map((o) => o.path);
@@ -2487,7 +2579,7 @@ export class ExecutionService {
           return ok({
             stageId, status: "selected", outputs: paths, attemptNumber: candidate.attemptNumber,
             durationMs: Date.now() - startedAt,
-            reason: `attempt ${candidate.attemptNumber} of "${stageId}" was already selected; its files are in place${left.length > 0 ? `; ${leftAsTheyWere(left)}` : ""}`,
+            reason: `attempt ${candidate.attemptNumber} of "${stageId}" was already selected; its files are in place${left.length > 0 ? `; ${leftAsTheyWere(left)}` : ""}${kept.length > 0 ? `; ${saidKept(kept)}` : ""}`,
           });
         }
 
@@ -2504,13 +2596,13 @@ export class ExecutionService {
           let note = "";
           if (!same) {
             if (current?.outputs && !(await verifyCandidate(episodeDir, stageId, current.attemptNumber, current.outputs))) {
-              await materialize(episodeDir, stageId, current.attemptNumber, current.outputs, paths)
+              await materialize(episodeDir, stageId, current.attemptNumber, current.outputs, paths, by)
                 .catch(() => { note = "; the previous take's files could not be put back"; });
             } else {
               note = "; the previous take has no kept copy to put back, so the files now differ from the record";
             }
           }
-          return blocked(`the selection of attempt ${candidate.attemptNumber} for "${stageId}" could not be written to the journal${note}`);
+          return blocked(`the selection of attempt ${candidate.attemptNumber} for "${stageId}" could not be written to the journal${note}${kept.length > 0 ? `; ${saidKept(kept)}` : ""}. ${await whereItStands()}`);
         }
         changed = !same;
 
@@ -2542,7 +2634,8 @@ export class ExecutionService {
         return ok({
           stageId, status: "selected", outputs: paths, attemptNumber: candidate.attemptNumber,
           durationMs: Date.now() - startedAt,
-          ...(requestNote || left.length > 0 ? { reason: [requestNote, left.length > 0 ? leftAsTheyWere(left) : undefined].filter(Boolean).join("; ") } : {}),
+          ...(requestNote || left.length > 0 || kept.length > 0
+            ? { reason: [requestNote, left.length > 0 ? leftAsTheyWere(left) : undefined, saidKept(kept)].filter(Boolean).join("; ") } : {}),
         });
       })();
     } finally {
@@ -2569,7 +2662,7 @@ export class ExecutionService {
     if (!events.ok) return events;
 
     const takes = deriveTakes(events.value, resolved.value.stages.map((s) => s.definition.id), {
-      key: this.options.operatorKey ?? null, episode: episodeSlug(ref),
+      people: this.people(ref), episode: episodeSlug(ref),
     });
     const stageIds = resolved.value.stages.map((s) => s.definition.id);
     const stages: StageTakesReport[] = [];
@@ -2581,7 +2674,7 @@ export class ExecutionService {
       // for a take from before candidates were kept, from its files hashed now.
       let reviewOf: string | null = null;
       if (selected && stage.definition.gates.review !== "none") {
-        const attemptNumber = selected.attemptNumber ?? attemptDecided(null, this.attemptsIn(events.value, stageIds, stage.definition.id));
+        const attemptNumber = selected.attemptNumber ?? attemptDecided(null, this.attemptsIn(events.value, stageIds, stage.definition.id, ref));
         if (selected.outputs) {
           reviewOf = await reviewOfNow(episodeDir, { attemptNumber, outputs: selected.outputs }, drift);
         } else {
@@ -2595,6 +2688,7 @@ export class ExecutionService {
           ? {
             attemptNumber: selected.attemptNumber, origin: selected.origin, locked: selected.locked,
             at: selected.at, paths: selected.paths, verified: selected.verified, legacy: selected.outputs === null,
+            ...(selected.who ? { who: selected.who } : {}),
           }
           : null,
         candidates: entry.candidates.map((c) => ({
@@ -2798,7 +2892,7 @@ export class ExecutionService {
     const stageIds = resolved.value.stages.map((s) => s.definition.id);
     let derived;
     try {
-      derived = deriveExecutionState(events.value, stageIds, this.now());
+      derived = deriveExecutionState(events.value, stageIds, this.now(), this.whose(ref));
     } catch (e) {
       return err({
         code: "REPLAY_INVALID",

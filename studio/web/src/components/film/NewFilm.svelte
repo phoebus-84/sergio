@@ -78,6 +78,8 @@
       unstyled = styleNotApplied?.message ?? null;
     } catch (cause) {
       error = cause instanceof FilmApiError ? cause.message : String(cause);
+      // It may have been made all the same: what the library has is shown.
+      await library.reload();
     } finally {
       busy = false;
     }

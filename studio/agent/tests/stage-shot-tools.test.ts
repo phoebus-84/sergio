@@ -76,7 +76,7 @@ describe("pva_stage_shot", () => {
   let tool: Tool;
   const saved = { library: process.env.AVG_LIBRARY_ROOT, blender: process.env.BLENDER_BIN, ffmpeg: process.env.FFMPEG_PATH };
 
-  beforeEach(() => {
+  beforeEach(async () => {
     root = mkdtempSync(join(tmpdir(), "pva-stage-shot-"));
     dir = join(root, REF.channel, "series", REF.series, "episodes", REF.episode);
     mkdirSync(join(dir, "assets", "models"), { recursive: true });
@@ -95,7 +95,7 @@ describe("pva_stage_shot", () => {
     writeFileSync(join(released, "form.json"), JSON.stringify({ version: 1, entry: "rig.glb", clips: [{ name: "walking", file: "clips/walking.glb" }, { name: "wave", file: "clips/wave.glb" }] }));
     updateCharacter(root, [REF.channel], "guide", { form: { id: "rig", medium: "rig-3d", can: { actions: ["walking", "wave"] } } });
     releaseForm(root, [REF.channel], "guide", { form: "rig", release: "v1", entry: "rig.glb" });
-    castRole(root, { channel: REF.channel, series: REF.series }, { role: "host", character: "guide" });
+    await castRole(root, { channel: REF.channel, series: REF.series }, { role: "host", character: "guide" });
     for (const [name, body] of [["blender.mjs", FAKE_BLENDER], ["ffmpeg.mjs", FAKE_FFMPEG]] as const) {
       writeFileSync(join(root, name), body);
       chmodSync(join(root, name), 0o755);
@@ -124,6 +124,16 @@ describe("pva_stage_shot", () => {
   it("is one tool, and says it is local and free", () => {
     expect(tool.name).toBe("pva_stage_shot");
     expect(tool.description).toContain("Local (Blender and FFmpeg), free");
+  });
+
+  it("stages a film's role in a shot of a scene that does not cast it, and says whose cast it is of (issue 429)", async () => {
+    mkdirSync(join(root, "sample-film", "scenes", "010-shore", "shots", "0100"), { recursive: true });
+    writeFileSync(join(root, "sample-film", "film.yaml"), "title: A film\n");
+    await castRole(root, { film: "sample-film" }, { role: "host", character: `${REF.channel}/guide` });
+    const result = await tool.execute("call", { channel: "sample-film", series: "010-shore", episode: "0100", shotId: "meeting", players: [{ role: "host", does: [{ clip: "wave" }] }] }, undefined, undefined);
+    expect(result.content[0]!.text).toContain(`host (the role host, of the film's cast (sample-film): ${REF.channel}/guide as "rig" v1)`);
+    const kept = JSON.parse(readFileSync(join(root, "sample-film/scenes/010-shore/shots/0100/assets/video/meeting.provenance.json"), "utf8"));
+    expect(kept.staged[0].cast).toMatchObject({ role: "host", castIn: "sample-film" });
   });
 
   it("stages a role of the cast and a rig of the episode on a set, and says what each did", async () => {

@@ -55,6 +55,7 @@ import type { WorkspaceWatcher } from "./watcher.js";
 import type { EpisodeRef } from "../runtime/client.js";
 import { makeExecutionService, DEFAULT_PIPELINE } from "../runtime/service.js";
 import type { ExecutionService, StageReviewReport } from "@studio/runtime";
+import { peopleOf } from "@studio/contracts/src/people.mjs";
 import { readReviewRecords, type UnitReviewRecord } from "../runtime/reviews.js";
 
 /** How long after a unit's journal last changed the interval keeps reading it. */
@@ -150,7 +151,7 @@ export class EventPublisher {
     this.operatorKey = options.operatorKey;
     this.readStatus = options.readStatus
       ?? ((ref, pipeline) => makeExecutionService(() => {}, this.libraryRoot, this.operatorKey).status(ref, pipeline));
-    this.readReviews = options.readReviews ?? ((ref) => readReviewRecords(this.libraryRoot, ref));
+    this.readReviews = options.readReviews ?? ((ref) => readReviewRecords(this.libraryRoot, ref, peopleOf(this.libraryRoot, ref.channel, { key: this.operatorKey })));
   }
 
   /** Start polling and watch for events. */
@@ -368,7 +369,7 @@ export class EventPublisher {
       if (record.decision === "requested") {
         this.bus.publish(createEvent("pipeline", "review.requested", { ...common, ...said }, target.episode));
       } else {
-        this.bus.publish(createEvent("pipeline", "review.answered", { ...common, decision: record.decision, ...said }, target.episode));
+        this.bus.publish(createEvent("pipeline", "review.answered", { ...common, decision: record.decision, ...said, ...(record.who ? { who: record.who } : {}) }, target.episode));
       }
     }
   }

@@ -51,14 +51,14 @@ async function gateway() {
 }
 
 describe("making a film's units", () => {
-  it("answers a film made with no style, and the same film asked again, as FilmCreated says", async () => {
-    const { answer } = await gateway();
+  it("answers a film made with no style as FilmCreated says, and refuses the same film asked again", async () => {
+    const { answer, app } = await gateway();
     const made = await answer("POST /api/films", "/api/films", { slug: "tide", title: "Tide", format: { id: "tiny-24", width: 160, height: 90, fps: 24 } }, 201);
-    expect(made).toMatchObject({ level: "film", ref: { channel: "tide", series: "_", episode: "_" }, existingFiles: [], style: null });
+    expect(made).toMatchObject({ level: "film", ref: { channel: "tide", series: "_", episode: "_" }, path: "tide", existingFiles: [], style: null });
     expect(made.createdFiles).toContain(join("tide", "film.yaml"));
-    const again = await answer("POST /api/films", "/api/films", { slug: "tide", title: "Tide", format: { id: "tiny-24", width: 160, height: 90, fps: 24 } }, 201);
-    expect(again).toMatchObject({ createdFiles: [], style: null });
-    expect(again.existingFiles).toContain(join("tide", "film.yaml"));
+    const again = await app.inject({ method: "POST", url: "/api/films", payload: { slug: "tide", title: "Tide" } });
+    expect([again.statusCode, validateFilmUnits("FilmRefusal", again.json())], again.body).toEqual([409, []]);
+    expect(again.json()).toMatchObject({ error: "name-taken", details: { takenBy: "film", unit: "tide" } });
   });
 
   it("answers a film made in a style, with the style applied, as FilmCreated says", async () => {
@@ -71,7 +71,7 @@ describe("making a film's units", () => {
     const { answer } = await gateway();
     await answer("POST /api/films", "/api/films", { slug: "tide", title: "Tide", format: { id: "tiny-24", width: 160, height: 90, fps: 24 } }, 201);
     const scene = await answer("POST /api/films/:film/scenes", "/api/films/tide/scenes", { slug: "010-shore", title: "The shore", sequence: "dusk" }, 201);
-    expect(scene).toMatchObject({ level: "scene", ref: { channel: "tide", series: "010-shore", episode: "_" } });
+    expect(scene).toMatchObject({ level: "scene", path: join("tide", "scenes", "010-shore"), ref: { channel: "tide", series: "010-shore", episode: "_" } });
     const shot = await answer("POST /api/films/:film/scenes/:scene/shots", "/api/films/tide/scenes/010-shore/shots", { slug: "010-sky", title: "The sky", source: "generated" }, 201);
     expect(shot).toMatchObject({ level: "shot", ref: { channel: "tide", series: "010-shore", episode: "010-sky" } });
   });

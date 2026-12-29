@@ -113,7 +113,46 @@ that render still is what the shot would give. A section had neither.
    no tool of the agent's. None of these folders is written through a link: a
    render, a layout sheet or a section whose own is one is refused, and says
    which, before anything is drawn and before a machine is paid for. A section
-   does not read the render's through one either.
+   does not read the render's through one either. The folders are looked at again
+   once it is drawn: when one became a link meanwhile, what was drawn is not put in
+   place, and the refusal names it. No route moves a link to one of them, or on
+   the way to one, whatever it leads to. The agent does not make a unit that has
+   one, by whatever moves, nor put a file where the folders are, by itself or in a
+   folder it moves there; a person may do both, but for bringing in a unit whose link is
+   at one of the ten themselves, which is refused to anyone, as for every record; and a
+   unit so kept is not rendered until the link, or the file, is gone. The pieces of a
+   cut are not held so: its render looks for a link itself (ADR-0116).
+   A link is taken away on the disk: the application does not take away every one.
+   **What was there before these folders were kept is not believed.** The first
+   render, layout sheet or section made in an episode's folder by an engine that
+   keeps them empties the ten, and `.cut/sections/`, and then leaves a mark in the
+   episode's `.locks/`, `render-cache.json`, which says by which guard: a later
+   guard asks for one more emptying. It is done under a lock of the library, so
+   once, whoever asks at the same time; before a machine is paid for; through no
+   link; and up to a number of files and of seconds. What could not all be taken
+   away leaves no mark, is said, and nothing is drawn: the next goes on from there.
+   **Nor is a mark left while one of the eleven, a name on the way to one, or
+   `.locks` is a link or a file**: what is behind it was not taken away. The render,
+   the sheet or the section is refused, whichever of the folders it would use,
+   and names the one (`ENGINE_FOLDER`). A person then takes the link, or the file,
+   away on the disk, and asks again; the episode has no mark yet, so a folder put
+   back in its place is emptied with the others. An estimate for a rented machine
+   is refused for the same folders. **To keep an episode on another disk, link
+   the episode or a level above it, not a folder within it.**
+   Reading takes nothing away: with no mark, no section's record is believed, by
+   the answers (`stale`, for `record`: what its file was made from is not known)
+   nor by the freeing of space, which then leaves its file and names it, asked at the
+   episode or at its series or its channel: each episode is told by its own. A mark
+   that is a link, a folder, or cannot be read is none. It is in the folder of the
+   episode and goes where that goes: moved, renamed or set aside, it keeps it. An
+   episode made by this engine has none until its first render, which finds nothing
+   to take away.
+   **The agent's own editor is kept off them too**, in the harnesses the studio
+   starts and, for Pi and Claude, in a studio's folder: the episode's `.locks/`,
+   the folders of what is kept, and `.cut/sections/`. For Pi it is the guard of
+   Sergio's extension; for Claude, permission rules; for Codex, a permission profile
+   under which its commands only read them, its shell's included, with all of `.cut/`
+   ([ADR-0076](0076-the-gateway-drives-codex-over-its-app-server.md)).
 8. **It is drawn on this machine and costs no money.** It takes no host and no
    rented machine, whatever the library prefers for a render, and its tool says so
    where the library names another. A section on a rented machine is another
@@ -136,9 +175,11 @@ that render still is what the shot would give. A section had neither.
     they were last said, whether a render or a changed file did it.
 11. **They are counted in the unit's space, and a person may free them**
     (`sections`): each can be made again, for no money and for the time its render
-    takes; until then a cut that cites one has no picture for it. The space, and
-    the dry run of a freeing, say how many of them the episode's cut cites
-    (`citedByCut`), before anything goes. The records stay, some kilobytes each: by
+    takes. **Those the episode's cut cites stay**, since a clip has no picture for one
+    that went until it is rendered again: the space says how many they are
+    (`citedByCut`) and which (`cited`), and a freeing, its dry run too, which it left
+    (`kept`). A person has them go by asking for them as well (`citedSections`)
+    ([ADR-0116](0116-an-episode-has-a-cut.md)). The records stay, some kilobytes each: by
     them a section is `missing` because its file was freed, and is said to be.
     Files of sections that are gone go with the others. **Only a file whose bytes a
     record names goes**: one put there by hand, or written over since it was
@@ -181,11 +222,37 @@ that render still is what the shot would give. A section had neither.
   nor is a folder of the episode that holds it; the episode is still moved and
   deleted whole. To have its room back the folder is taken away on the disk, and
   what it held is made again.
+- The first render of each episode after the update that brings the mark draws it
+  again whole, once: time on this machine, and no money. Until its sections are
+  rendered again, what they were made from is not known.
+- What the mark does not tell: what an agent wrote on an older version with its own
+  editor or a shell, not through the engine's doors; a library opened by an older
+  version after it was marked, which is taken as marked when it comes back; and a
+  layout sheet or an episode that was already rendered, whose approval stands.
+- A person's shell, and the agent's under Pi and Claude, are held by none of this.
+  Nor is Codex's editor when a person starts it in a studio's folder by themselves.
+- The mark is of the episode, and not of each folder. In an episode that has one,
+  a folder that was a link and is put back is believed, whatever was written in it
+  meanwhile where it was.
+- The folders are looked at again just before the mark is written, which leaves
+  less time for one to be replaced, and still some. Who can write the disk at that
+  moment can write the mark itself.
+- An episode with no mark yet is refused where its render went on before: a render
+  of the whole where `.cache/remotion-sections` or a folder in it, `.cut`,
+  `.cut/sections` or `.locks` is a link, and its sections where
+  `.cache/remotion`, a folder in it, or `.locks` is.
+- The two looks tell that a folder became a link, and do not keep one from
+  becoming it between them.
+- Where each of the five folders is a link, each is asked of the disk at every look
+  at the library: some fifteen questions for the unit, where one with no link has
+  two.
 - An episode whose `.cache` or `.cache/remotion` was made a link, to keep it on
   another disk, is not rendered until the link is taken away.
-- Until the engine reads an episode's cut, `citedByCut` is null, which says that
-  it is not known; an episode has no cut before that. One function counts them
-  (`citedByCut` in the contracts' `unit-space.mjs`), and nothing else changes.
+- Which sections an episode's cut cites is read from the cut
+  ([ADR-0116](0116-an-episode-has-a-cut.md)) by one function (the contracts'
+  `cited-by-cut.mjs`), for the space and for the list of the sections. Of a cut
+  that is there and cannot be read, `citedByCut` is null: it is not known, and
+  each of the episode's sections is kept as if it were cited.
 - The sections have a cache of their own beside the render's. Pieces drawn apart
   count their time otherwise; the episode's render evens them as it joins them
   (ADR-0034's amendment), so the two caches can become one, and the sections'

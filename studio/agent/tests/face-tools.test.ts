@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EXPRESSIONS } from "@av/face";
 import { FACE_EXPRESSIONS, validateFaceTimeline } from "@studio/contracts/src/face-timeline.mjs";
+import { castRole, createCharacter, releaseForm, updateCharacter } from "@studio/cast";
 import { registerFaceTools } from "../src/face-tools.js";
 
 const REF = { channel: "sample-channel", series: "sample-series", episode: "ep" };
@@ -215,6 +216,22 @@ describe("pva_make_face", () => {
     expect(readdirSync(join(dir, "artifacts", "face")).sort()).toEqual(["guide", "guide-2"]);
     const plain = await make({ rigPath: "assets/models/blank.glb" });
     expect(plain.content[0]!.text).toMatch(/placed by a toy's proportions/);
+  });
+
+  it("says of a film's role whose cast it is of, and keeps it with the sheet (issue 429)", async () => {
+    mkdirSync(join(root, "sample-film", "scenes", "010-shore", "shots", "0100"), { recursive: true });
+    writeFileSync(join(root, "sample-film", "film.yaml"), "title: A film\n");
+    createCharacter(root, ["sample-film"], { id: "keeper", name: "The Keeper" });
+    const released = join(root, "sample-film", "characters", "keeper", "forms", "rig", "v1");
+    mkdirSync(released, { recursive: true });
+    writeFileSync(join(released, "rig.glb"), "the rig, a face painted on it");
+    updateCharacter(root, ["sample-film"], "keeper", { form: { id: "rig", medium: "rig-3d" } });
+    releaseForm(root, ["sample-film"], "keeper", { form: "rig", release: "v1", entry: "rig.glb" });
+    await castRole(root, { film: "sample-film" }, { role: "host", character: "keeper" });
+    const result = await make({ channel: "sample-film", series: "010-shore", episode: "0100", role: "host" });
+    expect(result.content[0]!.text).toContain('the role host, of the film\'s cast (sample-film): keeper as "rig" v1');
+    const sheet = JSON.parse(readFileSync(join(root, "sample-film/scenes/010-shore/shots/0100/artifacts/face/host/sheet.json"), "utf8"));
+    expect(sheet.cast).toMatchObject({ role: "host", castIn: "sample-film" });
   });
 
   it("says what Blender found wrong", async () => {

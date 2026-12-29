@@ -1132,6 +1132,16 @@ do by hand at any point:
   put back. With `agent: {mode: free}` in the film's `settings.yaml`
   ([the two modes](#the-agent-s-mode)) nothing is held: every change is
   recorded with what it touched.
+- **A cut is yours to take away.** The agent deletes and moves no `cut.json`
+  that has a record or a history. When you do, the unit says so, and the next
+  cut goes on from the revision that was reached, with the one you took away a
+  step back. One that is gone and that nobody took away by the studio, with
+  something you locked in it, is held like a change against a lock.
+- **A render's line in the journal** that could not be written waits in the
+  unit's `.cache/media/cut-journal/`, and the next render writes it. If the log names an
+  `output/<render>.journal-pending.json`, an earlier engine left it: it is not
+  read, `output/<render>.report.json` says which render it was, and you can
+  remove it.
 - **Rendering:** `pva_render_cut` renders a unit with FFmpeg, first
   rendering whatever under it is out of date and nothing that is not: a
   change to one shot costs that shot and the joins above it. `preview` is
@@ -1141,6 +1151,13 @@ do by hand at any point:
   process — the agent's `pva_render_cut`, a stage, the browser — and the
   refusal says what is being rendered. A render that finishes after its cut
   was edited and rendered again does not take the newer render's place.
+- **An episode has a cut too.** The tools of the cut take a series' episode,
+  by `channel`, `series` and `episode` in place of `film`, `scene` and
+  `shot`: the same edits, locks, history, checks and render
+  ([ADR-0116](adr/0116-an-episode-has-a-cut.md)). It is not assembled yet
+  (`pva_assemble_cut` says so), so it is laid by operations; it renders to
+  `output/cut/`, and the episode's deliverable stays the one its pipeline
+  renders.
 - **Who decides:** each level's `pipeline.yaml` names its pipeline and the
   one the levels under it run, from a person at every step to only a final
   review. See [the film families](pipelines.md#the-film-families).
@@ -1175,11 +1192,14 @@ then `character-forms`. What it does:
   (`forms/<form>/<release>/` by default) with the hash of its entry file and
   of its whole tree, what made it and its licence. A release is never
   edited; a change is a new release.
-- **Casting:** `pva_cast` writes a series' or a film's `cast.yaml`: each
-  role's character, the form it wears there and the release it is pinned to.
+- **Casting:** `pva_cast` writes the `cast.yaml` of a series, a film or a
+  film's scene: each role's character, the form it wears there and the release
+  it is pinned to. A scene has the film's roles, and its own in the place of
+  the film's of the same name.
   Another owner's character is named `owner/id` and read where it lives. With
   `asks` it checks what a script wants of each role against what its form
-  can do; with `verify` it reads every pinned file again.
+  can do; with `verify` it reads every pinned file again. What it replaces is
+  kept in the history. A person casts too, from an application (ADR-0129).
 - **What is there:** `pva_characters` lists an owner's characters, or shows
   one in full and verifies its released files.
 
@@ -2403,13 +2423,28 @@ the operator key file, so treat that file the way you would treat a password.
   downgrade an unauthenticated gateway caller gets. `vpr reject` of a stage
   under human review is refused (`reasonCode: "operator"`), records nothing
   and exits non-zero (#210): a rejection is not a request to approve.
-- **Rotation:** stop the gateway, delete the key file, start the gateway
-  again, and paste the new key into the studio. This is not a maintenance
-  no-op: every existing signed human decision on every episode now reads
-  `does not verify` and must be re-granted. That is intended — the whole
-  point of signing is that deleting the key is exactly as consequential as it
-  looks. (`unsigned` is a different reason: it is what pre-v2 legacy records,
-  written before approvals were signed, read under any key.)
+- **Another key:** `vpr person replace-key --library <path>` makes a new one and
+  carries over what you decided with the one before, in every channel and film,
+  and says how many decisions that was (ADR-0127); `--dry-run` says it and writes
+  nothing. Start the gateway again and paste the new key into the studio. The key
+  before stays beside the new one, as `.operator-key.replaced-<when>`. Asked
+  again, it replaces nothing and carries over what the key before signed since;
+  `--again` replaces it once more. What could not be read is said by its file and
+  line: mend it and ask again. An empty `.operator-key.replaced-…` says nothing;
+  move it away. With more than 10,000 decisions of yours in one channel nothing is
+  changed. What is carried over is all that the key
+  before shows: if somebody else had it, look at what was approved.
+- **A key that was deleted, or replaced by another program:** the gateway starts,
+  makes one where there is none, and says how many decisions do not count any
+  more, in its log and by `GET /api/person`: each reads `does not verify`, and a
+  stage approved waits again. If you still have the key before, `vpr person
+  replace-key --old-key-file <file> --library <path>` carries them over.
+  (`unsigned` is a different reason: it is what pre-v2 legacy records, written
+  before approvals were signed, read under any key.)
+- **Who you are:** `vpr person` says your public key, made from the operator key,
+  and `vpr person name <name>` what you are called. An operator key you typed
+  yourself gives none, nor does a gateway run by Bun before 1.4.5; the studio
+  works as before without it.
 - **The limit this does not close:** the key is a file, not a hardware
   secret. Anything running as your own user — a script, another agent, a
   compromised dependency — can read it and sign as you (avg-qr4.8 tracks

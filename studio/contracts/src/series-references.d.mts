@@ -1,5 +1,6 @@
 // Type declarations for golden-reference verification (avg-jao.6).
 
+import type { Judge } from "./people.mjs";
 import type { GateReview } from "./gate-review.mjs";
 import type { SeriesReference } from "./series-templates.mjs";
 
@@ -52,6 +53,8 @@ export declare function verifySeriesReference(input: {
   templateId: string;
   referenceId: string;
   key: string | null;
+  /** Whose the approval is (people.mjs); absent, `key` alone tells. */
+  people?: Judge;
   /** The descriptor's text, verified in place of the file when given. */
   descriptor?: string;
 }): ReferenceVerdict;

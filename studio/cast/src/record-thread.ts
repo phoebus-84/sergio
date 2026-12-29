@@ -10,23 +10,23 @@
 // ---------------------------------------------------------------------------
 
 import { parentPort } from "node:worker_threads";
-import { castFrom } from "./casting.js";
+import { castFrom, castText } from "./casting.js";
 import { characterFrom, type Problem } from "./characters.js";
 import { MergesTooMany, parseLinear } from "./linear-yaml.js";
-import { PROBLEMS_SAID, WRITTEN_MOST, type RecordAsked, type RecordSaid } from "./record-reader.js";
+import { PROBLEMS_SAID, WRITTEN_MOST, type CastToWrite, type CastWritten, type RecordAsked, type RecordSaid } from "./record-reader.js";
 import { writtenLength } from "./written-length.js";
 
 const cut = (text: string): string => (text.length > 500 ? `${text.slice(0, 500)}…` : text);
 const some = (problems: readonly Problem[]): Problem[] => problems.slice(0, PROBLEMS_SAID).map((problem) => ({ ...problem, path: cut(problem.path), message: cut(problem.message) }));
 
-function read({ kind, id, text }: RecordAsked): RecordSaid {
+function read({ kind, id, text, whole = false }: RecordAsked): RecordSaid {
   // Parsed here, and given to the tools' reading as it came out: what it is, or what the parser threw.
   let parsed: () => unknown;
   let written = 0;
   try {
     const doc = parseLinear(text);
     parsed = () => doc;
-    written = writtenLength(doc, "metadata");
+    written = writtenLength(doc, whole ? undefined : "metadata");
   } catch (error) {
     parsed = () => { throw error; };
     if (error instanceof MergesTooMany) written = Infinity;
@@ -36,7 +36,7 @@ function read({ kind, id, text }: RecordAsked): RecordSaid {
     const { cast, problems } = castFrom(() => text, parsed);
     if (!cast) return { kind, cast: null, problems: some(problems), written };
     const { metadata: _metadata, ...said } = cast;
-    return { kind, cast: said, problems: [], written };
+    return { kind, cast: whole ? cast : said, problems: [], written };
   }
   const { manifest, problems } = characterFrom("", id, () => text, parsed);
   if (!manifest || problems.length > 0) return { kind, manifest: null, problems: some(problems), written };
@@ -44,8 +44,13 @@ function read({ kind, id, text }: RecordAsked): RecordSaid {
   return { kind, manifest: said, problems: [], written };
 }
 
-parentPort?.on("message", (asked: RecordAsked) => {
+parentPort?.on("message", (asked: RecordAsked | CastToWrite) => {
   const began = performance.now();
+  if (asked.kind === "write") {
+    const said: CastWritten = { text: castText(asked.cast) };
+    parentPort!.postMessage({ said, took: performance.now() - began });
+    return;
+  }
   let said: RecordSaid;
   try {
     said = read(asked);

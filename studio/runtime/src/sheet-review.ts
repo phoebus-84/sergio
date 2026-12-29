@@ -16,6 +16,8 @@ import { load as parseYaml } from "js-yaml";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 import type { GateReview } from "@studio/contracts/src/gate-review.mjs";
+import { whoseDecision } from "@studio/contracts/src/by-key.mjs";
+import { peopleOf } from "@studio/contracts/src/people.mjs";
 import { signReceipt } from "@studio/contracts/src/receipt.mjs";
 import {
   buildSheetReview,
@@ -155,6 +157,7 @@ export function sheetReviewStatus(input: { libraryRoot: string; ref: EpisodeRef;
   const verdict = verifySheetReview({
     review,
     key,
+    people: peopleOf(input.libraryRoot, ref.channel, { key }),
     episode: `${ref.channel}/${ref.series}/${ref.episode}`,
     inputsHash: sheet.value.inputsHash,
     sheetHash: sheet.value.sheet.hash,
@@ -163,7 +166,7 @@ export function sheetReviewStatus(input: { libraryRoot: string; ref: EpisodeRef;
   });
   const by = (review as { at?: string } | null)?.at;
   const message = verdict.state === "approved" || verdict.state === "rejected"
-    ? `${verdict.state}${by ? ` at ${by}` : ""}${(review as { origin?: string }).origin === "policy" ? " by the agent's reading (sheet.approval: auto)" : verdict.verified === null ? " (signature not checked: no operator key)" : ""}; the render checks that the sheet still pictures the timeline`
+    ? `${verdict.state}${by ? ` at ${by}` : ""}${(review as { origin?: string }).origin === "policy" ? " by the agent's reading (sheet.approval: auto)" : verdict.verified === null ? " (signature not checked: no operator key)" : verdict.who?.name ? ` by ${verdict.who.name}` : verdict.verified === false ? `: a decision ${whoseDecision(verdict.who!)}, which holds until a person of this channel approves the sheet` : ""}; the render checks that the sheet still pictures the timeline`
     : `${verdict.state}: ${verdict.problem?.message ?? ""}`;
   return { ...verdict, message };
 }

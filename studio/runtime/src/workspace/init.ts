@@ -245,8 +245,8 @@ async function initWorkspace(
 
   const writeContractR = await opts.fs.writeText(contractPath, contractJson);
   if (!writeContractR.ok) {
-    // Best-effort cleanup: remove the directory we just created
-    await opts.fs.removeDir(wsPath);
+    // Best-effort cleanup: what was written here, and nothing somebody else put beside it since.
+    await opts.fs.takeBack(wsPath, new Map([[contractPath, contractJson]]));
     return err(internalError("Failed to write contract document", writeContractR.error));
   }
 
@@ -262,7 +262,7 @@ async function initWorkspace(
   const writeMetaR = await opts.fs.writeText(metaPath, metaJson);
   if (!writeMetaR.ok) {
     // Contract was written; try to clean up both.
-    await opts.fs.removeDir(wsPath);
+    await opts.fs.takeBack(wsPath, new Map([[contractPath, contractJson], [metaPath, metaJson]]));
     return err(internalError("Failed to write metadata file", writeMetaR.error));
   }
 

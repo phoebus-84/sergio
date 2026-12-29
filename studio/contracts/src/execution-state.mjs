@@ -27,6 +27,8 @@
 // replay.
 // ---------------------------------------------------------------------------
 
+import { leaseDecision } from "./by-key.mjs";
+
 /** Journal event types this module interprets. Everything else is ignored. */
 const EXECUTION_EVENTS = Object.freeze([
   "stage-leased", "stage-started", "stage-completed", "stage-failed", "stage-released", "attempt-recorded",
@@ -176,14 +178,16 @@ function statusBefore(instance, attempt) {
  * Replay a journal into per-stage execution state.
  *
  * `stageIds` are the stages the resolved pipeline declares. `now` is the clock
- * — passed in rather than read, so a replay is reproducible.
+ * — passed in rather than read, so a replay is reproducible. `people` tells
+ * whose a decision is (people.mjs), of the unit `episode`: in a shared channel a
+ * stage is taken for the agent only by a claim that is proven to be a person's.
  *
  * Fails closed rather than skipping: an event naming an undeclared stage, or
  * closing an attempt that was never opened, means the journal and the pipeline
  * disagree about reality, and guessing which is right is how file-existence
  * inference got into the codebase in the first place.
  */
-export function deriveExecutionState(events, stageIds, now = new Date()) {
+export function deriveExecutionState(events, stageIds, now = new Date(), { people = null, episode } = {}) {
   const state = new Map();
   for (const stageId of stageIds) {
     state.set(stageId, {
@@ -239,7 +243,7 @@ export function deriveExecutionState(events, stageIds, now = new Date()) {
         holder: data.holder,
         // The operator took it for the agent to perform (#216). Only when
         // the record says so: an attempt from an older lease is as it was.
-        ...(data.forAgent === true ? { forAgent: true } : {}),
+        ...(data.forAgent === true && (!people?.shared || people.standingOf(leaseDecision(data, episode)).permits) ? { forAgent: true } : {}),
       });
       continue;
     }

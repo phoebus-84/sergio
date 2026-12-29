@@ -9,10 +9,10 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { castRole, createCharacter, releaseForm, updateCharacter } from "@studio/cast";
+import { castRole, createCharacter, ownerDir, releaseForm, updateCharacter, type Owner } from "@studio/cast";
 import { registerRigShotTools } from "../src/rig-shot-tools.js";
 import { writeFace, writeTake } from "./fixtures/face-episode.js";
 
@@ -142,7 +142,7 @@ describe("pva_rig_shot", () => {
     let released: string;
 
     // A rig released as pva_release_model leaves one: its entry, its clips, and form.json to say which is which.
-    beforeEach(() => {
+    beforeEach(async () => {
       createCharacter(root, [REF.channel], { id: "guide", name: "The Guide" });
       released = join(root, REF.channel, "characters", "guide", "forms", "rig", "v1");
       mkdirSync(join(released, "clips"), { recursive: true });
@@ -151,7 +151,7 @@ describe("pva_rig_shot", () => {
       writeFileSync(join(released, "form.json"), JSON.stringify({ version: 1, entry: "rig.glb", clips: [{ name: "walking", file: "clips/walking.glb" }] }));
       updateCharacter(root, [REF.channel], "guide", { form: { id: "rig", medium: "rig-3d", can: { actions: ["walking"] } } });
       releaseForm(root, [REF.channel], "guide", { form: "rig", release: "v1", entry: "rig.glb" });
-      castRole(root, production, { role: "host", character: "guide" });
+      await castRole(root, production, { role: "host", character: "guide" });
     });
 
     const filmRole = (params: Record<string, unknown> = {}) => tool.execute("call", { ...REF, shotId: "host-walks", role: "host", ...params }, undefined, undefined);
@@ -182,12 +182,96 @@ describe("pva_rig_shot", () => {
       await expect(filmRole({ faces: "+x" })).rejects.toThrow("a released rig faces +z: leave `faces` out");
       // A character on paper, and one whose form is not a rig.
       createCharacter(root, [REF.channel], { id: "narrator", name: "The Narrator" });
-      castRole(root, production, { role: "voice", character: "narrator" });
+      await castRole(root, production, { role: "voice", character: "narrator" });
       await expect(filmRole({ role: "voice" })).rejects.toThrow('the role "voice" cannot be filmed: The Narrator has no form yet');
       // What was released was edited afterwards: it is not filmed.
       writeFileSync(join(released, "clips", "walking.glb"), "clip: another walk");
       await expect(filmRole({ clip: "walking" })).rejects.toThrow('the files of "rig" v1 are not what was released: the role "host" is not filmed from them');
       expect(existsSync(join(dir, "assets", "video"))).toBe(false);
+    });
+  });
+
+  // A film's shot: the scene's cast, then the film's (issue 429).
+  describe("a role cast in a film", () => {
+    const FILM = "sample-film";
+    const SCENE = { channel: FILM, series: "010-shore" };
+
+    /** A character of an owner, with a rig released once and one clip. */
+    const release = (owner: Owner, id: string, name: string) => {
+      createCharacter(root, owner, { id, name });
+      const folder = join(ownerDir(root, owner), "characters", id, "forms", "rig", "v1");
+      mkdirSync(join(folder, "clips"), { recursive: true });
+      writeFileSync(join(folder, "rig.glb"), `the rig of ${name}`);
+      writeFileSync(join(folder, "clips", "walking.glb"), "clip: a walk on the spot");
+      writeFileSync(join(folder, "form.json"), JSON.stringify({ version: 1, entry: "rig.glb", clips: [{ name: "walking", file: "clips/walking.glb" }] }));
+      updateCharacter(root, owner, id, { form: { id: "rig", medium: "rig-3d", can: { actions: ["walking"] } } });
+      releaseForm(root, owner, id, { form: "rig", release: "v1", entry: "rig.glb" });
+    };
+
+    beforeEach(async () => {
+      mkdirSync(join(root, FILM, "scenes", SCENE.series, "shots", "0100"), { recursive: true });
+      writeFileSync(join(root, FILM, "film.yaml"), "title: A film\n");
+      release([FILM], "keeper", "The Keeper");
+      await castRole(root, { film: FILM }, { role: "host", character: "keeper" });
+    });
+
+    const shoot = (params: Record<string, unknown> = {}) => tool.execute("call", { ...SCENE, episode: "0100", shotId: "host-walks", role: "host", clip: "walking", ...params }, undefined, undefined);
+    const kept = (...unit: string[]) => JSON.parse(readFileSync(join(root, FILM, ...unit, "assets", "video", "host-walks.provenance.json"), "utf8"));
+
+    it("is filmed in a shot of a scene that has no cast, and the answer says it is the film's", async () => {
+      expect((await shoot()).content[0]!.text).toContain('   the role host, of the film\'s cast (sample-film): keeper as "rig" v1, as released');
+      expect(kept("scenes", SCENE.series, "shots", "0100").cast).toMatchObject({ role: "host", character: "keeper", castIn: "sample-film" });
+    });
+
+    it("is the scene's when the scene casts it too, and the answer says so", async () => {
+      release([FILM, SCENE.series], "keeper", "The Keeper When Young");
+      await castRole(root, SCENE, { role: "host", character: "keeper" });
+      expect((await shoot()).content[0]!.text).toContain('   the role host, of the scene\'s cast (sample-film/010-shore): keeper as "rig" v1, as released');
+      expect(kept("scenes", SCENE.series, "shots", "0100")).toMatchObject({ cast: { castIn: "sample-film/010-shore" }, rig: `${FILM}/scenes/010-shore/characters/keeper/forms/rig/v1/rig.glb` });
+    });
+
+    it("keeps the film's character when the scene has another of that name and does not cast the role", async () => {
+      release([FILM, SCENE.series], "keeper", "Another Keeper");
+      await shoot();
+      expect(kept("scenes", SCENE.series, "shots", "0100").rig).toBe(`${FILM}/characters/keeper/forms/rig/v1/rig.glb`);
+    });
+
+    it("is filmed for the scene itself, and for the film itself", async () => {
+      await shoot({ episode: "_" });
+      expect(kept("scenes", SCENE.series).cast.castIn).toBe(FILM);
+      await shoot({ series: "_", episode: "_" });
+      expect(kept().cast.castIn).toBe(FILM);
+    });
+
+    it("in neither cast, is refused naming both and how to cast it", async () => {
+      await expect(shoot({ role: "villain" })).rejects.toThrow(
+        'there is no role "villain" in the cast of the scene sample-film/010-shore, nor in that of the film sample-film: give the role to a character with pva_cast { film: "sample-film", role: "villain", character }, or for this scene alone with pva_cast { channel: "sample-film", series: "010-shore", role: "villain", character }',
+      );
+      await expect(shoot({ series: "_", episode: "_", role: "villain" })).rejects.toThrow(
+        'there is no role "villain" in the cast of the film sample-film: give the role to a character with pva_cast { film: "sample-film", role: "villain", character }',
+      );
+    });
+
+    it("is not taken from the film when the scene casts it in a file that is a link to a place that is away", async () => {
+      release([FILM], "owl", "The Owl");
+      await castRole(root, SCENE, { role: "host", character: "owl" });
+      const scene = join(root, FILM, "scenes", SCENE.series, "cast.yaml");
+      rmSync(scene);
+      symlinkSync(join(root, "a-disk-that-is-away", "cast.yaml"), scene);
+      await expect(shoot()).rejects.toThrow("the cast of sample-film/010-shore cannot be read: $ cast.yaml is a link that leads to nothing");
+      expect(existsSync(join(root, FILM, "scenes", SCENE.series, "shots", "0100", "assets"))).toBe(false);
+    });
+
+    it("is not taken from the film while the scene's cast cannot be read, and is the scene's though the film's cannot", async () => {
+      await castRole(root, SCENE, { role: "guest", character: "keeper" });
+      const scene = join(root, FILM, "scenes", SCENE.series, "cast.yaml");
+      const whole = readFileSync(scene, "utf8");
+      writeFileSync(scene, "roles: [");
+      await expect(shoot()).rejects.toThrow("the cast of sample-film/010-shore cannot be read");
+      writeFileSync(scene, whole);
+      writeFileSync(join(root, FILM, "cast.yaml"), "roles: [");
+      await expect(shoot()).rejects.toThrow("the cast of sample-film cannot be read");
+      expect((await shoot({ role: "guest" })).content[0]!.text).toContain("the role guest, of the scene's cast");
     });
   });
 

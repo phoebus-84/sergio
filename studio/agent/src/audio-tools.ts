@@ -52,11 +52,12 @@ export function registerAudioTools(pi: ExtensionAPI): void {
     parameters: Type.Object({
       ...WORKSPACE_PARAMS,
       recipe: Type.Any({ description: "The recipe: { output: { path, sampleRate?, channels? }, tracks: [{ id, gain?, duck?, clips: [{ id, source: { take } | { path }, in?, out?, at, gain?, fadeIn?, fadeOut?, crossfade?, automation? }] }], pauses?: [{ take, after, seconds }], master?: { gain?, loudness?, truePeak?, trim?, fadeIn?, fadeOut? } }" }),
+      timeoutMinutes: Type.Optional(Type.Number({ exclusiveMinimum: 0, maximum: 1440, description: "The most the edit may take before it is stopped. Omitted: half an hour, and four times the edit's length. Raise it only when an edit was stopped for its time" })),
     }),
     async execute(_id, params) {
       try {
         const ws = workspaceOf(libraryRoot(), params);
-        const { record, recordPath } = await editAudio(ws.dir, params.recipe as EditRecipe, { by: runBy() });
+        const { record, recordPath } = await editAudio(ws.dir, params.recipe as EditRecipe, { by: runBy(), ...(params.timeoutMinutes !== undefined ? { timeoutMs: params.timeoutMinutes * 60_000 } : {}) });
         const r = record.report;
         const lines = [
           `${r.concerns.length === 0 ? "✅" : "⚠️"} ${record.output.path}: ${record.output.durationSeconds.toFixed(2)} s, ${db(r.loudness.integrated, "LUFS")}, true peak ${db(r.loudness.truePeak, "dBTP")}` +

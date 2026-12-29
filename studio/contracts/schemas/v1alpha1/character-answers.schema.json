@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.studio.video/v1alpha1/character-answers.schema.json",
   "title": "Characters, casts and places as a client reads them",
-  "description": "What the gateway answers to `GET {level}/characters`, `GET {level}/cast` and `GET /api/films/:film/places` (ADR-0120). Like the gateway's other answers these carry no `apiVersion` or `kind`: they are versioned by the contracts version the gateway reports at `GET /`.",
+  "description": "What the gateway answers to `GET {level}/characters`, `GET {level}/cast` and `GET /api/films/:film/places` (ADR-0120), and what `PUT` and `DELETE {level}/cast/:role` take, answer and refuse (ADR-0129). Like the gateway's other answers these carry no `apiVersion` or `kind`: they are versioned by the contracts version the gateway reports at `GET /`.",
   "$defs": {
     "ReadProblem": {
       "type": "object",
@@ -899,12 +899,17 @@
         "found",
         "medium",
         "releasePath",
-        "current"
+        "current",
+        "castAt"
       ],
       "description": "A role and who plays it.",
       "properties": {
         "role": {
           "type": "string"
+        },
+        "castAt": {
+          "$ref": "research.schema.json#/$defs/Level",
+          "description": "The level whose cast.yaml gives the role: the one asked, or for a film's scene that does not cast it, the film."
         },
         "name": {
           "type": [
@@ -1001,11 +1006,12 @@
         "at",
         "path",
         "exists",
+        "revision",
         "roles",
         "problems",
         "limits"
       ],
-      "description": "Who plays what in a series or a film.",
+      "description": "Who plays what in a series, a film or a film's scene: what a shot there is filmed with. A scene has its own roles, and those of its film that it does not cast itself.",
       "properties": {
         "at": {
           "$ref": "research.schema.json#/$defs/Level",
@@ -1017,7 +1023,18 @@
         },
         "exists": {
           "type": "boolean",
-          "description": "Whether there is one: without it nobody is cast."
+          "description": "Whether the level has one of its own. Without it nobody is cast in a series or a film, and a scene has the roles of its film."
+        },
+        "revision": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/CastRevision"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The state cast.yaml was read at: what a change of it names in `expectedRevision`. Null when there is none, and when it could not be read, which `problems` says."
         },
         "roles": {
           "type": "array",
@@ -1038,6 +1055,215 @@
             "$ref": "#/$defs/ReadLimit"
           },
           "description": "The ceilings the reading reached: what is beyond them is not here. Empty when all was read."
+        }
+      }
+    },
+    "CastRevision": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$",
+      "description": "A state of cast.yaml: the first 16 hexadecimal digits of its SHA-256, as a file's is."
+    },
+    "CastRoleChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "character",
+        "expectedRevision"
+      ],
+      "description": "The body of PUT {level}/cast/{role}: who plays the role, and in what. The role is made, or cast again: its place in the cast, and what is not named of its name, standing, voice and note, stay.",
+      "properties": {
+        "character": {
+          "type": "string",
+          "pattern": "^(?:[a-z0-9]+(?:-[a-z0-9]+)*/){0,2}[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "maxLength": 196,
+          "description": "The character by its id, as the level sees it: its own, or that of the level above, whose owner may be named too, as owner/id. Another owner's is taken for the role that holds it already, as `GET {level}/cast` says it, and is else refused 400 `other-owner`."
+        },
+        "form": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "maxLength": 64,
+          "description": "The form it wears. The character's default when left out."
+        },
+        "release": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "maxLength": 64,
+          "description": "The release to pin, a later one or an earlier. The form's current one when left out."
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "The part's name on screen; empty for none."
+        },
+        "standing": {
+          "type": "string",
+          "enum": [
+            "lead",
+            "regular",
+            "guest",
+            "cameo",
+            "extra"
+          ],
+          "description": "How much of a part it is."
+        },
+        "voice": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "A voice profile for this part; empty for the character's own."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "Empty for none."
+        },
+        "expectedRevision": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/CastRevision"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The `revision` that GET {level}/cast answered; null where there is no cast.yaml. In another state the change is refused 409 `CONFLICT`, with the revision there is in `details.currentRevision`, and nothing is written."
+        }
+      }
+    },
+    "CastRoleRemoval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "expectedRevision"
+      ],
+      "description": "The query of DELETE {level}/cast/{role}.",
+      "properties": {
+        "expectedRevision": {
+          "$ref": "#/$defs/CastRevision",
+          "description": "The `revision` that GET {level}/cast answered, held as a change's is."
+        }
+      }
+    },
+    "CastRoleChanged": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "path",
+        "revision",
+        "role"
+      ],
+      "description": "A cast after one of its roles was given, changed or taken out.",
+      "properties": {
+        "at": {
+          "$ref": "research.schema.json#/$defs/Level",
+          "description": "The level whose folder the paths here are relative to: `GET {that level}/file/<path>` serves each."
+        },
+        "path": {
+          "type": "string",
+          "description": "cast.yaml's."
+        },
+        "revision": {
+          "$ref": "#/$defs/CastRevision",
+          "description": "The state cast.yaml is in now, for the next change."
+        },
+        "role": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/CastMember"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The role as GET {level}/cast says it; null once it is taken out."
+        }
+      }
+    },
+    "CastRefusal": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "gateway-error.schema.json#/$defs/GatewayError"
+        }
+      ],
+      "description": "How a change of a cast refuses; nothing is written. 400 `BAD_REQUEST` for a body or a query it does not take, `bad-slug` for a role that is no name, and `other-owner` for another owner's character that the role does not hold; 403 `OPERATOR_REQUIRED` for the agent's credential, `ENGINE_RECORD` for a cast.yaml that is also one the engine keeps; 404 for a level that is not there, `no-cast` for a channel, which casts nobody, and `no-role` for a role to take out that is not in the level's own cast, at a film's scene also one that is the film's, which the message says; 409 `CONFLICT` for a cast that is not at `expectedRevision`, and `FILE_BUSY` (retryable) while another holds it; 422 `no-character`, `no-form`, `form-needed` and `no-release` for what is not there to cast, `invalid-cast` for a cast.yaml that is not one, left as it is, `too-large` for a cast that would be longer than one that is read (256 KB), or cannot be written out, and `not-read` for a cast.yaml or a character that is a link, or could not be read whole, a level whose name the engine casts nobody at, and another owner's character sent at a scene while the film's cast, which may hold it, cannot be read (`details.problem`).",
+      "properties": {
+        "error": {
+          "enum": [
+            "BAD_REQUEST",
+            "bad-slug",
+            "other-owner",
+            "UNAUTHORIZED",
+            "OPERATOR_REQUIRED",
+            "ENGINE_RECORD",
+            "CHANNEL_NOT_FOUND",
+            "SERIES_NOT_FOUND",
+            "SCENE_NOT_FOUND",
+            "no-cast",
+            "no-role",
+            "CONFLICT",
+            "FILE_BUSY",
+            "no-character",
+            "no-form",
+            "form-needed",
+            "no-release",
+            "invalid-cast",
+            "too-large",
+            "not-read"
+          ]
+        },
+        "details": {
+          "type": "object",
+          "properties": {
+            "currentRevision": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/CastRevision"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `CONFLICT`: the state cast.yaml is in; null when there is none."
+            },
+            "expectedRevision": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/CastRevision"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `CONFLICT`: the one asked."
+            },
+            "problem": {
+              "$ref": "#/$defs/ReadProblem",
+              "description": "With `not-read`: what was not read, and why."
+            },
+            "problems": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "path",
+                  "message"
+                ],
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                }
+              },
+              "description": "With `BAD_REQUEST` and `invalid-cast`: where what was given, or the cast, does not hold."
+            }
+          }
         }
       }
     },

@@ -180,7 +180,7 @@ test("a file made while a move is judged has it judged again when it would be a 
       // Judged, and then, before it is made, a file is written where the link leads.
       allow: async () => {
         asked += 1;
-        if (asked === 1) assert.equal((await writeFiles(history, [{ path, content: Buffer.from("x") }])).outcome, "written");
+        if (asked === 1) assert.equal((await writeFiles({ ...history, origin: "human" }, [{ path, content: Buffer.from("x") }])).outcome, "written");
         else return existsSync(join(root, "f", path)) && "a record is there";
         return null;
       },

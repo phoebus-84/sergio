@@ -24,7 +24,10 @@ a link, a pipe or 50 MB long, and there may be thousands.
 1. **Three answers, read only**, to a person's credential and the agent's alike:
    `GET {level}/characters`, `GET {level}/cast` and `GET /api/films/:film/places`
    (`character-answers.schema.json`). `{level}` is a channel or a film, or a channel's series.
-   A film's scene answers too, because casting there looks in the scene and then in the film.
+   A film's scene answers too, because casting there looks in the scene and then in the film: for a
+   character, and for a role. A scene's cast is its own roles and those of the film that it does not cast
+   itself, each with the level that casts it (`castAt`); the tools that film a role choose it by the same
+   function (`rolesSeen`).
    A channel casts nobody: its `cast` is refused `404 no-cast`.
 2. **The engine's judgement, once.** Which owners a level looks in, which character is meant, what is
    current and what state a role is in are `@studio/cast`'s functions, which the agent's tools call.
@@ -70,11 +73,14 @@ a link, a pipe or 50 MB long, and there may be thousands.
    time, can leave records of an ordinary list of that credential not read.
    They are said as `not-read`, with `waiting` in `limits`, and never as not there.
 
-   **Where this is not what the tools say.** They have no such limits, so for a record past one of them
-   the answer is *not known* where a tool goes on, or calls it broken: a `character.yaml` or a `cast.yaml`
-   over 256 KB, one that takes over 5 s or more memory than a thread has, one whose turn did not come,
+   **Where this is not what the tools say.** They have no such limits but one, so for a record past the others
+   the answer is *not known* where a tool goes on, or calls it broken: a `character.yaml` over 256 KB, a
+   record that takes over 5 s or more memory than a thread has, one whose turn did not come,
    and one that, with its aliases written out, is over 1 MB, or whose merges copy over 500,000 nodes. Under Bun, which allows deeper nesting than
    Node, a deeply nested record can be read here that a tool run by Node refuses.
+   The one they have is of a `cast.yaml`: over 256 KB, or no regular file, they do not read it either, and
+   they write none that long. A scene's that is there and
+   cannot be read is never taken for none, or the film's roles would stand for its own.
 8. **The work ends with who asked.** Every look, listing, reading and hash takes the request's signal.
 9. **A path is relative to the level its entry names in `at`**, whose file routes serve it. No answer
    has a path of the machine.

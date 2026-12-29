@@ -256,14 +256,11 @@ it("a film that has its style, where what notes it was refused, says both", asyn
   }
 });
 
-it("a film that is there already, asked for again with a style, says that the style is not applied to it", async () => {
+it("a film that is there already, asked for again with a style, is refused, and the style is not applied to it", async () => {
   expect((await post("/api/films", { slug: "found", title: "Found" })).statusCode).toBe(201);
   const again = await post("/api/films", { slug: "found", title: "Found", style: "risograph" });
-  expect(again.json(), again.body).toMatchObject({ createdFiles: [], style: null, styleNotApplied: { code: "film-exists", message: expect.stringMatching(/found was there already/) } });
-  expect(validateFilmUnits("FilmCreated", again.json())).toEqual([]);
+  expect([again.statusCode, again.json().error, again.json().details], again.body).toEqual([409, "name-taken", { takenBy: "film", unit: "found" }]);
   expect(existsSync(at("found/style"))).toBe(false);
-  const plain = await post("/api/films", { slug: "found", title: "Found" });
-  expect(plain.json()).not.toHaveProperty("styleNotApplied");
 });
 
 it.each([

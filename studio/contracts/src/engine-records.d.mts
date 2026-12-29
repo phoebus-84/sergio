@@ -2,7 +2,7 @@
 // Kept alongside engine-records.mjs so TypeScript consumers get the same contract.
 
 /** Which record a path is. */
-export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions" | "locks" | "steps" | "staging" | "turns" | "pairings" | "rentals" | "requests" | "media-copies" | "cut-history" | "sections" | "render-cache";
+export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions" | "locks" | "steps" | "staging" | "turns" | "pairings" | "rentals" | "requests" | "media-copies" | "cut-history" | "cut-work" | "sections" | "render-cache";
 /** The folder of a level's earlier contents (file-revisions.mjs). */
 export declare const REVISIONS_DIR = ".revisions";
 /** The folder of a unit's lock files, and of the library's (file-locks.mjs). */
@@ -15,6 +15,17 @@ export declare const STEPS_DIR: "journal/steps";
 export declare const MEDIA_COPIES_DIR: ".cache/media";
 /** The folder of a unit where the cuts its cut replaced are kept (ADR-0112). */
 export declare const CUT_HISTORY_DIR: ".cut/history";
+/** The folder of a unit where the lines of its renders wait for a journal that could not be written. */
+export declare const CUT_JOURNAL_DIR: ".cache/media/cut-journal";
+/** The lock of whoever writes a unit's cut. */
+export declare const CUT_LOCK_PATH: "artifacts/cut.json.lock";
+/** The lease of whoever renders a film, or an episode. */
+export declare const RENDER_LEASE_PATH: ".cut/render.lease.json";
+/** The folder of a unit where what its cut's renders are made from is kept, and the one where they are laid out. */
+export declare const CUT_PIECES_DIR: ".cache/media/cut-pieces";
+/** Where they were kept before: read by nothing, and taken away by a render of the unit's cut. */
+export declare const EARLIER_PIECES_DIR: ".cut/pieces";
+export declare const CUT_SCRATCH_DIR: ".cut/scratch";
 /** The folder of an episode where the files of its sections are (ADR-0117). */
 export declare const SECTIONS_DIR: "output/sections";
 /** The folder of an episode where the engine records what each of those was made from. */
@@ -30,6 +41,10 @@ export declare const STAGING_DIR = ".making";
 export declare const PAIRINGS_DIR: ".pairings";
 /** The folder of the library where its machines, its own ledger and its runs are kept. */
 export declare const RENDER_DIR: ".render";
+/** The folder of a channel, a film and the library with who decides there (people.mjs): a person's. */
+export declare const PEOPLE_DIR: ".people";
+/** Whether a path, by its names from the library's folder, is that folder or in it. */
+export declare function isPeoplePlace(parts: readonly string[]): boolean;
 /** What the engine records of rented machines there: folders, with all they hold, and files (ADR-0115). */
 export declare const RENTAL_FOLDERS: readonly string[];
 export declare const RENTAL_FILES: readonly string[];
@@ -56,6 +71,10 @@ export declare const REVIEWS_DIR = "reviews";
 export declare const isThreadName: (name: string) => boolean;
 /** Whether a path, by its names from the library's folder, is where a unit's review thread is read. */
 export declare const isThreadPlace: (parts: readonly string[], isFilm: boolean) => boolean;
+/** Whether a name is that of a production's cast, `cast.yaml`, however it is spelled. */
+export declare const isCastName: (name: string) => boolean;
+/** Whether a path, by its names from the library's folder, is where a production's cast is read: of a series, of a film or of one of its scenes. */
+export declare const isCastPlace: (parts: readonly string[], isFilm: boolean) => boolean;
 /** Those that are a folder of a level, with all it holds, by their place in it. */
 export declare const RECORD_FOLDERS: readonly (readonly [EngineRecord, string])[];
 /** The records that are one file of a unit, by their place in it. */
@@ -84,7 +103,5 @@ export declare const RECORD_TRAVELS: Readonly<Record<EngineRecord, boolean>>;
 export declare const REVISIONS_THAT_TRAVEL: readonly string[];
 /** Folders that stay whole on the machine, with the records they hold. */
 export declare const LOCAL_FOLDERS: readonly string[];
-/** Files that are no record and stay too, by their place in a unit. */
-export declare const LOCAL_FILES: readonly string[];
 /** Whether `dir/name` is a unit's record of its session with the agent. */
 export declare function isAgentSessionRecord(dir: string, name: string): boolean;

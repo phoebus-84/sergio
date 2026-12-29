@@ -115,7 +115,13 @@ a look at part of it and never its render, nor a film shorter than the
 silent. A film's true peak is reported and not
 held, because the cut renderer's limiter holds sample peaks and an encoded
 film can pass its ceiling by design of that limiter (#117); when that is
-fixed the report becomes a block by deleting one condition.
+fixed the report becomes a block by deleting one condition. (Since then the
+renderer limits between the samples and measures the encoded sound, so an
+ordinary film is under its ceiling. A final render over it is made quieter at
+its peaks and encoded again up to three times, about 27 s each for five minutes
+of film. It stays a report: a mix whose level can
+only be reached past the ceiling keeps its level, and the render says the peak,
+the ceiling and why.)
 
 A defect never blocks, in an episode or in a film. A held still, a second of
 black and a silence can each be what the script asked for, and the audit is

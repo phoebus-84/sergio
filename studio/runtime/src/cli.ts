@@ -21,6 +21,7 @@ import {
 } from "./pipeline/index.js";
 import type { PipelineLoader, ResolvedPipeline } from "./pipeline/types.js";
 import type { ProviderBinding } from "./pipeline/snapshot.js";
+import { peopleOf } from "@studio/contracts/src/people.mjs";
 import { modelRole } from "@studio/contracts/src/model-roles.mjs";
 import { asShipped, pairingId, readLibraryPairings, type ShippedPairing } from "@studio/contracts/src/model-pairings.mjs";
 import { doctor } from "./workspace/doctor.js";
@@ -34,7 +35,8 @@ import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { BudgetUnreadable, releaseSpend } from "@studio/contracts/src/budget.mjs";
 import type { SourceRef } from "@studio/contracts/src/source-pins.mjs";
 import type { ExecutionError, Principal, StageEvidence, StageOutcome } from "./execution/index.js";
-import { resolveCliCredential } from "./execution/principal.js";
+import { operatorKeyFile, resolveCliCredential } from "./execution/principal.js";
+import { keyReplacedSaid, namePerson, personHere, replaceKey } from "./person.js";
 import { approveReference, listReferences, withdrawReference } from "./references.js";
 import { reviewSheet, sheetReviewStatus } from "./sheet-review.js";
 import { releaseTemplate, sealTheme, ThemeReleaseError } from "./theme-release.js";
@@ -923,6 +925,80 @@ async function cmdPairing(ctx: CliContext, args: string[]): Promise<number> {
   }
 }
 
+// ── person ──────────────────────────────────────────────────────────────────
+
+const PERSON_USAGE = "vpr person [--json] | vpr person name <name> | vpr person replace-key [--again | --old-key-file <file>] [--library <path>] [--json] [--dry-run]";
+
+/**
+ * `vpr person`: who this copy's person is, what they are called, and another
+ * operator key for them, with what they decided carried over to it. Asks for
+ * the operator, as `vpr approve` does; no key is ever said.
+ */
+async function cmdPerson(ctx: CliContext, args: string[]): Promise<number> {
+  const oldKeyFile = flagValue(args, "--old-key-file");
+  const again = args.includes("--again");
+  const [sub, ...rest] = positionalArgs(args.filter((arg, i) => arg !== "--old-key-file" && args[i - 1] !== "--old-key-file" && arg !== "--again"));
+  const wrong = () => {
+    emit(ctx, { error: `Usage: ${PERSON_USAGE}` });
+    return EX_USAGE;
+  };
+  let key: string | null;
+  try {
+    key = resolveCliCredential().operatorKey;
+  } catch (e) {
+    emit(ctx, { error: `${e instanceof Error ? e.message : String(e)}. Nothing was changed.` });
+    return EX_RUNTIME;
+  }
+  if (key === null) {
+    emit(ctx, { error: "only the operator asks this, and no operator key was found: the gateway makes one when it starts. Nothing was changed" });
+    return EX_RUNTIME;
+  }
+  const keyFile = operatorKeyFile();
+  try {
+    if (sub === undefined) {
+      const person = personHere(keyFile, key);
+      emit(ctx, { message: person.key ? `${person.name ?? "No name yet"}: ${person.key}` : person.why, ...(person.replaced ? { warning: keyReplacedSaid(person.replaced) } : {}), ...person });
+      return EX_OK;
+    }
+    if (sub === "name") {
+      const name = rest.join(" ");
+      if (name === "") return wrong();
+      if (ctx.dryRun) {
+        emit(ctx, { message: `[DRY RUN] Would call this copy's person ${name}`, dryRun: true });
+        return EX_OK;
+      }
+      emit(ctx, { message: "Kept", ...namePerson(keyFile, key, name) });
+      return EX_OK;
+    }
+    if (sub !== "replace-key" || rest.length > 0 || (again && oldKeyFile !== undefined)) return wrong();
+    const root = libraryFrom(args);
+    if (!root) {
+      emit(ctx, { error: "--library <path> is required (or set AVG_LIBRARY_ROOT): what was decided there is carried over" });
+      return EX_USAGE;
+    }
+    const done = replaceKey({ root, keyFile, again, dryRun: ctx.dryRun, ...(oldKeyFile === undefined ? {} : { oldKeyFile }) });
+    const some = (n: number) => `${n} decision${n === 1 ? "" : "s"}`;
+    emit(ctx, {
+      message: [
+        ctx.dryRun
+          ? `[DRY RUN] Would carry over ${some(done.carried)}; nothing was written`
+          : done.replaced
+            ? `The operator key is another now, and ${some(done.carried)} made with the one before ${done.carried === 1 ? "is" : "are"} carried over to it. The key before is kept at ${done.kept}`
+            : `No key was replaced: ${some(done.carried)} more carried over to the one there is${oldKeyFile === undefined ? ". The key was replaced before; --again replaces it once more" : ""}`,
+        ...(done.already > 0 ? [`${some(done.already)} ${done.already === 1 ? "was" : "were"} carried over already`] : []),
+        ...(done.unverified > 0 ? [`${some(done.unverified)} said to be a person's ${done.unverified === 1 ? "is" : "are"} shown by neither key, or cannot be carried over, and ${done.unverified === 1 ? "does" : "do"} not count`] : []),
+        ...(done.left.length > 0 ? [`Not read, or not carried over: ${done.left.slice(0, 10).map(({ file, line, why }) => `${file}${line === undefined ? "" : `, line ${line}`} (${why})`).join("; ")}${done.left.length > 10 ? `; and ${done.left.length - 10} more` : ""}. Mend ${done.left.length === 1 ? "it" : "them"} and ask again: the key before is still there`] : []),
+      ].join(". "),
+      ...(ctx.dryRun || (done.carried === 0 && !done.replaced) ? {} : { warning: "What is carried over is all that the key before shows: if somebody else had that key, what they signed with it is among it. Look at what was approved" + (done.replaced ? ". Start the gateway again: until then it goes on with the key before, and what is decided meanwhile is carried over by asking this once more. An application that keeps the key has to be given the new one" : "") }),
+      ...done, dryRun: ctx.dryRun,
+    });
+    return EX_OK;
+  } catch (e) {
+    emit(ctx, { error: `${e instanceof Error ? e.message : String(e)}. ${sub === "replace-key" ? "Ask again to go on from there" : "Nothing was changed"}` });
+    return EX_RUNTIME;
+  }
+}
+
 // ── reference (avg-jao.6) ───────────────────────────────────────────────────
 
 /**
@@ -1002,7 +1078,7 @@ async function cmdReference(ctx: CliContext, args: string[]): Promise<number> {
       emit(ctx, { error: usage });
       return EX_USAGE;
     }
-    const verdict = verifySeriesReference({ seriesDir: seriesPath(libraryRoot, series.channel, series.series), templateId: a, referenceId: b, key });
+    const verdict = verifySeriesReference({ seriesDir: seriesPath(libraryRoot, series.channel, series.series), templateId: a, referenceId: b, key, people: peopleOf(libraryRoot, series.channel, { key }) });
     emit(ctx, {
       message: `${a}/${b}: ${verdict.state}${verdict.problems[0] ? ` — ${verdict.problems[0].code} at ${verdict.problems[0].path}: ${verdict.problems[0].message}` : ""}`,
       state: verdict.state,
@@ -2241,6 +2317,7 @@ const COMMANDS: Record<string, CliCommand> = {
   pairing: { name: "pairing", description: "The models a person's approvals have proven in a pipeline's stage: list this library's, or (a maintainer) add one to those Sergio ships", usage: "vpr pairing list | vpr pairing ship <id> [--library <path>] [--json] [--dry-run]", examples: ["vpr pairing list --library ./library --json", "vpr pairing ship 0123456789abcdef --library ./library --dry-run"], run: cmdPairing },
   pin: { name: "pin", description: "Pin shared material (a channel source or another episode), verify it, or renew it to accept a new version", usage: "vpr pin add <channel>/<series>/<episode> <id> --source channel:<name>|episode:<series>/<episode> --used-by <stage>[,<stage>...] [--path <p>]... | vpr pin verify <channel>/<series>/<episode> | vpr pin renew <channel>/<series>/<episode> <id> [--pipeline <name>] [--json] [--dry-run]", examples: ["vpr pin add my-channel/my-series/ep001 source --source channel:my-source --used-by narration", "vpr pin verify my-channel/my-series/ep001", "vpr pin renew my-channel/my-series/ep001 source"], run: cmdPin },
   budget: { name: "budget", description: "Show the episode's spend ledger; the operator can release an open reservation", usage: "vpr budget <channel>/<series>/<episode> [release <reservation-id> [--note <why>]] [--json] [--dry-run]", examples: ["vpr budget my-channel/my-series/ep001", "vpr budget my-channel/my-series/ep001 release rsv_01J9Z… --note 'fal dashboard shows no charge'"], run: cmdBudget },
+  person: { name: "person", description: "Who this copy's person is, by their operator key, and what they are called; replace that key, with what they decided carried over to the new one", usage: PERSON_USAGE, examples: ["vpr person", "vpr person name 'Ada'", "vpr person replace-key --library ./library --dry-run", "vpr person replace-key --old-key-file ./operator-key.before --library ./library"], run: cmdPerson },
   sheet: { name: "sheet", description: "Review an episode's layout sheet: approve it, reject it with a note, or see its review; a spec-driven episode renders only with an approval of its current sheet", usage: "vpr sheet approve <channel>/<series>/<episode> [--note <text>] [--dry-run] | vpr sheet reject <channel>/<series>/<episode> --note <text> | vpr sheet status <channel>/<series>/<episode>", examples: ["vpr sheet approve my-channel/my-series/ep001", "vpr sheet reject my-channel/my-series/ep001 --note 'the verse bar covers the hand at 0:12'", "vpr sheet status my-channel/my-series/ep001"], run: cmdSheet },
   reference: { name: "reference", description: "Golden references of a series: approve a proposed one, withdraw, verify, list", usage: "vpr reference approve <channel>/<series>/<episode> <ref-id> [--note <text>] [--dry-run] | vpr reference withdraw <channel>/<series> <template-id> <ref-id> --reason <text> | vpr reference verify <channel>/<series> <template-id> <ref-id> | vpr reference list <channel>/<series> [--json]", examples: ["vpr reference approve my-channel/my-series/ep001 ep001-v1 --dry-run", "vpr reference verify my-channel/my-series my-template ep001-v1", "vpr reference withdraw my-channel/my-series my-template ep001-v1 --reason 'the recital was re-recorded'"], run: cmdReference },
   theme: { name: "theme", description: "Seal a theme release: its files and their hashes in theme.json, so a changed room never passes for the released one", usage: "vpr theme seal <channel>/<theme>/<version> [--library <path>]", examples: ["vpr theme seal my-channel/my-theme/1.1.0"], run: cmdTheme },

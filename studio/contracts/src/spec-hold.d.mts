@@ -1,5 +1,6 @@
 // Type declarations for a spec a person sent back (ADR-0107). See spec-hold.mjs.
 
+import type { Judge } from "./people.mjs";
 import type { GateReview } from "./gate-review.mjs";
 
 /** The code of every refusal by a spec sent back. */
@@ -15,7 +16,7 @@ export declare function decidedAtMs(decision: { at?: unknown } | null | undefine
  * approval signed by a person later than it. `key`, when the caller holds the
  * operator's: an approval that does not verify then frees nothing.
  */
-export declare function personsRejection(events: readonly unknown[], input: { unit: string; key?: string | null }): GateReview | null;
+export declare function personsRejection(events: readonly unknown[], input: { unit: string; key?: string | null; people?: Judge }): GateReview | null;
 
 /** Why a person's approval given since does not count: its signature does not verify, or it was given under another name of the episode (`as`). */
 export type ApprovalLapsed = { why: "unverified" } | { why: "renamed"; as: string };
@@ -24,10 +25,10 @@ export type ApprovalLapsed = { why: "unverified" } | { why: "renamed"; as: strin
  * That rejection with what is said of it: what is held, why, what became of
  * an approval since that does not count here, and how a person frees it.
  */
-export declare function sentBack(events: readonly unknown[], input: { unit: string; key?: string | null }): { rejection: GateReview; lapsed?: ApprovalLapsed; message: string } | null;
+export declare function sentBack(events: readonly unknown[], input: { unit: string; key?: string | null; people?: Judge }): { rejection: GateReview; lapsed?: ApprovalLapsed; message: string } | null;
 
 /** When a person's decision on the spec made now is dated: now, or just after the latest in the journal when that is later. */
-export declare function decisionTime(events: readonly unknown[], now?: number): string;
+export declare function decisionTime(events: readonly unknown[], now?: number, channel?: { shared?: boolean }): string;
 
 /** Refused before anything was written: a person sent the episode's spec back. */
 export declare class SpecSentBackError extends Error {

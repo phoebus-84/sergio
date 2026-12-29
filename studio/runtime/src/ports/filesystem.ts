@@ -45,6 +45,14 @@ export interface FileSystem {
   removeDir(path: string): Promise<Result<void, FsError>>;
 
   /**
+   * Take back the files a making wrote in a folder it made, and the folders they
+   * leave empty, that one last. A file goes only while it has what it was
+   * written with, or the start of it, where the write was cut short: anything
+   * else is somebody's, and stays, with its folder.
+   */
+  takeBack(dir: string, files: ReadonlyMap<string, string>): Promise<Result<void, FsError>>;
+
+  /**
    * Atomically write content by writing to a temporary sibling file and
    * renaming over the target.
    */
@@ -58,7 +66,8 @@ export interface FileSystem {
 
 // ---- Node.js implementation -----------------------------------------------
 
-import { rmSync, writeFileSync } from "node:fs";
+import { lstatSync, readFileSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { readFile, mkdir, stat as fsStat, readdir } from "node:fs/promises";
 import { movingIn } from "@studio/contracts/src/move-at-once.mjs";
 import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
@@ -127,6 +136,27 @@ export class NodeFileSystem implements FileSystem {
       movingIn(path, () => rmSync(path, { recursive: true, force: true }), this.library!);
       return ok(undefined);
     } catch (e) { return err(fsError(e, path, "removeDir")); }
+  }
+
+  async takeBack(dir: string, files: ReadonlyMap<string, string>) {
+    try {
+      // At once: nothing is waited for between what is read of a file and its going.
+      movingIn(dir, () => {
+        const folders = new Set([dir]);
+        for (const [file, content] of files) {
+          for (let at = dirname(file); at.length > dir.length; at = dirname(at)) folders.add(at);
+          if (lstatSync(file, { throwIfNoEntry: false })?.isFile() && content.startsWith(readFileSync(file, "utf-8"))) reportWrite(file, () => rmSync(file));
+        }
+        for (const folder of [...folders].sort((a, b) => b.length - a.length)) {
+          try {
+            rmdirSync(folder);
+          } catch (e) {
+            if (!["ENOTEMPTY", "EEXIST", "ENOENT"].includes((e as NodeJS.ErrnoException).code ?? "")) throw e;
+          }
+        }
+      }, this.library!);
+      return ok(undefined);
+    } catch (e) { return err(fsError(e, dir, "takeBack")); }
   }
 
   async atomicWrite(path: string, content: string) {
