@@ -81,6 +81,8 @@ test("the work travels, and is known as the work", () => {
 
 test("who decides in a channel travels with it, and who decides is known as the work", () => {
   for (const path of [`${PEOPLE_DIR}/list.json`, `${PEOPLE_DIR}/vouched/a.json`]) assert.deepEqual([localPlaceOf(path), isWork(path)], [null, true]);
+  // the top of a channel or a film, each a repository of its own: a folder of that name elsewhere says nothing of who decides
+  for (const at of Object.values(UNITS).filter(Boolean)) assert.equal(isWork(`${at}${PEOPLE_DIR}/list.json`), false, at);
 });
 
 test("the work travels, and what only looks like a place that stays", () => {
