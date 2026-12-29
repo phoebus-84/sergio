@@ -39,16 +39,20 @@ export interface EpisodeCreated {
 }
 
 export type EpisodeCreationRefusal = GatewayError & {
-  error?: "BAD_REQUEST" | "bad-slug" | "bad-input" | "name-taken" | "outside-library" | "write-failed" | "operator" | "ENGINE_RECORD" | "FILE_BUSY" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND";
+  error?: "BAD_REQUEST" | "bad-slug" | "bad-input" | "name-taken" | "outside-library" | "write-failed" | "made-unfinished" | "making-not-known" | "operator" | "ENGINE_RECORD" | "FILE_BUSY" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND";
   details?: {
     /** With `bad-slug` and `bad-input`: what of the request is refused. */
     field?: string;
+    /** With `made-unfinished` and `making-not-known`: what `unit` is. */
+    kind?: "episode";
+    /** With `made-unfinished`: `unit` is in the library. */
+    made?: true;
     /** With `name-taken`: an episode the listing shows, or `folder` for anything else at its place. */
     takenBy?: "episode" | "folder";
     level?: "channel" | "series";
     /** The name refused, or what is not there. */
     unit?: string;
-    /** What stayed of an episode taken back, because something else wrote into it. */
+    /** What is at the unit's own place, by its place in the library, and is not the unit asked for. What stayed of a unit that was taken back: files in it that somebody else wrote meanwhile, or that the disk would not give up, and the folders they are in, its own first; a file is taken away only while it is as the refused call wrote it. Or, with `name-taken`, the folder that somebody else put there meanwhile, of which nothing was changed. Never the folder the unit was to be in. It has the name asked for, and the message says what the library shows there now: what it shows as a unit may be somebody's work, so ask with another name; only what is no unit is to be moved away or removed. The request's key is `kept`. Absent when nothing is there. */
     left?: string[];
   };
 };

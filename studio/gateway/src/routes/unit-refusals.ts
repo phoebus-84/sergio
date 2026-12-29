@@ -7,6 +7,7 @@ import { EngineFolderRefused } from "@studio/contracts/src/engine-folder.mjs";
 import { FilmError } from "@studio/film";
 import { StyleError } from "@studio/style";
 import { refuseCarried } from "../errors/index.js";
+import { MadeUnfinished, MakingNotKnown, UnitCreationError } from "../workspace/create-units.js";
 
 const STATUS_OF: Record<string, number> = {
   "bad-slug": 400, "bad-input": 400, "bad-unit": 400, "bad-format": 400, "bad-edit": 400, "bad-manifest": 422, "invalid-cut": 422,
@@ -17,6 +18,8 @@ const STATUS_OF: Record<string, number> = {
   // Of an episode's cut (ADR-0116).
   "not-an-episode": 404, "no-format": 409, "no-sections": 409, "sections-not-current": 409, "sounds-not-current": 409, "format-differs": 409, "too-many-sources": 409,
   "cut-busy": 409, "history-damaged": 409, "render-in-progress": 409, "outside-change": 409, operator: 403,
+  // Of a unit being made (ADR-0125).
+  "outside-library": 403, "write-failed": 500, "made-unfinished": 500, "making-not-known": 500,
 };
 
 /**
@@ -28,6 +31,7 @@ export function sendError(reply: FastifyReply, error: unknown, root: string): Fa
   if (error instanceof StyleError) {
     return refuseCarried(reply, error.code === "no-style" ? 404 : error.code === "ambiguous-style" ? 409 : 422, root, error);
   }
+  if (error instanceof UnitCreationError || error instanceof MadeUnfinished || error instanceof MakingNotKnown) return refuseCarried(reply, STATUS_OF[error.code] ?? 500, root, error, error.details);
   if (error instanceof FilmError) {
     return refuseCarried(reply, STATUS_OF[error.code] ?? 500, root, error);
   }

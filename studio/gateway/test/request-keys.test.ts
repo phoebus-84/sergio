@@ -17,7 +17,7 @@ import { join } from "node:path";
 import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
 import { JOURNAL_RELATIVE_PATH, appendJournalEvent, parseJournal } from "@studio/contracts/src/journal.mjs";
-import { REPLAYED_HEADER, REQUEST_KEY_HEADER, REQUEST_KEY_ROUTES, newRequestKey } from "@studio/contracts/src/request-key.mjs";
+import { REPLAYED_HEADER, REQUEST_KEY_HEADER, REQUEST_KEY_ROUTES, UNIT_MAKING_ROUTES, newRequestKey } from "@studio/contracts/src/request-key.mjs";
 import { createFilm, createScene, createShot, editCut, shotUnit } from "@studio/film";
 import { journalChange } from "@studio/contracts/src/file-history.mjs";
 import { placeOutputs, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
@@ -182,7 +182,8 @@ const WORK: Record<string, { url: string; body: () => unknown; status: number; d
 
 describe("every route where a repeat is a second piece of work takes a key", () => {
   it("each is in the contract's list, and has its case here", () => {
-    expect(Object.keys(WORK).sort()).toEqual([...REQUEST_KEY_ROUTES].sort());
+    // Those that make a unit have theirs in unit-making-keys.test.ts.
+    expect([...Object.keys(WORK), ...UNIT_MAKING_ROUTES].sort()).toEqual([...REQUEST_KEY_ROUTES].sort());
     const served = one.gateway.routes.map(({ method, url }) => `${method} ${url}`);
     for (const route of REQUEST_KEY_ROUTES) expect(served).toContain(route);
   });

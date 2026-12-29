@@ -73,7 +73,7 @@ export interface Listed { found: readonly Named[]; whole: boolean }
 /** A name in a folder. */
 export interface Named { name: string; is: "file" | "folder" | "link" | "not-regular" }
 
-export type TextRead = { text: string } | { problem: Code; message: string };
+export type TextRead = { text: string; bytes: Buffer } | { problem: Code; message: string };
 
 const WHAT: Record<"link" | "not-regular" | "unreadable" | "not-read", string> = {
   link: "is a symbolic link: it is not followed, and nothing in it is read",
@@ -277,7 +277,8 @@ export class HeldLevel {
     if (!this.reading.take("bytes", look.bytes, { at: this.at, path })) return { problem: "not-read", message: `${path} was not read: the reading reached its ceiling` };
     try {
       // The file that was looked at, opened without waiting and held to the level's folder.
-      return { text: (await readCheckedFile(this.dir, join(this.dir, ...names), { maxBytes: most })).toString("utf-8") };
+      const bytes = await readCheckedFile(this.dir, join(this.dir, ...names), { maxBytes: most });
+      return { text: bytes.toString("utf-8"), bytes };
     } catch {
       // What the system says names the machine's own path.
       return { problem: "unreadable", message: `${path} could not be read` };

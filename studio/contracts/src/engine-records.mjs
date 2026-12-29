@@ -108,7 +108,8 @@
 // ---------------------------------------------------------------------------
 
 import { basename } from "node:path";
-import { AGENT_SESSION_PATH } from "./layout.mjs";
+import { CAST_MANIFEST } from "./character.mjs";
+import { AGENT_SESSION_PATH, CONTAINERS } from "./layout.mjs";
 import { JOURNAL_RELATIVE_PATH } from "./journal.mjs";
 import { SHEET_REVIEW_PATH } from "./sheet-reviews.mjs";
 import { REFERENCE_SNAPSHOT_DIR } from "./series-references.mjs";
@@ -304,6 +305,12 @@ export const isThreadName = (name) => guardedName(name).endsWith(".json");
 export const isThreadPlace = (parts, isFilm) =>
   parts.length > 2 && guardedName(parts.at(-2)) === REVIEWS_DIR && isThreadName(parts.at(-1)) && (parts.length === 5 || parts.length === 7 || (isFilm && parts.length === 3));
 
+/** Whether a name is that of a production's cast, as the widest of the disks takes it. */
+export const isCastName = (name) => guardedName(name) === CAST_MANIFEST;
+/** Whether a path, by its names from the library's folder, is where a production's cast is read: of a series, of a film or of one of its scenes. */
+export const isCastPlace = (parts, isFilm) =>
+  parts.length > 1 && isCastName(parts.at(-1)) && ((isFilm && parts.length === 2) || (parts.length === 4 && guardedName(parts[1]) === CONTAINERS[isFilm ? "film" : "channel"][0]));
+
 /** The records that are one file of a unit, by their place in it, forward-slashed. */
 export const RECORD_FILES = Object.freeze({ journal: JOURNAL_RELATIVE_PATH, "agent-session": AGENT_SESSION_PATH, "sheet-review": SHEET_REVIEW_PATH });
 
@@ -312,6 +319,38 @@ export const RECORD_FOLDERS = Object.freeze([
   ["turns", TURNS_DIR], ["turns", "journal/turns"], ["steps", STEPS_DIR], ["media-copies", MEDIA_COPIES_DIR], ["cut-history", CUT_HISTORY_DIR], ["cut-work", CUT_JOURNAL_DIR], ["cut-work", CUT_LOCK_PATH], ["cut-work", RENDER_LEASE_PATH], ["cut-work", CUT_SCRATCH_DIR], ["render-cache", CUT_PIECES_DIR], ["render-cache", EARLIER_PIECES_DIR], ["sections", SECTION_RECORDS_DIR], ...RENDER_CACHE_DIRS.map((dir) => ["render-cache", dir]), ["revisions", REVISIONS_DIR], ["locks", LOCKS_DIR],
   ["staging", STAGING_DIR], ["requests", REQUESTS_DIR], ["reference-snapshot", SNAPSHOT.join("/")],
 ]);
+
+/**
+ * Whether each kind goes with its channel when that is shared (git), or stays on
+ * the machine it was made on. A kind is written here with a yes or a no: what a
+ * colleague is to have to read the work as it is, and what only this machine can
+ * use, or would be wrong on another. travels.mjs makes git's rules of it.
+ */
+export const RECORD_TRAVELS = Object.freeze({
+  journal: true, // the state of a unit is read from it, and its history
+  "sheet-review": true, // a decision
+  reference: true,
+  "reference-snapshot": true, // what an approval is of
+  "reference-source": true,
+  turns: true, // the whole lists that a line of the journal names the first of; those of an open turn are in a cache
+  "agent-session": false, // what a person and the agent said: to share it is a choice of its own
+  revisions: false, // undo is of the machine a change was made on, but for REVISIONS_THAT_TRAVEL
+  "cut-history": false,
+  "cut-work": false, // a lock, a lease, and what a render lays out or has yet to say
+  sections: false, // of files this machine drew
+  locks: false, // of processes of this machine
+  steps: false, // finished by who began them
+  staging: false,
+  requests: false,
+  "media-copies": false, // made again
+  "render-cache": false,
+  pairings: false, // of the library, as the machines it rents
+  rentals: false,
+});
+/** The part of a level's earlier contents that travels: what the record of a reference picture was before, by which a still a provider gave stays known as one (ADR-0095). */
+export const REVISIONS_THAT_TRAVEL = Object.freeze([REVISIONS_DIR, REFERENCES_DIR, `*${REFERENCE_SUFFIX}`]);
+/** Folders that hold records, or none, and stay whole on the machine: what is made again, and a cut's own workings. */
+export const LOCAL_FOLDERS = Object.freeze([".cache", ".cut"]);
 
 /** Whether `dir/name` is a unit's record of its session with the agent. */
 export function isAgentSessionRecord(dir, name) {

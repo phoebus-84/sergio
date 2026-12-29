@@ -4,7 +4,7 @@
  * clip, and the timeline points at it.
  */
 
-import { requestKeyHeader } from "$contracts/client";
+import { requestKey } from "$contracts/client";
 import { getGatewayClient } from "./gateway.svelte.ts";
 import { libraryUrl } from "./library-signing.svelte.ts";
 
@@ -22,7 +22,8 @@ export class FilmApiError extends Error {
 
 export async function filmApi<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
   const client = getGatewayClient();
-  const headers: Record<string, string> = { Accept: "application/json", ...requestKeyHeader(init.method, path) };
+  const key = requestKey(init.method, path, init.body);
+  const headers: Record<string, string> = { Accept: "application/json", ...key.header };
   if (client.token) headers.Authorization = `Bearer ${client.token}`;
   if (init.body !== undefined) headers["Content-Type"] = "application/json";
   const response = await fetch(`${client.baseUrl}${path}`, {
@@ -31,6 +32,8 @@ export async function filmApi<T>(path: string, init: { method?: string; body?: u
     ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
   });
   const body = await response.json().catch(() => ({})) as Record<string, unknown>;
+  // Not answered: a proxy's own page, or a gateway that says the first request is at work still.
+  if (response.ok || (typeof body.error === "string" && body.error !== "REQUEST_KEY_AT_WORK")) key.answered();
   if (!response.ok) {
     throw new FilmApiError(
       typeof body.message === "string" ? body.message : response.statusText,

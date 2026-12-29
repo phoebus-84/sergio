@@ -71,6 +71,10 @@ export declare const REVIEWS_DIR = "reviews";
 export declare const isThreadName: (name: string) => boolean;
 /** Whether a path, by its names from the library's folder, is where a unit's review thread is read. */
 export declare const isThreadPlace: (parts: readonly string[], isFilm: boolean) => boolean;
+/** Whether a name is that of a production's cast, `cast.yaml`, however it is spelled. */
+export declare const isCastName: (name: string) => boolean;
+/** Whether a path, by its names from the library's folder, is where a production's cast is read: of a series, of a film or of one of its scenes. */
+export declare const isCastPlace: (parts: readonly string[], isFilm: boolean) => boolean;
 /** Those that are a folder of a level, with all it holds, by their place in it. */
 export declare const RECORD_FOLDERS: readonly (readonly [EngineRecord, string])[];
 /** The records that are one file of a unit, by their place in it. */
@@ -93,5 +97,11 @@ export declare function engineRecordIn(parts: readonly string[], folds?: boolean
   record: EngineRecord;
   owner: number;
 } | null;
+/** Whether each kind goes with its channel when that is shared, or stays on the machine it was made on. */
+export declare const RECORD_TRAVELS: Readonly<Record<EngineRecord, boolean>>;
+/** The part of a level's earlier contents that travels, by its names; the last is any name so ending. */
+export declare const REVISIONS_THAT_TRAVEL: readonly string[];
+/** Folders that stay whole on the machine, with the records they hold. */
+export declare const LOCAL_FOLDERS: readonly string[];
 /** Whether `dir/name` is a unit's record of its session with the agent. */
 export declare function isAgentSessionRecord(dir: string, name: string): boolean;

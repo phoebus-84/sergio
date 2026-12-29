@@ -157,7 +157,7 @@ describe("pva_release_model", () => {
     expect(checkCharacter(root, [REF.channel], "guide").filter((problem) => problem.severity === "error")).toEqual([]);
 
     // It can be cast as it is: the role pins the release.
-    castRole(root, { channel: REF.channel, series: REF.series }, { role: "host", character: "guide" });
+    await castRole(root, { channel: REF.channel, series: REF.series }, { role: "host", character: "guide" });
     expect(resolveCast(root, { channel: REF.channel, series: REF.series }, { verify: true })[0]).toMatchObject({ state: "ready", reason: 'The Guide as "rig" v1' });
   });
 
@@ -330,7 +330,7 @@ describe("pva_release_model", () => {
     expect(result.content[0]!.text).toContain('"rig" v2 released from v1 with a face');
     const manifest = readCharacter(root, [REF.channel], "guide").manifest!;
     expect(manifest.forms![0]!.current).toBe("v2");
-    castRole(root, { channel: REF.channel, series: REF.series }, { role: "guide", character: "guide" });
+    await castRole(root, { channel: REF.channel, series: REF.series }, { role: "guide", character: "guide" });
     const { resolveRig } = await import("../src/rig-source.js");
     expect((await resolveRig(root, REF, { role: "guide" })).face).toBe(join(second, "face"));
     await expect(tool.execute("call", { ...REF, character: "guide", face: faceOf(RIG) })).rejects.toThrow(/no release of guide's form "rig" is the rig the face was made on/);

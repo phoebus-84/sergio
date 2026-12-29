@@ -40,7 +40,8 @@ import { keyReplacedSaid, namePerson, personHere, replaceKey } from "./person.js
 import { approveReference, listReferences, withdrawReference } from "./references.js";
 import { reviewSheet, sheetReviewStatus } from "./sheet-review.js";
 import { releaseTemplate, sealTheme, ThemeReleaseError } from "./theme-release.js";
-import { checkMedia, initChannelRepo, MEDIA_LOCK, writeMediaLock } from "./channel-repo.js";
+import { lineOf, shown, unseenAway } from "./channel-files.js";
+import { checkMedia, initChannelRepo, localTracked, MEDIA_LOCK, untrackLocal, writeMediaLock } from "./channel-repo.js";
 import { verifySeriesReference } from "@studio/contracts/src/series-references.mjs";
 import { channelPath, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { createRequire } from "node:module";
@@ -78,16 +79,19 @@ interface CliCommand {
 
 // ── JSON output ─────────────────────────────────────────────────────────────
 
+/** JSON with what is unseen in it (DEL and those after it, marks of direction) as JSON's own escapes: the same when it is read. */
+const json = (data: unknown) => unseenAway(JSON.stringify(data, null, 2).replaceAll("\x7f", "\\u007f"));
+
 function emit(ctx: CliContext, data: Record<string, unknown>): void {
   if (ctx.jsonMode) {
-    process.stdout.write(JSON.stringify(data, null, 2) + "\n");
+    process.stdout.write(json(data) + "\n");
   } else {
     if (data.message) ctx.logger.info(String(data.message));
     if (data.warning) ctx.logger.warn(String(data.warning));
     if (data.error) ctx.logger.error(String(data.error));
     const { message: _message, warning: _warning, error: _error, ...rest } = data;
     if (Object.keys(rest).length > 0) {
-      ctx.logger.info(JSON.stringify(rest, null, 2));
+      ctx.logger.info(json(rest));
     }
   }
 }
@@ -1207,31 +1211,36 @@ async function cmdTheme(ctx: CliContext, args: string[]): Promise<number> {
  * `vpr channel init|media <channel>` (avg-d1x phase 5): the channel as its own
  * git repository, its heavy media named by hash in media.lock.jsonl.
  */
-const CHANNEL_USAGE = "vpr channel init <channel> [--commit] | vpr channel media <channel> [--check [--offline] [--episode <series>/<episode>]] [--prune] [--verify] | vpr channel media push|pull <channel> [--episode <series>/<episode>] [--tier <tier,...>|all] [--concurrency <1..16>] [--dry-run] [--library <path>]";
+const CHANNEL_USAGE = "vpr channel init <channel> [--commit | --untrack-local [--dry-run | --everyone-told]] | vpr channel media <channel> [--check [--offline] [--episode <series>/<episode>]] [--prune] [--verify] | vpr channel media push|pull <channel> [--episode <series>/<episode>] [--tier <tier,...>|all] [--concurrency <1..16>] [--dry-run] [--library <path>]";
 
 async function cmdChannel(ctx: CliContext, args: string[]): Promise<number> {
   const usage = `Usage: ${CHANNEL_USAGE}`;
+  // Names are escaped where they are said; this is the last net, for words that are not the engine's.
+  const plain = (text: unknown) => (typeof text === "string" ? unseenAway(text) : text);
+  const say = (data: Record<string, unknown>) => emit(ctx, { ...data, ...("message" in data ? { message: plain(data.message) } : {}), ...("error" in data ? { error: plain(data.error) } : {}) });
   const libraryRoot = libraryFrom(args);
   const positional = positionalArgs(args);
   const [sub, second, third] = positional;
   const transfer = sub === "media" && (second === "push" || second === "pull") ? second : undefined;
   const channel = transfer ? third : second;
-  const allowed = new Set(["--library", "--check", "--offline", "--episode", "--tier", "--concurrency", "--prune", "--verify", "--commit"]);
+  const named = shown(channel ?? "");
+  const allowed = new Set(["--library", "--check", "--offline", "--episode", "--tier", "--concurrency", "--prune", "--verify", "--commit", "--untrack-local", "--everyone-told"]);
+  const untrack = args.includes("--untrack-local");
   const badFlags = args.some((arg, i) => arg.startsWith("--") && (!allowed.has(arg) || (VALUE_FLAGS.has(arg) && (!args[i + 1] || args[i + 1]!.startsWith("--")))));
   const incompatible = transfer
-    ? args.some((a) => ["--check", "--offline", "--prune", "--verify", "--commit"].includes(a))
+    ? args.some((a) => ["--check", "--offline", "--prune", "--verify", "--commit", "--untrack-local", "--everyone-told"].includes(a))
     : args.some((a) => ["--tier", "--concurrency"].includes(a)) ||
       (sub === "init" && args.some((a) => ["--check", "--prune", "--verify"].includes(a))) ||
       ((args.includes("--episode") || args.includes("--offline")) && (sub !== "media" || !args.includes("--check"))) ||
       (args.includes("--check") && (args.includes("--prune") || sub !== "media")) ||
-      (args.includes("--commit") && sub !== "init") || ctx.dryRun;
+      ((args.includes("--commit") || untrack) && sub !== "init") || (untrack && args.includes("--commit")) || (args.includes("--everyone-told") && !untrack) || (ctx.dryRun && !untrack);
   if (badFlags || incompatible || positional.length !== (transfer ? 3 : 2) || !libraryRoot || (sub !== "init" && sub !== "media") || !channel || !isNamePart(channel)) {
-    emit(ctx, { error: libraryRoot ? usage : "--library <path> is required (or set AVG_LIBRARY_ROOT)" });
+    say({ error: libraryRoot ? usage : "--library <path> is required (or set AVG_LIBRARY_ROOT)" });
     return EX_USAGE;
   }
   const dir = channelPath(libraryRoot, channel);
   if (!existsSync(dir)) {
-    emit(ctx, { error: `there is no channel "${channel}" in ${libraryRoot}` });
+    say({ error: `there is no channel "${named}" in ${shown(libraryRoot)}` });
     return EX_RUNTIME;
   }
   const mb = (bytes: number) => `${(bytes / 1e6).toFixed(1)} MB`;
@@ -1249,22 +1258,32 @@ async function cmdChannel(ctx: CliContext, args: string[]): Promise<number> {
           concurrency: args.includes("--concurrency") ? Number(flagValue(args, "--concurrency")) : undefined,
           dryRun: ctx.dryRun, signal: controller.signal,
         });
-        emit(ctx, { message: `${channel}: ${transfer}${ctx.dryRun ? " dry run" : ""}: ${report.transferred.length} files transferred (${mb(report.bytes)}), ${report.planned.length} planned (${mb(report.plannedBytes)})`, ...report });
+        say({ message: `${named}: ${transfer}${ctx.dryRun ? " dry run" : ""}: ${report.transferred.length} files transferred (${mb(report.bytes)}), ${report.planned.length} planned (${mb(report.plannedBytes)})`, ...report });
         return report.ok ? EX_OK : EX_RUNTIME;
       } finally {
         process.removeListener("SIGINT", cancel);
         process.removeListener("SIGTERM", cancel);
       }
     }
+    const telling = (message: string) => void process.stderr.write(`${lineOf(channel, message)}…\n`);
+    if (untrack) {
+      const left = untrackLocal(dir, { everyoneTold: args.includes("--everyone-told") && !ctx.dryRun, telling });
+      const many = left.files.slice(0, 20);
+      say({
+        message: `${named}: ${left.said}${left.commit ? `; committed ${left.commit}` : ""}${many.map((file) => `\n  ${file}`).join("")}${left.files.length > many.length ? `\n  and ${left.files.length - many.length} more` : ""}${left.warnings.map((w) => `\nwarning: ${w}`).join("")}`,
+        ...left, dryRun: left.commit === null,
+      });
+      return EX_OK;
+    }
     if (sub === "init") {
       const commit = args.includes("--commit");
-      const made = initChannelRepo(dir, { commit, telling: (message) => process.stderr.write(`${channel}: ${message}…\n`) });
+      const made = initChannelRepo(dir, { commit, telling });
       const warnings = [
         ...made.warnings,
         ...(made.uncommitted.length ? [`not in the last commit as ${made.uncommitted.length > 1 ? "they are" : "it is"}: ${made.uncommitted.join(", ")}. Whoever takes this repository goes without: commit ${made.uncommitted.length > 1 ? "them" : "it"}`] : []),
       ];
-      emit(ctx, {
-        message: `${channel} is a git repository: ${made.created.join(", ") || "nothing"} written${made.kept.length ? `, ${made.kept.join(", ")} kept` : ""}; ` +
+      say({
+        message: `${named} is a git repository: ${made.created.join(", ") || "nothing"} written${made.kept.length ? `, ${made.kept.join(", ")} kept` : ""}${made.added.length ? `, .gitignore given rules for what stays on this machine (${made.added.join(", ")})` : ""}; ` +
           `${made.media.files} media files (${mb(made.media.bytes)}) named in ${MEDIA_LOCK}` +
           (made.commit ? `; committed ${made.commit}` : commit ? "; nothing new to commit" : "; commit it, and add a remote to share it") +
           warnings.map((w) => `\nwarning: ${w}`).join(""),
@@ -1279,20 +1298,23 @@ async function cmdChannel(ctx: CliContext, args: string[]): Promise<number> {
       const availability = remotely
         ? `, ${remotely.remote.length} available remotely, ${remotely.ambiguous.length} ambiguous, ${remotely.errors.length} errors`
         : "";
-      const scopeLabel = episode ? `${channel}/${episode}` : channel;
+      const scopeLabel = episode ? `${named}/${shown(episode)}` : named;
       const said = checked.ok
         ? `${scopeLabel}: every media file in scope is here and is the one ${MEDIA_LOCK} names`
         : `${scopeLabel}: ${checked.missing.length} missing${availability}, ${checked.changed.length} changed, ${checked.unlisted.length} not yet in ${MEDIA_LOCK}`;
-      emit(ctx, { ...(checked.ok ? { message: said } : { error: said }), ...checked });
+      const tracked = localTracked(dir);
+      const local = tracked && ("notLooked" in tracked ? `whether git has what stays on one machine was not looked at: ${tracked.notLooked}` : tracked.said);
+      const whole = local ? `${said}\nwarning: ${local}` : said;
+      say({ ...(checked.ok ? { message: whole } : { error: whole }), ...checked, ...(tracked ? { localInGit: tracked } : {}) });
       return checked.ok ? EX_OK : EX_RUNTIME;
     }
     const written = writeMediaLock(dir, { prune: args.includes("--prune"), verify: args.includes("--verify") });
     const absent = written.absent ? `; ${written.absent} not on this machine kept (--prune forgets them)` : "";
     const pruned = written.pruned ? `; ${written.pruned} no longer here forgotten` : "";
-    emit(ctx, { message: `${channel}: ${written.files} media files named in ${MEDIA_LOCK} (${mb(written.bytes)} here)${absent}${pruned}; commit it with the work that made them`, ...written });
+    say({ message: `${named}: ${written.files} media files named in ${MEDIA_LOCK} (${mb(written.bytes)} here)${absent}${pruned}; commit it with the work that made them`, ...written });
     return EX_OK;
   } catch (error) {
-    emit(ctx, { error: error instanceof Error ? error.message : String(error) });
+    say({ error: error instanceof Error ? error.message : String(error) });
     return EX_RUNTIME;
   }
 }

@@ -14,15 +14,15 @@ let box: string;
 let root: string;
 const at = { scene: () => join(root, "tide/scenes/010-shore/cast.yaml"), film: () => join(root, "tide/cast.yaml") };
 
-beforeEach(() => {
+beforeEach(async () => {
   box = mkdtempSync(join(tmpdir(), "cast-unread-"));
   root = join(box, "library");
   mkdirSync(join(root, "tide/scenes/010-shore"), { recursive: true });
   writeFileSync(join(root, "tide/film.yaml"), "title: Tide\n");
   for (const id of ["fox", "owl"]) createCharacter(root, ["tide"], { id, name: id.toUpperCase() });
-  castRole(root, FILM, { role: "host", character: "fox" });
-  castRole(root, FILM, { role: "guide", character: "fox" });
-  castRole(root, SCENE, { role: "host", character: "owl" });
+  await castRole(root, FILM, { role: "host", character: "fox" });
+  await castRole(root, FILM, { role: "guide", character: "fox" });
+  await castRole(root, SCENE, { role: "host", character: "owl" });
 });
 afterEach(() => rmSync(box, { recursive: true, force: true }));
 
@@ -38,13 +38,13 @@ const UNREAD: [what: string, says: RegExp, change: (file: string) => void][] = [
 ];
 
 describe.each(UNREAD)("%s", (_what, says, change) => {
-  it("as the scene's cast.yaml, is a cast that cannot be read, and the film's roles are not taken for it", () => {
+  it("as the scene's cast.yaml, is a cast that cannot be read, and the film's roles are not taken for it", async () => {
     change(at.scene());
     expect(readCast(root, SCENE)).toMatchObject({ cast: null, exists: true, problems: [{ message: expect.stringMatching(says) }] });
     expect(() => castSeen(root, SCENE)).toThrow(says);
     expect(() => castSeen(root, SCENE)).toThrow(/the cast of tide\/010-shore cannot be read/);
     // Nor is it written over.
-    expect(() => castRole(root, SCENE, { role: "host", character: "owl" })).toThrow(says);
+    await expect(castRole(root, SCENE, { role: "host", character: "owl" })).rejects.toThrow(says);
   });
 
   it("as the film's, is said, and the scene keeps its own", () => {
@@ -102,35 +102,35 @@ describe("a cast that would be longer than one is read", () => {
     expect(length()).toBe(RECORD_LONGEST - short);
   };
 
-  it("is not written by casting one role more, and stays as it was: read, and changed by what shortens it", () => {
+  it("is not written by casting one role more, and stays as it was: read, and changed by what shortens it", async () => {
     fill(700);
     const before = readFileSync(at.film());
     // Counted in bytes, as it is read, and not in characters.
-    expect(() => castRole(root, FILM, { role: "more", character: "fox", note: "é".repeat(400) })).toThrow(REFUSED);
+    await expect(castRole(root, FILM, { role: "more", character: "fox", note: "é".repeat(400) })).rejects.toThrow(REFUSED);
     expect(readFileSync(at.film()).equals(before)).toBe(true);
     expect(names()).toHaveLength(420);
-    uncastRole(root, FILM, "r419");
-    castRole(root, FILM, { role: "more", character: "fox", note: "é".repeat(400) });
+    await uncastRole(root, FILM, "r419");
+    await castRole(root, FILM, { role: "more", character: "fox", note: "é".repeat(400) });
     expect(names().slice(-2)).toEqual(["r418", "more"]);
   });
 
-  it("is written up to the last byte that is read", () => {
+  it("is written up to the last byte that is read", async () => {
     const before = length();
-    castRole(root, FILM, { role: "more", character: "fox", note: "x" });
+    await castRole(root, FILM, { role: "more", character: "fox", note: "x" });
     const one = length() - before;
     fill(one);
-    expect(() => castRole(root, FILM, { role: "more", character: "fox", note: "xx" })).toThrow(REFUSED);
-    castRole(root, FILM, { role: "more", character: "fox", note: "x" });
+    await expect(castRole(root, FILM, { role: "more", character: "fox", note: "xx" })).rejects.toThrow(REFUSED);
+    await castRole(root, FILM, { role: "more", character: "fox", note: "x" });
     expect([length(), names().at(-1)]).toEqual([RECORD_LONGEST, "more"]);
   });
 
-  it("is not written by taking a role out either, where writing it anew makes it longer", () => {
+  it("is not written by taking a role out either, where writing it anew makes it longer", async () => {
     // By hand, on one line each: the engine writes a line for every key.
     const role = (n: number) => `{role: r${n}, character: fox, name: n, voice: v, note: a}`;
     writeFileSync(at.film(), `{apiVersion: studio.video/v1alpha1, kind: Cast, roles: [${Array.from({ length: 4_400 }, (_, n) => role(n)).join(",")}]}`);
     const before = readFileSync(at.film());
     expect(before.length).toBeLessThan(RECORD_LONGEST);
-    expect(() => uncastRole(root, FILM, "r0")).toThrow(REFUSED);
+    await expect(uncastRole(root, FILM, "r0")).rejects.toThrow(REFUSED);
     expect(readFileSync(at.film()).equals(before)).toBe(true);
   });
 });
