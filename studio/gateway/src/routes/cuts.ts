@@ -138,7 +138,7 @@ export function registerEpisodeCutRoutes(app: FastifyInstance, options: CutRoute
   };
   registerCutRoutes(app, options, {
     prefix, tags: ["production"], what: "episode", running, existingUnitFrom, heldBy: unitKey, assemble: assembleEpisodeCut,
-    whatElse: { assemble: "An episode's from its sections, each rendered to a file, and the sounds of its compiled timeline, whole or not at all: 409 no-sections, sections-not-current or sounds-not-current, which name what is missing, and nothing is written; it renders nothing. It takes replace and expectedRevision alone, and its answer's `notLaid` says what the timeline has and a cut cannot (ADR-0000). ", inProgress: "GET …/cut/render" },
+    whatElse: { assemble: "An episode's from its sections, each rendered to a file, and the sounds of its compiled timeline, whole or not at all: 409 no-sections, sections-not-current or sounds-not-current, which name what is missing, and nothing is written; it renders nothing. It takes replace and expectedRevision alone, and its answer's `notLaid` says what the timeline has and a cut cannot (ADR-0131). ", inProgress: "GET …/cut/render" },
   });
 
   app.get(`${prefix}/cut/render`, { schema: { description: "The render of the episode's cut that is running, whichever process started it: CutRendering in film-cut.schema.json, null when none is.", tags: ["production"] } as never }, async (request, reply) => {

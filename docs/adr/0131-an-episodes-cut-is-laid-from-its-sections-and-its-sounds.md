@@ -1,4 +1,4 @@
-# ADR-0000: An episode's cut is laid from its sections and its sounds
+# ADR-0131: An episode's cut is laid from its sections and its sounds
 
 ## Status
 
@@ -143,6 +143,10 @@ from the same instant of the same file, at the same level. What is not the same:
   side by side, and is seen as two halves once they are moved apart.
 - What a person put by hand in a stored timeline goes when a render would build the
   timeline again, here as there: the note says why it was.
+- In a channel that is shared, the cut travels, with what is kept of its files, and the
+  records of the sections do not (ADR-0130): on another machine the sections are
+  rendered there before the cut is laid again, and until then the check may say of one
+  that was rendered there that it is not the file the cut was laid from.
 - A track that the timeline has no more stays in the cut when it is laid again, and
   is named among those that are not the timeline's.
 

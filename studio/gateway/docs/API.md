@@ -699,10 +699,11 @@ works on a film's unit.
 - `GET …/cut/render` is the render in progress, `{ rendering }` (`CutRendering`), null when none is; `DELETE …/cut/render` stops it. One render
   runs per episode.
 - `POST …/cut/assemble` lays the cut from the episode's sections, each by its rendered file, end to end, and from the sounds of its compiled
-  timeline, one sound track for each of the timeline's (ADR-0000). It takes `{ replace?, expectedRevision? }`: a film's other fields are
+  timeline, one sound track for each of the timeline's (ADR-0131). It takes `{ replace?, expectedRevision? }`: a film's other fields are
   `400 bad-input`, named. It is laid whole or not at all, and renders nothing: `409 no-sections` when the episode has no timeline or it cannot be
   compiled; `409 sections-not-current` and `409 sounds-not-current`, with each section or file, its state and why in `details.problems`;
-  `409 cut-exists` without `replace`, `409 locked` where a person locked a track that is laid or a clip of one, `409 format-differs` when the cut
+  `409 cut-exists` without `replace`, `409 locked` where a person locked a track that is laid or a clip of one, or
+  another picture track that has sections on it, `409 format-differs` when the cut
   has other frames a second, `409 too-many-sources`. Other tracks, the markers and the master stay, and `notes` says so; the master's
   loudness is set to the timeline's when the master has none and the cut would otherwise be rendered at another, as when no timeline is stored.
   The assembly reads no file over 2 GiB to tell what it is, but a section the engine rendered as long. Its answer has

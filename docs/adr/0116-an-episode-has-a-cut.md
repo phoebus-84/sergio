@@ -105,7 +105,7 @@ its render as the episode's deliverable.
    offering these for a film's unit alone.
 
 9. **`assemble` lays it from the episode's sections and sounds**, whole or not at
-   all: [ADR-0000](0000-an-episodes-cut-is-laid-from-its-sections-and-its-sounds.md).
+   all: [ADR-0131](0131-an-episodes-cut-is-laid-from-its-sections-and-its-sounds.md).
    It answered no (409 `no-sections`) until that was built.
 
 10. **Held as a film's is.** The cut's record is a person's and the engine's
