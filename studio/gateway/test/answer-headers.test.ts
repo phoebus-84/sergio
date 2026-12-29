@@ -10,6 +10,7 @@ import { signLibraryPath } from "@studio/contracts/src/library-signature.mjs";
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { SVG_POLICY, sentType } from "../src/lib/answer-headers.js";
+import { CONTENT_TYPES } from "../src/routes/workspace-files.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
 
 let dir: string;
@@ -140,6 +141,10 @@ describe("the policy of an SVG", () => {
 });
 
 describe("the type sent for the one said", () => {
+  it("is the same for every type the gateway names a file by", () => {
+    for (const [end, type] of Object.entries(CONTENT_TYPES)) expect(sentType(type), end).toBe(type);
+  });
+
   it("is a text for what a browser runs, bytes for what is not known, and the same for the rest", () => {
     for (const type of ["text/html", "TEXT/HTML; charset=utf-8", "application/xhtml+xml", "text/xml", "application/xml", "image/x+xml", "model/vnd.collada+xml", "text/javascript", "application/javascript", "application/xslt+xml", "text/anything"]) {
       expect(sentType(type), type).toBe("text/plain; charset=utf-8");

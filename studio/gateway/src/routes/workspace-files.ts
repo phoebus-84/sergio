@@ -54,7 +54,8 @@ const TEXT_EXT = new Set([
   ".strudel",
 ]);
 
-const CONTENT_TYPES: Record<string, string> = {
+/** The type of a file by its name's end. One added here is sent as it is only if lib/answer-headers.ts knows it: a test holds the two together. */
+export const CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".md": "text/markdown", ".txt": "text/plain", ".yaml": "text/yaml",
   ".yml": "text/yaml", ".json": "application/json", ".jsonl": "application/jsonl",
   ".srt": "text/plain", ".vtt": "text/vtt", ".csv": "text/csv", ".strudel": "text/x-strudel",

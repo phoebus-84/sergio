@@ -19,7 +19,7 @@ import type { FastifyInstance } from "fastify";
 const SENT_AS_IT_IS = [
   /^(?:image|audio|video|font|model)\/[a-z0-9.+-]+$/,
   /^text\/(?:plain|markdown|yaml|x-yaml|csv|vtt|css|event-stream|x-strudel)$/,
-  /^application\/(?:json|jsonl|x-ndjson|yaml|x-yaml|pdf|zip|gzip|ogg|octet-stream|x-subrip|vnd\.apple\.mpegurl|x-mpegurl)$/,
+  /^application\/(?:json|jsonl|x-ndjson|yaml|x-yaml|pdf|zip|gzip|ogg|x-blender|octet-stream|x-subrip|vnd\.apple\.mpegurl|x-mpegurl)$/,
 ];
 
 /** Texts a browser runs, or reads for something it runs: HTML, XML and what is written in it, scripts. */
