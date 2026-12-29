@@ -127,6 +127,7 @@ record describes code that has since changed.
 | [0121](./0121-a-person-is-a-public-key) | A person is a public key, made from their operator key | Proposed; accepted when the change that implements it is merged. |
 | [0123](./0123-ffmpeg-is-found-one-way) | FFmpeg is found one way | Accepted. |
 | [0124](./0124-an-error-says-whether-its-requests-key-is-still-held) | An error says whether its request's key is still held | Proposed; accepted when the change that implements it (#399) is merged. |
+| [0125](./0125-making-a-unit-takes-a-request-key) | Making a unit takes a request's key, and is made once | Proposed; accepted when the change that implements it is merged. |
 | [0126](./0126-a-stages-status-says-who-accepts-it) | A stage's status says who accepts it, before it waits for anyone | Proposed; accepted when the change that implements it is merged. |
 | [0127](./0127-in-a-shared-channel-a-decision-says-whose-it-is) | In a channel that several people decide in, a decision says whose it is | Proposed; accepted when the changes that implement it are merged. |
 | [0128](./0128-a-tool-of-a-model-at-fal-is-its-profile-and-falwork) | A tool of a model at fal is its profile and `falWork` | Proposed; accepted when the change that implements it is merged. |

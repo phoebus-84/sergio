@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { parse as loadYaml } from "yaml";
 import { askedThrough } from "@studio/contracts/src/doors.mjs";
+import { createFilm, createScene } from "@studio/film";
 
 const io = vi.hoisted(() => ({
   /** Called before each exclusive file write of the code under test; may throw. */
@@ -292,8 +293,9 @@ describe("a making that fails takes back what it wrote, and nothing else (#299)"
       if (++writes === 2) throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC", syscall: "write", path: target });
     };
     const error = await refusal(createSeries(root, "lessons", { slug: "physics", title: "Physics" }));
-    expect([error.code, error.details?.left]).toEqual(["write-failed", [join("lessons", "series")]]);
-    expect(error.message).not.toMatch(/nothing of it was kept/);
+    // The folder both were to be in holds the other's alone: it is nothing of this one.
+    expect([error.code, error.details]).toEqual(["write-failed", { unit: "lessons/physics" }]);
+    expect(error.message).toMatch(/nothing of it was kept/);
     expect(snapshot(join(root, "lessons"))).toEqual({ "series/": "", "series/chemistry/": "", "series/chemistry/series.json": "{}\n" });
   });
 
@@ -321,7 +323,10 @@ describe("a unit left half made by a gateway that was killed (ADR-0098)", () => 
     const root = library();
     await createChannel(root, { slug: "lessons", title: "Lessons" });
     await createSeries(root, "lessons", { slug: "physics", title: "Physics" });
-    const levels = [root, join(root, "lessons", "series"), join(root, "lessons", "series", "physics", "episodes")];
+    createFilm(root, { slug: "storm", title: "Storm" });
+    createScene(root, { film: "storm", slug: "shore", title: "Shore" });
+    const scenes = join(root, "storm", "scenes");
+    const levels = [root, join(root, "lessons", "series"), join(root, "lessons", "series", "physics", "episodes"), scenes, join(scenes, "shore", "shots")];
     const before = snapshot(root);
     const old = new Date(Date.now() - 2 * 60 * 60_000);
     for (const level of levels) {
@@ -332,7 +337,7 @@ describe("a unit left half made by a gateway that was killed (ADR-0098)", () => 
       writeFileSync(join(level, ".tide.77.4.sergio-write"), "a save's, not a unit's\n");
       utimesSync(join(level, ".tide.77.4.sergio-write"), old, old);
     }
-    expect(await sweepUnfinished(root)).toBe(3);
+    expect(await sweepUnfinished(root)).toBe(5);
     for (const level of levels) {
       expect(readdirSync(level).filter((name) => name.startsWith(".") && name !== ".locks").sort()).toEqual([".notes", ".tide.77.2.sergio-write", ".tide.77.3.sergio-removing", ".tide.77.4.sergio-write"]);
       for (const name of readdirSync(level).filter((each) => each.startsWith(".") && each !== ".locks")) rmSync(join(level, name), { recursive: true });

@@ -14,7 +14,7 @@ import { EVERY_STAGE, workBegins } from "../requests/keys.js";
 import { makeExecutionService, DEFAULT_PIPELINE } from "../runtime/service.js";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { placeAsked } from "@studio/contracts/src/guarded-write.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
@@ -937,8 +937,11 @@ export function registerProductionRoutes(
     // Another process makes it: what it makes is asked for here, before (contracts doors.mjs).
     const dir = episodePath(options.libraryRoot, ref.channel, ref.series, ref.episode);
     if (!existsSync(dir)) await inOneGo(options.libraryRoot, () => EPISODE_SKELETON.forEach((file) => placeAsked(join(dir, file), file.startsWith("journal/") ? { own: "journal" } : {})));
+    // Made file by file: what it refuses, or fails at, may be there in part (ADR-0125).
+    await workBegins(request, { what: "unit", id: `${ref.channel}/${ref.series}/${ref.episode}` });
     const result = await runtime.init(ref, pipeline);
     if (!result.ok) throw runtimeRefusal(result, options.libraryRoot);
-    return { ok: true, data: result.data };
+    // Its place in the library, never where that is on the machine.
+    return { ok: true, data: { ...(result.data as object), path: relative(options.libraryRoot, dir) } };
   });
 }

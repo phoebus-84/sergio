@@ -21,10 +21,10 @@ import { DEFAULT_FILM_PIPELINES, defaultPipeline, pipelineOf } from "@studio/run
 import { libraryUrlPath } from "@studio/contracts/src/library-url.mjs";
 import { FILM_FORMATS, approachInForce, validateFilmFormat } from "@studio/contracts/src/film.mjs";
 import {
-  assertSlug, existingUnitDir, createFilm, createScene, createShot, filmTree, levelOf, listEffects, listFilms,
+  assertSlug, existingUnitDir, filmTree, levelOf, listEffects, listFilms,
   nextSteps, readManifest, changeManifest, ManifestConflict, unitKey, unitOf,
   filmUnit,
-  type FilmTree, type SceneNode, type ShotNode, type UnitNode, type UnitRef,
+  type CreateFilmInput, type CreateSceneInput, type CreateShotInput, type FilmTree, type SceneNode, type ShotNode, type UnitNode, type UnitRef,
 } from "@studio/film";
 import { EventBus, createEvent } from "../events/bus.js";
 import type { FilmCreated, FilmSummary, FilmTree as FilmTreeAnswer, SceneCreated, ShotCreated, UnitManifest, UnitManifestAnswer, UnitManifestChange } from "../contracts/types.js";
@@ -34,8 +34,10 @@ import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { journalEdit, originOf } from "../journal/edits.js";
-import { applyToMade, pinned, thereAlready } from "../workspace/made-style.js";
+import { makeFilm, makeScene, makeShot } from "../workspace/create-film-units.js";
+import { applyToMade, pinned } from "../workspace/made-style.js";
 import { refuse, refuseCarried } from "../errors/index.js";
+import { notMade, onceMade, unitStarts } from "../requests/making.js";
 import { registerFilmCutRoutes, renderInProgress, type RunningRenders } from "./cuts.js";
 import { sendError } from "./unit-refusals.js";
 
@@ -131,43 +133,49 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
 
   app.get("/api/cut-effects", { schema: { description: "The picture and sound effects a cut can use, with their parameters.", tags: ["films"] } as any }, async () => listEffects());
 
-  app.post("/api/films", { schema: { description: "Create a film. Never overwrites. An optional `approach` says how it is meant to be made (film.schema.json's Approach, #300). Answers 201 FilmCreated in film-units.schema.json.", tags: ["films"] } as any }, async (request, reply) => {
+  app.post("/api/films", { schema: { description: "Make a film, whole. Never overwrites: a name taken is 409 name-taken, whatever the film there lacks. An optional `approach` says how it is meant to be made (film.schema.json's Approach, #300). Answers 201 FilmCreated in film-units.schema.json.", tags: ["films"] } as any }, async (request, reply) => {
     try {
       // A style is optional (ADR-0054): when one is asked for, the film takes its format unless it names one, and its own copy of the style.
-      const { style, ...input } = request.body as Parameters<typeof createFilm>[1] & { style?: string };
+      const { style, ...input } = (request.body ?? {}) as CreateFilmInput & { style?: string };
       // Before the styles of the film's own folder are looked for by it.
       if (style) assertSlug("film", input.slug);
       const chosen = style ? findStyle(root, style, { project: input.slug }) : null;
-      const created = await inOneGo(root, () => createFilm(root, { ...input, format: input.format ?? chosen?.scaffold.filmFormat }));
-      const worn = chosen && created.createdFiles.length === 0
-        ? { style: null, styleNotApplied: thereAlready(input.slug) }
-        : await applyToMade(root, { project: input.slug }, { dir: created.path, unit: input.slug }, chosen, request.log);
-      const answer: FilmCreated = { ...created, ...worn };
+      const { created, folder } = await makeFilm(root, { ...input, format: input.format ?? chosen?.scaffold.filmFormat } as CreateFilmInput, unitStarts(request));
+      const placed = { kind: "film" as const, unit: input.slug, dir: created.path, folder };
+      const worn = await onceMade({ root, ...placed, createdFiles: created.createdFiles }, () => applyToMade(root, { project: input.slug }, placed, chosen, request.log));
+      const answer: FilmCreated = { ...created, path: path.relative(root, created.path), ...worn };
       return reply.status(201).send(answer);
     } catch (error) {
+      notMade(request, error);
       return sendError(reply, error, root);
     }
   });
 
-  app.post("/api/films/:film/scenes", { schema: { description: "Create a scene of a film. An optional `approach` gives the scene's own parts of the film's (#300). Answers 201 SceneCreated in film-units.schema.json.", tags: ["films"] } as any }, async (request, reply) => {
+  app.post("/api/films/:film/scenes", { schema: { description: "Make a scene of a film, whole: a name taken is 409 name-taken. An optional `approach` gives the scene's own parts of the film's (#300). Answers 201 SceneCreated in film-units.schema.json.", tags: ["films"] } as any }, async (request, reply) => {
     try {
       const { film } = request.params as { film: string };
-      const created = await inOneGo(root, () => createScene(root, { ...(request.body as Omit<Parameters<typeof createScene>[1], "film">), film }));
+      const input = { ...(request.body as Omit<CreateSceneInput, "film">), film };
+      const { created, folder } = await makeScene(root, input, unitStarts(request));
       // A unit made under a style reads it from the start (ADR-0054).
-      const answer: SceneCreated = { ...created, ...(await pinned(root, created.ref, request.log)) };
+      const placed = { kind: "scene" as const, unit: `${film}/${input.slug}`, dir: created.path, folder };
+      const answer: SceneCreated = { ...created, path: path.relative(root, created.path), ...(await onceMade({ root, ...placed, createdFiles: created.createdFiles }, () => pinned(root, created.ref, placed, request.log))) };
       return reply.status(201).send(answer);
     } catch (error) {
+      notMade(request, error);
       return sendError(reply, error, root);
     }
   });
 
-  app.post("/api/films/:film/scenes/:scene/shots", { schema: { description: "Create a shot of a scene. Answers 201 ShotCreated in film-units.schema.json.", tags: ["films"] } as any }, async (request, reply) => {
+  app.post("/api/films/:film/scenes/:scene/shots", { schema: { description: "Make a shot of a scene, whole: a name taken is 409 name-taken. Answers 201 ShotCreated in film-units.schema.json.", tags: ["films"] } as any }, async (request, reply) => {
     try {
       const { film, scene } = request.params as { film: string; scene: string };
-      const created = await inOneGo(root, () => createShot(root, { ...(request.body as Omit<Parameters<typeof createShot>[1], "film" | "scene">), film, scene }));
-      const answer: ShotCreated = { ...created, ...(await pinned(root, created.ref, request.log)) };
+      const input = { ...(request.body as Omit<CreateShotInput, "film" | "scene">), film, scene };
+      const { created, folder } = await makeShot(root, input, unitStarts(request));
+      const placed = { kind: "shot" as const, unit: `${film}/${scene}/${input.slug}`, dir: created.path, folder };
+      const answer: ShotCreated = { ...created, path: path.relative(root, created.path), ...(await onceMade({ root, ...placed, createdFiles: created.createdFiles }, () => pinned(root, created.ref, placed, request.log))) };
       return reply.status(201).send(answer);
     } catch (error) {
+      notMade(request, error);
       return sendError(reply, error, root);
     }
   });

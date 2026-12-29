@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { validateAgentSession } from "@studio/contracts/src/agent-session.mjs";
 import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
-import { REPLAYED_HEADER, REQUEST_KEY_HEADER, REQUEST_KEY_ROUTES, newRequestKey } from "@studio/contracts/src/request-key.mjs";
+import { REPLAYED_HEADER, REQUEST_KEY_HEADER, REQUEST_KEY_ROUTES, UNIT_MAKING_ROUTES, newRequestKey } from "@studio/contracts/src/request-key.mjs";
 import { createFilm, createScene, createShot, editCut, shotUnit } from "@studio/film";
 import { loadConfig } from "../src/config/index.js";
 import { resolveOperatorKey, resolveToken } from "../src/auth/index.js";
@@ -183,7 +183,9 @@ function slowly(url: string, body: unknown, key: string): { socket: Socket; send
   return { socket, send: () => { socket.write(text.slice(5)); }, answer };
 }
 
-const folderOf = (url: string) => join(library, url.startsWith(EPISODE) ? "kitchen/series/basics/episodes/ep-one" : url.startsWith(SHOT) || url.includes("/units/") ? "tide/scenes/010-shore/shots/010-sky" : url.startsWith("/api/films") ? "tide" : url.includes("/series/") ? "kitchen/series/basics" : "kitchen");
+/** Whether an address is of a route that makes a unit: its key is at the library's top (ADR-0125). */
+const makes = (url: string) => UNIT_MAKING_ROUTES.some((route) => new RegExp(`^${route.replace("POST ", "").replace(/:[a-z]+/g, "[^/]+")}$`).test(url));
+const folderOf = (url: string) => (makes(url) ? library : join(library, url.startsWith(EPISODE) ? "kitchen/series/basics/episodes/ep-one" : url.startsWith(SHOT) || url.includes("/units/") ? "tide/scenes/010-shore/shots/010-sky" : url.startsWith("/api/films") ? "tide" : url.includes("/series/") ? "kitchen/series/basics" : "kitchen"));
 const keysAt = (at: string) => (existsSync(join(at, ".requests")) ? readdirSync(join(at, ".requests")).filter((name) => !name.startsWith(".")) : []);
 const recordAt = (at: string, name: string) => JSON.parse(readFileSync(join(at, ".requests", name), "utf-8")) as { answer: unknown; freed: unknown };
 /** What the stand-in provider was asked for, by the library's ledgers: a shot's spend is its film's. */
@@ -201,6 +203,9 @@ const BODIES: Record<string, unknown> = {
   "cut/render": { quality: "preview", force: true },
   "music/render": { path: "music/a.strudel", cycles: 1 },
   footage: { files: ["/nowhere/take.mp4"] },
+  init: {},
+  ...Object.fromEntries(["channels", "series", "episodes", "films", "scenes"].map((tail) => [tail, { slug: "never-made", title: "Never made" }])),
+  shots: { slug: "never-made", title: "Never made", source: "generated" },
 };
 /** The one of a unit's that is an episode's alone: a film's unit has its cut at its film's address, and is refused here (ADR-0116). */
 const OF_EPISODES = `POST ${UNIT}/cut/render`;
@@ -243,16 +248,19 @@ describe("every error to a request with a key says whether the key is held", () 
       const key = newRequestKey();
       points.after.fails = FAULT;
       const first = await post(at, body, { key });
-      expect([first.status, first.said, first.replayed], first.text).toEqual([500, "kept", null]);
+      // A unit is made whole or not at all: what fails before it has its name leaves nothing. The runtime makes an episode file by file.
+      const whole = makes(at) && !at.endsWith("/init");
+      expect([first.status, first.said, first.replayed], first.text).toEqual([500, whole ? "freed" : "kept", null]);
       points.after.fails = null;
       const came = points.after.came;
       const again = await post(at, body, { key });
-      expect([again.status, again.text, again.said, again.replayed]).toEqual([500, first.text, "kept", "true"]);
+      expect([again.status, again.said, again.replayed]).toEqual(whole ? [409, "freed", null] : [500, "kept", "true"]);
+      if (!whole) expect(again.text).toBe(first.text);
       expect(points.after.came).toBe(came);
-      // Not now, said by the route itself: nothing was done, unless it runs a stage, which does some of its work before it can refuse.
+      // Not now, said by the route itself: nothing was done, unless it runs a stage or begins an episode, which do some of their work before they can refuse.
       // A thread's message answers whatever fails there as a fault of its own.
       const fault = url.endsWith("/:threadId/messages");
-      const keeps = fault || url.endsWith("/execute");
+      const keeps = fault || /\/(execute|init)$/.test(url);
       for (const [fails, status] of [[refused("CONFLICT"), fault ? 500 : 409], [refused("GATEWAY_NOT_READY"), fault ? 500 : 503]] as const) {
         const later = newRequestKey();
         points.after.fails = fails;
@@ -264,6 +272,7 @@ describe("every error to a request with a key says whether the key is held", () 
         expect([repeat.said, repeat.replayed]).toEqual(keeps ? ["kept", "true"] : ["freed", null]);
         expect(points.after.came).toBe(passed);
       }
+      if (whole) for (const level of ["", "kitchen/series", "kitchen/series/basics/episodes", "tide/scenes", "tide/scenes/010-shore/shots"]) expect(existsSync(join(library, level, "never-made")), level).toBe(false);
     });
 
     it(`${url}: work that cannot be noted beside its key is not started`, { timeout: 60_000 }, async () => {

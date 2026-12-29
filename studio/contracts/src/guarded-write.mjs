@@ -186,7 +186,8 @@ export function putMade(temporary, file, { fresh = false, own } = {}) {
   }
   mkdirSync(path.dirname(entry), { recursive: true });
   if (fresh) reportWrite(entry, () => nameFresh(temporary, entry));
-  else movedHere(file, () => reportWrite(entry, () => renameSync(temporary, entry)));
+  // Each file under it is written by the rename too: whose it is, is told of it by its own name.
+  else movedHere(file, () => reportWrite([entry, ...held.map((each) => path.join(entry, each))], () => renameSync(temporary, entry)));
   if (fresh) rmSync(temporary, { force: true });
 }
 

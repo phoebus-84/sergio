@@ -354,6 +354,22 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
+**0.54.0** (ADR-0125) has the making of a unit take a request's key, and be made once. `UNIT_MAKING_ROUTES`
+(`src/request-key.mjs`) is the seven routes that make a channel, a series, an episode, a film, a scene or a shot; they are among
+`REQUEST_KEY_ROUTES`. A key is one making's in the whole library, whatever it is to be made in. `makesUnit` says whether a request is of one of them. **What breaks for a client**:
+
+- `POST /api/films`, its scenes and its shots refuse a name taken, `409 name-taken`, whatever the unit there lacks. They answered `201`
+  and made what was missing. `existingFiles` is always empty, and `styleNotApplied.code` is no longer `film-exists`;
+- `path` in `FilmCreated`, `SceneCreated` and `ShotCreated` is the unit's folder inside the library. It was a full path on the
+  gateway's machine, and so was `data.path` in the answer of `…/episodes/{episode}/init`;
+- the lists being closed, a validator of an earlier version refuses `unit` as what a request had started (`RequestStarted`), and
+  `made-unfinished` and `making-not-known` for an episode (`EpisodeCreationRefusal`): the unit is there, and what comes after its
+  making failed; or the disk could not be looked at after, and whether it is there is not known;
+- a channel or a series whose style somebody else applied first, between its making and its style, is `201` with
+  `styleNotApplied.code` `style-exists`, as a film is. It was refused, and its files taken back;
+- `details.left`, of a unit that was refused, no longer names the folder the unit was to be in: only what is at the unit's own place and is not the unit; with
+  `name-taken`, a folder somebody else put there while the unit was made.
+
 **0.53.0** (ADR-0129) has a person cast: `CastRoleChange`, `CastRoleRemoval`, `CastRoleChanged` and
 `CastRefusal` (`character-answers.schema.json`), of `PUT` and `DELETE {level}/cast/:role`. **What breaks for a client**, the
 schemas being closed: `CastRead` has one more required field, `revision`, so a validator of an earlier version refuses every
@@ -526,7 +542,7 @@ and cannot be read; `prices` among what is `Guarded` (`guarded-names.mjs`); `REN
 
 **0.38.0** (ADR-0073, amended) says of a unit that is made what of its style is not there: `styleNotApplied`, `{ code, message }`
 (`StyleNotApplied`, `film-units.schema.json`), may be in `FilmCreated`, `SceneCreated`, `ShotCreated`, `ChannelCreated`, `SeriesCreated`
-and `EpisodeCreated`, with `201`; it is there only then. A film found already there with a style asked for says so there too, `film-exists`.
+and `EpisodeCreated`, with `201`; it is there only then. A film found already there with a style asked for says so there too, `film-exists` (since 0.54.0 it is refused, `name-taken`).
 **What changes for a client**, the schemas being closed: a validator of 0.37.0 refuses an answer that has it; and what was
 answered `409 FILE_BUSY` for a unit that had been made is `201`. A channel or a series is still refused, and not there, for a
 style that does not hold or a file that is not the asker's to write. `EpisodeCreationRefusal` names the codes the route has
@@ -693,8 +709,7 @@ manifest copied whole, open, with its problems), and
 `validateFilmUnits(definition, doc)` holds a document to one of
 `FILM_UNIT_DEFINITIONS`, `FilmRefusal` included: how a film route refuses
 when it builds the refusal itself. Not every refusal of a film route is one: a request refused before the route runs (a body that does not parse, one too large, no credential) is answered in the gateway's own envelope, `{ error, message, correlationId, details? }`, which has no schema yet (#186). A unit is named by its `ref`; `path` is its
-folder as a full path on the machine the gateway runs on, and
-`createdFiles` and `existingFiles` are paths inside the library.
+folder, and `createdFiles` and `existingFiles` its files, all paths inside the library.
 
 A film's and a scene's manifest may say how it is meant to be made, for the
 most part: `approach` (film.schema.json's `Approach`, #300, ADR-0082), with

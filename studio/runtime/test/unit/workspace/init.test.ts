@@ -7,6 +7,10 @@ import {
   ensureDefaultChannel,
   DEFAULT_CHANNEL_SLUG,
 } from "../../../src/workspace/init.js";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { NodeFileSystem } from "../../../src/ports/filesystem.js";
 import { isOk, isErr } from "../../../src/result.js";
 import { validateContractStructure, parseContractJson } from "../../../src/workspace/contracts.js";
 import { WORKSPACE_DIR, CONTRACT_FILE, METADATA_FILE } from "../../../src/workspace/types.js";
@@ -424,4 +428,50 @@ describe("initEpisode", () => {
       expect(r.error.code).toBe("E_INVALID_ARGUMENT");
     }
   });
+});
+
+describe("a workspace whose first files cannot be written", () => {
+  /** A disk that refuses the file named, once `meanwhile` is done; `cut`, having written the start of it. */
+  class Refusing extends NodeFileSystem {
+    constructor(library: string, private readonly name: string, private readonly meanwhile: () => void, private readonly cut = false) { super(library); }
+    override async writeText(path: string, content: string) {
+      if (!path.endsWith(this.name)) return super.writeText(path, content);
+      if (this.cut) writeFileSync(path, content.slice(0, 5));
+      this.meanwhile();
+      return { ok: false as const, error: { code: "ENOSPC", message: "ENOSPC", path } };
+    }
+  }
+  for (const name of [CONTRACT_FILE, METADATA_FILE]) {
+    it(`leaves nothing of itself, and what somebody put there meanwhile (${name})`, async () => {
+      const library = mkdtempSync(join(tmpdir(), "init-back-"));
+      try {
+        const clock = new FakeClock();
+        for (const cut of [false, true]) {
+          expect((await initChannel(library, "harbour", {}, { clock, fs: new Refusing(library, name, () => {}, cut) })).ok).toBe(false);
+          expect(readdirSync(library).filter((each) => each !== ".locks")).toEqual([]);
+        }
+        // A contract they edited is theirs, whatever else it says; so is one of the same length.
+        const contract = join(library, "harbour", WORKSPACE_DIR, CONTRACT_FILE);
+        for (const edited of [(was: string) => `${was}\n`, (was: string) => was.replace("{", "[")]) {
+          let page = "";
+          expect((await initChannel(library, "harbour", {}, { clock, fs: new Refusing(library, name, () => {
+            page = edited(readFileSync(contract, "utf-8"));
+            writeFileSync(contract, page);
+          }, name === CONTRACT_FILE) })).ok).toBe(false);
+          expect(page).not.toBe("");
+          expect(readFileSync(contract, "utf-8")).toBe(page);
+          rmSync(join(library, "harbour"), { recursive: true });
+        }
+        const theirs = join(library, "harbour", "series", "nets");
+        expect((await initChannel(library, "harbour", {}, { clock, fs: new Refusing(library, name, () => {
+          mkdirSync(theirs, { recursive: true });
+          writeFileSync(join(theirs, "series.json"), "theirs");
+        }) })).ok).toBe(false);
+        expect(readFileSync(join(theirs, "series.json"), "utf-8")).toBe("theirs");
+        expect(readdirSync(join(library, "harbour"))).toEqual(["series"]);
+      } finally {
+        rmSync(library, { recursive: true, force: true });
+      }
+    });
+  }
 });
