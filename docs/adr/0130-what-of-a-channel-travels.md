@@ -92,6 +92,9 @@ act, outside the engine.
   later as git is set by itself. A run that is killed after it wrote the index and before it
   spoke has said nothing of it: `git fsck --lost-found` finds it.
 - A staged file of over 2 GB is said to be one that cannot be read, and is not compared.
+- What is not seen in a name is said as a code, wherever a name is said and never in a file: a
+  Persian or a Bengali name with the joiner it is ordinarily written with, some emoji and flags
+  read with `\u…` in them. On Windows a whole path in a refusal has each backslash twice.
 - Two names that differ only by letters that look alike, or in how an accent is written, look the
   same when they are said.
 - Whether that run has ended is known by its process on this machine, also on a disk that two
