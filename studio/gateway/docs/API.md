@@ -664,7 +664,15 @@ works on a film's unit.
 
 - `GET …/cut/render` is the render in progress, `{ rendering }` (`CutRendering`), null when none is; `DELETE …/cut/render` stops it. One render
   runs per episode.
-- `POST …/cut/assemble` is refused `409 no-sections` and writes nothing: an episode's cut is not assembled yet.
+- `POST …/cut/assemble` lays the cut from the episode's sections, each by its rendered file, end to end, and from the sounds of its compiled
+  timeline, one sound track for each of the timeline's (ADR-0000). It takes `{ replace?, expectedRevision? }`: a film's other fields are
+  `400 bad-input`, named. It is laid whole or not at all, and renders nothing: `409 no-sections` when the episode has no timeline or it cannot be
+  compiled; `409 sections-not-current` and `409 sounds-not-current`, with each section or file, its state and why in `details.problems`;
+  `409 cut-exists` without `replace`, `409 locked` where a person locked a track that is laid or a clip of one, `409 format-differs` when the cut
+  has other frames a second, `409 too-many-sources`. Other tracks, the markers and the master stay, and `notes` says so. Its answer has
+  `notLaid`, `[{ code, message, items? }]`: what the timeline says and the cut does not, or not the same.
+- `GET …/cut/check` has a warning `source-changed` for each file that is not the one the cut was laid from: a take recorded again, a section
+  rendered again. The hashes are in the cut's `metadata.assembled`: a client that writes a whole `cut` sends its `metadata` back.
 - Its format is that of its compiled timeline when it is first written; `409 no-format` for a spec-driven episode whose timeline is not built.
 - A clip's `project` is a file of the channel, by its path there: the channel's shared folders, its own series' (`series/<series>/…`), and the
   files of a channel source or another episode that the episode pins. Any other is a problem of the cut, `outside`.
@@ -930,7 +938,7 @@ The cut's routes answer as `film-cut.schema.json` says (#190), each named in
 its file holds it, null when there is none or it is not a cut; `hash` the
 SHA-256 of the stored file, null with no file; `status` where its renders
 stand, `CutStatus` of `library-answers.schema.json`); `POST …/cut/assemble`
-`CutAssembled`, the same with `notes`; each with `history`, below; `GET …/cut/check` `CutCheck`, `{
+`CutAssembled`, the same with `notes`, and of an episode `notLaid`; each with `history`, below; `GET …/cut/check` `CutCheck`, `{
 problems }`; `POST …/cut/render` `CutRenderStarted`, `{ rendering, quality,
 startedAt }`; `DELETE /api/films/:film/render` `RenderStopping`, `{ stopping
 }`.

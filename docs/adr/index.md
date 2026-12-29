@@ -6,6 +6,7 @@ record describes code that has since changed.
 
 | ADR | Decision | Status |
 |---|---|---|
+| [0000](./0000-an-episodes-cut-is-laid-from-its-sections-and-its-sounds) | An episode's cut is laid from its sections and its sounds | Proposed; accepted when the change that implements it is merged. |
 | [0001](./0001-series-pipelines-use-explicit-inheritance) | Series pipelines use explicit inheritance | Accepted. |
 | [0002](./0002-pi-directs-a-deterministic-pipeline-runtime) | Pi directs a deterministic pipeline runtime | Accepted. |
 | [0003](./0003-production-state-is-filesystem-first) | Production state is filesystem-first | Accepted. |

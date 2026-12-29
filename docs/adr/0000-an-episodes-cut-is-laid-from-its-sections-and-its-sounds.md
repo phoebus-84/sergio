@@ -5,7 +5,7 @@
 Proposed; accepted when the change that implements it is merged. The third step
 that [ADR-0116](0116-an-episode-has-a-cut.md) and
 [ADR-0117](0117-a-section-of-an-episode-is-rendered-to-a-file-of-its-own.md)
-name. Replaces point 9 of ADR-0116 (`assemble` answers no). Builds on
+name. Replaces what point 9 of ADR-0116 said (`assemble` answered no). Builds on
 [ADR-0073](0073-the-operator-chooses-how-far-the-agent-is-held-to-the-tools.md)
 (a person's locks) and [ADR-0112](0112-a-cuts-history-is-its-own.md).
 
@@ -14,70 +14,127 @@ name. Replaces point 9 of ADR-0116 (`assemble` answers no). Builds on
 An episode has a cut that a person edits, and each of its sections can be
 rendered to a file. Those files are picture alone. The narration, the music and
 the effects are items of the compiled timeline's sound tracks, and nothing the
-engine offers put them in the cut: `assemble` refused, so a cut began empty, and
+engine offered put them in the cut: `assemble` refused, so a cut began empty, and
 one laid by hand from the sections was silent.
 
 ## Decision
 
 1. **`assemble` lays an episode's cut** from the timeline a render of the episode
    would use, decided by the function that decides it for a render and for the
-   sections. By the same function of `@studio/film`, route and tool as a film's.
-   - *Picture*: each part of the episode (ADR-0117), by its file, end to end on
-     the picture track, in the timeline's order and at its lengths.
-   - *Sound*: each sound track of the timeline is a sound track of the cut, with
-     its items where they play, from where in their file, as long and as loud as
-     the timeline has them; its fades, its being muted, and the track it goes
-     down under.
-2. **The whole, or nothing.** Before anything is written each part must be
-   `current` by its own record, and each sound the file the timeline names, by
-   its hash. Otherwise it is refused and names them: 409 `sections-not-current`,
-   409 `sounds-not-current`. `no-sections` stays for an episode with no timeline,
-   or one that cannot be compiled. It renders nothing, and starts nothing.
-3. **Over a cut that is there, as a shot's.** One with clips is refused, 409
-   `cut-exists`, unless `replace` is asked. Then the picture track and the sound
-   tracks it lays are laid again, whole; other tracks, the markers and the master
-   stay, and are said. One where a person locked a track that would be laid
-   again, or a clip of one, is refused, 409 `locked`, whoever asks: nothing is
-   laid around a lock. The write is one step of the cut's history, guarded by
-   `expectedRevision`, and a `cut-changed` line of the journal that says who asked.
-4. **What the cut cannot say is said** in the answer, `notLaid`: each with a code,
-   a sentence and, where it is of some items, their names. Empty when there is
-   nothing.
-5. **What each file was is kept in the cut**, by its hash, for the clips that were
-   laid, and the check compares: a take recorded again, a section rendered again
-   or a music file replaced is a warning, `source-changed`, which names it. The
-   cut is not laid again by itself.
-6. **Sources are the episode's or the channel's, by ADR-0116's rule**: a file of the
-   episode by `path`; one of the channel's theme, of the series, or of a source the
-   episode pins by `project`. One that is neither is refused, and is not read.
-7. **For a series' episode this is all of it; for a film's shot, nothing changes.**
+   sections. When that is not the stored one, the answer says so and why.
+   - *Picture*: each part of the episode (ADR-0117: its sections, `before-<id>`,
+     `after-<id>`, or `whole` for a timeline with no sections), by its file, end to
+     end on the picture track, in the timeline's order and at its lengths.
+   - *Sound*: each sound track of the timeline is one of the cut, with its items
+     where they play, from where in their file, as long and as loud as the timeline
+     has them; its fades, its being muted, and the tracks it goes down under.
+     Nothing in a timeline says which track is the voice and which the music, and
+     the cut's says no more.
+2. **One function, `assembleEpisodeCut` of `@studio/episode`**, which knows the
+   sections, the takes and the sounds. The route and the agent's tool both call
+   it, as both call `@studio/film`'s for a film. The cut is written by
+   `@studio/film`'s store, which does not know episodes' insides.
+3. **The whole, or nothing.** Before anything is written each part must be
+   `current` by its own record, and each sound the file the timeline names, by its
+   hash. Otherwise it is refused, and each is named with its state and why: 409
+   `sections-not-current`, 409 `sounds-not-current`. `no-sections` is of an episode
+   with no timeline, or with one that cannot be compiled, and says which. It
+   renders nothing, and starts nothing.
+4. **Over a cut that is there, by a shot's rule**, on the tracks it lays: the
+   picture track, and for each sound track of the timeline the cut's of the same
+   id. With clips on them it is refused, 409 `cut-exists`, unless `replace` is
+   asked; then their clips are laid again, with the timeline's `muted` and `duck`.
+   Where a person locked one of these tracks, or a clip of one, it is refused, 409
+   `locked`, whoever asks: nothing is laid around a lock. Every other track, the
+   markers, the master and a track's own level and effects stay, and `notes` says
+   so. A voice laid by hand on another track is then heard twice, and the note
+   says that.
+5. **An id is made the same way each time**, so that a second assembly finds the
+   tracks of the first. It is the timeline's own, where a cut can have it. A cut's
+   has 80 characters at most, and a section's 128: a longer one is its first 63
+   characters, a hyphen, and the first 16 digits of the SHA-256 of the whole, so
+   that two that begin alike stay two. One that is taken in the cut, by a clip of
+   another track, or for a track by a picture track, has a number after it.
+6. **One step.** The write is one step of the cut's history, which undo takes back
+   whole, guarded by `expectedRevision`; a `cut-changed` line of the episode's
+   journal says who asked, a person by the operator's key, or the agent.
+7. **What the cut cannot say is said**, in the answer (`notLaid`) and in the tool's
+   words: each with a code, a sentence and, where it is of some items, their
+   names. The list is empty when there is nothing.
+
+   | Code | What |
+   |---|---|
+   | `own-sound` | A kit plays a sound of its own, which is on no track: it is missing |
+   | `fade-curve` | A fade is as long, by another curve |
+   | `duck-curve` | A track goes down under others by as much, by another curve |
+   | `loudness-range` | The pipeline's render is brought to a range too |
+   | `level-limited` | A level, a ramp or two fades are more than a cut holds: as near as can be |
+   | `in-picture` | Captions and transitions are drawn in the sections' files, and are no clips |
+   | `loop` | Nothing checks of a cut that its end meets its beginning |
+
+8. **What each file was is kept in the cut**, by its hash, by the name the clips
+   have it by (`metadata.assembled`), so that a clip cut in two or moved is told as
+   before, and a step taken back takes it back too. The check compares, and a file
+   that is another now is a warning, `source-changed`, which names it. It stops no
+   render, and the cut is not laid again by itself. What is kept has an end, 4000
+   files and 1 MiB: past it the assembly is refused, 409 `too-many-sources`.
+9. **Sources are the episode's or the channel's, by ADR-0116's rule**: a file of the
+   episode by `path`; one of the channel's theme, or of a source the episode pins, by
+   `project`. One that is neither is named as `outside`, and is not read.
+10. **The format is the cut's own.** A first cut takes the timeline's. One that has
+    other frames a second is refused, 409 `format-differs`, since every clip would
+    be at another place; one of another size is laid, and the note says it. The
+    timeline's loudness is written in the cut's master only when the cut would
+    otherwise be rendered at another, and the note says that.
+11. **It takes `replace` and `expectedRevision` alone.** What a film's takes besides
+    is 400 `bad-input`, named: a transition would shorten the picture under the
+    voice.
+12. **For a series' episode this is all of it; for a film's shot, nothing.** A film's
+    assemble answers, writes and journals what it did.
 
 ## How its sound differs from the pipeline's render
 
-Every take, every music and every effect is in its place, from the same instant of
-the same file, at the same level. What is not the same:
+Every take, every music and every effect of the timeline's tracks is in its place,
+from the same instant of the same file, at the same level. What is not the same:
 
-- *Fades*: the same length, by another curve. The pipeline's falls in a straight
-  line; the cut's holds the level longer and falls faster at the end.
-- *Music under the voice*: down by as much, in the same time. The pipeline's goes
-  down in a straight line of level, the cut's of decibels. Between two phrases
-  closer than its two ramps together the cut's stays down, and the pipeline's
-  comes part of the way up.
-- *Loudness*: brought to the same level and the same peak. The pipeline's also
-  asks a range; the cut's does not.
-- *A sound that a kit plays by itself* is on no track: it is missing, and named.
+- *Fades*: over the same frames, by another curve. The pipeline's level falls in a
+  straight line; the cut's is louder in the middle of the fade.
+- *Music under the voice*: down by as much, in the same time. The pipeline's ramp
+  is straight in level, the cut's in decibels. Between two phrases closer than its
+  two ramps together the cut's stays down, and the pipeline's comes part of the way
+  up.
+- *Loudness*: brought to the same level and the same peak. The pipeline's also asks
+  a range.
+- *A sound that a kit plays by itself* is missing, and named. No kit of the
+  application plays any.
+
+## Alternatives considered
+
+- **Replace every track.** Nothing would be heard twice, and what a person laid
+  beside the timeline's sounds would go.
+- **Lay what can be laid, and say what is missing.** A cut with a hole in it looks
+  whole on the timeline, and is found out in its render.
+- **Keep the hashes in the cut's record.** No client could drop them, and undo would
+  leave those of the step taken back.
+- **`@studio/film` asks `@studio/episode`.** A film would then need the composer of
+  episodes to be cut.
 
 ## Consequences
 
 - A cut made in the application is heard as well as seen.
-- What the picture has drawn in it, such as captions and crossfades, stays in the
-  sections' files. A crossfade over a join is half in each: it is whole while the
-  two are side by side, and is seen as two halves once they are moved apart.
+- A crossfade over a join is half in each section: it is whole while the two are
+  side by side, and is seen as two halves once they are moved apart.
+- What a person put by hand in a stored timeline goes when a render would build the
+  timeline again, here as there: the note says why it was.
+- A track that the timeline has no more stays in the cut when it is laid again, and
+  is named among those that are not the timeline's.
 
 ## Limits
 
 - The cut is not a stage of the pipeline, and its render is not the episode's
   deliverable.
-- A clip laid by hand has no hash kept, so a change of its file is not said by the
-  check; a render of the cut still turns stale.
+- A client that writes a whole cut without its `metadata` loses the warnings of
+  files that changed. A clip laid by hand has none.
+- A changed file cannot be taken as it is now, but by laying the cut again.
+- A file changed while the cut is laid may be laid as it was: the check then says so.
 - The runs of tools that a person asks for do not offer it for an episode.
