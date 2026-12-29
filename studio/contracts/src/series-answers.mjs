@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
 // A series and its episodes, as the gateway takes and answers them (ADR-0098)
 // ---------------------------------------------------------------------------
-// An episode made by a person, its own record read and changed, and what a
+// An episode made by a person, its own record and its series' read and changed, and what a
 // series says of its episodes in one call: what waits for a person, and what
 // happened. The gateway holds the bodies and the queries it is sent to these
 // definitions, its tests its answers, and a client what it receives. Reads no
@@ -10,6 +10,7 @@
 
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
+import peopleSchema from "../schemas/v1alpha1/people.schema.json" with { type: "json" };
 import schema from "../schemas/v1alpha1/series-answers.schema.json" with { type: "json" };
 import agentSession from "../schemas/v1alpha1/agent-session.schema.json" with { type: "json" };
 import filmSchema from "../schemas/v1alpha1/film.schema.json" with { type: "json" };
@@ -29,6 +30,8 @@ export const SERIES_ROUTES = Object.freeze({
   [`POST ${SERIES}/episodes`]: "EpisodeCreated",
   [`GET ${SERIES}/episodes/:episode/manifest`]: "EpisodeManifestAnswer",
   [`PUT ${SERIES}/episodes/:episode/manifest`]: "EpisodeManifestAnswer",
+  [`GET ${SERIES}/manifest`]: "SeriesManifestAnswer",
+  [`PUT ${SERIES}/manifest`]: "SeriesManifestAnswer",
   [`GET ${SERIES}/waiting`]: "SeriesWaiting",
   [`GET ${SERIES}/journal`]: "SeriesJournal",
   [`GET ${CHANNEL}/journal`]: "ChannelJournal",
@@ -38,16 +41,19 @@ export const SERIES_ROUTES = Object.freeze({
 export const SERIES_REQUESTS = Object.freeze({
   [`POST ${SERIES}/episodes`]: "EpisodeCreation",
   [`PUT ${SERIES}/episodes/:episode/manifest`]: "EpisodeManifestChange",
+  [`PUT ${SERIES}/manifest`]: "SeriesManifestChange",
   [`GET ${SERIES}/waiting`]: "SeriesWaitingQuery",
   [`GET ${SERIES}/journal`]: "SeriesJournalQuery",
   [`GET ${CHANNEL}/journal`]: "ChannelJournalQuery",
 });
 
-/** How each route refuses, by its definition. */
+/** How each route refuses, by its definition. A channel's `/manifest` refuses always, by the series' (SeriesManifestRefusal, `bad-unit`): it has no approach. */
 export const SERIES_REFUSALS = Object.freeze({
   [`POST ${SERIES}/episodes`]: "EpisodeCreationRefusal",
   [`GET ${SERIES}/episodes/:episode/manifest`]: "EpisodeManifestRefusal",
   [`PUT ${SERIES}/episodes/:episode/manifest`]: "EpisodeManifestRefusal",
+  [`GET ${SERIES}/manifest`]: "SeriesManifestRefusal",
+  [`PUT ${SERIES}/manifest`]: "SeriesManifestRefusal",
   [`GET ${SERIES}/waiting`]: "SeriesRefusal",
   [`GET ${SERIES}/journal`]: "SeriesRefusal",
   [`GET ${CHANNEL}/journal`]: "SeriesRefusal",
@@ -67,6 +73,7 @@ export const SERIES_WAITING_LIMITS = Object.freeze({
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true, allowUnionTypes: true });
 addFormats(ajv);
+ajv.addSchema(peopleSchema);
 for (const each of [gatewayError, journalEvent, agentSession, filmSchema, styleSchema, filmUnits, libraryAnswers, productionAnswers, journalAnswers, schema]) ajv.addSchema(each);
 
 /** `/waiting/0/kind` as `$.waiting[0].kind`. */

@@ -73,8 +73,14 @@ export function styleReadPaths(styleDir: string): string[] {
   return readdirSync(styleDir).filter((name) => name !== STYLE_BINDING && !name.startsWith(".") && !name.startsWith("_")).sort();
 }
 
+/** What a maker of a unit asks just before a pin is written in it, and refuses by throwing: whether it is the one it made still. */
+interface Asking { first?: (() => void) | undefined }
+
 /** Asked for by a look of its own: a level may have many units, and each pin is whole by itself. */
-const writePin = (root: string, target: string, content: string): Promise<void> => inOneGo(root, () => putFile(target, content));
+const writePin = (root: string, target: string, content: string, first?: () => void): Promise<void> => inOneGo(root, () => {
+  first?.();
+  putFile(target, content);
+});
 
 export type PinOutcome = "pinned" | "kept" | "moved" | "unstyled";
 
@@ -84,7 +90,7 @@ export type PinOutcome = "pinned" | "kept" | "moved" | "unstyled";
  * change is renewal, not this); a pin on another style is pointed at the new
  * one and keeps what it read, so the unit shows as stale.
  */
-export async function syncStylePin(root: string, ref: UnitRef, now = new Date()): Promise<{ unit: UnitRef; outcome: PinOutcome; target: StyleTarget | null }> {
+export async function syncStylePin(root: string, ref: UnitRef, now = new Date(), { first }: Asking = {}): Promise<{ unit: UnitRef; outcome: PinOutcome; target: StyleTarget | null }> {
   const target = nearestStyledTarget(root, ref);
   if (!target) return { unit: ref, outcome: "unstyled", target: null };
   const file = stylePinPath(root, ref);
@@ -95,7 +101,7 @@ export async function syncStylePin(root: string, ref: UnitRef, now = new Date())
   if (existing && was) {
     // What it read is kept; what it would read now is the new style's, all of it.
     const moved = { ...existing, source: styleSource(target), paths: styleReadPaths(styleDirOf(root, target)) };
-    await writePin(root, file, `${JSON.stringify(moved, null, 2)}\n`);
+    await writePin(root, file, `${JSON.stringify(moved, null, 2)}\n`, first);
     return { unit: ref, outcome: "moved", target };
   }
   const pin = {
@@ -110,14 +116,14 @@ export async function syncStylePin(root: string, ref: UnitRef, now = new Date())
   };
   const problems = validateSourcePin(pin);
   if (problems.length > 0) throw new Error(`the style pin of ${ref.channel}/${ref.series}/${ref.episode} does not hold: ${problems[0]!.path} ${problems[0]!.message}`);
-  await writePin(root, file, `${JSON.stringify(pin, null, 2)}\n`);
+  await writePin(root, file, `${JSON.stringify(pin, null, 2)}\n`, first);
   return { unit: ref, outcome: "pinned", target };
 }
 
 /** Sync the style pin of every unit under a target. */
-export async function syncStylePins(root: string, target: StyleTarget, now = new Date()) {
+export async function syncStylePins(root: string, target: StyleTarget, now = new Date(), asking: Asking = {}) {
   const out = [];
-  for (const unit of unitsUnder(root, target)) out.push(await syncStylePin(root, unit, now));
+  for (const unit of unitsUnder(root, target)) out.push(await syncStylePin(root, unit, now, asking));
   return out;
 }
 

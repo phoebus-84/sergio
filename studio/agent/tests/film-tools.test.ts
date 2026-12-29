@@ -3,13 +3,14 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { spawnSync, execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AMBIENCE_SOURCES, EFFECTS_SOURCES, MUSIC_SOURCES, PICTURE_SOURCES, VOICE_SOURCES } from "@studio/contracts/src/film.mjs";
-import { editCut, readCut, sceneUnit, undoCut } from "@studio/film";
+import { narratedEpisode } from "@studio/episode/testing";
+import { editCut, filmUnit, readCut, sceneUnit, undoCut, writeCut } from "@studio/film";
 import { parseJournal } from "@studio/contracts/src/journal.mjs";
-import { registerFilmTools } from "../src/film-tools.js";
+import { describeRender, registerFilmTools } from "../src/film-tools.js";
 import { sanitizeSlug } from "../src/trust-guards.js";
 import { workspaceOf } from "../src/workspace-target.js";
 
@@ -64,6 +65,26 @@ describe("film tools", () => {
     expect((await run("pva_create_shot", { film: "tide", scene: "nowhere", slug: "a", title: "A", source: "stock" })).isError).toBe(true);
   });
 
+  it("wait for another writer of the cut without holding their process: an edit, and a step back", async () => {
+    await run("pva_create_film", { slug: "ebb", title: "Ebb" });
+    const lock = join(root, "ebb/artifacts/cut.json.lock");
+    const mark = { film: "ebb", latest: true, ops: [{ op: "set-marker", marker: { id: "m", at: 0 } }] };
+    expect((await run("pva_edit_cut", mark)).isError).toBeUndefined();
+    for (const params of [{ ...mark, ops: [{ op: "set-marker", marker: { id: "n", at: 1 } }] }, { film: "ebb", latest: true, step: "undo" }]) {
+      const before = readCut(root, filmUnit("ebb")).cut!.revision;
+      writeFileSync(lock, JSON.stringify({ token: "another's", pid: process.pid, expiresAt: Date.now() + 14_000 }));
+      const edited = run("pva_edit_cut", params);
+      // It asked, and waits; this goes on, and lets it through.
+      let turns = 0;
+      while (turns < 200) { await new Promise((done) => setImmediate(done)); turns += 1; }
+      expect(readCut(root, filmUnit("ebb")).cut!.revision).toBe(before);
+      rmSync(lock);
+      const done = await edited;
+      expect(done.isError, done.text).toBeUndefined();
+      expect(readCut(root, filmUnit("ebb")).cut!.revision).toBe(before + 1);
+    }
+  });
+
   it("lets the studio's other tools name a film's units", () => {
     expect(workspaceOf(root, { channel: "tide", series: "010-shore", episode: "010-sky" })).toMatchObject({ kind: "episode", dir: join(root, "tide/scenes/010-shore/shots/010-sky") });
     expect(workspaceOf(root, { channel: "tide", series: "010-shore", episode: "_" })).toMatchObject({ dir: join(root, "tide/scenes/010-shore") });
@@ -100,6 +121,15 @@ describe("film tools", () => {
     expect(all.text).toMatch(/^Picture · Light\n {2}exposure — Brighter or darker, in stops\. stops -3…3 EV \(default 0\)/);
     expect(all.text).toContain("Sound · Dynamics");
     expect((await run("pva_cut_effects", { domain: "audio" })).text).not.toContain("Picture");
+  });
+
+  it("says of what a render's loudness is: the file's, or the mix's where the cut has none to reach", () => {
+    const render = (target: object | null) => ({
+      unit: { channel: "tide" }, path: "tide/output/x.mp4", quality: "final", durationSeconds: 2, reused: false, warnings: [], cascaded: [],
+      result: { size: 1024 * 1024, work: { pictureChunks: 1, pictureReused: 0 }, loudness: { target, after: { integrated: -18.04 } } },
+    }) as never;
+    expect(describeRender(render({ integrated: -18, truePeak: -1 }))[0]).toMatch(/ · -18\.0 LUFS$/);
+    expect(describeRender(render(null))[0]).toMatch(/ · -18\.0 LUFS in the mix, before it is encoded \(this cut has no loudness to reach\)$/);
   });
 
   it("edits a cut by operations, as the agent: a person's lock holds", async () => {
@@ -315,4 +345,90 @@ describe("how a film is meant to be made, through the agent's tools (#300)", () 
     expect(refused.text).toContain("mostly-not-a-source at $.approach.picture.mostly");
     expect(existsSync(join(root, "dune/scenes/030-storm"))).toBe(false);
   });
+});
+
+describe("the cut of a series' episode, by the same tools (ADR-0116)", () => {
+  const run = tools();
+  const EPISODE = { channel: "lessons", series: "physics", episode: "tides" };
+  const dir = () => join(root, "lessons/series/physics/episodes/tides");
+  const add = (id: string, more: object = {}) => ({ op: "add-clip", track: "v1", clip: { id, source: { color: "#101820" }, duration: 12, ...more } });
+
+  it.skipIf(!hasFfmpeg)("is laid from its section and its take, and says in words what is not as in the pipeline's render", async () => {
+    const REFERENCE = { channel: "lessons", series: "physics", episode: "narrated" };
+    const place = join(root, "lessons/series/physics/episodes/narrated");
+    await narratedEpisode(place, REFERENCE);
+    const laid = await run("pva_assemble_cut", { ...REFERENCE, expectedRevision: 0 });
+    expect(laid.isError, laid.text).toBeFalsy();
+    expect(laid.text).toMatch(/^✅ lessons\/physics\/narrated: cut revision 1, .* \(30 frames\)\n  picture: 1 section, 1\.00 s, on v1\n  sound: voice, 1 clip\n  not as in the pipeline's render \(loudness-range\): /);
+    expect(laid.details.notLaid).toMatchObject([{ code: "loudness-range" }]);
+    expect((await run("pva_assemble_cut", REFERENCE)).details.code).toBe("cut-exists");
+    expect((await run("pva_assemble_cut", { ...REFERENCE, replace: true, expectedRevision: 0 })).details.code).toBe("revision-conflict");
+    const line = readFileSync(join(place, "journal/events.jsonl"), "utf-8").trim().split("\n").map((one) => JSON.parse(one)).filter(({ type }) => type === "cut-changed");
+    expect(line).toMatchObject([{ actor: "pi", data: { change: "assemble", revision: 1, origin: "agent" } }]);
+    // Each refusal by its own word, and with what it names.
+    const { cut } = readCut(root, REFERENCE);
+    const many = Array.from({ length: 4001 }, (_, i) => `assets/fx/${i}.wav`);
+    const files = Object.fromEntries(many.map((name) => [name, { hash: `sha256:${"0".repeat(64)}`, bytes: 1 }]));
+    writeCut(root, REFERENCE, { ...cut!, tracks: [...cut!.tracks, { id: "mine", kind: "audio", clips: many.map((path, i) => ({ id: `m${i}`, source: { path }, at: i, duration: 1 })) }], metadata: { assembled: { sources: { path: files, project: {} } } } });
+    expect((await run("pva_assemble_cut", { ...REFERENCE, replace: true })).details.code).toBe("too-many-sources");
+    writeCut(root, REFERENCE, { ...cut!, format: { ...cut!.format, fps: 24 } });
+    expect((await run("pva_assemble_cut", { ...REFERENCE, replace: true })).details.code).toBe("format-differs");
+    writeCut(root, REFERENCE, cut!);
+    const file = join(place, "artifacts/edit-timeline.json");
+    const stored = readFileSync(file, "utf-8");
+    const doc = JSON.parse(stored);
+    doc.assets["sound-gone"] = { path: "assets/fx/gone.wav", hash: `sha256:${"0".repeat(64)}`, kind: "audio" };
+    doc.tracks.push({ id: "fx", type: "audio", items: [{ id: "gone", from: 0, duration: 5, asset: "sound-gone" }] });
+    writeFileSync(file, JSON.stringify(doc));
+    const gone = await run("pva_assemble_cut", { ...REFERENCE, replace: true });
+    expect([gone.details.code, gone.text]).toEqual(["sounds-not-current", expect.stringContaining("missing at assets/fx/gone.wav")]);
+    writeFileSync(file, stored);
+    rmSync(join(place, "output/sections/whole.mp4"));
+    const refused = await run("pva_assemble_cut", { ...REFERENCE, replace: true });
+    expect([refused.isError, refused.text]).toEqual([true, expect.stringMatching(/sections-not-current: .*whole: missing.*pva_render_sections[\s\S]*missing at output\/sections\/whole\.mp4/)]);
+    expect(existsSync(join(place, "output/sections/whole.mp4"))).toBe(false);
+  });
+
+  it("is edited, read, taken back and journaled as the agent's; and not laid where nothing can be", async () => {
+    mkdirSync(join(dir(), "artifacts"), { recursive: true });
+    writeFileSync(join(dir(), "artifacts/edit-timeline.json"), JSON.stringify({ fps: 24, resolution: { width: 160, height: 90 } }));
+    expect((await run("pva_check_cut", EPISODE)).text).toContain("lessons/physics/tides has no cut yet");
+    const refused = await run("pva_assemble_cut", EPISODE);
+    expect([refused.isError, refused.details.code]).toEqual([true, "no-sections"]);
+    expect(existsSync(join(dir(), "artifacts/cut.json"))).toBe(false);
+    expect((await run("pva_edit_cut", { ...EPISODE, ops: [add("a")] })).text).toMatch(/revision-required/);
+    const edited = await run("pva_edit_cut", { ...EPISODE, expectedRevision: 0, ops: [add("a"), add("b", { source: { project: "brand/logo.png" } })] });
+    expect(edited.text).toMatch(/^✅ lessons\/physics\/tides: 2 operation\(s\) applied\ncut revision 1 · 160×90 at 24 fps/);
+    expect(edited.text).toContain("b ← channel:brand/logo.png");
+    const check = await run("pva_check_cut", EPISODE);
+    expect(check.text).toContain("the channel's brand/logo.png is not there");
+    await run("pva_edit_cut", { ...EPISODE, expectedRevision: 1, ops: [{ op: "remove-clip", clip: "b" }] });
+    expect((await run("pva_edit_cut", { ...EPISODE, expectedRevision: 2, step: "undo" })).text).toContain("took back the write that made revision 2, your own");
+    // A person's step, and what a person locked, are not its own.
+    editCut(root, EPISODE, [{ op: "set-clip", clip: "a", set: { locked: true } }]);
+    expect((await run("pva_edit_cut", { ...EPISODE, expectedRevision: 4, step: "undo" })).details.code).toBe("operator");
+    expect((await run("pva_edit_cut", { ...EPISODE, expectedRevision: 4, ops: [{ op: "set-clip", clip: "a", set: { duration: 6 } }] })).details.code).toBe("bad-edit");
+    const lines = parseJournal(readFileSync(join(dir(), "journal/events.jsonl"), "utf-8")) as { type: string; data: Record<string, unknown> }[];
+    expect(lines.map(({ type, data }) => [type, data.change, data.origin])).toEqual([["cut-changed", "edit", "agent"], ["cut-changed", "edit", "agent"], ["cut-changed", "undo", "agent"]]);
+  });
+
+  it("is named one way: a film's by film, an episode by all three", async () => {
+    for (const [params, code] of [
+      [{ film: "tide", ...EPISODE }, "bad-unit"], [{}, "bad-unit"], [{ channel: "lessons", series: "physics" }, "bad-unit"], [{ scene: "010-shore" }, "bad-unit"],
+      [{ channel: "tide", series: "010-shore", episode: "010-sky" }, "not-an-episode"], [{ film: "lessons", scene: "physics", shot: "tides" }, "not-a-film"],
+    ] as const) {
+      for (const [tool, more] of [["pva_check_cut", {}], ["pva_edit_cut", { latest: true, ops: [add("z")] }], ["pva_assemble_cut", {}], ["pva_render_cut", {}], ["pva_cut_frame", {}]] as const) {
+        const refused = await run(tool, { ...params, ...more });
+        expect([refused.isError, refused.details.code], `${tool} ${JSON.stringify(params)}`).toEqual([true, code]);
+      }
+    }
+  });
+
+  it.skipIf(!hasFfmpeg)("is rendered to output/cut/ and shown at a frame, and its deliverable stays", async () => {
+    editCut(root, EPISODE, [{ op: "remove-clip", clip: "b" }]);
+    const rendered = await run("pva_render_cut", { ...EPISODE, quality: "preview" });
+    expect(rendered.text).toMatch(/✅ rendered lessons\/physics\/tides → lessons\/series\/physics\/episodes\/tides\/output\/cut\/preview-/);
+    expect(existsSync(join(dir(), "output/current.json"))).toBe(false);
+    expect((await run("pva_cut_frame", { ...EPISODE, frame: 1, width: 160 })).text).toContain("episodes/tides/artifacts/frames/frame-000001-");
+  }, 60_000);
 });

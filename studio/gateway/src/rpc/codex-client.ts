@@ -13,6 +13,7 @@
 
 import { holdStartFolder } from "./start-folder.js";
 import { spawn, type ChildProcess } from "node:child_process";
+import { hearPipes } from "../lib/pipes.js";
 import { EventEmitter } from "node:events";
 import { MAX_LINE_BYTES, readLines } from "./lines.js";
 
@@ -87,6 +88,8 @@ export class CodexClient extends EventEmitter {
     timer: ReturnType<typeof setTimeout>;
   }>();
   private lastStderrLine: string | null = null;
+  /** How Codex ended, once it has. */
+  private ended: string | null = null;
   private readonly defaultTimeoutMs: number;
   private readonly maxLineBytes: number;
 
@@ -111,6 +114,7 @@ export class CodexClient extends EventEmitter {
         env: this.options.env,
         windowsHide: true,
       });
+      hearPipes(p);
       let started = false;
       p.on("error", (error) => {
         if (!started) return reject(new Error(`Codex did not start: ${error.message}`));
@@ -150,8 +154,6 @@ export class CodexClient extends EventEmitter {
       if (p.stdout) {
         this.reader = readLines(p.stdout, (line) => this.onLine(line), this.maxLineBytes, (bytes) => this.emit("dropped", bytes));
       }
-      // A process gone while writing to it is said by its exit, not by a throw.
-      p.stdin?.on("error", () => {});
       this.proc = p;
     });
   }
@@ -163,7 +165,8 @@ export class CodexClient extends EventEmitter {
    * answer is followed at once by its turn's first notifications).
    */
   request(method: string, params: unknown, options: { timeoutMs?: number; onAnswer?: (answer: CodexAnswer) => void } = {}): Promise<unknown> {
-    if (this.state !== "connected" || !this.proc?.stdin?.writable) return Promise.reject(new CodexDisconnectedError());
+    // A Codex that reads no more is ending: its end refuses what waits, with what it said last.
+    if (this.state !== "connected") return Promise.reject(new CodexDisconnectedError(this.ended ?? undefined));
     const id = this.next++;
     const timeoutMs = options.timeoutMs ?? this.defaultTimeoutMs;
     return new Promise((resolve, reject) => {
@@ -235,9 +238,10 @@ export class CodexClient extends EventEmitter {
     const wasConnected = this.state === "connected";
     this.state = "disconnected";
     const said = this.lastStderrLine;
+    this.ended = `Codex exited (code=${code}, signal=${signal})${said ? `: ${said}` : ""}`;
     for (const [, waiting] of this.pending) {
       clearTimeout(waiting.timer);
-      waiting.reject(new CodexDisconnectedError(`Codex exited (code=${code}, signal=${signal})${said ? `: ${said}` : ""}`));
+      waiting.reject(new CodexDisconnectedError(this.ended));
     }
     this.pending.clear();
     this.reader?.close();

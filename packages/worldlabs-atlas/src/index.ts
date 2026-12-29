@@ -38,7 +38,7 @@ export type { AtlasCamera, Mat4, OrbitPath, PushPath, Vec3 } from "./cameras.js"
 export { CREDITS_PER_USD, FAILED_RUNS_FREE, PRICE_KEYS, PUBLISHED_CREDITS, creditsToUsd, describePrices, estimate, priceKeyOf } from "./pricing.js";
 export type { AtlasEstimate, OperatorCredits, PriceKey } from "./pricing.js";
 
-export { modelProfiles } from "./model-profiles.js";
+export { PLACE_MODELS, modelProfiles } from "./model-profiles.js";
 
 export { PROVIDER, provenanceOf, sha256, withoutSignatures } from "./provenance.js";
 export type { AtlasProvenance } from "./provenance.js";

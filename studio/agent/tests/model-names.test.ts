@@ -16,6 +16,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import type { Integration } from "@av/integration";
+import { INTEGRATIONS } from "../src/integrations.generated.js";
 import { gatherModels } from "../src/model-list.js";
 import known from "@studio/pipelines/lint/model-names.json" with { type: "json" };
 import debt from "./fixtures/model-names-debt.json" with { type: "json" };
@@ -64,6 +66,20 @@ const DECLARATIONS = [
   "packages/worldlabs-atlas/src/",
 ];
 
+/**
+ * How an integration's own models are called: its tool is one model's and named
+ * after it (ADR-0074), and goes when the model goes. Any other model it names is
+ * found, as anywhere: in a sentence, in a record, in an id.
+ */
+const OWN = new Map((INTEGRATIONS as readonly Integration[]).map(({ id, tools }): [string, (name: string) => boolean] => {
+  const models = tools.flatMap((tool) => { const price = tool.modelRoles ? tool.price?.({}) : null; return price ? [`${price.provider}:${price.model}`] : []; })
+    .flatMap((model) => gatherModels("/nowhere").models.filter((one) => one.id === model));
+  const called = NAMES.filter((name) => models.some((m) => new RegExp(name, "i").test(`${m.id} ${m.runs.name}`)));
+  const ids = models.flatMap((m) => [m.id, m.id.replace(/^\w+:/, ""), m.runs.name]);
+  const shaped = new RegExp(known.shapes.join("|"), "i");
+  return [id, (name) => (shaped.test(name) ? ids.includes(name) : called.length > 0 && new RegExp(called.join("|"), "i").test(name))];
+}));
+
 const SKIPPED = new Set(["node_modules", "dist", "build", "test", "tests", "__tests__", ".svelte-kit", ".venv", "bindings", "fixtures", "docs"]);
 
 function* sources(dir: string): Generator<string> {
@@ -105,7 +121,8 @@ function inventory(): Debt {
     for (const file of sources(join(ROOT, top))) {
       const path = relative(ROOT, file).split(sep).join("/");
       if (DECLARATIONS.some((declared) => path === declared || (declared.endsWith("/") && path.startsWith(declared)))) continue;
-      const names = named(path, readFileSync(file, "utf-8"));
+      const own = OWN.get(/^integrations\/([^/]+)\//.exec(path)?.[1] ?? "");
+      const names = named(path, readFileSync(file, "utf-8")).filter((name) => !own?.(name));
       if (names.length > 0) found[path] = tally(names);
     }
   }
@@ -132,6 +149,14 @@ describe("a model is named where it is declared", () => {
     expect(of("fal-ai/flux/dev")).not.toEqual(of("fal-ai/nano-banana-pro"));
     expect(of("fal-ai/flux/dev")).not.toEqual(of("fal-ai/flux/dev2"));
     for (const id of ["fal-ai/somebody-new", "someone/new-one/text-to-video", "gpt-9", "veo-9", "eleven_v9"]) expect(of(id)).toEqual({ [id]: 1 });
+  });
+
+  it("in an integration, its own model alone", () => {
+    const of = (id: string, text: string) => named("a.ts", `const t = ${JSON.stringify(text)};`).filter((name) => !OWN.get(id)!(name));
+    expect(of("wan", "Animate it with Wan 2.2 A14B turbo in assets/video/wan")).toEqual([]);
+    expect(of("wan", "Wan 2.2, cheaper than MiniMax H3")).toEqual(["MiniMax", "H3"]);
+    expect(of("wan", "fal-ai/wan/another")).toEqual(["fal-ai/wan/another"]);
+    expect(of("graphics", "a title over fal-ai/flux/dev")).toEqual(["fal-ai/flux/dev"]);
   });
 
   it("but for the debt, which only goes down", () => {

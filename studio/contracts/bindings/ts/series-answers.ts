@@ -4,7 +4,8 @@
  * Auto-generated — do not edit directly.
  */
 
-import type { Name, EpisodeSummary, UnitRef, MadeName, CreatedFiles, ReviewRecord } from "./library-answers.js";
+import type { Name, EpisodeSummary, UnitRef, MadeName, CreatedFiles, ApproachInForce, ReviewRecord } from "./library-answers.js";
+import type { Approach } from "./film.js";
 import type { StyleNotApplied } from "./film-units.js";
 import type { GatewayError } from "./gateway-error.js";
 import type { UnitKey } from "./agent-session.js";
@@ -22,6 +23,8 @@ export interface EpisodeCreation {
   request?: string;
   /** The text of the episode's own pipeline.yaml (`pipeline: <name>`), when it is not to run its series'. One that names a pipeline that cannot be found for it is refused. */
   pipeline?: string;
+  /** The episode's own parts of how it is made; what it does not say is its series'. One that does not hold is refused `bad-input` with `details.field` `approach` and `details.problems`. */
+  approach?: Approach;
 }
 
 export interface EpisodeCreated {
@@ -36,16 +39,20 @@ export interface EpisodeCreated {
 }
 
 export type EpisodeCreationRefusal = GatewayError & {
-  error?: "BAD_REQUEST" | "bad-slug" | "bad-input" | "name-taken" | "outside-library" | "write-failed" | "operator" | "ENGINE_RECORD" | "FILE_BUSY" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND";
+  error?: "BAD_REQUEST" | "bad-slug" | "bad-input" | "name-taken" | "outside-library" | "write-failed" | "made-unfinished" | "making-not-known" | "operator" | "ENGINE_RECORD" | "FILE_BUSY" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND";
   details?: {
     /** With `bad-slug` and `bad-input`: what of the request is refused. */
     field?: string;
+    /** With `made-unfinished` and `making-not-known`: what `unit` is. */
+    kind?: "episode";
+    /** With `made-unfinished`: `unit` is in the library. */
+    made?: true;
     /** With `name-taken`: an episode the listing shows, or `folder` for anything else at its place. */
     takenBy?: "episode" | "folder";
     level?: "channel" | "series";
     /** The name refused, or what is not there. */
     unit?: string;
-    /** What stayed of an episode taken back, because something else wrote into it. */
+    /** What is at the unit's own place, by its place in the library, and is not the unit asked for. What stayed of a unit that was taken back: files in it that somebody else wrote meanwhile, or that the disk would not give up, and the folders they are in, its own first; a file is taken away only while it is as the refused call wrote it. Or, with `name-taken`, the folder that somebody else put there meanwhile, of which nothing was changed. Never the folder the unit was to be in. It has the name asked for, and the message says what the library shows there now: what it shows as a unit may be somebody's work, so ask with another name; only what is no unit is to be moved away or removed. The request's key is `kept`. Absent when nothing is there. */
     left?: string[];
   };
 };
@@ -53,10 +60,12 @@ export type EpisodeCreationRefusal = GatewayError & {
 export type EpisodeManifestHash = string | null;
 
 export interface EpisodeManifestProblem {
-  file: "episode.json" | "episode.yaml" | ".workspace/metadata.json";
-  /** `missing`: the file is not there. `unreadable`: it holds no mapping that parses. `differs`: it calls or describes the episode otherwise than episode.json, by hand or by an older writer; the next change brings what it sets in step. */
-  code: "missing" | "unreadable" | "differs";
+  file: "episode.json" | "episode.yaml" | ".workspace/metadata.json" | "series.json";
+  /** `missing`: the file is not there. `unreadable`: it holds no mapping that parses, is no regular file, is too long (8 MiB; 256 KiB for series.json), is not UTF-8, is a link that leads to nothing, or, a series.json, leads out of its series. `differs`: it calls or describes the episode otherwise than episode.json, by hand or by an older writer; the next change brings what it sets in step. `invalid`: its `approach` does not hold, where `path` says, and that part is read as not given. */
+  code: "missing" | "unreadable" | "differs" | "invalid";
   message: string;
+  /** With `invalid`: where in the file, as `$.approach.picture.mostly`. */
+  path?: string;
 }
 
 export interface EpisodeManifestAnswer {
@@ -70,8 +79,12 @@ export interface EpisodeManifestAnswer {
   manifest: unknown | null;
   /** episode.yaml whole, as its file holds it, unchecked (open). Null when it is missing or unreadable. */
   identity: unknown | null;
-  /** Empty when every file of the record is there, is read, and says the same. */
+  /** How the episode is meant to be made, part by part: its own part, else its series', with where it comes from (`episode` or `series`); null for a part neither gives. A part that does not hold is read as not given, and `problems` says so. Where a file could not be read, `approachUnread` says it: a null is then not known, not unsaid. */
+  approach: ApproachInForce;
+  approachUnread: ApproachUnread;
+  /** Empty when every file of the record is there, is read, and says the same, and its series' approach can be read. */
   problems: EpisodeManifestProblem[];
+  problemsLeft: ProblemsLeft;
   /** What a change sends back as `expectedHash`. */
   hash: EpisodeManifestHash;
 }
@@ -83,16 +96,87 @@ export interface EpisodeManifestChange {
     title?: string;
     /** Trimmed; empty for none. */
     description?: string;
+    /** How the episode is meant to be made, for the most part (film.schema.json's Approach): merged part by part, and inside `picture` and `sound` field by field. What is given replaces what it names (`sources` given replaces the sources), null removes it, what is not named stays; `approach: null` removes it all. One that would not hold is refused 422 `bad-manifest` with the problem located, as a film's is, and nothing is written. A part taken back is the series' again. */
+    approach?: unknown;
   };
   /** The `hash` of the record as it was read. In another state, the change is refused 409 `revision-conflict` with `details: { expectedHash, hash }` and nothing is written. */
   expectedHash?: EpisodeManifestHash;
 }
 
 export type EpisodeManifestRefusal = GatewayError & {
-  error?: "bad-input" | "BAD_REQUEST" | "bad-manifest" | "revision-conflict" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND" | "EPISODE_NOT_FOUND";
+  error?: "bad-input" | "BAD_REQUEST" | "bad-manifest" | "revision-conflict" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND" | "EPISODE_NOT_FOUND" | "operator" | "ENGINE_RECORD" | "FILE_BUSY";
   details?: {
     expectedHash?: EpisodeManifestHash;
     hash?: EpisodeManifestHash;
+    /** With an approach refused, where it does not hold; with `bad-input`, where the body is not one it takes. The first 5. */
+    problems?: {
+    /** Of an approach's: the rule broken. */
+    code?: string;
+    path: string;
+    message: string;
+  }[];
+    problemsLeft?: ProblemsLeft;
+  };
+};
+
+export type ApproachUnread = ("episode" | "series")[];
+
+export type ProblemsLeft = number;
+
+export type SeriesManifestHash = string | null;
+
+export interface SeriesManifestProblem {
+  file: "series.json";
+  /** As an episode's (EpisodeManifestProblem). */
+  code: "missing" | "unreadable" | "invalid";
+  message: string;
+  /** With `invalid`: where in the file. */
+  path?: string;
+}
+
+export interface SeriesManifestAnswer {
+  unit: {
+    channel: Name;
+    series: Name;
+  };
+  level: "series";
+  /** What it is called, as the listing has it; null when it has none. */
+  title: string | null;
+  /** What it is about; null when it says nothing. */
+  description: string | null;
+  /** series.json whole, as its file holds it, unchecked (open). Null when it is missing or unreadable. */
+  manifest: unknown | null;
+  /** How the series is meant to be made, part by part, each from `series`; null for a part it does not give. */
+  approach: ApproachInForce;
+  approachUnread: ApproachUnread;
+  problems: SeriesManifestProblem[];
+  problemsLeft: ProblemsLeft;
+  /** What a change sends back as `expectedHash`. */
+  hash: SeriesManifestHash;
+}
+
+export interface SeriesManifestChange {
+  set?: {
+    /** How the series' episodes are meant to be made, for the most part (film.schema.json's Approach): merged part by part, and inside `picture` and `sound` field by field. What is given replaces what it names (`sources` given replaces the sources), null removes it, what is not named stays; `approach: null` removes it all. One that would not hold is refused 422 `bad-manifest` with the problem located, as a film's is, and nothing is written. */
+    approach?: unknown;
+  };
+  /** The `hash` read. In another state, the change is refused 409 `revision-conflict` with `details: { expectedHash, hash }` and nothing is written. */
+  expectedHash?: SeriesManifestHash;
+}
+
+export type SeriesManifestRefusal = GatewayError & {
+  error?: "bad-input" | "bad-unit" | "BAD_REQUEST" | "bad-manifest" | "revision-conflict" | "FILE_BUSY" | "FORBIDDEN" | "operator" | "ENGINE_RECORD" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND";
+  details?: {
+    expectedHash?: SeriesManifestHash;
+    hash?: SeriesManifestHash;
+    /** With an approach refused, where it does not hold; with `bad-input`, where the body is not one it takes. The first 5. */
+    problems?: {
+    /** Of an approach's: the rule broken. */
+    code?: string;
+    path: string;
+    message: string;
+  }[];
+    problemsLeft?: ProblemsLeft;
   };
 };
 

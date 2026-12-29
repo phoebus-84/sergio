@@ -17,6 +17,7 @@ import { RecordNotKept, putWithRecord } from "../src/guarded-write.mjs";
 import { FilesBusyError, withLibraryLocks, withNameHeld } from "../src/file-locks.mjs";
 import { runName } from "../src/generation-assets.mjs";
 import { chooseResult, dropStep, finishStep, readSteps, resultsOfRun, undoStep, whyNot } from "../src/generation-results.mjs";
+import { validateGenerations } from "../src/generations.mjs";
 import { isJournalEvent } from "../src/journal-answers.mjs";
 import { buildJournalEvent, parseJournal, ulid } from "../src/journal.mjs";
 import { placeIn } from "../src/file-place.mjs";
@@ -306,13 +307,33 @@ for (const [what, unit] of UNITS) {
       assert.equal(finished.outcome, "finished");
       assert.deepEqual(await all(), now(1));
       const said = await step(left.step);
-      assert.deepEqual(said.map(({ type }) => type), ["file-changed", "file-changed", "file-changed", "step-undone"]);
+      assert.deepEqual(said.map(({ type }) => type), ["file-changed", "file-changed", "file-changed", "step-undone", "step-finished"]);
       for (const line of said) assert.ok(isJournalEvent(line));
+      assert.deepEqual(said.at(-1).data, { origin: "human", step: left.step });
       assert.deepEqual([await unfinishedSteps(root, dir), await readdir(path.join(dir, "journal/steps")), (await finishStep(history, left.step)).outcome], [[], [], "no-step"]);
       // As any step, it is undone: the run is made again.
       assert.equal((await undoStep(history, left.step)).outcome, "undone");
       assert.deepEqual(await all(), now(2));
     }
+  });
+
+  test(`a step finished says who finished it, once, and not that they began it: ${what}`, async (t) => {
+    const { root, dir, history, run, step, lines } = await unitOf(t, unit);
+    await run(picture(1));
+    const put = Object.entries(picture(2)).map(([name, content]) => ({ path: name, put: { content } }));
+    assert.equal(spawnSync(process.execPath, [KILLED, root, JSON.stringify(unit), JSON.stringify({ dir, put }), "2"]).signal, "SIGKILL");
+    // Stopped again once it had said it, with its record there still: a second time says nothing more.
+    const failed = failing(t, "rm", (file) => /[\\/]journal[\\/]steps[\\/]/.test(String(file)));
+    await assert.rejects(finishStep(history, "run_killed"), /ENOSPC/);
+    failed();
+    assert.equal((await unfinishedSteps(root, dir)).length, 1);
+    assert.equal((await finishStep(history, "run_killed")).outcome, "finished");
+    assert.deepEqual(await unfinishedSteps(root, dir), []);
+    const said = await step("run_killed");
+    assert.deepEqual(said.map(({ type, actor, data }) => [type, actor, data.origin]), [...put.map(() => ["file-changed", "pi", "agent"]), ["step-finished", "human", "human"]]);
+    assert.equal((await lines()).filter(({ type }) => type === "step-finished").length, 1);
+    // The run is undone as any other.
+    assert.equal((await undoStep(history, "run_killed")).outcome, "undone");
   });
 
   test(`a step left undone that something changed since is finished no more, and makes way for the next: ${what}`, async (t) => {
@@ -713,4 +734,22 @@ test("files given twice, or a record of the engine's, are refused before anythin
   assert.equal((await changeTogether(history, [{ path: "a.txt", put: { content } }, { path: "journal/events.jsonl", put: { content } }])).outcome, "record");
   assert.equal((await changeTogether(history, [{ path: "a.txt", put: { content } }, { path: "../../b.txt", put: { content } }])).outcome, "outside");
   assert.equal(existsSync(path.join(dir, "a.txt")), false);
+});
+
+test("a run whose end no line says reads on the schema as one that says it: `afterStop` is optional, and so is the line of a step finished", async () => {
+  const read = async (name) => JSON.parse(await readFile(new URL(`../fixtures/generations/${name}.json`, import.meta.url), "utf-8"));
+  const { Generations: [page] } = await read("valid");
+  const told = page.generations.filter((one) => one.afterStop);
+  assert.equal(told.length, 1);
+  assert.deepEqual(validateGenerations("Generations", page), []);
+  // As an engine before it answered.
+  assert.deepEqual(validateGenerations("Generations", { ...page, generations: page.generations.map(({ afterStop: _, ...one }) => one) }), []);
+});
+
+test("the line of a step finished says of which step, and who finished it, or is not made", () => {
+  const [, unit] = UNITS[0];
+  const line = (data) => buildJournalEvent({ type: "step-finished", actor: "human", episode: unit, correlationId: "run_1", data });
+  assert.ok(isJournalEvent(line({ origin: "human", step: "run_1" })));
+  assert.throws(() => line({ origin: "human" }), /must carry step/);
+  assert.throws(() => line({ step: "run_1" }), /must carry origin/);
 });

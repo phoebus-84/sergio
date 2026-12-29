@@ -9,7 +9,7 @@
 // re-renders the windows it is in.
 // ---------------------------------------------------------------------------
 
-import { validateEffect } from "./effects.js";
+import { effectWarnings, validateEffect } from "./effects.js";
 import type { Cut, CutClip, CutProblem, CutTrack, MediaInfo } from "./types.js";
 
 export const SAMPLE_RATE = 48000;
@@ -89,6 +89,7 @@ export function validateCut(cut: Cut, media?: ReadonlyMap<string, MediaInfo>): C
         }
       }
       const picture = track.kind === "video";
+      if (picture && clip.enabled !== false) for (const p of effectWarnings(clip.effects, `${at}.effects`)) add("warning", p.code, p.path, p.message);
       (clip.effects ?? []).forEach((effect, e) => {
         for (const p of validateEffect(track.kind, effect, `${at}.effects[${e}]`)) add("error", p.code, p.path, p.message);
       });

@@ -4,6 +4,8 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import fsp from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -105,6 +107,13 @@ describe("rendering a film safely", () => {
     expect(readRenderLease(root, "tide")).not.toBeNull();
     const old = new Date(Date.now() - 120_000);
     utimesSync(lease(), old, old);
+    expect(readRenderLease(root, "tide")).toBeNull();
+    expect(await withRenderLease(root, sea, "final", async () => "taken over")).toBe("taken over");
+
+    // Nor does a holder touch it at a time yet to come.
+    writeFileSync(lease(), JSON.stringify({ ...left, pid: process.pid }));
+    const later = new Date(Date.now() + 120_000);
+    utimesSync(lease(), later, later);
     expect(readRenderLease(root, "tide")).toBeNull();
     expect(await withRenderLease(root, sea, "final", async () => "taken over")).toBe("taken over");
   });
@@ -222,6 +231,55 @@ describe("rendering a film safely", () => {
     expect(render.warnings.map((w) => w.code)).not.toContain("render-superseded");
   });
 
+  it("makes a render's pieces, and lays it out, through no link: it is refused before anything is drawn", async () => {
+    const dir = unitDir(root, sea);
+    const outside = mkdtempSync(join(tmpdir(), "film-pieces-outside-"));
+    try {
+      for (const at of [".cut/scratch", ".cache/media/cut-pieces", ".cache/media", ".cache"]) {
+        const [own, aside] = [join(dir, at), join(dir, "aside")];
+        mkdirSync(own, { recursive: true });
+        renameSync(own, aside);
+        symlinkSync(outside, own);
+        await expect(renderUnit(root, sea, { force: true }), at).rejects.toMatchObject({ code: "ENGINE_FOLDER" });
+        expect(readdirSync(outside), at).toEqual([]);
+        rmSync(own);
+        renameSync(aside, own);
+      }
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(!hasFfmpeg).each([
+    ["", "EPERM", ".cut/pieces could not be removed, EPERM"],
+    // The system's own word for a file it may not remove: it says nothing of why.
+    ["/a.mp4", "ENOTDIR", ".cut/pieces/a.mp4 could not be removed"],
+  ])("goes on when the folder of an earlier version's pieces cannot be taken away, and its report says so and why (%s %s)", async (below, code, why) => {
+    const earlier = join(unitDir(root, sea), ".cut", "pieces");
+    mkdirSync(earlier, { recursive: true });
+    const { rm: real } = fsp;
+    const asked: unknown[] = [];
+    fsp.rm = (async (at: string, ...rest: []) => {
+      if (at !== earlier) return real(at, ...rest);
+      asked.push(at);
+      throw Object.assign(new Error(`${code}: ${at}`), { code, path: `${at}${below}` });
+    }) as typeof fsp.rm;
+    syncBuiltinESMExports();
+    try {
+      const render = await renderUnit(root, sea, { force: true });
+      expect([render.current, asked]).toEqual([true, [earlier]]);
+      const said = expect.objectContaining({ code: "earlier-pieces-left", severity: "warning", message: `the folder of an earlier version's pieces, .cut/pieces, could not be taken away (${why}): nothing is read from it, and it can be removed on the disk` });
+      expect(render.warnings).toContainEqual(said);
+      expect(JSON.parse(readFileSync(join(root, render.reportPath), "utf-8")).result.warnings).toContainEqual(said);
+    } finally {
+      fsp.rm = real;
+      syncBuiltinESMExports();
+    }
+    const next = await renderUnit(root, sea, { force: true });
+    expect([existsSync(earlier), next.warnings.map(({ code }) => code)]).toEqual([false, []]);
+  });
+
+
   it.skipIf(!hasFfmpeg)("keeps the journal's line of a render it could not write, and writes it later", async () => {
     const dir = unitDir(root, sea);
     const journal = join(dir, "journal");
@@ -233,7 +291,7 @@ describe("rendering a film safely", () => {
     const render = await renderUnit(root, sea, { force: true });
     expect(render.current).toBe(true);
     expect(render.warnings.map((w) => w.code)).toContain("journal-not-written");
-    const pending = join(dir, "output", `${render.renderId}.journal-pending.json`);
+    const pending = join(dir, ".cache/media/cut-journal", `${render.renderId}.json`);
     expect(existsSync(pending)).toBe(true);
     expect(await settleRenderJournal(dir), "still not possible: kept").toEqual([]);
     expect(existsSync(pending)).toBe(true);
@@ -244,5 +302,33 @@ describe("rendering a film safely", () => {
     expect(existsSync(pending)).toBe(false);
     expect(lines().filter((e) => e.type === "deliverable-current-changed" && e.data.renderId === render.renderId)).toHaveLength(1);
     expect(await settleRenderJournal(dir)).toEqual([]);
+  });
+
+  it("makes a waiting line itself, of the unit and of its one type, from what a render keeps; and drops what says anything else, in words to the log", async () => {
+    const dir = unitDir(root, sea);
+    const said = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const waiting = join(dir, ".cache/media/cut-journal");
+    mkdirSync(waiting, { recursive: true });
+    const before = readFileSync(join(dir, "journal/events.jsonl"), "utf-8");
+    const whole = { renderId: "final-7-0a1b2c3d", frames: 12, cutRevision: 3, actor: "human", correlationId: "step-7" };
+    const put = (name: string, doc: unknown) => writeFileSync(join(waiting, name), typeof doc === "string" ? doc : JSON.stringify(doc));
+    // What else a line could say is not looked at: another's unit, another type, a cost.
+    put("final-7-0a1b2c3d.json", { ...whole, type: "spend-settled", episode: sky, data: { reserveId: "r", cost: { currency: "USD", micros: 0 } } });
+    const wrong: [string, unknown][] = [
+      ["final-8-0a1b2c3d.json", whole], ["preview-8-0a1b2c3d.json", { ...whole, renderId: "preview-8-0a1b2c3d" }], ["final-9-0a1b2c3d.json", "{"], ["final-10-0a1b2c3d.json", "null"],
+      ["final-11-0a1b2c3d.json", { ...whole, renderId: "final-11-0a1b2c3d", actor: "nobody" }], ["final-12-0a1b2c3d.json", { ...whole, renderId: "final-12-0a1b2c3d", frames: "all" }],
+      ["x.json", { type: "spend-settled", actor: "human", episode: sea, data: { reserveId: "r", cost: { currency: "USD", micros: 0 }, basis: "provider" } }],
+    ];
+    for (const [name, doc] of wrong) put(name, doc);
+    expect(await settleRenderJournal(dir)).toEqual(["final-7-0a1b2c3d"]);
+    const lines = readFileSync(join(dir, "journal/events.jsonl"), "utf-8").slice(before.length).split("\n").filter(Boolean).map((line) => JSON.parse(line));
+    expect(lines).toEqual([expect.objectContaining({
+      type: "deliverable-current-changed", actor: "human", episodeRef: sea, correlationId: "step-7",
+      data: { renderId: "final-7-0a1b2c3d", path: "output/final-7-0a1b2c3d.mp4", quality: "final", frames: 12, cutRevision: 3 },
+    })]);
+    expect(readdirSync(waiting)).toEqual([]);
+    const words = said.mock.calls.flat().join("\n");
+    for (const [name] of wrong) expect(words).toContain(`.cache/media/cut-journal/${name} is no line of a render, and was dropped`);
+    said.mockRestore();
   });
 });

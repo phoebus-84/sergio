@@ -21,6 +21,7 @@ import {
 } from "./pipeline/index.js";
 import type { PipelineLoader, ResolvedPipeline } from "./pipeline/types.js";
 import type { ProviderBinding } from "./pipeline/snapshot.js";
+import { peopleOf } from "@studio/contracts/src/people.mjs";
 import { modelRole } from "@studio/contracts/src/model-roles.mjs";
 import { asShipped, pairingId, readLibraryPairings, type ShippedPairing } from "@studio/contracts/src/model-pairings.mjs";
 import { doctor } from "./workspace/doctor.js";
@@ -31,14 +32,16 @@ import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { initChannel, initSeries, initEpisode } from "./workspace/init.js";
 import { ExecutionService, agentClaimMaxTtl, JournalReviewGate, JournalBudgetGuard, readEpisodeBudget, ledgerDirOf } from "./execution/index.js";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
-import { releaseSpend } from "@studio/contracts/src/budget.mjs";
+import { BudgetUnreadable, releaseSpend } from "@studio/contracts/src/budget.mjs";
 import type { SourceRef } from "@studio/contracts/src/source-pins.mjs";
 import type { ExecutionError, Principal, StageEvidence, StageOutcome } from "./execution/index.js";
-import { resolveCliCredential } from "./execution/principal.js";
+import { operatorKeyFile, resolveCliCredential } from "./execution/principal.js";
+import { keyReplacedSaid, namePerson, personHere, replaceKey } from "./person.js";
 import { approveReference, listReferences, withdrawReference } from "./references.js";
 import { reviewSheet, sheetReviewStatus } from "./sheet-review.js";
 import { releaseTemplate, sealTheme, ThemeReleaseError } from "./theme-release.js";
-import { checkMedia, initChannelRepo, MEDIA_LOCK, writeMediaLock } from "./channel-repo.js";
+import { lineOf, shown, unseenAway } from "./channel-files.js";
+import { checkMedia, initChannelRepo, localTracked, MEDIA_LOCK, untrackLocal, writeMediaLock } from "./channel-repo.js";
 import { verifySeriesReference } from "@studio/contracts/src/series-references.mjs";
 import { channelPath, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { createRequire } from "node:module";
@@ -76,16 +79,19 @@ interface CliCommand {
 
 // ── JSON output ─────────────────────────────────────────────────────────────
 
+/** JSON with what is unseen in it (DEL and those after it, marks of direction) as JSON's own escapes: the same when it is read. */
+const json = (data: unknown) => unseenAway(JSON.stringify(data, null, 2).replaceAll("\x7f", "\\u007f"));
+
 function emit(ctx: CliContext, data: Record<string, unknown>): void {
   if (ctx.jsonMode) {
-    process.stdout.write(JSON.stringify(data, null, 2) + "\n");
+    process.stdout.write(json(data) + "\n");
   } else {
     if (data.message) ctx.logger.info(String(data.message));
     if (data.warning) ctx.logger.warn(String(data.warning));
     if (data.error) ctx.logger.error(String(data.error));
     const { message: _message, warning: _warning, error: _error, ...rest } = data;
     if (Object.keys(rest).length > 0) {
-      ctx.logger.info(JSON.stringify(rest, null, 2));
+      ctx.logger.info(json(rest));
     }
   }
 }
@@ -510,6 +516,14 @@ async function cmdPin(ctx: CliContext, args: string[]): Promise<number> {
 
 // ── budget (avg-91o) ────────────────────────────────────────────────────────
 
+/** A budget that cannot be told, with its code and the file at fault where it says them. */
+function budgetUnread(ctx: CliContext, e: unknown): number {
+  emit(ctx, e instanceof BudgetUnreadable
+    ? { error: e.message, code: e.code, details: e.details }
+    : { error: `The budget cannot be read: ${e instanceof Error ? e.message : String(e)}` });
+  return EX_RUNTIME;
+}
+
 /**
  * `vpr budget <ep>` reports the spend ledger; `vpr budget <ep> release <id>`
  * closes an open reservation as spending nothing.
@@ -535,8 +549,7 @@ async function cmdBudget(ctx: CliContext, args: string[]): Promise<number> {
       emit(ctx, { message: `Budget for ${positional[0]}`, episode: parsed, budget });
       return EX_OK;
     } catch (e) {
-      emit(ctx, { error: `The budget cannot be read: ${e instanceof Error ? e.message : String(e)}` });
-      return EX_RUNTIME;
+      return budgetUnread(ctx, e);
     }
   }
 
@@ -561,12 +574,19 @@ async function cmdBudget(ctx: CliContext, args: string[]): Promise<number> {
     return EX_RUNTIME;
   }
   const note = flagValue(args, "--note");
-  const released = await releaseSpend(await ledgerDirOf(root, parsed), {
+  let ledger: string;
+  try {
+    ledger = await ledgerDirOf(root, parsed);
+  } catch (e) {
+    return budgetUnread(ctx, e);
+  }
+  const released = await releaseSpend(ledger, {
+    root,
     episode: parsed, actor: "human", reserveId,
     reason: note ? `released by the operator: ${note}` : "released by the operator",
   });
   if (!released.ok) {
-    emit(ctx, { error: released.reason, code: released.code });
+    emit(ctx, { error: released.reason, code: released.code, ...(released.details ? { details: released.details } : {}) });
     return EX_RUNTIME;
   }
   emit(ctx, { message: `Reservation ${reserveId} is released for ${positional[0]}`, reserveId });
@@ -905,6 +925,80 @@ async function cmdPairing(ctx: CliContext, args: string[]): Promise<number> {
   }
 }
 
+// ── person ──────────────────────────────────────────────────────────────────
+
+const PERSON_USAGE = "vpr person [--json] | vpr person name <name> | vpr person replace-key [--again | --old-key-file <file>] [--library <path>] [--json] [--dry-run]";
+
+/**
+ * `vpr person`: who this copy's person is, what they are called, and another
+ * operator key for them, with what they decided carried over to it. Asks for
+ * the operator, as `vpr approve` does; no key is ever said.
+ */
+async function cmdPerson(ctx: CliContext, args: string[]): Promise<number> {
+  const oldKeyFile = flagValue(args, "--old-key-file");
+  const again = args.includes("--again");
+  const [sub, ...rest] = positionalArgs(args.filter((arg, i) => arg !== "--old-key-file" && args[i - 1] !== "--old-key-file" && arg !== "--again"));
+  const wrong = () => {
+    emit(ctx, { error: `Usage: ${PERSON_USAGE}` });
+    return EX_USAGE;
+  };
+  let key: string | null;
+  try {
+    key = resolveCliCredential().operatorKey;
+  } catch (e) {
+    emit(ctx, { error: `${e instanceof Error ? e.message : String(e)}. Nothing was changed.` });
+    return EX_RUNTIME;
+  }
+  if (key === null) {
+    emit(ctx, { error: "only the operator asks this, and no operator key was found: the gateway makes one when it starts. Nothing was changed" });
+    return EX_RUNTIME;
+  }
+  const keyFile = operatorKeyFile();
+  try {
+    if (sub === undefined) {
+      const person = personHere(keyFile, key);
+      emit(ctx, { message: person.key ? `${person.name ?? "No name yet"}: ${person.key}` : person.why, ...(person.replaced ? { warning: keyReplacedSaid(person.replaced) } : {}), ...person });
+      return EX_OK;
+    }
+    if (sub === "name") {
+      const name = rest.join(" ");
+      if (name === "") return wrong();
+      if (ctx.dryRun) {
+        emit(ctx, { message: `[DRY RUN] Would call this copy's person ${name}`, dryRun: true });
+        return EX_OK;
+      }
+      emit(ctx, { message: "Kept", ...namePerson(keyFile, key, name) });
+      return EX_OK;
+    }
+    if (sub !== "replace-key" || rest.length > 0 || (again && oldKeyFile !== undefined)) return wrong();
+    const root = libraryFrom(args);
+    if (!root) {
+      emit(ctx, { error: "--library <path> is required (or set AVG_LIBRARY_ROOT): what was decided there is carried over" });
+      return EX_USAGE;
+    }
+    const done = replaceKey({ root, keyFile, again, dryRun: ctx.dryRun, ...(oldKeyFile === undefined ? {} : { oldKeyFile }) });
+    const some = (n: number) => `${n} decision${n === 1 ? "" : "s"}`;
+    emit(ctx, {
+      message: [
+        ctx.dryRun
+          ? `[DRY RUN] Would carry over ${some(done.carried)}; nothing was written`
+          : done.replaced
+            ? `The operator key is another now, and ${some(done.carried)} made with the one before ${done.carried === 1 ? "is" : "are"} carried over to it. The key before is kept at ${done.kept}`
+            : `No key was replaced: ${some(done.carried)} more carried over to the one there is${oldKeyFile === undefined ? ". The key was replaced before; --again replaces it once more" : ""}`,
+        ...(done.already > 0 ? [`${some(done.already)} ${done.already === 1 ? "was" : "were"} carried over already`] : []),
+        ...(done.unverified > 0 ? [`${some(done.unverified)} said to be a person's ${done.unverified === 1 ? "is" : "are"} shown by neither key, or cannot be carried over, and ${done.unverified === 1 ? "does" : "do"} not count`] : []),
+        ...(done.left.length > 0 ? [`Not read, or not carried over: ${done.left.slice(0, 10).map(({ file, line, why }) => `${file}${line === undefined ? "" : `, line ${line}`} (${why})`).join("; ")}${done.left.length > 10 ? `; and ${done.left.length - 10} more` : ""}. Mend ${done.left.length === 1 ? "it" : "them"} and ask again: the key before is still there`] : []),
+      ].join(". "),
+      ...(ctx.dryRun || (done.carried === 0 && !done.replaced) ? {} : { warning: "What is carried over is all that the key before shows: if somebody else had that key, what they signed with it is among it. Look at what was approved" + (done.replaced ? ". Start the gateway again: until then it goes on with the key before, and what is decided meanwhile is carried over by asking this once more. An application that keeps the key has to be given the new one" : "") }),
+      ...done, dryRun: ctx.dryRun,
+    });
+    return EX_OK;
+  } catch (e) {
+    emit(ctx, { error: `${e instanceof Error ? e.message : String(e)}. ${sub === "replace-key" ? "Ask again to go on from there" : "Nothing was changed"}` });
+    return EX_RUNTIME;
+  }
+}
+
 // ── reference (avg-jao.6) ───────────────────────────────────────────────────
 
 /**
@@ -984,7 +1078,7 @@ async function cmdReference(ctx: CliContext, args: string[]): Promise<number> {
       emit(ctx, { error: usage });
       return EX_USAGE;
     }
-    const verdict = verifySeriesReference({ seriesDir: seriesPath(libraryRoot, series.channel, series.series), templateId: a, referenceId: b, key });
+    const verdict = verifySeriesReference({ seriesDir: seriesPath(libraryRoot, series.channel, series.series), templateId: a, referenceId: b, key, people: peopleOf(libraryRoot, series.channel, { key }) });
     emit(ctx, {
       message: `${a}/${b}: ${verdict.state}${verdict.problems[0] ? ` — ${verdict.problems[0].code} at ${verdict.problems[0].path}: ${verdict.problems[0].message}` : ""}`,
       state: verdict.state,
@@ -1117,31 +1211,36 @@ async function cmdTheme(ctx: CliContext, args: string[]): Promise<number> {
  * `vpr channel init|media <channel>` (avg-d1x phase 5): the channel as its own
  * git repository, its heavy media named by hash in media.lock.jsonl.
  */
-const CHANNEL_USAGE = "vpr channel init <channel> [--commit] | vpr channel media <channel> [--check [--offline] [--episode <series>/<episode>]] [--prune] [--verify] | vpr channel media push|pull <channel> [--episode <series>/<episode>] [--tier <tier,...>|all] [--concurrency <1..16>] [--dry-run] [--library <path>]";
+const CHANNEL_USAGE = "vpr channel init <channel> [--commit | --untrack-local [--dry-run | --everyone-told]] | vpr channel media <channel> [--check [--offline] [--episode <series>/<episode>]] [--prune] [--verify] | vpr channel media push|pull <channel> [--episode <series>/<episode>] [--tier <tier,...>|all] [--concurrency <1..16>] [--dry-run] [--library <path>]";
 
 async function cmdChannel(ctx: CliContext, args: string[]): Promise<number> {
   const usage = `Usage: ${CHANNEL_USAGE}`;
+  // Names are escaped where they are said; this is the last net, for words that are not the engine's.
+  const plain = (text: unknown) => (typeof text === "string" ? unseenAway(text) : text);
+  const say = (data: Record<string, unknown>) => emit(ctx, { ...data, ...("message" in data ? { message: plain(data.message) } : {}), ...("error" in data ? { error: plain(data.error) } : {}) });
   const libraryRoot = libraryFrom(args);
   const positional = positionalArgs(args);
   const [sub, second, third] = positional;
   const transfer = sub === "media" && (second === "push" || second === "pull") ? second : undefined;
   const channel = transfer ? third : second;
-  const allowed = new Set(["--library", "--check", "--offline", "--episode", "--tier", "--concurrency", "--prune", "--verify", "--commit"]);
+  const named = shown(channel ?? "");
+  const allowed = new Set(["--library", "--check", "--offline", "--episode", "--tier", "--concurrency", "--prune", "--verify", "--commit", "--untrack-local", "--everyone-told"]);
+  const untrack = args.includes("--untrack-local");
   const badFlags = args.some((arg, i) => arg.startsWith("--") && (!allowed.has(arg) || (VALUE_FLAGS.has(arg) && (!args[i + 1] || args[i + 1]!.startsWith("--")))));
   const incompatible = transfer
-    ? args.some((a) => ["--check", "--offline", "--prune", "--verify", "--commit"].includes(a))
+    ? args.some((a) => ["--check", "--offline", "--prune", "--verify", "--commit", "--untrack-local", "--everyone-told"].includes(a))
     : args.some((a) => ["--tier", "--concurrency"].includes(a)) ||
       (sub === "init" && args.some((a) => ["--check", "--prune", "--verify"].includes(a))) ||
       ((args.includes("--episode") || args.includes("--offline")) && (sub !== "media" || !args.includes("--check"))) ||
       (args.includes("--check") && (args.includes("--prune") || sub !== "media")) ||
-      (args.includes("--commit") && sub !== "init") || ctx.dryRun;
+      ((args.includes("--commit") || untrack) && sub !== "init") || (untrack && args.includes("--commit")) || (args.includes("--everyone-told") && !untrack) || (ctx.dryRun && !untrack);
   if (badFlags || incompatible || positional.length !== (transfer ? 3 : 2) || !libraryRoot || (sub !== "init" && sub !== "media") || !channel || !isNamePart(channel)) {
-    emit(ctx, { error: libraryRoot ? usage : "--library <path> is required (or set AVG_LIBRARY_ROOT)" });
+    say({ error: libraryRoot ? usage : "--library <path> is required (or set AVG_LIBRARY_ROOT)" });
     return EX_USAGE;
   }
   const dir = channelPath(libraryRoot, channel);
   if (!existsSync(dir)) {
-    emit(ctx, { error: `there is no channel "${channel}" in ${libraryRoot}` });
+    say({ error: `there is no channel "${named}" in ${shown(libraryRoot)}` });
     return EX_RUNTIME;
   }
   const mb = (bytes: number) => `${(bytes / 1e6).toFixed(1)} MB`;
@@ -1159,22 +1258,32 @@ async function cmdChannel(ctx: CliContext, args: string[]): Promise<number> {
           concurrency: args.includes("--concurrency") ? Number(flagValue(args, "--concurrency")) : undefined,
           dryRun: ctx.dryRun, signal: controller.signal,
         });
-        emit(ctx, { message: `${channel}: ${transfer}${ctx.dryRun ? " dry run" : ""}: ${report.transferred.length} files transferred (${mb(report.bytes)}), ${report.planned.length} planned (${mb(report.plannedBytes)})`, ...report });
+        say({ message: `${named}: ${transfer}${ctx.dryRun ? " dry run" : ""}: ${report.transferred.length} files transferred (${mb(report.bytes)}), ${report.planned.length} planned (${mb(report.plannedBytes)})`, ...report });
         return report.ok ? EX_OK : EX_RUNTIME;
       } finally {
         process.removeListener("SIGINT", cancel);
         process.removeListener("SIGTERM", cancel);
       }
     }
+    const telling = (message: string) => void process.stderr.write(`${lineOf(channel, message)}…\n`);
+    if (untrack) {
+      const left = untrackLocal(dir, { everyoneTold: args.includes("--everyone-told") && !ctx.dryRun, telling });
+      const many = left.files.slice(0, 20);
+      say({
+        message: `${named}: ${left.said}${left.commit ? `; committed ${left.commit}` : ""}${many.map((file) => `\n  ${file}`).join("")}${left.files.length > many.length ? `\n  and ${left.files.length - many.length} more` : ""}${left.warnings.map((w) => `\nwarning: ${w}`).join("")}`,
+        ...left, dryRun: left.commit === null,
+      });
+      return EX_OK;
+    }
     if (sub === "init") {
       const commit = args.includes("--commit");
-      const made = initChannelRepo(dir, { commit });
+      const made = initChannelRepo(dir, { commit, telling });
       const warnings = [
         ...made.warnings,
-        ...(made.notIgnored.length ? [`the kept .gitignore leaves ${made.notIgnored.length} media files to git (${made.notIgnored.slice(0, 3).join(", ")}${made.notIgnored.length > 3 ? ", …" : ""}): ignore them before you commit them`] : []),
+        ...(made.uncommitted.length ? [`not in the last commit as ${made.uncommitted.length > 1 ? "they are" : "it is"}: ${made.uncommitted.join(", ")}. Whoever takes this repository goes without: commit ${made.uncommitted.length > 1 ? "them" : "it"}`] : []),
       ];
-      emit(ctx, {
-        message: `${channel} is a git repository: ${made.created.join(", ") || "nothing"} written${made.kept.length ? `, ${made.kept.join(", ")} kept` : ""}; ` +
+      say({
+        message: `${named} is a git repository: ${made.created.join(", ") || "nothing"} written${made.kept.length ? `, ${made.kept.join(", ")} kept` : ""}${made.added.length ? `, .gitignore given rules for what stays on this machine (${made.added.join(", ")})` : ""}; ` +
           `${made.media.files} media files (${mb(made.media.bytes)}) named in ${MEDIA_LOCK}` +
           (made.commit ? `; committed ${made.commit}` : commit ? "; nothing new to commit" : "; commit it, and add a remote to share it") +
           warnings.map((w) => `\nwarning: ${w}`).join(""),
@@ -1189,20 +1298,23 @@ async function cmdChannel(ctx: CliContext, args: string[]): Promise<number> {
       const availability = remotely
         ? `, ${remotely.remote.length} available remotely, ${remotely.ambiguous.length} ambiguous, ${remotely.errors.length} errors`
         : "";
-      const scopeLabel = episode ? `${channel}/${episode}` : channel;
+      const scopeLabel = episode ? `${named}/${shown(episode)}` : named;
       const said = checked.ok
         ? `${scopeLabel}: every media file in scope is here and is the one ${MEDIA_LOCK} names`
         : `${scopeLabel}: ${checked.missing.length} missing${availability}, ${checked.changed.length} changed, ${checked.unlisted.length} not yet in ${MEDIA_LOCK}`;
-      emit(ctx, { ...(checked.ok ? { message: said } : { error: said }), ...checked });
+      const tracked = localTracked(dir);
+      const local = tracked && ("notLooked" in tracked ? `whether git has what stays on one machine was not looked at: ${tracked.notLooked}` : tracked.said);
+      const whole = local ? `${said}\nwarning: ${local}` : said;
+      say({ ...(checked.ok ? { message: whole } : { error: whole }), ...checked, ...(tracked ? { localInGit: tracked } : {}) });
       return checked.ok ? EX_OK : EX_RUNTIME;
     }
     const written = writeMediaLock(dir, { prune: args.includes("--prune"), verify: args.includes("--verify") });
     const absent = written.absent ? `; ${written.absent} not on this machine kept (--prune forgets them)` : "";
     const pruned = written.pruned ? `; ${written.pruned} no longer here forgotten` : "";
-    emit(ctx, { message: `${channel}: ${written.files} media files named in ${MEDIA_LOCK} (${mb(written.bytes)} here)${absent}${pruned}; commit it with the work that made them`, ...written });
+    say({ message: `${named}: ${written.files} media files named in ${MEDIA_LOCK} (${mb(written.bytes)} here)${absent}${pruned}; commit it with the work that made them`, ...written });
     return EX_OK;
   } catch (error) {
-    emit(ctx, { error: error instanceof Error ? error.message : String(error) });
+    say({ error: error instanceof Error ? error.message : String(error) });
     return EX_RUNTIME;
   }
 }
@@ -2206,6 +2318,7 @@ const COMMANDS: Record<string, CliCommand> = {
   pairing: { name: "pairing", description: "The models a person's approvals have proven in a pipeline's stage: list this library's, or (a maintainer) add one to those Sergio ships", usage: "vpr pairing list | vpr pairing ship <id> [--library <path>] [--json] [--dry-run]", examples: ["vpr pairing list --library ./library --json", "vpr pairing ship 0123456789abcdef --library ./library --dry-run"], run: cmdPairing },
   pin: { name: "pin", description: "Pin shared material (a channel source or another episode), verify it, or renew it to accept a new version", usage: "vpr pin add <channel>/<series>/<episode> <id> --source channel:<name>|episode:<series>/<episode> --used-by <stage>[,<stage>...] [--path <p>]... | vpr pin verify <channel>/<series>/<episode> | vpr pin renew <channel>/<series>/<episode> <id> [--pipeline <name>] [--json] [--dry-run]", examples: ["vpr pin add my-channel/my-series/ep001 source --source channel:my-source --used-by narration", "vpr pin verify my-channel/my-series/ep001", "vpr pin renew my-channel/my-series/ep001 source"], run: cmdPin },
   budget: { name: "budget", description: "Show the episode's spend ledger; the operator can release an open reservation", usage: "vpr budget <channel>/<series>/<episode> [release <reservation-id> [--note <why>]] [--json] [--dry-run]", examples: ["vpr budget my-channel/my-series/ep001", "vpr budget my-channel/my-series/ep001 release rsv_01J9Z… --note 'fal dashboard shows no charge'"], run: cmdBudget },
+  person: { name: "person", description: "Who this copy's person is, by their operator key, and what they are called; replace that key, with what they decided carried over to the new one", usage: PERSON_USAGE, examples: ["vpr person", "vpr person name 'Ada'", "vpr person replace-key --library ./library --dry-run", "vpr person replace-key --old-key-file ./operator-key.before --library ./library"], run: cmdPerson },
   sheet: { name: "sheet", description: "Review an episode's layout sheet: approve it, reject it with a note, or see its review; a spec-driven episode renders only with an approval of its current sheet", usage: "vpr sheet approve <channel>/<series>/<episode> [--note <text>] [--dry-run] | vpr sheet reject <channel>/<series>/<episode> --note <text> | vpr sheet status <channel>/<series>/<episode>", examples: ["vpr sheet approve my-channel/my-series/ep001", "vpr sheet reject my-channel/my-series/ep001 --note 'the verse bar covers the hand at 0:12'", "vpr sheet status my-channel/my-series/ep001"], run: cmdSheet },
   reference: { name: "reference", description: "Golden references of a series: approve a proposed one, withdraw, verify, list", usage: "vpr reference approve <channel>/<series>/<episode> <ref-id> [--note <text>] [--dry-run] | vpr reference withdraw <channel>/<series> <template-id> <ref-id> --reason <text> | vpr reference verify <channel>/<series> <template-id> <ref-id> | vpr reference list <channel>/<series> [--json]", examples: ["vpr reference approve my-channel/my-series/ep001 ep001-v1 --dry-run", "vpr reference verify my-channel/my-series my-template ep001-v1", "vpr reference withdraw my-channel/my-series my-template ep001-v1 --reason 'the recital was re-recorded'"], run: cmdReference },
   theme: { name: "theme", description: "Seal a theme release: its files and their hashes in theme.json, so a changed room never passes for the released one", usage: "vpr theme seal <channel>/<theme>/<version> [--library <path>]", examples: ["vpr theme seal my-channel/my-theme/1.1.0"], run: cmdTheme },

@@ -21,7 +21,7 @@ import { stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { JOURNAL_ACTORS } from "./journal.mjs";
-import { verifyReceipt } from "./receipt.mjs";
+import { byKeyAlone, whoseDecision } from "./by-key.mjs";
 
 /**
  * Decisions a record may carry. `rejected` rides in its own event type,
@@ -186,11 +186,38 @@ function typeMismatch(event) {
     `(${event.data?.decision ?? "none"}), so the line was altered after it was written`;
 }
 
-/** The last review event for the stage in file order. */
-function lastReview(events, stageId) {
-  return [...events].reverse()
-    .find((event) => REVIEW_EVENTS.has(event.type) && event.data?.stageId === stageId);
+/** Whether an event says that a person decided it. */
+const saysHuman = (event) => (event.data?.origin ?? (event.actor === "human" ? "human" : "agent")) === "human";
+
+/**
+ * The review event that governs a stage: the last one in file order. In a
+ * shared channel (people.mjs) a person's approval that is not proven, or is
+ * of another episode, does not displace what was there before it: it is passed
+ * over, and said (`passed`, the last one). A rejection is never passed over,
+ * since what holds back counts until a person clears it.
+ */
+export function governingReview(events, stageId, { people, episode }) {
+  let passed = null;
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i];
+    if (!REVIEW_EVENTS.has(event.type) || event.data?.stageId !== stageId) continue;
+    const approves = event.type !== "approval-requested" && event.type !== "approval-rejected" && event.data?.decision !== "rejected";
+    if (!people.shared || !approves || !saysHuman(event)) return { event, passed };
+    const standing = people.standingOf(event.data);
+    if (standing.permits && (episode === undefined || event.data.episode === episode)) return { event, passed };
+    passed ??= { event, standing };
+  }
+  return { event: null, passed };
 }
+
+/** What is answered of a person's decision that was signed for another episode, or for none. */
+const ofAnother = (named, episode) => ({
+  state: "invalidated",
+  code: "other-episode",
+  reason: named
+    ? `the human decision was made for episode "${named}", not "${episode}"`
+    : `the human decision names no episode, so nothing shows it was made for "${episode}"`,
+});
 
 /** Milliseconds since the epoch of a record's own `at`, or NaN. */
 const decidedAt = (event) => Date.parse(event.data?.at);
@@ -200,11 +227,11 @@ const decidedAt = (event) => Date.parse(event.data?.at);
  * `{ ms, at }`, or null. Only a signature makes an `at` trustworthy; see
  * deriveGateState.
  */
-function latestVerifiedHumanDecision(events, stageId, key, episode) {
+function latestVerifiedHumanDecision(events, stageId, people, episode) {
   let latest = null;
   for (const event of events) {
     if (!REVIEW_EVENTS.has(event.type) || event.data?.stageId !== stageId) continue;
-    if (event.data?.origin !== "human" || !verifyReceipt(event.data, key)) continue;
+    if (event.data?.origin !== "human" || !people.standingOf(event.data).permits) continue;
     // A decision signed for another episode says nothing about this one, so
     // a copied, later-dated receipt must not supersede this episode's own.
     if (episode !== undefined && event.data?.episode !== episode) continue;
@@ -241,8 +268,9 @@ function latestVerifiedHumanDecision(events, stageId, key, episode) {
  * The checks run in this order, and the first that fails decides (avg-qr4.3):
  *   1. no review event means `none`;
  *   2. a request whose `data.decision` is `requested` means `requested`;
- *   3. a human decision (approved or rejected) must verify against
- *      `opts.key`: no key is `unverifiable`, no signature or a signature
+ *   3. a human decision (approved or rejected) must be proven: by whoever
+ *      decides in the channel, `opts.people` (people.mjs), or against
+ *      `opts.key` alone: no key is `unverifiable`, no signature or a signature
  *      that does not verify is `invalidated`. A legacy `actor: "human"`
  *      record with no `origin` is read as human, so it lands here unsigned.
  *      When the caller supplies `opts.episode`, the signed `episode` must
@@ -256,74 +284,82 @@ function latestVerifiedHumanDecision(events, stageId, key, episode) {
  *   6. the approval's `binding.planHash` must equal `opts.planHash` (when the
  *      caller supplies one), or the stage definition changed under it;
  *   7. every artifact it names must still hash the same.
- * Only then is it `approved`.
+ * Only then is it `approved`. One that does not hold says which check it failed
+ * by a `code` beside its `reason` (#398).
  *
  * `events` is the parsed journal — see parseJournal in ./journal.mjs.
  */
 export async function deriveGateState(events, stageId, episodeDir, opts = {}) {
-  const latest = lastReview(events, stageId);
-  if (!latest) return { state: "none" };
+  const people = opts.people ?? byKeyAlone(opts.key);
+  const { event: latest, passed } = governingReview(events, stageId, { people, episode: opts.episode });
+  if (!latest) {
+    if (!passed) return { state: "none" };
+    // Passed over for the name it was signed for, and not for whose it is.
+    if (passed.standing.permits) return { ...ofAnother(passed.event.data?.episode, opts.episode), who: passed.standing };
+    return { state: "invalidated", code: "bad-signature", reason: `the approval on record is ${whoseDecision(passed.standing)}, so it does not count here`, who: passed.standing };
+  }
 
-  const origin = latest.data?.origin ?? (latest.actor === "human" ? "human" : "agent");
+  const origin = saysHuman(latest) ? "human" : latest.data?.origin ?? "agent";
   const mismatch = typeMismatch(latest);
   if (latest.type === "approval-requested") {
-    if (mismatch) return { state: "invalidated", reason: mismatch };
+    if (mismatch) return { state: "invalidated", code: "type-mismatch", reason: mismatch };
     return { state: "requested", at: latest.at, origin };
   }
 
   // Human decisions must prove their origin (avg-qr4.3). Checked for
   // rejections too: a forged rejection can only block, but one rule is
   // easier to trust than two.
+  let who;
   if (origin === "human") {
-    if (!opts.key) {
-      return { state: "unverifiable", reason: "this reader holds no operator key, so a human decision cannot be verified" };
+    const standing = people.standingOf(latest.data);
+    if (people.shared) who = standing;
+    if (standing.permits === null) {
+      return { state: "unverifiable", code: "no-operator-key", reason: "this reader holds no operator key, so a human decision cannot be verified" };
+    }
+    // In a shared channel a rejection that nobody's signature shows holds all the same, until a person clears it.
+    if (people.shared && !standing.permits && latest.data?.decision === "rejected" && !mismatch) {
+      return { state: "rejected", at: latest.at, origin, note: latest.data.note, who, reason: `it was sent back by a decision ${whoseDecision(standing)}: it holds until a person of this channel approves it` };
     }
     if (typeof latest.data?.signature !== "string") {
-      return { state: "invalidated", reason: "the human decision is unsigned, so nothing shows a person made it" };
+      return { state: "invalidated", code: "unsigned", reason: "the human decision is unsigned, so nothing shows a person made it" };
     }
-    if (!verifyReceipt(latest.data, opts.key)) {
-      return { state: "invalidated", reason: "the human decision's signature does not verify" };
+    if (!standing.permits) {
+      return { state: "invalidated", code: "bad-signature", reason: "the human decision's signature does not verify" };
     }
     // The episode is signed (avg-qr4.3 final review). Two episodes of a
     // series share stage definitions, and re-used assets hash identically,
     // so without this a receipt copied from ep1's journal approved ep2.
     if (opts.episode !== undefined && latest.data?.episode !== opts.episode) {
-      const named = latest.data?.episode;
-      return {
-        state: "invalidated",
-        reason: named
-          ? `the human decision was made for episode "${named}", not "${opts.episode}"`
-          : `the human decision names no episode, so nothing shows it was made for "${opts.episode}"`,
-      };
+      return ofAnother(latest.data?.episode, opts.episode);
     }
-    const newest = latestVerifiedHumanDecision(events, stageId, opts.key, opts.episode);
+    const newest = latestVerifiedHumanDecision(events, stageId, people, opts.episode);
     if (newest && !(decidedAt(latest) >= newest.ms)) {
-      return { state: "invalidated", reason: `superseded by a later decision recorded at ${newest.at}` };
+      return { state: "invalidated", code: "superseded", reason: `superseded by a later decision recorded at ${newest.at}` };
     }
   }
-  if (mismatch) return { state: "invalidated", reason: mismatch };
+  if (mismatch) return { state: "invalidated", code: "type-mismatch", reason: mismatch };
   if (latest.type === "approval-rejected") {
-    return { state: "rejected", at: latest.at, origin, note: latest.data?.note };
+    return { state: "rejected", at: latest.at, origin, note: latest.data?.note, ...(who ? { who } : {}) };
   }
 
   const binding = bindingOf(latest.data);
   if (opts.planHash !== undefined && binding.planHash !== opts.planHash) {
-    return { state: "invalidated", reason: "the stage definition changed since it was approved" };
+    return { state: "invalidated", code: "stage-changed", reason: "the stage definition changed since it was approved" };
   }
   const recorded = [...(binding.inputs ?? []), ...(binding.outputs ?? [])];
   if (recorded.length === 0) {
-    return { state: "invalidated", reason: "the approval named no artifacts, so there is nothing it could have reviewed" };
+    return { state: "invalidated", code: "names-nothing", reason: "the approval named no artifacts, so there is nothing it could have reviewed" };
   }
   for (const { path: relative, sha256 } of recorded) {
     let current;
     try {
       [current] = await hashArtifacts(episodeDir, [relative]);
     } catch (err) {
-      return { state: "invalidated", reason: err.message };
+      return { state: "invalidated", code: "files-changed", reason: err.message };
     }
     if (current.sha256 !== sha256) {
-      return { state: "invalidated", reason: `"${relative}" changed since it was approved` };
+      return { state: "invalidated", code: "files-changed", reason: `"${relative}" changed since it was approved` };
     }
   }
-  return { state: "approved", at: latest.at, origin };
+  return { state: "approved", at: latest.at, origin, ...(who ? { who } : {}) };
 }

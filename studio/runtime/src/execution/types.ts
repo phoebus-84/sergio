@@ -2,6 +2,9 @@
 // Execution service types
 // ---------------------------------------------------------------------------
 
+import type { Decider } from "@studio/contracts/src/people.mjs";
+import type { BudgetLevel } from "@studio/contracts/src/budget.mjs";
+import type { GateLapseCode } from "@studio/contracts/src/gate-review.mjs";
 import type { SpecHold } from "./spec-hold.js";
 import type { ResolvedStage } from "../pipeline/types.js";
 import type { Result } from "../result.js";
@@ -113,6 +116,19 @@ export interface Reservation {
 }
 
 /**
+ * Which refusal of the budget holds a stage, beside the sentence that says it:
+ * the ledger's own code, the same a route and a tool answer (#427).
+ */
+export interface BudgetRefusal {
+  /** `BUDGET_EXHAUSTED`: it is used up. `BUDGET_UNREADABLE`: a file it is told by cannot be read, and a person has to mend it. */
+  code: "BUDGET_EXHAUSTED" | "BUDGET_UNREADABLE";
+  /** Of a `BUDGET_UNREADABLE`: whose file it is, which may be a level above the unit. */
+  level?: BudgetLevel | "library";
+  /** And which, by its path inside the library. */
+  file?: string;
+}
+
+/**
  * Whether a stage may spend.
  *
  * Absence is refusal: a service with no guard does not run stages that could
@@ -124,7 +140,7 @@ export interface Reservation {
  * paid capability once the episode's budget is used up.
  */
 export interface BudgetGuard {
-  maySpend(stage: ResolvedStage, ctx: DispatchContext): Promise<Result<Reservation, { code: string; message: string }>>;
+  maySpend(stage: ResolvedStage, ctx: DispatchContext): Promise<Result<Reservation, Omit<BudgetRefusal, "code"> & { code: string; message: string }>>;
 }
 
 /**
@@ -224,6 +240,8 @@ export interface StageOutcome {
    * `StageStatusReport.stateReasonCode` gives it (#218).
    */
   reasonCode?: StageReasonCode;
+  /** With `reasonCode: "budget"`: which refusal of the budget it is (#427). */
+  budgetRefusal?: BudgetRefusal;
   /** On `would-run` and `claimed`: what the claim is, a first run, a retry or a rerun (#235). */
   claimKind?: ClaimKind;
   /**
@@ -368,8 +386,9 @@ export type StageState =
  *   its review), and a claim runs it again only when asked for a rerun (#235).
  * - `retry-limit`: it failed as many times in a row as its retry limit
  *   allows, and no further attempt is granted (#235).
- * - `operator`: an outcome's alone: what was asked is the operator's to do,
- *   and the caller is not the operator (#210: the rejection of a human gate).
+ * - `operator`: what was asked is the operator's to do, and the caller is not
+ *   the operator (#210: the rejection of a human gate); of a stage too, where
+ *   which take is its own is a person's to say first (ADR-0127).
  * - `changed`: a decision's alone (#215): what it says it is about is not
  *   what is there now; nothing was recorded.
  * - `holder`: a completion's or a release's alone (#216, ADR-0068): the
@@ -378,16 +397,38 @@ export type StageState =
  * - `spec-sent-back`: a person sent the unit's spec back, and its timeline
  *   and what is built on it wait for a person's approval (ADR-0107), whoever
  *   asks. See `spec-hold.ts`.
+ * - `no-browser`: on a stage that ran and failed: there was no headless Chrome
+ *   to draw with, and nothing is wrong with the video. The sentence says what
+ *   to do.
+ * - `unfinished`, `stage-held`: on a decision, a selection or a retry refused:
+ *   the stage has nothing whole to decide on, which its files have to change
+ *   for; or a run holds it for a moment, and the same request may pass after.
  */
 export type StageReasonCode =
   | "dependencies" | "attendance" | "review" | "budget" | "stale" | "stale-upstream" | "completed" | "retry-limit"
-  | "operator" | "changed" | "holder" | "spec-sent-back";
+  | "operator" | "changed" | "holder" | "spec-sent-back" | "no-browser" | "unfinished" | "stage-held";
 
 /**
  * What a claim of a stage would be, if it is taken (#235): its first run, a
  * retry of a failed or lapsed attempt, or a rerun of work that completed.
  */
 export type ClaimKind = "first" | "retry" | "rerun";
+
+/**
+ * Who accepts what a stage makes (ADR-0126): said before it runs, while it
+ * waits and after, beside `attended`, which is who may do it.
+ *
+ * - `nobody`: it is done when its work is done.
+ * - `person`: only a decision signed by a person accepts it.
+ * - `agent`: the agent's own approval is enough, and a person's counts too.
+ * - `rule`: a check the engine runs, by its name.
+ * - `files`: the stage follows the unit's files, and no gate is on it.
+ * - `unknown`: the engine cannot say: the manifest asks for a review no
+ *   approval satisfies, or what names the rule cannot be read.
+ */
+export type StageAcceptance =
+  | { by: "nobody" | "person" | "agent" | "files" | "unknown" }
+  | { by: "rule"; rule: string };
 
 /** One stage's place in the episode, as the journal records it. */
 export interface StageStatusReport {
@@ -428,11 +469,15 @@ export interface StageStatusReport {
    * `StageReasonCode`; absent when there is nothing to say.
    */
   stateReasonCode?: StageReasonCode;
+  /** With `stateReasonCode: "budget"`: which refusal of the budget it is (#427). */
+  budgetRefusal?: BudgetRefusal;
   /**
    * Present, and true, on a stage that declares `autopilot: false`: a person
    * has to take it, whoever asks (#218). Absent otherwise.
    */
   attended?: true;
+  /** Who accepts what it makes, whatever its state (ADR-0126). */
+  acceptance: StageAcceptance;
   /**
    * What a claim of this stage would be if it were taken (#235): `first`,
    * `retry` (it failed, or its claim lapsed) or `rerun` (it completed, waits
@@ -497,6 +542,13 @@ export interface StageStatusReport {
   hold?: SpecHold;
 }
 
+/**
+ * Why a decision on record does not hold: the check of the review gate it
+ * failed (contracts gate-review.mjs), or, of the service's own, `reviewer`
+ * (the stage asks for another's review) and `journal-unreadable`.
+ */
+export type ReviewReasonCode = GateLapseCode | "reviewer" | "journal-unreadable";
+
 /** Where the review of a stage that follows the unit's files stands (ADR-0099). */
 export interface StageReviewReport {
   /**
@@ -518,6 +570,12 @@ export interface StageReviewReport {
   note?: string;
   /** Why it is `changed`, `invalid` or `unverifiable`: a sentence to show. */
   reason?: string;
+  /** Whose the decision is, in a channel that several people decide in. */
+  who?: Decider;
+  /** The same as a code (#398). */
+  reasonCode?: ReviewReasonCode;
+  /** The engine's own words of it, alone: `reason` without what it is said of. Absent when there is no more to say than the code does. */
+  detail?: string;
 }
 
 /** A file of a take that is not as its record says (#232). */
@@ -576,6 +634,8 @@ export interface StageTakesReport {
     verified: boolean | null;
     /** True for a completion from before candidates were kept: it cannot be restored. */
     legacy: boolean;
+  /** Whose the selection is, in a channel that several people decide in. */
+  who?: Decider;
   }) | null;
   candidates: CandidateReport[];
   /**
@@ -678,6 +738,13 @@ export interface StageEvidence {
    * null for one that has none, or whose review is a file of its own.
    */
   reviewed?(stageId: string): string[] | null;
+  /**
+   * What accepts a stage as `stages` reads it (ADR-0126), whatever its state
+   * now. Absent, nothing but its files. A stage of `reviewed` is a person's,
+   * or the agent's, by its manifest, once somebody asked for its review or
+   * decided on it: the service says so.
+   */
+  acceptance?(input: { stageId: string; episodeDir: string }): StageAcceptance;
 }
 
 export interface ExecutionServiceOptions {

@@ -4,15 +4,19 @@
 // three images). Media are small placeholder files unless the caller writes
 // real ones.
 
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, cpSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { ffmpegOf } from "@av/media-input/programs";
 import { buildGateReview, REVIEW_EVENT_FOR, type GateDecision, type GateReview } from "@studio/contracts/src/gate-review.mjs";
 import { buildJournalEvent, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { signReceipt } from "@studio/contracts/src/receipt.mjs";
 import { buildSheetReview, LAYOUT_SHEET_REPORT, SHEET_REVIEW_PATH } from "@studio/contracts/src/sheet-reviews.mjs";
 import { inventory } from "@studio/contracts/src/source-pins.mjs";
+import { writeEditTimeline } from "./episode-render.js";
+import { renderSections } from "./sections.js";
 import { sealTemplateCode } from "./template-code.js";
 
 const require = createRequire(import.meta.url);
@@ -157,4 +161,33 @@ export async function releaseCodeEpisode(
   renameSync(`${spec}.aside`, spec);
   editSpec(episodeDir, (doc) => { doc.template.hash = sealed.hash; });
   return { releaseDir, hash: sealed.hash };
+}
+
+/**
+ * An episode with no spec: one scene of a second and a take as long, heard,
+ * and its one section, `whole`, rendered in a plain colour that FFmpeg draws.
+ * What an assembly of its cut lays.
+ */
+export async function narratedEpisode(episodeDir: string, episodeRef: { channel: string; series: string; episode: string }): Promise<void> {
+  const ffmpeg = (...args: string[]) => execFileSync(ffmpegOf(), ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", ...args]);
+  for (const folder of ["assets/images", "artifacts/narration", "journal"]) mkdirSync(join(episodeDir, folder), { recursive: true });
+  writeFileSync(join(episodeDir, "assets/images/s1.png"), "an image");
+  writeFileSync(join(episodeDir, "artifacts/timing.json"), JSON.stringify({ scenes: [{ sceneId: "s1", durationSeconds: 1 }] }));
+  ffmpeg("-i", "sine=440:r=48000:d=1", join(episodeDir, "artifacts/narration/narration-full.wav"));
+  writeEditTimeline(episodeDir, { episodeRef });
+  const open = (async ({ timeline, segmentFrames, dir }: { timeline: { fps: number; durationInFrames: number; resolution: { width: number; height: number } }; segmentFrames: number; dir: string }) => ({
+    cached: async () => [],
+    close: async () => undefined,
+    draw: async ({ segments }: { segments: number[] }) => {
+      mkdirSync(dir, { recursive: true });
+      const { fps, durationInFrames, resolution: { width, height } } = timeline;
+      return { segments: segments.map((index) => {
+        const file = join(dir, `segment-${index}.mp4`);
+        ffmpeg("-i", `color=navy:s=${width}x${height}:r=${fps}`, "-frames:v", String(Math.min(segmentFrames, durationInFrames - index * segmentFrames)), "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", file);
+        return { index, file, hash: "", bytes: 0 };
+      }), totalSegments: 0, cache: {} };
+    },
+  })) as never;
+  const { failed } = await renderSections(episodeDir, { episodeRef, env: {}, open });
+  if (failed.length > 0) throw new Error(failed.map(({ message }) => message).join("; "));
 }

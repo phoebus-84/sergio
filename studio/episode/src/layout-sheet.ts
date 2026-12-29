@@ -14,6 +14,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { drawingCodeHash, renderLayoutSheet, timelineKits, type LockedKit } from "@av/remotion-composer";
+import { markCache } from "@studio/contracts/src/cache-mark.mjs";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { takeAway } from "@studio/contracts/src/guarded-write.mjs";
 import { placeOutputs, whereUnitIs, withStaging, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
@@ -24,7 +25,7 @@ import { EDIT_TIMELINE_PATH, type BuildOptions } from "./edit-timeline-builder.j
 import { requireNotSentBack } from "@studio/contracts/src/spec-hold.mjs";
 import { isSpecDriven, libraryKitsOf, loadEpisode, sharedRootsOf } from "./series-compile.js";
 import { sheetInstants, type SheetRules } from "./sheet-instants.js";
-import { renderCacheOf } from "./render-cache.js";
+import { renderCacheOf, requireSameCache } from "./render-cache.js";
 
 export const LAYOUT_SHEET_DIR = "artifacts/layout-sheet";
 export const LAYOUT_SHEET_REPORT = `${LAYOUT_SHEET_DIR}/sheet.json`;
@@ -123,6 +124,7 @@ export async function makeLayoutSheet(episodeDir: string, options: BuildOptions 
 
   const final = join(episodeDir, LAYOUT_SHEET_DIR);
   const cacheDir = renderCacheOf(episodeDir);
+  await markCache(whereUnitIs(episodeDir).root, episodeDir);
   return withStaging(episodeDir, async (staging) => {
     const temp = join(staging, "sheet");
     // Stills come from the render cache when what draws them is unchanged.
@@ -130,6 +132,7 @@ export async function makeLayoutSheet(episodeDir: string, options: BuildOptions 
       timeline: decision.timeline, assetRoot: episodeDir, sharedRoots: sharedRootsOf(episodeDir), picks, outDir: temp, scale: SHEET_SCALE,
       kits: libraryKitsOf(episodeDir, options), cacheDir,
     });
+    requireSameCache(episodeDir);
     const report: LayoutSheetReport = {
       createdAt: new Date().toISOString(),
       timeline: { path: EDIT_TIMELINE_PATH, hash: inputs.timeline },

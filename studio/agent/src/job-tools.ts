@@ -54,11 +54,13 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { copyFile } from "node:fs/promises";
-import { hostname } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { FFMPEG_VARIABLES, FFPROBE_VARIABLES, ffmpegOf, ffprobeOf } from "@av/media-input/programs";
+import { needsFfmpeg } from "./media-programs.js";
 import { writePlaceSync } from "./trust-guards.js";
 import { load as loadYaml } from "js-yaml";
 import {
@@ -66,7 +68,7 @@ import {
   type BatchUnit, type JobDeclaration, type JobRunResult, type JobTarget, type PreparedBatch, type UnitResult,
 } from "@av/jobs";
 import {
-  findMachine, holdLock, LOCAL, planBatch, profilesFor, readEstimates, readMeasurements, recordMeasurement,
+  shellQuote, findMachine, holdLock, LOCAL, planBatch, profilesFor, readEstimates, readMeasurements, recordMeasurement,
   type BatchPlan, type Exec, type ExecutorProfile, type Lease, type Machine,
 } from "@av/machines";
 import { inOneGo, isRefusal } from "@studio/contracts/src/doors.mjs";
@@ -75,6 +77,7 @@ import { folderNow } from "@studio/contracts/src/folder-now.mjs";
 import { temporaryFor } from "@studio/contracts/src/write-temporary.mjs";
 import { formatMoney, readBudget, resolveBudgetEnvelope, resolveLibraryBudget, toMicros } from "@studio/contracts/src/budget.mjs";
 import { channelPath, episodePath } from "@studio/contracts/src/layout.mjs";
+import { heard } from "./coded-refusal.js";
 import { chooseExecutor, type ExecutorSource } from "./executors.js";
 import { jobReferences } from "./job-references.js";
 import { machineDeps, studioMachines } from "./machines.js";
@@ -405,17 +408,44 @@ export function rentedJobEstimate(libraryRoot: string, machine: Machine, job: Jo
 }
 
 /** Refuses before anything starts when the estimate does not fit the unit's (or the library's) budget. runRented checks again under the ledger's lock. */
-export async function checkBudget(libraryRoot: string, unit: RentedUnit | undefined, usd: number): Promise<void> {
+export const checkBudget = (libraryRoot: string, unit: RentedUnit | undefined, usd: number): Promise<void> => heard(() => budgetFits(libraryRoot, unit, usd));
+
+async function budgetFits(libraryRoot: string, unit: RentedUnit | undefined, usd: number): Promise<void> {
   const { envelope, ledgerDir } = unit
     ? await resolveBudgetEnvelope(libraryRoot, unit, (t) => loadYaml(t))
     : await resolveLibraryBudget(libraryRoot, (t) => loadYaml(t));
   if (!envelope) return;
-  const budget = await readBudget(ledgerDir, { envelope });
+  const budget = await readBudget(ledgerDir, { envelope, root: libraryRoot });
   const micros = toMicros(usd);
   if (budget.committedMicros + micros > envelope.limitMicros) {
     throw new Error(`This run (about ${formatMoney(micros, envelope.currency)}) would take ${unit ? `${unit.channel}/${unit.series}/${unit.episode}` : "the library"} past its ` +
       `${formatMoney(envelope.limitMicros, envelope.currency)} budget (${formatMoney(budget.committedMicros, envelope.currency)} spent or reserved); nothing was started`);
   }
+}
+
+const MEDIA_PROGRAMS = [{ name: "ffmpeg", variable: FFMPEG_VARIABLES[0]!, of: ffmpegOf }, { name: "ffprobe", variable: FFPROBE_VARIABLES[0]!, of: ffprobeOf }];
+/** Those of the two that a final step calls, by its own words. */
+const mediaProgramsIn = (command: string) => MEDIA_PROGRAMS.filter(({ name, variable }) => new RegExp(`\\b(?:${name}|${variable})\\b`).test(command));
+
+/**
+ * The FFmpeg and the FFprobe the engine starts, for a final step that calls
+ * them. `ffmpeg` and `ffprobe` are put in a folder of the run's own, first on
+ * the step's PATH, so that whatever starts one by its name (the step's shell,
+ * `timeout`, `xargs`, a script of the kit's) starts the named one; and
+ * FFMPEG_PATH and FFPROBE_PATH say which it is. Each is a line of shell: on
+ * Windows that is Git's, whose programs start it, and a program that is not
+ * Git's (a kit's Python) finds it in the variable alone.
+ */
+function namedPrograms(command: string, beside: string): { setup: string; remove: () => void } {
+  const programs = mediaProgramsIn(command).map(({ name, variable, of }) => ({ name, variable, program: posix(of()) }));
+  const variables = programs.map(({ variable, program }) => `export ${variable}=${shellQuote(program)}\n`).join("");
+  // One that is on the PATH by that very name is found there already, and would start itself.
+  const others = programs.filter(({ name, program }) => program !== name);
+  if (others.length === 0) return { setup: variables, remove: () => undefined };
+  // A PATH is divided at its colons: a library whose folder has one keeps them in the system's temporary folder.
+  const folder = mkdtempSync(join(sep === "/" && beside.includes(":") ? tmpdir() : beside, ".programs-"));
+  for (const { name, program } of others) writeFileSync(join(folder, name), `#!/bin/sh\nexec ${shellQuote(program)} "$@"\n`, { mode: 0o755 });
+  return { setup: `${variables}PATH="$(cd ${shellQuote(posix(folder))} && pwd):$PATH"\nexport PATH\n`, remove: () => rmSync(folder, { recursive: true, force: true }) };
 }
 
 /**
@@ -435,7 +465,8 @@ async function finalStep(libraryRoot: string, job: JobDeclaration, unit: Prepare
   mkdirSync(dirname(file), { recursive: true });
   mkdirSync(staging, { recursive: true });
   const script = finalCommand(job, unit.params, { staging: posix(staging), output: posix(unit.outputDir), final: posix(file), id: unit.id });
-  const r = await localExec()("local", script, signal ? { signal } : {});
+  const programs = namedPrograms(final.command, dirname(staging));
+  const r = await localExec()("local", `${programs.setup}${script}`, signal ? { signal } : {}).finally(programs.remove);
   if (r.code !== 0) return { ok: false, error: `the final step failed (exit ${r.code}): ${r.stderr.split("\n").filter((l) => l.trim()).slice(-5).join(" | ")}` };
   return existsSync(file) ? { ok: true, file } : { ok: true };
 }
@@ -499,6 +530,9 @@ export async function runJobBatch(options: {
     runId, staging, place, onLog: log, ...(options.signal ? { signal: options.signal } : {}),
     ...(jobDeps.pollSeconds !== undefined ? { pollSeconds: jobDeps.pollSeconds } : {}),
   };
+  // The final step runs here, once the executor's work is done and paid for.
+  const uses = mediaProgramsIn(job.final?.command ?? "").map(({ name }) => name);
+  if (uses.length > 0) await needsFfmpeg(`the final step of ${job.name} is made`, { mpeg: uses.includes(MEDIA_PROGRAMS[0]!.name), probe: uses.includes(MEDIA_PROGRAMS[1]!.name) });
   let result: JobRunResult;
   let rented: JobOutcome["rented"];
   if (executor.kind === "rented") {

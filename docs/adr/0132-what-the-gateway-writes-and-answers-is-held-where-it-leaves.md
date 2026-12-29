@@ -1,4 +1,4 @@
-# ADR-0122: What the gateway writes and answers is held where it leaves
+# ADR-0132: What the gateway writes and answers is held where it leaves
 
 ## Status
 

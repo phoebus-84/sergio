@@ -159,7 +159,7 @@ defaults — read it rather than guessing a name. In outline:
 | Texture | `grain`, `denoise` |
 | Repair | `deinterlace`, `stabilize` |
 | Frame | `crop`, `zoom` (a move from one framing to another), `flip`, `rotate`, `letterbox` |
-| Matte | `chroma-key` |
+| Matte | `chroma-key` (a green or blue screen), `color-key` (one exact colour, black or white too) |
 
 | sound | |
 | --- | --- |
@@ -185,7 +185,10 @@ its settings, for comparing with and without.
 
 A second picture track is drawn over the first: a title card
 (`pva_render_graphics`, then a clip of it with `fit: contain`), an insert,
-a keyed element (`chroma-key`), a letterbox. Its clips need not be
+a keyed element (`chroma-key`; `color-key` where the backing is black,
+white or grey, which a chroma key cannot tell apart), a letterbox. A PNG or a
+ProRes 4444 with transparency needs no key. Colour keys add up on a clip; a
+second `chroma-key` replaces the first. Its clips need not be
 contiguous. Titles and credits belong to the film's cut; the credits must
 carry what `artifacts/score.json` and the footage log's licences require.
 
@@ -216,6 +219,37 @@ and accepted instead; the tools still refuse an operation on what is locked.
 A person edits the same `cut.json` in the studio. Their edits arrive as
 new revisions. Always read before you write.
 
+## An episode's cut
+
+The same tools edit the cut of a series' episode, named by `channel`, `series`
+and `episode` in place of `film`, `scene` and `shot`. What differs:
+
+- `pva_assemble_cut { channel, series, episode }` lays the whole of it: the
+  episode's sections end to end, each by its rendered file, and the takes, the
+  music and the effects of its compiled timeline on sound tracks, where and as
+  loud as the timeline plays them. Do it when a person asks for a cut; do not
+  offer one in place of the episode's timeline.
+  - It renders nothing. `sections-not-current` names the sections to render
+    first, with `pva_render_sections`; `sounds-not-current` the sounds that are
+    not the files the timeline names. Nothing was written: do that, and ask
+    again.
+  - `replace: true` lays it again over a cut that has clips: the edits made on
+    the picture and on the timeline's sound tracks go, other tracks stay. Ask
+    the person before, when the edits are theirs. It is refused over a lock.
+  - Tell the person what it says is not as in the pipeline's render.
+  - `pva_check_cut` warns `source-changed` when a take or a section was made
+    again since. The cut plays the new file at the old length and place: look
+    at those clips, or lay the cut again.
+- A section rendered to a file (`pva_render_sections`) is cited by its `path`,
+  `output/sections/<section>.mp4`, and `pva_episode_sections` says which the
+  cut cites: freeing space keeps those, unless the person asks for them too,
+  and then each clip has no picture until its section is rendered again.
+- `project` names a file of the channel: its shared folders, the episode's own
+  series (`series/<series>/…`), or a file the episode pins. `path` is a file of
+  the episode, its `footage/` included.
+- It renders to `output/cut/`. The episode's deliverable is still what
+  `pva_compose_video` renders from its timeline.
+
 ## Rendering
 
 `pva_render_cut { film, scene?, shot?, quality }`:
@@ -245,7 +279,11 @@ new revisions. Always read before you write.
   does not change while the sound goes on, a hole in the sound, samples at
   full scale. A film's true peak over its ceiling, with the level on
   target, is a warning too (`true-peak-over`; in the report under
-  `audit.reported`). They stop nothing. A held still or a second of black
+  `audit.reported`): the level comes before the peaks, so a loud mix can
+  be delivered over its ceiling. The warning gives the peak measured, the
+  ceiling and why; tell the person, and tame the mix's peaks or lower its
+  loudness. Holding it can make a
+  final render longer, by up to half an hour for a film of two hours. They stop nothing. A held still or a second of black
   the script asks for is not a fault; one it does not ask for is, at the
   timecode given.
 - A **range** (`from`, `to`) is held to no loudness, and neither is a film

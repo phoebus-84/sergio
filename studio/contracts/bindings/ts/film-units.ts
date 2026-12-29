@@ -19,7 +19,7 @@ export interface AppliedStyle {
 }
 
 export interface StyleNotApplied {
-  /** `film-exists` for a film that was there already, to which nothing is applied; the code the style's routes would refuse with (`FILE_BUSY`, `operator`, `ENGINE_RECORD`, `style-exists`, …); `write-failed` for a write the system refused. */
+  /** The code the style's routes would refuse with (`FILE_BUSY`, `operator`, `ENGINE_RECORD`, `style-exists`, …); `write-failed` for a write the system refused. */
   code: string;
   /** A sentence for a person: the unit, why, and what to do. */
   message: string;

@@ -10,6 +10,7 @@
 
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
+import peopleSchema from "../schemas/v1alpha1/people.schema.json" with { type: "json" };
 import schema from "../schemas/v1alpha1/gateway-event.schema.json" with { type: "json" };
 import agentSession from "../schemas/v1alpha1/agent-session.schema.json" with { type: "json" };
 import libraryAnswers from "../schemas/v1alpha1/library-answers.schema.json" with { type: "json" };
@@ -104,6 +105,7 @@ export const GATEWAY_EVENT_DEFINITIONS = Object.freeze([
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);
+ajv.addSchema(peopleSchema);
 ajv.addSchema(identity);
 ajv.addSchema(agentSession);
 ajv.addSchema(libraryAnswers);

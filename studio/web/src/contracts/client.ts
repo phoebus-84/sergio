@@ -8,7 +8,7 @@ import type {
   ConnectionState,
   WsEvent,
 } from "$contracts/gateway";
-import { REQUEST_KEY_HEADER, newRequestKey, takesRequestKey } from "@studio/contracts/src/request-key.mjs";
+import { REQUEST_KEY_HEADER, makesUnit, newRequestKey, takesRequestKey } from "@studio/contracts/src/request-key.mjs";
 
 /**
  * Typed HTTP and event client for the Sergio Gateway.
@@ -30,6 +30,23 @@ export interface GatewayClientOptions {
  */
 export function requestKeyHeader(method: string | undefined, path: string): Record<string, string> {
   return takesRequestKey(method ?? "GET", path) ? { [REQUEST_KEY_HEADER]: newRequestKey() } : {};
+}
+
+/** The key of each unit asked for that had no answer yet, by the request that asks for it. */
+const unanswered = new Map<string, string>();
+
+/**
+ * The key of a request, as a header, and what to say of its answer. One that
+ * makes a unit has the same key until it is answered: a person who presses again
+ * after an answer was lost gets that unit, and not that its name is taken
+ * (ADR-0125). Another name or title is another request, with its own.
+ */
+export function requestKey(method: string | undefined, path: string, body: unknown): { header: Record<string, string>; answered: () => void } {
+  if (!makesUnit(method ?? "GET", path)) return { header: requestKeyHeader(method, path), answered: () => {} };
+  const request = `${path} ${JSON.stringify(body)}`;
+  const key = unanswered.get(request) ?? newRequestKey();
+  unanswered.set(request, key);
+  return { header: { [REQUEST_KEY_HEADER]: key }, answered: () => { unanswered.delete(request); } };
 }
 
 export class GatewayClient {
@@ -140,6 +157,7 @@ export class GatewayClient {
         err.message ?? response.statusText,
         err.correlationId ?? "",
         err.details,
+        body,
       );
     }
 
@@ -187,14 +205,17 @@ export class GatewayClientError extends Error {
   readonly correlationId: string;
   /** What the error envelope said beside the message, when it said anything. */
   readonly details?: Record<string, unknown>;
+  /** The whole body, for a route whose answer of 400 or more is not a refusal (a message the agent did not take, 502). */
+  readonly answer?: unknown;
 
-  constructor(status: number, code: string, message: string, correlationId: string, details?: Record<string, unknown>) {
+  constructor(status: number, code: string, message: string, correlationId: string, details?: Record<string, unknown>, answer?: unknown) {
     super(message);
     this.name = "GatewayClientError";
     this.status = status;
     this.code = code;
     this.correlationId = correlationId;
     if (details) this.details = details;
+    if (answer !== undefined) this.answer = answer;
   }
 }
 

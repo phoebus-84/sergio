@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { registerAudioTools } from "../src/audio-tools.js";
+import { onTestedFfmpeg } from "../../../tools/ffmpeg-version.mjs";
 
 /** Pi's audio tools (avg-8hs.5), in a channel source: a bed under a tone, mastered, then analysed. */
 
@@ -29,7 +30,27 @@ function tools() {
 }
 
 describe("audio tools", () => {
-  it("renders a recipe in a source, with its record and peaks, and analyses the result", async () => {
+  it("counts the time an edit is given in minutes", async () => {
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    try {
+      await tools()("pva_edit_audio", { channel: "poesia", source: "lampo", timeoutMinutes: 7, recipe: {
+        output: { path: "assets/sounds/late.wav" }, tracks: [{ id: "voice", clips: [{ id: "t", source: { path: "assets/sounds/tone.wav" }, at: 0 }] }],
+      } });
+      expect(timers.mock.calls.map(([, ms]) => ms)).toContain(420_000);
+    } finally {
+      timers.mockRestore();
+    }
+  });
+
+  it("stops an edit at the time it is given, and says that more can be allowed", async () => {
+    const stopped = await tools()("pva_edit_audio", { channel: "poesia", source: "lampo", timeoutMinutes: 1 / 60_000, recipe: {
+      output: { path: "assets/sounds/late.wav" }, tracks: [{ id: "voice", clips: [{ id: "t", source: { path: "assets/sounds/tone.wav" }, at: 0 }] }],
+    } });
+    expect(stopped.isError).toBe(true);
+    expect(stopped.content[0].text).toMatch(/ffmpeg-failed: FFmpeg did not end in 0 s and was stopped: nothing was written\. .*allow it more time/);
+  });
+
+  it("renders a recipe in a source, with its record and peaks, and analyses the result", onTestedFfmpeg(async () => {
     const run = tools();
     const made = await run("pva_edit_audio", { channel: "poesia", source: "lampo", recipe: {
       output: { path: "assets/sounds/mix.wav" },
@@ -45,7 +66,7 @@ describe("audio tools", () => {
     expect(existsSync(join(src(), "assets/sounds/mix.wav.peaks.json"))).toBe(true);
     const analysed = await run("pva_analyze_audio", { channel: "poesia", source: "lampo", path: "assets/sounds/mix.wav" });
     expect(analysed.content[0].text).toMatch(/4\.00 s; -18\.\d LUFS/);
-  });
+  }));
 
   it("refuses a recipe that writes outside the workspace's audio folders", async () => {
     const run = tools();

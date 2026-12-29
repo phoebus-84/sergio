@@ -2,8 +2,8 @@
 // Kept alongside lock-file.mjs so TypeScript consumers get the same contract.
 
 export interface LockFile { file: string; token: string; resource: string }
-/** What a lock's file says; `token` null and `until` NaN when it cannot be read. */
-export interface HeldLock { token: string | null; resource: string | null; until: number }
+/** What a lock's file says; `token` null and `until` NaN when it cannot be read, with `at`, which file it is. */
+export interface HeldLock { token: string | null; resource: string | null; until: number; at?: { dev: number; ino: number; mtimeMs: number; ctimeMs: number } }
 
 /** How long a lock holds from when it was taken, or last renewed. */
 export declare const LOCK_TTL_MS: number;

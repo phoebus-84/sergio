@@ -129,6 +129,11 @@ A character is in a production when it has a role there:
   release does not change productions already cast; cast the role again to
   take it.
 
+In a film, cast a role for the whole film: every shot of every scene has it.
+A scene that needs the part played another way casts it itself —
+`pva_cast { channel: <film>, series: <scene>, role, character }` — and there
+its own is filmed in place of the film's.
+
 `pva_cast { channel, series }` shows the cast: who is ready, who is on paper
 only, what each form can do. **Read it before writing a script**, and write
 only what the cast can do — or check a draft with `asks`:

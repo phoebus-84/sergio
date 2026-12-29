@@ -1,0 +1,510 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.studio.video/v1alpha1/people.schema.json",
+  "title": "Whose decisions a channel takes",
+  "description": "The people of a channel that several work on copies of (ADR-0127): files in the `.people` folder of the channel, or of a film, each signed with a person's key (person-key.mjs), which any copy can check. A channel with no such list is as it was before there was one. Read by people.mjs, and by nothing else.",
+  "$defs": {
+    "Person": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "name",
+        "standing",
+        "since"
+      ],
+      "description": "One person of the list. No key is in it twice, and no two names are alike.",
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/PersonKey",
+          "description": "Who they are."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "What they are called: the owner's word, in the list alone, so that it can change."
+        },
+        "standing": {
+          "enum": [
+            "trusted",
+            "left",
+            "revoked"
+          ],
+          "description": "`trusted`: what they decide counts. `left`: only the decisions the owner kept when they left (`LeftDecisions`). `revoked`: none, their key being lost or taken."
+        },
+        "since": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When they were added."
+        },
+        "until": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When they left, or were revoked. A label: a date proves nothing."
+        }
+      }
+    },
+    "PersonKey": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{43}$",
+      "description": "A person's public key, 32 bytes in base64url: their id (ADR-0121)."
+    },
+    "Signature": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{86}$",
+      "description": "An Ed25519 signature of the document without this field, 64 bytes in base64url."
+    },
+    "ListId": {
+      "type": "string",
+      "pattern": "^[a-z0-9]{26}$",
+      "description": "Random, given when the list is made: whoever accepts it accepts this one, wherever its channel is moved."
+    },
+    "PeopleList": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "apiVersion",
+        "kind",
+        "id",
+        "revision",
+        "readableFrom",
+        "owner",
+        "people",
+        "signature"
+      ],
+      "description": "`<channel or film>/.people/list.json`: who decides there, signed whole by its owner. It is of the channel, its series and their episodes. One that this copy's person has not accepted, that another signed, or that is older than the one seen last, makes nobody trusted.",
+      "properties": {
+        "apiVersion": {
+          "const": "studio.video/v1alpha1"
+        },
+        "kind": {
+          "const": "PeopleList"
+        },
+        "id": {
+          "$ref": "#/$defs/ListId"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "One more each time the owner changes it."
+        },
+        "readableFrom": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$",
+          "description": "The lowest version of these contracts that may read it."
+        },
+        "owner": {
+          "$ref": "#/$defs/PersonKey",
+          "description": "Who signs it: one of `people`, and trusted."
+        },
+        "people": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 500,
+          "items": {
+            "$ref": "#/$defs/Person"
+          }
+        },
+        "signature": {
+          "$ref": "#/$defs/Signature"
+        }
+      }
+    },
+    "Vouched": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "where",
+        "sha256"
+      ],
+      "description": "One decision, by what was signed of it.",
+      "properties": {
+        "unit": {
+          "type": "string",
+          "pattern": "^[^/]+/[^/]+/[^/]+$",
+          "description": "The unit it was signed for, `channel/series/episode`."
+        },
+        "where": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
+          "description": "Where it was read: a journal event's id, or a record's place in the channel, with its line where the event has no id."
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Of the record as canonical JSON, its signature included."
+        }
+      }
+    },
+    "VouchedDecisions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "apiVersion",
+        "kind",
+        "list",
+        "by",
+        "at",
+        "decisions",
+        "signature"
+      ],
+      "description": "`<channel or film>/.people/vouched/<by>.json`: decisions a person made that their key does not show by itself, each of which verified under their operator key when they signed this. Those of a person who replaced their operator key count on their own copy with no list (`list` null).",
+      "properties": {
+        "apiVersion": {
+          "const": "studio.video/v1alpha1"
+        },
+        "kind": {
+          "const": "VouchedDecisions"
+        },
+        "list": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ListId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The list it was signed for; null when it is for the person's own copy alone."
+        },
+        "by": {
+          "$ref": "#/$defs/PersonKey"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "decisions": {
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "$ref": "#/$defs/Vouched"
+          }
+        },
+        "signature": {
+          "$ref": "#/$defs/Signature"
+        }
+      }
+    },
+    "LeftDecisions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "apiVersion",
+        "kind",
+        "list",
+        "by",
+        "of",
+        "at",
+        "decisions",
+        "signature"
+      ],
+      "description": "`<channel or film>/.people/left/<of>.json`: the decisions of a person who left that go on counting, those the owner had and could check then, signed by the owner. A decision that is not here lets nothing go on, whatever date it says.",
+      "properties": {
+        "apiVersion": {
+          "const": "studio.video/v1alpha1"
+        },
+        "kind": {
+          "const": "LeftDecisions"
+        },
+        "list": {
+          "$ref": "#/$defs/ListId"
+        },
+        "by": {
+          "$ref": "#/$defs/PersonKey",
+          "description": "The list's owner."
+        },
+        "of": {
+          "$ref": "#/$defs/PersonKey",
+          "description": "Who left."
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "decisions": {
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "$ref": "#/$defs/Vouched"
+          }
+        },
+        "signature": {
+          "$ref": "#/$defs/Signature"
+        }
+      }
+    },
+    "AcceptedLists": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "apiVersion",
+        "kind",
+        "accepted"
+      ],
+      "description": "`<library>/.people/accepted.json`: the lists that this copy's person has accepted and that were seen in this library, each as it was seen last, for what runs without the operator key. Written from what is kept beside that key, which is the one believed.",
+      "properties": {
+        "apiVersion": {
+          "const": "studio.video/v1alpha1"
+        },
+        "kind": {
+          "const": "AcceptedLists"
+        },
+        "accepted": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "folders",
+              "list"
+            ],
+            "properties": {
+              "folders": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 1000,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^[^/\\\\]+$"
+                },
+                "description": "The folders of the library the list was seen in, by their names: one that has none any more is still a shared channel."
+              },
+              "list": {
+                "$ref": "#/$defs/PeopleList"
+              }
+            }
+          }
+        }
+      }
+    },
+    "Decider": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "standing",
+        "permits"
+      ],
+      "description": "Whose a person's decision is, by the channel's people list (people.schema.json), and whether it counts.",
+      "properties": {
+        "standing": {
+          "enum": [
+            "yours",
+            "trusted",
+            "vouched",
+            "left",
+            "revoked",
+            "unknown",
+            "unproven"
+          ],
+          "description": "`yours`: this copy's person. `trusted`: somebody the list trusts. `vouched`: its maker says, signed, that it is theirs. `left`: somebody who left. `revoked`: somebody whose key no longer counts. `unknown`: signed by nobody of the list. `unproven`: nothing shows whose it is."
+        },
+        "permits": {
+          "type": "boolean",
+          "description": "Whether it may let something go on. What holds back or costs counts either way, until a person clears it."
+        },
+        "by": {
+          "$ref": "#/$defs/PersonKey"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What the list calls them."
+        }
+      }
+    },
+    "KeyReplaced": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "decisions",
+        "more"
+      ],
+      "description": "The operator key is another than the one this studio had, and decisions made with that one do not count any more, until they are carried over (`vpr person replace-key --old-key-file`) or made again.",
+      "properties": {
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When it was noticed."
+        },
+        "decisions": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many decisions of the library do not verify now."
+        },
+        "more": {
+          "type": "boolean",
+          "description": "Whether there may be more: not all of a large library is read for it."
+        }
+      }
+    },
+    "PersonHere": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "name",
+        "replaced"
+      ],
+      "description": "GET and PUT /api/person: the person of this copy, by their operator key. Theirs alone to change; either credential reads it.",
+      "properties": {
+        "key": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/PersonKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who they are; null when a person's key cannot be made here, and `why` says so."
+        },
+        "name": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What they call themselves; null when they have not said."
+        },
+        "why": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why there is no key: a sentence to show. The studio works without one as it did."
+        },
+        "replaced": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/KeyReplaced"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "PersonChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "description": "The body of PUT /api/person.",
+      "properties": {
+        "name": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What they call themselves; null when they have not said."
+        }
+      }
+    },
+    "PersonRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "apiVersion",
+        "kind",
+        "key",
+        "name",
+        "replaced"
+      ],
+      "description": "What is kept of this copy's person beside the operator key, never in a library: whose key it was when the studio last started, so that another is noticed.",
+      "properties": {
+        "apiVersion": {
+          "const": "studio.video/v1alpha1"
+        },
+        "kind": {
+          "const": "PersonRecord"
+        },
+        "key": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/PersonKey"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What they call themselves; null when they have not said."
+        },
+        "replaced": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/KeyReplaced"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "SeenList": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "apiVersion",
+        "kind",
+        "library",
+        "folder",
+        "list"
+      ],
+      "description": "Kept beside the operator key, never in a library: that an accepted list was seen in a channel, or a film, of a library. One whose list is gone is a shared channel still.",
+      "properties": {
+        "apiVersion": {
+          "const": "studio.video/v1alpha1"
+        },
+        "kind": {
+          "const": "SeenList"
+        },
+        "library": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The library's folder, whole."
+        },
+        "folder": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^/\\\\]+$",
+          "description": "The channel's, or the film's, by its name in it."
+        },
+        "list": {
+          "$ref": "#/$defs/ListId"
+        }
+      }
+    }
+  }
+}

@@ -351,6 +351,88 @@
               }
             }
           ]
+        },
+        {
+          "run": "run_01K6000000000000000000000Z",
+          "asset": "assets/images/s1",
+          "kind": "image",
+          "tool": "pva_generate_image",
+          "by": "human",
+          "at": "2026-01-02T03:04:05.000Z",
+          "endedAt": "2026-01-02T03:04:15.000Z",
+          "state": "completed",
+          "error": null,
+          "prompt": {
+            "text": "a lamp in the fog",
+            "path": "prompts/assets/images/s1.txt",
+            "revision": "0123456789abcdef",
+            "textRevision": "0123456789abcdef",
+            "textLeftOut": false,
+            "textBytes": 17,
+            "keptId": null,
+            "available": true
+          },
+          "params": {
+            "sceneId": "s1",
+            "prompt": "a lamp in the fog"
+          },
+          "seed": 7,
+          "references": [
+            {
+              "path": "assets/images/lamp.png",
+              "sha256": "abababababababababababababababababababababababababababababababab"
+            }
+          ],
+          "binding": {
+            "role": "still-from-prompt",
+            "rule": "default",
+            "provider": "fal",
+            "declared": true
+          },
+          "reserved": {
+            "currency": "USD",
+            "micros": 25000
+          },
+          "settled": {
+            "currency": "USD",
+            "micros": 25000
+          },
+          "spendOf": "asset",
+          "results": [
+            {
+              "path": "assets/images/s1.jpg",
+              "revision": "0123456789abcdef",
+              "keptId": null,
+              "available": true,
+              "inPlace": true,
+              "address": "/library/kitchen/series/basics/episodes/one/assets/images/s1.jpg",
+              "record": {
+                "path": "assets/images/s1.provenance.json",
+                "revision": "fedcba9876543210",
+                "keptId": null,
+                "available": true,
+                "inPlace": true,
+                "address": "/library/kitchen/series/basics/episodes/one/assets/images/s1.provenance.json"
+              },
+              "result": 1,
+              "seed": 7,
+              "reserved": {
+                "currency": "USD",
+                "micros": 25000
+              },
+              "settled": {
+                "currency": "USD",
+                "micros": 25000
+              },
+              "choosable": false
+            }
+          ],
+          "paramsLeftOut": [],
+          "notMade": [],
+          "afterStop": {
+            "by": "human",
+            "asked": 3
+          }
         }
       ],
       "assets": [

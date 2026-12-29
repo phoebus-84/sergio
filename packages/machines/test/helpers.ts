@@ -103,3 +103,11 @@ export function fakeSsh(): FakeSsh {
 }
 
 export const comfyHealthy = async (url: string) => (await fetch(`${url}/system_stats`, { signal: AbortSignal.timeout(1000) })).ok;
+
+/** An `exit` that is only recorded, and `exited`: resolved when it is first called, so that a test waits for it and not for a time. */
+export function exitSeen(): { exits: number[]; exit: (code: number) => void; exited: Promise<void> } {
+  const exits: number[] = [];
+  let seen: () => void = () => undefined;
+  const exited = new Promise<void>((r) => (seen = r));
+  return { exits, exit: (code) => { exits.push(code); seen(); }, exited };
+}

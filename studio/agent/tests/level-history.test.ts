@@ -1,6 +1,6 @@
 // What the agent's tools write in a series' and a channel's own files is in
 // that level's history, whoever runs them, and undone as one step; in a film
-// the same tools leave its journal as it was.
+// a cast is, and the other tools leave its journal as it was.
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -163,6 +163,27 @@ it("a series' cast is in its history", async () => {
   expect(linesOf("harbour/series/tides").map(({ actor, data }) => [actor, data.path, data.fromNothing === true])).toEqual([["pi", "cast.yaml", true], ["human", "cast.yaml", false]]);
 });
 
+it.each([
+  ["a series'", "harbour/series/tides", { channel: "harbour", series: "tides" }, { channel: "harbour", series: "tides", episode: "_" }, "harbour"],
+  ["a film's", "shore", { film: "shore" }, { channel: "shore", series: "_", episode: "_" }, "shore"],
+])("%s cast is kept when it is changed, said once with who asked, and undone", async (_what, dir, at, ref, owner) => {
+  const run = tools();
+  const had = linesOf(dir).length;
+  const cast = () => readFileSync(join(root, dir, "cast.yaml"), "utf-8");
+  await run("pva_create_character", { owner, id: "guide", name: "Guide" });
+  await run("pva_cast", { ...at, role: "host", character: "guide" });
+  const first = cast();
+  await run("pva_cast", { ...at, role: "host", character: "guide", name: "The host" }, "human");
+  const lines = linesOf(dir).slice(had).filter(({ data }) => data.path === "cast.yaml");
+  expect(lines.map(({ actor, episodeRef, data }) => [actor, episodeRef, data.change, data.fromNothing === true])).toEqual([["pi", ref, "written", true], ["human", ref, "written", false]]);
+  // Cast again as it is, nothing is changed and nothing is said.
+  await run("pva_cast", { ...at, role: "host", character: "guide" });
+  expect(linesOf(dir).slice(had).filter(({ data }) => data.path === "cast.yaml")).toHaveLength(2);
+  const history = { root, unit: ref, levelDir: join(root, dir), origin: "human" as const, asked: true };
+  expect((await undoStep(history, lines[1].correlationId)).outcome).toBe("undone");
+  expect(cast()).toBe(first);
+});
+
 it("a channel's source, and what an archive brings into it, are in the channel's history", async () => {
   const run = tools();
   await run("pva_create_source", { channel: "harbour", name: "storm", title: "Storm" });
@@ -196,7 +217,6 @@ it("in a film the same tools write what they wrote, and its journal says no more
   const run = tools();
   const before = linesOf("shore");
   await run("pva_create_character", { owner: "shore", id: "guide", name: "Guide" });
-  await run("pva_cast", { film: "shore", role: "host", character: "guide" });
   await run("pva_apply_style", { channel: "shore", style: "risograph" });
   await run("pva_set_style", { channel: "shore", brief: "Plain." });
   expect(linesOf("shore")).toEqual(before);

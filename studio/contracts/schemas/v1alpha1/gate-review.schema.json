@@ -39,9 +39,12 @@
     },
     "GateReview": {
       "type": "object",
+      "dependentRequired": { "by": ["sig"], "sig": ["by"] },
       "additionalProperties": false,
       "required": ["stageId", "decision", "origin", "actor", "at", "binding", "checks"],
       "properties": {
+        "by": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The person who decided, by their public key (ADR-0121): in a shared channel, whose people list says who they are (people.schema.json)."},
+        "sig": {"type": "string", "pattern": "^[A-Za-z0-9_-]{86}$", "description": "Their signature of the decision, for that list: any copy of the channel can check it."},
         "stageId": { "type": "string", "minLength": 1 },
         "decision": {
           "enum": ["requested", "approved", "rejected"],

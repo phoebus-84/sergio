@@ -51,21 +51,23 @@ ADR-0090).
 | `asset.schema.json` | Media asset metadata |
 | `library-answers.schema.json` | What the gateway answers when a client lists the library (channels and films, series or scenes, episodes or shots, one in detail) or draws a film's tree, one definition per route (ADR-0063), the addresses of its files signed for a media element (`LibrarySignatures`, #221), and a channel or a series made (`ChannelCreated`, `SeriesCreated`, refused as `UnitCreationRefusal`, #299); `validateLibraryAnswer` and `LIBRARY_ROUTES` in `src/library-answers.mjs` |
 | `agent-session.schema.json` | A unit's session with the agent: each entry of the record the gateway keeps in the unit's `journal/agent-session.jsonl` (a person's message, a turn's start and end, what the agent said, a tool called and ended), and the answers and the body of the routes that read it, send a message and stop a turn (ADR-0064); `validateAgentSession`, `AGENT_SESSION_ROUTES` and `PAGE_LIMIT` in `src/agent-session.mjs` |
-| `film-cut.schema.json` | What a client sends to the routes of a film's unit's cut through the gateway: the assemble's body, and the revision a writer names, 0 for no cut or one with none (#250); and what the routes answer: the cut with its hash and status, an assemble's notes, a check's problems, a render started or stopped (#190); `validateFilmCut`, `FILM_CUT_BODIES` and `FILM_CUT_ROUTES` in `src/film-cut.mjs` |
+| `film-cut.schema.json` | What a client sends to the routes of a unit's cut, a film's or an episode's, through the gateway: the assemble's body, and the revision a writer names, 0 for no cut or one with none (#250); and what the routes answer: the cut with its hash and status, an assemble's notes, a check's problems, a render started or stopped (#190); `validateFilmCut`, `FILM_CUT_BODIES` and `FILM_CUT_ROUTES`, `EPISODE_CUT_BODIES` and `EPISODE_CUT_ROUTES` in `src/film-cut.mjs` |
 | `gateway-event.schema.json` | Each kind of message of the gateway's event stream (`GET /events`, `GET /ws`) as a client receives it: the envelope, and the data of each channel and type, one definition per kind (#183); `validateGatewayEvent`, `gatewayEventDefinition` and `GATEWAY_EVENTS` in `src/gateway-events.mjs` |
 | `gateway-info.schema.json` | What the gateway is (`GET /`: its API's version, the release of Sergio and the contracts it runs with, the libraries it serves, its agent) and how its parts are (`GET /health`) (#185); which providers' keys the engine reads and whether each is set (`GET /api/keys`), and whether a provider accepts its key (`POST /api/keys/:provider/check`) (#238); `validateGatewayInfo` and `GATEWAY_INFO_ROUTES` in `src/gateway-info.mjs`. The keys' names, providers and purposes are one list, `PROVIDER_KEYS` in `src/provider-keys.mjs`, which the agent's readers use too |
 | `film-units.schema.json` | What the gateway answers when a client makes a film, a scene or a shot (#196) or reads and changes a unit's manifest (#193), and how the film routes refuse; `validateFilmUnits` and `FILM_UNIT_ROUTES` in `src/film-units.mjs` |
 | `level-files.schema.json` | What the gateway answers about the files of a channel, a series and an episode: their listing, a file made, uploaded, moved, written, deleted, its earlier states and their restore, the older `…/file/*` reads and writes, and an episode's assets (#191); `validateLevelFiles` and `LEVEL_FILES_ROUTES` in `src/level-files.mjs` |
 | `media-meaning.schema.json` | What the tools that search, by meaning, the media an episode or a film can use answer in `details`, and how they refuse (ADR-0087); `validateMeaningAnswer` and `MEANING_TOOLS` in `src/media-meaning.mjs` |
 | `model-profile.schema.json` | What a model is, whoever runs it: what it takes and makes, its parameters, its price, where it runs; a kind of work one is asked for (ADR-0092); and the list of both, with the question it is asked (ADR-0091); `validateModelProfile` in `src/model-profile.mjs` |
+| `people.schema.json` | Whose decisions count in a channel that several people decide in (ADR-0127): its list, what each vouches for, what is kept of who left, the lists accepted; this copy's person, as `GET` and `PUT /api/person` answer; `Decider`, whose a decision is, in other answers. `peopleOf`, the one judge of a person's decision, `validatePeople` and `PERSON_ROUTES` in `src/people.mjs` |
 | `archives.schema.json` | The archives of media and of stills a person can search, as `GET /api/archives` lists them; the `details` of the two tools that search them, each result with its preview's address at the gateway, and how a preview is refused (ADR-0109); `validateArchives`, `ARCHIVE_ROUTES`, `ARCHIVE_TOOLS` and `PREVIEW_PREFIX` in `src/archives.mjs` |
+| `character-answers.schema.json` | The characters a level sees with their forms and releases, a production's cast with whether what it pins still stands, and a film's places with their sets, as the gateway answers them (ADR-0120); `validateCharacterAnswer` and `CHARACTER_ROUTES` in `src/character-answers.mjs` |
 | `research.schema.json` | What informs a production and does not end up in it (ADR-0095): `ResearchSource`, `ReferencePicture`, the citations of a text, and the answers of `GET …/research/sources` and `…/research/references`; `validateResearch` in `src/research.mjs` |
-| `production-answers.schema.json` | What the gateway answers about where a unit's stages stand (`GET …/status`), a claim and its completion (`…/claim`, `…/complete`), a gate's decision (`…/approve`, `…/reject`), the takes (`GET …/takes`) and a selection (`…/select`), and how they refuse when the runtime does (#195); `validateProductionAnswer` and `PRODUCTION_ROUTES` in `src/production-answers.mjs` |
+| `production-answers.schema.json` | What the gateway answers about where a unit's stages stand (`GET …/status`), with who may do each and who accepts it (`acceptance`, ADR-0126), a claim and its completion (`…/claim`, `…/complete`), a gate's decision (`…/approve`, `…/reject`), the takes (`GET …/takes`) and a selection (`…/select`), and how they refuse when the runtime does (#195); `validateProductionAnswer` and `PRODUCTION_ROUTES` in `src/production-answers.mjs` |
 | `tool-runs.schema.json` | The tools a person may run (`GET /api/tools`), a run of one on a unit, a unit's runs and what starts one, and how those routes refuse (ADR-0085); `validateToolRuns`, `TOOL_RUN_ROUTES` and `TOOL_RUN_BODIES` in `src/tool-runs.mjs` |
 | `generations.schema.json` | How a unit's assets were made, each time, by a person and by the agent (`GET {unit}/generations`): the prompt and its version, what was spent, the results and where each is now, and how the route refuses (ADR-0105); `validateGenerations`, `GENERATIONS_ROUTES` and `GENERATIONS_PAGE_LIMIT` in `src/generations.mjs`; how an asset is named and where its prompt is, in `src/generation-assets.mjs` |
 | `unit-space.schema.json` | What a unit takes on disk beside its files, a film with its scenes and shots (`GET {unit}/space`), what frees some of it (`POST {unit}/space/free`), what went or would go, and how both refuse (ADR-0094); `validateUnitSpace`, `UNIT_SPACE_ROUTES`, `UNIT_SPACE_BODIES` and `UNIT_SPACE_TOOLS` in `src/unit-space-answers.mjs` |
 | `journal-answers.schema.json` | What the gateway answers when a client reads a journal: a page of a unit's journal (`GET …/journal`) and a film's, its scenes' and its shots' journals as one list, newest first, each entry with what puts it back where the engine can (`GET /api/films/:film/journal`), and how both refuse (#228, #189); `validateJournalAnswer`, `JOURNAL_ROUTES`, `JOURNAL_PAGE_LIMIT` and `isJournalEvent` in `src/journal-answers.mjs` |
-| `series-answers.schema.json` | What a client sends and reads to make an episode, change its record, and ask a series what waits for a person and what happened (ADR-0098); `src/series-answers.mjs` |
+| `series-answers.schema.json` | What a client sends and reads to make an episode, change its record or its series', with how they are meant to be made (ADR-0119), and ask a series what waits for a person and what happened (ADR-0098); `src/series-answers.mjs` |
 
 ## How the gateway refuses
 
@@ -352,11 +354,173 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
+**0.56.0** (ADR-0131) has the assemble of an episode's cut lay it, from the episode's sections and the sounds of its timeline.
+`CutAssembled` may have `notLaid` (`film-cut.schema.json`): what the timeline says and the cut does not, or not the same, each a
+`NotLaid` with a `code`, a sentence and, where it is of some items, their names. An episode's answer always has it, empty when there is
+nothing; a film's never has. **What breaks for a client**, the schemas being closed, and of an episode alone:
+
+- a validator of an earlier version refuses the answer of `POST {episode}/cut/assemble`, for `notLaid`. The route answered `409 no-sections`
+  whatever the episode had; it answers `200` with the cut, or a refusal that says what is missing;
+- `409 no-sections` is of an episode with no timeline, or with one that cannot be compiled, and its message says which. New are
+  `409 sections-not-current` and `409 sounds-not-current`, with each section or sound, its state and why in `details.problems`,
+  `409 format-differs` and `409 too-many-sources`. `cut-exists` and `locked` are answered as for a shot;
+- the body takes `replace` and `expectedRevision`: a film's other fields are `400 bad-input` for an episode, named in `details.problems`;
+- `CutCheck` of an episode may have a warning `source-changed`, for a file that is not the one the cut was laid from. It is told by the
+  cut's own `metadata.assembled`: a client that writes a whole `cut` sends its `metadata` back as it read it, or the warnings are lost.
+
+Of a film, a shot whose picture track a person locked is not assembled: `409 locked`, as a scene's and the film's.
+
+**0.55.0** (ADR-0130) has what of a channel travels with it when it is shared, and what stays on the machine it was made on.
+`RECORD_TRAVELS` (`src/engine-records.mjs`) says it of each kind of the engine's records, with `REVISIONS_THAT_TRAVEL` and
+`LOCAL_FOLDERS`; a kind added says its own. `src/travels.mjs` makes of it the rules a channel's `.gitignore` has
+(`LOCAL_PLACES`), and says of a file whether it stays (`localPlaceOf`) or is the work the channel is shared for (`isWork`). It only
+adds: no schema changes, and nothing breaks for a client.
+
+**0.54.0** (ADR-0125) has the making of a unit take a request's key, and be made once. `UNIT_MAKING_ROUTES`
+(`src/request-key.mjs`) is the seven routes that make a channel, a series, an episode, a film, a scene or a shot; they are among
+`REQUEST_KEY_ROUTES`. A key is one making's in the whole library, whatever it is to be made in. `makesUnit` says whether a request is of one of them. **What breaks for a client**:
+
+- `POST /api/films`, its scenes and its shots refuse a name taken, `409 name-taken`, whatever the unit there lacks. They answered `201`
+  and made what was missing. `existingFiles` is always empty, and `styleNotApplied.code` is no longer `film-exists`;
+- `path` in `FilmCreated`, `SceneCreated` and `ShotCreated` is the unit's folder inside the library. It was a full path on the
+  gateway's machine, and so was `data.path` in the answer of `…/episodes/{episode}/init`;
+- the lists being closed, a validator of an earlier version refuses `unit` as what a request had started (`RequestStarted`), and
+  `made-unfinished` and `making-not-known` for an episode (`EpisodeCreationRefusal`): the unit is there, and what comes after its
+  making failed; or the disk could not be looked at after, and whether it is there is not known;
+- a channel or a series whose style somebody else applied first, between its making and its style, is `201` with
+  `styleNotApplied.code` `style-exists`, as a film is. It was refused, and its files taken back;
+- `details.left`, of a unit that was refused, no longer names the folder the unit was to be in: only what is at the unit's own place and is not the unit; with
+  `name-taken`, a folder somebody else put there while the unit was made.
+
+**0.53.0** (ADR-0129) has a person cast: `CastRoleChange`, `CastRoleRemoval`, `CastRoleChanged` and
+`CastRefusal` (`character-answers.schema.json`), of `PUT` and `DELETE {level}/cast/:role`. **What breaks for a client**, the
+schemas being closed: `CastRead` has one more required field, `revision`, so a validator of an earlier version refuses every
+answer of `GET {level}/cast`. In `src/`: `CHARACTER_REQUESTS` and `CHARACTER_REFUSALS`; the guarded name `cast`, a production's
+`cast.yaml`, which the agent changes by a writer that says `own: "cast"` alone.
+
+**0.52.0** (ADR-0127) has whose decisions count in a channel that several people decide in, and this copy's person.
+`people.schema.json` is new, with `GET` and `PUT /api/person`. An answer may say whose a decision is, `who`: a stage's
+`review`, a chosen take, an answer to a review in the lists of what waits and in `review.answered`. A `GateReview`, a
+`TakeSelected` and a `StageLeased` may have `by` and `sig`. **What breaks for a client**, the schemas being closed: a
+validator of an earlier version refuses an answer or a line that has them. None has, in a channel that is not shared, and
+nothing shares one yet. In `src/`: `peopleOf` (`people.mjs`) judges a person's decision, and each reader takes it as
+`people` beside the `key` it had; `person-key.mjs` says by `whyNoPersonKeys` when the runtime cannot be used for them, and
+its functions then throw `NoPersonKeys`. `fixtures/signed-bytes.json` has the bytes that are signed, for other programs.
+
+**0.51.0** (ADR-0120, #429) has a film's scene answer with the cast its shots are filmed with. `CastMember` of
+`character-answers.schema.json` gains a required `castAt`, the level whose `cast.yaml` gives the role: a scene has its own
+roles, and those of its film that it does not cast itself. `exists` of a `CastRead` is whether the level asked has a
+`cast.yaml` of its own: a scene can have roles with `exists: false`, where that meant that nobody was cast; it still does for a
+series and a film. **What breaks for a client**, the schemas being closed and the field required: a validator of 0.50.0 or
+before refuses every `CastRead` with a role in it, and one with it refuses those of an engine before it. A client that takes
+a scene's roles for the scene's own looks at `castAt`.
+
+**0.50.0** (ADR-0117) has what is kept of an episode's renders, and the records its sections are told by, believed only once an
+engine that keeps others out of them has emptied those folders and left its mark in the unit's `.locks/`. **No schema changes.** What the
+answers say does: until the first render of an episode by this engine, a section whose file is there is `stale`, for `record`, in
+`EpisodeSections`, and its file is among the `strays` of a `UnitSpace` and of a `SpaceFreed`, at the episode, its series and its
+channel, not in `sections`, and so not in its `cited` nor its `kept`: freeing space leaves it. In `src/`: `cache-mark.mjs`
+(`isCacheMarked`, `markCache`, `requireMarkable`), whose refusals are `RENDER_CACHE`, what is there could not all be taken away, and `ENGINE_FOLDER`,
+one of the folders is a link or a file; and the agent's doors refuse, as `render-cache`, a file where a render keeps its folders, and a
+unit that comes to have one of them through a link.
+
+**0.49.0** (ADR-0116) has a series' episode with a cut, as a film's units have: the same bodies and answers
+(`film-cut.schema.json`) at the episode's address, listed in `EPISODE_CUT_ROUTES` and `EPISODE_CUT_BODIES` (`src/film-cut.mjs`) beside
+the film's, which are as they were. `CutRendering` is the render in progress of an episode's cut. **What breaks for a client**, the schemas being closed, and
+only of an episode that has a cut: a `CutAnswer` and a `CutAssembled` may say `level: "episode"` (`CutLevel`), an `UndoCutStep` may have an
+episode's `path`, and a `UnitSpace` of an episode may name `cutPieces` in `notMeasured`. `guardedNames` and the doors know an episode's
+`artifacts/cut-record.json` as a `cut-record`; `REQUEST_KEY_ROUTES` has the render of an episode's cut.
+
+A cut that was recorded and is gone says so, a film's too: a `CutDrift`'s `hash` may be null, and it may have `takenAway`,
+when a person took the cut away. An `EngineRecord` may be `cut-work`: a render's line that waits for the journal, the lock of
+a cut's writers, the lease of its renders, what one lays out. A `render-cache` may be a unit's `.cache/media/cut-pieces/` too. **What breaks for a client**, the schemas being closed: those three. In `src/`:
+`recordGone` of a `FileHistory`, for a file the engine keeps a record of that is taken away, and `hold` of its records, by
+which a change waits for whoever else writes one; `askForCut` (`doors.mjs`). `heldFiles` answers `kept-cut` for a cut
+that has a record, and a take's `left` may name it.
+
+An episode's sections say which its cut cites: `citedByCut` on each of them and of `leftOver` (`episode-sections.schema.json`),
+true, false, or null where the cut is there and cannot be read; and in `unit-space.schema.json` `sections.cited`, their episodes
+and paths, beside `sections.citedByCut`, which was always null and is now how many, and `sections.unread`, the episodes whose cut
+cannot be read. **Freeing space keeps them**: `sections: true` leaves the files a cut cites, and all of an episode whose cut
+cannot be read, and `SpaceFreed` says them in `sections.kept`; a person has those go too with `citedSections: true`, which is
+in the answer's `rule`. **What breaks for a client**, the schemas being closed: those fields, required; and one that freed the
+sections and counted on the cited ones going must ask for them. In `src/`: `citedInCut` (`cited-by-cut.mjs`).
+
+**0.48.0** (ADR-0063, #308) has `GET /health` say which agent it speaks of. `HealthReport` gains a
+required `agent` (`HealthAgent`: `backend`, `label`; `null` when the gateway runs none), and each
+part (`ComponentHealth`) a required `askedAt`, when it last said what is told of it, or null: a
+client that validates strictly is generated again. `pi` stays, for whichever agent runs, and is
+`degraded` for one that was found and has nothing to converse with.
+
+**0.47.0** (ADR-0126) has a status say who accepts each stage, beside who may do it: `acceptance` of a `StageStatusReport`
+(`StageAcceptance`, `production-answers.schema.json`), whatever the stage's state. `by` is `nobody`, `person`, `agent`, `rule` (with the
+check's name in `rule`), `files` or `unknown`. **What breaks for a client**, the schemas being closed and the field required: a
+validator of 0.46.0 or before refuses a `StatusAnswer`, and a `SeriesWaiting` with a stage in it, that has it; and one with it refuses those of
+an engine before it. A client moves together with its engine. No journal and no pipeline changes.
+
+**0.46.0** (ADR-0124) has an error say what became of its request's key. `RequestKeyState` is `kept`, `freed` or
+`not-taken`, and `KeyedRefusal` (`gateway-error.schema.json`) an error that says it in `details.requestKey`. A key whose
+request started nothing is refused from then on, `REQUEST_KEY_LET_GO`, with `details.status`. **What breaks for a client**:
+
+- one that sends the same key again after a refusal, a `retryable` one too, is answered `REQUEST_KEY_LET_GO`: where
+  `requestKey` is `freed` it sends a new key. Nothing is started or paid by the repeat;
+- the lists and the schemas being closed, a validator of 0.45.0 or before refuses `REQUEST_KEY_LET_GO`
+  (`RequestKeyErrorCode`, `AgentSessionErrorCode`, `ToolRunErrorCode`), and `requestKey` in a `NotHandedOver` and in the
+  `details` of an `EngineRecordRefusal`.
+
+An error without `requestKey`, as an earlier engine's, is read as `kept`.
+
+**0.45.0** (ADR-0106) gives five answers a code a client can act on, where they had a sentence or none.
+
+- **The budget** (#427). `BUDGET_UNREADABLE` is a file that says what may be spent, or what was, and cannot be read: a person mends
+  it, and asking again changes nothing. `BUDGET_UNAVAILABLE` is now only a ledger another writer holds, `retryable`; it was both. The first has
+  `details: { level, file }` (`BudgetFileAtFault`, `budget.d.mts`), whose file it is and which, by its path inside the library, from the
+  budget's routes, a tool's answer and a stage alike; a stage's status and outcome have it as `budgetRefusal` (`BudgetRefusal`,
+  `production-answers.schema.json`) beside the reason code `budget`, with `BUDGET_EXHAUSTED` where the budget is used up. The release of a
+  reservation answers `500 BUDGET_UNREADABLE` where it answered `503 BUDGET_UNAVAILABLE` for such a file. In `src/`: `BudgetUnreadable` has
+  `code`, `file` and `details`, is what `readBudget` and `resolveLibraryBudget` throw too, and its constructor takes
+  `(message, { level, file, cause })`; a refusal of the ledger (`LedgerResult`) and `SpendRefused` may have `details`.
+- **The browser videos are drawn with** (#433). Where there is none, a render, a layout sheet and a section fail with `no-browser`, the
+  code music has for its own, and one sentence that says what to do. A tool's answer, and so a person's run of it, has `details: { code, why }`, `why` being
+  `not-fetched`, `not-writable` or `does-not-start`. It is a `StageReasonCode` too, on the outcome of a stage that failed for it.
+- **A generation finished after a stop** (#430). The journal has a new kind of line, `step-finished` (`StepFinishedData`): a step a process
+  was stopped in was made whole, and by whom. A `Generation` whose process stopped before it said its end, and whose asset the journal says was put in place whole,
+  reads `completed` with its `endedAt`, and `afterStop: { by, asked }`; it read `unknown`, with no end, for ever. An older journal reads right too: `by` is
+  then null, and the end is its files' last line. What is read is the journal's lines and the steps left unfinished, not the disk: a file deleted by hand since is
+  told by its result's `inPlace`. One of which no line says it was put in place whole stays `unknown`.
+- **Footage that is no media** (#365). `POST …/footage` answers `422 unreadable-media` when no file came in, where it answered `500 INTERNAL`, and
+  `201` with `refused` (`FootageRefused`: `index`, `file`, `error`, `message`) beside `results` when some did: a client counts what came in by `results`, not by what it asked.
+- **A held episode** (#398). A `SpecHold` says why an approval given since does not count: `lapsed`, `{ why: "unverified" }` or `{ why: "renamed", as }`. A
+  `StageReview` that is `changed`, `invalid` or `unverifiable` has a `reasonCode` (`ReviewReasonCode`) and, where there is more to say, the engine's own words alone in
+  `detail`. A decision refused as `blocked` has the reason code `unfinished`, the files have to be put right, or `stage-held`, the same request may pass in a moment; a
+  selection and a retry have the second too. In `src/`: `sentBack` answers `lapsed`, and `deriveGateState` a `code` (`GateLapseCode`).
+
+**What breaks for a client**, the schemas and lists being closed: a validator of 0.44.0 refuses an answer that has a new field, a new reason code
+or a journal line of the new kind. An engine older than this refuses to undo a step whose lines have a `step-finished` (`NOT_UNDOABLE`). The `details.code` of
+`pva_align_take`, refused by the budget, was `budget` and is now the ledger's own code (`BUDGET_EXCEEDED`, `BUDGET_UNREADABLE`, …).
+
+**0.44.0** (ADR-0120) has what a client reads of characters, casts and places
+(`character-answers.schema.json`), and only adds. Among a unit's generations an asset made of an `.spz` or a `.blend` is
+`model3d`, where it was `unknown`. A `character.yaml` or a `cast.yaml` that is
+long (256 KB), takes long to read (5 s, or more memory than a record is given) or says over 1 MB with its aliases and its merges written out is
+said as not read, where the agent's tools, which have no such limits, go on or call it broken. A path in a `character.yaml` is held to its
+folder, whatever characters it has.
+
+**0.43.0** (ADR-0119) has a series and an episode say how they are meant to be made. **What breaks for a client**, the schemas
+being closed: `EpisodeManifestAnswer` has three more required fields, `approach`, `approachUnread` and `problemsLeft`, how many problems its bounded `problems` leaves out, and its `problems` may name
+`series.json`, have the code `invalid`, and a `path`; so a validator of an earlier version refuses every answer of `…/episodes/{episode}/manifest`. A
+client that switches on `ApproachOrigin` meets `series` and `episode` there, and never in a film's answers. What is new:
+`SeriesManifestAnswer`, `SeriesManifestChange`, `SeriesManifestRefusal`, of `GET` and `PUT …/series/{series}/manifest`; `approach` in
+`EpisodeCreation`, in `EpisodeManifestChange` and in the body that makes a series. A channel's `/manifest` refuses always, `bad-unit`. `UnitCreationRefusal`'s `details.field` may be `approach`, and `EpisodeManifestRefusal` may be `operator`, `ENGINE_RECORD` or `FILE_BUSY`, which a validator of an earlier version refuses. A film's answers do not
+change. In `src/`: `episodeApproachInForce`, `validateApproach`, `writtenApproach` and `changedApproach` (`film.mjs`); `maxBytes` of
+`readRegularFileSync`, and `readCheckedFileSync`, which judges a file by what was opened (`read-checked.mjs`); `checkInto` and `holds`
+(`schema-lite.mjs`); how much is said of what is wrong with a document (`problems-said.mjs`).
+
 **0.42.0** (ADR-0080, ADR-0121) has a journal say which files a take left as they were. A `stage-completed` and a `take-selected`
 line may have `left` (`StageCompleted`, `TakeSelected`, `execution-event.schema.json`): a person's files and records of the
 engine's, which are no part of a take, and a render that a golden reference names, which is not taken away for another take.
 A line has it only where there were such files: in a folder that a stage named, or in a take recorded before this. **What
-breaks for a client**, the schemas being closed: a validator of 0.41.0 or before refuses a line that has it. A review
+breaks for a client**, the schemas being closed: a validator of an earlier version refuses a line that has it. A review
 message's `author` is by the credential it was sent with, in the spelling it had. `src/person-key.mjs` is new.
 
 **0.41.0** (ADR-0118) has a history of a series' and of a channel's own files, as a film's have one. `GET
@@ -379,7 +543,8 @@ what each file was made from is recorded. A unit's
 space counts them, a `SpaceFreeRequest` takes `sections`, and a `space-freed` line may say them. **What breaks for a
 client**, the schemas being closed: a `UnitSpace`, a `SpaceFreed` and its `rule` have `sections`, required; a `Stray` and
 what was `skipped` may be of `sections`; the event stream has one kind more, and `EngineRecord` two values more: `render-cache` is what an episode's renders are made from without
-being drawn again, in its `.cache/remotion/` and `.cache/remotion-sections/`.
+being drawn again, in the `segments/`, `video/`, `audio/`, `loudness/` and `stills/` of its
+`.cache/remotion/` and `.cache/remotion-sections/`.
 
 **0.39.0** (ADR-0115) has what a person pays set by nothing the agent can write. A journal may have a `spend-carried` line
 (`SpendCarried`, `execution-event.schema.json`), what an older production's files said was spent, taken in once; and a
@@ -399,7 +564,7 @@ and cannot be read; `prices` among what is `Guarded` (`guarded-names.mjs`); `REN
 
 **0.38.0** (ADR-0073, amended) says of a unit that is made what of its style is not there: `styleNotApplied`, `{ code, message }`
 (`StyleNotApplied`, `film-units.schema.json`), may be in `FilmCreated`, `SceneCreated`, `ShotCreated`, `ChannelCreated`, `SeriesCreated`
-and `EpisodeCreated`, with `201`; it is there only then. A film found already there with a style asked for says so there too, `film-exists`.
+and `EpisodeCreated`, with `201`; it is there only then. A film found already there with a style asked for says so there too, `film-exists` (since 0.54.0 it is refused, `name-taken`).
 **What changes for a client**, the schemas being closed: a validator of 0.37.0 refuses an answer that has it; and what was
 answered `409 FILE_BUSY` for a unit that had been made is `201`. A channel or a series is still refused, and not there, for a
 style that does not hold or a file that is not the asker's to write. `EpisodeCreationRefusal` names the codes the route has
@@ -566,8 +731,7 @@ manifest copied whole, open, with its problems), and
 `validateFilmUnits(definition, doc)` holds a document to one of
 `FILM_UNIT_DEFINITIONS`, `FilmRefusal` included: how a film route refuses
 when it builds the refusal itself. Not every refusal of a film route is one: a request refused before the route runs (a body that does not parse, one too large, no credential) is answered in the gateway's own envelope, `{ error, message, correlationId, details? }`, which has no schema yet (#186). A unit is named by its `ref`; `path` is its
-folder as a full path on the machine the gateway runs on, and
-`createdFiles` and `existingFiles` are paths inside the library.
+folder, and `createdFiles` and `existingFiles` its files, all paths inside the library.
 
 A film's and a scene's manifest may say how it is meant to be made, for the
 most part: `approach` (film.schema.json's `Approach`, #300, ADR-0082), with
@@ -580,6 +744,16 @@ sound field by field (`SoundInForce`), with where each comes from
 (`ApproachInForce` in library-answers.schema.json: the scene's own, else the
 film's); `approachInForce(film, scene)` in `src/film.mjs` reads it the same
 way, for the browser and the engine.
+
+A series and an episode say it by the same shape, in `series.json` and
+`episode.json` (ADR-0119): `SeriesManifestAnswer` and `EpisodeManifestAnswer`
+(series-answers.schema.json) hold the same `ApproachInForce`, each part from
+`episode`, else `series`, read by `episodeApproachInForce(series, episode)`;
+and `approachUnread`, the levels whose file is there and could not be read,
+whose silence is not known. Their `problems` are the first few, up to 16 and
+8 KiB, and `problemsLeft` counts the others. `validateApproach`, `writtenApproach` and
+`changedApproach`, there too, hold one, write one and merge a change of one,
+the same for the four levels.
 
 ## A level's files through the gateway
 
@@ -815,7 +989,8 @@ public one, the person's id, for an operator key of 43 characters of base64url t
 spell 32 bytes, with more than 10 different ones among them; `signAs(operatorKey, kind, doc)` signs a document whole,
 and `verifyAs(personKey, kind, doc, signature)` checks it with the id alone, and never
 throws. It says which key signed, not whose it is, whether it is trusted, or when.
-Another operator key is another person. Nothing in the engine signs with it yet.
+Another operator key is another person. A runtime that cannot do it (Bun before 1.4.5) is
+refused by a sentence, `whyNoPersonKeys`, and gives no key.
 
 Validators return `{code, path, message}[]`. Instantiation throws on invalid
 bundles or episode identities. Bundle validity alone does not prove its unfilled

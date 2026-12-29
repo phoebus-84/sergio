@@ -104,9 +104,14 @@ and `_` for the level itself: `tide/010-shore/020-close` is a shot,
 A render is immutable (`output/<render-id>.mp4`, with the cut it rendered and
 a report). `output/current.json` names a unit's final render and
 `output/preview.json` its latest preview. The renderer keeps the windows it
-has rendered in the unit's `.cut/pieces/`; they are a cache and can be deleted.
+has rendered in the unit's `.cache/media/cut-pieces/`; they are a cache of the engine's own,
+and can be deleted on the disk.
 `.cut/history/` beside them is not: it holds the cuts that an undo puts back
-([ADR-0112](adr/0112-a-cuts-history-is-its-own.md)).
+([ADR-0112](adr/0112-a-cuts-history-is-its-own.md)), nor is `.cache/media/cut-journal/`,
+there only while the journal could not take a render's line: the next render
+writes it. A series' episode may have a cut
+by the same files; its renders are in `output/cut/`
+([ADR-0116](adr/0116-an-episode-has-a-cut.md)).
 
 ### Characters and casts
 
@@ -235,6 +240,11 @@ A channel's text is versioned in its own git repository; heavy media stay out.
 `media.lock.jsonl` names their channel-relative paths, SHA-256 hashes and sizes
 (or relative symlink targets). Updating the lock keeps entries missing on this
 machine; only explicit `--prune` forgets them (ADR-0045).
+
+A colleague who pulls gets the work and its history. What undoes a change, your
+conversation with Sergio, locks and work in progress stay on the machine they were
+made on. [Running](running.md) says how to take them out of a channel that already
+has them in git: everyone does it in their own copy before they pull.
 
 ### Media remote
 

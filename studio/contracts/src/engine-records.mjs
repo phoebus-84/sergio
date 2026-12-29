@@ -34,6 +34,8 @@
 //   locks           `<unit>/.locks/…`: the locks of the unit's stages and of
 //                   its spend ledger (runtime ports/file-lock.ts, budget.mjs):
 //                   one removed or written by another lets two writers in.
+//                   And the mark that what is kept of an episode's renders is
+//                   the engine's (cache-mark.mjs, ADR-0117).
 //   turns           `<unit>/.cache/turns/…`: the baseline an agent's turn is told
 //                   from (turn-files.mjs, ADR-0090), there while it is open:
 //                   one changed would have the history say what was not there.
@@ -56,6 +58,15 @@
 //                   (ADR-0117) take without drawing it again: segments, the whole
 //                   picture, the sound mixed and levelled, stills. The composer
 //                   writes them. Taken away on the disk, it is made again.
+//                   And `<unit>/.cache/media/cut-pieces/…`: what a render of a
+//                   unit's cut takes without drawing it again (ADR-0116), and
+//                   `<unit>/.cut/pieces/…`, where that was kept before.
+//   cut-work        what is kept of a unit's cut while it is written or rendered
+//                   (ADR-0116): `artifacts/cut.json.lock`, whoever writes it
+//                   (film cut-lock.ts); `.cut/render.lease.json`, whoever renders
+//                   it (render-lease.ts); `.cut/scratch/…`, what that render lays
+//                   out; `.cache/media/cut-journal/…`, a render's line that waits for the
+//                   journal (cut-render.ts).
 //   steps           `<unit>/journal/steps/…`: what a step of several files is
 //                   about to do, there until it is made whole (step-record.mjs,
 //                   ADR-0106): a step a process was stopped in is finished from it.
@@ -97,7 +108,8 @@
 // ---------------------------------------------------------------------------
 
 import { basename } from "node:path";
-import { AGENT_SESSION_PATH } from "./layout.mjs";
+import { CAST_MANIFEST } from "./character.mjs";
+import { AGENT_SESSION_PATH, CONTAINERS } from "./layout.mjs";
 import { JOURNAL_RELATIVE_PATH } from "./journal.mjs";
 import { SHEET_REVIEW_PATH } from "./sheet-reviews.mjs";
 import { REFERENCE_SNAPSHOT_DIR } from "./series-references.mjs";
@@ -117,6 +129,11 @@ export const MEDIA_COPIES_DIR = ".cache/media";
 /** The folder of a unit where the cuts its cut replaced are kept (film cut-history.ts). */
 export const CUT_HISTORY_DIR = ".cut/history";
 
+/** The folder of a unit where the lines of its renders wait for a journal that could not be written (film cut-render.ts): in the engine's own already, as the pieces are. */
+export const CUT_JOURNAL_DIR = ".cache/media/cut-journal";
+/** The lock of whoever writes a unit's cut (film cut-lock.ts), and the lease of whoever renders a film or an episode (render-lease.ts): a file each, and nothing below its name either. */
+export const CUT_LOCK_PATH = "artifacts/cut.json.lock";
+export const RENDER_LEASE_PATH = ".cut/render.lease.json";
 /** The folder of an episode where the files of its sections are (episode sections.ts). */
 export const SECTIONS_DIR = "output/sections";
 /** The folder of an episode where the engine records what each of those was made from. */
@@ -132,6 +149,17 @@ export const RENDER_CACHES = Object.freeze({ render: ".cache/remotion", sections
 export const RENDER_CACHE_KINDS = Object.freeze(["segments", "video", "audio", "loudness", "stills"]);
 const RENDER_CACHE_DIRS = Object.values(RENDER_CACHES).flatMap((dir) => RENDER_CACHE_KINDS.map((kind) => `${dir}/${kind}`));
 
+/**
+ * The folder of a unit where what its cut's renders are made from is kept (the
+ * composer's pieces of a cut; film cut-render.ts), and the one where they are laid
+ * out. It is in a folder that was the engine's (since 0.11.0) before this name
+ * was given.
+ */
+export const CUT_PIECES_DIR = ".cache/media/cut-pieces";
+/** Where they were kept before: read by nothing, and taken away by a render of the unit's cut. Nobody's to write in meanwhile. */
+export const EARLIER_PIECES_DIR = ".cut/pieces";
+export const CUT_SCRATCH_DIR = ".cut/scratch";
+
 /** The folder of a unit's steps under way, or left undone (step-record.mjs). */
 export const STEPS_DIR = "journal/steps";
 
@@ -140,6 +168,17 @@ export const STAGING_DIR = ".making";
 
 /** The folder of the library's proven pairings (model-pairings.mjs). */
 export const PAIRINGS_DIR = ".pairings";
+/**
+ * The folder of a channel, or of a film, with who decides there, and of the
+ * library with the lists accepted here (people.mjs, ADR-0127): a person's.
+ */
+export const PEOPLE_DIR = ".people";
+/** Whether a path, by its names from the library's folder, is that folder or in it. */
+export function isPeoplePlace(parts) {
+  // A name with a backslash is a folder's on Windows, and one odd file's elsewhere: neither is made there.
+  const [first, second] = parts.flatMap((part) => part.split("\\"));
+  return [first, second].some((name) => name !== undefined && guardedName(name) === PEOPLE_DIR);
+}
 /** The folder of the library where its machines, its own ledger and its runs are kept. */
 export const RENDER_DIR = ".render";
 /** What the engine records of rented machines there: folders, with all they hold, and files (ADR-0115). */
@@ -162,7 +201,8 @@ const names = (relative) => relative.split(/[\\/]/).filter(Boolean);
 /** `reviews/references`: a reference's snapshot is anything below it, the folder of one included. */
 const SNAPSHOT = names(REFERENCE_SNAPSHOT_DIR);
 
-const FOLDERS = [["turns", names(TURNS_DIR)], ["turns", ["journal", "turns"]], ["steps", names(STEPS_DIR)], ["media-copies", names(MEDIA_COPIES_DIR)], ["cut-history", names(CUT_HISTORY_DIR)], ["sections", names(SECTION_RECORDS_DIR)], ...RENDER_CACHE_DIRS.map((dir) => ["render-cache", names(dir)])];
+// The two of a cut before the folder they are in, which is another record's.
+const FOLDERS = [["render-cache", names(CUT_PIECES_DIR)], ["cut-work", names(CUT_JOURNAL_DIR)], ["render-cache", names(EARLIER_PIECES_DIR)], ["turns", names(TURNS_DIR)], ["turns", ["journal", "turns"]], ["steps", names(STEPS_DIR)], ["media-copies", names(MEDIA_COPIES_DIR)], ["cut-history", names(CUT_HISTORY_DIR)], ["cut-work", names(CUT_LOCK_PATH)], ["cut-work", names(RENDER_LEASE_PATH)], ["cut-work", names(CUT_SCRATCH_DIR)], ["sections", names(SECTION_RECORDS_DIR)], ...RENDER_CACHE_DIRS.map((dir) => ["render-cache", names(dir)])];
 
 /** Each record by its last names; `*` is any one name, `*.json` any name so ending. */
 const BY_TAIL = [
@@ -265,14 +305,52 @@ export const isThreadName = (name) => guardedName(name).endsWith(".json");
 export const isThreadPlace = (parts, isFilm) =>
   parts.length > 2 && guardedName(parts.at(-2)) === REVIEWS_DIR && isThreadName(parts.at(-1)) && (parts.length === 5 || parts.length === 7 || (isFilm && parts.length === 3));
 
+/** Whether a name is that of a production's cast, as the widest of the disks takes it. */
+export const isCastName = (name) => guardedName(name) === CAST_MANIFEST;
+/** Whether a path, by its names from the library's folder, is where a production's cast is read: of a series, of a film or of one of its scenes. */
+export const isCastPlace = (parts, isFilm) =>
+  parts.length > 1 && isCastName(parts.at(-1)) && ((isFilm && parts.length === 2) || (parts.length === 4 && guardedName(parts[1]) === CONTAINERS[isFilm ? "film" : "channel"][0]));
+
 /** The records that are one file of a unit, by their place in it, forward-slashed. */
 export const RECORD_FILES = Object.freeze({ journal: JOURNAL_RELATIVE_PATH, "agent-session": AGENT_SESSION_PATH, "sheet-review": SHEET_REVIEW_PATH });
 
 /** Those that are a folder of a level, with all it holds, by their place in it. */
 export const RECORD_FOLDERS = Object.freeze([
-  ["turns", TURNS_DIR], ["turns", "journal/turns"], ["steps", STEPS_DIR], ["media-copies", MEDIA_COPIES_DIR], ["cut-history", CUT_HISTORY_DIR], ["sections", SECTION_RECORDS_DIR], ...RENDER_CACHE_DIRS.map((dir) => ["render-cache", dir]), ["revisions", REVISIONS_DIR], ["locks", LOCKS_DIR],
+  ["turns", TURNS_DIR], ["turns", "journal/turns"], ["steps", STEPS_DIR], ["media-copies", MEDIA_COPIES_DIR], ["cut-history", CUT_HISTORY_DIR], ["cut-work", CUT_JOURNAL_DIR], ["cut-work", CUT_LOCK_PATH], ["cut-work", RENDER_LEASE_PATH], ["cut-work", CUT_SCRATCH_DIR], ["render-cache", CUT_PIECES_DIR], ["render-cache", EARLIER_PIECES_DIR], ["sections", SECTION_RECORDS_DIR], ...RENDER_CACHE_DIRS.map((dir) => ["render-cache", dir]), ["revisions", REVISIONS_DIR], ["locks", LOCKS_DIR],
   ["staging", STAGING_DIR], ["requests", REQUESTS_DIR], ["reference-snapshot", SNAPSHOT.join("/")],
 ]);
+
+/**
+ * Whether each kind goes with its channel when that is shared (git), or stays on
+ * the machine it was made on. A kind is written here with a yes or a no: what a
+ * colleague is to have to read the work as it is, and what only this machine can
+ * use, or would be wrong on another. travels.mjs makes git's rules of it.
+ */
+export const RECORD_TRAVELS = Object.freeze({
+  journal: true, // the state of a unit is read from it, and its history
+  "sheet-review": true, // a decision
+  reference: true,
+  "reference-snapshot": true, // what an approval is of
+  "reference-source": true,
+  turns: true, // the whole lists that a line of the journal names the first of; those of an open turn are in a cache
+  "agent-session": false, // what a person and the agent said: to share it is a choice of its own
+  revisions: false, // undo is of the machine a change was made on, but for REVISIONS_THAT_TRAVEL
+  "cut-history": false,
+  "cut-work": false, // a lock, a lease, and what a render lays out or has yet to say
+  sections: false, // of files this machine drew
+  locks: false, // of processes of this machine
+  steps: false, // finished by who began them
+  staging: false,
+  requests: false,
+  "media-copies": false, // made again
+  "render-cache": false,
+  pairings: false, // of the library, as the machines it rents
+  rentals: false,
+});
+/** The part of a level's earlier contents that travels: what the record of a reference picture was before, by which a still a provider gave stays known as one (ADR-0095). */
+export const REVISIONS_THAT_TRAVEL = Object.freeze([REVISIONS_DIR, REFERENCES_DIR, `*${REFERENCE_SUFFIX}`]);
+/** Folders that hold records, or none, and stay whole on the machine: what is made again, and a cut's own workings. */
+export const LOCAL_FOLDERS = Object.freeze([".cache", ".cut"]);
 
 /** Whether `dir/name` is a unit's record of its session with the agent. */
 export function isAgentSessionRecord(dir, name) {

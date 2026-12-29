@@ -19,6 +19,9 @@ const calls: { picks: { frame: number; label: string }[]; outDir: string; scale?
 let failAfterWriting = false;
 let drawingCode = `sha256:${"a".repeat(64)}`;
 
+/** What someone does while the sheet is drawn. */
+let whileDrawn: () => void = () => undefined;
+afterEach(() => { whileDrawn = () => undefined; });
 vi.mock("@av/remotion-composer", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@av/remotion-composer")>();
   return {
@@ -26,6 +29,7 @@ vi.mock("@av/remotion-composer", async (importOriginal) => {
     drawingCodeHash: () => drawingCode,
     renderLayoutSheet: async (options: { timeline: any; picks: { frame: number; label: string }[]; outDir: string; scale?: number }) => {
       calls.push(options);
+      whileDrawn();
       mkdirSync(join(options.outDir, "frames"), { recursive: true });
       const frames = options.picks.map((p, index) => {
         const path = join(options.outDir, "frames", `${String(index).padStart(3, "0")}.jpg`);
@@ -83,6 +87,13 @@ describe("makeLayoutSheet", () => {
     symlinkSync(at("elsewhere"), at(".cache/remotion/stills"), "junction");
     await expect(makeLayoutSheet(dir(), { episodeRef: REF })).rejects.toMatchObject({ code: "ENGINE_FOLDER", message: expect.stringMatching(/^\.cache\/remotion\/stills is not a folder of its own/) });
     expect([readdirSync(at("elsewhere")), existsSync(at("artifacts/layout-sheet"))]).toEqual([[], false]);
+  });
+
+  it("puts no sheet in place when the folder of its stills became a link while it was drawn", async () => {
+    mkdirSync(at("elsewhere"));
+    whileDrawn = () => { mkdirSync(at(".cache/remotion"), { recursive: true }); symlinkSync(at("elsewhere"), at(".cache/remotion/stills"), "junction"); };
+    await expect(makeLayoutSheet(dir(), { episodeRef: REF })).rejects.toMatchObject({ code: "ENGINE_FOLDER", message: expect.stringMatching(/^\.cache\/remotion\/stills became a link/) });
+    expect(existsSync(at("artifacts/layout-sheet"))).toBe(false);
   });
 
   it("renders the timeline a render would use, at sheetInstants' frames, and says so in sheet.json", async () => {

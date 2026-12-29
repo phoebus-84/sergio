@@ -432,7 +432,7 @@ async function lives(root, id, { seen, ttlMs = LOCK_TTL_MS, now = Date.now, mono
   const file = await markOf(root, id);
   const held = await readLock(file);
   if (!held) return false;
-  const until = Number.isNaN(held.until) ? await fs.stat(file).then((stat) => stat.mtimeMs + ttlMs, () => 0) : held.until;
+  const until = Number.isNaN(held.until) ? (held.at?.mtimeMs ?? Infinity) + ttlMs : held.until;
   const says = `${held.token} ${until}`;
   if (seen.get(file)?.says !== says) seen.set(file, { says, since: monotonic() });
   return until > now() && monotonic() - seen.get(file).since < ttlMs;

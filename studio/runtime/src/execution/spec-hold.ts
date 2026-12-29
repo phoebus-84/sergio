@@ -15,8 +15,9 @@ import { hashArtifacts, reviewOfTake, type GateReview } from "@studio/contracts/
 import { deriveExecutionState } from "@studio/contracts/src/execution-state.mjs";
 import type { JournalEvent } from "@studio/contracts/src/journal.mjs";
 import { episodePath, EPISODE_SPEC_PATH } from "@studio/contracts/src/layout.mjs";
-import { decidedAtMs, journalLines, sentBack, SPEC_SENT_BACK, SPEC_STAGE } from "@studio/contracts/src/spec-hold.mjs";
+import { decidedAtMs, journalLines, sentBack, SPEC_SENT_BACK, SPEC_STAGE, type ApprovalLapsed } from "@studio/contracts/src/spec-hold.mjs";
 import { deriveTakes } from "@studio/contracts/src/takes.mjs";
+import { peopleOf, type Judge } from "@studio/contracts/src/people.mjs";
 import { pipelineOf } from "../pipeline/declared.js";
 import { createDefaultLoader } from "../pipeline/fs-loader.js";
 import { resolvePipeline } from "../pipeline/resolver.js";
@@ -46,6 +47,8 @@ export interface SpecHold {
   /** The unit's stages held; none when its pipeline has none of them, or cannot be read. */
   stages: string[];
   tools: string[];
+  /** Why an approval a person gave since does not count (#398). Absent when none was given. */
+  lapsed?: ApprovalLapsed;
   /** What is held, why, and what frees it: a sentence to show. */
   message: string;
 }
@@ -55,6 +58,8 @@ export interface SpecHoldInput {
   ref: EpisodeRef;
   /** The operator's key, where the caller holds it: an approval that does not verify then frees nothing. */
   key?: string | null;
+  /** Whose decisions count in its channel, when the caller has asked. */
+  people?: Judge;
   /** The folder of the studio's own pipelines, when not on the default path. */
   builtinPipelines?: string;
   /** The stages of the unit's pipeline, when the caller has read them; null when they cannot be. */
@@ -99,13 +104,13 @@ export function attemptDecided(selected: { attemptNumber?: number } | null, atte
 }
 
 /** The spec as a person decides on it whatever the unit's pipeline has become: the files the rejection was made on, or its take's, and its attempts. */
-export function specUnderReview(events: readonly unknown[], rejection: GateReview, { unit, key = null, now }: { unit: string; key?: string | null; now: Date }) {
+export function specUnderReview(events: readonly unknown[], rejection: GateReview, { unit, people, now }: { unit: string; people: Judge; now: Date }) {
   // Its own lines alone: another pipeline's stages in the same journal are not to be replayed for it.
   const own = (events as JournalEvent[]).filter((event) => (event?.data as { stageId?: string } | undefined)?.stageId === SPEC_STAGE);
-  const selected = deriveTakes(own, [SPEC_STAGE], { key, episode: unit }).get(SPEC_STAGE)!.selected;
+  const selected = deriveTakes(own, [SPEC_STAGE], { people, episode: unit }).get(SPEC_STAGE)!.selected;
   let attempts: { outcome?: string; number?: number }[] = [];
   try {
-    attempts = deriveExecutionState(own, [SPEC_STAGE], now).get(SPEC_STAGE)!.attempts;
+    attempts = deriveExecutionState(own, [SPEC_STAGE], now, { people, episode: unit }).get(SPEC_STAGE)!.attempts;
   } catch { /* a journal that does not replay numbers no attempt */ }
   // A record that names no file is of the spec all the same.
   const named = (Array.isArray(rejection.binding?.outputs) ? rejection.binding.outputs : []).flatMap((file) => (typeof file?.path === "string" ? [file.path] : []));
@@ -114,23 +119,24 @@ export function specUnderReview(events: readonly unknown[], rejection: GateRevie
 
 /** What a spec a person sent back holds of the unit, or null when none stands. Reads only. */
 export async function specHold(input: SpecHoldInput): Promise<SpecHold | null> {
-  const { libraryRoot, ref, key = null } = input;
+  const { libraryRoot, ref } = input;
+  const people = input.people ?? peopleOf(libraryRoot, ref.channel, { key: input.key ?? null });
   const dir = episodePath(libraryRoot, ref.channel, ref.series, ref.episode);
   const events = input.events ?? journalLines(dir);
   const unit = unitOf(ref);
-  const found = sentBack(events, { unit, key });
+  const found = sentBack(events, { unit, people });
   if (!found) return null;
-  const { rejection, message } = found;
+  const { rejection, lapsed, message } = found;
   const stages = input.stages === undefined ? await stagesOf(input) : input.stages;
   let reviewOf: string | undefined;
   try {
-    const { paths, attempt } = specUnderReview(events, rejection, { unit, key, now: new Date() });
+    const { paths, attempt } = specUnderReview(events, rejection, { unit, people, now: new Date() });
     reviewOf = reviewOfTake(attempt, await hashArtifacts(dir, paths));
   } catch { /* the spec is gone or empty: there is nothing to approve until it is back */ }
   return {
     code: SPEC_SENT_BACK, unit, stage: SPEC_STAGE, origin: "human",
     at: decidedAtMs(rejection) === null ? new Date(0).toISOString() : rejection.at,
     ...(rejection.note ? { note: rejection.note } : {}), ...(reviewOf ? { reviewOf } : {}),
-    stages: stages ? builtFrom(stages) : [], tools: [...SPEC_HELD_TOOLS], message,
+    stages: stages ? builtFrom(stages) : [], tools: [...SPEC_HELD_TOOLS], ...(lapsed ? { lapsed } : {}), message,
   };
 }

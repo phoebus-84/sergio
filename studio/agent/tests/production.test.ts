@@ -12,9 +12,12 @@
  * - No runtime code imports from devDependencies.
  */
 
-import { describe, it, expect } from "vitest";
+import { beforeAll, describe, it, expect } from "vitest";
 import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
+
+// Loaded here, not in the first test, whose time it would take.
+beforeAll(async () => { await import("../extensions/index.js"); }, 60_000);
 
 const PKG_PATH = resolve(__dirname, "..", "package.json");
 const pkg = JSON.parse(readFileSync(PKG_PATH, "utf-8")) as Record<string, unknown>;

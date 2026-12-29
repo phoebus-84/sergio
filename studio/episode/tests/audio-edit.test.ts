@@ -9,6 +9,7 @@ import { editAudio, editRecordFor, resolveEdit, type EditRecipe } from "../src/a
 import { alignTake } from "../src/take-align.js";
 import { registerTake } from "../src/take-register.js";
 import { validateWordTiming } from "@studio/contracts/src/word-timing.mjs";
+import { onTestedFfmpeg } from "../../../tools/ffmpeg-version.mjs";
 
 /**
  * Audio editing in a workspace (avg-8hs.5), on synthetic takes: each "word"
@@ -56,7 +57,7 @@ const pcm = (rel: string, from: number, seconds: number) => {
 const freq = (x: Float32Array) => { let c = 0; for (let i = 1; i < x.length; i++) if ((x[i - 1]! < 0) !== (x[i]! < 0)) c++; return c / 2 / (x.length / 48000); };
 
 describe("montage of two takes", () => {
-  it("joins the start of one take to the end of the other on words, carrying their words", async () => {
+  it("joins the start of one take to the end of the other on words, carrying their words", onTestedFfmpeg(async () => {
     const words = ["uno", "due", "tre", "quattro"];
     const { takes } = take("a", words, 440, [0.4, 0.4, 0.4]);
     take("b", words, 660, [0.5, 0.5, 0.5], takes);
@@ -78,11 +79,11 @@ describe("montage of two takes", () => {
     expect(validateAudioEdit(JSON.parse(readFileSync(join(ws, recordPath), "utf-8")))).toEqual([]);
     expect(existsSync(join(ws, "assets/takes/recita.wav.peaks.json"))).toBe(true);
     expect(editRecordFor(ws, record.output.hash)?.path).toBe(recordPath);
-  });
+  }));
 });
 
 describe("an edited take", () => {
-  it("registers like any take and takes its timing from the edit, with no new alignment", async () => {
+  it("registers like any take and takes its timing from the edit, with no new alignment", onTestedFfmpeg(async () => {
     const words = ["uno", "due", "tre", "quattro"];
     const { takes } = take("a", words, 440, [0.4, 0.4, 0.4]);
     take("b", words, 660, [0.5, 0.5, 0.5], takes);
@@ -98,7 +99,7 @@ describe("an edited take", () => {
     // The reshaped pause is in the timing: «quattro» comes 0.9 s after «tre».
     const w = aligned.timing.words as { start: number; end: number }[];
     expect(w[3]!.start - w[2]!.end).toBeCloseTo(0.9, 1);
-  });
+  }));
 
   it("says when no edit made a take's audio", async () => {
     const { takes } = take("a", ["uno", "due"], 440, [0.4]);
@@ -108,7 +109,7 @@ describe("an edited take", () => {
 });
 
 describe("pauses", () => {
-  it("lengthens a pause with the take's room tone, and carries the words after it later by as much", async () => {
+  it("lengthens a pause with the take's room tone, and carries the words after it later by as much", onTestedFfmpeg(async () => {
     const words = ["la", "nebbia", "sale"];
     const { timed } = take("r", words, 330, [0.3, 0.3]);
     const plain = await editAudio(ws, { output: { path: "assets/takes/plain.wav" }, tracks: [{ id: "v", clips: [{ id: "r", source: { take: "r" }, at: 0 }] }] });
@@ -123,20 +124,20 @@ describe("pauses", () => {
     expect(long.record.pauses).toEqual([{ take: "r", word: "nebbia", before: 0.3, after: 0.8, at: expect.any(Number) }]);
     expect(long.record.pauses![0]!.at).toBeGreaterThan(long.record.words![1]!.end);
     expect(long.record.pauses![0]!.at).toBeLessThan(long.record.words![2]!.start);
-  });
+  }));
 
-  it("shortens a pause, never closer than 40 ms to a word, and says when it cannot go further", async () => {
+  it("shortens a pause, never closer than 40 ms to a word, and says when it cannot go further", onTestedFfmpeg(async () => {
     take("r", ["la", "nebbia", "sale"], 330, [0.6, 0.3]);
     const short = await editAudio(ws, { output: { path: "assets/takes/short.wav" }, tracks: [{ id: "v", clips: [{ id: "r", source: { take: "r" }, at: 0 }] }], pauses: [{ take: "r", after: "la", seconds: 0.3 }] });
     expect(short.record.words![1]!.start - short.record.words![0]!.end).toBeCloseTo(0.3, 2);
     const tooShort = await editAudio(ws, { output: { path: "assets/takes/tight.wav" }, tracks: [{ id: "v", clips: [{ id: "r", source: { take: "r" }, at: 0 }] }], pauses: [{ take: "r", after: "la", seconds: 0 }] });
     expect(tooShort.record.words![1]!.start - tooShort.record.words![0]!.end).toBeGreaterThanOrEqual(0.07);
     expect(tooShort.record.report.concerns.join("\n")).toMatch(/can only shrink/);
-  });
+  }));
 });
 
 describe("review fixes", () => {
-  it("keeps a clip's gain on every piece a pause makes, its fade-out on the last, and no false jumps at the splices", async () => {
+  it("keeps a clip's gain on every piece a pause makes, its fade-out on the last, and no false jumps at the splices", onTestedFfmpeg(async () => {
     take("r", ["la", "nebbia", "sale"], 330, [0.3, 0.3]);
     const plain = await editAudio(ws, { output: { path: "assets/takes/p.wav" }, tracks: [{ id: "v", clips: [{ id: "c", source: { take: "r" }, at: 0, gain: -12, fadeOut: 0.2 }] }] });
     const paused = await editAudio(ws, { output: { path: "assets/takes/q.wav" }, tracks: [{ id: "v", clips: [{ id: "c", source: { take: "r" }, at: 0, gain: -12, fadeOut: 0.2 }] }], pauses: [{ take: "r", after: "nebbia", seconds: 0.9 }] });
@@ -147,14 +148,14 @@ describe("review fixes", () => {
     const placed = paused.record.placements.filter((p) => p.track === "v");
     expect(placed[0]!.fadeOut).toBe(0.012);
     expect(placed[placed.length - 1]!.fadeOut).toBe(0.2);
-  });
+  }));
 
-  it("says when a pause reshapes nothing, and never writes over a take it reads", async () => {
+  it("says when a pause reshapes nothing, and never writes over a take it reads", onTestedFfmpeg(async () => {
     take("r", ["la", "nebbia", "sale"], 330, [0.3, 0.3]);
     const none = await editAudio(ws, { output: { path: "assets/takes/n.wav" }, tracks: [{ id: "v", clips: [{ id: "c", source: { take: "r" }, out: { word: "la", edge: "end" }, at: 0 }] }], pauses: [{ take: "r", after: "nebbia", seconds: 0.9 }] });
     expect(none.record.report.concerns.join("\n")).toMatch(/the pause after «nebbia» .* is in no clip/);
     await expect(editAudio(ws, { output: { path: "assets/takes/r.wav" }, tracks: [{ id: "v", clips: [{ id: "c", source: { take: "r" }, at: 0 }] }] })).rejects.toMatchObject({ code: "bad-recipe" });
-  });
+  }));
 
   it("names a stale timing and changed audio for what they are", async () => {
     take("r", ["la", "nebbia"], 330, [0.3]);

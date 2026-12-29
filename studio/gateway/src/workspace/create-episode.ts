@@ -17,8 +17,8 @@ import { slugFromTitle } from "@studio/contracts/src/unit-title.mjs";
 import { isName } from "../agent/session-record.js";
 import { builtinPipelinesPath } from "../runtime/client.js";
 import {
-  UNIT_LIMITS, UnitCreationError, makeUnit, pathTaken, pipelineText, refuseOutside, refuseTaken, slug, text, withoutPlaces,
-  type NameHolder,
+  UNIT_LIMITS, UnitCreationError, approachMade, makeUnit, pathTaken, pipelineText, refuseOutside, refuseTaken, slug, text, withoutPlaces,
+  type BeforeWrite, type NameHolder,
 } from "./create-units.js";
 import { listedEpisode, listedProject, listedSeries } from "./listed.js";
 
@@ -29,9 +29,10 @@ export interface EpisodeInput {
   description?: unknown;
   request?: unknown;
   pipeline?: unknown;
+  approach?: unknown;
 }
 
-const FIELDS = new Set(["title", "slug", "description", "request", "pipeline"]);
+const FIELDS = new Set(["title", "slug", "description", "request", "pipeline", "approach"]);
 
 /** An episode made, and how to take back what this call wrote. */
 export interface MadeEpisode {
@@ -39,6 +40,10 @@ export interface MadeEpisode {
   series: string;
   slug: string;
   title: string;
+  /** The episode's folder on this machine: never sent to a client. */
+  dir: string;
+  /** Which folder it is (Placed). */
+  folder: string | null;
   createdFiles: string[];
   undo(): Promise<string[]>;
 }
@@ -69,11 +74,11 @@ async function refuseUnknownPipeline(root: string, ref: { channel: string; serie
 }
 
 /** Make an episode in what the listing shows as a series: refused when there is none, or the name is taken. */
-export function createEpisode(root: string, channel: string, series: string, input: EpisodeInput): Promise<MadeEpisode> {
-  return withoutPlaces(root, () => make(root, channel, series, input));
+export function createEpisode(root: string, channel: string, series: string, input: EpisodeInput, beforeWrite?: BeforeWrite): Promise<MadeEpisode> {
+  return withoutPlaces(root, () => make(root, channel, series, input, beforeWrite));
 }
 
-async function make(root: string, channel: string, series: string, input: EpisodeInput): Promise<MadeEpisode> {
+async function make(root: string, channel: string, series: string, input: EpisodeInput, beforeWrite?: BeforeWrite): Promise<MadeEpisode> {
   for (const field of Object.keys(input)) {
     if (!FIELDS.has(field)) throw new UnitCreationError(`an episode takes no ${field}: ${[...FIELDS].join(", ")}`, "bad-input", { field });
   }
@@ -87,6 +92,7 @@ async function make(root: string, channel: string, series: string, input: Episod
   const name = slug("The episode's name", made, "slug");
   const description = text("The episode's description", "description", input.description, limits.description, false);
   const request = text("The episode's request", "request", input.request, limits.request, false);
+  const approach = approachMade(input.approach);
 
   listedSeriesOf(root, channel, series);
   const pipeline = await pipelineText(input.pipeline, root, channel);
@@ -99,12 +105,13 @@ async function make(root: string, channel: string, series: string, input: Episod
   const container = episodesContainerPath(root, channel, series);
   await refuseUnknownPipeline(root, { channel, series, episode: name }, pipeline);
 
-  const { files, folders } = newEpisodeLayout({ channel, series, slug: name, title, description, request, pipeline });
+  const { files, folders } = newEpisodeLayout({ channel, series, slug: name, title, description, request, pipeline, approach });
   if (existsSync(container)) await refuseOutside(root, container);
+  await beforeWrite?.(unit);
   // A series with no `episodes/` yet (git keeps no empty folder) gets it; it is taken back with the episode only when empty.
   const written = await makeUnit(root, dir, "episode", unit, () => holder() ?? "folder", files, folders, container);
   return {
-    channel, series, slug: name, title,
+    channel, series, slug: name, title, dir, folder: written.place?.folder ?? null,
     createdFiles: written.files.map((file) => path.relative(root, file)),
     undo: () => written.undo(),
   };

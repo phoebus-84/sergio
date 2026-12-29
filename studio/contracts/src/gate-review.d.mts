@@ -2,6 +2,7 @@
 // Kept alongside gate-review.mjs so TypeScript consumers get the same contract
 // the gateway relies on at runtime.
 
+import type { Decider, Judge, Standing } from "./people.mjs";
 import type { JournalActor } from "./journal.mjs";
 
 export type GateDecision = "requested" | "approved" | "rejected";
@@ -81,14 +82,23 @@ export interface BuildGateReviewInput {
  */
 export type GateStateName = "none" | "requested" | "approved" | "rejected" | "invalidated" | "unverifiable";
 
+/** Which check of `deriveGateState` a decision on record failed. */
+export type GateLapseCode =
+  | "no-operator-key" | "unsigned" | "bad-signature" | "other-episode" | "superseded" | "type-mismatch"
+  | "stage-changed" | "names-nothing" | "files-changed";
+
 export interface GateState {
   state: GateStateName;
   /** Why a review is invalid or unverifiable, when it is. */
   reason?: string;
+  /** The same as a code. */
+  code?: GateLapseCode;
   at?: string;
   origin?: ReviewOrigin;
   /** Present when state is "rejected". */
   note?: string;
+  /** Whose the decision is, in a shared channel. */
+  who?: Decider;
 }
 
 export declare const GATE_DECISIONS: readonly ["requested", "approved", "rejected"];
@@ -117,8 +127,13 @@ export declare function deriveGateState(
   events: unknown[],
   stageId: string,
   episodeDir: string,
-  opts?: { key?: string | null; planHash?: string; episode?: string },
+  opts?: { /** Whose each decision is (people.mjs); absent, `key` alone tells. */ people?: Judge; key?: string | null; planHash?: string; episode?: string },
 ): Promise<GateState>;
 
 /** The form of a `reviewOf` (#215): `<attempt>:<64 hex digits>`. */
 export declare const REVIEW_OF_PATTERN: RegExp;
+
+/** The review event that governs a stage, and the last approval passed over for it, in a shared channel. */
+export declare function governingReview<E extends { type: string; actor: string; data?: unknown }>(
+  events: readonly E[], stageId: string, opts: { people: Judge; episode?: string },
+): { event: E | null; passed: { event: E; standing: Standing } | null };

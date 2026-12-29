@@ -9,6 +9,7 @@
 
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
+import peopleSchema from "../schemas/v1alpha1/people.schema.json" with { type: "json" };
 import filmSchema from "../schemas/v1alpha1/film.schema.json" with { type: "json" };
 import libraryAnswers from "../schemas/v1alpha1/library-answers.schema.json" with { type: "json" };
 import styleSchema from "../schemas/v1alpha1/style.schema.json" with { type: "json" };
@@ -37,6 +38,7 @@ export const FILM_UNIT_DEFINITIONS = Object.freeze([...FILM_UNIT_ANSWERS, ...Obj
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);
+ajv.addSchema(peopleSchema);
 ajv.addSchema(gatewayError);
 ajv.addSchema(filmSchema).addSchema(libraryAnswers).addSchema(styleSchema).addSchema(schema);
 

@@ -196,6 +196,16 @@ export class FakeFileSystem implements FileSystem {
     return ok(undefined);
   }
 
+  async takeBack(dir: string, files: ReadonlyMap<string, string>): Promise<Result<void, FsError>> {
+    for (const [path, content] of files) {
+      const np = this.normalise(path);
+      if (content.startsWith(this.store.get(np) ?? "")) this.store.delete(np);
+    }
+    const np = this.normalise(dir);
+    if (![...this.store.keys()].some((key) => key.startsWith(`${np}/`))) return this.removeDir(dir);
+    return ok(undefined);
+  }
+
   async atomicWrite(
     path: string,
     content: string,

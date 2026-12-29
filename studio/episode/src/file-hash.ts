@@ -11,7 +11,8 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { createReadStream, readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
+import { hashHeld, NotHashed } from "@studio/film";
 
 /** Longer than a tick of the coarsest clock of a disk (FAT, SMB: 2 s). */
 const SETTLED_NS = 3_000_000_000n;
@@ -19,10 +20,10 @@ const REMEMBER = 8192;
 
 const known = new Map<string, { identity: string; hash: string }>();
 
-function identityOf(file: string): { identity: string; settled: boolean } {
+function identityOf(file: string): { identity: string; bytes: number; settled: boolean } {
   const s = statSync(file, { bigint: true });
   const now = BigInt(Date.now()) * 1_000_000n;
-  return { identity: `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`, settled: now - s.mtimeNs >= SETTLED_NS && now - s.ctimeNs >= SETTLED_NS };
+  return { bytes: Number(s.size), identity: `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`, settled: now - s.mtimeNs >= SETTLED_NS && now - s.ctimeNs >= SETTLED_NS };
 }
 
 function remember(file: string, before: ReturnType<typeof identityOf>, hash: string): string {
@@ -44,12 +45,26 @@ export function hashOfFile(file: string, bytes?: Buffer): string {
   return remember(file, before, sha256(readFileSync(file)));
 }
 
-/** The same for a caller others wait for, and for a file of any size: it is read a piece at a time. */
-export async function hashAsItReads(file: string): Promise<string> {
+/**
+ * The same for a caller others wait for, and for a file of any size, or of
+ * `maxBytes` at the most: it is read a piece at a time, from the one file that
+ * was opened. A pipe, a folder or a device is refused, and waited on by nobody.
+ */
+export async function hashAsItReads(file: string, options: { maxBytes?: number } = {}): Promise<string> {
+  return (await hashedAsItReads(file, options)).hash;
+}
+
+/**
+ * The same, with the length of what was hashed. What the look at the name says
+ * finds what is remembered, and nothing else: a file that is another by the time
+ * it is opened is held to what was opened, and not remembered as the one before.
+ */
+export async function hashedAsItReads(file: string, { maxBytes = Infinity }: { maxBytes?: number } = {}): Promise<{ hash: string; bytes: number }> {
   const before = identityOf(file);
+  if (before.bytes > maxBytes) throw new NotHashed("FILE_TOO_LARGE", `it is ${before.bytes} bytes, over the ${maxBytes} that are read`, before.bytes);
   const seen = known.get(file);
-  if (seen?.identity === before.identity) return seen.hash;
-  const reading = createHash("sha256");
-  for await (const chunk of createReadStream(file, { highWaterMark: 1 << 20 })) reading.update(chunk as Buffer);
-  return remember(file, before, `sha256:${reading.digest("hex")}`);
+  if (seen?.identity === before.identity) return { hash: seen.hash, bytes: before.bytes };
+  const held = await hashHeld(file, { maxBytes });
+  remember(file, before, held.hash);
+  return held;
 }

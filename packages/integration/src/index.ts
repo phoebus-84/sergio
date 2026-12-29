@@ -129,6 +129,11 @@ export interface MadeFile {
 export interface FileService {
   /** Put files in the unit, all decided before any is written: a file, and the record beside it, are given together. Refused as `paths.inside` refuses. */
   put(files: readonly MadeFile[]): Promise<void>;
+  /**
+   * Do `work` while no other call makes what goes at `relative`, in any process of the machine: a second one at once is refused, saying so, and never waits.
+   * Taken before anything is paid for a name, so that two calls do not pay for one file. It is no lock on the file: whether something is there already is `work`'s to look at.
+   */
+  alone<T>(relative: string, work: () => Promise<T>): Promise<T>;
   /** Do `work` with a folder for what a program writes itself, on the unit's file system, seen by nobody and removed after, whatever came of the work. */
   making<T>(work: (folder: string) => Promise<T>): Promise<T>;
 }

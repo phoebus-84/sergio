@@ -1,0 +1,164 @@
+{
+  "PeopleList": [
+    {
+      "apiVersion": "studio.video/v1alpha1",
+      "kind": "PeopleList",
+      "id": "ffffffffffffffffffffffffff",
+      "revision": 1,
+      "readableFrom": "0.42.0",
+      "owner": "htSOrZFTIxT0b4rpdEyh4hwFxOpCHgRgzLvuR3-rRpk",
+      "people": [
+        {
+          "key": "htSOrZFTIxT0b4rpdEyh4hwFxOpCHgRgzLvuR3-rRpk",
+          "name": "Ada",
+          "standing": "trusted",
+          "since": "2026-01-01T00:00:00.000Z"
+        },
+        {
+          "key": "k43CDRzVS0TRg29h0qWabS5JCrz76fPcu3LOW9eYNr8",
+          "name": "Bea",
+          "standing": "trusted",
+          "since": "2026-01-01T00:00:00.000Z"
+        },
+        {
+          "key": "r_sTjIBVCk5jUpYHtRTvl8KP3-XC_xdRu9RcNjUS2jM",
+          "name": "Cleo",
+          "standing": "left",
+          "since": "2026-01-01T00:00:00.000Z",
+          "until": "2026-01-01T00:00:00.000Z"
+        }
+      ],
+      "signature": "ePixVTzlFx5AxNLUL2shBxKRcIgoIg9mkIWeO5AnFnoUG5SjLkcQ5ZI5hqqaVKmi8aM9r7nm8GUKh5uocv5lDQ"
+    }
+  ],
+  "VouchedDecisions": [
+    {
+      "apiVersion": "studio.video/v1alpha1",
+      "kind": "VouchedDecisions",
+      "list": "ffffffffffffffffffffffffff",
+      "by": "k43CDRzVS0TRg29h0qWabS5JCrz76fPcu3LOW9eYNr8",
+      "at": "2026-01-01T00:00:00.000Z",
+      "decisions": [
+        {
+          "unit": "harbour/boats/one",
+          "where": "evt_01J00000000000000000000000",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "signature": "vXrB3M7j-GMcQg_R3L4OKdRlraUxH5InAEPgd0jz_KMXRRHocz8dp2j66Pb-6gE6J9Jv8pwBh38q09vrnT9ZDQ"
+    },
+    {
+      "apiVersion": "studio.video/v1alpha1",
+      "kind": "VouchedDecisions",
+      "list": null,
+      "by": "k43CDRzVS0TRg29h0qWabS5JCrz76fPcu3LOW9eYNr8",
+      "at": "2026-01-01T00:00:00.000Z",
+      "decisions": [],
+      "signature": "Fw-p7Lvdb1j3j3-JJEkeoKADZ118JA0I3ZrUCO0G-RumqjDb6EOpajZqkqtj99XZWCbe4PyM_IGVXY3skprnAA"
+    }
+  ],
+  "LeftDecisions": [
+    {
+      "apiVersion": "studio.video/v1alpha1",
+      "kind": "LeftDecisions",
+      "list": "ffffffffffffffffffffffffff",
+      "by": "htSOrZFTIxT0b4rpdEyh4hwFxOpCHgRgzLvuR3-rRpk",
+      "of": "r_sTjIBVCk5jUpYHtRTvl8KP3-XC_xdRu9RcNjUS2jM",
+      "at": "2026-01-01T00:00:00.000Z",
+      "decisions": [
+        {
+          "unit": "harbour/boats/one",
+          "where": "evt_01J00000000000000000000000",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "signature": "Aql3-HddL5cO47acVH1S-ev65gJ_PMlby8vpZC1J0Ih-q7nAq633xxeSB9JML17NP3j7S6_jINcuqbKnydGsBQ"
+    }
+  ],
+  "AcceptedLists": [
+    {
+      "apiVersion": "studio.video/v1alpha1",
+      "kind": "AcceptedLists",
+      "accepted": [
+        {
+          "folders": [
+            "harbour"
+          ],
+          "list": {
+            "apiVersion": "studio.video/v1alpha1",
+            "kind": "PeopleList",
+            "id": "ffffffffffffffffffffffffff",
+            "revision": 1,
+            "readableFrom": "0.42.0",
+            "owner": "htSOrZFTIxT0b4rpdEyh4hwFxOpCHgRgzLvuR3-rRpk",
+            "people": [
+              {
+                "key": "htSOrZFTIxT0b4rpdEyh4hwFxOpCHgRgzLvuR3-rRpk",
+                "name": "Ada",
+                "standing": "trusted",
+                "since": "2026-01-01T00:00:00.000Z"
+              },
+              {
+                "key": "k43CDRzVS0TRg29h0qWabS5JCrz76fPcu3LOW9eYNr8",
+                "name": "Bea",
+                "standing": "trusted",
+                "since": "2026-01-01T00:00:00.000Z"
+              },
+              {
+                "key": "r_sTjIBVCk5jUpYHtRTvl8KP3-XC_xdRu9RcNjUS2jM",
+                "name": "Cleo",
+                "standing": "left",
+                "since": "2026-01-01T00:00:00.000Z",
+                "until": "2026-01-01T00:00:00.000Z"
+              }
+            ],
+            "signature": "ePixVTzlFx5AxNLUL2shBxKRcIgoIg9mkIWeO5AnFnoUG5SjLkcQ5ZI5hqqaVKmi8aM9r7nm8GUKh5uocv5lDQ"
+          }
+        }
+      ]
+    }
+  ],
+  "PersonHere": [
+    {
+      "key": "htSOrZFTIxT0b4rpdEyh4hwFxOpCHgRgzLvuR3-rRpk",
+      "name": "Ada",
+      "replaced": null
+    },
+    {
+      "key": null,
+      "why": "This runtime cannot.",
+      "name": null,
+      "replaced": {
+        "at": "2026-01-01T00:00:00.000Z",
+        "decisions": 3,
+        "more": true
+      }
+    }
+  ],
+  "PersonChange": [
+    {
+      "name": "Ada"
+    },
+    {
+      "name": null
+    }
+  ],
+  "PersonRecord": [
+    {
+      "apiVersion": "studio.video/v1alpha1",
+      "kind": "PersonRecord",
+      "key": "htSOrZFTIxT0b4rpdEyh4hwFxOpCHgRgzLvuR3-rRpk",
+      "name": "Ada",
+      "replaced": null
+    }
+  ],
+  "SeenList": [
+    {
+      "apiVersion": "studio.video/v1alpha1",
+      "kind": "SeenList",
+      "library": "/somewhere/library",
+      "folder": "harbour",
+      "list": "ffffffffffffffffffffffffff"
+    }
+  ]
+}

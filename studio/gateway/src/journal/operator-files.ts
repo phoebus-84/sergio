@@ -31,6 +31,12 @@
 // So is a review thread (ADR-0080), `reviews/<id>.json` of a unit: it holds what a
 // person said, and the review routes alone tell who says what. A unit renamed or
 // deleted whole takes its own with it; the agent answers by those routes.
+// So are the files that say whose decisions count (ADR-0127), the `.people` folder
+// of a channel, a film and the library, with all it holds.
+// So is a production's cast, `cast.yaml` of a series, a film or a scene (ADR-0129):
+// the agent casts with its tool, which holds what it writes to the characters
+// there are. A level set aside, renamed or deleted takes its own with it; one that
+// comes back with a cast in it is a person's to bring.
 // So are the prices a person writes in the library's `.render`, where a link
 // has a level's route reach them.
 // Which file a change is of is told by where it is, not by how it is named: the
@@ -47,7 +53,7 @@ import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { agentModeOfFiles } from "@studio/contracts/src/agent-mode.mjs";
 import { EPISODES_CONTAINER, SCENES_CONTAINER, SERIES_CONTAINER, SHOTS_CONTAINER, channelPath, isLevelName, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
-import { REVIEWS_DIR, REVISIONS_DIR, guardedName, isThreadName, isThreadPlace } from "@studio/contracts/src/engine-records.mjs";
+import { REVIEWS_DIR, REVISIONS_DIR, guardedName, isCastPlace, isPeoplePlace, isThreadName, isThreadPlace } from "@studio/contracts/src/engine-records.mjs";
 import { REFERENCES_DIR, REFERENCE_SUFFIX } from "@studio/contracts/src/research.mjs";
 import { changedNames, guardedAt, guardedNames, type GuardedLibrary, type Looks } from "@studio/contracts/src/guarded-names.mjs";
 import { refusedToMake } from "@studio/contracts/src/doors.mjs";
@@ -57,7 +63,6 @@ import { budgetInSettings } from "@studio/runtime";
 import { budgetChange, textHeld } from "@studio/contracts/src/budget-said.mjs";
 import { readBudget } from "@studio/contracts/src/budget.mjs";
 import { carryMoved, carryTouched, saysSpend } from "@studio/contracts/src/older-spend.mjs";
-import { unitAt } from "../events/production-watch.js";
 import { originOf } from "./edits.js";
 import { refuse } from "../errors/index.js";
 
@@ -157,19 +162,11 @@ function setsMode(names: GuardedLibrary, place: string): boolean {
 
 // ── What a place is ─────────────────────────────────────────────────────────
 
-/** Whether `place` is a film unit's cut record. */
+/** Whether `place` is where a unit's cut record is: a film's, or an episode's (ADR-0116); by its names, of any folder of a project, since one set aside is a unit again when a person brings it back. */
 function isCutRecord(root: string, place: string): boolean {
   const parts = partsOf(root, place);
   const record = CUT_RECORD_PATH.split("/");
-  if (!parts || parts.length < record.length + 1) return false;
-  if (parts.slice(-record.length).map(guardedName).join("/") !== CUT_RECORD_PATH) return false;
-  try {
-    if (projectKind(root, parts[0]!) !== "film") return false;
-    const ref = unitAt(root, parts.slice(0, -record.length).join("/"));
-    return ref !== null && ref !== undefined;
-  } catch {
-    return false;
-  }
+  return parts !== null && parts.length > record.length && parts.slice(-record.length).map(guardedName).join("/") === CUT_RECORD_PATH;
 }
 
 const namesReference = (name: string): boolean => guardedName(name).endsWith(REFERENCE_SUFFIX);
@@ -199,6 +196,18 @@ function isReferenceRecord(root: string, place: string): boolean {
 function isThread(root: string, place: string): boolean {
   const parts = partsOf(root, place);
   return parts !== null && isThreadPlace(parts, projectKind(root, parts[0]!) === "film");
+}
+
+/** Whether `place` is where a production's cast is read (ADR-0052). */
+function isCast(root: string, place: string): boolean {
+  const parts = partsOf(root, place);
+  return parts !== null && isCastPlace(parts, projectKind(root, parts[0]!) === "film");
+}
+
+/** Whether `place` is the folder that says whose decisions count, a project's or the library's, or in it (ADR-0127). */
+function isPeople(root: string, place: string): boolean {
+  const parts = partsOf(root, place);
+  return parts !== null && isPeoplePlace(parts);
 }
 
 /**
@@ -246,6 +255,8 @@ const refusals = {
   "cut-record": (named: string) => `${named} is the record a cut is held to (ADR-0073): it is a person's to change, not the agent's. Nothing was changed`,
   "reference-picture": (named: string) => `${named} is the record of a reference picture, which says whether the picture may be used (ADR-0095): it is a person's to change, not the agent's. The agent keeps one with pva_save_reference_picture. Nothing was changed`,
   "review-thread": (named: string) => `${named} is a review thread, with what a person said in it (ADR-0080): the file is a person's to change, not the agent's. The agent reads it, and answers the person in the conversation. Nothing was changed`,
+  people: (named: string) => `${named} is where a person says whose decisions count (ADR-0127): it is a person's to change, not the agent's. Nothing was changed`,
+  cast: (named: string) => `${named} is where a series or a film says who plays what (ADR-0052): the agent changes it with pva_cast, not by its file. Nothing was changed`,
   place: (named: string) => `${named} is where the operator's settings are read (ADR-0073): no folder is made there by the agent. Nothing was changed`,
   prices: (named: string) => `${named} is where a person says what is paid (ADR-0115): it is a person's to change, not the agent's. Nothing was changed`,
   settings: (named: string, before: string, after: string) => `${named} would change the operator's agent.mode from ${before} to ${after} (ADR-0073): that is a person's to choose, not the agent's. Nothing was changed`,
@@ -261,6 +272,8 @@ function refusedByName(root: string, change: FileChange, named: string): string 
   if (places.some((place) => isCutRecord(library, place))) return refusals["cut-record"](named);
   if (places.some((place) => isReferenceRecord(library, place))) return refusals["reference-picture"](named);
   if (places.some((place) => isThread(library, place))) return refusals["review-thread"](named);
+  if (places.some((place) => isPeople(library, place))) return refusals.people(named);
+  if (places.some((place) => isCast(library, place))) return refusals.cast(named);
   for (const files of places.map((place) => modeSettingsAt(library, place)).filter((each) => each !== null)) {
     if (change.folder) return refusals.place(named);
     const before = modeWith(files, null, null);
@@ -285,7 +298,7 @@ function refusedByLink(names: GuardedLibrary, change: FileChange, named: string)
   const real = realPathOfSync(path.resolve(change.absolute));
   const settings: string[] = [];
   for (const { record, place } of guardedAt(names, real)) {
-    if (record === "cut-record" || record === "reference-picture" || record === "prices" || record === "review-thread") return refusals[record](named);
+    if (record === "cut-record" || record === "reference-picture" || record === "prices" || record === "review-thread" || record === "people" || record === "cast") return refusals[record](named);
     if (record === "settings") settings.push(place);
   }
   for (const place of settings) {
@@ -338,6 +351,11 @@ export async function refusedMove(
   root: string, request: Pick<FastifyRequest, "principal">, from: string, to: string | null, named: (absolute: string) => string, looks: Looks = {},
 ): Promise<OperatorRefusal | null> {
   if (originOf(request) === "human") return null;
+  const library = realPathOfSync(path.resolve(root));
+  // By the folder, whatever is in it: what is moved there is read there, and one gone says of a shared channel that it is none.
+  for (const place of [from, ...(to === null ? [] : [to])]) {
+    if (placesOf(library, root, { absolute: place, after: null }).some((each) => isPeople(library, each))) return { path: named(place), message: refusals.people(named(place)) };
+  }
   for (const change of await changesOfTree(root, from, to)) {
     const as = named(change.absolute);
     const message = refusedByName(root, change, as);
@@ -359,7 +377,7 @@ export async function refusedMove(
       return { path: named(from), message: `${named(from)} would leave ${inLibrary(change.left)} where it is not read as what it is, with a person's file in it that the agent may not change (ADR-0073). Ask the person to set it aside; the agent may rename it, or move it to another place of the same kind. Nothing was changed` };
     }
     const as = change.before || to === null ? named(from) : named(to);
-    if (record === "cut-record" || record === "reference-picture" || record === "prices" || record === "review-thread") return { path: as, message: refusals[record](as) };
+    if (record === "cut-record" || record === "reference-picture" || record === "prices" || record === "review-thread" || record === "people" || record === "cast") return { path: as, message: refusals[record](as) };
   }
   // A level that comes or goes has a mode too: that of what it is in, where it has no settings.
   for (const [place, { record }] of [...before.names, ...after.names]) if (record === "settings") settings.add(place);
@@ -457,6 +475,9 @@ export function refuseToAgent(reply: FastifyReply, refusal: OperatorRefusal): Fa
  * `artifacts` folder alone, or the record alone, is still a change: taken
  * away, it leaves a cut with nothing to compare; brought into another unit,
  * a cut with a record the agent chose.
+ *
+ * A cast in a folder goes with it, and is no change here: a folder that comes to
+ * be a level with one in it is told by the whole library too.
  *
  * A review thread is one unless the unit it is of is renamed, to a unit's place
  * of the same kind, or deleted, whole: set aside with its folder, or brought from

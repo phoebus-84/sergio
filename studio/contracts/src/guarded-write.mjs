@@ -93,7 +93,7 @@ function putAt(real, make, { fresh = false } = {}) {
 export function putFile(file, content, { fresh, own } = {}) {
   const real = realPathOfSync(path.resolve(file));
   const quiet = makesQuiet(file, content, real);
-  askTheDoors(file, real, { own: ownAt(real, own), quiet, tells: tellsAll(file, quiet), brings: bringsSpend(file, content), content });
+  askTheDoors(file, real, { own: ownAt(real, own), quiet, tells: tellsAll(file, quiet), brings: bringsSpend(file, content), content, file: true });
   putAt(real, (temporary) => writeFileSync(temporary, content, { flag: "wx" }), { fresh });
 }
 
@@ -105,7 +105,7 @@ export function putFile(file, content, { fresh, own } = {}) {
 export function putFiles(files) {
   const made = files.map(({ file, content }) => {
     const real = realPathOfSync(path.resolve(file));
-    askTheDoors(file, real, { brings: bringsSpend(file, content), content });
+    askTheDoors(file, real, { brings: bringsSpend(file, content), content, file: true });
     return { real, content, temporary: temporaryFor(real), was: statSync(real, { throwIfNoEntry: false }) ? readFileSync(real) : null };
   });
   try {
@@ -140,7 +140,7 @@ export function putFiles(files) {
 export function putCopy(from, file, { own } = {}) {
   const real = realPathOfSync(path.resolve(file));
   askWhereFrom(from, realPathOfSync(path.resolve(from)));
-  askTheDoors(file, real, { own: ownAt(real, own), tells: tellsAll(file, false), brings: bringsSpendFrom(from, file), content: heldFrom(from, file) });
+  askTheDoors(file, real, { own: ownAt(real, own), tells: tellsAll(file, false), brings: bringsSpendFrom(from, file), content: heldFrom(from, file), file: true });
   putAt(real, (temporary) => copyFileSync(from, temporary, constants.COPYFILE_FICLONE));
 }
 
@@ -152,6 +152,9 @@ function filesIn(folder, names = []) {
     return [path.join(...below), ...(entry.isDirectory() ? filesIn(folder, below) : [])];
   });
 }
+
+/** Whether a file, and no folder nor link, is at `at`. */
+const isFile = (at) => lstatSync(at, { throwIfNoEntry: false })?.isFile() ?? false;
 
 /** Whether anything but an empty folder is at `entry`. */
 function holdsAnything(entry) {
@@ -175,15 +178,16 @@ export function putMade(temporary, file, { fresh = false, own } = {}) {
   // Where nothing is, or an empty folder, it takes the place of nothing; and it brings no link.
   const isLink = (at) => lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
   const alone = !fresh && (holdsAnything(entry) || [temporary, ...held.map((each) => path.join(temporary, each))].some(isLink));
-  askTheDoors(file, entry, { own: ownAt(entry, own), gone: !fresh, alone, tells: tellsAll(file, false), brings: bringsSpendFrom(temporary, file), content: heldFrom(temporary, file) });
+  askTheDoors(file, entry, { own: ownAt(entry, own), gone: !fresh, alone, tells: tellsAll(file, false), brings: bringsSpendFrom(temporary, file), content: heldFrom(temporary, file), file: isFile(temporary) });
   for (const each of held) {
     const put = path.join(entry, each);
     const quiet = quietIn(path.join(temporary, each), put);
-    askTheDoors(path.join(file, each), put, { own: ownAt(put, own), quiet, tells: tellsAll(put, quiet), brings: bringsSpendFrom(path.join(temporary, each), put), content: heldFrom(path.join(temporary, each), put) });
+    askTheDoors(path.join(file, each), put, { own: ownAt(put, own), quiet, tells: tellsAll(put, quiet), brings: bringsSpendFrom(path.join(temporary, each), put), content: heldFrom(path.join(temporary, each), put), file: isFile(path.join(temporary, each)) });
   }
   mkdirSync(path.dirname(entry), { recursive: true });
   if (fresh) reportWrite(entry, () => nameFresh(temporary, entry));
-  else movedHere(file, () => reportWrite(entry, () => renameSync(temporary, entry)));
+  // Each file under it is written by the rename too: whose it is, is told of it by its own name.
+  else movedHere(file, () => reportWrite([entry, ...held.map((each) => path.join(entry, each))], () => renameSync(temporary, entry)));
   if (fresh) rmSync(temporary, { force: true });
 }
 
@@ -242,7 +246,7 @@ export function moveFolder(from, to, files) {
   askTheDoors(to, put);
   for (const each of filesIn(taken)) {
     askTheDoors(path.join(from, each), path.join(taken, each), { brings: false, content: null });
-    askTheDoors(path.join(to, each), path.join(put, each), { content: heldFrom(path.join(taken, each), each) });
+    askTheDoors(path.join(to, each), path.join(put, each), { content: heldFrom(path.join(taken, each), each), file: isFile(path.join(taken, each)) });
   }
   mkdirSync(path.dirname(put), { recursive: true });
   movedHere(to, () => reportWrite(files.flatMap((each) => [path.join(taken, each), path.join(put, each)]), () => renameSync(taken, put)));

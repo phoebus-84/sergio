@@ -31,6 +31,13 @@ Narrator: Opening narration...
 Narrator: ...
 ```
 
+## How it is meant to be made
+Read `pva_approach { channel, series, episode }`: the episode's own parts, else its
+series'. Each `[Image: …]` is one its picture sources can give; with `voice` none
+there is no narrator, and the pictures carry the script; its directing notes are the
+person's, and the script is held to them. It is a preference: where a scene must
+depart from it, say why beside the scene.
+
 ## Guidelines
 - 3–8 minute total runtime
 - 150–170 words per minute for narration

@@ -9,6 +9,7 @@
 // ---------------------------------------------------------------------------
 
 import { readFileSync, statSync } from "node:fs";
+import * as path from "node:path";
 import { checkWindowsKeyAcl } from "./windows-key-acl.mjs";
 
 export const OPERATOR_KEY_ENV = "AVG_OPERATOR_KEY_FILE";
@@ -20,6 +21,13 @@ export const OPERATOR_KEY_ENV = "AVG_OPERATOR_KEY_FILE";
  * unsets it — that boundary is avg-qr4.8.
  */
 export const HEADLESS_ENV = "AVG_HEADLESS";
+
+/** Where each key read in this process was, the last ones: what is kept of a person beside their key is found by it. */
+const places = new Map();
+const MOST_PLACES = 64;
+
+/** The file `key` was read from in this process, or null. */
+export const placeOfKey = (key) => places.get(key) ?? null;
 
 export function readOperatorKey(file) {
   let info;
@@ -38,5 +46,8 @@ export function readOperatorKey(file) {
   }
   const key = readFileSync(file, "utf-8").trim();
   if (!key) throw new Error(`Operator key "${file}" is empty. Delete it and restart the gateway to regenerate it.`);
+  places.delete(key);
+  if (places.size >= MOST_PLACES) places.delete(places.keys().next().value);
+  places.set(key, path.resolve(file));
   return key;
 }

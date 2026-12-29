@@ -581,6 +581,70 @@
           "held": true
         }
       }
+    },
+    {
+      "unit": {
+        "channel": "lessons",
+        "series": "physics",
+        "episode": "tides"
+      },
+      "level": "episode",
+      "cut": {
+        "apiVersion": "studio.video/v1alpha1",
+        "kind": "CutTimeline",
+        "unit": {
+          "channel": "tide",
+          "series": "010-shore",
+          "episode": "010-sky"
+        },
+        "revision": 1,
+        "format": {
+          "id": "hd-24",
+          "width": 1920,
+          "height": 1080,
+          "fps": 24
+        },
+        "tracks": [
+          {
+            "id": "v1",
+            "kind": "video",
+            "clips": [
+              {
+                "id": "c",
+                "source": {
+                  "color": "#203050"
+                },
+                "at": 0,
+                "duration": 12
+              }
+            ]
+          }
+        ]
+      },
+      "exists": true,
+      "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "outside": null,
+      "history": {
+        "undo": [],
+        "redo": []
+      },
+      "historyNotKept": "the cut stands as it was written, but its history could not be: this step cannot be taken back by itself (the disk is full)",
+      "status": {
+        "cut": {
+          "exists": true,
+          "revision": 1,
+          "frames": 12,
+          "seconds": 0.5,
+          "clips": 1,
+          "tracks": 2
+        },
+        "problems": [],
+        "final": null,
+        "preview": null,
+        "children": [],
+        "state": "not-rendered",
+        "reason": "the cut is ready to render"
+      }
     }
   ],
   "CutAssembled": [
@@ -776,6 +840,154 @@
         "reason": "rendered: final-1794800000001-12345678"
       },
       "notes": []
+    },
+    {
+      "unit": {
+        "channel": "lessons",
+        "series": "physics",
+        "episode": "tides"
+      },
+      "level": "episode",
+      "cut": {
+        "apiVersion": "studio.video/v1alpha1",
+        "kind": "CutTimeline",
+        "unit": {
+          "channel": "lessons",
+          "series": "physics",
+          "episode": "tides"
+        },
+        "revision": 1,
+        "format": {
+          "id": "hd-24",
+          "width": 1920,
+          "height": 1080,
+          "fps": 24
+        },
+        "tracks": [
+          {
+            "id": "v1",
+            "kind": "video",
+            "clips": [
+              {
+                "id": "c",
+                "source": {
+                  "color": "#203050"
+                },
+                "at": 0,
+                "duration": 12
+              }
+            ]
+          }
+        ]
+      },
+      "exists": true,
+      "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "outside": null,
+      "history": {
+        "undo": [],
+        "redo": []
+      },
+      "status": {
+        "cut": {
+          "exists": true,
+          "revision": 1,
+          "frames": 12,
+          "seconds": 0.5,
+          "clips": 1,
+          "tracks": 2
+        },
+        "problems": [],
+        "final": null,
+        "preview": null,
+        "children": [],
+        "state": "not-rendered",
+        "reason": "the cut is ready to render"
+      },
+      "notes": [
+        "picture: 1 section, 2.00 s, on v1",
+        "sound: voice, 1 clip"
+      ],
+      "notLaid": [
+        {
+          "code": "own-sound",
+          "message": "these play a sound of their own",
+          "items": [
+            "bell"
+          ]
+        },
+        {
+          "code": "loudness-range",
+          "message": "a cut is brought to the level and the peak alone"
+        }
+      ]
+    },
+    {
+      "unit": {
+        "channel": "lessons",
+        "series": "physics",
+        "episode": "tides"
+      },
+      "level": "episode",
+      "cut": {
+        "apiVersion": "studio.video/v1alpha1",
+        "kind": "CutTimeline",
+        "unit": {
+          "channel": "lessons",
+          "series": "physics",
+          "episode": "tides"
+        },
+        "revision": 1,
+        "format": {
+          "id": "hd-24",
+          "width": 1920,
+          "height": 1080,
+          "fps": 24
+        },
+        "tracks": [
+          {
+            "id": "v1",
+            "kind": "video",
+            "clips": [
+              {
+                "id": "c",
+                "source": {
+                  "color": "#203050"
+                },
+                "at": 0,
+                "duration": 12
+              }
+            ]
+          }
+        ]
+      },
+      "exists": true,
+      "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "outside": null,
+      "history": {
+        "undo": [],
+        "redo": []
+      },
+      "status": {
+        "cut": {
+          "exists": true,
+          "revision": 1,
+          "frames": 12,
+          "seconds": 0.5,
+          "clips": 1,
+          "tracks": 2
+        },
+        "problems": [],
+        "final": null,
+        "preview": null,
+        "children": [],
+        "state": "not-rendered",
+        "reason": "the cut is ready to render"
+      },
+      "notes": [
+        "picture: 1 section, 2.00 s, on v1",
+        "sound: voice, 1 clip"
+      ],
+      "notLaid": []
     }
   ],
   "CutCheck": [
@@ -809,6 +1021,19 @@
   "RenderStopping": [
     {
       "stopping": "tide/_/_"
+    }
+  ],
+  "CutRendering": [
+    {
+      "rendering": null
+    },
+    {
+      "rendering": {
+        "unit": "lessons/physics/tides",
+        "quality": "final",
+        "startedAt": "2026-12-26T10:00:00.000Z",
+        "progress": null
+      }
     }
   ]
 }

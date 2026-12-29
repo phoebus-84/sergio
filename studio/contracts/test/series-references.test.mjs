@@ -17,6 +17,8 @@ import {
   REFERENCE_REVIEW_STAGE,
   verifySeriesReference,
 } from "../src/series-references.mjs";
+import { peopleOf } from "../src/people.mjs";
+import { accept, decidedBy, listBy, newKey, putList } from "./lib/shared-channel.mjs";
 import { seriesReferencePath, seriesReferenceWithdrawalPath } from "../src/layout.mjs";
 
 const KEY = "series-references-test-key-not-a-real-operator-key";
@@ -102,6 +104,28 @@ describe("verifySeriesReference", () => {
     const verdict = verify(null);
     assert.equal(verdict.state, "unverifiable");
     assert.deepEqual(codes(verdict), ["no-operator-key"]);
+  });
+
+  it("in a shared channel is trusted by an approval of whoever decides there, with no key too, and by no other", () => {
+    const [ada, bea, eve] = [newKey(), newKey(), newKey()];
+    const list = listBy(ada, [{ key: ada, name: "Ada" }, { key: bea, name: "Bea" }]);
+    putList(root, REF.channel, list);
+    accept(root, null, [[REF.channel, list]]);
+    const reference = makeReference();
+    const { signature: _s, ...approval } = reference.approval;
+    const states = [ada, bea, eve, null].map((key) => {
+      writeDescriptor({ ...reference, approval: key ? decidedBy(approval, key, list) : reference.approval });
+      const verdict = verifySeriesReference({ seriesDir, templateId: "poetry-short", referenceId: "morning-v1", key: null, people: peopleOf(root, REF.channel) });
+      return [verdict.state, codes(verdict)];
+    });
+    assert.deepEqual(states, [["trusted", []], ["trusted", []], ["invalid", ["bad-signature"]], ["invalid", ["bad-signature"]]]);
+    // Taken back by somebody of the channel, it is; by anybody else, it is not trusted either.
+    writeDescriptor({ ...reference, approval: decidedBy(approval, ada, list) });
+    const back = buildReferenceWithdrawal({ reference, descriptorHash: sha256(readFileSync(descriptorPath())), reason: "Old.", at: "2026-10-07T00:00:00.000Z" });
+    for (const [key, state] of [[bea, "withdrawn"], [eve, "invalid"]]) {
+      writeFileSync(seriesReferenceWithdrawalPath(root, REF.channel, REF.series, "poetry-short", "morning-v1"), JSON.stringify(decidedBy(back, key, list)));
+      assert.equal(verifySeriesReference({ seriesDir, templateId: "poetry-short", referenceId: "morning-v1", key: null, people: peopleOf(root, REF.channel) }).state, state);
+    }
   });
 
   it("missing-reference and bad-reference", () => {

@@ -8,7 +8,8 @@
 //
 // A style asked for is found before anything is made and applied once the
 // unit is there (ADR-0054). When it cannot be applied, the unit stays, and the
-// answer says why (`styleNotApplied`); but for a style that does not hold, or
+// answer says why (`styleNotApplied`), as when somebody else applied the same
+// style first; but for a style that does not hold, or
 // one of whose files would be a person's, what this call wrote is taken back,
 // and only that: the style's copy of the template and its
 // binding, then the unit's files, each folder only when empty; a folder something else wrote into stays, and the
@@ -23,7 +24,8 @@ import { StyleError, findStyle, type StyleSummary } from "@studio/style";
 import type { ChannelCreated, SeriesCreated } from "../contracts/types.js";
 import { refuse, refuseCarried, withoutLibraryPlace } from "../errors/index.js";
 import { EventBus, createEvent } from "../events/bus.js";
-import { UnitCreationError, createChannel, createSeries, type UnitInput } from "../workspace/create-units.js";
+import { notMade, onceMade, unitStarts } from "../requests/making.js";
+import { MadeUnfinished, MakingNotKnown, UnitCreationError, createChannel, createSeries, type UnitInput } from "../workspace/create-units.js";
 import { TakenBack, applyToMade } from "../workspace/made-style.js";
 
 interface LibraryCreationOptions {
@@ -45,6 +47,7 @@ function sendError(reply: FastifyReply, error: unknown, root: string, details: R
     if (error.code === "no-channel") return refuse(reply, 404, "CHANNEL_NOT_FOUND", error.message, error.details);
     return refuseCarried(reply, STATUS_OF[error.code] ?? 500, root, error, { ...error.details, ...details });
   }
+  if (error instanceof MadeUnfinished || error instanceof MakingNotKnown) return refuseCarried(reply, 500, root, error, error.details);
   if (error instanceof StyleError) return refuseCarried(reply, STYLE_STATUS[error.code] ?? 422, root, error, details);
   if (error instanceof DoorRefused) return refuse(reply, 403, error.code, withoutLibraryPlace(error.message, root), { ...error.details, ...details });
   throw error;
@@ -66,7 +69,7 @@ function refuseMaking(reply: FastifyReply, error: unknown, root: string): Fastif
   if (error.left.length === 0) return sendError(reply, error.refusal, root);
   const refusal = error.refusal as { message?: unknown };
   if (refusal && typeof refusal.message === "string") {
-    refusal.message = `${refusal.message}. What this call wrote was taken back, but ${error.left.join(", ")} stayed: something else wrote into it`;
+    refusal.message = `${refusal.message}. What this call wrote was taken back, but ${error.left.join(", ")} stayed: something else wrote into it${error.stays}`;
   }
   return sendError(reply, error.refusal, root, { left: error.left });
 }
@@ -86,21 +89,25 @@ export function registerLibraryCreationRoutes(app: FastifyInstance, options: Lib
       const body = (request.body ?? {}) as UnitBody;
       // The name, the title and the pipeline are refused before a style is looked for.
       let chosen: StyleSummary | null = null;
-      const made = await createChannel(root, body, () => {
+      const made = await createChannel(root, body, (unit) => {
         chosen = chosenStyle(root, body.style, body.slug as string, "channel");
+        return unitStarts(request)(unit);
       });
-      const worn = await applyToMade(root, { project: made.slug }, { dir: made.dir, unit: made.slug, made }, chosen, request.log);
-      const answer: ChannelCreated = { kind: "channel", slug: made.slug, title: made.title, createdFiles: made.createdFiles, ...worn };
-      said("channel", made.slug, null);
+      const answer = await onceMade({ root, kind: "channel", unit: made.slug, dir: made.dir, folder: made.folder, createdFiles: made.createdFiles }, async (): Promise<ChannelCreated> => {
+        const worn = await applyToMade(root, { project: made.slug }, { kind: "channel", dir: made.dir, folder: made.folder, unit: made.slug, made }, chosen, request.log);
+        said("channel", made.slug, null);
+        return { kind: "channel", slug: made.slug, title: made.title, createdFiles: made.createdFiles, ...worn };
+      });
       return reply.status(201).send(answer);
     } catch (error) {
+      notMade(request, error);
       return refuseMaking(reply, error, root);
     }
   });
 
   app.post("/api/channels/:channel/series", {
     schema: {
-      description: "Make a series in a channel the listing shows, with a name (`slug`) and a `title`; `description`, `pipeline` (the text of a pipeline.yaml) and `style` optional. Never overwrites: a name taken is 409 name-taken; a channel that is not there, or a film, 404 CHANNEL_NOT_FOUND. Answers 201 SeriesCreated in library-answers.schema.json.",
+      description: "Make a series in a channel the listing shows, with a name (`slug`) and a `title`; `description`, `pipeline` (the text of a pipeline.yaml), `style` and `approach` (how its episodes are meant to be made: film.schema.json's Approach, ADR-0082) optional. Never overwrites: a name taken is 409 name-taken; a channel that is not there, or a film, 404 CHANNEL_NOT_FOUND. Answers 201 SeriesCreated in library-answers.schema.json.",
       tags: ["library"],
     } as any,
   }, async (request, reply) => {
@@ -108,14 +115,19 @@ export function registerLibraryCreationRoutes(app: FastifyInstance, options: Lib
       const { channel } = request.params as { channel: string };
       const body = (request.body ?? {}) as UnitBody;
       let chosen: StyleSummary | null = null;
-      const made = await createSeries(root, channel, body, () => {
+      const made = await createSeries(root, channel, body, (unit) => {
         chosen = chosenStyle(root, body.style, channel, "series");
+        return unitStarts(request)(unit);
       });
-      const worn = await applyToMade(root, { project: channel, series: made.slug }, { dir: made.dir, unit: `${channel}/${made.slug}`, made }, chosen, request.log);
-      const answer: SeriesCreated = { kind: "series", channel, slug: made.slug, title: made.title, createdFiles: made.createdFiles, ...worn };
-      said("series", channel, made.slug);
+      const unit = `${channel}/${made.slug}`;
+      const answer = await onceMade({ root, kind: "series", unit, dir: made.dir, folder: made.folder, createdFiles: made.createdFiles }, async (): Promise<SeriesCreated> => {
+        const worn = await applyToMade(root, { project: channel, series: made.slug }, { kind: "series", dir: made.dir, folder: made.folder, unit, made }, chosen, request.log);
+        said("series", channel, made.slug);
+        return { kind: "series", channel, slug: made.slug, title: made.title, createdFiles: made.createdFiles, ...worn };
+      });
       return reply.status(201).send(answer);
     } catch (error) {
+      notMade(request, error);
       return refuseMaking(reply, error, root);
     }
   });
