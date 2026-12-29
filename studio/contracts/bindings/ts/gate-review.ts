@@ -22,6 +22,10 @@ export interface GateCheck {
 }
 
 export interface GateReview {
+  /** The person who decided, by their public key (ADR-0121): in a shared channel, whose people list says who they are (people.schema.json). */
+  by?: string;
+  /** Their signature of the decision, for that list: any copy of the channel can check it. */
+  sig?: string;
   stageId: string;
   /** rejected rides in its own event type, approval-rejected (avg-qr4.3), so no event on disk contradicts itself. */
   decision: "requested" | "approved" | "rejected";

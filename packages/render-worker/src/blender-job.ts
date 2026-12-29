@@ -23,7 +23,7 @@ export const BLENDER_KINDS = ["rig-shot", "rig-sheet", "stage-shot", "face-make"
 export type BlenderKind = (typeof BLENDER_KINDS)[number];
 
 /** What changes a Blender job's result or how the engine runs it: changes here must be committed first. */
-export const BLENDER_CODE = ["packages/blender", "packages/face", "packages/render-worker", "packages/machines", "package.json", "bun.lock"];
+export const BLENDER_CODE = ["packages/blender", "packages/face", "packages/media-input", "packages/render-worker", "packages/machines", "package.json", "bun.lock"];
 
 /** The token a result's paths in the engine's output directory are written with, in an answer. */
 export const OUT = "out";

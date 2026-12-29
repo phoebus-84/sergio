@@ -152,6 +152,24 @@
         }
       }
     },
+    "SectionFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "path"
+      ],
+      "description": "The file of a section, by its episode and its path there.",
+      "properties": {
+        "unit": {
+          "$ref": "#/$defs/SpaceKey"
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^output/sections/[^/]+\\.mp4$"
+        }
+      }
+    },
     "UnitSpace": {
       "type": "object",
       "additionalProperties": false,
@@ -407,6 +425,8 @@
             "files",
             "bytes",
             "citedByCut",
+            "cited",
+            "unread",
             "again"
           ],
           "description": "The files the sections of an episode were rendered to (`output/sections/`, ADR-0117), by their bytes: one put there by hand, or written over since, is among `strays`. Those of sections the episode no longer has among them. The records of what each was made from are small, stay, and are not counted. None in a film.",
@@ -429,7 +449,21 @@
                   "type": "null"
                 }
               ],
-              "description": "How many of them the episode's cut cites, which then has no picture for those until each is rendered again. Null when it is not known: this version of Sergio does not read which an episode's cut cites."
+              "description": "How many of them their episode's cut cites, which freeing space keeps unless a person asks for them too. Null when it is not known: a cut that is there cannot be read (`unread`)."
+            },
+            "cited": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SectionFile"
+              },
+              "description": "Those files, in order."
+            },
+            "unread": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SpaceKey"
+              },
+              "description": "The episodes whose cut is there and cannot be read: which of their files it cites is not known, and each is taken as cited."
             },
             "again": {
               "$ref": "#/$defs/Again"
@@ -512,7 +546,7 @@
           "items": {
             "$ref": "#/$defs/NotMeasured"
           },
-          "description": "What the engine keeps beside the files and `bytes` does not count, whether or not there is any."
+          "description": "What the engine keeps beside the files and `bytes` does not count, whether or not there is any; `cutPieces` of an episode only once its cut has been rendered (ADR-0116)."
         },
         "strays": {
           "type": "array",
@@ -577,8 +611,33 @@
         "sections": {
           "type": "boolean",
           "default": false,
-          "description": "True: every file the episode's sections were rendered to goes. One put there by hand, or written over since, stays, and is among `strays`. The record of what each was made from stays, and says that it was freed. Each is made again by rendering its section; until then a cut that cites one has no picture for it."
+          "description": "True: the files the episodes' sections were rendered to go, but for those a cut cites, and all of an episode whose cut cannot be read, which stay and are said (`kept`). One put there by hand, or written over since, stays, and is among `strays`. The record of what each was made from stays, and says that it was freed. Each is made again by rendering its section."
+        },
+        "citedSections": {
+          "type": "boolean",
+          "default": false,
+          "description": "True, with `sections`: those a cut cites go too, and those of an episode whose cut cannot be read. Until each is rendered again a cut that cites one has no picture for it."
         }
+      },
+      "if": {
+        "properties": {
+          "citedSections": {
+            "const": true
+          }
+        },
+        "required": [
+          "citedSections"
+        ]
+      },
+      "then": {
+        "properties": {
+          "sections": {
+            "const": true
+          }
+        },
+        "required": [
+          "sections"
+        ]
       }
     },
     "Spared": {
@@ -717,7 +776,8 @@
             "mediaIndex",
             "proxies",
             "mediaMeasures",
-            "sections"
+            "sections",
+            "citedSections"
           ],
           "description": "What was asked, the defaults filled in.",
           "properties": {
@@ -747,6 +807,9 @@
               "type": "boolean"
             },
             "sections": {
+              "type": "boolean"
+            },
+            "citedSections": {
               "type": "boolean"
             }
           }
@@ -929,17 +992,70 @@
               "required": [
                 "files",
                 "bytes",
+                "kept",
                 "citedByCut",
+                "cited",
+                "unread",
                 "again"
               ],
               "properties": {
                 "files": {
                   "type": "integer",
-                  "minimum": 0
+                  "minimum": 0,
+                  "description": "How many went, or would."
                 },
                 "bytes": {
                   "type": "integer",
                   "minimum": 0
+                },
+                "kept": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "files",
+                    "bytes",
+                    "each"
+                  ],
+                  "description": "Those that stay for a cut, and what they take: none with `citedSections`.",
+                  "properties": {
+                    "files": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "bytes": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "each": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "unit",
+                          "path",
+                          "why"
+                        ],
+                        "properties": {
+                          "unit": {
+                            "$ref": "#/$defs/SpaceKey"
+                          },
+                          "path": {
+                            "type": "string",
+                            "pattern": "^output/sections/[^/]+\\.mp4$"
+                          },
+                          "why": {
+                            "enum": [
+                              "cited",
+                              "unread"
+                            ],
+                            "description": "`cited`: a clip of its episode's cut cites it, one turned off included. `unread`: that cut is there and cannot be read, so each file of the episode is taken as cited."
+                          }
+                        }
+                      },
+                      "description": "In order."
+                    }
+                  }
                 },
                 "citedByCut": {
                   "oneOf": [
@@ -951,7 +1067,21 @@
                       "type": "null"
                     }
                   ],
-                  "description": "How many of them the episode's cut cites, which then has no picture for those until each is rendered again. Null when it is not known: this version of Sergio does not read which an episode's cut cites."
+                  "description": "How many of those that went their episode's cut cites, which has no picture for them until each is rendered again: none without `citedSections`. Null when it is not known: some are of an episode whose cut cannot be read."
+                },
+                "cited": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/SectionFile"
+                  },
+                  "description": "Those that went and are cited, in order."
+                },
+                "unread": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/SpaceKey"
+                  },
+                  "description": "The episodes whose cut is there and cannot be read: which of their files it cites is not known, and each is taken as cited."
                 },
                 "again": {
                   "$ref": "#/$defs/Again"

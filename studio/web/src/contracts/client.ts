@@ -157,6 +157,7 @@ export class GatewayClient {
         err.message ?? response.statusText,
         err.correlationId ?? "",
         err.details,
+        body,
       );
     }
 
@@ -204,14 +205,17 @@ export class GatewayClientError extends Error {
   readonly correlationId: string;
   /** What the error envelope said beside the message, when it said anything. */
   readonly details?: Record<string, unknown>;
+  /** The whole body, for a route whose answer of 400 or more is not a refusal (a message the agent did not take, 502). */
+  readonly answer?: unknown;
 
-  constructor(status: number, code: string, message: string, correlationId: string, details?: Record<string, unknown>) {
+  constructor(status: number, code: string, message: string, correlationId: string, details?: Record<string, unknown>, answer?: unknown) {
     super(message);
     this.name = "GatewayClientError";
     this.status = status;
     this.code = code;
     this.correlationId = correlationId;
     if (details) this.details = details;
+    if (answer !== undefined) this.answer = answer;
   }
 }
 

@@ -7,6 +7,7 @@
 import type { GatewayError } from "./gateway-error.js";
 import type { FilmFormat, PictureApproach, VoiceSource, SoundSource } from "./film.js";
 import type { AppliedStyle, StyleNotApplied } from "./film-units.js";
+import type { Decider } from "./people.js";
 
 export type Name = string;
 
@@ -281,8 +282,8 @@ export interface CutStatus {
 }
 
 export interface CutDrift {
-  /** The SHA-256 of the cut file's bytes as found. */
-  hash: string;
+  /** The SHA-256 of the cut file's bytes as found; null when it is not there. */
+  hash: string | null;
   /** The revision the found cut carries; null when it has none a cut can have. */
   revision: number | null;
   /** What the studio last stored of the cut. */
@@ -298,6 +299,11 @@ export interface CutDrift {
   mode: "guarded" | "free";
   /** True in guarded mode when the change touched something locked and the cut still reads as one (a cut that cannot be read is `invalid-cut`, not held): the cut is not edited by the agent, assembled or rendered until a person keeps it (`POST …/cut/accept`, or a save of the cut by a person) or what was locked is put back. */
   held: boolean;
+  /** The cut's file is not there because a person took it away (deleted it, moved it, or kept it gone with `POST …/cut/accept`): nothing holds for what was locked in it. The next cut is written with `expectedRevision` 0, or the recorded one, and goes on from the recorded revision. Left out while it is gone and nobody said so: with something locked, `held`. */
+  takenAway?: {
+    by: "person";
+    at: string;
+  };
 }
 
 export interface UnitRender {
@@ -516,6 +522,8 @@ export interface FilmTree {
 export type ReviewOrigin = "human" | "agent" | "policy";
 
 export interface ReviewRecord {
+  /** Whose the answer is: only a person's, in a channel that several people decide in (ADR-0127). */
+  who?: Decider;
   /** When it was written, as the record says (ISO-8601). */
   at: string;
   origin: ReviewOrigin;

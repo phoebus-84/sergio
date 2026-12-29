@@ -10,6 +10,7 @@
 // ---------------------------------------------------------------------------
 
 import { fileInput } from "@av/media-input";
+import { ffmpegOf, ffprobeOf } from "@av/media-input/programs";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -98,7 +99,7 @@ function fromTimeline(doc: any): { side: AlignSide; width: number; height: numbe
 
 async function ffprobe(video: string, args: string[]): Promise<any> {
   try {
-    const { stdout } = await exec("ffprobe", ["-v", "error", "-select_streams", "v:0", ...args, "-of", "json", ...fileInput(video)]);
+    const { stdout } = await exec(ffprobeOf(), ["-v", "error", "-select_streams", "v:0", ...args, "-of", "json", ...fileInput(video)]);
     return JSON.parse(stdout).streams?.[0];
   } catch (error) {
     throw new CompareError("decode-failed", `ffprobe could not read ${video}: ${(error as Error).message}`);
@@ -226,7 +227,7 @@ async function decode(video: string, frames: number[], width: number, height: nu
   const raw = join(dir, `${prefix}.gray`);
   const jpgs = join(dir, `${prefix}-%04d.jpg`);
   try {
-    await exec("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...fileInput(video),
+    await exec(ffmpegOf(), ["-hide_banner", "-loglevel", "error", "-y", ...fileInput(video),
       // Split before scaling: split's outputs share one pixel format, so a
       // split after it would make the JPEGs grey too. Each scaler converts.
       "-filter_complex", `[0:v]split=2[a][b];[a]select='${select}',scale=${width}:${height},format=gray[g];`
@@ -251,7 +252,7 @@ async function decode(video: string, frames: number[], width: number, height: nu
 
 async function ffmpeg(args: string[]): Promise<void> {
   try {
-    await exec("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...args], { maxBuffer: 16 * 1024 * 1024 });
+    await exec(ffmpegOf(), ["-hide_banner", "-loglevel", "error", "-y", ...args], { maxBuffer: 16 * 1024 * 1024 });
   } catch (error) {
     throw new CompareError("decode-failed", `ffmpeg could not draw the comparison: ${(error as Error).message}`);
   }

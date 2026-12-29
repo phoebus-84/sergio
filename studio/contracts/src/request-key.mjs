@@ -50,6 +50,7 @@ export const REQUEST_KEY_ROUTES = Object.freeze([
   `POST ${UNIT}/execute`,
   `POST ${UNIT}/tool-runs`,
   "POST /api/films/:film/units/:scene/:shot/cut/render",
+  `POST ${UNIT}/cut/render`,
   `POST ${CHANNEL}/music/render`,
   `POST ${SERIES}/music/render`,
   `POST ${UNIT}/music/render`,

@@ -79,11 +79,11 @@ export function registerSpaceRoutes(app: FastifyInstance, { root, now }: SpaceRo
   });
 
   for (const address of [UNIT, SERIES, CHANNEL]) app.post<{ Params: UnitParams; Body: unknown }>(`${address}/space/free`, {
-    schema: { description: "Free space of a unit and every unit below it: { dryRun, olderThanDays?, keepLast?, keptVersions?, previews?, mediaIndex?, proxies?, mediaMeasures?, sections? } (SpaceFreeRequest in unit-space.schema.json), answered SpaceFreed. With dryRun true, what the same request would drop, to either credential; the drop itself is the operator's only, and cannot be undone. 409 FILE_BUSY while space of the same channel or film is being freed.", tags: ["workspace"] } as never,
+    schema: { description: "Free space of a unit and every unit below it: { dryRun, olderThanDays?, keepLast?, keptVersions?, previews?, mediaIndex?, proxies?, mediaMeasures?, sections?, citedSections? } (SpaceFreeRequest in unit-space.schema.json), answered SpaceFreed. The sections' files that an episode's cut cites stay, and are said (`kept`), unless citedSections asks for them too. With dryRun true, what the same request would drop, to either credential; the drop itself is the operator's only, and cannot be undone. 409 FILE_BUSY while space of the same channel or film is being freed.", tags: ["workspace"] } as never,
   }, async (request, reply) => {
     const found = validateUnitSpace("SpaceFreeRequest", request.body ?? null);
     if (found.length > 0) {
-      return refuse(reply, 400, "BAD_REQUEST", "This is not a request to free space: { dryRun, olderThanDays?, keepLast?, keptVersions?, previews?, mediaIndex?, proxies?, mediaMeasures?, sections? }. Nothing was dropped.", { problems: found.map(({ path, message }) => ({ path, message })) });
+      return refuse(reply, 400, "BAD_REQUEST", "This is not a request to free space: { dryRun, olderThanDays?, keepLast?, keptVersions?, previews?, mediaIndex?, proxies?, mediaMeasures?, sections?, citedSections? }. Nothing was dropped.", { problems: found.map(({ path, message }) => ({ path, message })) });
     }
     const asked = request.body as SpaceFreeRequest;
     if (!asked.dryRun && request.principal !== "operator") {

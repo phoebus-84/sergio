@@ -9,6 +9,8 @@
       "additionalProperties": false,
       "required": ["stageId", "leaseId", "attemptNumber", "ttlMs", "expiresAt", "holder"],
       "properties": {
+        "by": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The person who decided, by their public key (ADR-0121): in a shared channel, whose people list says who they are (people.schema.json)."},
+        "sig": {"type": "string", "pattern": "^[A-Za-z0-9_-]{86}$", "description": "Their signature of the decision, for that list: any copy of the channel can check it."},
         "stageId": { "type": "string", "minLength": 1 },
         "leaseId": { "type": "string", "minLength": 1 },
         "attemptNumber": { "type": "integer", "minimum": 1 },
@@ -28,7 +30,7 @@
           "description": "Present when the operator took an attended stage for the agent to perform (#216, ADR-0068): the agent's claim of the stage is answered with this lease, and the agent may complete or release it. Only beside attended."
         }
       },
-      "dependentRequired": { "forAgent": ["attended"] }
+      "dependentRequired": { "forAgent": ["attended"], "by": ["sig", "forAgent"], "sig": ["by"] }
     },
     "StageStarted": {
       "type": "object",
@@ -60,7 +62,7 @@
         },
         "left": {
           "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 },
-          "description": "Files that were left as they were (from contracts 0.42.0): a person's, or records of the engine's, in a folder the outputs name or in a take recorded before a completion was held to it, which are no part of a take; and a render that a golden reference names, of the take before, which is not taken away for another. Absent when there is none."
+          "description": "Files that were left as they were (from contracts 0.42.0): a person's, or records of the engine's, in a folder the outputs name or in a take recorded before a completion was held to it, which are no part of a take; and, of the take before, a render that a golden reference names, or a cut that the engine keeps a record of (from 0.49.0), which is not taken away for another. Absent when there is none."
         },
         "durationMs": { "type": "integer", "minimum": 0 }
       }
@@ -76,10 +78,13 @@
     },
     "TakeSelected": {
       "type": "object",
+      "dependentRequired": { "by": ["sig"], "sig": ["by"] },
       "additionalProperties": false,
       "description": "Which candidate is a stage's take (avg-qr4.6). Shaped like a gate review so an operator's selection is signed by the same receipt and a retyped line reads as tampered.",
       "required": ["stageId", "decision", "origin", "actor", "at", "binding", "episode"],
       "properties": {
+        "by": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The person who decided, by their public key (ADR-0121): in a shared channel, whose people list says who they are (people.schema.json)."},
+        "sig": {"type": "string", "pattern": "^[A-Za-z0-9_-]{86}$", "description": "Their signature of the decision, for that list: any copy of the channel can check it."},
         "stageId": { "type": "string", "minLength": 1 },
         "decision": { "const": "selected" },
         "origin": { "enum": ["human", "agent", "policy"] },
@@ -103,7 +108,7 @@
         },
         "left": {
           "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 },
-          "description": "Files that were left as they were (from contracts 0.42.0): a person's, or records of the engine's, in a folder the outputs name or in a take recorded before a completion was held to it, which are no part of a take; and a render that a golden reference names, of the take before, which is not taken away for another. Absent when there is none."
+          "description": "Files that were left as they were (from contracts 0.42.0): a person's, or records of the engine's, in a folder the outputs name or in a take recorded before a completion was held to it, which are no part of a take; and, of the take before, a render that a golden reference names, or a cut that the engine keeps a record of (from 0.49.0), which is not taken away for another. Absent when there is none."
         },
         "signature": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
       }

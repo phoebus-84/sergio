@@ -24,6 +24,7 @@ import { isName, unitFolder } from "../agent/session-record.js";
 import { FilmError, existingUnitDir, filmUnit, levelOf, listScenes, listShots, sceneUnit, shotUnit, unitKey, unitOf } from "@studio/film";
 import type { ReviewsWaiting, WaitingReview } from "../contracts/types.js";
 import type { OutcomeAnswer, ProductionRefusal, StatusAnswer, TakesAnswer } from "@studio/contracts/bindings/ts/production-answers.ts";
+import { peopleOf } from "@studio/contracts/src/people.mjs";
 import { readReviewRecords, readStandingRejections, type UnitReviewRecord } from "../runtime/reviews.js";
 
 /** A single execute call advances at most this many stages before returning. */
@@ -643,9 +644,10 @@ export function registerProductionRoutes(
     }
 
     const service = serviceFor(request);
+    const people = peopleOf(options.libraryRoot, film, { key: options.operatorKey });
     const answer: ReviewsWaiting = { waiting: [], unread: [] };
     const recordOf = (record: UnitReviewRecord | undefined) =>
-      record ? { at: record.at, origin: record.origin, note: record.note ?? null } : null;
+      record ? { at: record.at, origin: record.origin, note: record.note ?? null, ...(record.who ? { who: record.who } : {}) } : null;
     for (const ref of units) {
       const unit = unitKey(ref);
       try {
@@ -657,10 +659,10 @@ export function registerProductionRoutes(
         }
         const stages = status.value.stages.filter((s) => s.state === "awaiting_review");
         if (stages.length === 0) continue;
-        const records = await readReviewRecords(options.libraryRoot, ref);
+        const records = await readReviewRecords(options.libraryRoot, ref, people);
         // The rejection of the work under review only: not one of earlier work
         // since completed again or replaced by another take.
-        const rejections = await readStandingRejections(options.libraryRoot, ref);
+        const rejections = await readStandingRejections(options.libraryRoot, ref, people);
         for (const stage of stages) {
           const own = records.filter((r) => r.stageId === stage.stageId);
           const lastRequest = own.filter((r) => r.decision === "requested").at(-1);

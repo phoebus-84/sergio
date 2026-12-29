@@ -6,6 +6,7 @@
 
 import type { EntryId, UnitKey, AgentEntry } from "./agent-session.js";
 import type { StageState, RenderQuality } from "./library-answers.js";
+import type { Decider } from "./people.js";
 import type { Origin, JournalEvent } from "./journal-event.js";
 import type { SectionState } from "./episode-sections.js";
 import type { ToolKind, ToolName, ToolRunId } from "./tool-runs.js";
@@ -136,6 +137,8 @@ export interface ReviewRequestedData {
 }
 
 export interface ReviewAnsweredData {
+  /** Whose the answer is: only a person's, in a channel that several people decide in (ADR-0127). */
+  who?: Decider;
   unit: UnitKey;
   /** The stage, as the unit's pipeline names it. */
   stageId: string;

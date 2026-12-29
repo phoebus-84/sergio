@@ -1,7 +1,8 @@
 // A retry grant permits ONE next attempt, not a reset of the failure history.
 // Like a human review, it must be signed. Unlike a review, it accepts no work.
 import type { JournalEvent } from "@studio/contracts/src/journal.mjs";
-import { planHashOf, verifyReceipt } from "@studio/contracts/src/receipt.mjs";
+import type { Judge } from "@studio/contracts/src/people.mjs";
+import { planHashOf } from "@studio/contracts/src/receipt.mjs";
 import type { StageInstance } from "../engine/types.js";
 import type { ResolvedStage } from "../pipeline/types.js";
 
@@ -23,12 +24,12 @@ export function retryBinding(stage: ResolvedStage, instance: StageInstance) {
   };
 }
 
-/** Absence, a changed plan, another episode or a consumed grant all refuse. */
+/** `people`: whose decisions count in the channel. A reader that cannot tell takes none. Absence, a changed plan, another episode or a consumed grant all refuse. */
 export function currentRetryGrant(
   events: JournalEvent[], episode: string, stage: ResolvedStage,
-  instance: StageInstance, key: string | null | undefined,
+  instance: StageInstance, people: Judge,
 ): JournalEvent | undefined {
-  if (!key || instance.status !== "failed" || !instance.attempts.some((a) => a.outcome !== "released")) return undefined;
+  if (instance.status !== "failed" || !instance.attempts.some((a) => a.outcome !== "released")) return undefined;
   const expected = retryBinding(stage, instance);
   return events.find((event) => {
     if (event.type !== "stage-retry-granted" || event.actor !== "human") return false;
@@ -42,6 +43,6 @@ export function currentRetryGrant(
       binding?.planHash === expected.planHash &&
       binding?.afterAttempt === expected.afterAttempt &&
       binding?.afterLeaseId === expected.afterLeaseId &&
-      binding?.nextAttempt === expected.nextAttempt && verifyReceipt(data, key);
+      binding?.nextAttempt === expected.nextAttempt && people.standingOf(data).permits === true;
   });
 }

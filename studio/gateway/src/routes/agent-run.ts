@@ -61,7 +61,9 @@ export function registerAgentRunRoutes(app: FastifyInstance, { manager, file }: 
   }, async (_request, reply) => {
     const why = notChoosable(manager);
     if (why) return refuse(reply, 503, "AGENT_NOT_CHOOSABLE", why);
-    return manager!.runChoice!.models();
+    // A person who logged in reads this to be told: an agent that could not take a message is asked that again too.
+    const [listed] = await Promise.all([manager!.runChoice!.models(), manager!.askAgain?.()]);
+    return listed;
   });
 
   app.put<{ Body: unknown }>("/api/agent/choice", {

@@ -11,9 +11,10 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
+import { byKeyAlone, whoseDecision } from "./by-key.mjs";
 import { buildGateReview } from "./gate-review.mjs";
 import { EPISODES_CONTAINER } from "./layout.mjs";
-import { canonicalJson, verifyReceipt } from "./receipt.mjs";
+import { canonicalJson } from "./receipt.mjs";
 import { SERIES_TEMPLATE_FILES, validateEpisodeSpec, validateSeriesReference } from "./series-templates.mjs";
 
 /** The stage id every reference approval and withdrawal carries. */
@@ -77,7 +78,7 @@ export function buildReferenceWithdrawal({ reference, descriptorHash, reason, at
  * `descriptor`, when given, is the descriptor's text to verify in place of
  * the file — what `vpr reference approve` checks before writing it.
  */
-export function verifySeriesReference({ seriesDir, templateId, referenceId, key, descriptor }) {
+export function verifySeriesReference({ seriesDir, templateId, referenceId, key, people = byKeyAlone(key), descriptor }) {
   const refsDir = join(seriesDir, "templates", templateId, "references");
   const descriptorPath = join(refsDir, `${referenceId}.json`);
   const at = `templates/${templateId}/references/${referenceId}.json`;
@@ -103,10 +104,11 @@ export function verifySeriesReference({ seriesDir, templateId, referenceId, key,
   }
 
   // 2. The operator's signature.
-  if (!key) return verdict("unverifiable", [issue("no-operator-key", at, "no operator key to verify the approval with")], reference);
   const approval = reference.approval;
-  if (!verifyReceipt(approval, key)) {
-    return verdict("invalid", [issue("bad-signature", `${at}#$.approval`, "the approval's signature does not verify with the operator key")], reference);
+  const who = people.standingOf(approval);
+  if (who.permits === null) return verdict("unverifiable", [issue("no-operator-key", at, "no operator key to verify the approval with")], reference);
+  if (!who.permits) {
+    return verdict("invalid", [issue("bad-signature", `${at}#$.approval`, people.shared ? `the approval is ${whoseDecision(who)}, so it does not count here` : "the approval's signature does not verify with the operator key")], reference);
   }
   if (approval.origin !== "human" || approval.decision !== "approved" || approval.stageId !== REFERENCE_REVIEW_STAGE
     || approval.episode !== episodeSlug(reference.episodeRef)) {
@@ -136,7 +138,7 @@ export function verifySeriesReference({ seriesDir, templateId, referenceId, key,
       withdrawal = null;
     }
     const descriptorHash = sha256(descriptorBytes);
-    const valid = withdrawal && verifyReceipt(withdrawal, key) && withdrawal.origin === "human" && withdrawal.decision === "rejected"
+    const valid = withdrawal && people.standingOf(withdrawal).permits && withdrawal.origin === "human" && withdrawal.decision === "rejected"
       && withdrawal.stageId === REFERENCE_REVIEW_STAGE && withdrawal.episode === approval.episode
       && Array.isArray(withdrawal.binding?.inputs)
       && withdrawal.binding.inputs.some((i) => i.path === `${referenceId}.json` && i.sha256 === descriptorHash);

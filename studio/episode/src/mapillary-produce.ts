@@ -2,6 +2,7 @@
 // Parent records include the downloaded image hashes and raw provider evidence;
 // derivation evidence embeds those snapshots so reuse is portable.
 import { fileInput } from "@av/media-input";
+import { ffmpegOf } from "@av/media-input/programs";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { angleDiff, bearing, creatorOf, distance, heading, imageSize, MAPILLARY_LICENCE, MAPILLARY_RESTRICTIONS, runs, type Mapillary, type MapillaryImage } from "@av/archive-media";
@@ -53,7 +54,7 @@ async function downloadSource(map: Mapillary, image: MapillaryImage, pano: boole
   return { file, source: mediaSource(record, evidenceText) };
 }
 async function finish(file: string, path: string, item: MediaProvenance["item"], images: MapillaryImage[], operation: object, sources: MediaSource[], signal?: AbortSignal) {
-  const ffmpeg = (await mediaCommand(process.env.FFMPEG_PATH ?? "ffmpeg", ["-version"], signal)).split("\n")[0];
+  const ffmpeg = (await mediaCommand(ffmpegOf(), ["-version"], signal)).split("\n")[0];
   const evidenceText = derivationEvidence({ ...operation, ffmpeg, restrictions: MAPILLARY_RESTRICTIONS }, sources);
   const video = file.endsWith(".mp4");
   const facts = video ? await measureProducedMedia(file, signal) : imageSize(file);

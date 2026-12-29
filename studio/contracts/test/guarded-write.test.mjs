@@ -47,6 +47,22 @@ test("a person's file is held from the agent by any of its names, and the engine
   assert.ok(lstatSync(at("c/settings.yaml")).isSymbolicLink(), "a link is followed, and stays");
 });
 
+test("the record of an episode's cut is held from the agent, as a shot's is, and its history from anyone (ADR-0116)", async (t) => {
+  const { root, unit, at } = library(t);
+  mkdirSync(join(unit, "artifacts"));
+  const record = join(unit, "artifacts/cut-record.json");
+  writeFileSync(record, "{}\n");
+  symlinkSync(record, join(unit, "notes.json"));
+  const ways = { written: () => putFile(record, "x"), "through a link": () => putFile(join(unit, "notes.json"), "x"), "taken away": () => takeAway(record), "copied over": () => putCopy(at("c/kept/settings.md"), record), "of one set aside": () => putFile(at("c/series/s/drafts/e/artifacts/cut-record.json"), "x"), "of an episode not there yet": () => putFile(at("c/series/s/episodes/new/artifacts/cut-record.json"), "x") };
+  for (const [way, write] of Object.entries(ways)) await assert.rejects(as("agent", root, write), refused("operator"), way);
+  assert.equal(readFileSync(record, "utf-8"), "{}\n");
+  for (const by of ["agent", "human"]) await assert.rejects(as(by, root, () => putFile(join(unit, ".cut/history/index.json"), "{}")), refused("ENGINE_RECORD"), by);
+  // The engine's own writer has it by its name; and a file so named in another folder than a cut's is anyone's.
+  await as("agent", root, () => putFile(record, "kept", { own: "cut-record" }));
+  await as("agent", root, () => putFile(at("c/series/s/notes/cut-record.json"), "x"));
+  assert.equal(readFileSync(record, "utf-8"), "kept");
+});
+
 test("a new file takes the name: another name of the old one keeps what it had, and nothing is left beside it", async (t) => {
   const { root, unit } = library(t);
   const file = join(unit, "a.json");

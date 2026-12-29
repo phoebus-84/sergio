@@ -7,20 +7,26 @@
 // HeldReading, which follows no link, waits on nothing and has ceilings. What
 // it did not read is said, and never taken for a character that is not there
 // or for a role that is ready.
+//
+// A person's change of a cast is made here on what was so read, by the
+// functions the agent's tool changes one with (ADR-0129).
 // ---------------------------------------------------------------------------
 
+import { isUtf8 } from "node:buffer";
 import {
-  CastError, RECORD_WRITTEN_MOST, castingOwners, findCharacterBy, isReleased, judgeRole, ownerDir, ownersAsked, stateOfTree, treeOf,
-  type FoundCharacter, type Owner, type Production, type ReleaseState, type ResolvedRole, type StoredCharacter,
+  CastError, CastNotWritten, DAMAGED, RECORD_WRITTEN_MOST, RecordNotRead, assertOwner, castingOwners, castsAsked, findCharacterBy, isReleased, judgeRole, ownerDir, ownerLabel, ownersAsked, productionAt,
+  productionLabel, productionOwner, recast, rolesSeen, stateOfTree, treeOf, usable, withoutRole, writeCast, writeOut,
+  type CastAsRead, type CastBy, type CastRoleInput, type FoundCharacter, type Owner, type Production, type ReleaseState, type ResolvedRole, type StoredCharacter,
 } from "@studio/cast";
 import type {
-  CastMember, CastRead, CharacterForm as FormSeen, CharacterList, CharacterRelease, HeldFile, ReadProblem, SeenCharacter,
+  CastMember, CastRead, CastRoleChanged, CharacterForm as FormSeen, CharacterList, CharacterRelease, HeldFile, ReadProblem, SeenCharacter,
 } from "@studio/contracts/bindings/ts/character-answers.ts";
 import {
   CAST_MANIFEST, CHARACTERS_DIR, CHARACTER_MANIFEST, currentReleaseOf, defaultFormOf,
-  type CharacterForm, type CharacterManifest, type FormRelease,
+  type CastManifest, type CastRole, type CharacterForm, type CharacterManifest, type FormRelease,
 } from "@studio/contracts/src/character.mjs";
-import { SELF, channelPath, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
+import { revisionOf } from "@studio/contracts/src/file-history.mjs";
+import { channelPath, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
 import type { Level } from "@studio/contracts/src/research.mjs";
 import { HeldLevel, HeldReading, Said, namesOf, type Ceilings } from "./held-reading.js";
 
@@ -38,12 +44,6 @@ const RELEASED_FORM_FILE = "form.json";
 function levelOf(root: string, owner: Owner): Level {
   const film = projectKind(root, owner[0]) === "film";
   return owner.length === 2 ? { level: film ? "scene" : "series", channel: owner[0], series: owner[1] } : { level: film ? "film" : "channel", channel: owner[0] };
-}
-
-/** The production at a level; null for a channel, which casts nobody. */
-export function productionAt(root: string, { channel, series }: CastingLevel): Production | null {
-  if (series !== undefined && series !== SELF) return { channel, series };
-  return projectKind(root, channel) === "film" ? { film: channel } : null;
 }
 
 /** The owners a level sees the characters of, the nearest first. */
@@ -316,50 +316,188 @@ const unknownFor = (level: HeldLevel, path: string, look: Parameters<HeldLevel["
 /** What of a release's files could be told: their state beside the record, or why it is not known. */
 type FilesRead = { state: ReleaseState } | { unknown: string };
 
-/** Who plays what in a series or a film: CastRead. Null at a channel, which has no cast. */
+/** What there is in the place of a production's cast.yaml, and what is wrong with it: of one that is damaged, both. */
+interface CastFile { stored: CastAsRead; problem: ReadProblem | null; /** About how long it is, written out. */ written?: number }
+
+/** `whole`: as it is to be written again, with its metadata. */
+async function castFile(level: HeldLevel, whole = false): Promise<CastFile> {
+  const none: CastAsRead = { cast: null, exists: false, problems: [], revision: null };
+  const look = await level.look([CAST_MANIFEST]);
+  if (look.is === "missing") return { stored: none, problem: null };
+  const notUsed = (problem: ReadProblem, read: Partial<CastAsRead> = {}): CastFile => ({ stored: { ...none, exists: true, ...read }, problem });
+  if (look.is !== "file") return notUsed(look.is === "folder" ? level.problem("not-regular", CAST_MANIFEST, `${CAST_MANIFEST} is a folder, where a file should be`) : level.problemOf(CAST_MANIFEST, look));
+  const text = await level.text([CAST_MANIFEST], look);
+  if ("problem" in text) return notUsed(level.problem(text.problem, CAST_MANIFEST, text.message));
+  const revision = revisionOf(text.bytes);
+  const said = await level.reading.record({ kind: "cast", id: "", text: text.text, whole }, { at: level.at, path: CAST_MANIFEST });
+  if (!("kind" in said)) return notUsed(said, { revision });
+  if (said.kind !== "cast") throw new Error("a cast was asked for, and a character was read");
+  if (said.written > RECORD_WRITTEN_MOST) return notUsed(level.problem("too-large", CAST_MANIFEST, `${CAST_MANIFEST} says more, written out, than a record may`), { revision });
+  const { cast, problems } = said;
+  if (!cast) return notUsed(level.problem("invalid", CAST_MANIFEST, `the cast cannot be read: ${problems.map((p) => `${p.path} ${p.message}`).slice(0, 4).join("; ")}`), { revision, problems });
+  return { written: said.written, stored: { cast, exists: true, problems, revision }, problem: isUtf8(text.bytes) ? null : level.problem("unreadable", CAST_MANIFEST, DAMAGED) };
+}
+
+/** Why the engine casts nobody at a production by its name, which its tools refuse; null when they take it. */
+function refusedName(production: Production): string | null {
+  try {
+    assertOwner(productionOwner(production));
+    return null;
+  } catch (error) {
+    if (error instanceof CastError) return error.message;
+    throw error;
+  }
+}
+
+/** Who plays what in a series, a film or a film's scene, whose shots have the film's roles too: CastRead. Null at a channel, which has no cast. */
 export async function castRead(root: string, asked: CastingLevel, { hashOf, ceilings, signal, person }: CastOptions): Promise<CastRead | null> {
   const production = productionAt(root, asked);
   if (!production) return null;
   const reading = new HeldReading(ceilings, signal, person);
-  const own = castingOwners(production)[0]!;
-  const level = await reading.level(levelOf(root, own), folderOf(root, own));
-  const answer: CastRead = { at: level.at, path: CAST_MANIFEST, exists: true, roles: [], problems: reading.problems, limits: reading.limits };
+  const refused = refusedName(production);
+  if (refused !== null) {
+    const owner = productionOwner(production);
+    const level = await reading.level(levelOf(root, owner), folderOf(root, owner));
+    reading.beside(level.problem("name", CAST_MANIFEST, `nobody can be cast here: ${refused}`));
+    return { at: level.at, path: CAST_MANIFEST, exists: (await level.look([CAST_MANIFEST])).is !== "missing", revision: null, roles: [], problems: reading.problems, limits: reading.limits };
+  }
+  const casts = new Map<Production, { level: HeldLevel; file: CastFile; roles: CastRole[] | null }>();
+  for (const one of castsAsked(root, production)) {
+    const owner = productionOwner(one);
+    const level = await reading.level(levelOf(root, owner), folderOf(root, owner));
+    const file = await castFile(level);
+    if (file.problem) reading.beside(file.problem);
+    // What a cast that cannot be read gives is not known, and so neither is what of the one above it is hidden.
+    const roles = file.stored.cast?.roles ?? (file.stored.exists ? null : []);
+    casts.set(one, { level, file, roles });
+    if (roles === null) break;
+  }
+  const { level, file: { stored: { exists, revision } } } = casts.get(production)!;
+  const answer: CastRead = { at: level.at, path: CAST_MANIFEST, exists, revision, roles: [], problems: reading.problems, limits: reading.limits };
 
-  const look = await level.look([CAST_MANIFEST]);
-  if (look.is === "missing") return { ...answer, exists: false };
-  if (look.is !== "file") {
-    reading.beside(look.is === "folder" ? level.problem("not-regular", CAST_MANIFEST, `${CAST_MANIFEST} is a folder, where a file should be`) : level.problemOf(CAST_MANIFEST, look));
-    return answer;
-  }
-  const text = await level.text([CAST_MANIFEST], look);
-  if ("problem" in text) {
-    reading.beside(level.problem(text.problem, CAST_MANIFEST, text.message));
-    return answer;
-  }
-  const said = await reading.record({ kind: "cast", id: "", text: text.text }, { at: level.at, path: CAST_MANIFEST });
-  if (!("kind" in said)) {
-    reading.beside(said);
-    return answer;
-  }
-  if (said.kind !== "cast") throw new Error("a cast was asked for, and a character was read");
-  if (said.written > RECORD_WRITTEN_MOST) {
-    reading.beside(level.problem("too-large", CAST_MANIFEST, `${CAST_MANIFEST} says more, written out, than a record may`));
-    return answer;
-  }
-  const { cast, problems } = said;
-  if (!cast) {
-    reading.beside(level.problem("invalid", CAST_MANIFEST, `the cast cannot be read: ${problems.map((p) => `${p.path} ${p.message}`).slice(0, 4).join("; ")}`));
-    return answer;
-  }
-
-  const casting = new Casting(root, production, reading, hashOf);
-  for (const role of level.first("roles", cast.roles, CAST_MANIFEST)) {
+  const casting = new Casting(root, reading, hashOf);
+  const seen = rolesSeen([...casts.keys()], (one) => casts.get(one)!.roles?.map((role) => ({ role })) ?? null);
+  for (const [index, { role, castIn }] of seen.entries()) {
     await reading.breathe();
-    const member = await casting.member(role);
-    if (!reading.room({ at: level.at, path: CAST_MANIFEST }, member)) break;
+    const at = { at: casts.get(castIn)!.level.at, path: CAST_MANIFEST };
+    if (index === reading.ceilings.roles) {
+      reading.reached("roles", at, seen.length - index);
+      break;
+    }
+    const member = await casting.member(role, castIn, at.at);
+    if (!reading.room(at, member)) break;
     answer.roles.push(member);
   }
   return answer;
+}
+
+/** What a change of a cast stands on was not read: the cast itself, a character it names, or a level that is a link. Nothing was written. */
+export class CastNotRead extends Error {
+  constructor(readonly problem: ReadProblem, soWhat = "") {
+    super(`${problem.message}${soWhat}. The cast was not changed`);
+    this.name = "CastNotRead";
+  }
+}
+
+/** A cast is not at the state a change of it was asked against; `current`, the one it is at. Nothing was written. */
+export class CastMoved extends Error {
+  /** `scene`: whose cast it is, when that is a film's scene, which shows its film's roles with none of its own. */
+  constructor(readonly current: string | null, scene: string | null = null) {
+    super(current === null ? `${scene === null ? "There is no cast.yaml here now" : `${scene} has no cast of its own, and the revision sent may be the film's`}: read the cast again and repeat the change` : "The cast changed since it was read: read it again and repeat the change");
+    this.name = "CastMoved";
+  }
+}
+
+/** The text of a cast, written out apart from this process's other work. */
+async function textApart(cast: CastManifest, options: Parameters<typeof writeOut>[1]): Promise<string | null> {
+  try {
+    return await writeOut(cast, options);
+  } catch (error) {
+    if (!(error instanceof RecordNotRead) || error.why === "failed") throw error;
+    if (error.why === "time" || error.why === "memory") throw new CastError("the cast was not written: its metadata takes too long, or too much memory, to be written out. Make it plainer by hand", "too-large");
+    throw new CastError("the cast was not written: the engine was busy with other records, and its turn did not come in time. Try again", "FILE_BUSY");
+  }
+}
+
+/** The role that a level has of the cast above its own, a scene of its film's; null where there is none, and `unread` where that cast was not. Of one that is `isDamaged` nothing is to be copied. */
+async function roleAbove(root: string, production: Production, reading: HeldReading, role: string): Promise<{ role: CastRole; castIn: Production; isDamaged: boolean } | { unread: ReadProblem } | null> {
+  for (const castIn of castsAsked(root, production).slice(1)) {
+    const owner = productionOwner(castIn);
+    const { stored, problem } = await castFile(await reading.level(levelOf(root, owner), folderOf(root, owner)));
+    if (problem && !stored.cast) return { unread: problem };
+    const found = stored.cast?.roles.find((one) => one.role === role);
+    if (found) return { role: found, castIn, isDamaged: problem !== null };
+  }
+  return null;
+}
+
+/** Why a role a level shows is not its to take out, when it is of the cast above and not of its own, or may be: said also to one that names no revision, for a level with no cast.yaml has none. Null otherwise. */
+export async function castAbove(root: string, asked: CastingLevel, role: string, { ceilings, signal, person }: ReadOptions): Promise<CastError | null> {
+  const production = productionAt(root, asked);
+  if (!production || refusedName(production) !== null) return null;
+  const reading = new HeldReading(ceilings, signal, person);
+  const owner = productionOwner(production);
+  const { stored } = await castFile(await reading.level(levelOf(root, owner), folderOf(root, owner)));
+  if (stored.exists && (!stored.cast || stored.cast.roles.some((one) => one.role === role))) return null;
+  const above = await roleAbove(root, production, reading, role);
+  if (above && "unread" in above) return new CastError(`${productionLabel(production)} has no role "${role}" of its own, and whether the film casts it is not known: ${above.unread.message}`, "no-role");
+  return above && new CastError(`"${role}" is not cast by ${productionLabel(production)}: it is of the film's cast (${productionLabel(above.castIn)}). Take it out of the whole film there, or give it to another character for this scene alone`, "no-role");
+}
+
+/** What a person asks of a role: to give it, or, with no `give`, to take it out. */
+export interface RoleAsked { role: string; expectedRevision: string | null; give?: Omit<CastRoleInput, "role"> }
+
+/**
+ * Give a role of a cast, or take it out, for a person: what the agent's tool
+ * does, by the same functions, on what was read here (`recast`, `withoutRole`,
+ * `writeCast`). Null at a channel. Throws CastNotRead, CastMoved, and a CastError
+ * for what the cast or a character has not, or as it is not written.
+ */
+export async function changeRole(root: string, asked: CastingLevel, { role, expectedRevision, give }: RoleAsked, by: CastBy, { hashOf, ceilings, signal, person }: CastOptions): Promise<CastRoleChanged | null> {
+  const production = productionAt(root, asked);
+  if (!production) return null;
+  const reading = new HeldReading(ceilings, signal, person);
+  const own = productionOwner(production);
+  const level = await reading.level(levelOf(root, own), folderOf(root, own));
+  const refused = refusedName(production);
+  if (refused !== null) throw new CastNotRead(level.problem("name", CAST_MANIFEST, `nobody can be cast here: ${refused}`));
+
+  const { stored, problem, written = 0 } = await castFile(level, true);
+  if (problem && stored.revision === null) throw new CastNotRead(problem);
+  const scene = castsAsked(root, production).length > 1 ? productionLabel(production) : null;
+  if (stored.revision !== expectedRevision) throw new CastMoved(stored.revision, scene);
+  if (problem && problem.code !== "invalid") throw new CastNotRead(problem);
+
+  const casting = new Casting(root, reading, hashOf);
+  let next: { cast: CastManifest; role: CastRole | null };
+  if (give) {
+    // Another owner's character is the agent's to bring in: a person's may keep the one the role has.
+    const isSeen = !give.character.includes("/") || castingOwners(production).some((owner) => give.character.startsWith(`${ownerLabel(owner)}/`) && !give.character.slice(ownerLabel(owner).length + 1).includes("/"));
+    const ownRole = stored.cast?.roles.find((one) => one.role === role);
+    const above = ownRole ? null : await roleAbove(root, production, reading, role);
+    const known = above && "role" in above ? above.role : null;
+    if (!isSeen && above && "unread" in above) {
+      usable(production, stored); // its own first: that is known, and is what there is to mend
+      throw new CastNotRead(above.unread, `, so whether the film's "${role}" holds ${give.character} is not known`);
+    }
+    if (!isSeen && (ownRole ?? known)?.character !== give.character) {
+      throw new CastError(`the role "${role}" does not hold ${give.character}, which is another owner's: name a character of this level, or of the one above it, by its id alone. Another owner's is kept by the role that has it, and the agent can cast one`, "other-owner");
+    }
+    const found = await casting.find(give.character, production);
+    if ("unread" in found) throw new CastNotRead(found.unread);
+    next = recast(production, stored, { ...give, role }, found, above && "role" in above && !above.isDamaged ? above.role : null);
+  } else next = { cast: withoutRole(production, stored, role), role: null };
+
+  let revision: string;
+  try {
+    revision = await writeCast(root, production, stored, next.cast, by, { throughLinks: false, textOf: (cast) => textApart(cast, { length: written, waitMs: reading.ceilings.waiting, signal }) });
+  } catch (error) {
+    if (!(error instanceof CastNotWritten)) throw error;
+    if (error.refusal.outcome === "stale") throw new CastMoved(error.refusal.stale.currentRevision, scene);
+    if (error.refusal.outcome === "link") throw new CastNotRead(level.problem("link", CAST_MANIFEST, `${CAST_MANIFEST} is a symbolic link: nothing is cast through one`));
+    throw error;
+  }
+  return { at: level.at, path: CAST_MANIFEST, revision, role: next.role && await casting.member(next.role, production, level.at) };
 }
 
 /** One reading of the characters a cast names: each record, and each release, once. */
@@ -368,7 +506,7 @@ class Casting {
   private readonly read = new Map<string, Promise<Read | null | CastError>>();
   private readonly files = new Map<string, Promise<FilesRead>>();
 
-  constructor(private readonly root: string, private readonly production: Production, private readonly reading: HeldReading, private readonly hashOf: CastOptions["hashOf"]) {}
+  constructor(private readonly root: string, private readonly reading: HeldReading, private readonly hashOf: CastOptions["hashOf"]) {}
 
   private once<T>(map: Map<string, Promise<T>>, key: string, make: () => Promise<T>): Promise<T> {
     let made = map.get(key);
@@ -391,20 +529,31 @@ class Casting {
     });
   }
 
-  async member(role: ResolvedRole["role"]): Promise<CastMember> {
-    const { owners, id } = ownersAsked(this.production, role.character);
+  /** The character a cast of `production` means by a name; `unread`, when one that may be it was not read: which is meant is then not known. */
+  async find(ref: string, production: Production): Promise<FoundCharacter | { missing: string } | { unread: ReadProblem }> {
+    const { owners, id } = ownersAsked(production, ref);
     const read = new Map<string, Read | null | CastError>();
     for (const owner of owners) read.set(owner.join("/"), await this.character(owner, id));
 
-    // The first that was not read, when the search came to it: which character is meant is then not known.
+    // The first that was not read, when the search came to it.
     const unread: { problem: ReadProblem | null } = { problem: null };
-    const found = findCharacterBy(this.production, role.character, (owner) => {
+    const found = findCharacterBy(production, ref, (owner) => {
       const one = read.get(owner.join("/"));
       if (one instanceof CastError) throw one;
       if (one?.state === "not-read") unread.problem ??= one.problem;
       return one && one.state !== "not-read" ? one.stored : { manifest: null, exists: false, dir: "", problems: [] };
     });
-    if (unread.problem) return this.said(judgeRole(role, { missing: "" }), null, unread.problem.code === "link" ? `${unread.problem.message}. ${FOLLOWED}` : unread.problem.message);
+    return unread.problem ? { unread: unread.problem } : found;
+  }
+
+  /** A role of the cast of `production`, which is at `castAt`. */
+  async member(role: CastRole, production: Production, castAt: Level): Promise<CastMember> {
+    return { ...await this.judged(role, production), castAt };
+  }
+
+  private async judged(role: CastRole, production: Production): Promise<Omit<CastMember, "castAt">> {
+    const found = await this.find(role.character, production);
+    if ("unread" in found) return this.said(judgeRole(role, { missing: "" }), null, found.unread.code === "link" ? `${found.unread.message}. ${FOLLOWED}` : found.unread.message);
 
     const judged = judgeRole(role, found);
     if ("missing" in found) return this.said(judged, null);
@@ -419,7 +568,7 @@ class Casting {
     return this.said(judgeRole(role, found, () => files.state), { level, found });
   }
 
-  private said(judged: ResolvedRole, at: { level: HeldLevel; found: FoundCharacter } | null, notChecked?: string): CastMember {
+  private said(judged: ResolvedRole, at: { level: HeldLevel; found: FoundCharacter } | null, notChecked?: string): Omit<CastMember, "castAt"> {
     const { role, form, release } = judged;
     const names = release ? namesOf(release.path) : null;
     const folder = at ? `${CHARACTERS_DIR}/${at.found.manifest.id}` : "";

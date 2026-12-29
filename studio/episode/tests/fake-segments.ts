@@ -48,6 +48,8 @@ export function fakeSegments(before: (drawn: Drawn) => unknown = () => undefined
       draw: async ({ segments, onProgress }: any) => {
         const files = [];
         for (const index of segments) {
+          // As the composer answers of one that is not there.
+          if (!Number.isInteger(index) || index < 0 || index * segmentFrames >= timeline.durationInFrames) throw new Error(`there is no segment ${index}`);
           const from = index * segmentFrames;
           const shown = Array.from({ length: Math.min(segmentFrames, timeline.durationInFrames - from) }, (_, i) => shownAt(timeline, from + i));
           const one = { segmentFrames, from, frames: shown.length, kits: options.kits, cacheDir: options.cacheDir };

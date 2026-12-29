@@ -4,6 +4,8 @@
  * Auto-generated — do not edit directly.
  */
 
+import type { Decider } from "./people.js";
+
 export interface UnitRef {
   channel: string;
   series: string;
@@ -80,6 +82,8 @@ export interface TakeSummary {
 export type ReviewReasonCode = "no-operator-key" | "unsigned" | "bad-signature" | "other-episode" | "superseded" | "type-mismatch" | "stage-changed" | "names-nothing" | "files-changed" | "reviewer" | "journal-unreadable";
 
 export interface StageReview {
+  /** Whose the decision is: only in a channel that several people decide in (ADR-0127). */
+  who?: Decider;
   /** `unreviewed`: nobody asked and nobody decided. `changed`: the files are no longer the ones the decision was made on. `invalid`: the decision on record does not hold for another reason. `unverifiable`: the reader holds no operator key. */
   state: "unreviewed" | "requested" | "approved" | "rejected" | "changed" | "invalid" | "unverifiable";
   /** What a decision made now is about, sent back with it; its attempt is 0 when no claim made the files. Absent when a file cannot be read. */
@@ -94,12 +98,20 @@ export interface StageReview {
   at?: string;
   origin?: "human" | "agent" | "policy";
   note?: string;
-  /** Why it is `changed`, `invalid` or `unverifiable`, a sentence to show. */
+  /** Why it is `changed`, `invalid` or `unverifiable`, or whose a rejection is that holds with nothing to show it is a person's of the channel: a sentence to show. */
   reason?: string;
   reasonCode?: ReviewReasonCode;
   /** The engine's own words of why, alone: `reason` without what it is said of. Absent when there is no more to say than the code does. */
   detail?: string;
 }
+
+export type StageAcceptance = {
+    by: "nobody" | "person" | "agent" | "files" | "unknown";
+  } | {
+    by: "rule";
+    /** Its name: the series rules' `<id>@<version>`, or `render-audit`. */
+    rule: string;
+  };
 
 export interface StageStatusReport {
   stageId: string;
@@ -128,6 +140,7 @@ export interface StageStatusReport {
   budgetRefusal?: BudgetRefusal;
   /** The stage declares `autopilot: false`: a person has to take it. */
   attended?: true;
+  acceptance: StageAcceptance;
   claimKind?: ClaimKind;
   /** What a review of the stage is about now (#215), on a stage in `awaiting_review` whose take's files can all be read; absent otherwise. */
   reviewOf?: ReviewOf;
@@ -203,6 +216,8 @@ export interface CandidateReport {
 }
 
 export interface SelectedTake {
+  /** Whose the selection is: only in a channel that several people decide in (ADR-0127). */
+  who?: Decider;
   attemptNumber: number;
   origin: "human" | "agent" | "policy";
   locked: boolean;

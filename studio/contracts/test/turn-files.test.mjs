@@ -1398,3 +1398,13 @@ test("a placed file the agent rewrites as the turn reads it back is said as the 
   await end();
   assert.deepEqual((await lines()).map(({ data }) => [data.origin, data.revision]), [["human", revisionOf("the tool's")], ["agent", revisionOf("the agent's")]]);
 });
+
+test("a turn whose mark cannot be read, nor looked at, is taken to live: nobody says it in its owner's place", async (t) => {
+  const { root, begin } = await library(t);
+  const { lease } = await begin("turn_1");
+  lease.letGo();
+  const mark = path.join(root, ".locks", "turns", "turn_1.lock");
+  await fsp.rm(mark, { force: true });
+  await fsp.symlink(mark, mark); // to itself
+  assert.deepEqual(await turnsLeft(root, EPISODE), { living: ["turn_1"], dead: [] });
+});

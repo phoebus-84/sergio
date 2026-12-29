@@ -107,20 +107,22 @@ async function run(runner: Runner, args: string[], what: string): Promise<string
   return result.stderr;
 }
 
-/**
- * A piece of the render, made once: the file named by the job's arguments and
- * the state of the files it reads. Returns the file and whether it was there.
- */
-async function piece(
-  runner: Runner, job: Job, encoding: string[], extension: string, media: ReadonlyMap<string, { identity: string }>, what: string,
-): Promise<{ file: string; reused: boolean }> {
+/** The file a piece is, or will be: named by the job's arguments and the state of the files it reads. */
+async function pieceFile(runner: Runner, job: Job, encoding: string[], extension: string, media: ReadonlyMap<string, { identity: string }>): Promise<string> {
   const states = await Promise.all([...new Set(job.files)].sort().map(async (file) => {
     // A piece is named by what made it: its name is its state, and its date moves each time it is used again.
     if (path.dirname(file) === runner.pieces) return [path.basename(file)];
     return [file, media.get(file)?.identity ?? await fileIdentity(file)];
   }));
   const key = createHash("sha256").update(JSON.stringify([job.args, encoding, states])).digest("hex").slice(0, 32);
-  const file = path.join(runner.pieces, `${key}${extension}`);
+  return path.join(runner.pieces, `${key}${extension}`);
+}
+
+/** A piece of the render, made once. Returns the file and whether it was there. */
+async function piece(
+  runner: Runner, job: Job, encoding: string[], extension: string, media: ReadonlyMap<string, { identity: string }>, what: string,
+): Promise<{ file: string; reused: boolean }> {
+  const file = await pieceFile(runner, job, encoding, extension, media);
   runner.used.add(path.basename(file));
   if (await exists(file)) {
     const now = new Date();
@@ -128,7 +130,7 @@ async function piece(
     return { file, reused: true };
   }
   // Written beside its name and moved into it: a render that stops halfway leaves no piece that looks whole.
-  const partial = path.join(runner.pieces, `${key}.partial${extension}`);
+  const partial = path.join(runner.pieces, `${path.basename(file, extension)}.partial${extension}`);
   try {
     // What the job names is a caller's file, or a piece made here: each is opened alone. Its key is the job's own.
     await run(runner, [...openedAlone(job.args, job.files), ...encoding, partial], what);
@@ -157,6 +159,83 @@ async function removeStale(pieces: string, used: ReadonlySet<string>): Promise<v
 
 const report = (loudness: { integrated: number | null; truePeak: number | null; range: number | null }): LoudnessReport =>
   ({ integrated: loudness.integrated, truePeak: loudness.truePeak, range: loudness.range });
+
+/** How the sound is encoded for the file delivered. */
+const soundEncoding = (quality: "preview" | "final"): string[] => ["-c:a", "aac", "-b:a", quality === "preview" ? "128k" : "256k"];
+
+/** Masters a final render makes at most to bring the encoded peaks under the ceiling: the first, and three more. */
+const PEAK_TRIES = 4;
+/** How far under the ceiling the limiter first aims, dB: the encoder adds about as much. */
+const ENCODE_HEADROOM = 0.5;
+/** The lowest FFmpeg's limiter can aim, dB: it takes no limit under 0.0625. */
+const LOWEST_AIM = -24;
+/** How far from its target a level may be, LU: an audit allows one, and reads it with its own rounding. */
+const LEVEL_WITHIN = 0.9;
+
+const amplitude = (db: number): string => n(Math.pow(10, db / 20));
+/**
+ * Holds peaks between the samples too: at four times the rate they are samples.
+ * `latency`: FFmpeg's looks ahead by its attack, and unless it is told to make
+ * up for it the sound comes that much after the picture, its end cut off.
+ */
+const limiter = (ceiling: number): string[] => ["aresample=192000", `alimiter=limit=${amplitude(ceiling)}:level=disabled:attack=5:release=80:latency=1`, `aresample=${SAMPLE_RATE}`];
+/** Holds sample peaks alone, at the ceiling itself: the least that is taken from a mix that needs a limiter. */
+const lightLimiter = (ceiling: number): string[] => [`alimiter=limit=${amplitude(ceiling)}:level=disabled:attack=5:release=80:latency=1`, `aresample=${SAMPLE_RATE}`];
+
+export interface MadeMaster {
+  loudness: { integrated: number | null; truePeak: number | null; range: number | null };
+}
+
+/** Why a master is over its ceiling: holding it would have cost the level, or every try was made. Absent: it is not over. */
+export type OverCeiling = "level" | "tries";
+
+/**
+ * The master whose encoding is on its level and under its true-peak ceiling.
+ *
+ * One gain, which keeps the mix's dynamics; a limiter only where the peaks
+ * would pass the ceiling, as measured on the encoding. Where the encoding still
+ * passes it, the limiter aims lower by as much and a little more, a few times.
+ * A limiter takes level with the peaks: never so much that a level that was on
+ * its target is off it. Then the peaks stay as low as the level allows, and
+ * what they are is in the result.
+ */
+export async function holdMaster<T extends MadeMaster>(
+  target: { integrated: number; truePeak: number }, mix: { gainDb: number; truePeak: number | null }, tries: number,
+  make: (filters: string[]) => Promise<T>, say: (detail: string) => void = () => undefined,
+): Promise<T & { limited: boolean; over?: OverCeiling }> {
+  const gain = `volume=${n(mix.gainDb)}dB`;
+  const over = (made: T): number => (made.loudness.truePeak ?? Number.NEGATIVE_INFINITY) - target.truePeak;
+  const off = (made: T): number => (made.loudness.integrated === null ? Number.POSITIVE_INFINITY : Math.abs(made.loudness.integrated - target.integrated));
+  const limited = mix.truePeak !== null && mix.truePeak + mix.gainDb > target.truePeak;
+  const taken = <M extends T & { limited: boolean }>(made: M, why: OverCeiling) => (over(made) > 0 ? { ...made, over: why } : made);
+  let aim = target.truePeak - ENCODE_HEADROOM;
+  let best = { ...await make([gain, ...(limited ? limiter(aim) : [])]), limited };
+  if (limited && off(best) > LEVEL_WITHIN) {
+    const light = { ...await make([gain, ...lightLimiter(target.truePeak)]), limited };
+    return taken(off(light) < off(best) ? light : best, "level");
+  }
+  let last = best;
+  for (let made = 1; made < tries && over(last) > 0; made++) {
+    aim = Math.max(LOWEST_AIM, (last.limited ? aim : target.truePeak) - over(last) - 0.2);
+    say(`the encoded sound peaks at ${last.loudness.truePeak} dBTP, over ${target.truePeak}: limited lower`);
+    last = { ...await make([gain, ...limiter(aim)]), limited: true };
+    if (off(last) > LEVEL_WITHIN) return taken(best, "level");
+    if (over(last) < over(best)) best = last;
+  }
+  return taken(best, "tries");
+}
+
+/** What to say of a file delivered over its ceiling. */
+function overCeiling(target: { integrated: number; truePeak: number }, truePeak: number | null, why: OverCeiling, quality: "preview" | "final"): CutProblem {
+  const because = why === "level"
+    ? `the level asked, ${target.integrated} LUFS, does not let it hold. Tame the mix's peaks, or lower the loudness`
+    : quality === "preview" ? "a preview is not made again to hold it, a final render is"
+    : `limited lower ${PEAK_TRIES - 1} times, the encoded sound still passed it. Tame the mix's peaks, or lower the ceiling`;
+  return {
+    code: "true-peak-over", path: "$.master.loudness.truePeak", severity: "warning",
+    message: `the true peak of the file delivered is ${truePeak} dBTP, over the ceiling of ${target.truePeak} dBTP: ${because}`,
+  };
+}
 
 /**
  * Render a cut to an H.264/AAC MP4.
@@ -194,7 +273,7 @@ export async function renderCut(cut: Cut, options: RenderCutOptions): Promise<Re
   const size = renderSize(cut, quality);
   const resolveFile = options.resolveFile ?? ((file: string) => file);
 
-  const pieces = path.join(options.workDir, "pieces");
+  const pieces = options.piecesDir ?? path.join(options.workDir, "pieces");
   const scratch = path.join(options.workDir, "scratch");
   await mkdir(pieces, { recursive: true });
   await mkdir(scratch, { recursive: true });
@@ -262,6 +341,7 @@ export async function renderCut(cut: Cut, options: RenderCutOptions): Promise<Re
 
   // ── Mix and master ─────────────────────────────────────────────────────
   let mixFile: string | null = null;
+  let soundFile: string | null = null;
   let loudness: RenderCutResult["loudness"] = null;
   if (stems.length > 0) {
     progress({ phase: "mix", done: 0, total: 1 });
@@ -271,25 +351,37 @@ export async function renderCut(cut: Cut, options: RenderCutOptions): Promise<Re
     progress({ phase: "master", done: 0, total: 1 });
     const target = cut.master?.loudness ?? null;
     const before = await measureLoudness(premix.file, tools);
-    let gainDb = 0;
-    let limited = false;
-    const filters: string[] = [];
+    const masterJob = (filters: string[]): Job => ({ args: ["-i", premix.file, ...(filters.length > 0 ? ["-af", filters.join(",")] : [])], files: [premix.file] });
+    const masterFormat = ["-c:a", "pcm_s24le", "-ar", String(SAMPLE_RATE), "-ac", "2", "-rf64", "auto"];
+    const master = (filters: string[]) => piece(runner, masterJob(filters), masterFormat, ".wav", new Map(), "the master");
+    const encodeJob = (wav: string): Job => ({ args: ["-i", wav], files: [wav] });
+    const encode = (wav: string) => piece(runner, encodeJob(wav), soundEncoding(quality), ".m4a", new Map(), "the master's encoding");
     if (target && before.integrated !== null) {
-      gainDb = Math.round((target.integrated - before.integrated) * 100) / 100;
-      filters.push(`volume=${n(gainDb)}dB`);
-      // A static gain keeps the mix's dynamics. Only what would pass the ceiling is held back.
-      if (before.truePeak !== null && before.truePeak + gainDb > target.truePeak) {
-        limited = true;
-        filters.push(`alimiter=limit=${n(Math.pow(10, target.truePeak / 20))}:level=disabled:attack=5:release=80`, `aresample=${SAMPLE_RATE}`);
+      const gainDb = Math.round((target.integrated - before.integrated) * 100) / 100;
+      const tried = new Set<string>();
+      try {
+        const held = await holdMaster(target, { gainDb, truePeak: before.truePeak }, quality === "final" ? PEAK_TRIES : 1, async (filters) => {
+          const wav = await pieceFile(runner, masterJob(filters), masterFormat, ".wav", new Map());
+          tried.add(wav);
+          // A try an earlier render encoded is measured again, and its master is not needed for that.
+          if (!(await exists(await pieceFile(runner, encodeJob(wav), soundEncoding(quality), ".m4a", new Map())))) await master(filters);
+          const encoded = (await encode(wav)).file;
+          // What a viewer gets: the encoder moves the peaks.
+          return { filters, encoded, loudness: await measureLoudness(encoded, tools) };
+        }, (detail) => progress({ phase: "master", done: 0, total: 1, detail }));
+        mixFile = (await master(held.filters)).file;
+        soundFile = held.encoded;
+        loudness = { target, before: report(before), after: report(held.loudness), gainDb, limited: held.limited, ...(held.over ? { over: held.over } : {}) };
+        if (held.over) problems.push(overCeiling(target, held.loudness.truePeak, held.over, quality));
+      } finally {
+        // The masters not taken are as large as the film is long, about 1 GB an hour, and nothing reads them again: their encodings are kept.
+        for (const wav of tried) if (wav !== mixFile) await rm(wav, { force: true });
       }
+    } else {
+      mixFile = (await master([])).file;
+      soundFile = (await encode(mixFile)).file;
+      loudness = { target, before: report(before), after: report(before), gainDb: 0, limited: false };
     }
-    const mastered = await piece(
-      runner, { args: ["-i", premix.file, ...(filters.length > 0 ? ["-af", filters.join(",")] : [])], files: [premix.file] },
-      ["-c:a", "pcm_s24le", "-ar", String(SAMPLE_RATE), "-ac", "2", "-rf64", "auto"], ".wav", new Map(), "the master",
-    );
-    mixFile = mastered.file;
-    const after = filters.length > 0 ? await measureLoudness(mixFile, tools) : before;
-    loudness = { target, before: report(before), after: report(after), gainDb, limited };
     progress({ phase: "master", done: 1, total: 1 });
   }
 
@@ -299,7 +391,7 @@ export async function renderCut(cut: Cut, options: RenderCutOptions): Promise<Re
   await writeFile(list, concatList(chunks));
   const partial = `${options.output}.partial.mp4`;
   const muxArgs = ["-f", "concat", "-safe", "0", "-i", list];
-  if (mixFile) muxArgs.push("-i", mixFile, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", quality === "preview" ? "128k" : "256k");
+  if (soundFile) muxArgs.push("-i", soundFile, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "copy");
   else muxArgs.push("-map", "0:v:0", "-c:v", "copy", "-an");
   muxArgs.push("-movflags", "+faststart", partial);
   try {

@@ -37,12 +37,14 @@ import {
 import {
   LIBRARY_LEDGER_REF, RENTED_MACHINE_CAPABILITY, resolveLibraryBudget, toMicros, withSpend,
 } from "@studio/contracts/src/budget.mjs";
+import { markCache, requireMarkable } from "@studio/contracts/src/cache-mark.mjs";
 import {
   DEFAULT_REPO_ROOT, LOCAL as LOCAL_HOST, localGit, prepareRentedEngine, remotionRecipe, rentedTarget, sharedRenderer,
   type PreparedEngine, type SharedRendererOptions, type SharedRenderResult,
 } from "@av/render-worker";
 import { decideEditTimeline, EDIT_TIMELINE_PATH, renderCacheOf, renderEpisode, requireSheetReview, type EpisodeRender, type EpisodeRenderOptions } from "@studio/episode";
 import type { SpecHold } from "@studio/runtime/spec-hold";
+import { needsFfmpeg } from "./media-programs.js";
 import { heldBySpec } from "./spec-hold.js";
 import { studioEnvironment } from "./config.js";
 import { rentDeps } from "./machines.js";
@@ -523,6 +525,16 @@ export async function renderOnRented(request: RentedRenderRequest, machines: Mac
     else buildable.push(job);
   }
   const { ready, refused } = preflightEpisodes(buildable, request.profile ? { profile: request.profile } : {});
+  // What an earlier version kept of a render is taken away before a machine is paid for, not on it. An estimate takes nothing, and is refused for the same folders.
+  for (const job of [...ready]) {
+    try {
+      await (request.estimateOnly ? requireMarkable(job.dir) : markCache(request.libraryRoot, job.dir));
+    } catch (e) {
+      const code = codeOf(e);
+      ready.splice(ready.indexOf(job), 1);
+      refused.push({ ref: job.ref, dir: job.dir, error: messageOf(e), ...(typeof code === "string" ? { code } : {}) });
+    }
+  }
   refusedOutcomes.push(...refused.map((r) => ({ ref: r.ref, ok: false as const, error: r.error, ...(r.code ? { code: r.code } : {}), refused: true as const })));
   for (const r of refusedOutcomes) log(`${nameOf(r.ref)} is not rendered: ${r.error}`);
   const plan = planRentedRender(request.libraryRoot, machines, request.machine, ready, request.maxMachines !== undefined ? { maxMachines: request.maxMachines } : {});
@@ -531,6 +543,8 @@ export async function renderOnRented(request: RentedRenderRequest, machines: Mac
   // The cap it says is of the machine as it is now: the render is held to it.
   if (request.estimateOnly) noteAsked(request.libraryRoot, plan.groups.map((g) => g.estimate));
   if (request.estimateOnly) return { plan, episodes: refusedOutcomes, machines: [], failed: [], estimateOnly: true };
+  // What comes back is audited here, once the machines are paid for.
+  await needsFfmpeg("a render is checked", { probe: true });
   // Nothing starts without the operator's cap for the whole batch.
   requireApproval(request.libraryRoot, plan.groups.map((g) => g.estimate), request.approvedUsd, ready.length > 1 ? `rendering ${ready.length} episodes` : "this render");
   const approved = request.approvedUsd!;

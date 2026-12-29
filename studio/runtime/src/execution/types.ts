@@ -2,6 +2,7 @@
 // Execution service types
 // ---------------------------------------------------------------------------
 
+import type { Decider } from "@studio/contracts/src/people.mjs";
 import type { BudgetLevel } from "@studio/contracts/src/budget.mjs";
 import type { GateLapseCode } from "@studio/contracts/src/gate-review.mjs";
 import type { SpecHold } from "./spec-hold.js";
@@ -385,8 +386,9 @@ export type StageState =
  *   its review), and a claim runs it again only when asked for a rerun (#235).
  * - `retry-limit`: it failed as many times in a row as its retry limit
  *   allows, and no further attempt is granted (#235).
- * - `operator`: an outcome's alone: what was asked is the operator's to do,
- *   and the caller is not the operator (#210: the rejection of a human gate).
+ * - `operator`: what was asked is the operator's to do, and the caller is not
+ *   the operator (#210: the rejection of a human gate); of a stage too, where
+ *   which take is its own is a person's to say first (ADR-0127).
  * - `changed`: a decision's alone (#215): what it says it is about is not
  *   what is there now; nothing was recorded.
  * - `holder`: a completion's or a release's alone (#216, ADR-0068): the
@@ -411,6 +413,22 @@ export type StageReasonCode =
  * retry of a failed or lapsed attempt, or a rerun of work that completed.
  */
 export type ClaimKind = "first" | "retry" | "rerun";
+
+/**
+ * Who accepts what a stage makes (ADR-0126): said before it runs, while it
+ * waits and after, beside `attended`, which is who may do it.
+ *
+ * - `nobody`: it is done when its work is done.
+ * - `person`: only a decision signed by a person accepts it.
+ * - `agent`: the agent's own approval is enough, and a person's counts too.
+ * - `rule`: a check the engine runs, by its name.
+ * - `files`: the stage follows the unit's files, and no gate is on it.
+ * - `unknown`: the engine cannot say: the manifest asks for a review no
+ *   approval satisfies, or what names the rule cannot be read.
+ */
+export type StageAcceptance =
+  | { by: "nobody" | "person" | "agent" | "files" | "unknown" }
+  | { by: "rule"; rule: string };
 
 /** One stage's place in the episode, as the journal records it. */
 export interface StageStatusReport {
@@ -458,6 +476,8 @@ export interface StageStatusReport {
    * has to take it, whoever asks (#218). Absent otherwise.
    */
   attended?: true;
+  /** Who accepts what it makes, whatever its state (ADR-0126). */
+  acceptance: StageAcceptance;
   /**
    * What a claim of this stage would be if it were taken (#235): `first`,
    * `retry` (it failed, or its claim lapsed) or `rerun` (it completed, waits
@@ -550,6 +570,8 @@ export interface StageReviewReport {
   note?: string;
   /** Why it is `changed`, `invalid` or `unverifiable`: a sentence to show. */
   reason?: string;
+  /** Whose the decision is, in a channel that several people decide in. */
+  who?: Decider;
   /** The same as a code (#398). */
   reasonCode?: ReviewReasonCode;
   /** The engine's own words of it, alone: `reason` without what it is said of. Absent when there is no more to say than the code does. */
@@ -612,6 +634,8 @@ export interface StageTakesReport {
     verified: boolean | null;
     /** True for a completion from before candidates were kept: it cannot be restored. */
     legacy: boolean;
+  /** Whose the selection is, in a channel that several people decide in. */
+  who?: Decider;
   }) | null;
   candidates: CandidateReport[];
   /**
@@ -714,6 +738,13 @@ export interface StageEvidence {
    * null for one that has none, or whose review is a file of its own.
    */
   reviewed?(stageId: string): string[] | null;
+  /**
+   * What accepts a stage as `stages` reads it (ADR-0126), whatever its state
+   * now. Absent, nothing but its files. A stage of `reviewed` is a person's,
+   * or the agent's, by its manifest, once somebody asked for its review or
+   * decided on it: the service says so.
+   */
+  acceptance?(input: { stageId: string; episodeDir: string }): StageAcceptance;
 }
 
 export interface ExecutionServiceOptions {

@@ -603,6 +603,7 @@
       ],
       "description": "A review of a stage was answered (#209): an `approval-granted` or `approval-rejected` record was added to the unit's journal. Said whether or not the stage's state moved: a rejection leaves it `awaiting_review`. The record as written: the gate verifies a person's decision against the operator's key, and the stage's state (`stage.*`) is what it concluded.",
       "properties": {
+          "who": { "$ref": "people.schema.json#/$defs/Decider", "description": "Whose the answer is: only a person's, in a channel that several people decide in (ADR-0127)." },
         "unit": {
           "$ref": "agent-session.schema.json#/$defs/UnitKey"
         },

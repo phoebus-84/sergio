@@ -1,3 +1,4 @@
+import {ffmpegOf, ffprobeOf} from '@av/media-input/programs';
 import {execFile} from 'node:child_process';
 import {copyFile, mkdir, open, readFile, readdir, rename, rm, stat, writeFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
@@ -17,7 +18,7 @@ import {mixSounds, type PlacedSound} from './sound-mix.js';
 import {normalizeLoudness, type LoudnessResult, type LoudnessTarget} from './loudness.js';
 
 const exec = promisify(execFile);
-const ffmpeg = () => process.env.FFMPEG_PATH || 'ffmpeg';
+
 // The OpenGL backend Chrome draws with (Remotion's `gl`). Unset keeps Chrome's
 // own choice; a machine whose default is software can pick its GPU path.
 const glBackends = ['swangle', 'angle', 'egl', 'swiftshader', 'vulkan', 'angle-egl'] as const;
@@ -28,7 +29,6 @@ const chromiumGl = (): (typeof glBackends)[number] | null => {
 // Which Chrome draws: the headless shell by default; on Linux only the full
 // Chrome for Testing reaches a GPU (e.g. WSL's D3D12 through Mesa).
 const chromeMode = () => process.env.AVG_CHROME_MODE?.trim() === 'chrome-for-testing' ? 'chrome-for-testing' as const : 'headless-shell' as const;
-const ffprobe = () => process.env.FFPROBE_PATH || 'ffprobe';
 
 /**
  * FFmpeg that could not start (Windows 0xC0000142, or no memory or process for
@@ -52,7 +52,7 @@ export async function retryStart<T>(start: () => Promise<T>, tries = 3,
   }
 }
 const run = (args: string[], tries = 3): Promise<{stdout: string; stderr: string}> =>
-  retryStart(() => exec(ffmpeg(), ['-hide_banner', '-loglevel', 'error', '-y', ...args], {maxBuffer: 8 * 1024 * 1024}), tries);
+  retryStart(() => exec(ffmpegOf(), ['-hide_banner', '-loglevel', 'error', '-y', ...args], {maxBuffer: 8 * 1024 * 1024}), tries);
 
 type Closable = {close: (options: {silent: boolean}) => Promise<void>};
 /**
@@ -112,7 +112,7 @@ export async function rendererKey(serveUrl: string): Promise<string> {
     // but not the modules that never draw (a loudness or audit fix keeps them).
     codeHashes(serveUrl),
     runtimeCodeHashes(path.dirname(fileURLToPath(import.meta.url))),
-    ffmpegVersionOf(ffmpeg()),
+    ffmpegVersionOf(ffmpegOf()),
   ]);
   return cacheKey({
     cacheVersion: 1, encoding, platform: process.platform, arch: process.arch,
@@ -177,7 +177,7 @@ const joinFields = ['codec_name', 'profile', 'level', 'width', 'height', 'pix_fm
   'color_space', 'color_transfer', 'color_primaries', 'color_range', 'has_b_frames', 'refs', 'extradata_hash'] as const;
 
 async function describeSegment(file: string): Promise<Record<string, unknown>> {
-  const {stdout} = await exec(ffprobe(), ['-v', 'error', '-select_streams', 'v:0', '-count_packets', '-show_data_hash', 'sha256',
+  const {stdout} = await exec(ffprobeOf(), ['-v', 'error', '-select_streams', 'v:0', '-count_packets', '-show_data_hash', 'sha256',
     '-show_entries', `stream=${[...joinFields, 'nb_read_packets'].join(',')}`, '-of', 'json', file], {maxBuffer: 8 * 1024 * 1024});
   const stream = (JSON.parse(stdout) as {streams?: Record<string, unknown>[]}).streams?.[0];
   if (!stream) throw new Error(`${path.basename(file)} has no video stream`);

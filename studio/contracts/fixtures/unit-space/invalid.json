@@ -18,5 +18,9 @@
   {"name": "a rule that keeps none of a file", "definition": "SpaceFreeRequest", "base": 1, "code": "minimum", "patch": [{"op": "replace", "path": "/keepLast", "value": 0}]},
   {"name": "a rule that drops what was replaced today", "definition": "SpaceFreeRequest", "base": 1, "code": "minimum", "patch": [{"op": "replace", "path": "/olderThanDays", "value": 0}]},
   {"name": "a request for the turns' records to go", "definition": "SpaceFreeRequest", "base": 1, "code": "additionalProperties", "patch": [{"op": "add", "path": "/turnRecords", "value": true}]},
+  {"name": "a request for the cited sections alone, which would free nothing", "definition": "SpaceFreeRequest", "base": 0, "code": "required", "patch": [{"op": "add", "path": "/citedSections", "value": true}]},
+  {"name": "sections freed that say not which were kept", "definition": "SpaceFreed", "base": 2, "code": "required", "patch": [{"op": "remove", "path": "/sections/kept"}]},
+  {"name": "a section kept for no reason there is", "definition": "SpaceFreed", "base": 2, "code": "enum", "patch": [{"op": "replace", "path": "/sections/kept/each/0/why", "value": "luck"}]},
+  {"name": "a rule that says not whether the cited ones go", "definition": "SpaceFreed", "base": 2, "code": "required", "patch": [{"op": "remove", "path": "/rule/citedSections"}]},
   {"name": "a refusal for a reason there is not", "definition": "SpaceRefusal", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/error", "value": "NO"}]}
 ]

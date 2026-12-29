@@ -4,48 +4,42 @@
 // A film's units are reached by every route an episode is — files, journal,
 // stages, budget, reviews — as /api/channels/<film>/series/<scene>/episodes/
 // <shot>, with `_` for the level itself. What is here is what only a film
-// has: the film as a tree in running order, and its cuts (its footage log,
-// which an episode has too, is in footage.ts) — read, written by a person, assembled, shown at a frame and rendered.
+// has: the film as a tree in running order, its units' manifests and who
+// decides on them. Its footage log and its units' cuts, which an episode has
+// too, are in footage.ts and cuts.ts; the cuts' routes are registered here.
 //
 // The work itself is @studio/film's, the same code the agent's tools and the
-// render stage call. The gateway carries the request there (ADR-0027); it
-// keeps the renders it started so that a second request does not start the
-// same one twice, and so that a person can stop one.
+// render stage call. The gateway carries the request there (ADR-0027).
 // ---------------------------------------------------------------------------
 
-import { EngineFolderRefused } from "@studio/contracts/src/engine-folder.mjs";
 import { unitTitle } from "@studio/contracts/src/unit-title.mjs";
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { Document, parseDocument } from "yaml";
 import { DEFAULT_FILM_PIPELINES, defaultPipeline, pipelineOf } from "@studio/runtime";
 import { libraryUrlPath } from "@studio/contracts/src/library-url.mjs";
 import { FILM_FORMATS, approachInForce, validateFilmFormat } from "@studio/contracts/src/film.mjs";
-import type { CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
-import { validateFilmCut } from "@studio/contracts/src/film-cut.mjs";
-import type { CutAnswer, CutAssemble, CutAssembled, CutCheck, CutRenderStarted, CutStepBack, RenderStopping } from "@studio/contracts/bindings/ts/film-cut.ts";
 import {
-  FilmError, acceptOutsideCut, assembleCut, assertSlug, checkUnitCut, existingUnitDir, cutHistory, cutStatus, editCut, filmTree, levelOf, listEffects, listFilms,
-  nextSteps, readCut, readManifest, readRenderLease, redoCut, renderUnit, revisionOf, undoCut, renderUnitFrame, changeManifest, ManifestConflict, unitKey, unitLabel, unitOf, writeCut,
+  assertSlug, existingUnitDir, filmTree, levelOf, listEffects, listFilms,
+  nextSteps, readManifest, changeManifest, ManifestConflict, unitKey, unitOf,
   filmUnit,
-  journalCutChange, type CutChangeKind, type CutLine,
-  type CreateFilmInput, type CreateSceneInput, type CreateShotInput, type CutOp, type FilmTree, type SceneNode, type ShotNode, type UnitNode, type UnitRef, type UnitRender,
+  type CreateFilmInput, type CreateSceneInput, type CreateShotInput, type FilmTree, type SceneNode, type ShotNode, type UnitNode, type UnitRef,
 } from "@studio/film";
 import { EventBus, createEvent } from "../events/bus.js";
-import type { FilmCreated, FilmSummary, FilmTree as FilmTreeAnswer, RenderInProgress, SceneCreated, ShotCreated, UnitManifest, UnitManifestAnswer, UnitManifestChange } from "../contracts/types.js";
+import type { FilmCreated, FilmSummary, FilmTree as FilmTreeAnswer, SceneCreated, ShotCreated, UnitManifest, UnitManifestAnswer, UnitManifestChange } from "../contracts/types.js";
 import { validateFilmUnits } from "@studio/contracts/src/film-units.mjs";
-import { StyleError, findStyle } from "@studio/style";
+import { findStyle } from "@studio/style";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
-import { byOf, journalEdit, originOf } from "../journal/edits.js";
+import { journalEdit, originOf } from "../journal/edits.js";
 import { makeFilm, makeScene, makeShot } from "../workspace/create-film-units.js";
-import { MadeUnfinished, MakingNotKnown, UnitCreationError } from "../workspace/create-units.js";
 import { applyToMade, pinned } from "../workspace/made-style.js";
-import { withoutLibraryPlace, refuse, refuseCarried } from "../errors/index.js";
-import { workStarts } from "../requests/keys.js";
+import { refuse, refuseCarried } from "../errors/index.js";
 import { notMade, onceMade, unitStarts } from "../requests/making.js";
+import { registerFilmCutRoutes, renderInProgress, type RunningRenders } from "./cuts.js";
+import { sendError } from "./unit-refusals.js";
 
 interface FilmRouteOptions {
   root: string;
@@ -60,38 +54,6 @@ interface UnitParams {
 
 const UNIT = "/api/films/:film/units/:scene/:shot";
 
-const STATUS_OF: Record<string, number> = {
-  "bad-slug": 400, "bad-input": 400, "bad-unit": 400, "bad-format": 400, "bad-edit": 400, "bad-manifest": 422, "invalid-cut": 422,
-  // A picture kept as a reference only, asked for as material (ADR-0095).
-  "reference-only": 409,
-  "no-unit": 404, "not-a-film": 404, "no-footage": 404, "missing-file": 404, "no-cut": 409, "revision-conflict": 409, "nothing-to-undo": 409, "nothing-to-redo": 409, "cut-exists": 409,
-  "name-taken": 409, locked: 409, blocked: 409, "no-media": 409, "no-units": 409, cancelled: 499,
-  "cut-busy": 409, "history-damaged": 409, "render-in-progress": 409, "outside-change": 409, operator: 403,
-  "outside-library": 403, "write-failed": 500, "made-unfinished": 500, "making-not-known": 500,
-};
-
-/**
- * A refusal of the film's or the style's package, in the gateway's one error
- * (ADR-0079): its problems in `details.problems`, where they were beside the
- * code (#186), and no path of the machine in it (#255).
- */
-export function sendError(reply: FastifyReply, error: unknown, root: string): FastifyReply {
-  if (error instanceof StyleError) {
-    return refuseCarried(reply, error.code === "no-style" ? 404 : error.code === "ambiguous-style" ? 409 : 422, root, error);
-  }
-  if (error instanceof UnitCreationError || error instanceof MadeUnfinished || error instanceof MakingNotKnown) return refuseCarried(reply, STATUS_OF[error.code] ?? 500, root, error, error.details);
-  if (error instanceof FilmError) {
-    return refuseCarried(reply, STATUS_OF[error.code] ?? 500, root, error);
-  }
-  // One of the engine's own folders in the unit is a link (ADR-0088).
-  if (error instanceof EngineFolderRefused) return refuseCarried(reply, 409, root, error);
-  const e = error as { code?: string; message?: string; problems?: unknown[] };
-  if (typeof e?.code === "string" && Array.isArray(e.problems)) {
-    return refuseCarried(reply, 422, root, { code: e.code, message: e.message ?? e.code, problems: e.problems });
-  }
-  throw error;
-}
-
 /**
  * What the browser needs beside a node of the tree: where to fetch its files and its render.
  *
@@ -99,22 +61,6 @@ export function sendError(reply: FastifyReply, error: unknown, root: string): Fa
  * (manifestProblems says where it does not), so the answer has it as any
  * object, not as the manifest @studio/film types it.
  */
-/**
- * The quality a render or a check is asked at: absent or null is final, as the
- * route's description says; anything but `final` or `preview` is null (#247).
- * It used to read every value but "preview" as final, so a typo, or a quality
- * a later version adds, started the slow render that replaces the current one.
- */
-function qualityOf(value: unknown): "final" | "preview" | null {
-  // null is a client's way to say "the default": final, as when left out.
-  if (value === undefined || value === null || value === "final") return "final";
-  return value === "preview" ? "preview" : null;
-}
-
-function refuseQuality(reply: FastifyReply): FastifyReply {
-  return refuse(reply, 400, "bad-input", "quality is final or preview; left out or null, it is final");
-}
-
 function withUrls<T extends UnitNode<unknown>>(node: T): Omit<T, "manifest"> & { manifest: UnitManifest; url: string; renderUrl: string | null; posterUrl: string | null } {
   const ref = { kind: "film" as const, ...node.ref };
   const inOutput = (file: string | null | undefined) => (file ? libraryUrlPath(ref, `output/${file.split("/output/").pop()}`) : null);
@@ -148,15 +94,6 @@ function changedKeys(before: unknown, after: unknown): string[] {
     .sort();
 }
 
-/** One render the gateway started and has not seen finish. */
-interface RunningRender {
-  key: string;
-  quality: "final" | "preview";
-  startedAt: string;
-  controller: AbortController;
-  progress: { unit: string; phase: string; done: number; total: number } | null;
-}
-
 export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptions): void {
   const { root, bus } = options;
   /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -166,20 +103,8 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     return unitOf(film, scene, shot);
   };
 
-  /**
-   * The unit a cut's route names, refused 404 `no-unit` when it is not there,
-   * as the manifest's is (#254): a cut read, written, assembled, checked,
-   * shown, rendered or kept for a scene or a shot that is not there was
-   * answered as an empty cut, and a write or an assemble made the unit.
-   */
-  const existingUnitFrom = (request: FastifyRequest): UnitRef => {
-    const ref = unitFrom(request);
-    existingUnitDir(root, ref);
-    return ref;
-  };
-
   /** Renders in progress, by film: a film's renders share its units, so one runs at a time. */
-  const running = new Map<string, RunningRender>();
+  const running = new Map() as RunningRenders;
   const publish = (type: string, ref: UnitRef, data: Record<string, unknown>) =>
     bus?.publish(createEvent("pipeline", type, { unit: unitKey(ref), ...data }, unitKey(ref)));
 
@@ -263,16 +188,8 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     try {
       const { film } = request.params as { film: string };
       const tree = treeForBrowser(filmTree(root, film));
-      const answer = (rendering: RenderInProgress | null): FilmTreeAnswer => ({ ...tree, rendering });
-      const render = running.get(film);
-      if (render) return answer({ unit: render.key, quality: render.quality, startedAt: render.startedAt, progress: render.progress });
-      // A render another process started (the agent's, a stage's): it holds the film's lease, and its progress is its own.
-      const elsewhere = readRenderLease(root, film);
-      // Its unit, quality and start whole, or none of them (#201).
-      if (!elsewhere) return answer(null);
-      return answer(elsewhere.unit === null
-        ? { unit: null, quality: null, startedAt: null, progress: null }
-        : { unit: elsewhere.unit, quality: elsewhere.quality, startedAt: elsewhere.startedAt, progress: null });
+      const answer: FilmTreeAnswer = { ...tree, rendering: renderInProgress(root, film, running.get(film)) };
+      return answer;
     } catch (error) {
       return sendError(reply, error, root);
     }
@@ -426,273 +343,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     }
   });
 
-  // ── A unit's cut ───────────────────────────────────────────────────────
+  // ── The cuts of its units, and their renders ───────────────────────────
 
-  /**
-   * The cut just written, journaled (#229, ADR-0070): how, the revision
-   * before and after, its clips and tracks, and whose credential asked, by
-   * the one function that makes the line, the agent's tool's too (ADR-0112).
-   */
-  const journalCut = (request: FastifyRequest, ref: UnitRef, change: CutChangeKind, cut: CutTimeline, more: Pick<CutLine, "previousRevision" | "touched" | "step"> = {}) =>
-    journalCutChange(root, ref, { change, cut, origin: originOf(request), ...more }, { warn: (message) => request.log.warn(message) });
-
-  /** What a write of a cut says of the history beside it: why its step back was not kept, for the answer, and the log is told (ADR-0112). */
-  interface Kept { why?: string }
-  const keptOf = (request: FastifyRequest, ref: UnitRef): Kept & { historyNotKept: (why: string) => void } => {
-    const kept: Kept & { historyNotKept: (why: string) => void } = {
-      historyNotKept: (why) => {
-        kept.why = why;
-        request.log.warn(`the cut of ${unitLabel(ref)}: ${why}`);
-      },
-    };
-    return kept;
-  };
-
-  /** A unit's cut as its routes answer it: CutAnswer in film-cut.schema.json (#190). */
-  const cutView = (request: FastifyRequest, ref: UnitRef, kept: Kept = {}): CutAnswer => {
-    const stored = readCut(root, ref);
-    return { unit: ref, level: levelOf(ref), cut: stored.cut, exists: stored.exists, hash: stored.hash, outside: stored.outside, history: cutHistory(root, ref, undefined, originOf(request) === "human" ? "person" : "agent"), ...(kept.why ? { historyNotKept: kept.why } : {}), status: cutStatus(root, ref) };
-  };
-
-  app.get(`${UNIT}/cut`, { schema: { description: "A unit's cut, with its problems and where its renders stand: CutAnswer in film-cut.schema.json; `exists: false` for a unit with no cut, 404 no-unit for a unit that is not there.", tags: ["films"] } as any }, async (request, reply) => {
-    try {
-      return cutView(request, existingUnitFrom(request));
-    } catch (error) {
-      return sendError(reply, error, root);
-    }
-  });
-
-  app.get(`${UNIT}/cut/check`, { schema: { description: "What a render of the unit's cut would refuse or warn about: files and effects included. 404 no-unit for a unit that is not there.", tags: ["films"] } as any }, async (request, reply) => {
-    try {
-      const ref = existingUnitFrom(request);
-      const quality = qualityOf((request.query as { quality?: unknown }).quality);
-      if (!quality) return refuseQuality(reply);
-      const answer: CutCheck = { problems: await checkUnitCut(root, ref, quality) };
-      return answer;
-    } catch (error) {
-      return sendError(reply, error, root);
-    }
-  });
-
-  app.post(`${UNIT}/cut/accept`, {
-    schema: { description: "A person keeps the cut as it is on disk after it was changed outside the studio's tools (ADR-0073): what was held for a lock is released, the change is recorded in the cut's record and the unit's journal says it (`cut-changed`, `change: accept`). Answers CutAnswer. A person's act: refused to the agent's credential, 403 `operator`; a cut that cannot be used is refused 422 `invalid-cut`.", tags: ["films"] } as any,
-  }, async (request, reply) => {
-    try {
-      const ref = existingUnitFrom(request);
-      // Keeping what was done against a person's lock is a person's (ADR-0068,
-      // ADR-0070): the gateway's token is the agent's, as for a lock (#229).
-      if (originOf(request) !== "human") {
-        throw new FilmError(`keeping the cut of ${unitLabel(ref)} as it was changed outside the studio's tools is a person's to do: sign in as the operator`, "operator");
-      }
-      const stored = readCut(root, ref);
-      if (stored.exists && (!stored.cut || stored.problems.some((p) => p.severity === "error") || revisionOf(stored.cut) === 0)) {
-        throw new FilmError(`the cut of ${unitLabel(ref)} cannot be used, so it is not kept: write a whole cut with PUT …/cut instead`, "invalid-cut", stored.problems);
-      }
-      const history = keptOf(request, ref);
-      const kept = acceptOutsideCut(root, ref, "person", { historyNotKept: history.historyNotKept });
-      const cut = readCut(root, ref).cut;
-      if (kept && cut) {
-        await journalCut(request, ref, "accept", cut, { previousRevision: kept.recorded.revision, touched: kept.touched });
-      }
-      return cutView(request, ref, history);
-    } catch (error) {
-      return sendError(reply, error, root);
-    }
-  });
-
-  app.put(`${UNIT}/cut`, {
-    schema: { description: "Write an edit of the cut: { cut, expectedRevision } or { ops, expectedRevision }. Refused when the cut moved on since it was read, and 404 no-unit for a unit that is not there. Operations sent with the gateway token are the agent's: refused on a clip or track a person locked, and to lock or unlock.", tags: ["films"] } as any,
-  }, async (request, reply) => {
-    try {
-      const ref = existingUnitFrom(request);
-      const body = (request.body ?? {}) as { cut?: CutTimeline; ops?: CutOp[]; expectedRevision?: number };
-      if (typeof body.expectedRevision !== "number") {
-        return refuse(reply, 400, "bad-input", "expectedRevision is required: the revision the edit was made on");
-      }
-      let written: CutTimeline;
-      // Who edits is the request's credential too (#229): the operator key is
-      // a person's, the gateway token the agent's, and the agent changes,
-      // moves or removes no clip a person locked, nor locks or unlocks one.
-      const editor = originOf(request) === "human" ? "person" : "agent";
-      const history = keptOf(request, ref);
-      const { historyNotKept } = history;
-      if (Array.isArray(body.ops)) written = editCut(root, ref, body.ops, { editor, expectedRevision: body.expectedRevision, historyNotKept }).cut;
-      // The whole cut is written as whose credential sent it: the agent's
-      // does not release a cut held for a change against a lock (ADR-0073).
-      else if (body.cut) written = writeCut(root, ref, body.cut, { expectedRevision: body.expectedRevision, by: editor, historyNotKept });
-      else return refuse(reply, 400, "bad-input", "give cut or ops");
-      await journalCut(request, ref, "edit", written);
-      // Who wrote it is the request's credential, not a constant (#229).
-      publish("cut.changed", ref, { by: originOf(request), change: "edit", revision: written.revision, previousRevision: written.revision - 1 });
-      return cutView(request, ref, history);
-    } catch (error) {
-      return sendError(reply, error, root);
-    }
-  });
-
-  // A step of the cut's history taken back, or done again (ADR-0112): by
-  // whose credential asks, as an edit is, and written as a new revision.
-  for (const way of ["undo", "redo"] as const) {
-    app.post(`${UNIT}/cut/${way}`, {
-      schema: {
-        description: way === "undo"
-          ? "Take back the last step of the unit's cut: CutStepBack in film-cut.schema.json, { expectedRevision }. The cut before the step is written as a new revision. 409 nothing-to-undo, revision-conflict, history-damaged when the cut before is not kept as it was, or outside-change for a cut held. With the operator's key, whoever made the step; with the gateway token, the agent's, only its own: 403 operator for any other, and 400 bad-edit when the step back would change what a person locked. Answers CutAnswer, whose `history` says what can be taken back next."
-          : "Do again the step of the unit's cut last taken back: CutStepBack in film-cut.schema.json, { expectedRevision }. Written as a new revision. 409 nothing-to-redo once the cut was written otherwise. Refused as an undo is. Answers CutAnswer.",
-        tags: ["films"],
-      } as any,
-    }, async (request, reply) => {
-      try {
-        const ref = existingUnitFrom(request);
-        const body = request.body ?? {};
-        const problems = validateFilmCut("CutStepBack", body);
-        if (problems.length > 0) {
-          return refuse(reply, 400, "bad-input", `the body is not one the ${way} takes: ${problems.map((p) => `${p.path} ${p.message}`).join("; ")}`, { problems });
-        }
-        const by = originOf(request) === "human" ? "person" : "agent";
-        const history = keptOf(request, ref);
-        const taken = (way === "undo" ? undoCut : redoCut)(root, ref, { by, expectedRevision: (body as CutStepBack).expectedRevision, historyNotKept: history.historyNotKept });
-        await journalCut(request, ref, way, taken.cut, { step: taken.step });
-        publish("cut.changed", ref, { by: originOf(request), change: way, revision: taken.cut.revision, previousRevision: taken.cut.revision - 1 });
-        return cutView(request, ref, history);
-      } catch (error) {
-        return sendError(reply, error, root);
-      }
-    });
-  }
-
-  app.post(`${UNIT}/cut/assemble`, {
-    schema: { description: "Make the unit's cut, or bring it in step with what is under it: a shot from its media, a scene from its shots, the film from its scenes. Body: CutAssemble in film-cut.schema.json, { media?, in?, seconds?, replace?, transition?, expectedRevision? }; expectedRevision 0 stands for no cut, or one with no revision. 404 no-unit for a unit that is not there.", tags: ["films"] } as any,
-  }, async (request, reply) => {
-    try {
-      const ref = existingUnitFrom(request);
-      // The body was passed whole to the film package, in no schema: a field
-      // misspelt was dropped without a word, and a revision sent as a word was
-      // compared as one (#250).
-      const body = request.body ?? {};
-      const problems = validateFilmCut("CutAssemble", body);
-      if (problems.length > 0) {
-        return refuse(reply, 400, "bad-input", `the assemble's body is not one it takes: ${problems.map((p) => `${p.path} ${p.message}`).join("; ")}`, { problems });
-      }
-      const history = keptOf(request, ref);
-      const result = await assembleCut(root, ref, { ...(body as CutAssemble), askedBy: originOf(request) === "human" ? "person" : "agent", historyNotKept: history.historyNotKept });
-      await journalCut(request, ref, "assemble", result.cut);
-      publish("cut.changed", ref, { by: originOf(request), change: "assemble", revision: result.cut.revision, previousRevision: result.cut.revision - 1 });
-      const answer: CutAssembled = { ...cutView(request, ref, history), notes: result.notes };
-      return answer;
-    } catch (error) {
-      return sendError(reply, error, root);
-    }
-  });
-
-  app.post(`${UNIT}/cut/frame`, {
-    schema: { description: "One frame of the cut as an image, with every effect: { frame, width? }. What the timeline shows at an instant.", tags: ["films"] } as any,
-  }, async (request, reply) => {
-    try {
-      const ref = existingUnitFrom(request);
-      const body = (request.body ?? {}) as { frame?: number; width?: number };
-      const frame = await renderUnitFrame(root, ref, Number(body.frame ?? 0), { width: Math.min(1280, Math.max(160, Number(body.width ?? 960))), preview: true });
-      // Relative to the library: the static mount serves it.
-      return { ...frame, url: `/library/${frame.path.split("/").map(encodeURIComponent).join("/")}` };
-    } catch (error) {
-      return sendError(reply, error, root);
-    }
-  });
-
-  // ── Rendering ──────────────────────────────────────────────────────────
-
-  app.post(`${UNIT}/cut/render`, {
-    schema: {
-      description: "Start a render of the unit's cut: { quality: final|preview, from?, to? (frames), cascade?, force? }. Answers at once; progress and the result arrive as events, and the tree shows the render in progress. 404 no-unit for a unit that is not there.",
-      tags: ["films"],
-    } as any,
-  }, async (request, reply) => {
-    let ref: UnitRef;
-    try {
-      ref = existingUnitFrom(request);
-    } catch (error) {
-      return sendError(reply, error, root);
-    }
-    const body = (request.body ?? {}) as { quality?: unknown; from?: number; to?: number; cascade?: boolean; force?: boolean };
-    const quality = qualityOf(body.quality);
-    if (!quality) return refuseQuality(reply);
-    await workStarts(request);
-    // Asked and started with nothing awaited between, so that two requests cannot both pass.
-    const current = running.get(ref.channel);
-    if (current) {
-      return refuse(reply, 409, "render-in-progress", `${current.key} is being rendered (${current.quality}): wait for it, or stop it`, { rendering: current.key });
-    }
-    const elsewhere = readRenderLease(root, ref.channel);
-    if (elsewhere) {
-      // Taken and not yet written, the lease says no unit: the refusal names none (#201).
-      return refuse(reply, 409, "render-in-progress", elsewhere.unit === null
-        ? "A render of the film is being started by another process, the agent's or a stage's: wait for it"
-        : `${elsewhere.unit} is being rendered (${elsewhere.quality}) by another process, the agent's or a stage's: wait for it`,
-      { rendering: elsewhere.unit });
-    }
-    const status = cutStatus(root, ref);
-    if (status.state === "no-cut" || status.state === "invalid-cut") {
-      return refuseCarried(reply, 409, root, { code: status.state, message: status.reason, problems: status.problems });
-    }
-    const job: RunningRender = { key: unitKey(ref), quality, startedAt: new Date().toISOString(), controller: new AbortController(), progress: null };
-    running.set(ref.channel, job);
-    publish("render.started", ref, { quality });
-    const range = body.from !== undefined || body.to !== undefined
-      ? { from: Math.max(0, Math.round(body.from ?? 0)), to: Math.round(body.to ?? Number.MAX_SAFE_INTEGER) }
-      : undefined;
-    let lastPublished = 0;
-    void renderUnit(root, ref, {
-      quality,
-      actor: request.principal === "operator" ? "human" : "gateway",
-      by: byOf(request),
-      signal: job.controller.signal,
-      ...(range ? { range } : {}),
-      ...(body.cascade === false ? { cascade: false } : {}),
-      ...(body.force ? { force: true } : {}),
-      onProgress: (progress) => {
-        job.progress = { unit: progress.unit, phase: progress.phase, done: progress.done, total: progress.total };
-        // At most four a second: a film has hundreds of windows, and each subscriber redraws on every event.
-        const now = Date.now();
-        if (now - lastPublished > 250 || progress.done === progress.total) {
-          lastPublished = now;
-          publish("render.progress", ref, { ...job.progress, quality });
-        }
-      },
-    }).then((render: UnitRender) => {
-      const flatten = (r: UnitRender): { unit: string; renderId: string; reused: boolean }[] =>
-        [...r.cascaded.flatMap(flatten), { unit: unitKey(r.unit), renderId: r.renderId, reused: r.reused }];
-      publish("render.completed", ref, {
-        quality, renderId: render.renderId, path: render.path, current: render.current, reused: render.reused,
-        frames: render.frames, durationSeconds: render.durationSeconds,
-        // Frames a second and size, when the render's pointer keeps them (#245).
-        ...(render.fps !== undefined ? { fps: render.fps } : {}),
-        ...(render.width !== undefined ? { width: render.width } : {}),
-        ...(render.height !== undefined ? { height: render.height } : {}),
-        units: flatten(render),
-        warnings: render.warnings.map((warning) => warning.message),
-        url: `/library/${render.path.split("/").map(encodeURIComponent).join("/")}`,
-        // What the render did: the windows of picture it drew and those it kept from before. Null when it rendered nothing.
-        work: render.result?.work ?? null,
-      });
-    }).catch((error: unknown) => {
-      const e = error as { code?: string; message?: string; problems?: unknown[] };
-      request.log.warn(`render of ${unitLabel(ref)} failed: ${e.message ?? String(error)}`);
-      // A stop that came while it read what the cut names has the process's name for one: a client is told the same word whenever it came.
-      const code = job.controller.signal.aborted && e.code === "PROCESS_CANCELLED" ? "cancelled" : e.code ?? "render-failed";
-      publish("render.failed", ref, { quality, code, message: withoutLibraryPlace(e.message ?? String(error), root), problems: e.problems ?? [] });
-    }).finally(() => {
-      if (running.get(ref.channel) === job) running.delete(ref.channel);
-    });
-    const started: CutRenderStarted = { rendering: job.key, quality, startedAt: job.startedAt };
-    return reply.status(202).send(started);
-  });
-
-  app.delete("/api/films/:film/render", { schema: { description: "Stop the film's render in progress.", tags: ["films"] } as any }, async (request, reply) => {
-    const { film } = request.params as { film: string };
-    const job = running.get(film);
-    if (!job) return refuse(reply, 404, "no-render", "nothing of this film is being rendered");
-    job.controller.abort();
-    const answer: RenderStopping = { stopping: job.key };
-    return answer;
-  });
+  registerFilmCutRoutes(app, { root, bus, running });
 }
-

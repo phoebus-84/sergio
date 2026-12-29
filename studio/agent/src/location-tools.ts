@@ -47,7 +47,8 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { spawn, spawnSync } from "node:child_process";
+import { ffmpegOf } from "@av/media-input/programs";
+import { spawn } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
@@ -67,6 +68,7 @@ import { ATLAS_SETTINGS_RELATIVE, readAtlasSettings, type AtlasSettings } from "
 import { environmentAddress, readEnv } from "./config.js";
 import { accessorReader, readGlb, transformPoint, worldMatrices } from "./glb.js";
 import { describeModel, pictureExtension, summarizeModel, type ModelSummary } from "./model-tools.js";
+import { needsFfmpeg } from "./media-programs.js";
 import { paidCall, settleLeftOpen } from "./spend.js";
 import { guardPath, readCheckedFile, writePlaceSync } from "./trust-guards.js";
 import { arrived } from "./paid-work.js";
@@ -823,9 +825,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
         }
       }
       if (targets.length > LOCATION_LIMITS.views) throw new Error(`at most about ${LOCATION_LIMITS.views} cameras in one request, and this is ${targets.length}: shorten the path, or plan separate shots`);
-      if (params.plate && spawnSync(process.env.FFMPEG_BIN ?? "ffmpeg", ["-version"], { timeout: 5000, stdio: "ignore" }).status !== 0) {
-        throw new Error("a plate is joined with FFmpeg, and it was not found: install it, or leave `plate` out");
-      }
+      if (params.plate) await needsFfmpeg("a plate is joined", { instead: ", or leave `plate` out" });
       // The scene in Atlas's own words, from an earlier render: with it, the pictures need not be captioned again.
       const prompt = params.prompt ?? record.prompt;
 
@@ -1160,7 +1160,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
 /** Join numbered stills into an H.264 file with no sound. */
 function joinPlate(directory: string, extension: string, fps: number, signal: AbortSignal | undefined): Promise<void> {
   return new Promise<void>((resolve, reject) => {
-    const child = spawn(process.env.FFMPEG_BIN ?? "ffmpeg", [
+    const child = spawn(ffmpegOf(), [
       "-hide_banner", "-loglevel", "error", "-y", "-framerate", String(fps), "-i", `%06d${extension}`,
       "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "plate.mp4",
     ], { cwd: directory, stdio: ["ignore", "ignore", "pipe"], ...(signal ? { signal } : {}) });

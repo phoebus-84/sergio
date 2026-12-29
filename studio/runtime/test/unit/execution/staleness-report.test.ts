@@ -4,7 +4,7 @@ import type { StageStatusReport } from "../../../src/execution/types.js";
 
 const stage = (stageId: string, state: StageStatusReport["state"], dependsOn: string[] = [], stateReason?: string): StageStatusReport => ({
   stageId, name: stageId, status: state === "stale" || state === "completed" ? "completed" : "pending", attempts: 1,
-  outputArtifacts: [], lease: { state: "none" }, dependenciesMet: true, state, dependsOn, produces: [],
+  outputArtifacts: [], lease: { state: "none" }, dependenciesMet: true, state, acceptance: { by: "nobody" }, dependsOn, produces: [],
   ...(stateReason ? { stateReason } : {}),
 });
 

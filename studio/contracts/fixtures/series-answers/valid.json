@@ -308,6 +308,9 @@
             },
             "dependenciesMet": true,
             "state": "awaiting_review",
+            "acceptance": {
+              "by": "person"
+            },
             "claimKind": "rerun",
             "reviewOf": "1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
             "dependsOn": [
@@ -345,6 +348,9 @@
             },
             "dependenciesMet": true,
             "state": "awaiting_review",
+            "acceptance": {
+              "by": "person"
+            },
             "stateReason": "nobody has reviewed this sheet",
             "dependsOn": [
               "check"
@@ -772,6 +778,9 @@
         },
         "dependenciesMet": true,
         "state": "running",
+        "acceptance": {
+          "by": "nobody"
+        },
         "claimKind": "rerun",
         "dependsOn": [
           "request"

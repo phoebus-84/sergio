@@ -25,7 +25,7 @@ import { UNIT_NAME, guardUnitNames, guardUnitNamesWithin, isName, namesUnit } fr
  */
 const COMPARED = new Set(["/api/styles/:id"]);
 
-const CUT = "a cut: a clip's `source.project` is a file's path in the film, held by the film package";
+const CUT = "a cut: a clip's `source.project` is a file's path in the film, or in the episode's channel, held by the film package";
 const SHOT_FOR = "what a clip was shot for, in a person's words (`INT. KITCHEN / DAY`): kept in the footage's log, compared and shown, never joined";
 const SESSION = "a whole unit, `<channel>/<series>/<episode>`: its parts are held where a session's folder is made of them";
 /**
@@ -38,6 +38,7 @@ export const FREE: Readonly<Record<string, Readonly<Record<string, string>>>> = 
   "POST /api/channels/:channel/series/:series/episodes/:episode/footage": { "$.scene": SHOT_FOR, "$.shot": SHOT_FOR },
   "PATCH /api/channels/:channel/series/:series/episodes/:episode/footage/:clip": { "$.scene": SHOT_FOR, "$.shot": SHOT_FOR },
   "PUT /api/films/:film/units/:scene/:shot/cut": { "$.cut": CUT, "$.ops": CUT },
+  "PUT /api/channels/:channel/series/:series/episodes/:episode/cut": { "$.cut": CUT, "$.ops": CUT },
   "PUT /api/films/:film/units/:scene/:shot/manifest": { "$.set": "a manifest's fields, `metadata` among them, written as its text" },
   "PUT /api/style/:project/:series/params/:param": { "$.doc": "a style's values, by names of its own" },
   "POST /api/channels/:channel/series/:series/episodes/:episode/tool-runs": { "$.params": "a tool's parameters: refused where they name another unit, and held where the tool is registered" },

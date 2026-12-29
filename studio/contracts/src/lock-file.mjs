@@ -23,16 +23,29 @@ export const LOCK_TTL_MS = 30_000;
 /**
  * What a lock's file says: null when there is none. `until` is NaN when it
  * cannot be read, which is what a holder between making the file and writing
- * it looks like, as well as what a crash there leaves.
+ * it looks like, as well as what a crash there leaves. Such a one says nothing
+ * to be known by: `at` is which file it is, and since when. One that is gone
+ * by then is no lock, and never one that lapsed.
  */
 export async function readLock(file) {
+  let held;
   try {
-    return parseLock(await readFile(file, "utf-8"));
+    held = parseLock(await readFile(file, "utf-8"));
   } catch (error) {
     if (error.code === "ENOENT") return null;
-    return { token: null, resource: null, until: NaN };
+    held = { token: null, resource: null, until: NaN };
+  }
+  if (held.token !== null) return held;
+  try {
+    const { dev, ino, mtimeMs, ctimeMs } = await stat(file);
+    return { ...held, at: { dev, ino, mtimeMs, ctimeMs } };
+  } catch (error) {
+    return error.code === "ENOENT" ? null : held;
   }
 }
+
+/** Whether two locks that say nothing are one file, unchanged since. */
+const isSameFile = (a, b) => a !== undefined && b !== undefined && ["dev", "ino", "mtimeMs", "ctimeMs"].every((each) => a[each] === b[each]);
 
 /** `readLock`, with nothing of this process's between it and what is done next: for the last look before a change made at once. */
 export function readLockNow(file) {
@@ -58,11 +71,15 @@ const lease = (token, resource, now, ttlMs, holder) => JSON.stringify({ token, e
 /** Take the lock if it is free: `{ file, token, resource }`, or null when its file is there. `holder`: the process that takes it, and the table it is in, where who waits is to know that it is gone (file-locks.mjs). */
 export async function takeLock(file, resource, now = Date.now, ttlMs = LOCK_TTL_MS, holder = undefined) {
   const token = randomUUID();
+  const from = performance.now();
   try {
     await writeFile(file, lease(token, resource, now, ttlMs, holder), { flag: "wx" });
     return { file, token, resource };
   } catch (error) {
     if (error.code === "EEXIST") return null;
+    // Made, and not written: a full disk does so, and an empty one would hold for a whole lease what nobody does. One that could not be opened may be another's.
+    // Nobody else takes it away before it is as old as a lease: sooner than that, what is there is this one.
+    if (error.syscall !== undefined && error.syscall !== "open" && performance.now() - from < ttlMs / 2) await unlink(file).catch(() => undefined);
     throw error;
   }
 }
@@ -100,7 +117,7 @@ export async function releaseLock(lock) {
   if ((await readLock(lock.file))?.token === lock.token) await unlink(lock.file).catch(() => undefined);
 }
 
-/** Remove a lock whose holder let it lapse, unless another waiter does, or has taken it since. */
+/** Remove a lock whose holder let it lapse, unless another waiter does, or has taken it since. One that says nothing is removed for its own age: when it is the very file that was read (`lapsed.at`), and that is as old as a lease. */
 export async function reclaimLock(file, lapsed, ttlMs = LOCK_TTL_MS) {
   const guard = `${file}.reclaim`;
   try {
@@ -115,7 +132,8 @@ export async function reclaimLock(file, lapsed, ttlMs = LOCK_TTL_MS) {
   }
   try {
     const now = await readLock(file);
-    if (now && now.token === lapsed.token) await unlink(file).catch(() => undefined);
+    const isIt = now !== null && now.token === lapsed.token && (now.token !== null || (isSameFile(now.at, lapsed.at) && Math.abs(Date.now() - now.at.mtimeMs) >= ttlMs));
+    if (isIt) await unlink(file).catch(() => undefined);
   } finally {
     await unlink(guard).catch(() => undefined);
   }

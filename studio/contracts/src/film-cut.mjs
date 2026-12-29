@@ -1,8 +1,8 @@
 // ---------------------------------------------------------------------------
 // A unit's cut, through the gateway (ADR-0063)
 // ---------------------------------------------------------------------------
-// What a client sends to the routes of a film's unit's cut, and what they
-// answer (#250, #190). The gateway refuses a body that is not what its
+// What a client sends to the routes of a unit's cut, a film's or a series'
+// episode's (ADR-0116), and what they answer (#250, #190). The gateway refuses a body that is not what its
 // route's definition says, and its tests hold it and its answers to these
 // definitions; a client holds what it sends and receives to them. The cut
 // itself is cut-timeline.schema.json; a render's progress is on the event
@@ -11,6 +11,7 @@
 
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
+import peopleSchema from "../schemas/v1alpha1/people.schema.json" with { type: "json" };
 import cutSchema from "../schemas/v1alpha1/cut-timeline.schema.json" with { type: "json" };
 import filmSchema from "../schemas/v1alpha1/film.schema.json" with { type: "json" };
 import libraryAnswers from "../schemas/v1alpha1/library-answers.schema.json" with { type: "json" };
@@ -39,14 +40,38 @@ export const FILM_CUT_ROUTES = Object.freeze({
   "DELETE /api/films/:film/render": "RenderStopping",
 });
 
+const EPISODE = "/api/channels/:channel/series/:series/episodes/:episode";
+
+/** The body a route of an episode's cut takes: a film's (ADR-0116). */
+export const EPISODE_CUT_BODIES = Object.freeze({
+  [`POST ${EPISODE}/cut/assemble`]: "CutAssemble",
+  [`POST ${EPISODE}/cut/undo`]: "CutStepBack",
+  [`POST ${EPISODE}/cut/redo`]: "CutStepBack",
+});
+
+/** Each route of an episode's cut, by its answer's definition: a film's, and the render in progress, which a film's tree says. */
+export const EPISODE_CUT_ROUTES = Object.freeze({
+  [`GET ${EPISODE}/cut`]: "CutAnswer",
+  [`PUT ${EPISODE}/cut`]: "CutAnswer",
+  [`POST ${EPISODE}/cut/accept`]: "CutAnswer",
+  [`POST ${EPISODE}/cut/undo`]: "CutAnswer",
+  [`POST ${EPISODE}/cut/redo`]: "CutAnswer",
+  [`POST ${EPISODE}/cut/assemble`]: "CutAssembled",
+  [`GET ${EPISODE}/cut/check`]: "CutCheck",
+  [`POST ${EPISODE}/cut/render`]: "CutRenderStarted",
+  [`DELETE ${EPISODE}/cut/render`]: "RenderStopping",
+  [`GET ${EPISODE}/cut/render`]: "CutRendering",
+});
+
 /** The definitions that are a route's whole answer. */
-export const FILM_CUT_ANSWERS = Object.freeze([...new Set(Object.values(FILM_CUT_ROUTES))]);
+export const FILM_CUT_ANSWERS = Object.freeze([...new Set([...Object.values(FILM_CUT_ROUTES), ...Object.values(EPISODE_CUT_ROUTES)])]);
 
 /** Every definition a document can be held to: the bodies, the revision a writer names, and the answers. */
 export const FILM_CUT_DEFINITIONS = Object.freeze([...new Set(Object.values(FILM_CUT_BODIES)), "CutRevisionExpected", "CutHistory", ...FILM_CUT_ANSWERS]);
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);
+ajv.addSchema(peopleSchema);
 ajv.addSchema(cutSchema).addSchema(filmSchema).addSchema(libraryAnswers).addSchema(schema);
 
 /** `/transition/type` as `$.transition.type`. */

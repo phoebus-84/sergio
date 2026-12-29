@@ -103,8 +103,8 @@ describe("nothing a request asks goes through a link of a unit's own folders", (
     cut(root);
     const sky = join(root, "tide/scenes/010-shore/shots/010-sky");
     const outside = await outsideOf(root);
-    for (const at of [".cut", ".cut/pieces", ".cut/scratch"]) {
-      await rm(join(sky, ".cut"), { recursive: true, force: true });
+    for (const at of [".cut", ".cut/scratch", ".cache", ".cache/media", ".cache/media/cut-pieces"]) {
+      for (const own of [".cut", ".cache"]) await rm(join(sky, own), { recursive: true, force: true });
       await mkdir(join(sky, at, ".."), { recursive: true });
       await symlink(outside, join(sky, at));
       const from = events.length;

@@ -31,7 +31,7 @@ export type ModelsSaid = { models: AgentModel[] } | { reason: string };
 
 /** How long a list the backend gave is answered again without asking. */
 export const MODELS_KEPT_MS = 10 * 60_000;
-/** How long a list that could not be asked is answered so before it is asked again. */
+/** How long a list that could not be asked, or that holds no model, is answered so before it is asked again: a person may be logging in. */
 export const MODELS_RETRY_MS = 10_000;
 /**
  * The longest a choice with a model or a level waits for the list to be held
@@ -100,6 +100,11 @@ export class RunChoiceKeeper {
     return this.kept && this.kept.answer.known && Date.now() < this.kept.until ? this.kept.answer.models : null;
   }
 
+  /** The last answer, however old: what is said while the backend is asked again. Null before the first. */
+  get last(): AgentModels | null {
+    return this.kept?.answer ?? null;
+  }
+
   /** What the agent can run, from the backend: kept a while, asked once at a time. */
   models(): Promise<AgentModels> {
     if (this.kept && Date.now() < this.kept.until) return Promise.resolve(this.kept.answer);
@@ -115,7 +120,7 @@ export class RunChoiceKeeper {
       const answer: AgentModels = "models" in said
         ? { backend: this.backend, known: true, models: said.models, askedAt }
         : { backend: this.backend, known: false, models: [], reason: said.reason, askedAt };
-      this.kept = { answer, until: Date.now() + (answer.known ? MODELS_KEPT_MS : MODELS_RETRY_MS) };
+      this.kept = { answer, until: Date.now() + (answer.models.length > 0 ? MODELS_KEPT_MS : MODELS_RETRY_MS) };
       return answer;
     })().finally(() => { this.asking = null; });
     return this.asking;

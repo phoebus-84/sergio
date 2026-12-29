@@ -10,12 +10,22 @@ import { mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { PRODUCER_BRIEF } from "../src/producer-brief.js";
+import { recordDenials } from "../cli/code-denials.mjs";
 import { blockedEdit, registerProducerGuard } from "../src/producer-guard.js";
 
 const ROOT = realpathSync(resolve(__dirname, "..", "..", ".."));
 const STUDIO = "/home/ada/sergio-studio";
 
 describe("blockedEdit", () => {
+  it("keeps the producer off the files that say whose decisions count, by any host's own tools", () => {
+    const library = join(STUDIO, "library");
+    expect(recordDenials("/work/library")).toContain("Edit(//work/library/**/.people/**)");
+    for (const path of [".people/accepted.json", "harbour/.people/list.json", "harbour/.people/vouched/a.json", "tide/.People/LIST.json"]) {
+      for (const toolName of ["edit", "write"]) expect(blockedEdit({ toolName, path: join(library, path), cwd: STUDIO, root: ROOT, library }), path).toMatch(/a person's to change/);
+    }
+    for (const path of ["harbour/people/list.json", "harbour/.peoples/list.json"]) expect(blockedEdit({ toolName: "write", path: join(library, path), cwd: STUDIO, root: ROOT, library })).toBeNull();
+  });
+
   it("refuses an edit or a write into Sergio's code from a studio folder", () => {
     for (const toolName of ["edit", "write"]) {
       const reason = blockedEdit({ toolName, path: join(ROOT, "studio", "agent", "src", "x.ts"), cwd: STUDIO, root: ROOT });
@@ -101,6 +111,30 @@ describe("registerProducerGuard", () => {
       { cwd: STUDIO },
     ) as { block: boolean; reason: string };
     expect(result.block).toBe(true);
+  });
+});
+
+describe("a cut's record and a unit's journal", () => {
+  it("are blocked to Pi's edit and write as it is given them, at every level, and nothing beside them is", () => {
+    const studio = mkdtempSync(join(tmpdir(), "sergio-guard-"));
+    const on = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+    registerProducerGuard({ on: (name: string, fn: (event: unknown, ctx: unknown) => unknown) => on.set(name, fn) } as never);
+    const asked = (toolName: string, path: string) => on.get("tool_call")!({ toolName, input: { path } }, { cwd: studio }) as { block: boolean; reason: string } | undefined;
+    const env = process.env.AVG_LIBRARY_ROOT;
+    delete process.env.AVG_LIBRARY_ROOT;
+    try {
+      for (const unit of ["lessons/series/physics/episodes/tides", "tide", "tide/scenes/010-shore", "tide/scenes/010-shore/shots/010-sky"]) {
+        for (const tool of ["edit", "write"]) {
+          for (const file of ["artifacts/cut-record.json", "Artifacts/Cut-Record.json", "artifacts/../artifacts/cut-record.json"]) expect(asked(tool, `library/${unit}/${file}`)?.reason, file).toMatch(/only the engine writes there\. pva_edit_cut/);
+          for (const file of ["journal/events.jsonl", "Journal/Events.JSONL"]) expect(asked(tool, `library/${unit}/${file}`)?.reason, file).toMatch(/is a unit's journal: only the engine writes there/);
+          for (const file of ["artifacts/cut.json", "artifacts/my-cut-record.json", "artifacts/cut-record.json.md", "cut-record.json", "journal/my-events.jsonl", "journal/notes.md", "events.jsonl"]) expect(asked(tool, `library/${unit}/${file}`), file).toBeUndefined();
+        }
+        expect(asked("read", `library/${unit}/journal/events.jsonl`)).toBeUndefined();
+      }
+    } finally {
+      if (env !== undefined) process.env.AVG_LIBRARY_ROOT = env;
+      rmSync(studio, { recursive: true, force: true });
+    }
   });
 });
 
