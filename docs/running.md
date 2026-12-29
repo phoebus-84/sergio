@@ -2024,8 +2024,8 @@ made, and `vpr channel init` writes the rules for it in the channel's
 - **your conversation with Sergio** in each unit;
 - **work in progress:** locks, the keys of requests, what a tool is making, caches.
 
-**A channel made before may have some of these in git.** `vpr channel media
-<channel> --check` says so. Taking them out needs everyone, because git deletes
+**A channel made before may have some of these in git.** `vpr channel media <channel>
+--check` says so. Taking them out needs everyone, because git deletes
 them from the disk of whoever pulls that change:
 1. Run `vpr channel init <channel> --untrack-local`. It changes nothing: it lists the
    files and says this again.
