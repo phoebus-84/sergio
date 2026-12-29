@@ -132,6 +132,13 @@ describe("every other answer", () => {
   });
 });
 
+describe("the policy of an SVG", () => {
+  it("lets it draw itself, and run and ask for nothing", () => {
+    const said = SVG_POLICY.split(";").map((one) => one.trim()).sort();
+    expect(said).toEqual(["default-src 'none'", "font-src data:", "img-src data:", "sandbox", "style-src 'unsafe-inline'"]);
+  });
+});
+
 describe("the type sent for the one said", () => {
   it("is a text for what a browser runs, bytes for what is not known, and the same for the rest", () => {
     for (const type of ["text/html", "TEXT/HTML; charset=utf-8", "application/xhtml+xml", "text/xml", "application/xml", "image/x+xml", "model/vnd.collada+xml", "text/javascript", "application/javascript", "application/xslt+xml", "text/anything"]) {

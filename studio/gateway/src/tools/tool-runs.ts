@@ -24,7 +24,7 @@ import { ulid } from "@studio/contracts/src/journal.mjs";
 import type { LostFile, RunAsset, ToolRunStartedData } from "@studio/contracts/bindings/ts/journal-event.ts";
 import type { Origin, ToolRun, ToolRunResult } from "../contracts/types.js";
 import { unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
-import { withoutLibraryPlace } from "../errors/index.js";
+import { withoutPlaces } from "../errors/index.js";
 import { createEvent, type EventBus } from "../events/bus.js";
 import { journalEdit } from "../journal/edits.js";
 
@@ -241,7 +241,7 @@ export class ToolRuns {
   private async perform(tools: OperatorTools, held: Held, params: Record<string, unknown>, started: boolean): Promise<void> {
     const { root, log } = this.options;
     const { ref, run, controller } = held;
-    const said = <T>(value: T): T => withoutLibraryPlace(value, root);
+    const said = <T>(value: T): T => withoutPlaces(value, [root]);
     let lastSaid = 0;
     let over = false;
     // The files it changes, in the unit and in the others it goes through, as it changes them.

@@ -162,6 +162,9 @@ export function correlationOf(reply: FastifyReply): string | undefined {
   return reply.request ? correlationFor(reply.request) : undefined;
 }
 
+/** Whether a request is asked of a production route, whose answers are in the runtime's words. */
+const isProduction = (request: FastifyRequest): boolean => ((request.routeOptions?.schema as { tags?: string[] } | undefined)?.tags ?? []).includes("production");
+
 /**
  * An error body as it is sent, whatever built it (a GatewayError made without
  * the request, a plugin's, a package's words carried over): with the request's
@@ -173,7 +176,7 @@ export function correlationOf(reply: FastifyReply): string | undefined {
  */
 export function refusalAsSent(request: FastifyRequest, reply: FastifyReply, payload: unknown, placeless: <T>(body: T) => T = (body) => body): unknown {
   if (typeof payload !== "string") return payload;
-  if (reply.statusCode < 300 && payload.startsWith('{"ok":')) return JSON.stringify(placeless(JSON.parse(payload)));
+  if (reply.statusCode < 300 && isProduction(request) && payload.startsWith('{"ok":')) return JSON.stringify(placeless(JSON.parse(payload)));
   if (reply.statusCode < 400) return payload;
   // An answer given again is the first request's, its correlation id with it (ADR-0103).
   if (reply.getHeader(REPLAYED_HEADER) !== undefined) return payload;

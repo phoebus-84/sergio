@@ -339,8 +339,17 @@ describe("a value without the machine's places", () => {
   const HOME = "/people/ada";
 
   it("names a file of the library from its top, and the home folder as ~, wherever they are in it", () => {
-    const said = withoutPlaces({ error: `ENOENT: no such file, open '/people/ada/films/tide/film.yaml'`, list: [`spawn /people/ada/.bun/bin/pi ENOENT`, "/people/ada", "file:///people/ada/x"], at: 3 }, ["/people/ada/films"], HOME);
+    const said = withoutPlaces({ error: `ENOENT: no such file, open '/people/ada/films/tide/film.yaml'`, list: [`spawn /people/ada/.bun/bin/pi ENOENT`, "/people/ada", "file:///people/ada/x"], at: 3 }, ["/people/ada/films"], HOME, []);
     expect(said).toEqual({ error: "ENOENT: no such file, open 'tide/film.yaml'", list: ["spawn ~/.bun/bin/pi ENOENT", "~", "file://~/x"], at: 3 });
+  });
+
+  it("names the engine's own from the engine, a place a sentence ends with, and one that is a field's name; leaves another's that begins the same", () => {
+    const said = (value: unknown) => withoutPlaces(value, ["/people/ada/library"], HOME, ["/people/ada/engine"]);
+    expect(said("/people/ada/engine/studio/style/templates/a, not found in /people/ada.")).toBe("(engine)/studio/style/templates/a, not found in ~.");
+    expect(said({ "/people/ada/library/tide": 1, "/people/ada/x": 2 })).toEqual({ tide: 1, "~/x": 2 });
+    expect(said("in /people/ada/library. And /people/ada/library2/x, /people/ada/library.old/x")).toBe("in the library. And ~/library2/x, ~/library.old/x");
+    expect(withoutPlaces("/a/b and /", ["/"], HOME, [])).toBe("/a/b and /");
+    expect(withoutPlaces("C:/films/tide/a.md, C:\\films\\tide", ["C:\\films"], HOME, [])).toBe("tide/a.md, tide");
   });
 
   it("leaves a place that only begins as the home does, and every one when the home is the disk's top", () => {
