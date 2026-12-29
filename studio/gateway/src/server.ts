@@ -172,7 +172,7 @@ export async function createGateway(
 
   const app = Fastify({
     bodyLimit: DEFAULT_BODY_LIMIT,
-    // Built in logging/index.ts, which holds every line to one rule: no credential in it, at any level.
+    // Built in logging/index.ts, which holds every line to one rule: nothing in it that is named as a credential, at any level.
     logger: { ...gatewayLoggerOptions(config.logging), ...(options.logTo ? { stream: options.logTo } : {}) },
     // What Fastify refuses before any hook or route is asked (an address that does not decode), said as every refusal is.
     frameworkErrors: (error, _request, reply) => void refuse(reply.header("X-Content-Type-Options", "nosniff"), error.statusCode ?? 500,

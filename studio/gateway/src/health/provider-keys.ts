@@ -124,17 +124,20 @@ async function askFal(key: string, fetcher: typeof fetch): Promise<Asked> {
 /** The shortest part of a key that is taken out of a text, in characters. */
 const KEY_PART = 6;
 
+/** A text in lower case, each character where it was: one that is two in lower case stays as it is. */
+const lowered = (text: string): string => text.replace(/[^\0-\x7f]|[A-Z]/g, (one) => (one.toLowerCase().length === 1 ? one.toLowerCase() : one));
+
 /** Words that came from somewhere else, with no part of the key in them: as it is, or as it is sent encoded. */
 export function withoutKey(said: string, key: string): string {
   const parts = new Set<string>();
   for (const form of [key.trim(), encodeURIComponent(key.trim()), ...[key, key.trim(), `Key ${key}`, `Key ${key.trim()}`].map((one) => Buffer.from(one).toString("base64"))]) {
-    const whole = form.toLowerCase();
+    const whole = lowered(form);
     if (whole.length > 0 && whole.length <= KEY_PART) parts.add(whole);
     for (let i = 0; i + KEY_PART <= whole.length; i++) parts.add(whole.slice(i, i + KEY_PART));
   }
   // More than is ever kept of it is not read.
   const text = said.slice(0, 2_000);
-  const low = text.toLowerCase();
+  const low = lowered(text);
   const sizes = [...new Set([...parts].map((part) => part.length))];
   let out = "";
   let hidden = 0;

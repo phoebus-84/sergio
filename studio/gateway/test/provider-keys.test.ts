@@ -343,5 +343,7 @@ it("says nothing of the key, whatever the provider or the request says of it, no
     }
   }
   expect(withoutKey("User is locked. Exhausted balance.", key)).toBe("User is locked. Exhausted balance.");
+  // Letters that are two in lower case, before the key and in it.
+  expect(withoutKey(`${"İ".repeat(12)} ${key} is locked`, key)).toBe(`${"İ".repeat(12)} [REDACTED] is locked`);
   expect(withoutKey("the key abc is not known", "abc")).toBe("the key [REDACTED] is not known");
 });

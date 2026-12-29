@@ -2640,8 +2640,10 @@ Uploads are multipart and capped on their own.
   parameter of an address or a variable names as a credential (`Authorization`,
   a token, a signature, a key, a password) is `[REDACTED]`, and so is what
   follows `Bearer`. An address keeps its path and its other parameters. What
-  nothing names (a key in a folder's name, `?t=<key>`, one alone after a `?`)
-  cannot be told from another word, and is logged. A text of a line longer than
+  nothing names (a key in a folder's name, `?t=<key>`, one alone after a `?`,
+  a field whose name says nothing) cannot be told from another word, and is
+  logged; so is a short value with no quotes after a name and a colon
+  (`password: hunter2`), which reads as a sentence. A text of a line longer than
   16,384 characters is cut there, and says how long it was: `… (cut: n
   characters)`. The audit's entries are held to the same rule.
 - **A file is never a page of the gateway's.** Every answer says
@@ -2658,7 +2660,7 @@ Uploads are multipart and capped on their own.
   engine's own files as `(engine)/…`. In a refusal's words, and in what
   `/health` and the agent's routes say of the program they found, the home
   folder is `~`. `GET /` says the libraries' real places, to whoever holds the
-  token, and a film, a scene or a shot made says its `path` (`UnitDirectory`).
+  token.
 - **No credential exposure.** The browser never receives Pi credentials,
   provider secrets, or unrestricted filesystem access.
 - **Library root confinement.** File access is restricted to configured

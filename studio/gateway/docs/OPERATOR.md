@@ -180,7 +180,9 @@ names as a credential replaced by `[REDACTED]`:
   other parameters stay
 
 A credential that nothing names is logged as any other word is: a key in a
-folder's name, `?t=<key>`, one alone after a `?`. A text longer than 16,384
+folder's name, `?t=<key>`, one alone after a `?`, one in a field whose name says
+nothing. So is a short value with no quotes after a name and a colon
+(`password: hunter2`), which reads as a sentence. A text longer than 16,384
 characters is cut there, and the line says how long it was.
 
 This is no setting: `logging.redactSecrets` is still taken and changes nothing.

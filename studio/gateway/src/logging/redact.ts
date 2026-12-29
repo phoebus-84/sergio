@@ -99,7 +99,41 @@ function isSecretName(written: string, inAddress = false): boolean {
     name = read;
   }
   name = name.replace(/\+/g, " ").trim();
-  return SECRET_NAMES.some((p) => p.test(name)) || (inAddress && /^code$/i.test(name));
+  // `token[]`, `a[key]`: any of its parts.
+  return name.split(/[[\]]+/).some((part) => SECRET_NAMES.some((p) => p.test(part)) || (inAddress && /^code$/i.test(part)));
+}
+
+/** What parts an address held in another's parameter, as it is written there: encoded, once or more. */
+const ENCODED_SIGN = /(%(?:25)*(?:3f|26|23|3b|3d|3a|22|7b|7d|2c|20))/i;
+
+/**
+ * A word with the value of every secret parameter of an address, or field of a
+ * JSON, held in it encoded replaced (`next=%3Ftoken%3D…`); whether its last
+ * value goes on to its end, and so maybe after it.
+ */
+function redactEncoded(word: string): { text: string; open: boolean } {
+  const parts = word.split(ENCODED_SIGN);
+  const sign = (at: number): string => (parts[at] ?? "").slice(-2).toLowerCase();
+  let open = false;
+  for (let at = 0; at < parts.length; at += 2) {
+    if (parts[at] === "" || !(isSecretName(parts[at]!, true) || /^bearer$/i.test(parts[at]!))) continue;
+    // The signs between a name and its value have nothing between them: `%22%3A%22`.
+    let next = at;
+    let named = false;
+    do {
+      named ||= /^(?:3d|3a)$/.test(sign(next + 1)) || (sign(next + 1) === "20" && /^bearer$/i.test(parts[at]!));
+      next += 2;
+    } while (parts[next] === "" && /^(?:3d|3a|22|20)$/.test(sign(next + 1)));
+    if (!named || next >= parts.length) continue;
+    // Up to what ends it; its own `=` do not.
+    let to = next;
+    while (to + 2 < parts.length && /^(?:3d|3a)$/.test(sign(to + 1))) to += 2;
+    for (let i = next + 1; i <= to; i++) parts[i] = "";
+    parts[next] = REDACTED;
+    open = to + 2 >= parts.length;
+    at = to;
+  }
+  return { text: parts.join(""), open };
 }
 
 /** The longest text read, in characters. What a longer one goes on with is not read and not written: the line says how long it was. */
@@ -120,7 +154,8 @@ function shortened(text: string, read: (part: string, cut: boolean) => string): 
 export function redactUrl(url: string): string {
   return shortened(url, (part) => part.split(/([?&#;])/).map((piece, at) => {
     const equals = at % 2 === 0 && at > 0 ? piece.indexOf("=") : -1;
-    return equals >= 0 && isSecretName(piece.slice(0, equals), true) ? `${piece.slice(0, equals)}=${REDACTED}` : piece;
+    if (equals >= 0 && isSecretName(piece.slice(0, equals), true)) return `${piece.slice(0, equals)}=${REDACTED}`;
+    return at % 2 === 0 && ENCODED_SIGN.test(piece) ? piece.slice(0, equals + 1) + redactEncoded(piece.slice(equals + 1)).text : piece;
   }).join(""));
 }
 
@@ -178,11 +213,20 @@ export function redactWhole(text: string, cut = false): string {
     return end;
   };
   /** Where a credential ends that goes on after a line break: a line that begins with a word which names nothing. */
-  const overLines = (from: number): number => {
+  const overLines = (from: number, folded = false): number => {
     let j = from;
     for (;;) {
       const next = text[j] === "\r" && text[j + 1] === "\n" ? j + 2 : text[j] === "\n" ? j + 1 : j;
       if (next === j) return j;
+      if (folded && SPACE.test(text[next] ?? "")) {
+        // A header's own next line begins with a blank; another field written under it, and where an error was thrown, do too.
+        const word = run(next, SPACE);
+        const after = run(word, WORD);
+        if (after === word || (text[after] === ":" && /\s/.test(text[after + 1] ?? " ")) || text.startsWith("at ", word)) return j;
+        j = after;
+        while (j < end && !/[\r\n]/.test(text[j]!)) j++;
+        continue;
+      }
       const word = run(next, WORD);
       if (word === next || text[word] === ":" || text[word] === "=") return j;
       j = run(word, CREDENTIAL);
@@ -200,7 +244,24 @@ export function redactWhole(text: string, cut = false): string {
     const named = quoteAt(j);
     if (named) j += named.length;
     else if (text[j] === "]") j++;
+    else if (text[j] === "[") {
+      const inside = j + 1;
+      while (j < end && j - inside < MOST_BETWEEN && text[j] !== "]") j++;
+      if (text[j] !== "]") return false;
+      j++;
+    }
+    const given = j;
     j = blanks(j);
+    // Given to a program: `--token …`.
+    if (name.startsWith("--") && j > given && j < end && !/[=:\-\s]/.test(text[j]!)) {
+      const quote = quoteAt(j);
+      const from = j + (quote?.length ?? 0);
+      let to = quote ? closing(quote, from) : from;
+      if (!quote) while (to < end && !/[\s"'`]/.test(text[to]!)) to++;
+      if (to === from) return false;
+      replaced(from, to);
+      return true;
+    }
     const sign = text[j];
     const strong = /authorization|cookie/i.test(name);
     if (sign !== "=" && sign !== ":" && !(sign === "," && named && strong)) return false;
@@ -226,7 +287,7 @@ export function redactWhole(text: string, cut = false): string {
       let to = j;
       while (to < end && !/[\r\n"']/.test(text[to]!)) to++;
       if (to === j) return false;
-      replaced(j, overLines(to));
+      replaced(j, overLines(to, true));
       return true;
     }
     let to = j;
@@ -292,7 +353,8 @@ export function redactWhole(text: string, cut = false): string {
     const port = colon < 0 || /^:[0-9]{0,5}$/.test(text.slice(colon, Math.min(to, colon + 8)));
     const last = !port && lastAt > within && lastAt >= at ? lastAt : within;
     if (last >= 0) replaced(at, last);
-    else if (cut && to === end && !port) replaced(at, end);
+    // Cut before its `@`, if it had one: what is left may be who it is opened as.
+    else if (cut && at < end && (to === end || (!port && wordEnd === end))) replaced(at, end);
     else return false;
     return true;
   };
@@ -314,7 +376,15 @@ export function redactWhole(text: string, cut = false): string {
       if (asWhom(at + 3)) continue;
     } else if (at - start <= 16 && /^(?:bearer|key|basic|token|apikey|api-key)$/i.test(name) && afterScheme(name, start, at)) {
       continue;
-    } else if (/["'\\\]:=, \t]/.test(text[at] ?? "") && isSecretName(name, inAddress) && valueAfter(name, at, inAddress)) {
+    } else if (/["'\\[\]:=, \t]/.test(text[at] ?? "") && isSecretName(name, inAddress) && valueAfter(name, at, inAddress)) {
+      continue;
+    }
+    if (name.includes("%") && ENCODED_SIGN.test(text.slice(start, at))) {
+      const { text: said, open } = redactEncoded(text.slice(start, at));
+      out.push(said);
+      i = at;
+      // A value that is written with more than a word's characters goes on to where an address's ends.
+      if (open) while (i < end && !/[&#\s"'<>]/.test(text[i]!)) i++;
       continue;
     }
     out.push(text.slice(start, at));

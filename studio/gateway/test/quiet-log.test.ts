@@ -91,6 +91,10 @@ describe("the gateway's log at its lowest level", () => {
     const from = lines.length;
     await fetch(`${base}${unit}/files`, { method: "PUT", headers: { ...operator(), "content-type": "application/json" }, body: JSON.stringify({ path: "notes/a.md", content: "a" }) });
     await fetch(`${base}${unit}/files`, { method: "PUT", headers: { ...operator(), "content-type": "application/json" }, body: "{" });
+    // What a person says of themselves, a role given, a unit made and a cut laid: by who asks, and with what a client sends beside.
+    for (const [method, path, body] of [["GET", "/api/person"], ["PUT", "/api/person", { name: "Ada" }], ["GET", "/api/channels/kitchen/series/basics/cast"], ["PUT", "/api/channels/kitchen/series/basics/cast/guide", { character: "fox", expectedRevision: null }], ["POST", "/api/channels/kitchen/series", { slug: "more", title: "More" }], ["POST", `${unit}/cut/assemble`, {}], ["GET", `${unit}/cut`]] as const) {
+      await fetch(`${base}${path}?access_token=${operatorKey}`, { method, headers: { ...operator(), "idempotency-key": "0123456789abcdef-made-once", ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    }
     await fetch(`${base}/api/channels?token=${gateway.token}`, { headers: { authorization: `Bearer ${gateway.token}` } });
     await fetch(`${base}/api/nowhere?%74oken=${operatorKey}&api_key=a-key-of-a-provider`, { headers: operator() });
     await fetch(`${base}/api/channels?access_token=${operatorKey}`, { method: "OPTIONS", headers: { origin: "http://localhost:5173", "access-control-request-method": "GET" } });
@@ -165,9 +169,11 @@ describe("the rule, by name", () => {
       `api_key=${SECRET} x`, `token=${SECRET}`, `xi-api-key: ${SECRET}`, `FAL_KEY="${SECRET}"`, `operatorKey=${SECRET}`, `x-operator-signature: ${SECRET}`, `Basic ${SECRET}`, `password='a b ${SECRET}'`,
       `Headers.append: "Key ${SECRET}" is refused`, `Headers.append: "Key a-key-of\n${SECRET}" is refused`, `Bearer "${SECRET}"`, `Bearer a-key-of\n${SECRET}`, `Authorization: Bearer a-key-of\r\n${SECRET}\r\nHost: h`,
       `/a;token=${SECRET}`, `/a#access_token=${SECRET}`, `/a?%2574oken=${SECRET}`, `/a?b[token]=${SECRET}`, `https://somebody:a@${SECRET}@host/x`, `https://somebody:a/${SECRET}@host/x`,
+      `/a?token[]=${SECRET}`, `/a?key[]=${SECRET}`, `/a?b[key]=${SECRET}`, `run --token ${SECRET} --quiet`, `run --api-key "${SECRET}"`, `/a?next=%3Ftoken%3D${SECRET}`, `/a?next=%2Fb%253Fx%253D1%2526sig%253D${SECRET}`, `/a?held=%7B%22token%22%3A%22${SECRET}%22%7D`,
+      `Authorization: Bearer ab\r\n ${SECRET}\r\nHost: h`, `Authorization: Key ab\n\tcd ${SECRET}`,
     ]) expect(redactText(text), text).not.toContain(SECRET);
-    expect(redactUrl(`/a;token=${SECRET}`) + redactUrl(`/a#access_token=${SECRET}`) + redactUrl(`/a?%2574oken=${SECRET}`)).not.toContain(SECRET);
-    for (const text of ["a bearer of news? yes", "the token was not taken", "key: c major", "mail a@b.it about http://host/a?b=c", "Invalid token: undefined here", "http://127.0.0.1:5198/a@b/c", "http://[::1]:5198/a@b", "exited with code=1", "Key not found in the list", "tokens=12", "ENOENT: no such file, open '/films/tide/film.yaml'"]) expect(redactText(text)).toBe(text);
+    expect(redactUrl(`/a;token=${SECRET}`) + redactUrl(`/a#access_token=${SECRET}`) + redactUrl(`/a?%2574oken=${SECRET}`) + redactUrl(`/a?key[]=${SECRET}`) + redactUrl(`/a?next=%3Ftoken%3D${SECRET}`)).not.toContain(SECRET);
+    for (const text of ["a bearer of news? yes", "the token was not taken", "key: c major", "mail a@b.it about http://host/a?b=c", "Invalid token: undefined here", "http://127.0.0.1:5198/a@b/c", "http://[::1]:5198/a@b", "exited with code=1", "Key not found in the list", "tokens=12", "/a?next=%2Fb%3Fx%3D1", "Authorization: \n    at Object.run (/a/b.js:12:3)", "ENOENT: no such file, open '/films/tide/film.yaml'"]) expect(redactText(text)).toBe(text);
   });
 
   it("holds a field, raw headers, bytes and an error of any depth, and leaves what is no secret", () => {
@@ -192,21 +198,37 @@ describe("the rule, by name", () => {
       const text = `${" ".repeat(MOST_TEXT - named.length - 5)}${named}${SECRET}@host`;
       expect(redactText(text), named).not.toContain(SECRET.slice(0, 5));
     }
+    // Wherever the cut falls in who an address is opened as; and in a value too short to be told from a sentence.
+    for (const [before, held, after] of [["https://", SECRET, "@host/x"], ["https://somebody:", `ab/${SECRET}`, "@host/x"], ["https://somebody:", `${SECRET}/ab`, "@host/x"], ["token: ", "hunter2", " and on"]] as const) {
+      for (let shown = 3; shown <= held.length; shown++) {
+        const text = `${" ".repeat(MOST_TEXT - before.length - shown)}${before}${held}${after}`;
+        expect(redactText(text).trimStart(), `${before}${held} cut after ${shown}`).toMatch(/^(?:https:\/\/|token: )\[REDACTED\]… \(cut: \d+ characters\)$/);
+      }
+    }
     expect(redactUrl(`/?${"a".repeat(5 * MOST_TEXT)}`)).toContain("… (cut: ");
   });
 
   it("takes time proportional to the text, whatever is in it", () => {
-    const pieces = ["?", "a.", "a-", "&", "=", "?a", "token=", "token:", "Bearer ", 'Bearer "', '"Key ', '"Key a\n', "a://", "a://b:c", "a://b:c/", "@", '"', "\\", 'token:\\"', "\n", "authorization:", "authorization:a\n", "%25", "%2525252574", " ", "z", '{"token":', "token]", ";token", ":"];
-    const time = (text: string): number => Math.min(...Array.from({ length: 5 }, () => {
-      const from = performance.now();
-      redactWhole(text);
-      return performance.now() - from;
-    }));
+    const pieces = ["?", "a.", "a-", "&", "=", "?a", "token=", "token:", "Bearer ", 'Bearer "', '"Key ', '"Key a\n', "a://", "a://b:c", "a://b:c/", "@", '"', "\\", 'token:\\"', "\n", "authorization:", "authorization:a\n", "%25", "%2525252574", " ", "z", '{"token":', "token]", ";token", ":", "%3D", "token%3D", "%3Ftoken%3Da", "--token ", "authorization:a\n b", "token[", "a[token]="];
+    // The same amount of text, in one piece and in sixteen: the least time of each, looked at in turn, and a
+    // few times more while something else holds the machine. Once when the time is proportional, sixteen times
+    // when each part is read again, however often it is looked at.
+    const ratioOf = (long: string, short: string): number => {
+      const least = [Infinity, Infinity];
+      for (let look = 0; look < 40; look++) {
+        for (const [at, text, times] of [[0, long, 1], [1, short, 16]] as const) {
+          const from = performance.now();
+          for (let i = 0; i < times; i++) redactWhole(text);
+          least[at] = Math.min(least[at]!, performance.now() - from);
+        }
+        if (look >= 4 && least[0]! / least[1]! < 6) break;
+      }
+      return least[0]! / least[1]!;
+    };
     for (const before of ["", "https://", '/a?token:"']) {
       for (const piece of pieces) {
         const of = (length: number) => before + piece.repeat(Math.ceil(length / piece.length));
-        // Sixteen times the text: sixteen times the time when it is proportional, two hundred and fifty-six when each part is read again.
-        expect(time(of(256_000)) / Math.max(time(of(16_000)), 0.05), JSON.stringify(before + piece)).toBeLessThan(80);
+        expect(ratioOf(of(32_000), of(2_000)), JSON.stringify(before + piece)).toBeLessThan(6);
       }
     }
   }, 120_000);

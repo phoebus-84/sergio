@@ -25,11 +25,15 @@ by route.
    what a header, a field, a parameter of an address or a variable names as a
    credential, or follows `Bearer`, is `[REDACTED]`, and bytes are counted. An
    address keeps its path and its other parameters. What nothing names (a key
-   in a folder's name, `?t=<key>`, one alone after a `?`) cannot be known, and
-   is logged. Redaction takes time proportional to the text; a text longer than
-   16,384 characters is cut there, and says how long it was. What is said
-   outside the log, as the gateway starts, is held to the same. It is no setting: `logging.redactSecrets` is taken and changes
-   nothing. An audit's entries are held to the same rule; no gateway keeps an
+   in a folder's name, `?t=<key>`, one alone after a `?`, a field whose name
+   says nothing) cannot be known, and is logged; so is a short value with no
+   quotes after a name and a colon (`password: hunter2`), which reads as a
+   sentence. The rule errs the other way too: `cache key: <hash>`,
+   `idempotencyKey` and `sort_key=…` are hidden, and are no secrets. Redaction
+   takes time proportional to the text; a text longer than 16,384 characters is
+   cut there, and says how long it was. What is said outside the log, as the
+   gateway starts, is held to the same. It is no setting:
+   `logging.redactSecrets` is taken and changes nothing. An audit's entries are held to the same rule; no gateway keeps an
    audit today.
 2. **Every answer says `nosniff` and a type that is shown, not run**
    (`lib/answer-headers.ts`). What a browser runs (HTML, XML, a script) is sent
@@ -48,10 +52,16 @@ by route.
 
 - A route added is held to all three with nothing written for it. For the third
   it is also asked by `test/no-places.test.ts`, which fails for a route it does
-  not ask, and names the answers that say a place on purpose: `GET /`
-  (`libraryRoots`), and a film, a scene or a shot made, until their contract
-  changes.
+  not ask, and names the one answer that says a place on purpose: `GET /`
+  (`libraryRoots`).
 - A file of a type the gateway does not know is downloaded, not shown.
 - An answer 200 that carries another program's words outside a production route
   is still held by its route: `withoutPlaces` is what it calls.
+- Left as they are: a place that is neither the library's, the engine's nor the
+  home's (a browser in `/usr/bin`, as a tool says it); a path a person typed as
+  a tool's parameter, which the journal keeps as it was typed; and, in the check
+  of a provider's key, a key the provider writes in another form (in hex,
+  escaped, reversed, broken every few characters, or a part of it in base64).
+- `/health` is held by a rule of its own (`health/shown.ts`), which names a
+  program by its last name and the engine as Sergio's folder.
 - Not decided here: what the event stream says.
