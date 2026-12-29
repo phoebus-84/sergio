@@ -427,6 +427,10 @@ describe("a file too large, or no file, is refused at once and not read", () => 
     expect(await said()).toBe(1); // no record says that it made one
     writeFileSync(at(".cut/sections/cat~0123456789abcdef.json"), JSON.stringify({ kind: "SectionRender", section: "cat", file: { bytes } }));
     expect(await said()).toBe(0);
+    // A record that cannot be read says nothing, and hides none.
+    writeFileSync(at(".cut/sections/cat~0000000000000000.json"), "{ half");
+    mkdirSync(at(".cut/sections/cat~0000000000000001.json"));
+    expect(await said()).toBe(0);
   });
 
   it("at a picture that the timeline names", async () => {
@@ -545,7 +549,7 @@ describe("what was edited meanwhile, and what is put back, is not lost in silenc
     const { cut, notes } = await lay({ replace: true, askedBy: "agent" });
     expect(layout(cut)).toEqual([["mine", ["copy", "card"]], ["v1", ["opening", "cup", "cat"]]]);
     expect(notes).toContainEqual(expect.stringMatching(/^picture: 3 sections, .* on v1$/));
-    expect(notes.filter((note) => note.startsWith("mine"))).toEqual([expect.stringMatching(/^mine: a picture track that shows sections too, left as it was/)]);
+    expect(notes.filter((note) => note.startsWith("mine"))).toEqual([expect.stringMatching(/^mine: an overlay that shows sections too, left as it was/)]);
     editCut(root, REF, [lock("v1")], { editor: "person" });
     for (const askedBy of ["agent", "person"] as const) await refused("locked", { replace: true, askedBy });
   });
@@ -559,6 +563,15 @@ describe("what was edited meanwhile, and what is put back, is not lost in silenc
     expect(track(cut, "v1")).toMatchObject({ kind: "video", role: "picture" });
   });
 
+  it("a picture track that is made has a name no track has, and the same at a second assembly", async () => {
+    edit((doc) => { doc.tracks.find((one: any) => one.id === "music").id = "v1"; });
+    editCut(root, REF, [{ op: "add-track", track: { id: "over", kind: "video", role: "overlay", clips: [card("card", 0)] } }, { op: "remove-track", track: "v1" }, { op: "add-track", track: { id: "v1", kind: "audio", clips: [] } }] as unknown as CutOp[]);
+    const kinds = (cut: CutTimeline) => cut.tracks.filter(({ clips }) => clips.length > 0).map(({ id, kind, clips }) => [id, kind, clips.length]);
+    const first = kinds((await lay()).cut);
+    expect(first).toEqual([["v1-2", "video", 3], ["over", "video", 1], ["v1", "audio", 1], ["voice", "audio", expect.any(Number)], ["bells", "audio", 2]]);
+    expect(kinds((await lay({ replace: true })).cut)).toEqual(first);
+  });
+
   it("of two picture tracks with sections, the one with the most, and the first of two with as many; neither where one is locked", async () => {
     await lay();
     editCut(root, REF, [own("mine", [copy("copy")], { role: "picture" })]);
@@ -566,7 +579,13 @@ describe("what was edited meanwhile, and what is put back, is not lost in silenc
     expect(layout(cut)).toEqual([["mine", ["copy"]], ["v1", ["opening", "cup", "cat"]]]);
     expect(notes).toContainEqual(expect.stringMatching(/^mine: a picture track that shows sections too/));
     editCut(root, REF, [lock("mine")], { editor: "person" });
-    await refused("locked", { replace: true });
+    const { message } = await refused("locked", { replace: true });
+    expect(message).toMatch(/the track mine has sections too, and is locked by a person: which of them is the cut's is theirs to say\. Unlock it, or make it an overlay/);
+    expect(message).not.toMatch(/would be replaced/);
+    // Both locked: each is told for what it is.
+    editCut(root, REF, [lock("v1")], { editor: "person" });
+    expect((await refused("locked", { replace: true })).message).toMatch(/the track v1 is locked by a person, and would be replaced; the track mine has sections too/);
+    editCut(root, REF, [{ op: "set-track", track: "v1", set: { locked: null } }] as unknown as CutOp[], { editor: "person" });
     editCut(root, REF, [{ op: "set-track", track: "mine", set: { locked: null } }, { op: "remove-clip", clip: "opening" }, { op: "remove-clip", clip: "cat" }] as unknown as CutOp[], { editor: "person" });
     expect(layout((await lay({ replace: true })).cut).map(([id, clips]) => [id, clips!.length])).toEqual([["mine", 3], ["v1", 1]]);
   });

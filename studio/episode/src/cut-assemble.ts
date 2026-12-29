@@ -205,8 +205,12 @@ function tracksToLay(root: string, ref: UnitRef, timeline: EditTimeline, sounds:
   // A picture track that has sections and is locked is refused, though another has more: which of them is the cut's is then the person's to say.
   const cited = cut.tracks.filter((track) => track !== picture && track.locked && isPicture(track) && sectionClips(track) > 0);
   const laying = [picture, ...sounds.flatMap(({ id }) => there.get(ids.get(id)!) ?? [])];
-  const locked = [...laying, ...cited].filter((track) => track.locked || track.clips.some((clip) => clip.locked));
-  if (locked.length > 0) throw new FilmError(`the cut of ${unitLabel(ref)} was not laid: ${locked.map(({ id, locked: whole }) => `the track ${id} ${whole ? "is" : "has a clip that is"}`).join(", and ")} locked by a person, and would be replaced`, "locked");
+  const locked = [
+    ...laying.filter((track) => track.locked || track.clips.some((clip) => clip.locked))
+      .map(({ id, locked: whole }) => `the track ${id} ${whole ? "is" : "has a clip that is"} locked by a person, and would be replaced`),
+    ...cited.map(({ id }) => `the track ${id} has sections too, and is locked by a person: which of them is the cut's is theirs to say. Unlock it, or make it an overlay`),
+  ];
+  if (locked.length > 0) throw new FilmError(`the cut of ${unitLabel(ref)} was not laid: ${locked.join("; ")}`, "locked");
   const clips = laying.reduce((sum, track) => sum + track.clips.length, 0);
   if (clips > 0 && !replace) throw new FilmError(`${unitLabel(ref)} already has a cut with ${count(clips, "clip")} on the tracks that would be laid: edit it, or assemble again with replace`, "cut-exists");
   return { cut, exists, picture, ids, there, others: cut.tracks.filter((track) => !laying.includes(track)) };
@@ -296,7 +300,7 @@ export async function assembleEpisodeCut(root: string, ref: UnitRef, options: Ep
   if (own.length > 0) notes.push(`${own.join(", ")}: the level and the effects the track had in the cut stay, and are not the timeline's`);
   notes.push(...putBack);
   const seen = others.filter((track) => track.kind === "video" && track.clips.length > 0);
-  if (seen.length > 0) notes.push(...seen.map((track) => `${track.id}: a picture track ${sectionClips(track) > 0 ? "that shows sections too" : "that shows no section"}, left as it was: what it shows is over or under the sections, by its place among the tracks`));
+  if (seen.length > 0) notes.push(...seen.map((track) => `${track.id}: ${isPicture(track) ? "a picture track" : "an overlay"} ${sectionClips(track) > 0 ? "that shows sections too" : "that shows no section"}, left as it was: what it shows is over or under the sections, by its place among the tracks`));
   const stay = others.filter((track) => track.kind === "audio" && track.clips.length > 0);
   if (stay.length > 0) notes.push(`${stay.map(({ id }) => id).join(", ")}: not of the timeline, left as ${stay.length === 1 ? "it was" : "they were"}. A voice or a music laid there by hand is now heard twice: remove it, or mute it`);
   if ((cut.markers?.length ?? 0) > 0) notes.push(`${count(cut.markers!.length, "marker")}: left where they were`);

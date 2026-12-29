@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { closeSync, constants, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { hashAsItReads, hashOfFile } from "../src/file-hash.js";
+import { hashAsItReads, hashedAsItReads, hashOfFile } from "../src/file-hash.js";
 import { compileEpisode } from "../src/series-compile.js";
 import { sha256, specEpisode } from "../src/testing.js";
 
@@ -80,6 +80,13 @@ it("so an episode compiled in a process that is up for long is compiled from the
   expect(hashNow()).toBe(sha256("image cat"));
   const after = swap(picture);
   expect(hashNow()).toBe(after);
+});
+
+it("the length is of what was opened and hashed, and not what the look at the name said", async () => {
+  const old = BigInt(Date.now()) * 1_000_000n - 3_600_000_000_000n;
+  coarse = { size: 3n, mtimeNs: old, ctimeNs: old };
+  writeFileSync(join(root, "a.wav"), "longer than three");
+  expect(await hashedAsItReads(join(root, "a.wav"))).toEqual({ hash: sha256("longer than three"), bytes: 17 });
 });
 
 it("a file that is another by the time it is opened is held to what was opened: a pipe is waited on by nobody, and one too large is not read", async () => {

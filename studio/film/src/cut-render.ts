@@ -220,11 +220,16 @@ function madeAsLong(dir: string, name: string, bytes: number): boolean {
   if (name !== `${SECTIONS_DIR}/${id}.mp4` || realPathOfSync(records) !== join(realPathOfSync(dir), ...SECTION_RECORDS_DIR.split("/"))) return false;
   try {
     return readdirSync(records).filter((one) => one.startsWith(`${id}~`)).some((one) => {
-      const said = JSON.parse(readRegularFileSync(join(records, one), { maxBytes: 16 * 1024 * 1024 }).toString("utf-8")) as { kind?: unknown; section?: unknown; file?: { bytes?: unknown } } | null;
-      return said?.kind === "SectionRender" && said.section === id && said.file?.bytes === bytes;
+      // One that cannot be read says nothing, and the others are asked.
+      try {
+        const said = JSON.parse(readRegularFileSync(join(records, one), { maxBytes: 16 * 1024 * 1024 }).toString("utf-8")) as { kind?: unknown; section?: unknown; file?: { bytes?: unknown } } | null;
+        return said?.kind === "SectionRender" && said.section === id && said.file?.bytes === bytes;
+      } catch {
+        return false;
+      }
     });
   } catch {
-    return false;
+    return false; // no folder of records
   }
 }
 
