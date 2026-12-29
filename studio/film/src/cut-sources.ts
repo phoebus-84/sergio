@@ -38,7 +38,7 @@ export function laidFile(cut: CutTimeline, kind: keyof CutSources, name: string)
   const kept = (cut.metadata as { assembled?: unknown } | undefined)?.assembled;
   const of = isMapping(kept) && isMapping(kept.sources) ? kept.sources[kind] : undefined;
   const said = isMapping(of) && Object.hasOwn(of, name) ? of[name] : undefined;
-  if (!isMapping(said) || typeof said.hash !== "string" || !HASH.test(said.hash) || !Number.isSafeInteger(said.bytes)) return null;
+  if (!isMapping(said) || typeof said.hash !== "string" || !HASH.test(said.hash) || !Number.isSafeInteger(said.bytes) || (said.bytes as number) < 0) return null;
   return { hash: said.hash, bytes: said.bytes as number };
 }
 

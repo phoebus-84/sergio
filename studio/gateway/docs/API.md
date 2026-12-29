@@ -671,7 +671,7 @@ works on a film's unit.
   `409 cut-exists` without `replace`, `409 locked` where a person locked a track that is laid or a clip of one, `409 format-differs` when the cut
   has other frames a second, `409 too-many-sources`. Other tracks, the markers and the master stay, and `notes` says so; the master's
   loudness is set to the timeline's when the master has none and the cut would otherwise be rendered at another, as when no timeline is stored.
-  A file is not read to tell what it is over 2 GiB, but a section the engine rendered as long. Its answer has
+  The assembly reads no file over 2 GiB to tell what it is, but a section the engine rendered as long. Its answer has
   `notLaid`, `[{ code, message, items? }]`: what the timeline says and the cut does not, or not the same.
 - `GET …/cut/check` has a warning `source-changed` for each file that is not the one the cut was laid from: a take recorded again, a section
   rendered again. The hashes are in the cut's `metadata.assembled`: a client that writes a whole `cut` sends its `metadata` back.

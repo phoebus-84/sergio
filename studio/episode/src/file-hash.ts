@@ -50,10 +50,21 @@ export function hashOfFile(file: string, bytes?: Buffer): string {
  * `maxBytes` at the most: it is read a piece at a time, from the one file that
  * was opened. A pipe, a folder or a device is refused, and waited on by nobody.
  */
-export async function hashAsItReads(file: string, { maxBytes = Infinity }: { maxBytes?: number } = {}): Promise<string> {
+export async function hashAsItReads(file: string, options: { maxBytes?: number } = {}): Promise<string> {
+  return (await hashedAsItReads(file, options)).hash;
+}
+
+/**
+ * The same, with the length of what was hashed. What the look at the name says
+ * finds what is remembered, and nothing else: a file that is another by the time
+ * it is opened is held to what was opened, and not remembered as the one before.
+ */
+export async function hashedAsItReads(file: string, { maxBytes = Infinity }: { maxBytes?: number } = {}): Promise<{ hash: string; bytes: number }> {
   const before = identityOf(file);
   if (before.bytes > maxBytes) throw new NotHashed("FILE_TOO_LARGE", `it is ${before.bytes} bytes, over the ${maxBytes} that are read`, before.bytes);
   const seen = known.get(file);
-  if (seen?.identity === before.identity) return seen.hash;
-  return remember(file, before, (await hashHeld(file, { maxBytes })).hash);
+  if (seen?.identity === before.identity) return { hash: seen.hash, bytes: before.bytes };
+  const held = await hashHeld(file, { maxBytes });
+  remember(file, before, held.hash);
+  return held;
 }

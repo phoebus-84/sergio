@@ -27,7 +27,7 @@ import {
 import { JOURNAL_ACTORS, appendJournalEvent, type JournalActor } from "@studio/contracts/src/journal.mjs";
 import { CUT_TIMELINE_PATH, cutDuration, hasCutErrors, sourceKind, type CutProblem, type CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
 import type { FilmManifest } from "@studio/contracts/src/film.mjs";
-import { CUT_JOURNAL_DIR, CUT_PIECES_DIR, CUT_SCRATCH_DIR, EARLIER_PIECES_DIR } from "@studio/contracts/src/engine-records.mjs";
+import { CUT_JOURNAL_DIR, CUT_PIECES_DIR, CUT_SCRATCH_DIR, EARLIER_PIECES_DIR, SECTIONS_DIR, SECTION_RECORDS_DIR } from "@studio/contracts/src/engine-records.mjs";
 import { referenceLook, type ReferenceLook } from "@studio/contracts/src/research.mjs";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { placeAsked, takeAway } from "@studio/contracts/src/guarded-write.mjs";
@@ -37,7 +37,7 @@ import { realPathOfSync, writePlaceSync } from "@studio/contracts/src/write-plac
 import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 import { writeAtomically } from "./authoring.js";
 import { changedSources, type LaidFile } from "./cut-sources.js";
-import { hashHeld } from "./held-hash.js";
+import { hashHeld, MOST_MEDIA_BYTES } from "./held-hash.js";
 import { episodeLoudness, projectFile, projectWord, pinnedHash, type ProjectFile } from "./episode-cut.js";
 import { leadsOut } from "./footage.js";
 import { acceptOutsideCut, readCut, revisionOf, serialize, sha256 } from "./cut-store.js";
@@ -214,10 +214,28 @@ async function hashNow(file: string): Promise<string | null> {
   return hashes.get(key)!;
 }
 
-/** Whether the file there is the one that was laid: a longer one is not read, so what is read has an end. */
-async function isStillFile(file: string, laid: LaidFile): Promise<boolean> {
+/** Whether the engine recorded a file of `bytes` as the section at `name`, a file of the unit at `dir`. */
+function madeAsLong(dir: string, name: string, bytes: number): boolean {
+  const [records, id] = [join(dir, ...SECTION_RECORDS_DIR.split("/")), basename(name, ".mp4")];
+  if (name !== `${SECTIONS_DIR}/${id}.mp4` || realPathOfSync(records) !== join(realPathOfSync(dir), ...SECTION_RECORDS_DIR.split("/"))) return false;
+  try {
+    return readdirSync(records).filter((one) => one.startsWith(`${id}~`)).some((one) => {
+      const said = JSON.parse(readRegularFileSync(join(records, one), { maxBytes: 16 * 1024 * 1024 }).toString("utf-8")) as { kind?: unknown; section?: unknown; file?: { bytes?: unknown } } | null;
+      return said?.kind === "SectionRender" && said.section === id && said.file?.bytes === bytes;
+    });
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether the file there is the one that was laid. One of another length is not
+ * read; nor is one over what is read of a media file, whatever the cut says of
+ * it, unless it is a section that the engine made as long.
+ */
+async function isStillFile(file: string, laid: LaidFile, made: () => boolean): Promise<boolean> {
   const identity = fileIdentitySync(file);
-  if (!identity) return false;
+  if (!identity || statSync(file, { throwIfNoEntry: false })?.size !== laid.bytes || (laid.bytes > MOST_MEDIA_BYTES && !made())) return false;
   const key = JSON.stringify([file, identity]);
   const known = hashes.get(key) ?? await hashHeld(file, { maxBytes: laid.bytes }).then(({ hash }) => hash, () => null);
   if (known === null) return false;
@@ -495,7 +513,7 @@ export async function checkUnitCut(root: string, ref: UnitRef, quality: RenderQu
   const deep = await checkCut(resolved.cut);
   // An episode's alone: a film's assembly lays units, whose renders say it. What is refused was said above: each of these may be read.
   const laid = cutLevelOf(root, ref) !== "episode" ? [] : await changedSources(stored.cut,
-    (kind, name, file) => isStillFile((kind === "path" ? unitFile : projectFile)(root, ref, name).file, file), projectWord(root, ref));
+    (kind, name, file) => isStillFile((kind === "path" ? unitFile : projectFile)(root, ref, name).file, file, () => kind === "path" && madeAsLong(cutUnitDir(root, ref), name, file.bytes)), projectWord(root, ref));
   return [...outside, ...stored.problems, ...resolved.problems, ...(await changedPins(root, ref, stored.cut)), ...laid, ...deep.map((p: RenderProblem) => ({ ...p, message: byOwnPaths(root, ref, p.message) }))];
 }
 

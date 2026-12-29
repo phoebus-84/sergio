@@ -24,12 +24,12 @@ import { readCheckedFileSync } from "@studio/contracts/src/read-checked.mjs";
 import { SECTIONS_DIR } from "@studio/contracts/src/engine-records.mjs";
 import { PINS_DIR } from "@studio/contracts/src/source-pins.mjs";
 import {
-  FilmError, MOST_MEDIA_BYTES, NotHashed, cutOrEmpty, describeDrift, episodeLoudness, existingCutUnitDir, formatOfTimeline, keepSources, pictureTrack, projectFile, readCut, revisionOf, unitFile, unitLabel, whenCutIsFree, writeCut,
+  FilmError, MOST_MEDIA_BYTES, NotHashed, cutOrEmpty, describeDrift, episodeLoudness, existingCutUnitDir, formatOfTimeline, keepSources, projectFile, readCut, revisionOf, unitFile, unitLabel, whenCutIsFree, writeCut,
   type AssembleOptions, type AssembleResult, type CutSources, type UnitRef,
 } from "@studio/film";
 import { freeId, restNotLaid, soundsOf, type NotLaid, type SoundTrack } from "./cut-sounds.js";
 import { EDIT_TIMELINE_PATH } from "./edit-timeline-builder.js";
-import { hashAsItReads } from "./file-hash.js";
+import { hashedAsItReads } from "./file-hash.js";
 import { standing, type SectionStatus } from "./sections.js";
 
 export type { NotLaid, NotLaidCode } from "./cut-sounds.js";
@@ -47,7 +47,10 @@ const MANIFEST = "artifacts/narration/narration-manifest.json";
 const MOST_TIMELINE = 64 * 1024 * 1024;
 
 /** A message with no place of this machine's in it: the episode's own paths, and none that is whole. */
-function plain(message: string, places: readonly string[]): string {
+function plain(message: string, places: readonly string[], code = ""): string {
+  // A schema says first where in the document it is, by an address that looks like a path.
+  const [, address, rest] = (/(?:^|:)schema$/.test(code) && /^(\/\S*) (must .*)$/s.exec(message)) || [];
+  if (address !== undefined) return `${address} ${plain(rest!, places)}`;
   const outside = "a file outside the episode";
   return places.reduce((text, place) => text.replaceAll(`${place}${sep}`, "").replaceAll(place, "the episode"), message)
     // In brackets it only says where; in quotes it has its spaces; bare, it ends at the first. The last three: a URL of a file, a drive or a share, a path from the root.
@@ -55,7 +58,7 @@ function plain(message: string, places: readonly string[]): string {
     .replace(/(['"`])(?:file:\/\/|\/|[A-Za-z]:[\\/]|\\\\)[^'"`]*\1/g, outside)
     .replace(/file:\/\/[^\s'"`(),;]+/g, outside)
     .replace(/(?<!\w)(?:[A-Za-z]:[\\/]|\\\\)[^\s'"`(),;:]+/g, outside)
-    .replace(/(?<![\w.~\-/\\])\/[^\s'"`(),;:/][^\s'"`(),;:]*/g, outside);
+    .replace(/(?<![\w.~\-/\\<])\/(?!\d+(?![\w./]))[^\s'"`(),;:/][^\s'"`(),;:]*/g, outside);
 }
 
 /** Refuse what would hold whoever opened it, or is not the episode's, where its timeline is read from: a pipe is waited on by the readers that decide it. */
@@ -139,8 +142,7 @@ async function soundFiles(root: string, ref: UnitRef, timeline: EditTimeline, tr
     const { file, refused } = (kind === "path" ? unitFile : projectFile)(root, ref, name);
     if (refused) { say("outside", `is ${refused}`); continue; }
     try {
-      const { size: bytes } = statSync(file);
-      const hash = await hashAsItReads(file, { maxBytes: MOST_MEDIA_BYTES });
+      const { hash, bytes } = await hashedAsItReads(file, { maxBytes: MOST_MEDIA_BYTES });
       if (hash !== named.hash) { say("changed", "is not the file the timeline names: it changed since"); continue; }
       sources.set(asset, source);
       Object.defineProperty(files[kind], name, { value: { hash, bytes }, enumerable: true, configurable: true, writable: true });
@@ -178,19 +180,32 @@ function cutToLay(root: string, ref: UnitRef, timeline: EditTimeline, expectedRe
   return { cut, exists };
 }
 
+/** A track for the picture itself, and no overlay. */
+const isPicture = (track: CutTrack): boolean => track.kind === "video" && (track.role ?? "picture") === "picture";
+const sectionClips = (track: CutTrack): number => track.clips.filter(({ source }) => source.path?.startsWith(`${SECTIONS_DIR}/`)).length;
+
+/** The track that the sections are laid on: of the picture tracks the one that has the most of them, the first of those with as many, so the first where none has any. One is made in a cut of overlays alone. */
+function sectionsTrack(cut: CutTimeline): CutTrack {
+  const pictures = cut.tracks.filter(isPicture);
+  if (pictures.length > 0) return pictures.reduce((most, track) => (sectionClips(track) > sectionClips(most) ? track : most));
+  const made: CutTrack = { id: freeId("v1", new Set(cut.tracks.map(({ id }) => id))), kind: "video", name: "Picture", role: "picture", clips: [] };
+  cut.tracks.unshift(made);
+  return made;
+}
+
 /** The cut to lay on, and which of its tracks are laid: refused when it may not be. Asked before any file is read, and again before the write. */
 function tracksToLay(root: string, ref: UnitRef, timeline: EditTimeline, sounds: readonly SoundTrack[], { expectedRevision, replace }: EpisodeAssembleOptions) {
   const { cut, exists } = cutToLay(root, ref, timeline, expectedRevision);
-  const cites = (track: CutTrack) => track.kind === "video" && track.clips.some(({ source }) => source.path?.startsWith(`${SECTIONS_DIR}/`));
-  // The one that has the sections, wherever a person put it: the first only where none has.
-  const picture = cut.tracks.find(cites) ?? pictureTrack(cut);
+  const picture = sectionsTrack(cut);
   // The timeline's own id, unless a picture track has it.
   const pictures = new Set(cut.tracks.filter(({ kind }) => kind === "video").map(({ id }) => id));
   const ids = new Map<string, string>();
   for (const { id } of sounds) ids.set(id, freeId(id, pictures));
   const there = new Map(cut.tracks.filter(({ kind }) => kind === "audio").map((track) => [track.id, track]));
+  // A picture track that has sections and is locked is refused, though another has more: which of them is the cut's is then the person's to say.
+  const cited = cut.tracks.filter((track) => track !== picture && track.locked && isPicture(track) && sectionClips(track) > 0);
   const laying = [picture, ...sounds.flatMap(({ id }) => there.get(ids.get(id)!) ?? [])];
-  const locked = laying.filter((track) => track.locked || track.clips.some((clip) => clip.locked));
+  const locked = [...laying, ...cited].filter((track) => track.locked || track.clips.some((clip) => clip.locked));
   if (locked.length > 0) throw new FilmError(`the cut of ${unitLabel(ref)} was not laid: ${locked.map(({ id, locked: whole }) => `the track ${id} ${whole ? "is" : "has a clip that is"}`).join(", and ")} locked by a person, and would be replaced`, "locked");
   const clips = laying.reduce((sum, track) => sum + track.clips.length, 0);
   if (clips > 0 && !replace) throw new FilmError(`${unitLabel(ref)} already has a cut with ${count(clips, "clip")} on the tracks that would be laid: edit it, or assemble again with replace`, "cut-exists");
@@ -224,11 +239,11 @@ export async function assembleEpisodeCut(root: string, ref: UnitRef, options: Ep
   const places = [dir, realpathSync(dir), root, realpathSync(root)];
   if (!timeline) {
     const none = !existsSync(join(dir, EDIT_TIMELINE_PATH)) && !existsSync(join(dir, EPISODE_SPEC_PATH));
-    const why = answer.problems.map(({ message }) => plain(message, places)).slice(0, 5).join("; ");
+    const why = answer.problems.map(({ message, code }) => plain(message, places, code)).slice(0, 5).join("; ");
     throw new FilmError(none
       ? `the cut of ${unitLabel(ref)} was not laid: the episode has no timeline (${EDIT_TIMELINE_PATH}) and none can be built yet: ${why}. Nothing was written`
       : `the cut of ${unitLabel(ref)} was not laid: the episode's timeline cannot be compiled as it is: ${why}. Nothing was written`, "no-sections",
-    answer.problems.map(({ code, message, path }) => ({ code, message: plain(message, places), path: path ? plain(path, places) : "$", severity: "error" as const })));
+    answer.problems.map(({ code, message, path }) => ({ code, message: plain(message, places, code), path: path ? plain(path, places) : "$", severity: "error" as const })));
   }
   refuseSections(ref, answer.sections, places);
   const sounds = soundsOf(timeline);
@@ -281,7 +296,7 @@ export async function assembleEpisodeCut(root: string, ref: UnitRef, options: Ep
   if (own.length > 0) notes.push(`${own.join(", ")}: the level and the effects the track had in the cut stay, and are not the timeline's`);
   notes.push(...putBack);
   const seen = others.filter((track) => track.kind === "video" && track.clips.length > 0);
-  if (seen.length > 0) notes.push(...seen.map(({ id }) => `${id}: a picture track, not of the sections, left as it was: what it shows is over or under them, by its place among the tracks`));
+  if (seen.length > 0) notes.push(...seen.map((track) => `${track.id}: a picture track ${sectionClips(track) > 0 ? "that shows sections too" : "that shows no section"}, left as it was: what it shows is over or under the sections, by its place among the tracks`));
   const stay = others.filter((track) => track.kind === "audio" && track.clips.length > 0);
   if (stay.length > 0) notes.push(`${stay.map(({ id }) => id).join(", ")}: not of the timeline, left as ${stay.length === 1 ? "it was" : "they were"}. A voice or a music laid there by hand is now heard twice: remove it, or mute it`);
   if ((cut.markers?.length ?? 0) > 0) notes.push(`${count(cut.markers!.length, "marker")}: left where they were`);

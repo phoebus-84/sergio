@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { mkdtempSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { closeSync, constants, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hashAsItReads, hashOfFile } from "../src/file-hash.js";
@@ -79,4 +80,21 @@ it("so an episode compiled in a process that is up for long is compiled from the
   expect(hashNow()).toBe(sha256("image cat"));
   const after = swap(picture);
   expect(hashNow()).toBe(after);
+});
+
+it("a file that is another by the time it is opened is held to what was opened: a pipe is waited on by nobody, and one too large is not read", async () => {
+  // What the look at the name says: a small file, there an hour ago.
+  const old = BigInt(Date.now()) * 1_000_000n - 3_600_000_000_000n;
+  coarse = { size: 3n, mtimeNs: old, ctimeNs: old };
+  const [pipe, large] = [join(root, "pipe"), join(root, "large")];
+  execFileSync("mkfifo", [pipe]);
+  writeFileSync(large, "");
+  truncateSync(large, 60 * 1024 ** 3);
+  const said = (file: string) => Promise.race([hashAsItReads(file, { maxBytes: 1024 }).then(() => "a hash", (error) => error.code), new Promise((late) => { setTimeout(() => late("nothing, in 5 seconds"), 5000).unref(); })]);
+  try {
+    expect([await said(pipe), await said(large)]).toEqual(["NOT_A_REGULAR_FILE", "FILE_TOO_LARGE"]);
+  } finally {
+    // Whoever waits on it is let go: opened for both, and given an end.
+    closeSync(openSync(pipe, constants.O_RDWR | constants.O_NONBLOCK));
+  }
 });

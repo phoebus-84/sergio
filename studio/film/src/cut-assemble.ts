@@ -101,8 +101,7 @@ export interface AssembleResult {
   seconds: number;
 }
 
-/** The picture track an assembly lays on, made when the cut has none. */
-export const pictureTrack = (cut: CutTimeline): CutTrack => {
+const pictureTrack = (cut: CutTimeline): CutTrack => {
   const track = cut.tracks.find((candidate) => candidate.kind === "video" && (candidate.role ?? "picture") === "picture") ?? cut.tracks.find((candidate) => candidate.kind === "video");
   if (track) return track;
   const made: CutTrack = { id: "v1", kind: "video", name: "Picture", role: "picture", clips: [] };

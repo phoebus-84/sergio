@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, mkdtempSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readdirSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hashHeld, MOST_MEDIA_BYTES } from "../src/held-hash.js";
@@ -27,6 +27,14 @@ it("waits on no pipe, and reads no folder, and nothing over what it may", async 
   truncateSync(join(root, "large"), MOST_MEDIA_BYTES + 1);
   await expect(hashHeld(join(root, "large"), { maxBytes: MOST_MEDIA_BYTES })).rejects.toMatchObject({ code: "FILE_TOO_LARGE", bytes: MOST_MEDIA_BYTES + 1 });
   await expect(hashHeld(join(root, "missing"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it.skipIf(process.platform !== "linux")("leaves nothing open of what it refuses", async () => {
+  writeFileSync(join(root, "large"), "more than one");
+  const open = () => readdirSync("/proc/self/fd").length;
+  const before = open();
+  for (let i = 0; i < 100; i += 1) await expect(hashHeld(join(root, i % 2 ? "large" : "."), { maxBytes: 1 })).rejects.toThrow();
+  expect(open() - before).toBeLessThan(50);
 });
 
 it("answers no hash of a file that is written while it is read", async () => {

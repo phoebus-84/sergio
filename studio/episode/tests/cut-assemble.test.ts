@@ -9,7 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { MOST_CUT_SOURCES, acceptOutsideCut, checkUnitCut, cutHistory, cutPath, cutStatus, editCut, holdingCut, readCut, renderUnit, undoCut, writeCut, type CutOp, type CutTimeline } from "@studio/film";
+import { MOST_CUT_SOURCES, acceptOutsideCut, checkUnitCut, cutHistory, cutPath, cutStatus, editCut, hashHeld, holdingCut, readCut, renderUnit, undoCut, writeCut, type CutOp, type CutTimeline } from "@studio/film";
 import { assembleEpisodeCut, type EpisodeAssembleOptions } from "../src/cut-assemble.js";
 import { cutId } from "../src/cut-sounds.js";
 import { writeEditTimeline } from "../src/episode-render.js";
@@ -380,7 +380,7 @@ describe("a file made again after the cut was laid", () => {
     edit((doc) => { doc.tracks = doc.tracks.filter((one: any) => one.id !== "bells"); });
     const next = (await lay({ replace: true })).cut;
     expect((next.metadata as any).assembled.sources.path["assets/fx/bell.wav"].hash).toMatch(/^sha256:/);
-    for (const assembled of [null, 1, { sources: [] }, { sources: { path: { "output/sections/cat.mp4": "no hash" } } }, { sources: { path: { "output/sections/cat.mp4": { hash: "none", bytes: 1 } } } }]) {
+    for (const assembled of [null, 1, { sources: [] }, { sources: { path: { "output/sections/cat.mp4": "no hash" } } }, { sources: { path: { "output/sections/cat.mp4": { hash: "none", bytes: 1 } } } }, ...["9", -1, 1.5, null].map((bytes) => ({ sources: { path: { "output/sections/cat.mp4": { hash: `sha256:${"0".repeat(64)}`, bytes } } } }))]) {
       writeCut(root, REF, { ...readCut(root, REF).cut!, metadata: { assembled } });
       expect(await codes()).toEqual([]);
     }
@@ -415,6 +415,29 @@ describe("a file too large, or no file, is refused at once and not read", () => 
     expect(existsSync(cutPath(root, REF))).toBe(false);
   });
 
+  it("but a section that the engine made as long is read, and is the one that was laid", async () => {
+    await lay();
+    const bytes = 2 * GIB + 1;
+    sparse(at("output/sections/cat.mp4"), bytes);
+    const { hash } = await hashHeld(at("output/sections/cat.mp4"));
+    const cut = readCut(root, REF).cut!;
+    (cut.metadata as any).assembled.sources.path["output/sections/cat.mp4"] = { hash, bytes };
+    writeCut(root, REF, cut);
+    const said = async () => (await checkUnitCut(root, REF)).filter(({ code }) => code === "source-changed").length;
+    expect(await said()).toBe(1); // no record says that it made one
+    writeFileSync(at(".cut/sections/cat~0123456789abcdef.json"), JSON.stringify({ kind: "SectionRender", section: "cat", file: { bytes } }));
+    expect(await said()).toBe(0);
+  });
+
+  it("at a picture that the timeline names", async () => {
+    sparse(at("assets/mine.png"));
+    edit((doc) => {
+      doc.assets.mine = { path: "assets/mine.png", hash: `sha256:${"0".repeat(64)}`, kind: "image" };
+      doc.tracks.push({ id: "mine", type: "visual", z: 30, items: [{ id: "mine", from: 210, duration: 10, kit: { name: "still", version: "1.0.0" }, props: { src: { $asset: "mine" } } }] });
+    });
+    expect((await not()).problems.map(({ code, path }) => [code, path])).toEqual([["stale", "output/sections/cat.mp4"]]);
+  });
+
   it("at a section: by its size, which is not that of the one rendered; and by the route that reads them", async () => {
     sparse(at("output/sections/cup.mp4"));
     const { code, problems } = await not();
@@ -446,6 +469,10 @@ describe("a file too large, or no file, is refused at once and not read", () => 
   it("and the check of a cut reads no file of another size than the one that was laid", async () => {
     await lay();
     sparse(theme());
+    // However long the cut says that its file was: it is a document that anyone writes.
+    const cut = readCut(root, REF).cut!;
+    (cut.metadata as any).assembled.sources.project["themes/room/1.0.0/media/theme.wav"].bytes = 60 * GIB;
+    writeCut(root, REF, cut);
     const changed = (await at_once(() => checkUnitCut(root, REF))).filter(({ code }) => code === "source-changed" || code === "media");
     expect(changed.length).toBeGreaterThan(0);
   });
@@ -502,8 +529,46 @@ describe("what was edited meanwhile, and what is put back, is not lost in silenc
     const { cut, notes } = await lay({ replace: true });
     expect(cut.tracks.map(({ id, clips }) => [id, clips[0]?.id])).toEqual([["mine", "card"], ["v1", "opening"], ["voice", expect.any(String)], ["music", "bed"], ["bells", "bell-1"]]);
     const said = notes.filter((note) => note.startsWith("mine"));
-    expect(said).toEqual([expect.stringMatching(/^mine: a picture track, not of the sections, left as it was/)]);
+    expect(said).toEqual([expect.stringMatching(/^mine: a picture track that shows no section, left as it was/)]);
     expect(said.join()).not.toMatch(/voice|music|heard/);
+  });
+
+  /** A copy of a section, or a card of a person's own. */
+  const copy = (id: string, more: object = {}) => ({ id, source: { path: "output/sections/cup.mp4" }, at: 0, duration: 20, ...more });
+  const card = (id: string, from: number) => ({ id, source: { color: "#203050" }, at: from, duration: 20 });
+  const own = (id: string, clips: object[], more: object = {}): CutOp => ({ op: "add-track", index: 0, track: { id, kind: "video", ...more, clips } }) as unknown as CutOp;
+  const layout = (cut: CutTimeline) => cut.tracks.filter(({ kind }) => kind === "video").map(({ id, clips }) => [id, clips.map((clip) => clip.id)]);
+
+  it("a copy of a section on a person's overlay is the person's: the track of the sections is laid, and refused where it is locked", async () => {
+    await lay();
+    editCut(root, REF, [own("mine", [copy("copy"), card("card", 20)], { role: "overlay" })]);
+    const { cut, notes } = await lay({ replace: true, askedBy: "agent" });
+    expect(layout(cut)).toEqual([["mine", ["copy", "card"]], ["v1", ["opening", "cup", "cat"]]]);
+    expect(notes).toContainEqual(expect.stringMatching(/^picture: 3 sections, .* on v1$/));
+    expect(notes.filter((note) => note.startsWith("mine"))).toEqual([expect.stringMatching(/^mine: a picture track that shows sections too, left as it was/)]);
+    editCut(root, REF, [lock("v1")], { editor: "person" });
+    for (const askedBy of ["agent", "person"] as const) await refused("locked", { replace: true, askedBy });
+  });
+
+  it("a cut that was never laid keeps the overlay that has a section on it, and a track is made where there are overlays alone", async () => {
+    editCut(root, REF, [{ op: "add-clip", track: "v1", clip: card("card", 0) } as CutOp, { op: "add-track", track: { id: "over", kind: "video", role: "overlay", clips: [copy("copy")] } } as CutOp]);
+    expect(layout((await lay({ replace: true })).cut)).toEqual([["v1", ["opening", "cup", "cat"]], ["over", ["copy"]]]);
+    editCut(root, REF, [{ op: "remove-track", track: "v1" }] as CutOp[]);
+    const { cut } = await lay({ replace: true });
+    expect(layout(cut)).toEqual([["v1", ["opening", "cup", "cat"]], ["over", ["copy"]]]);
+    expect(track(cut, "v1")).toMatchObject({ kind: "video", role: "picture" });
+  });
+
+  it("of two picture tracks with sections, the one with the most, and the first of two with as many; neither where one is locked", async () => {
+    await lay();
+    editCut(root, REF, [own("mine", [copy("copy")], { role: "picture" })]);
+    const { cut, notes } = await lay({ replace: true });
+    expect(layout(cut)).toEqual([["mine", ["copy"]], ["v1", ["opening", "cup", "cat"]]]);
+    expect(notes).toContainEqual(expect.stringMatching(/^mine: a picture track that shows sections too/));
+    editCut(root, REF, [lock("mine")], { editor: "person" });
+    await refused("locked", { replace: true });
+    editCut(root, REF, [{ op: "set-track", track: "mine", set: { locked: null } }, { op: "remove-clip", clip: "opening" }, { op: "remove-clip", clip: "cat" }] as unknown as CutOp[], { editor: "person" });
+    expect(layout((await lay({ replace: true })).cut).map(([id, clips]) => [id, clips!.length])).toEqual([["mine", 3], ["v1", 1]]);
   });
 
   it("on the first picture track where none has them", async () => {
@@ -550,6 +615,26 @@ describe("what is said, and what is not", () => {
       expect(problems[0]!.message).toBe(left);
       expect(JSON.stringify(problems)).not.toMatch(/someone|some one|server|srv/);
     }
+  });
+
+  it("where in the timeline a field is wrong: an address there is no place of this machine", async () => {
+    edit((doc) => { doc.tracks[1].colour = "red"; });
+    const { message, problems } = await refused("no-sections");
+    expect(problems).toMatchObject([{ code: "schema", message: expect.stringMatching(/^\/tracks\/1 must NOT have additional properties/) }]);
+    expect(message).toContain("/tracks/1 must NOT have additional properties");
+    unlinkSync(TIMELINE());
+    failing = "24 /25 of 1 /2, </b> and /srv/a.json";
+    expect((await refused("no-sections")).problems[0]!.message).toBe("24 /25 of 1 /2, </b> and a file outside the episode");
+  });
+
+  it("that the cut waits for a person, before any section is looked at", async () => {
+    await lay();
+    editCut(root, REF, [{ op: "set-clip", clip: "cup", set: { locked: true } }] as CutOp[]);
+    const cut = readCut(root, REF).cut!;
+    delete track(cut, "v1").clips[1]!.locked;
+    writeFileSync(cutPath(root, REF), JSON.stringify(cut));
+    unlinkSync(at("output/sections/cat.mp4"));
+    await refused("outside-change", { replace: true });
   });
 
   it("the locks, the clips and the format of the cut before any section is looked at", async () => {
