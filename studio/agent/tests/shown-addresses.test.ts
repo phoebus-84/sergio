@@ -1,7 +1,7 @@
 /** No sentence the studio says of an address says the user or the password it carries (ADR-0114). */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createAtlasClient } from "@av/worldlabs-atlas";
 import { voiceWorkerStatus } from "../src/capability-status.js";
@@ -57,6 +57,7 @@ it.each(["http://someone:s3cret@own.example:8188", "https://someone:s3/cret@own.
     said.push(await told(async () => machinesCapabilities(await machinesReport(root))));
     setMachineDeps();
   }
-  for (const one of said) expect(one).not.toMatch(/s3|cret|someone/);
+  // The scratch folder has a random name, which can have any of these in it.
+  for (const one of said) expect(one.replaceAll(basename(root), "")).not.toMatch(/s3|cret|someone/);
   expect(said.filter((one) => one.includes("own.example")).length).toBeGreaterThanOrEqual(3);
 });
