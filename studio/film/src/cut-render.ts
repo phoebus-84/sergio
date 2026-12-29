@@ -36,7 +36,8 @@ import { channelPath } from "@studio/contracts/src/layout.mjs";
 import { realPathOfSync, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 import { writeAtomically } from "./authoring.js";
-import { changedSources } from "./cut-sources.js";
+import { changedSources, type LaidFile } from "./cut-sources.js";
+import { hashHeld } from "./held-hash.js";
 import { episodeLoudness, projectFile, projectWord, pinnedHash, type ProjectFile } from "./episode-cut.js";
 import { leadsOut } from "./footage.js";
 import { acceptOutsideCut, readCut, revisionOf, serialize, sha256 } from "./cut-store.js";
@@ -211,6 +212,18 @@ async function hashNow(file: string): Promise<string | null> {
     hashes.set(key, await hashFile(file));
   }
   return hashes.get(key)!;
+}
+
+/** Whether the file there is the one that was laid: a longer one is not read, so what is read has an end. */
+async function isStillFile(file: string, laid: LaidFile): Promise<boolean> {
+  const identity = fileIdentitySync(file);
+  if (!identity) return false;
+  const key = JSON.stringify([file, identity]);
+  const known = hashes.get(key) ?? await hashHeld(file, { maxBytes: laid.bytes }).then(({ hash }) => hash, () => null);
+  if (known === null) return false;
+  if (hashes.size > 1000) hashes.clear();
+  hashes.set(key, known);
+  return known === laid.hash;
 }
 
 /** The files an episode's cut has from its pins that are not as they were pinned: used as they are now, and said. */
@@ -482,7 +495,7 @@ export async function checkUnitCut(root: string, ref: UnitRef, quality: RenderQu
   const deep = await checkCut(resolved.cut);
   // An episode's alone: a film's assembly lays units, whose renders say it. What is refused was said above: each of these may be read.
   const laid = cutLevelOf(root, ref) !== "episode" ? [] : await changedSources(stored.cut,
-    (kind, name) => hashNow((kind === "path" ? unitFile : projectFile)(root, ref, name).file), projectWord(root, ref));
+    (kind, name, file) => isStillFile((kind === "path" ? unitFile : projectFile)(root, ref, name).file, file), projectWord(root, ref));
   return [...outside, ...stored.problems, ...resolved.problems, ...(await changedPins(root, ref, stored.cut)), ...laid, ...deep.map((p: RenderProblem) => ({ ...p, message: byOwnPaths(root, ref, p.message) }))];
 }
 

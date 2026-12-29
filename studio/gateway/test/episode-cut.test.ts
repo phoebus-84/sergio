@@ -196,11 +196,35 @@ describe("an episode's cut, through the gateway", () => {
     expect(journaled()).toEqual([["assemble", 1, "human", 2], ["assemble", 2, "agent", 2], ["undo", 3, "agent", 2], ["edit", 4, "human", 2]]);
     expect(s.events.filter(({ type, data }) => type === "cut.changed" && data.change === "assemble").map(({ data }) => [data.revision, data.by])).toEqual([[1, "human"], [2, "agent"]]);
 
+    await s.answer("person", "PUT", { expectedRevision: 4, ops: [{ op: "set-track", track: "voice", set: { locked: null } }] });
     // The section written over since: the check says it, and it is not laid again until it is rendered.
     writeFileSync(join(s.dir, "output/sections/whole.mp4"), readFileSync(join(s.dir, "artifacts/narration/narration-full.wav")));
     const { details } = await s.refused("person", "POST", `${CUT}/assemble`, { replace: true }, 409, "sections-not-current");
     expect(details.problems).toMatchObject([{ code: "stale", path: "output/sections/whole.mp4", severity: "error" }]);
     expect((await s.answer("agent", "GET /check")).problems.filter(({ code }: any) => code === "source-changed")).toMatchObject([{ severity: "warning", message: expect.stringMatching(/^output\/sections\/whole\.mp4 is not the file/) }]);
+  });
+
+  it.skipIf(!hasFfmpeg)("is refused 409, by its own word, for a sound that is not there, another frame rate, and more files than it keeps", async () => {
+    const s = await studio();
+    rmSync(join(s.dir, "artifacts"), { recursive: true });
+    await narratedEpisode(s.dir, ref);
+    const { cut } = await s.answer("person", "POST /assemble", {});
+    const many = Array.from({ length: 4001 }, (_, i) => `assets/fx/${i}.wav`);
+    const files = Object.fromEntries(many.map((name) => [name, { hash: `sha256:${"0".repeat(64)}`, bytes: 1 }]));
+    const mine = { id: "mine", kind: "audio", clips: many.map((path, i) => ({ id: `m${i}`, source: { path }, at: i, duration: 1 })) };
+    await s.answer("person", "PUT", { expectedRevision: 1, cut: { ...cut, tracks: [...cut.tracks, mine], metadata: { assembled: { sources: { path: files, project: {} } } } } });
+    await s.refused("person", "POST", `${CUT}/assemble`, { replace: true }, 409, "too-many-sources");
+    await s.answer("person", "PUT", { expectedRevision: 2, cut: { ...cut, format: { ...cut.format, fps: 24 } } });
+    await s.refused("person", "POST", `${CUT}/assemble`, { replace: true }, 409, "format-differs");
+    await s.answer("person", "PUT", { expectedRevision: 3, cut });
+    const file = join(s.dir, "artifacts/edit-timeline.json");
+    const doc = JSON.parse(readFileSync(file, "utf-8"));
+    doc.assets["sound-gone"] = { path: "assets/fx/gone.wav", hash: `sha256:${"0".repeat(64)}`, kind: "audio" };
+    doc.tracks.push({ id: "fx", type: "audio", items: [{ id: "gone", from: 0, duration: 5, asset: "sound-gone" }] });
+    writeFileSync(file, JSON.stringify(doc));
+    const { details } = await s.refused("agent", "POST", `${CUT}/assemble`, { replace: true }, 409, "sounds-not-current");
+    expect(details.problems).toMatchObject([{ code: "missing", path: "assets/fx/gone.wav", severity: "error" }]);
+    expect((await s.answer("agent", "GET")).cut.revision).toBe(4);
   });
 
   it("is made in the format its timeline would be built in, by the episode package's own words", () => {

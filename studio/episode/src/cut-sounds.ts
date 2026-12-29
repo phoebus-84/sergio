@@ -61,7 +61,7 @@ const decibels = (factor: number) => rounded(20 * Math.log10(factor), 4);
 
 /** The sound tracks of the timeline, in order, and what of them the cut cannot say. */
 export function soundsOf(timeline: EditTimeline): { tracks: SoundTrack[]; notLaid: NotLaid[] } {
-  const [faded, ducked, limited, crossing] = [[], [], [], []] as string[][] as [string[], string[], string[], string[]];
+  const [faded, ducked, limited, silent, crossing] = [[], [], [], [], []] as string[][] as [string[], string[], string[], string[], string[]];
   const within = (value: number, least: number, most: number, of: string): number => {
     if (value >= least && value <= most) return value;
     if (!limited.includes(of)) limited.push(of);
@@ -69,7 +69,7 @@ export function soundsOf(timeline: EditTimeline): { tracks: SoundTrack[]; notLai
   };
   const tracks = timeline.tracks.filter((track) => track.type === "audio").map((track): SoundTrack => {
     const { duck } = track;
-    if (duck && duck.gain < 1) ducked.push(track.id);
+    if (duck && duck.gain < 1 && !track.muted && (duck.attack || duck.release)) ducked.push(track.id);
     return {
       id: track.id, ...(track.name ? { name: track.name } : {}), muted: track.muted === true,
       duck: duck ? {
@@ -80,11 +80,12 @@ export function soundsOf(timeline: EditTimeline): { tracks: SoundTrack[]; notLai
       } : null,
       clips: track.items.flatMap((item) => {
         if (!("asset" in item)) return [];
-        const gain = within(decibels(item.gain ?? 1), LEAST_GAIN, MOST_GAIN, item.id);
+        if (item.gain === 0) silent.push(item.id);
+        const gain = item.gain === 0 ? LEAST_GAIN : within(decibels(item.gain ?? 1), LEAST_GAIN, MOST_GAIN, item.id);
         // As a render plays it: the longer of a fade and a transition.
         let fadeIn = Math.max(item.fadeIn ?? 0, item.transitionIn?.duration ?? 0);
         let fadeOut = Math.max(item.fadeOut ?? 0, item.transitionOut?.duration ?? 0);
-        if (fadeIn + fadeOut > 0) faded.push(item.id);
+        if (fadeIn + fadeOut > 0 && !track.muted) faded.push(item.id);
         if (fadeIn + fadeOut > item.duration) {
           crossing.push(item.id);
           fadeIn = Math.floor((fadeIn / (fadeIn + fadeOut)) * item.duration);
@@ -102,6 +103,7 @@ export function soundsOf(timeline: EditTimeline): { tracks: SoundTrack[]; notLai
   if (faded.length > 0) notLaid.push({ code: "fade-curve", items: faded, message: "these sounds fade over the same frames by another curve: the pipeline's level falls in a straight line, and the cut's is louder in the middle of a fade" });
   if (ducked.length > 0) notLaid.push({ code: "duck-curve", items: ducked, message: "these tracks go down under the others by as much and in the same time, by another curve; and between two sounds closer than its two ramps a cut stays down, where the pipeline comes part of the way up" });
   if (limited.length > 0) notLaid.push({ code: "level-limited", items: limited, message: `the level of these, or the ramp under others, is more than a cut holds, and is laid as near as it can be: ${LEAST_GAIN} to ${MOST_GAIN} dB for a sound, ${LEAST_DUCK} dB and ${MOST_RAMP} seconds for a track that goes down` });
+  if (silent.length > 0) notLaid.push({ code: "level-limited", items: silent, message: `these play at no level at all, which has no decibels: they are laid at ${LEAST_GAIN} dB, which is silence` });
   if (crossing.length > 0) notLaid.push({ code: "level-limited", items: crossing, message: "the two fades of these sounds are longer together than the sound: they are laid shorter, so that one ends where the other begins" });
   return { tracks, notLaid };
 }

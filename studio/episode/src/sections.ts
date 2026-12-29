@@ -38,6 +38,7 @@ import { requireNotSentBack } from "@studio/contracts/src/spec-hold.mjs";
 import { newStepId, placeOutputs, whereUnitIs, withStaging, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 import type { BuildOptions } from "./edit-timeline-builder.js";
 import { decideEditTimeline, requireRenderable, TimelineBuildError, type EpisodeRenderOptions, type TimelineDecision } from "./episode-render.js";
+import { MOST_MEDIA_BYTES } from "@studio/film";
 import { hashAsItReads } from "./file-hash.js";
 import { renderCacheOf, requireSameCache } from "./render-cache.js";
 import { defaultRenderConcurrency, renderBrowsers, renderSegmentFrames } from "./render-concurrency.js";
@@ -184,7 +185,19 @@ interface Found {
 
 const NOTHING: Found = { file: null, record: null, otherRecord: false, attempt: null };
 
-async function look(folder: string | null, records: string | null, id: string): Promise<Found> {
+const inGiB = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
+
+/** Whether a record of the section says that its file has `bytes`. */
+const isRecordedSize = (records: string | null, id: string, bytes: number): boolean => records !== null && readdirSync(records)
+  .some((name) => name.startsWith(`${id}~`) && name !== attemptName(id) && asRecord(readDoc(join(records, name)), id)?.file.bytes === bytes);
+
+/**
+ * What there is of a section. A file is read to its end only when it has an end:
+ * one over what is read of a media file is not, unless a record says that the
+ * engine made one as long. `onlyMade`: for who asks nothing but whether it is
+ * the one that was made, none of another length than a record's is read at all.
+ */
+async function look(folder: string | null, records: string | null, id: string, onlyMade = false): Promise<Found> {
   const attempt = records === null ? null : asAttempt(readDoc(join(records, attemptName(id))), id);
   const none = { record: null, otherRecord: false, attempt };
   const at = folder === null ? null : join(folder, `${id}.mp4`);
@@ -192,9 +205,14 @@ async function look(folder: string | null, records: string | null, id: string): 
   const others = () => records !== null && readdirSync(records).some((name) => name.startsWith(`${id}~`) && name !== attemptName(id));
   if (at === null || !stat) return { file: null, ...none, otherRecord: others() };
   if (!stat.isFile()) return { file: { wrong: "what is at its name is a link, a folder or a device, and no file of its own" }, ...none };
+  if ((onlyMade || stat.size > MOST_MEDIA_BYTES) && !isRecordedSize(records, id, stat.size)) {
+    const otherRecord = others();
+    return { file: { wrong: stat.size > MOST_MEDIA_BYTES ? `its file is not the one that was rendered: it is ${inGiB(stat.size)}, over the ${MOST_MEDIA_BYTES / 1024 ** 3} GiB that are read of one the engine did not make`
+      : otherRecord ? "its file is not the one that was rendered: it was changed since" : "nothing that can be read says what its file was made from" }, ...none, otherRecord };
+  }
   let hash: string;
   try {
-    hash = await hashAsItReads(at);
+    hash = await hashAsItReads(at, { maxBytes: Math.max(stat.size, MOST_MEDIA_BYTES) });
   } catch (error) {
     return { file: { wrong: `its file cannot be read (${(error as NodeJS.ErrnoException).code ?? "it was refused"})` }, ...none };
   }
@@ -237,14 +255,14 @@ const problemsOf = (error: unknown, places: readonly string[]): EpisodeSections[
   return [{ code: "timeline", message: saidOf(error, places), path: null }];
 };
 
-/** What the files a part names are, on the disk, against what its timeline says: those that are other files, or none. */
-async function otherFiles(dir: string, from: MadeFrom): Promise<SectionReason[]> {
+/** What the files a part names are, on the disk, against what its timeline says: those that are other files, or none. `maxBytes`: one that is larger is not read, and is another. */
+async function otherFiles(dir: string, from: MadeFrom, maxBytes = Infinity): Promise<SectionReason[]> {
   const roots = [dir, ...sharedRootsOf(dir)].map((root) => realpathSync(root));
   const isIt = async ({ path, hash }: { path: string; hash: string }) => {
     try {
       const real = realpathSync(resolve(dir, path));
       const inside = roots.some((root) => { const below = relative(root, real); return below !== "" && below !== ".." && !below.startsWith(`..${sep}`) && !isAbsolute(below); });
-      return inside && statSync(real).isFile() && await hashAsItReads(real) === hash;
+      return inside && statSync(real).isFile() && await hashAsItReads(real, { maxBytes }) === hash;
     } catch {
       return false;
     }
@@ -312,8 +330,15 @@ export async function readSections(dir: string, options: Pick<BuildOptions, "epi
   return (await standing(dir, options)).answer;
 }
 
+export interface StandingOptions extends Pick<BuildOptions, "episodeRef"> {
+  /** Given the timeline before any file is looked at: what it throws is thrown. */
+  told?: (timeline: EditTimeline) => void;
+  /** Asks only which are current: no file is read that by its length is none the engine made, nor a media file over what is read of one. */
+  onlyCurrent?: boolean;
+}
+
 /** The same, with the timeline they were told by: null when the episode has none now. `rebuilt`: why it is not the stored one; `warnings`: what was said as it was decided. */
-export async function standing(dir: string, options: Pick<BuildOptions, "episodeRef">): Promise<{ answer: EpisodeSections; timeline: EditTimeline | null; rebuilt: string | null; warnings: string[] }> {
+export async function standing(dir: string, { told, onlyCurrent = false, ...options }: StandingOptions): Promise<{ answer: EpisodeSections; timeline: EditTimeline | null; rebuilt: string | null; warnings: string[] }> {
   const { root } = whereUnitIs(dir);
   const held = await isNameHeld(root, holdOf(dir), Date.now, SECTIONS_HELD);
   let now: Now | null = null;
@@ -323,6 +348,7 @@ export async function standing(dir: string, options: Pick<BuildOptions, "episode
   } catch (error) {
     problems = problemsOf(error, [dir, realpathSync(dir), root]);
   }
+  if (now) told?.(now.timeline);
   // Nothing is read through a link: whatever one leads to is no section's file, and no record.
   let linked: string | null = null;
   const own = (names: string[]) => engineFolder(dir, ...names).catch((error: unknown) => {
@@ -333,7 +359,7 @@ export async function standing(dir: string, options: Pick<BuildOptions, "episode
   // Records this engine may not have written say nothing: of each file it is then not known what it was made from.
   const records = kept !== null && await isCacheMarked(dir) ? kept : null;
   const refused: Found | null = linked === null ? null : { file: { wrong: linked }, record: null, otherRecord: false, attempt: null };
-  const lookAt = async (id: string): Promise<Found> => refused ?? look(folder, records, id)
+  const lookAt = async (id: string): Promise<Found> => refused ?? look(folder, records, id, onlyCurrent)
     .catch((error: NodeJS.ErrnoException) => ({ file: { wrong: `its file cannot be looked at (${error.code ?? "it was refused"})` }, record: null, otherRecord: false, attempt: null }));
   const there = idsIn(folder);
   const answer = { unit: keyOf(options.episodeRef), problems };
@@ -362,7 +388,7 @@ export async function standing(dir: string, options: Pick<BuildOptions, "episode
       sections.push({ ...statusOf(part.id, await lookAt(part.id), held, null), ...place, reasons: [{ code: "timeline", message: `what it would be made from cannot be told: ${saidOf(error, [dir, realpathSync(dir), root])}` }] });
       continue;
     }
-    sections.push(statusOf(part.id, await lookAt(part.id), held, { part, from, under, other: await otherFiles(dir, from), ownSound: ownSound(timeline, part, inputs.kits) }));
+    sections.push(statusOf(part.id, await lookAt(part.id), held, { part, from, under, other: await otherFiles(dir, from, onlyCurrent ? MOST_MEDIA_BYTES : Infinity), ownSound: ownSound(timeline, part, inputs.kits) }));
   }
   const ids = new Set(parts.map((part) => part.id));
   return { timeline, rebuilt: now.decision.rebuilt, warnings: now.decision.warnings, answer: {
