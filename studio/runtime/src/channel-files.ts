@@ -22,8 +22,11 @@ type Path = string | Buffer;
 const bytes = (path: Path) => (typeof path === "string" ? Buffer.from(path, "utf-8") : path);
 const said = (path: Path) => shown(path) || "The channel's folder";
 
-const linked = (path: Path, note = "") => new Error(`${said(path)} is a link, and the engine reads and writes a channel's own files in the channel alone. ${note}Take the link away, or put what it leads to in its place, and run this again`);
-const noFile = (path: Path, note = "") => new Error(`${said(path)} is no file (a folder, a pipe or a device). ${note}Move it away, and run this again`);
+/** A refusal whose own words say that nothing was written. */
+export class Unwritten extends Error {}
+
+const linked = (path: Path, note = "") => new (note ? Unwritten : Error)(`${said(path)} is a link, and the engine reads and writes a channel's own files in the channel alone. ${note}Take the link away, or put what it leads to in its place, and run this again`);
+const noFile = (path: Path, note = "") => new (note ? Unwritten : Error)(`${said(path)} is no file (a folder, a pipe or a device). ${note}Move it away, and run this again`);
 const moved = (path: Path) => new Error(`${said(path)} was changed for something else while it was read or written: run this again when nothing else is at work in the channel`);
 
 const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
@@ -55,15 +58,18 @@ export function requireWritable(channelDir: string): void {
 
 /**
  * Do `work`, which writes the files it names in `written` as they are; what it
- * throws says them, or that there was none, where it does not itself.
+ * throws says them, or that there was none, where it does not itself
+ * (`Unwritten`). After words of several lines, git's among them, on a line of
+ * its own, set in as each after the first is.
  */
 export function sayingWritten<T>(work: (written: string[]) => T): T {
   const written: string[] = [];
   try {
     return work(written);
   } catch (error) {
-    if (!(error instanceof Error) || error.message.includes("Nothing was written")) throw error;
-    throw new Error(`${error.message.replace(/\.$/, "")}. ${written.length > 0 ? `Written before that: ${written.join(", ")}` : "Nothing was written"}`, { cause: error });
+    if (!(error instanceof Error) || error instanceof Unwritten) throw error;
+    const said = error.message.replace(/\.$/, "");
+    throw new Error(`${said}${said.includes("\n") ? "\n  " : ". "}${written.length > 0 ? `Written before that: ${written.join(", ")}` : "Nothing was written"}`, { cause: error });
   }
 }
 
@@ -112,7 +118,7 @@ export function shown(path: string | Buffer): string {
 export const lineOf = (name: string, message: string) => `${shown(name)}: ${unseenAway(message)}`;
 
 /** What is said, before anything is written, of a name in a folder of the channel by which nothing can be opened. */
-export const noText = (folder: string, entry: Dirent<Buffer>, mend = "Give it another name") => new Error(`${shown(folder.split(sep).join("/")) || "The channel's folder"} holds ${entry.isDirectory() ? "a folder" : "a file"} whose name is no text (UTF-8), which reads as ${shown(entry.name)}. Nothing was written. ${mend}, and run this again`);
+export const noText = (folder: string, entry: Dirent<Buffer>, mend = "Give it another name") => new Unwritten(`${shown(folder.split(sep).join("/")) || "The channel's folder"} holds ${entry.isDirectory() ? "a folder" : "a file"} whose name is no text (UTF-8), which reads as ${shown(entry.name)}. Nothing was written. ${mend}, and run this again`);
 
 /** Refuses a path with a link, or what is no folder, on its way. Whether the folder is there. */
 function wayTo(channel: string, folder: Buffer, note = ""): boolean {
@@ -121,7 +127,7 @@ function wayTo(channel: string, folder: Buffer, note = ""): boolean {
     const there = lookedAt(under(channel, part));
     if (!there) return false;
     if (there.isSymbolicLink()) throw linked(part, note);
-    if (!there.isDirectory()) throw new Error(`${said(part)} is no folder. ${note}Move it away, and run this again`);
+    if (!there.isDirectory()) throw new (note ? Unwritten : Error)(`${said(part)} is no folder. ${note}Move it away, and run this again`);
     if (end < 0) break;
   }
   return true;

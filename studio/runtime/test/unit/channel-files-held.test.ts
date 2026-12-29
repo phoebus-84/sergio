@@ -207,6 +207,46 @@ describe("what the disk refuses is said in words, with what was written before, 
     expect(said(ASKS.media!)).toMatch(/^media\.lock\.jsonl cannot be written by whoever runs this\. Written before that: \S+\.json$/);
   });
 
+  it.each([["Nothing was written.png"], ["Written before that: .git.png"]])("a file's own name does not stand for what the engine says: %s", (name) => {
+    fs.writeFileSync(join(channel(), "notes", name), "a sea");
+    refusing((call, at) => call === "openSync" && at.endsWith(name));
+    expect(said(ASKS.init!)).toBe(`notes/${name} cannot be read by whoever runs this. Written before that: .git, .gitignore, .gitattributes`);
+    expect(said(ASKS.media!)).toBe(`notes/${name} cannot be read by whoever runs this. Nothing was written`);
+  });
+
+  it.each<[string, () => void]>([
+    ["a link in place of a file of the engine's", () => fs.symlinkSync("notes/one.md", join(channel(), ".gitignore"))],
+    ["a folder in place of one", () => fs.mkdirSync(join(channel(), ".gitignore"))],
+    ["a name that is no text", () => fs.writeFileSync(Buffer.concat([Buffer.from(`${channel()}/a`), Buffer.from([0xff]), Buffer.from(".png")]), "x")],
+    ["a repository kept elsewhere", () => fs.symlinkSync(outside(), join(channel(), ".git"))],
+  ])("a refusal that says itself that nothing was written says it once: %s", (_, make) => {
+    make();
+    expect(said(ASKS.init!).match(/Nothing was written|Written before that/g)).toEqual(["Nothing was written"]);
+  });
+
+  describe("when git cannot make the repository", () => {
+    /** A git that does `first` when it is asked to make one, and is git for all else. */
+    const gitThat = (first: string) => {
+      const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf-8" }).trim();
+      fs.mkdirSync(join(root, "bin"));
+      fs.writeFileSync(join(root, "bin", "git"), `#!/bin/sh\ncase " $* " in *" init "*) ${first}; exit 128;; esac\nexec '${real}' "$@"\n`, { mode: 0o755 });
+      vi.stubEnv("PATH", `${join(root, "bin")}:${process.env.PATH}`);
+    };
+    afterEach(() => { vi.unstubAllEnvs(); });
+
+    it("what it left of one is said as written, on a line that is not git's", () => {
+      gitThat(`mkdir -p '${channel()}/.git/objects'; printf 'fatal: one\\nfatal: two\\n' >&2`);
+      expect(said(ASKS.init!)).toMatch(/: fatal: one\n {2}git: fatal: two\n {2}Written before that: \.git$/);
+      expect(fs.readdirSync(channel()).sort()).toEqual([".git", "notes"]);
+    });
+
+    it("nothing was written where it left nothing", () => {
+      gitThat("echo 'fatal: one' >&2");
+      expect(said(ASKS.init!)).toMatch(/: fatal: one\. Nothing was written$/);
+      expect(fs.readdirSync(channel())).toEqual(["notes"]);
+    });
+  });
+
   describe("as local files leave git", () => {
     const untrack = () => untrackLocal(channel(), { everyoneTold: true, author });
     beforeEach(() => {

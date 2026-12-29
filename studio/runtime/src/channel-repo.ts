@@ -18,7 +18,7 @@
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, lstatSync, readSync, statSync } from "node:fs";
 import { basename, dirname, extname, join, relative, sep } from "node:path";
-import { entriesIn, noText, openIn, ownBytes, ownText, placesOf, putOwn, requireWritable, sayingWritten, shown } from "./channel-files.js";
+import { entriesIn, noText, openIn, ownBytes, ownText, placesOf, putOwn, requireWritable, sayingWritten, shown, Unwritten } from "./channel-files.js";
 import { isWork, LOCAL_PLACES, localPlaceOf, TRAVELLING_EXAMPLE, WORK_EXAMPLES } from "@studio/contracts/src/travels.mjs";
 import { libraryGit, LOCAL_FOLDERS, type LibraryGit, type OffIndex } from "./library-git.js";
 
@@ -336,8 +336,12 @@ function initNow(channelDir: string, options: NonNullable<Parameters<typeof init
   const added: string[] = [];
   if (existsSync(join(channelDir, ".git"))) kept.push(".git");
   else {
-    git.init();
-    written.push(".git");
+    try {
+      git.init();
+    } finally {
+      // git may leave some of one that it could not make
+      if (existsSync(join(channelDir, ".git"))) written.push(".git");
+    }
   }
   for (const [name, content] of OWN) {
     const there = ownBytes(channelDir, name);
@@ -572,9 +576,9 @@ function untrackNow(channelDir: string, options: NonNullable<Parameters<typeof u
   // before the answer that there is nothing to do: a run that was stopped as it ended may have left its lock
   const held = git.clear(!options.everyoneTold);
   const underWay = places.size > 0 ? git.underWay() : null;
-  if (underWay) throw new Error(`${underWay} puts what git had of these files over those on the disk. Nothing was written. Copy these files out of the channel, end that or switch to a branch, and run this again`);
+  if (underWay) throw new Unwritten(`${underWay} puts what git had of these files over those on the disk. Nothing was written. Copy these files out of the channel, end that or switch to a branch, and run this again`);
   if (staged.length > 0) {
-    throw new Error(`staged, and of what stays on one machine: ${few(staged)}. Nothing was written. Take them off the index with git reset -- <file>, which leaves the disk as it is, and run this again`);
+    throw new Unwritten(`staged, and of what stays on one machine: ${few(staged)}. Nothing was written. Take them off the index with git reset -- <file>, which leaves the disk as it is, and run this again`);
   }
   const files = committed.map(shown);
   const found = { places: Object.fromEntries(places), files };
