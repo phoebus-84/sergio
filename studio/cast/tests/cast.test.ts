@@ -190,6 +190,20 @@ describe("a channel's cast", () => {
     expect(codes(checkCharacter(root, ["clinic"], "doctor"))).not.toContain("likeness-unstated");
   });
 
+  it("begins a scene's role from the film's once: what is taken away there does not come back, and nothing damaged is copied", async () => {
+    const film = { film: "gulls" }, scene = { channel: "gulls", series: "010-cliff" };
+    mkdirSync(join(root, "gulls", "scenes", "010-cliff"), { recursive: true });
+    writeFileSync(join(root, "gulls", "film.yaml"), "title: Gulls\n");
+    createCharacter(root, ["gulls"], { id: "gull", name: "Gull" });
+    for (const role of ["host", "guest"]) await castRole(root, film, { role, character: "gull", name: "The gull", note: "calm" });
+    expect((await castRole(root, scene, { role: "host", character: "gull", name: "" })).role).toEqual({ role: "host", character: "gull", note: "calm" });
+    expect((await castRole(root, scene, { role: "host", character: "gull" })).role).toEqual({ role: "host", character: "gull", note: "calm" });
+
+    const file = join(root, "gulls", "cast.yaml");
+    writeFileSync(file, Buffer.from(readFileSync(file, "latin1").replaceAll("calm", "cal\xe9"), "latin1"));
+    expect((await castRole(root, scene, { role: "guest", character: "gull" })).role).toEqual({ role: "guest", character: "gull" });
+  });
+
   it("loses none of several roles cast at once", async () => {
     const crowd = { channel: "jokes", series: "crowds" };
     mkdirSync(join(root, "jokes", "series", "crowds"), { recursive: true });

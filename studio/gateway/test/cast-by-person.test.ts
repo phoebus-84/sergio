@@ -256,6 +256,15 @@ describe("a change of a cast", () => {
     expect(text("tide/cast.yaml")).toBe(film);
   });
 
+  it("begins bare at a scene while the film's cast has a byte that is no text's: nothing damaged is copied", async () => {
+    await castRole(root, { film: "tide" }, { role: "host", character: "lessons/fox", name: "The host", note: "calm" });
+    const [before, after] = text("tide/cast.yaml").split("calm");
+    writeFileSync(at("tide/cast.yaml"), Buffer.concat([Buffer.from(`${before}cal`), Buffer.from([0xe9]), Buffer.from(after!)]));
+    // Who holds it is known all the same.
+    expect(await give("host", { character: "lessons/fox", expectedRevision: null }, SCENE)).toMatchObject({ character: "lessons/fox", name: null, note: null });
+    expect(text("tide/scenes/shore/cast.yaml")).not.toContain("\ufffd");
+  });
+
   it("by a bare id at a scene takes the scene's own character of that id, and by owner/id the film's", async () => {
     await castRole(root, { film: "tide" }, { role: "host", character: "fox" });
     createCharacter(root, ["tide", "shore"], { id: "fox", name: "Shore's fox" });
@@ -280,6 +289,9 @@ describe("a change of a cast", () => {
     await give("guest", { character: "fox", expectedRevision: null }, SCENE);
     expect(await refused("DELETE", `${SCENE}/cast/host?expectedRevision=${(await read(SCENE)).revision}`))
       .toMatchObject({ status: 404, error: "no-role", message: expect.stringMatching(/no role "host" of its own, and whether the film casts it is not known/) });
+    // With its own broken too, that is what is said: it is the one to mend.
+    put("tide/scenes/shore/cast.yaml", "roles: [");
+    expect(await refused("PUT", `${SCENE}/cast/host`, { character: "lessons/fox", expectedRevision: (await read(SCENE)).revision })).toMatchObject({ status: 422, error: "invalid-cast" });
   });
 
   it("keeps what else a cast says: its note and its metadata", async () => {

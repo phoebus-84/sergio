@@ -38,7 +38,9 @@ to the characters and the releases there are.
    **A film's scene is changed in its own cast.** `GET` shows a scene the film's roles too (`castAt`,
    ADR-0120). One of these is given anew for the scene, by a person or the agent, and begins from the film's: its
    name, standing, voice and note stay unless given anew, and are the scene's from then on. While the film's cast
-   cannot be read there is nothing to begin from, and the role begins bare. The character is sent back as it was
+   cannot be read, or has a byte that is not UTF-8, there is nothing to begin from, and the role begins bare. Where the
+   film's `cast.yaml` is a link to a good file, the agent's tool follows it and begins from the film's role, and a
+   person's change, which follows none, begins bare. The character is sent back as it was
    read, but a bare id is looked for from the scene: where the scene has a character of its own of that id, it is that one,
    as `found` says, and `owner/id` names the film's. To take the role out is the film's, and refused at the scene with
    that said.

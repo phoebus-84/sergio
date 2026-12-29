@@ -15,7 +15,7 @@
 import { isUtf8 } from "node:buffer";
 import {
   CastError, CastNotWritten, DAMAGED, RECORD_WRITTEN_MOST, RecordNotRead, assertOwner, castingOwners, castsAsked, findCharacterBy, isReleased, judgeRole, ownerDir, ownerLabel, ownersAsked, productionAt,
-  productionLabel, productionOwner, recast, rolesSeen, stateOfTree, treeOf, withoutRole, writeCast, writeOut,
+  productionLabel, productionOwner, recast, rolesSeen, stateOfTree, treeOf, usable, withoutRole, writeCast, writeOut,
   type CastAsRead, type CastBy, type CastRoleInput, type FoundCharacter, type Owner, type Production, type ReleaseState, type ResolvedRole, type StoredCharacter,
 } from "@studio/cast";
 import type {
@@ -419,14 +419,14 @@ async function textApart(cast: CastManifest, options: Parameters<typeof writeOut
   }
 }
 
-/** The role that a level has of the cast above its own, a scene of its film's; null where there is none, and `unread` where that cast was not. */
-async function roleAbove(root: string, production: Production, reading: HeldReading, role: string): Promise<{ role: CastRole; castIn: Production } | { unread: ReadProblem } | null> {
+/** The role that a level has of the cast above its own, a scene of its film's; null where there is none, and `unread` where that cast was not. Of one that is `isDamaged` nothing is to be copied. */
+async function roleAbove(root: string, production: Production, reading: HeldReading, role: string): Promise<{ role: CastRole; castIn: Production; isDamaged: boolean } | { unread: ReadProblem } | null> {
   for (const castIn of castsAsked(root, production).slice(1)) {
     const owner = productionOwner(castIn);
     const { stored, problem } = await castFile(await reading.level(levelOf(root, owner), folderOf(root, owner)));
     if (problem && !stored.cast) return { unread: problem };
     const found = stored.cast?.roles.find((one) => one.role === role);
-    if (found) return { role: found, castIn };
+    if (found) return { role: found, castIn, isDamaged: problem !== null };
   }
   return null;
 }
@@ -476,13 +476,16 @@ export async function changeRole(root: string, asked: CastingLevel, { role, expe
     const ownRole = stored.cast?.roles.find((one) => one.role === role);
     const above = ownRole ? null : await roleAbove(root, production, reading, role);
     const known = above && "role" in above ? above.role : null;
-    if (!isSeen && above && "unread" in above) throw new CastNotRead(above.unread, `, so whether the film's "${role}" holds ${give.character} is not known`);
+    if (!isSeen && above && "unread" in above) {
+      usable(production, stored); // its own first: that is known, and is what there is to mend
+      throw new CastNotRead(above.unread, `, so whether the film's "${role}" holds ${give.character} is not known`);
+    }
     if (!isSeen && (ownRole ?? known)?.character !== give.character) {
       throw new CastError(`the role "${role}" does not hold ${give.character}, which is another owner's: name a character of this level, or of the one above it, by its id alone. Another owner's is kept by the role that has it, and the agent can cast one`, "other-owner");
     }
     const found = await casting.find(give.character, production);
     if ("unread" in found) throw new CastNotRead(found.unread);
-    next = recast(production, stored, { ...give, role }, found, known);
+    next = recast(production, stored, { ...give, role }, found, above && "role" in above && !above.isDamaged ? above.role : null);
   } else next = { cast: withoutRole(production, stored, role), role: null };
 
   let revision: string;

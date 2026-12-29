@@ -97,7 +97,8 @@ export function castFrom(text: () => string, read: (text: string) => unknown = p
 
 const usableCast = (root: string, production: Production): CastManifest => usable(production, readCast(root, production));
 
-function usable(production: Production, stored: StoredCast): CastManifest {
+/** The cast that was read, an empty one where there is none; throws for one that cannot be read. */
+export function usable(production: Production, stored: StoredCast): CastManifest {
   if (stored.exists && !stored.cast) {
     throw new CastError(`the cast of ${productionLabel(production)} cannot be read: ${stored.problems.map((p) => `${p.path} ${p.message}`).slice(0, 4).join("; ")}`, "invalid-cast", stored.problems);
   }
@@ -325,8 +326,8 @@ async function changeCast<T extends { cast: CastManifest }>(root: string, produc
 export const castRole = (root: string, production: Production, input: CastRoleInput, by?: CastBy): Promise<{ cast: CastManifest; role: CastRole }> =>
   changeCast(root, production, (stored) => {
     assertSlug("the role", input.role);
-    // One above that cannot be read gives nothing to begin from: a scene is cast in all the same.
-    const above = castsAsked(root, production).slice(1).flatMap((one) => readCast(root, one).cast?.roles ?? []).find((one) => one.role === input.role);
+    // One above that cannot be read, or that is damaged, gives nothing to begin from: a scene is cast in all the same.
+    const above = castsAsked(root, production).slice(1).map((one) => readCast(root, one)).flatMap(({ cast, isDamaged }) => (cast && !isDamaged ? cast.roles : [])).find((one) => one.role === input.role);
     return recast(production, stored, input, findCharacter(root, production, input.character), above);
   }, by);
 
