@@ -16,7 +16,7 @@ import { validateGatewayInfo } from "@studio/contracts/src/gateway-info.mjs";
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
-import { KEY_CHECK_KEPT_MS, createKeyChecker } from "../src/health/provider-keys.js";
+import { KEY_CHECK_KEPT_MS, createKeyChecker, withoutKey } from "../src/health/provider-keys.js";
 
 const FAL_VALUE = "fal-test-key-0123456789";
 
@@ -313,13 +313,31 @@ describe("the list of keys cannot go stale (#238)", () => {
   });
 });
 
-it("says a key no request can carry is one, without sending or saying it", async () => {
+it("says a key cannot be sent, and nothing of it", async () => {
   const key = "a-key-of\nsomebody";
-  // The real fetch would refuse the header by quoting it; none is asked here.
   const asked: unknown[] = [];
   const check = createKeyChecker({ env: { FAL_KEY: key }, fetch: (async (url: string, init: RequestInit) => { asked.push(url); new Headers(init.headers); return new Response("{}"); }) as typeof fetch });
   const answer = await check("fal");
   expect(answer).toMatchObject({ provider: "fal", key: "FAL_KEY", result: "unreachable", keptUntil: null });
   expect(JSON.stringify(answer)).not.toMatch(/a-key-of|somebody/);
   expect(asked).toEqual([]);
+});
+
+it("says nothing of the key, whatever the provider or the request says of it, now or kept", async () => {
+  const key = "0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9:00112233445566778899aabbccddeeff";
+  const forms = [key, key.slice(0, 20), key.slice(-14), key.split(":")[1]!, encodeURIComponent(key), key.toUpperCase(), Buffer.from(key).toString("base64"), Buffer.from(`Key ${key}`).toString("base64")];
+  for (const form of forms) {
+    for (const answer of [
+      async () => new Response(JSON.stringify({ detail: `User of ${form} is locked. Exhausted balance.` }), { status: 403 }),
+      async () => new Response(JSON.stringify({ detail: `${"x ".repeat(140)}${form}` }), { status: 402 }),
+      async () => { throw new Error(`connect failed for "${form}"`); },
+    ]) {
+      const check = createKeyChecker({ env: { FAL_KEY: key }, fetch: answer as typeof fetch });
+      for (const said of [await check("fal"), await check("fal")]) {
+        for (let i = 0; i + 8 <= form.length; i++) expect(said.detail, form).not.toContain(form.slice(i, i + 8));
+      }
+    }
+  }
+  expect(withoutKey("User is locked. Exhausted balance.", key)).toBe("User is locked. Exhausted balance.");
+  expect(withoutKey("the key abc is not known", "abc")).toBe("the key [REDACTED] is not known");
 });

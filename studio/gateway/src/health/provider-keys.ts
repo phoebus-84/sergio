@@ -117,12 +117,42 @@ export function falHealthLine(env: NodeJS.ProcessEnv = process.env, envFile: str
 
 /** Asks fal whether it takes the key, with an empty input, so nothing is generated. */
 async function askFal(key: string, fetcher: typeof fetch): Promise<Asked> {
+  const asked = await answerOfFal(key, fetcher);
+  return { ...asked, detail: withoutKey(asked.detail, key).slice(0, 320) };
+}
+
+/** The shortest part of a key that is taken out of a text, in characters. */
+const KEY_PART = 6;
+
+/** Words that came from somewhere else, with no part of the key in them: as it is, or as it is sent encoded. */
+export function withoutKey(said: string, key: string): string {
+  const parts = new Set<string>();
+  for (const form of [key.trim(), encodeURIComponent(key.trim()), ...[key, key.trim(), `Key ${key}`, `Key ${key.trim()}`].map((one) => Buffer.from(one).toString("base64"))]) {
+    const whole = form.toLowerCase();
+    if (whole.length > 0 && whole.length <= KEY_PART) parts.add(whole);
+    for (let i = 0; i + KEY_PART <= whole.length; i++) parts.add(whole.slice(i, i + KEY_PART));
+  }
+  // More than is ever kept of it is not read.
+  const text = said.slice(0, 2_000);
+  const low = text.toLowerCase();
+  const sizes = [...new Set([...parts].map((part) => part.length))];
+  let out = "";
+  let hidden = 0;
+  for (let i = 0; i < text.length; i++) {
+    for (const size of sizes) if (parts.has(low.slice(i, i + size))) hidden = Math.max(hidden, i + size);
+    if (i >= hidden) out += text[i];
+    else if (!out.endsWith("[REDACTED]")) out += "[REDACTED]";
+  }
+  return out;
+}
+
+async function answerOfFal(key: string, fetcher: typeof fetch): Promise<Asked> {
   const headers = { Authorization: `Key ${key}`, "Content-Type": "application/json" };
   try {
     new Headers(headers);
   } catch {
-    // The words of that error have the key in them.
-    return { result: "unreachable", detail: "the key was not sent: it holds a character no request can carry, a line break as often as not" };
+    // The check says a key cannot be sent, and nothing of it.
+    return { result: "unreachable", detail: "the key was not sent: it holds a character no request can carry" };
   }
   let res: Response;
   try {
@@ -140,7 +170,7 @@ async function askFal(key: string, fetcher: typeof fetch): Promise<Asked> {
   if (res.status === 401) return { result: "refused", detail: "fal does not know the key" };
   if (res.status === 402 || res.status === 403) {
     const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
-    const why = typeof body.detail === "string" && body.detail.trim() !== "" ? body.detail.trim().slice(0, 300) : null;
+    const why = typeof body.detail === "string" && body.detail.trim() !== "" ? body.detail.trim() : null;
     return { result: "account", detail: why ?? "fal knows the key, but its account is locked or has no balance" };
   }
   return { result: "unreachable", detail: `fal answered HTTP ${res.status}, which says nothing of the key` };
