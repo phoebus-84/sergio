@@ -1,10 +1,10 @@
 // What a person's lock holds when a scene is assembled again.
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assembleCut, createFilm, createScene, createShot, editCut, readCut, sceneUnit, shotUnit } from "../src/index.js";
+import { assembleCut, createFilm, createScene, createShot, cutPath, editCut, readCut, sceneUnit, shotUnit } from "../src/index.js";
 
 describe("assembling a scene that has a locked clip", () => {
   let root: string;
@@ -57,5 +57,18 @@ describe("assembling a scene that has a locked clip", () => {
   it("does not reassemble a track a person locked", async () => {
     editCut(root, scene, [{ op: "set-track", track: "v1", set: { locked: true } }], { editor: "person" });
     await expect(assembleCut(root, scene)).rejects.toThrow(/locked by a person: it is not reassembled/);
+  });
+
+  it("does not replace a shot's track that a person locked, whoever asks", async () => {
+    const sky = shot("010-sky");
+    editCut(root, sky, [{ op: "set-track", track: "v1", set: { locked: true } }], { editor: "person" });
+    const before = readFileSync(cutPath(root, sky), "utf-8");
+    for (const askedBy of ["agent", "person"] as const) for (const replace of [true, false]) {
+      await expect(assembleCut(root, sky, { replace, askedBy }), `${askedBy} ${replace}`).rejects.toMatchObject({ code: "locked", message: expect.stringMatching(/picture track .* locked by a person/) });
+    }
+    expect(readFileSync(cutPath(root, sky), "utf-8")).toBe(before);
+    // With nothing on it, it is the person's all the same.
+    editCut(root, sky, [{ op: "remove-clip", clip: "c" }], { editor: "person" });
+    await expect(assembleCut(root, sky)).rejects.toMatchObject({ code: "locked" });
   });
 });

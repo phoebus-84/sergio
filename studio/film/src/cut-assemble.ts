@@ -127,6 +127,7 @@ async function assembleShot(root: string, ref: UnitRef, options: AssembleOptions
   const dir = existingUnitDir(root, ref);
   const cut = cutOrEmpty(root, ref);
   const track = pictureTrack(cut);
+  if (track.locked) throw new FilmError(`the picture track of ${unitLabel(ref)} is locked by a person: it is not replaced`, "locked");
   if (track.clips.length > 0 && !options.replace) {
     throw new FilmError(`the shot ${unitLabel(ref)} already has a cut with ${track.clips.length} clip(s): edit it, or assemble again with replace`, "cut-exists");
   }
