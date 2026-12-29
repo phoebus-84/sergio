@@ -460,6 +460,7 @@ An error without `requestKey`, as an earlier engine's, is read as `kept`.
 **What breaks for a client**, the schemas and lists being closed: a validator of 0.44.0 refuses an answer that has a new field, a new reason code
 or a journal line of the new kind. An engine older than this refuses to undo a step whose lines have a `step-finished` (`NOT_UNDOABLE`). The `details.code` of
 `pva_align_take`, refused by the budget, was `budget` and is now the ledger's own code (`BUDGET_EXCEEDED`, `BUDGET_UNREADABLE`, …).
+
 **0.44.0** (ADR-0120) has what a client reads of characters, casts and places
 (`character-answers.schema.json`), and only adds. Among a unit's generations an asset made of an `.spz` or a `.blend` is
 `model3d`, where it was `unknown`. A `character.yaml` or a `cast.yaml` that is

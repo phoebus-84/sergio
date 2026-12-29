@@ -36,8 +36,12 @@ to the characters and the releases there are.
    may send it back for the role that holds it, so that what a client read is what it writes and the role
    moves to another release of the same character; for any other role it is refused, and said what to send.
    **A film's scene is changed in its own cast.** `GET` shows a scene the film's roles too (`castAt`,
-   ADR-0120). One of these is given anew for the scene, and can be sent back as it was read; to take it out is
-   the film's, and refused at the scene with that said.
+   ADR-0120). One of these is given anew for the scene, by a person or the agent, and begins from the film's: its
+   name, standing, voice and note stay unless given anew, and are the scene's from then on. While the film's cast
+   cannot be read there is nothing to begin from, and the role begins bare. The character is sent back as it was
+   read, but a bare id is looked for from the scene: where the scene has a character of its own of that id, it is that one,
+   as `found` says, and `owner/id` names the film's. To take the role out is the film's, and refused at the scene with
+   that said.
 4. **Every change names the state it was made on.** `GET {level}/cast` says the `revision` of
    `cast.yaml`, and a change sends it back as `expectedRevision`, null for no file. It is required: one
    made on another state is refused 409 with the revision there is. The agent's tool names none, and

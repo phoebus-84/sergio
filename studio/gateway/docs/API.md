@@ -2125,7 +2125,9 @@ form's current one; a release named is pinned whether it is later or earlier, wh
 v2 and back. A name, a standing, a voice or a note left out stays as it was, and an empty name, voice or
 note is taken away. `expectedRevision` is the `revision` read, null for no `cast.yaml`; the answer has
 the next one. The other roles are not touched. At a film's scene it is the scene's own cast that changes: a role
-it shows of the film's is given anew for the scene alone, with a `revision` that is null while the scene has no `cast.yaml`, and
+it shows of the film's is given anew for the scene alone, from the film's name, standing, voice and note, with a `revision` that is
+null while the scene has no `cast.yaml`. There a bare id is the scene's own character when it has one of that id, as `found` in the
+answer says; `owner/id` names the film's. And
 `DELETE` of one is `404 no-role`, saying that it is the film's. What is replaced is kept: `{level}/revisions?path=cast.yaml`
 lists it, `{level}/revisions/restore` puts it back, and the change is a line of the level's journal. The agent casts with its tool,
 `pva_cast`, and its credential is refused here and, for `cast.yaml`, by the file routes.

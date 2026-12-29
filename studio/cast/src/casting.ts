@@ -169,11 +169,13 @@ export interface CastRoleInput {
  * What belongs to the part — its name on screen, its standing, its voice, its
  * note — stays when the role is cast again, unless given anew: casting again
  * is how a role takes a newer release, and that must not cost it its standing.
+ * So it does when a scene casts for itself a role that it has of its film's:
+ * `above` is that one, and is where a role begins that the cast has not.
  *
  * `stored` is the cast as it was read and `found` the character that `input`
  * names there: nothing is read here, nor written.
  */
-export function recast(production: Production, stored: StoredCast, input: CastRoleInput, found: FoundCharacter | { missing: string }): { cast: CastManifest; role: CastRole } {
+export function recast(production: Production, stored: StoredCast, input: CastRoleInput, found: FoundCharacter | { missing: string }, above: CastRole | null = null): { cast: CastManifest; role: CastRole } {
   assertSlug("the role", input.role);
   const cast = structuredClone(usable(production, stored));
   if ("missing" in found) throw new CastError(`the role "${input.role}" was not cast: ${found.missing}`, "no-character");
@@ -195,7 +197,7 @@ export function recast(production: Production, stored: StoredCast, input: CastRo
   }
 
   const index = cast.roles.findIndex((entry) => entry.role === input.role);
-  const before = index >= 0 ? cast.roles[index] : undefined;
+  const before = index >= 0 ? cast.roles[index] : above;
   const name = input.name ?? before?.name, standing = input.standing ?? before?.standing;
   const voice = input.voice ?? before?.voice, note = input.note ?? before?.note;
   const role: CastRole = {
@@ -323,7 +325,9 @@ async function changeCast<T extends { cast: CastManifest }>(root: string, produc
 export const castRole = (root: string, production: Production, input: CastRoleInput, by?: CastBy): Promise<{ cast: CastManifest; role: CastRole }> =>
   changeCast(root, production, (stored) => {
     assertSlug("the role", input.role);
-    return recast(production, stored, input, findCharacter(root, production, input.character));
+    // One above that cannot be read gives nothing to begin from: a scene is cast in all the same.
+    const above = castsAsked(root, production).slice(1).flatMap((one) => readCast(root, one).cast?.roles ?? []).find((one) => one.role === input.role);
+    return recast(production, stored, input, findCharacter(root, production, input.character), above);
   }, by);
 
 /** Take a role out of a production's cast (`withoutRole`), in the history. */

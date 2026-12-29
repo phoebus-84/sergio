@@ -246,6 +246,42 @@ describe("a change of a cast", () => {
     expect(await refused("DELETE", `${SCENE}/cast/host?expectedRevision=${after.revision}`)).toMatchObject(filmsOwn);
   });
 
+  it("of a role of the film's at a scene starts from the film's: its name, standing, voice and note stay unless given anew", async () => {
+    await castRole(root, { film: "tide" }, { role: "host", character: "fox", release: "v1", name: "The host", standing: "lead", voice: "gruff", note: "calm" });
+    const film = text("tide/cast.yaml");
+    expect(await give("host", { character: "fox", release: "v2", note: "wet", expectedRevision: null }, SCENE)).toMatchObject({ castAt: { level: "scene" }, name: "The host", standing: "lead", voice: "gruff", note: "wet" });
+    // From then on it is the scene's: what is taken away there does not come back from the film.
+    await give("host", { character: "fox", name: "", expectedRevision: (await read(SCENE)).revision }, SCENE);
+    expect(await give("host", { character: "fox", expectedRevision: (await read(SCENE)).revision }, SCENE)).toMatchObject({ name: null, standing: "lead", note: "wet" });
+    expect(text("tide/cast.yaml")).toBe(film);
+  });
+
+  it("by a bare id at a scene takes the scene's own character of that id, and by owner/id the film's", async () => {
+    await castRole(root, { film: "tide" }, { role: "host", character: "fox" });
+    createCharacter(root, ["tide", "shore"], { id: "fox", name: "Shore's fox" });
+    expect((await read(SCENE)).roles[0]).toMatchObject({ character: "fox", found: { at: { level: "film" } } });
+    expect(await give("host", { character: "fox", expectedRevision: null }, SCENE)).toMatchObject({ found: { name: "Shore's fox", at: { level: "scene" } } });
+    expect(await give("host", { character: "tide/fox", expectedRevision: (await read(SCENE)).revision }, SCENE)).toMatchObject({ found: { name: "Fox", at: { level: "film" } } });
+  });
+
+  it("at a scene with no cast of its own, against a revision, is told so", async () => {
+    await castRole(root, { film: "tide" }, { role: "host", character: "fox" });
+    const { revision } = await read(FILM);
+    for (const [method, url, change] of [["PUT", `${SCENE}/cast/host`, { character: "fox", expectedRevision: revision }], ["DELETE", `${SCENE}/cast/host?expectedRevision=${revision}`, undefined]] as const) {
+      expect(await refused(method, url, change)).toMatchObject({ status: 409, error: "CONFLICT", details: { currentRevision: null }, message: expect.stringMatching(/^tide\/shore has no cast of its own.*may be the film's/) });
+    }
+  });
+
+  it("at a scene whose film's cast cannot be read says that what the film's is, is not known", async () => {
+    put("tide/cast.yaml", "roles: [");
+    const film = { level: "film", channel: "tide" };
+    expect(await refused("PUT", `${SCENE}/cast/host`, { character: "lessons/fox", expectedRevision: null }))
+      .toMatchObject({ status: 422, error: "not-read", details: { problem: { code: "invalid", at: film } }, message: expect.stringMatching(/whether the film's "host" holds lessons\/fox is not known/) });
+    await give("guest", { character: "fox", expectedRevision: null }, SCENE);
+    expect(await refused("DELETE", `${SCENE}/cast/host?expectedRevision=${(await read(SCENE)).revision}`))
+      .toMatchObject({ status: 404, error: "no-role", message: expect.stringMatching(/no role "host" of its own, and whether the film casts it is not known/) });
+  });
+
   it("keeps what else a cast says: its note and its metadata", async () => {
     await give("guide", { character: "fox", expectedRevision: null });
     const file = "lessons/series/physics/cast.yaml";
@@ -412,6 +448,22 @@ describe("a cast that cannot be changed is left as it is", () => {
     const answer = await refused("PUT", `${SERIES}/cast/guest`, { ...body, expectedRevision: revision });
     // How deep is too deep to be read, and to be written, is the machine's stack's to say.
     expect([answer.status, answer.error, answer.message]).toEqual([422, expect.stringMatching(/^(too-large|invalid-cast)$/), expect.stringMatching(/nested too deep|cannot be read/)]);
+  });
+
+  it("one of a level whose name the tools refuse", async () => {
+    const dir = "lessons/series/Odd_name", level = "/api/channels/lessons/series/Odd_name";
+    put(`${dir}/series.md`, "# Odd\n");
+    mkdirSync(at(dir, "episodes"));
+    expect(await refused("PUT", `${level}/cast/guide`, { ...body, expectedRevision: null })).toMatchObject(notRead("cast.yaml", "name"));
+    const said = "apiVersion: studio.video/v1alpha1\nkind: Cast\nroles:\n  - role: guide\n    character: fox\n";
+    put(`${dir}/cast.yaml`, said);
+    expect(await refused("DELETE", `${level}/cast/guide?expectedRevision=${revisionOf(Buffer.from(said))}`)).toMatchObject(notRead("cast.yaml", "name"));
+  });
+
+  it("a scene's, which is not said to leave its role to the film", async () => {
+    await castRole(root, { film: "tide" }, { role: "host", character: "fox" });
+    put("tide/scenes/shore/cast.yaml", "roles: [");
+    expect(await refused("DELETE", `${SCENE}/cast/host`)).toMatchObject({ status: 400, error: "BAD_REQUEST" });
   });
 
   it("one that the thread does not write out: its turn did not come, or it takes too long", async () => {

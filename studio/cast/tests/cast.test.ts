@@ -129,7 +129,7 @@ describe("a channel's cast", () => {
     const who = () => castSeen(root, scene).roles.map(({ role, castIn }) => [role.role, role.voice ?? null, castIn]);
     expect(who()).toEqual([["keeper", "keeper-low", { film: "tide" }]]);
     await castRole(root, scene, { role: "keeper", character: "jokes/sergeant", form: "hum" });
-    expect(who()).toEqual([["keeper", null, scene]]);
+    expect(who()).toEqual([["keeper", "keeper-low", scene]]);
     expect(castSeen(root, series).roles).toEqual(resolveCast(root, series).map((entry) => ({ ...entry, castIn: series })));
   });
 

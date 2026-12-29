@@ -310,7 +310,7 @@ describe("a cast", () => {
       put("tide/cast.yaml", "roles: [");
       const answer = await cast(AT.scene);
       expect(answer).toMatchObject({ exists: true, problems: [{ code: "invalid", at: AT_FILM, path: "cast.yaml" }] });
-      expect(who(answer.roles)).toEqual([["keeper", null, AT_SCENE]]);
+      expect(who(answer.roles)).toEqual([["keeper", "lead", AT_SCENE]]);
       expect(who(answer.roles)).toEqual(tools(SCENE));
     });
 
@@ -348,7 +348,7 @@ describe("a cast", () => {
       await castRole(root, SCENE, { role: "keeper", character: "lessons/fox" });
       await start({ roles: 1 });
       const answer = await cast(AT.scene);
-      expect(who(answer.roles)).toEqual([["keeper", null, AT_SCENE]]);
+      expect(who(answer.roles)).toEqual([["keeper", "lead", AT_SCENE]]);
       expect(answer.limits).toEqual([{ what: "roles", most: 1, left: 1, at: AT_FILM, path: "cast.yaml" }]);
     });
   });
