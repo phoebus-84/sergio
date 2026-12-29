@@ -6,21 +6,22 @@
 // does, answers and says on the stream is one code. An address says whose unit
 // it names, whose renders go one at a time, and where one is stopped.
 //
-// The work itself is @studio/film's, the same code the agent's tools and the
-// render stage call. The gateway carries the request there (ADR-0027); it
+// The work itself is @studio/film's, and the laying of an episode's cut
+// @studio/episode's: the same code the agent's tools and the render stage call. The gateway carries the request there (ADR-0027); it
 // keeps the renders it started so that a second request does not start the
 // same one twice, and so that a person can stop one.
 // ---------------------------------------------------------------------------
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
+import { assembleEpisodeCut, type NotLaid } from "@studio/episode";
 import { validateFilmCut } from "@studio/contracts/src/film-cut.mjs";
 import { projectKind } from "@studio/contracts/src/layout.mjs";
 import type { CutAnswer, CutAssemble, CutAssembled, CutCheck, CutRendering, CutRenderStarted, CutStepBack, RenderStopping } from "@studio/contracts/bindings/ts/film-cut.ts";
 import {
   FilmError, acceptOutsideCut, assembleCut, checkUnitCut, cutHistory, cutLevelOf, cutStatus, editCut, existingCutUnitDir, existingUnitDir, journalCutChange, readCut, readRenderLease,
   redoCut, renderUnit, renderUnitFrame, revisionOf, undoCut, unitKey, unitLabel, unitOf, whenCutIsFree, writeCut,
-  type CutChangeKind, type CutLine, type CutOp, type UnitRef, type UnitRender,
+  type AssembleOptions, type AssembleResult, type CutChangeKind, type CutLine, type CutOp, type UnitRef, type UnitRender,
 } from "@studio/film";
 import type { RenderInProgress } from "../contracts/types.js";
 import { refuse, refuseCarried, withoutLibraryPlace } from "../errors/index.js";
@@ -95,6 +96,8 @@ interface CutAddress {
   existingUnitFrom: (request: FastifyRequest) => UnitRef;
   heldBy: (ref: UnitRef) => string;
   running: RunningRenders;
+  /** Makes the unit's cut from what is under it; `notLaid` of an episode's alone. */
+  assemble: (root: string, ref: UnitRef, options: AssembleOptions) => Promise<AssembleResult & { notLaid?: NotLaid[] }>;
   /** What the descriptions say of this address alone. */
   whatElse: { assemble: string; inProgress: string };
 }
@@ -111,6 +114,7 @@ export function registerFilmCutRoutes(app: FastifyInstance, { running, ...option
       return ref;
     },
     heldBy: (ref) => ref.channel,
+    assemble: assembleCut,
     whatElse: { assemble: "", inProgress: "the tree" },
   });
 
@@ -133,8 +137,8 @@ export function registerEpisodeCutRoutes(app: FastifyInstance, options: CutRoute
     return ref;
   };
   registerCutRoutes(app, options, {
-    prefix, tags: ["production"], what: "episode", running, existingUnitFrom, heldBy: unitKey,
-    whatElse: { assemble: "An episode's is not assembled yet: 409 no-sections, and nothing is written (ADR-0116). ", inProgress: "GET …/cut/render" },
+    prefix, tags: ["production"], what: "episode", running, existingUnitFrom, heldBy: unitKey, assemble: assembleEpisodeCut,
+    whatElse: { assemble: "An episode's from its sections, each rendered to a file, and the sounds of its compiled timeline, whole or not at all: 409 no-sections, sections-not-current or sounds-not-current, which name what is missing, and nothing is written; it renders nothing. It takes replace and expectedRevision alone, and its answer's `notLaid` says what the timeline has and a cut cannot (ADR-0000). ", inProgress: "GET …/cut/render" },
   });
 
   app.get(`${prefix}/cut/render`, { schema: { description: "The render of the episode's cut that is running, whichever process started it: CutRendering in film-cut.schema.json, null when none is.", tags: ["production"] } as never }, async (request, reply) => {
@@ -156,7 +160,7 @@ export function registerEpisodeCutRoutes(app: FastifyInstance, options: CutRoute
   });
 }
 
-function registerCutRoutes(app: FastifyInstance, { root, bus }: CutRouteOptions, { prefix, tags, what, existingUnitFrom, heldBy, running, whatElse }: CutAddress): void {
+function registerCutRoutes(app: FastifyInstance, { root, bus }: CutRouteOptions, { prefix, tags, what, existingUnitFrom, heldBy, running, assemble, whatElse }: CutAddress): void {
   /* eslint-disable @typescript-eslint/no-explicit-any */
   const publish = (type: string, ref: UnitRef, data: Record<string, unknown>) =>
     bus?.publish(createEvent("pipeline", type, { unit: unitKey(ref), ...data }, unitKey(ref)));
@@ -308,10 +312,10 @@ function registerCutRoutes(app: FastifyInstance, { root, bus }: CutRouteOptions,
         return refuse(reply, 400, "bad-input", `the assemble's body is not one it takes: ${problems.map((p) => `${p.path} ${p.message}`).join("; ")}`, { problems });
       }
       const history = keptOf(request, ref);
-      const result = await assembleCut(root, ref, { ...(body as CutAssemble), askedBy: originOf(request) === "human" ? "person" : "agent", historyNotKept: history.historyNotKept });
+      const result = await assemble(root, ref, { ...(body as CutAssemble), askedBy: originOf(request) === "human" ? "person" : "agent", historyNotKept: history.historyNotKept });
       await journalCut(request, ref, "assemble", result.cut);
       publish("cut.changed", ref, { by: originOf(request), change: "assemble", revision: result.cut.revision, previousRevision: result.cut.revision - 1 });
-      const answer: CutAssembled = { ...cutView(request, ref, history), notes: result.notes };
+      const answer: CutAssembled = { ...cutView(request, ref, history), notes: result.notes, ...(result.notLaid ? { notLaid: result.notLaid } : {}) };
       return answer;
     } catch (error) {
       return sendError(reply, error, root);

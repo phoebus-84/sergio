@@ -15,7 +15,7 @@ const STATUS_OF: Record<string, number> = {
   "no-unit": 404, "not-a-film": 404, "no-footage": 404, "missing-file": 404, "no-cut": 409, "revision-conflict": 409, "nothing-to-undo": 409, "nothing-to-redo": 409, "cut-exists": 409,
   "name-taken": 409, locked: 409, blocked: 409, "no-media": 409, "no-units": 409, cancelled: 499,
   // Of an episode's cut (ADR-0116).
-  "not-an-episode": 404, "no-format": 409, "no-sections": 409,
+  "not-an-episode": 404, "no-format": 409, "no-sections": 409, "sections-not-current": 409, "sounds-not-current": 409, "format-differs": 409, "too-many-sources": 409,
   "cut-busy": 409, "history-damaged": 409, "render-in-progress": 409, "outside-change": 409, operator: 403,
 };
 

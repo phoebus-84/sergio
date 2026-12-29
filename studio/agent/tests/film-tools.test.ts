@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AMBIENCE_SOURCES, EFFECTS_SOURCES, MUSIC_SOURCES, PICTURE_SOURCES, VOICE_SOURCES } from "@studio/contracts/src/film.mjs";
+import { narratedEpisode } from "@studio/episode/testing";
 import { editCut, filmUnit, readCut, sceneUnit, undoCut } from "@studio/film";
 import { parseJournal } from "@studio/contracts/src/journal.mjs";
 import { describeRender, registerFilmTools } from "../src/film-tools.js";
@@ -352,7 +353,25 @@ describe("the cut of a series' episode, by the same tools (ADR-0116)", () => {
   const dir = () => join(root, "lessons/series/physics/episodes/tides");
   const add = (id: string, more: object = {}) => ({ op: "add-clip", track: "v1", clip: { id, source: { color: "#101820" }, duration: 12, ...more } });
 
-  it("is edited, read, taken back and journaled as the agent's; assembled not yet", async () => {
+  it.skipIf(!hasFfmpeg)("is laid from its section and its take, and says in words what is not as in the pipeline's render", async () => {
+    const REFERENCE = { channel: "lessons", series: "physics", episode: "narrated" };
+    const place = join(root, "lessons/series/physics/episodes/narrated");
+    await narratedEpisode(place, REFERENCE);
+    const laid = await run("pva_assemble_cut", { ...REFERENCE, expectedRevision: 0 });
+    expect(laid.isError, laid.text).toBeFalsy();
+    expect(laid.text).toMatch(/^✅ lessons\/physics\/narrated: cut revision 1, .* \(30 frames\)\n  picture: 1 section, 1\.00 s, on v1\n  sound: voice, 1 clip\n  not as in the pipeline's render \(loudness-range\): /);
+    expect(laid.details.notLaid).toMatchObject([{ code: "loudness-range" }]);
+    expect((await run("pva_assemble_cut", REFERENCE)).details.code).toBe("cut-exists");
+    expect((await run("pva_assemble_cut", { ...REFERENCE, replace: true, expectedRevision: 0 })).details.code).toBe("revision-conflict");
+    const line = readFileSync(join(place, "journal/events.jsonl"), "utf-8").trim().split("\n").map((one) => JSON.parse(one)).filter(({ type }) => type === "cut-changed");
+    expect(line).toMatchObject([{ actor: "pi", data: { change: "assemble", revision: 1, origin: "agent" } }]);
+    rmSync(join(place, "output/sections/whole.mp4"));
+    const refused = await run("pva_assemble_cut", { ...REFERENCE, replace: true });
+    expect([refused.isError, refused.text]).toEqual([true, expect.stringMatching(/sections-not-current: .*whole: missing.*pva_render_sections[\s\S]*missing at output\/sections\/whole\.mp4/)]);
+    expect(existsSync(join(place, "output/sections/whole.mp4"))).toBe(false);
+  });
+
+  it("is edited, read, taken back and journaled as the agent's; and not laid where nothing can be", async () => {
     mkdirSync(join(dir(), "artifacts"), { recursive: true });
     writeFileSync(join(dir(), "artifacts/edit-timeline.json"), JSON.stringify({ fps: 24, resolution: { width: 160, height: 90 } }));
     expect((await run("pva_check_cut", EPISODE)).text).toContain("lessons/physics/tides has no cut yet");

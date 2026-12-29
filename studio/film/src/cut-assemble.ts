@@ -101,7 +101,8 @@ export interface AssembleResult {
   seconds: number;
 }
 
-const pictureTrack = (cut: CutTimeline): CutTrack => {
+/** The picture track an assembly lays on, made when the cut has none. */
+export const pictureTrack = (cut: CutTimeline): CutTrack => {
   const track = cut.tracks.find((candidate) => candidate.kind === "video" && (candidate.role ?? "picture") === "picture") ?? cut.tracks.find((candidate) => candidate.kind === "video");
   if (track) return track;
   const made: CutTrack = { id: "v1", kind: "video", name: "Picture", role: "picture", clips: [] };
@@ -184,7 +185,8 @@ async function assembleShot(root: string, ref: UnitRef, options: AssembleOptions
 /**
  * Assemble a unit's cut.
  *
- * An episode's is not assembled yet: refused, with nothing written (ADR-0116).
+ * A film's alone: an episode's is laid by @studio/episode, from its sections
+ * and its sounds.
  *
  * A shot: one clip of its media. A scene or the film: its units in order on
  * the picture track. Units already in the cut keep their clip — its effects,
@@ -198,10 +200,8 @@ async function assembleShot(root: string, ref: UnitRef, options: AssembleOptions
 export async function assembleCut(root: string, ref: UnitRef, options: AssembleOptions = {}): Promise<AssembleResult> {
   if (cutLevelOf(root, ref) === "episode") {
     existingCutUnitDir(root, ref);
-    throw new FilmError(
-      `the cut of ${unitLabel(ref)} is not assembled: an episode's is to be laid from its sections, and this engine does not do that yet. Nothing was written. Lay the cut by hand, with operations that add its clips: each section rendered to a file (pva_render_sections) is cited by its path, output/sections/<section>.mp4`,
-      "no-sections",
-    );
+    // Laid from its sections and its sounds, which are @studio/episode's to know: its assembleEpisodeCut, that the route and the tool call.
+    throw new FilmError(`${unitLabel(ref)} is an episode, and this assembles a film's units: nothing was written`, "bad-unit");
   }
   if (levelOf(ref) === "shot") return assembleShot(root, ref, options);
   existingUnitDir(root, ref);

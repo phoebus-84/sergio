@@ -31,6 +31,7 @@ import {
   changeManifest, cutLevelOf, cutUnitDir, projectWord, unitDir, unitKey, unitLabel, unitOf, sceneNode,
   type CutOp, type CutStatus, type FilmTree, type FootageClip, type SceneNode, type UnitNode, type UnitRef, type UnitRender,
 } from "@studio/film";
+import { assembleEpisodeCut, type NotLaid } from "@studio/episode";
 import { approachParam, approachWords } from "./approach-tools.js";
 import { resolveConfig } from "./config.js";
 import { inTurn } from "./in-turn.js";
@@ -573,8 +574,11 @@ export function registerFilmTools(pi: ExtensionAPI): void {
     description:
       `Make or bring up to date a unit's cut (${CUT_TIMELINE_PATH}). A shot: one clip of its media — the newest video or image under its assets/, ` +
       "or `media` (a path in the shot, or project:<path> for the film's footage), from `in` seconds, for `seconds`. A scene: its shots in cutting " +
-      "order; the film: its scenes in running order. A series' episode: not yet, and refused (no-sections): lay its cut with pva_edit_cut. Only the picture track's unit clips are touched: sound, titles, effects, trims and anything a " +
-      "person locked stay. Run it again after a shot or scene is added, removed, reordered or changes length.",
+      "order; the film: its scenes in running order. In a film only the picture track's unit clips are touched: sound, titles, effects, trims and anything a " +
+      "person locked stay; run it again after a shot or scene is added, removed, reordered or changes length. A series' episode: its sections end to end, " +
+      "each by its rendered file, and the takes, the music and the effects of its compiled timeline on sound tracks, where and as loud as it plays them. " +
+      "It renders nothing: sections that are not current are refused by name (pva_render_sections makes them). `replace` lays an episode's cut again, " +
+      "never over what a person locked. It says what the timeline has and a cut cannot.",
     parameters: Type.Object({
       ...CUT_UNIT_PARAMS,
       transition: Type.Optional(Type.Object({
@@ -584,7 +588,8 @@ export function registerFilmTools(pi: ExtensionAPI): void {
       media: Type.Optional(Type.String({ description: "A shot: the file to cut it from" })),
       in: Type.Optional(Type.Number({ minimum: 0, description: "A shot: where the clip starts in its media, seconds" })),
       seconds: Type.Optional(Type.Number({ exclusiveMinimum: 0, description: "A shot: how long the clip holds" })),
-      replace: Type.Optional(Type.Boolean({ description: "A shot: replace a cut that already has clips" })),
+      replace: Type.Optional(Type.Boolean({ description: "A shot or an episode: replace a cut that already has clips" })),
+      expectedRevision: Type.Optional(Type.Integer({ minimum: 0, description: "The revision of the cut you read, 0 for none: refused when it moved on since" })),
     }),
     async execute(_id, params) {
       try {
@@ -595,10 +600,12 @@ export function registerFilmTools(pi: ExtensionAPI): void {
           const { film: _film, scene: _scene, shot: _shot, channel: _channel, series: _series, episode: _episode, ...options } = params;
           const { lines, historyNotKept } = hearHistory();
           const askedBy = runBy().origin === "human" ? "person" : "agent";
-          const result = await assembleCut(library, ref, { ...(options as Parameters<typeof assembleCut>[2]), askedBy, historyNotKept });
+          const asked = { ...(options as Parameters<typeof assembleCut>[2]), askedBy, historyNotKept } as const;
+          const result: Awaited<ReturnType<typeof assembleCut>> & { notLaid?: NotLaid[] } = await (cutLevelOf(library, ref) === "episode" ? assembleEpisodeCut : assembleCut)(library, ref, asked);
+          const missing = (result.notLaid ?? []).map(({ code, message, items }) => `  not as in the pipeline's render (${code}): ${message}${items ? ` — ${items.join(", ")}` : ""}`);
           await sayCutStep(library, ref, { change: "assemble", cut: result.cut });
-          return ok([`✅ ${unitLabel(ref)}: cut revision ${result.cut.revision}, ${formatRuntime(result.seconds)} (${result.frames} frames)`, ...result.notes.map((n) => `  ${n}`), ...lines].join("\n"),
-            { cut: result.cut, notes: result.notes });
+          return ok([`✅ ${unitLabel(ref)}: cut revision ${result.cut.revision}, ${formatRuntime(result.seconds)} (${result.frames} frames)`, ...result.notes.map((n) => `  ${n}`), ...missing, ...lines].join("\n"),
+            { cut: result.cut, notes: result.notes, ...(result.notLaid ? { notLaid: result.notLaid } : {}) });
         });
       } catch (error) {
         return fail(error);

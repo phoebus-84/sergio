@@ -36,6 +36,7 @@ import { channelPath } from "@studio/contracts/src/layout.mjs";
 import { realPathOfSync, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 import { writeAtomically } from "./authoring.js";
+import { changedSources } from "./cut-sources.js";
 import { episodeLoudness, projectFile, projectWord, pinnedHash, type ProjectFile } from "./episode-cut.js";
 import { leadsOut } from "./footage.js";
 import { acceptOutsideCut, readCut, revisionOf, serialize, sha256 } from "./cut-store.js";
@@ -223,6 +224,19 @@ async function changedPins(root: string, ref: UnitRef, cut: CutTimeline): Promis
   return found;
 }
 
+/** A file of the unit, by its path there, and why a cut of the unit may not use it, null when it may. */
+export function unitFile(root: string, ref: UnitRef, file: string): ProjectFile {
+  const dir = cutUnitDir(root, ref);
+  const level = cutLevelOf(root, ref);
+  // Whose log says which of its own files are links a person made: the film's, or the episode's.
+  const log = level === "episode" ? ref : ref.channel;
+  return {
+    file: join(dir, file),
+    refused: leadsOut(root, log, dir, file) ? `outside the ${level}: a link, or its path, leads out of it`
+      : level === "episode" && isEngines(dir, file) ? "in one of the engine's own folders: a clip names the file itself" : null,
+  };
+}
+
 /** What stands for the source of a clip turned off: nothing is read of it, and nothing drawn or heard. */
 const NOTHING: RenderClip["media"] = { color: "#000000" };
 
@@ -234,8 +248,6 @@ export function resolveCut(root: string, ref: UnitRef, timeline: CutTimeline, op
   const dir = cutUnitDir(root, ref);
   const project = projectWord(root, ref);
   const level = cutLevelOf(root, ref);
-  // Whose log says which of its own files are links a person made: the film's, or the episode's.
-  const log = level === "episode" ? ref : ref.channel;
   const references = options.references ?? referenceLook(root, ref.channel);
   const problems: CutProblem[] = [];
   const children: ResolvedCut["children"] = [];
@@ -243,12 +255,6 @@ export function resolveCut(root: string, ref: UnitRef, timeline: CutTimeline, op
   const earlierStates: unknown[] = [];
   const add = (code: string, path: string, message: string, severity: CutProblem["severity"] = "error") => problems.push({ code, path, message, severity });
 
-  /** A file of the unit, and why it is not. */
-  const unitFile = (file: string): ProjectFile => ({
-    file: join(dir, file),
-    refused: leadsOut(root, log, dir, file) ? `outside the ${level}: a link, or its path, leads out of it`
-      : level === "episode" && isEngines(dir, file) ? "in one of the engine's own folders: a clip names the file itself" : null,
-  });
   /**
    * An effect's file: the unit's when it is there, else the project's. A path
    * that is not the unit's to name is told by its words, and by the links on its
@@ -256,7 +262,7 @@ export function resolveCut(root: string, ref: UnitRef, timeline: CutTimeline, op
    */
   const effectFile = (file: string): ProjectFile => {
     if (relative(dir, join(dir, file)).split(sep)[0] === "..") return projectFile(root, ref, file);
-    const own = unitFile(file);
+    const own = unitFile(root, ref, file);
     return own.refused || existsSync(own.file) ? own : projectFile(root, ref, file);
   };
 
@@ -311,7 +317,7 @@ export function resolveCut(root: string, ref: UnitRef, timeline: CutTimeline, op
       } else if (kind === "unit") {
         media = nest(clip.source.unit!, path);
       } else if (kind === "path" || kind === "project") {
-        const { file, refused: out } = kind === "path" ? unitFile(clip.source.path!) : projectFile(root, ref, clip.source.project!);
+        const { file, refused: out } = kind === "path" ? unitFile(root, ref, clip.source.path!) : projectFile(root, ref, clip.source.project!);
         const named = kind === "path" ? clip.source.path! : `the ${project}'s ${clip.source.project}`;
         const kept = out ? null : references.refusal(file, named);
         if (out) add("outside", path, `${named} is ${out}`);
@@ -474,7 +480,10 @@ export async function checkUnitCut(root: string, ref: UnitRef, quality: RenderQu
   const resolved = resolveCut(root, ref, stored.cut, { quality });
   if (hasCutErrors(resolved.problems)) return [...outside, ...stored.problems, ...resolved.problems];
   const deep = await checkCut(resolved.cut);
-  return [...outside, ...stored.problems, ...resolved.problems, ...(await changedPins(root, ref, stored.cut)), ...deep.map((p: RenderProblem) => ({ ...p, message: byOwnPaths(root, ref, p.message) }))];
+  // An episode's alone: a film's assembly lays units, whose renders say it. What is refused was said above: each of these may be read.
+  const laid = cutLevelOf(root, ref) !== "episode" ? [] : await changedSources(stored.cut,
+    (kind, name) => hashNow((kind === "path" ? unitFile : projectFile)(root, ref, name).file), projectWord(root, ref));
+  return [...outside, ...stored.problems, ...resolved.problems, ...(await changedPins(root, ref, stored.cut)), ...laid, ...deep.map((p: RenderProblem) => ({ ...p, message: byOwnPaths(root, ref, p.message) }))];
 }
 
 export interface RenderUnitOptions {

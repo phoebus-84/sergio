@@ -309,6 +309,11 @@ function idsIn(folder: string | null): string[] {
 
 /** The sections of the episode at `dir` in order, each with where it stands. Reads only, and says of nothing it cannot tell that it is current. */
 export async function readSections(dir: string, options: Pick<BuildOptions, "episodeRef">): Promise<EpisodeSections> {
+  return (await standing(dir, options)).answer;
+}
+
+/** The same, with the timeline they were told by: null when the episode has none now. `rebuilt`: why it is not the stored one; `warnings`: what was said as it was decided. */
+export async function standing(dir: string, options: Pick<BuildOptions, "episodeRef">): Promise<{ answer: EpisodeSections; timeline: EditTimeline | null; rebuilt: string | null; warnings: string[] }> {
   const { root } = whereUnitIs(dir);
   const held = await isNameHeld(root, holdOf(dir), Date.now, SECTIONS_HELD);
   let now: Now | null = null;
@@ -338,7 +343,7 @@ export async function readSections(dir: string, options: Pick<BuildOptions, "epi
   if (!now) {
     const found = await Promise.all(there.map(async (id) => ({ id, found: await lookAt(id) })));
     found.sort((a, b) => (a.found.record?.place.from ?? Infinity) - (b.found.record?.place.from ?? Infinity));
-    return { ...answer, fps: null, width: null, height: null, durationInFrames: null, sections: await ofCut(found.map(({ id, found: one }) => statusOf(id, one, held, null))), leftOver: [] };
+    return { timeline: null, rebuilt: null, warnings: [], answer: { ...answer, fps: null, width: null, height: null, durationInFrames: null, sections: await ofCut(found.map(({ id, found: one }) => statusOf(id, one, held, null))), leftOver: [] } };
   }
   const { timeline, parts, inputs, under } = now;
   const sections: Standing[] = [];
@@ -360,10 +365,10 @@ export async function readSections(dir: string, options: Pick<BuildOptions, "epi
     sections.push(statusOf(part.id, await lookAt(part.id), held, { part, from, under, other: await otherFiles(dir, from), ownSound: ownSound(timeline, part, inputs.kits) }));
   }
   const ids = new Set(parts.map((part) => part.id));
-  return {
+  return { timeline, rebuilt: now.decision.rebuilt, warnings: now.decision.warnings, answer: {
     ...answer, fps: timeline.fps, width: timeline.resolution.width, height: timeline.resolution.height, durationInFrames: timeline.durationInFrames, sections: await ofCut(sections),
     leftOver: await Promise.all(there.filter((id) => !ids.has(id)).map((id) => cited({ path: nameOf(id), bytes: lstatSync(join(folder!, `${id}.mp4`), { throwIfNoEntry: false })?.size ?? 0 }, nameOf(id)))),
-  };
+  } };
 }
 
 /** What `of` answers, or null where it is refused: what is not to be read is as if it were not there. */

@@ -13,6 +13,7 @@ import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DEFAULT_PROFILE, TIMELINE_FPS } from "@studio/episode";
+import { narratedEpisode } from "@studio/episode/testing";
 import { EPISODE_CUT_ROUTES, validateFilmCut } from "@studio/contracts/src/film-cut.mjs";
 import { validateFilmUnits } from "@studio/contracts/src/film-units.mjs";
 import { validateJournalAnswer } from "@studio/contracts/src/journal-answers.mjs";
@@ -166,13 +167,40 @@ describe("an episode's cut, through the gateway", () => {
     expect((await s.answer("person", "GET /check")).problems.map(({ code }: { code: string }) => code)).toEqual(["outside"]);
   });
 
-  it("is not assembled yet: 409 no-sections, in words, and nothing written", async () => {
+  it("is not laid where the episode has no timeline to lay it from: refused in words, and nothing written", async () => {
     const s = await studio();
     const why = await s.refused("person", "POST", `${CUT}/assemble`, {}, 409, "no-sections");
-    expect(why.message).toMatch(/laid from its sections/);
+    expect(why.message).toMatch(/none can be built|cannot be compiled/);
     await s.refused("agent", "POST", `${CUT}/assemble`, { replase: true }, 400, "bad-input");
+    expect((await s.refused("agent", "POST", `${CUT}/assemble`, { media: "a.mp4", replace: true }, 400, "bad-input")).details.problems).toMatchObject([{ path: "$.media" }]);
+    await s.refused("person", "POST", `${CUT.replace("tides", "nowhere")}/assemble`, {}, 404, "no-unit");
     expect(readdirSync(join(s.dir, "artifacts"))).toEqual(["edit-timeline.json"]);
     expect(s.journal()).toEqual([]);
+  });
+
+  it.skipIf(!hasFfmpeg)("is laid by a person and by the agent from its section and its take, as one step each, journaled, said and taken back; and names what is not as it was", async () => {
+    const s = await studio();
+    rmSync(join(s.dir, "artifacts"), { recursive: true });
+    await narratedEpisode(s.dir, ref);
+    const journaled = () => s.journal().filter(({ type }) => type === "cut-changed").map(({ data }) => [data.change, data.revision, data.origin, data.clips]);
+    const laid = await s.answer("person", "POST /assemble", { expectedRevision: 0 });
+    expect(laid).toMatchObject({ level: "episode", exists: true, cut: { revision: 1 }, status: { state: "not-rendered" } });
+    expect(laid.cut.tracks.map(({ id, clips }: any) => [id, clips.map(({ source }: any) => source.path)])).toEqual([["v1", ["output/sections/whole.mp4"]], ["voice", ["artifacts/narration/narration-full.wav"]]]);
+    expect(laid.notLaid.map(({ code }: any) => code)).toEqual(["loudness-range"]);
+    await s.refused("agent", "POST", `${CUT}/assemble`, {}, 409, "cut-exists");
+    await s.refused("agent", "POST", `${CUT}/assemble`, { replace: true, expectedRevision: 0 }, 409, "revision-conflict");
+    expect((await s.answer("agent", "POST /assemble", { replace: true, expectedRevision: 1 })).history.undo).toMatchObject([{ by: "assemble", askedBy: "agent" }]);
+    expect((await s.answer("agent", "POST /undo", { expectedRevision: 2 })).cut.tracks).toEqual(laid.cut.tracks);
+    await s.answer("person", "PUT", { expectedRevision: 3, ops: [{ op: "set-track", track: "voice", set: { locked: true } }] });
+    for (const who of ["person", "agent"] as const) await s.refused(who, "POST", `${CUT}/assemble`, { replace: true }, 409, "locked");
+    expect(journaled()).toEqual([["assemble", 1, "human", 2], ["assemble", 2, "agent", 2], ["undo", 3, "agent", 2], ["edit", 4, "human", 2]]);
+    expect(s.events.filter(({ type, data }) => type === "cut.changed" && data.change === "assemble").map(({ data }) => [data.revision, data.by])).toEqual([[1, "human"], [2, "agent"]]);
+
+    // The section written over since: the check says it, and it is not laid again until it is rendered.
+    writeFileSync(join(s.dir, "output/sections/whole.mp4"), readFileSync(join(s.dir, "artifacts/narration/narration-full.wav")));
+    const { details } = await s.refused("person", "POST", `${CUT}/assemble`, { replace: true }, 409, "sections-not-current");
+    expect(details.problems).toMatchObject([{ code: "stale", path: "output/sections/whole.mp4", severity: "error" }]);
+    expect((await s.answer("agent", "GET /check")).problems.filter(({ code }: any) => code === "source-changed")).toMatchObject([{ severity: "warning", message: expect.stringMatching(/^output\/sections\/whole\.mp4 is not the file/) }]);
   });
 
   it("is made in the format its timeline would be built in, by the episode package's own words", () => {
