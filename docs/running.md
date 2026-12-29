@@ -1154,10 +1154,13 @@ do by hand at any point:
 - **An episode has a cut too.** The tools of the cut take a series' episode,
   by `channel`, `series` and `episode` in place of `film`, `scene` and
   `shot`: the same edits, locks, history, checks and render
-  ([ADR-0116](adr/0116-an-episode-has-a-cut.md)). It is not assembled yet
-  (`pva_assemble_cut` says so), so it is laid by operations; it renders to
-  `output/cut/`, and the episode's deliverable stays the one its pipeline
-  renders.
+  ([ADR-0116](adr/0116-an-episode-has-a-cut.md)). `pva_assemble_cut`
+  lays it from the episode's sections, once each is rendered
+  (`pva_render_sections`), with the narration, the music and the effects of its
+  timeline on sound tracks. It says what of the pipeline's render a cut does
+  not have, and its check says when a take or a section was made again since.
+  It renders to `output/cut/`, and the episode's deliverable stays the one its
+  pipeline renders.
 - **Who decides:** each level's `pipeline.yaml` names its pipeline and the
   one the levels under it run, from a person at every step to only a final
   review. See [the film families](pipelines.md#the-film-families).

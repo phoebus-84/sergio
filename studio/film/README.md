@@ -33,7 +33,9 @@ film's.
 | `authoring` | `createFilm`, `createScene`, `createShot` (idempotent, never overwriting); `newFilm`, `newScene`, `newShot`, what each is made with, for whoever makes it whole; `updateManifest` and `setOrder`, which write only a manifest that holds and keep the file's comments |
 | `cut-store` | `readCut`, `writeCut` (revision counted, a stale writer refused), `editCut` with a list of operations applied together or not at all; a clip or track a person locked is left alone by the agent |
 | `episode-cut` | What a series' episode's cut takes from its series, its format and loudness, and which files of its channel it may be cut from (ADR-0116) |
-| `cut-assemble` | `assembleCut`: a shot from its media, a scene from its shots, the film from its scenes — touching only the picture track's unit clips |
+| `cut-assemble` | `assembleCut`: a shot from its media, a scene from its shots, the film from its scenes — touching only the picture track's unit clips. An episode's is `@studio/episode`'s `assembleEpisodeCut` |
+| `cut-sources` | What the files of an assembled episode's cut were when it was laid, by hash, kept in the cut; the check's `source-changed` |
+| `held-hash` | `hashHeld`: a file's hash from the one that was opened, waiting on no pipe and up to a size |
 | `cut-render` | `resolveCut` (sources to files, units to their renders), `cutStatus`, `checkUnitCut`, `renderUnit` (cascading to the units below that are not fresh), `renderUnitFrame` |
 | `render-audit` | `auditCutRender`: the file a render made, read back and held to what its cut promised before it becomes the unit's; its defects, reported |
 | `footage` | `ingestFootage` into `footage/` (named by content, probed, with a contact sheet, its cuts, a proxy and its loudness), `searchFootage`, `inspectMedia` |

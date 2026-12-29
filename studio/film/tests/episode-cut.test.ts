@@ -403,13 +403,9 @@ describe("the renders of an episode's cut", () => {
   });
 });
 
-it("is not assembled yet: refused in words that say why, with no cut made and one that is there left as it is", async () => {
-  await expect(assembleCut(root, ref)).rejects.toMatchObject({ code: "no-sections", message: expect.stringMatching(/laid from its sections.*does not do that yet\. Nothing was written.*output\/sections/) });
+it("is not a film's to assemble: refused, with nothing written, and the episode's own is @studio/episode's", async () => {
+  await expect(assembleCut(root, ref)).rejects.toMatchObject({ code: "bad-unit" });
   expect(existsSync(cutPath(root, ref))).toBe(false);
-  editCut(root, ref, [clip("a")]);
-  const before = readFileSync(cutPath(root, ref), "utf-8");
-  await expect(assembleCut(root, ref, { replace: true })).rejects.toMatchObject({ code: "no-sections" });
-  expect(readFileSync(cutPath(root, ref), "utf-8")).toBe(before);
   await expect(assembleCut(root, { ...ref, episode: "nowhere" })).rejects.toMatchObject({ code: "no-unit" });
 });
 

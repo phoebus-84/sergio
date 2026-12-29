@@ -20,7 +20,7 @@ export interface CutAssemble {
   in?: number;
   /** A shot only: how long the clip holds, in seconds. Left out: the shot's durationSeconds, or its media's length. */
   seconds?: number;
-  /** A shot only: replace a cut that already has clips. Left out or false, such a cut is refused with 409 `cut-exists`. */
+  /** A shot or an episode: replace a cut that already has clips, a shot's on its picture track, an episode's on that and on the tracks of its timeline's sounds. Left out or false, such a cut is refused with 409 `cut-exists`. What a person locked there is not replaced: 409 `locked`. */
   replace?: boolean;
   /** Left out, the cut is guarded only from what changes while the assemble runs: a cut made or mended since the caller read it is replaced. 0 guards a unit that had no cut, or one with no revision: refused once a cut with a revision is there. */
   expectedRevision?: CutRevisionExpected;
@@ -95,6 +95,14 @@ export interface CutAnswer {
   status: CutStatus;
 }
 
+export interface NotLaid {
+  code: "own-sound" | "fade-curve" | "duck-curve" | "loudness-range" | "level-limited" | "in-picture" | "loop";
+  /** A sentence a person reads. */
+  message: string;
+  /** The items, or the tracks, of the timeline it is of, by their ids. Absent when it is of the whole. */
+  items?: string[];
+}
+
 export interface CutAssembled {
   unit: UnitRef;
   level: CutLevel;
@@ -108,8 +116,10 @@ export interface CutAssembled {
   /** Only of an answer to a write: the cut was written, and its step back was not kept, or its history was found damaged. Why, in a sentence a person reads. Left out when it was kept. */
   historyNotKept?: string;
   status: CutStatus;
-  /** Sentences about what the assemble did: where a shot was cut from, a media shorter than asked. Empty when there is nothing to say. */
+  /** Sentences about what the assemble did: where a shot was cut from, a media shorter than asked, what an episode's cut had and keeps. Empty when there is nothing to say. */
   notes: string[];
+  /** Of an episode, always: what its compiled timeline says and the cut does not, or not the same, to be shown to whoever asked. Empty when there is nothing. Absent of a film's unit. */
+  notLaid?: NotLaid[];
 }
 
 export interface CutCheck {

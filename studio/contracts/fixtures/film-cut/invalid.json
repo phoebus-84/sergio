@@ -32,5 +32,8 @@
   {"name": "a step that counts no clips", "definition": "CutHistory", "base": 2, "code": "required", "patch": [{"op": "remove", "path": "/undo/0/change/clips"}]},
   {"name": "a step that tells what it did in words", "definition": "CutHistory", "base": 2, "code": "additionalProperties", "patch": [{"op": "add", "path": "/undo/0/summary", "value": "3 clips moved"}]},
   {"name": "a level there is not", "definition": "CutAnswer", "base": 5, "code": "enum", "patch": [{"op": "replace", "path": "/level", "value": "series"}]},
-  {"name": "a render in progress not said", "definition": "CutRendering", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/rendering"}]}
+  {"name": "a render in progress not said", "definition": "CutRendering", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/rendering"}]},
+  {"name": "a thing not laid by a code nobody knows", "definition": "CutAssembled", "base": 2, "code": "enum", "patch": [{"op": "replace", "path": "/notLaid/0/code", "value": "captions"}]},
+  {"name": "a thing not laid that says nothing", "definition": "CutAssembled", "base": 2, "code": "required", "patch": [{"op": "remove", "path": "/notLaid/0/message"}]},
+  {"name": "a thing not laid with a field nobody knows", "definition": "CutAssembled", "base": 2, "code": "additionalProperties", "patch": [{"op": "add", "path": "/notLaid/0/track", "value": "music"}]}
 ]

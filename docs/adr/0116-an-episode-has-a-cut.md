@@ -104,11 +104,9 @@ its render as the episode's deliverable.
    frame of it by the routes: the runs of tools that a person asks for go on
    offering these for a film's unit alone.
 
-9. **`assemble` answers no** (409 `no-sections`): an episode's cut is to be laid
-   from its sections, each rendered to a file (ADR-0117), and that is the third
-   step's. It writes
-   nothing, an empty cut least of all. Until then the cut is laid by
-   operations.
+9. **`assemble` lays it from the episode's sections and sounds**, whole or not at
+   all: [ADR-0131](0131-an-episodes-cut-is-laid-from-its-sections-and-its-sounds.md).
+   It answered no (409 `no-sections`) until that was built.
 
 10. **Held as a film's is.** The cut's record is a person's and the engine's
     to write, in an episode as in a shot, whichever name or link leads to it;

@@ -354,6 +354,22 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
+**0.56.0** (ADR-0131) has the assemble of an episode's cut lay it, from the episode's sections and the sounds of its timeline.
+`CutAssembled` may have `notLaid` (`film-cut.schema.json`): what the timeline says and the cut does not, or not the same, each a
+`NotLaid` with a `code`, a sentence and, where it is of some items, their names. An episode's answer always has it, empty when there is
+nothing; a film's never has. **What breaks for a client**, the schemas being closed, and of an episode alone:
+
+- a validator of an earlier version refuses the answer of `POST {episode}/cut/assemble`, for `notLaid`. The route answered `409 no-sections`
+  whatever the episode had; it answers `200` with the cut, or a refusal that says what is missing;
+- `409 no-sections` is of an episode with no timeline, or with one that cannot be compiled, and its message says which. New are
+  `409 sections-not-current` and `409 sounds-not-current`, with each section or sound, its state and why in `details.problems`,
+  `409 format-differs` and `409 too-many-sources`. `cut-exists` and `locked` are answered as for a shot;
+- the body takes `replace` and `expectedRevision`: a film's other fields are `400 bad-input` for an episode, named in `details.problems`;
+- `CutCheck` of an episode may have a warning `source-changed`, for a file that is not the one the cut was laid from. It is told by the
+  cut's own `metadata.assembled`: a client that writes a whole `cut` sends its `metadata` back as it read it, or the warnings are lost.
+
+Of a film, a shot whose picture track a person locked is not assembled: `409 locked`, as a scene's and the film's.
+
 **0.55.0** (ADR-0130) has what of a channel travels with it when it is shared, and what stays on the machine it was made on.
 `RECORD_TRAVELS` (`src/engine-records.mjs`) says it of each kind of the engine's records, with `REVISIONS_THAT_TRAVEL` and
 `LOCAL_FOLDERS`; a kind added says its own. `src/travels.mjs` makes of it the rules a channel's `.gitignore` has

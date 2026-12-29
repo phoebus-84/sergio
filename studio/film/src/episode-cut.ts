@@ -60,10 +60,15 @@ export function episodeFormat(root: string, ref: UnitRef): CutFormat {
     return { id, width, height, fps: EPISODE_DEFAULTS.fps };
   }
   if (timeline === undefined) return refuse(`${TIMELINE} cannot be read. Build the timeline again`);
+  return formatOfTimeline(ref, timeline);
+}
+
+/** The format of a cut laid from a timeline of the episode: refused, `no-format`, when it is one a cut cannot be in. */
+export function formatOfTimeline(ref: UnitRef, timeline: Pick<Timeline, "fps" | "resolution" | "profile">): CutFormat {
   const { id } = timeline.profile ?? {};
   const said = { width: timeline.resolution?.width, height: timeline.resolution?.height, fps: timeline.fps };
   const holds = (format: unknown) => check(cutSchema, cutSchema.$defs.Format, format).length === 0;
-  if (!holds(said)) return refuse(`its timeline is ${String(said.width)}×${String(said.height)} at ${String(said.fps)} frames a second, which a cut cannot be`);
+  if (!holds(said)) throw new FilmError(`${unitLabel(ref)} has no format to cut in: its timeline is ${String(said.width)}×${String(said.height)} at ${String(said.fps)} frames a second, which a cut cannot be`, "no-format");
   return (holds({ id, ...said }) ? { id, ...said } : said) as CutFormat;
 }
 

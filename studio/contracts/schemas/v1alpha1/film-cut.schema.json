@@ -16,7 +16,7 @@
     "CutAssemble": {
       "type": "object",
       "additionalProperties": false,
-      "description": "POST …/cut/assemble: make the unit's cut, or bring it in step with what is under it (a shot from its media, a scene from its shots, the film from its scenes). An episode's cut is not assembled yet: refused 409 `no-sections`, with nothing written (ADR-0116). Every field may be left out; a body the schema does not take is refused 400 `bad-input` with its problems, and nothing is written.",
+      "description": "POST …/cut/assemble: make the unit's cut, or bring it in step with what is under it (a shot from its media, a scene from its shots, the film from its scenes). An episode's is laid from its sections and the sounds of its compiled timeline (ADR-0131), whole or not at all: 409 `no-sections` when it has no timeline or one that cannot be compiled, `sections-not-current` and `sounds-not-current` with each by its name in `details.problems`, `cut-exists`, `locked`, `format-differs` when the cut has other frames a second, and `too-many-sources`. It takes `replace` and `expectedRevision` alone: any other field here is 400 `bad-input`, named. Every field may be left out; a body the schema does not take is refused 400 `bad-input` with its problems, and nothing is written.",
       "properties": {
         "transition": {
           "$ref": "cut-timeline.schema.json#/$defs/Transition",
@@ -39,7 +39,7 @@
         },
         "replace": {
           "type": "boolean",
-          "description": "A shot only: replace a cut that already has clips. Left out or false, such a cut is refused with 409 `cut-exists`."
+          "description": "A shot or an episode: replace a cut that already has clips, a shot's on its picture track, an episode's on that and on the tracks of its timeline's sounds. Left out or false, such a cut is refused with 409 `cut-exists`. What a person locked there is not replaced: 409 `locked`."
         },
         "expectedRevision": {
           "$ref": "#/$defs/CutRevisionExpected",
@@ -227,6 +227,17 @@
         }
       }
     },
+    "NotLaid": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "description": "Something an episode's compiled timeline says and the cut laid from it does not, or not the same (ADR-0131). `own-sound`: a kit plays a sound of its own, which is on no track and is missing. `fade-curve`, `duck-curve`: a fade, and a track that goes down under others, follow another curve over the same time. `loudness-range`: the pipeline's render is brought to a range too. `level-limited`: a level, a ramp or two fades are more than a cut holds, and are laid as near as can be. `in-picture`: captions and transitions are drawn in the sections' files. `loop`: that the end meets the beginning is not checked of a cut.",
+      "properties": {
+        "code": { "type": "string", "enum": ["own-sound", "fade-curve", "duck-curve", "loudness-range", "level-limited", "in-picture", "loop"] },
+        "message": { "type": "string", "minLength": 1, "description": "A sentence a person reads." },
+        "items": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "description": "The items, or the tracks, of the timeline it is of, by their ids. Absent when it is of the whole." }
+      }
+    },
     "CutAssembled": {
       "type": "object",
       "additionalProperties": false,
@@ -280,7 +291,12 @@
             "type": "string",
             "minLength": 1
           },
-          "description": "Sentences about what the assemble did: where a shot was cut from, a media shorter than asked. Empty when there is nothing to say."
+          "description": "Sentences about what the assemble did: where a shot was cut from, a media shorter than asked, what an episode's cut had and keeps. Empty when there is nothing to say."
+        },
+        "notLaid": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/NotLaid" },
+          "description": "Of an episode, always: what its compiled timeline says and the cut does not, or not the same, to be shown to whoever asked. Empty when there is nothing. Absent of a film's unit."
         }
       }
     },

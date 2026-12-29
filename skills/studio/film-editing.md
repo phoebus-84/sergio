@@ -224,10 +224,23 @@ new revisions. Always read before you write.
 The same tools edit the cut of a series' episode, named by `channel`, `series`
 and `episode` in place of `film`, `scene` and `shot`. What differs:
 
-- `pva_assemble_cut` refuses (`no-sections`): a cut is not laid from an
-  episode's sections yet. Lay it with `pva_edit_cut` when a person asks for
-  one; do not offer it in place of the episode's timeline. A section rendered
-  to a file (`pva_render_sections`) is cited by its `path`,
+- `pva_assemble_cut { channel, series, episode }` lays the whole of it: the
+  episode's sections end to end, each by its rendered file, and the takes, the
+  music and the effects of its compiled timeline on sound tracks, where and as
+  loud as the timeline plays them. Do it when a person asks for a cut; do not
+  offer one in place of the episode's timeline.
+  - It renders nothing. `sections-not-current` names the sections to render
+    first, with `pva_render_sections`; `sounds-not-current` the sounds that are
+    not the files the timeline names. Nothing was written: do that, and ask
+    again.
+  - `replace: true` lays it again over a cut that has clips: the edits made on
+    the picture and on the timeline's sound tracks go, other tracks stay. Ask
+    the person before, when the edits are theirs. It is refused over a lock.
+  - Tell the person what it says is not as in the pipeline's render.
+  - `pva_check_cut` warns `source-changed` when a take or a section was made
+    again since. The cut plays the new file at the old length and place: look
+    at those clips, or lay the cut again.
+- A section rendered to a file (`pva_render_sections`) is cited by its `path`,
   `output/sections/<section>.mp4`, and `pva_episode_sections` says which the
   cut cites: freeing space keeps those, unless the person asks for them too,
   and then each clip has no picture until its section is rendered again.
