@@ -39,11 +39,22 @@ one laid by hand from the sections was silent.
    hash. Otherwise it is refused, and each is named with its state and why: 409
    `sections-not-current`, 409 `sounds-not-current`. `no-sections` is of an episode
    with no timeline, or with one that cannot be compiled, and says which. It
-   renders nothing, and starts nothing.
+   renders nothing, and starts nothing. What is asked of the cut itself, its locks,
+   its clips and its format, is asked before any section is looked at, so that
+   nobody renders sections to hear then that the cut is locked.
+   - **It answers in a time that has an end**, whatever is at a file's name. A file is
+     opened once, without waiting, and its hash is of what was opened; a pipe, a
+     folder or a device is refused. A sound over **2 GiB** is refused unread, by its
+     size and that number: it is the most the engine takes of a file from a provider
+     or an archive, and that it compiles an episode from. A section of another
+     length than the engine's records of it is not current, and is not read.
+     `GET {unit}/sections` reads a section's file as it did, and says its hash; one
+     over 2 GiB it reads only if a record says that the engine made one as long.
 4. **Over a cut that is there, by a shot's rule**, on the tracks it lays: the
-   picture track, and for each sound track of the timeline the cut's of the same
-   id. With clips on them it is refused, 409 `cut-exists`, unless `replace` is
-   asked; then their clips are laid again, with the timeline's `muted` and `duck`.
+   picture track that has sections on it, or the first where none has, and for each
+   sound track of the timeline the cut's of the same id. With clips on them it is refused, 409 `cut-exists`, unless `replace` is
+   asked; then their clips are laid again, with the timeline's `muted` and `duck`,
+   and a note names each track where one of the two was otherwise.
    Where a person locked one of these tracks, or a clip of one, it is refused, 409
    `locked`, whoever asks: nothing is laid around a lock. Every other track, the
    markers, the master and a track's own level and effects stay, and `notes` says
@@ -65,18 +76,18 @@ one laid by hand from the sections was silent.
    | Code | What |
    |---|---|
    | `own-sound` | A kit plays a sound of its own, which is on no track: it is missing |
-   | `fade-curve` | A fade is as long, by another curve |
-   | `duck-curve` | A track goes down under others by as much, by another curve |
+   | `fade-curve` | A fade that is heard is as long, by another curve |
+   | `duck-curve` | A track that is heard goes down under others by as much, by another curve |
    | `loudness-range` | The pipeline's render is brought to a range too |
-   | `level-limited` | A level, a ramp or two fades are more than a cut holds: as near as can be |
+   | `level-limited` | A level, a ramp or two fades are more than a cut holds: as near as can be; or a sound has no level at all, and is laid as silence |
    | `in-picture` | Captions and transitions are drawn in the sections' files, and are no clips |
    | `loop` | Nothing checks of a cut that its end meets its beginning |
 
-8. **What each file was is kept in the cut**, by its hash, by the name the clips
+8. **What each file was is kept in the cut**, its hash and its length, by the name the clips
    have it by (`metadata.assembled`), so that a clip cut in two or moved is told as
-   before, and a step taken back takes it back too. The check compares, and a file
-   that is another now is a warning, `source-changed`, which names it. It stops no
-   render, and the cut is not laid again by itself. What is kept has an end, 4000
+   before, and a step taken back takes it back too. The check compares, and reads
+   no file that is longer than the one that was laid; one that is another now is a
+   warning, `source-changed`, which names it. It stops no render, and the cut is not laid again by itself. What is kept has an end, 4000
    files and 1 MiB: past it the assembly is refused, 409 `too-many-sources`.
 9. **Sources are the episode's or the channel's, by ADR-0116's rule**: a file of the
    episode by `path`; one of the channel's theme, or of a source the episode pins, by
@@ -89,8 +100,10 @@ one laid by hand from the sections was silent.
 11. **It takes `replace` and `expectedRevision` alone.** What a film's takes besides
     is 400 `bad-input`, named: a transition would shorten the picture under the
     voice.
-12. **For a series' episode this is all of it; for a film's shot, nothing.** A film's
-    assemble answers, writes and journals what it did.
+12. **For a series' episode this is all of it; for a film's shot, nothing but its
+    lock.** A film's assemble answers, writes and journals what it did, with one
+    exception: a shot whose picture track a person locked is refused, 409 `locked`,
+    as a scene and the film are.
 
 ## How its sound differs from the pipeline's render
 
@@ -137,4 +150,10 @@ from the same instant of the same file, at the same level. What is not the same:
   files that changed. A clip laid by hand has none.
 - A changed file cannot be taken as it is now, but by laying the cut again.
 - A file changed while the cut is laid may be laid as it was: the check then says so.
+- `in-picture` counts as captions those of the kit named `captions` alone: a
+  series' own kit that writes words is not counted.
+- A cut has 24, 25, 30, 48, 50 or 60 frames a second. An episode with another has no
+  cut, 409 `no-format`.
+- When the engine is killed as it writes, a temporary file may stay beside the cut,
+  and the next assembly may answer 409 `cut-busy` for some seconds.
 - The runs of tools that a person asks for do not offer it for an episode.
