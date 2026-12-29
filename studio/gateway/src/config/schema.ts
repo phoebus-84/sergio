@@ -69,7 +69,7 @@ export const loggingConfigSchema = z.object({
   level: z.enum(["fatal", "error", "warn", "info", "debug", "trace"]).default("info"),
   /** Pretty-print for development (operator TTY). */
   pretty: z.boolean().default(false),
-  /** Redact secrets automatically via pino serializers. */
+  /** Taken and changes nothing: what a line names as a credential is never written, whatever it says (logging/index.ts). */
   redactSecrets: z.boolean().default(true),
 });
 

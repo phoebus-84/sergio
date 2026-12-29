@@ -6,6 +6,7 @@
 // ---------------------------------------------------------------------------
 
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { redactUrl } from "../logging/redact.js";
 
 // ── Rate limiter (simple in-memory, per-IP) ─────────────────────────────────
 
@@ -156,6 +157,7 @@ export function validateOrigin(
 export interface AuditEntry {
   timestamp: string;
   method: string;
+  /** The address asked, its secret parameters' values replaced (logging/redact.ts). */
   path: string;
   ip: string;
   userAgent: string;
@@ -172,8 +174,9 @@ export class AuditLogger {
     this.maxEntries = maxEntries;
   }
 
+  /** Keep an entry, whoever made it, with no credential in its address. */
   log(entry: AuditEntry): void {
-    this.entries.push(entry);
+    this.entries.push({ ...entry, path: redactUrl(entry.path) });
     if (this.entries.length > this.maxEntries) {
       this.entries = this.entries.slice(-this.maxEntries / 2);
     }

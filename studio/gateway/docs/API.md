@@ -2635,9 +2635,32 @@ Uploads are multipart and capped on their own.
   base64url, stored with `0o600` permissions.
 - **Constant-time token comparison.** Prevents timing side-channel attacks
   on the Bearer token.
-- **Log redaction.** Authorization headers, API keys, passwords, tokens,
-  secrets, and provider credentials are replaced with `[REDACTED]` in
-  all log output.
+- **Log redaction.** Every line of the log, at every level and whatever
+  wrote it, is held to one rule as it is written: what a header, a field, a
+  parameter of an address or a variable names as a credential (`Authorization`,
+  a token, a signature, a key, a password) is `[REDACTED]`, and so is what
+  follows `Bearer`. An address keeps its path and its other parameters. What
+  nothing names (a key in a folder's name, `?t=<key>`, one alone after a `?`,
+  a field whose name says nothing) cannot be told from another word, and is
+  logged; so is a short value with no quotes after a name and a colon
+  (`password: hunter2`), which reads as a sentence. A text of a line longer than
+  16,384 characters is cut there, and says how long it was: `… (cut: n
+  characters)`. The audit's entries are held to the same rule.
+- **A file is never a page of the gateway's.** Every answer says
+  `X-Content-Type-Options: nosniff`. A file is sent as the picture, the sound,
+  the video, the text or the data it is by its name; one a browser would run
+  (HTML, XML, a script) is sent as `text/plain`, and one the gateway does not
+  know as `application/octet-stream`. An SVG is `image/svg+xml`, with a
+  `Content-Security-Policy` under which it draws and runs nothing: an `<img>`
+  shows it as before.
+- **An answer does not say where things are on the machine.** A file of the
+  library is named from the library's top (a style's `path`, its `dir`, what it
+  `replaced`), or by its unit; a template of the engine's own has `path: null`,
+  and is named by its `id` and `origin`. What a tool run says names the
+  engine's own files as `(engine)/…`. In a refusal's words, and in what
+  `/health` and the agent's routes say of the program they found, the home
+  folder is `~`. `GET /` says the libraries' real places, to whoever holds the
+  token.
 - **No credential exposure.** The browser never receives Pi credentials,
   provider secrets, or unrestricted filesystem access.
 - **Library root confinement.** File access is restricted to configured

@@ -23,6 +23,7 @@ import { REQUESTS_DIR, STAGING_DIR } from "@studio/contracts/src/engine-records.
 import { LIBRARY_LOCKS_DIR } from "@studio/contracts/src/file-locks.mjs";
 import { unitKey } from "@studio/film";
 import { unitContaining } from "./production-watch.js";
+import { say } from "../logging/index.js";
 
 export interface WatcherOptions {
   /** Library root directory to watch. */
@@ -102,10 +103,10 @@ export class WorkspaceWatcher {
 
       this.watcher.on("error", (err) => {
         // Log but don't crash
-        console.error("Workspace watcher error:", err.message);
+        say(`Workspace watcher error: ${err.message}`);
       });
     } catch (err) {
-      console.error("Failed to start workspace watcher:", err instanceof Error ? err.message : String(err));
+      say(`Failed to start workspace watcher: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -165,7 +166,7 @@ export class WorkspaceWatcher {
       });
     } catch (err) {
       // A folder gone before it could be watched, or one that cannot be read.
-      if (relDir === "") console.error("Failed to start workspace watcher:", err instanceof Error ? err.message : String(err));
+      if (relDir === "") say(`Failed to start workspace watcher: ${err instanceof Error ? err.message : String(err)}`);
       else if (["ENOSPC", "EMFILE"].includes((err as NodeJS.ErrnoException).code ?? "")) {
         // No watch to spare: this folder and every one under it go unheard. Said once.
         this.unwatched += 1 + this.foldersUnder(relDir);
@@ -205,9 +206,10 @@ export class WorkspaceWatcher {
     if (this.warned || this.unwatched === 0) return;
     this.warned = true;
     const n = this.unwatched;
-    console.warn(
+    say(
       `Workspace watcher: ${n} ${n === 1 ? "folder" : "folders"} of the library ${n === 1 ? "is" : "are"} not watched: the system has no file watch to spare, ` +
       `and changes there reach no client. Raise fs.inotify.max_user_watches (sysctl), or the open-file limit, and restart the gateway.`,
+      "warn",
     );
   }
 

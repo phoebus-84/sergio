@@ -23,14 +23,25 @@ function safeRealpath(place) {
   }
 }
 
-/** A value whose texts name a file of the library from the library's top, and the library itself as such: where it is on the machine is not said (#255). */
+const asWritten = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * A place on the machine as a text may have it: with either bar where the
+ * system's own is `\`, and whole, never the beginning of another's name
+ * (`library2`, `library.old`); a sentence may end with it.
+ */
+export const placeIn = (place) => `${place.split("\\").map(asWritten).join("[\\\\/]")}(?![\\w-]|\\.[\\w-])`;
+
+/** A value whose texts, and the names of its fields, name a file of the library from the library's top, and the library itself as such: where it is on the machine is not said (#255). */
 export function withoutLibraryPlace(value, root) {
-  const places = [...new Set([root, safeRealpath(root)])].filter(Boolean).sort((a, b) => b.length - a.length);
-  const scrub = (text) => places.reduce((out, place) => out.split(place + sep).join("").split(place).join("the library"), text);
+  // A library at the top of the disk is in every place, and says nothing of any.
+  const places = [...new Set([root, safeRealpath(root)])].filter((place) => place && place !== sep).sort((a, b) => b.length - a.length)
+    .map((place) => new RegExp(`${placeIn(place)}([\\\\/](?=[^\\s"']))?`, "g"));
+  const scrub = (text) => places.reduce((out, place) => out.replace(place, (_whole, bar) => (bar ? "" : "the library")), text);
   const walk = (item) => {
     if (typeof item === "string") return scrub(item);
     if (Array.isArray(item)) return item.map(walk);
-    if (item && typeof item === "object") return Object.fromEntries(Object.entries(item).map(([key, inner]) => [key, walk(inner)]));
+    if (item && typeof item === "object") return Object.fromEntries(Object.entries(item).map(([key, inner]) => [scrub(key), walk(inner)]));
     return item;
   };
   return walk(value);

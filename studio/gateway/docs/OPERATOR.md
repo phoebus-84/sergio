@@ -104,7 +104,7 @@ VSG_CONFIG_PATH=./gateway.json bun run start
     "level": "info",
     // Pretty-print for terminal output
     "pretty": false,
-    // Redact secrets in log output (strongly recommended)
+    // Changes nothing: what is named as a credential is never logged, at any level
     "redactSecrets": true
   },
 
@@ -171,15 +171,21 @@ curl http://127.0.0.1:{port}/health
 
 ## Logging
 
-Logs are written to stderr via pino. Secrets in log output are replaced with
-`[REDACTED]` including:
+Logs are written via pino. Every line, at every level, is written with what it
+names as a credential replaced by `[REDACTED]`:
 
-- Authorization headers
-- API keys
-- Passwords
-- Tokens
-- Provider credentials
-- Nested secrets in objects
+- a header, a field or a variable: `Authorization`, a cookie, a token, a key, a
+  password, however deep it is
+- a parameter of an address: a token, a signature, a key; the path and the
+  other parameters stay
+
+A credential that nothing names is logged as any other word is: a key in a
+folder's name, `?t=<key>`, one alone after a `?`, one in a field whose name says
+nothing. So is a short value with no quotes after a name and a colon
+(`password: hunter2`), which reads as a sentence. A text longer than 16,384
+characters is cut there, and the line says how long it was.
+
+This is no setting: `logging.redactSecrets` is still taken and changes nothing.
 
 Set `logging.pretty: true` for human-readable terminal output during
 development. Set `logging.level: "debug"` for detailed diagnostics.

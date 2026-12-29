@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { withoutLibraryPlace } from "@studio/agent/mcp/answer-size.mjs";
+import { withoutPlaces } from "../lib/places.js";
 import { REPLAYED_HEADER } from "@studio/contracts/src/request-key.mjs";
 import { isStepId } from "@studio/contracts/src/step-id.mjs";
 import type { FastifyReply, FastifyRequest } from "fastify";
@@ -161,14 +162,22 @@ export function correlationOf(reply: FastifyReply): string | undefined {
   return reply.request ? correlationFor(reply.request) : undefined;
 }
 
+/** Whether a request is asked of a production route, whose answers are in the runtime's words. */
+const isProduction = (request: FastifyRequest): boolean => ((request.routeOptions?.schema as { tags?: string[] } | undefined)?.tags ?? []).includes("production");
+
 /**
- * Say the request's correlation id in an error body about to be sent,
- * whatever built it: a GatewayError made without the request, a plugin's.
- * Registered by the server as an onSend hook; a body that is not the one
- * shape is sent as it is.
+ * An error body as it is sent, whatever built it (a GatewayError made without
+ * the request, a plugin's, a package's words carried over): with the request's
+ * correlation id, and with no place of the machine in its words, which
+ * `placeless` takes out. Registered by the server as an onSend hook; a body
+ * that is not the one shape is sent as it is, but for a production route's
+ * answer in the runtime's words (`{ ok, … }`: its refusal at 200, what a stage
+ * came to and why, the unit it made), which are held to the same.
  */
-export function withRequestCorrelation(request: FastifyRequest, reply: FastifyReply, payload: unknown): unknown {
-  if (reply.statusCode < 400 || typeof payload !== "string") return payload;
+export function refusalAsSent(request: FastifyRequest, reply: FastifyReply, payload: unknown, placeless: <T>(body: T) => T = (body) => body): unknown {
+  if (typeof payload !== "string") return payload;
+  if (reply.statusCode < 300 && isProduction(request) && payload.startsWith('{"ok":')) return JSON.stringify(placeless(JSON.parse(payload)));
+  if (reply.statusCode < 400) return payload;
   // An answer given again is the first request's, its correlation id with it (ADR-0103).
   if (reply.getHeader(REPLAYED_HEADER) !== undefined) return payload;
   if (!String(reply.getHeader("content-type") ?? "").includes("json")) return payload;
@@ -179,8 +188,7 @@ export function withRequestCorrelation(request: FastifyRequest, reply: FastifyRe
     return payload;
   }
   if (typeof body !== "object" || body === null || Array.isArray(body) || !("error" in body) || !("correlationId" in body)) return payload;
-  const id = correlationFor(request);
-  return (body as { correlationId: unknown }).correlationId === id ? payload : JSON.stringify({ ...body, correlationId: id });
+  return JSON.stringify(placeless({ ...body, correlationId: correlationFor(request) }));
 }
 
 /**
@@ -206,7 +214,7 @@ export function refuse(
  * gateway does not say where the library is on the machine (#255). A path
  * in the library is said from the library's top; the library itself, as such.
  */
-export { withoutLibraryPlace };
+export { withoutLibraryPlace, withoutPlaces };
 
 /** A package's refusal, in the one shape: its code, its message and its problems, none saying where the library is. */
 export function refuseCarried(

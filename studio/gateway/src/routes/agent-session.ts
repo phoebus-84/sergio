@@ -42,7 +42,7 @@ import type {
 } from "../contracts/types.js";
 import type { AgentSessionManager } from "../rpc/agent-sessions.js";
 import { isName, unitFolder, unitKeyOf, type SessionRecord, type UnitRef } from "../agent/session-record.js";
-import { refuse as refuseInOneShape } from "../errors/index.js";
+import { refuse as refuseInOneShape, withoutPlaces } from "../errors/index.js";
 import { workStarts } from "../requests/keys.js";
 import { agentRun } from "./agent-run.js";
 
@@ -91,7 +91,7 @@ export function registerAgentSessionRoutes(app: FastifyInstance, options: AgentS
   // the page says it in the words the two refusals give (#213). Asked at
   // each read: Pi's manager knows it once it has chosen its Pi.
   // The model and effort the studio chose are said beside it (ADR-0078).
-  const agentOf = () => ({ ...agentRun(manager), unavailable: manager.unavailable });
+  const agentOf = () => ({ ...agentRun(manager), unavailable: withoutPlaces(manager.unavailable, [root]) });
 
   app.get<{ Params: UnitParams; Querystring: Record<string, unknown> }>(`${PREFIX}/session`, {
     schema: { description: "A unit's session with the agent: its state and a page of what was said and done, oldest first.", tags: ["agent"] } as never,
@@ -142,7 +142,7 @@ export function registerAgentSessionRoutes(app: FastifyInstance, options: AgentS
       const session = await manager.session(unit.key);
       await session.request("pva_steer", { guidance: text, references, answers: entry.id });
     } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
+      const reason = withoutPlaces(err instanceof Error ? err.message : String(err), [root]);
       // It names the message it is about, so that no reader takes it for the
       // end of a turn in progress (#217). A send that threw was not counted
       // by the session (Claude's throws before it starts a turn), so the

@@ -21,7 +21,7 @@
 // ---------------------------------------------------------------------------
 
 import type { FastifyInstance, FastifyReply } from "fastify";
-import { refuse as refuseInOneShape } from "../errors/index.js";
+import { refuse as refuseInOneShape, withoutPlaces } from "../errors/index.js";
 import { validateGatewayInfo } from "@studio/contracts/src/gateway-info.mjs";
 import type { AgentChoiceAnswer, AgentChoiceErrorCode, AgentRun } from "@studio/contracts/bindings/ts/gateway-info.ts";
 import type { AgentSessionManager } from "../rpc/agent-sessions.js";
@@ -63,7 +63,8 @@ export function registerAgentRunRoutes(app: FastifyInstance, { manager, file }: 
     if (why) return refuse(reply, 503, "AGENT_NOT_CHOOSABLE", why);
     // A person who logged in reads this to be told: an agent that could not take a message is asked that again too.
     const [listed] = await Promise.all([manager!.runChoice!.models(), manager!.askAgain?.()]);
-    return listed;
+    // When they are not known, the agent's own words say why, and may name where it is.
+    return withoutPlaces(listed, []);
   });
 
   app.put<{ Body: unknown }>("/api/agent/choice", {
@@ -101,7 +102,7 @@ export function registerAgentRunRoutes(app: FastifyInstance, { manager, file }: 
       defaultModel: keeper.defaultModel,
       takesHold: keeper.takesHold,
       checked: unchecked === null,
-      ...(unchecked !== null ? { unchecked } : {}),
+      ...(unchecked !== null ? { unchecked: withoutPlaces(unchecked, []) } : {}),
     };
     return answer;
   });

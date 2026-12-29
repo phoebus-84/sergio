@@ -7,7 +7,7 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { runtimeRefusal, type RuntimeClient, type EpisodeRef } from "../runtime/client.js";
 import type { WorkspaceService, NotInLibrary } from "../workspace/service.js";
-import { ErrorCode, GatewayError, type ErrorCodeType } from "../errors/index.js";
+import { ErrorCode, GatewayError, withoutPlaces, type ErrorCodeType } from "../errors/index.js";
 import { EPISODE_SKELETON, type ExecutionError, type Result, type StageOutcome } from "@studio/runtime";
 import type { RerunMode } from "@studio/runtime";
 import { EVERY_STAGE, workBegins } from "../requests/keys.js";
@@ -654,7 +654,7 @@ export function registerProductionRoutes(
         const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
         const status = await service.status(ref, pipeline, { principal: request.principal ?? "agent" });
         if (!status.ok) {
-          answer.unread.push({ unit, reason: status.error.message });
+          answer.unread.push({ unit, reason: withoutPlaces(status.error.message, [options.libraryRoot]) });
           continue;
         }
         const stages = status.value.stages.filter((s) => s.state === "awaiting_review");
@@ -679,7 +679,7 @@ export function registerProductionRoutes(
           answer.waiting.push(entry);
         }
       } catch (error) {
-        answer.unread.push({ unit, reason: error instanceof Error ? error.message : String(error) });
+        answer.unread.push({ unit, reason: withoutPlaces(error instanceof Error ? error.message : String(error), [options.libraryRoot]) });
       }
     }
     return answer;
