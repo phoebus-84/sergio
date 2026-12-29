@@ -1,4 +1,4 @@
-// No line of the gateway's log holds a credential: a whole gateway at the
+// No line of the gateway's log holds what is named as a credential: a whole gateway at the
 // lowest level, asked in every way a client asks it (JSON, a file sent, the
 // event streams, a file by its signed address, a preflight, a request that is
 // none), and every line it wrote searched for the secrets it was sent.
@@ -14,7 +14,7 @@ import Fastify from "fastify";
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { AuditLogger, RateLimiter, registerHardening } from "../src/auth/hardening.js";
-import { gatewayLoggerOptions, redactLine, redactText, redactUrl } from "../src/logging/index.js";
+import { gatewayLoggerOptions, redactLine, MOST_TEXT, redactText, redactUrl, redactWhole, say } from "../src/logging/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
 
 /** What a line says, its lists of bytes read as the text they are too. */
@@ -72,7 +72,7 @@ describe("the gateway's log at its lowest level", () => {
   });
 
   const unit = "/api/channels/kitchen/series/basics/episodes/ep-one";
-  const operator = () => ({ authorization: `Bearer ${operatorKey}`, cookie: "session=a-cookie-of-somebody", "x-api-key": "a-key-of-a-provider" });
+  const operator = () => ({ authorization: `Bearer ${operatorKey}`, cookie: "session=a-cookie-of-somebody", "x-api-key": "a-key-of-a-provider", "x-signature": "a-key-of-a-provider", "x-operator-signature": "a-key-of-a-provider" });
 
   it("says a file sent, and no header it was sent with", async () => {
     const from = lines.length;
@@ -160,8 +160,14 @@ describe("the rule, by name", () => {
     for (const text of [
       `Route GET:/x?token=${SECRET} not found`, `fetch https://host/f.mp4?X-Goog-Signature=${SECRET}: 403`, `sent Bearer ${SECRET}`, `Authorization: Key ${SECRET}`,
       `{"authorization":"Key ${SECRET}"}`, `spawn failed with FAL_KEY=${SECRET} PATH=/bin`, `https://somebody:${SECRET}@host/x`,
+      // As JSON has it, held in a text and once more in another.
+      `{"apiKey":"${SECRET}"}`, `{\\"token\\":\\"${SECRET}\\"}`, JSON.stringify(JSON.stringify({ jwt: SECRET })), `["authorization","Key ${SECRET}"]`,
+      `api_key=${SECRET} x`, `token=${SECRET}`, `xi-api-key: ${SECRET}`, `FAL_KEY="${SECRET}"`, `operatorKey=${SECRET}`, `x-operator-signature: ${SECRET}`, `Basic ${SECRET}`, `password='a b ${SECRET}'`,
+      `Headers.append: "Key ${SECRET}" is refused`, `Headers.append: "Key a-key-of\n${SECRET}" is refused`, `Bearer "${SECRET}"`, `Bearer a-key-of\n${SECRET}`, `Authorization: Bearer a-key-of\r\n${SECRET}\r\nHost: h`,
+      `/a;token=${SECRET}`, `/a#access_token=${SECRET}`, `/a?%2574oken=${SECRET}`, `/a?b[token]=${SECRET}`, `https://somebody:a@${SECRET}@host/x`, `https://somebody:a/${SECRET}@host/x`,
     ]) expect(redactText(text), text).not.toContain(SECRET);
-    for (const text of ["a bearer of news? yes", "the token was not taken", "key: c major", "mail a@b.it about http://host/a?b=c"]) expect(redactText(text)).toBe(text);
+    expect(redactUrl(`/a;token=${SECRET}`) + redactUrl(`/a#access_token=${SECRET}`) + redactUrl(`/a?%2574oken=${SECRET}`)).not.toContain(SECRET);
+    for (const text of ["a bearer of news? yes", "the token was not taken", "key: c major", "mail a@b.it about http://host/a?b=c", "Invalid token: undefined here", "http://127.0.0.1:5198/a@b/c", "http://[::1]:5198/a@b", "exited with code=1", "Key not found in the list", "tokens=12", "ENOENT: no such file, open '/films/tide/film.yaml'"]) expect(redactText(text)).toBe(text);
   });
 
   it("holds a field, raw headers, bytes and an error of any depth, and leaves what is no secret", () => {
@@ -172,6 +178,44 @@ describe("the rule, by name", () => {
     expect(line.endsWith("\n")).toBe(true);
     expect(readable(line)).not.toContain(SECRET);
     expect(JSON.parse(line)).toMatchObject({ tokens: 12, msg: "ok", rawHeaders: ["Host", "h", "Authorization", "[REDACTED]"], env: { HOME: "h" }, err: { message: "no", rawPacket: `[${SECRET.length} bytes]` } });
+  });
+
+  it("holds a field by any of a credential's names, and leaves an error's code", () => {
+    for (const name of ["signature", "sig", "key", "operatorKey", "jwt", "auth", "pwd", "x-signature"]) expect(JSON.parse(redactLine(JSON.stringify({ held: { [name]: SECRET } }))), name).toEqual({ held: { [name]: "[REDACTED]" } });
+    expect(JSON.parse(redactLine(JSON.stringify({ err: { code: "ENOENT" }, author: "ada", keys: 3 })))).toEqual({ err: { code: "ENOENT" }, author: "ada", keys: 3 });
+  });
+
+  it("cuts a text longer than what is read, says how long it was, and shows no part of what was named before the cut", () => {
+    const long = redactText("a".repeat(5 * MOST_TEXT));
+    expect(long).toBe(`${"a".repeat(MOST_TEXT)}… (cut: ${5 * MOST_TEXT} characters)`);
+    for (const named of ["token=", "Authorization: Key ", "Bearer ", "https://somebody:"]) {
+      const text = `${" ".repeat(MOST_TEXT - named.length - 5)}${named}${SECRET}@host`;
+      expect(redactText(text), named).not.toContain(SECRET.slice(0, 5));
+    }
+    expect(redactUrl(`/?${"a".repeat(5 * MOST_TEXT)}`)).toContain("… (cut: ");
+  });
+
+  it("takes time proportional to the text, whatever is in it", () => {
+    const pieces = ["?", "a.", "a-", "&", "=", "?a", "token=", "token:", "Bearer ", 'Bearer "', '"Key ', '"Key a\n', "a://", "a://b:c", "a://b:c/", "@", '"', "\\", 'token:\\"', "\n", "authorization:", "authorization:a\n", "%25", "%2525252574", " ", "z", '{"token":', "token]", ";token", ":"];
+    const time = (text: string): number => Math.min(...Array.from({ length: 5 }, () => {
+      const from = performance.now();
+      redactWhole(text);
+      return performance.now() - from;
+    }));
+    for (const before of ["", "https://", '/a?token:"']) {
+      for (const piece of pieces) {
+        const of = (length: number) => before + piece.repeat(Math.ceil(length / piece.length));
+        // Sixteen times the text: sixteen times the time when it is proportional, two hundred and fifty-six when each part is read again.
+        expect(time(of(256_000)) / Math.max(time(of(16_000)), 0.05), JSON.stringify(before + piece)).toBeLessThan(80);
+      }
+    }
+  }, 120_000);
+
+  it("is held by what is said outside the log", () => {
+    const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    say(`[gateway] not started: token=${SECRET}`);
+    expect(said.mock.calls).toEqual([["[gateway] not started: token=[REDACTED]"]]);
+    said.mockRestore();
   });
 
   it("is held by a line logged by hand and by a child of the logger", async () => {

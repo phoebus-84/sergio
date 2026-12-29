@@ -13,20 +13,22 @@ path of the machine).
 
 The gateway's log, the types its answers say and the places they name were each
 held where a line, a type or a path was written: a list of a log's fields, a
-table of types per route, a scrub in the routes that had been looked at. What a
-plugin logs, what a new route serves and what a program says in its own words
-were held by nobody.
+table of types per route, a scrub in the routes that had been looked at.
 
 ## Decision
 
 Each rule is held once, where things leave the gateway, and by name rather than
 by route.
 
-1. **A line of the log holds no credential**, at any level, whoever wrote it. It
-   is read as it is written (`logging/redact.ts`): what a header, a field, a
-   parameter of an address or a variable names as a credential is
-   `[REDACTED]`, and bytes are counted. An address keeps its path and its other
-   parameters. It is no setting: `logging.redactSecrets` is taken and changes
+1. **A line of the log holds nothing that is named as a credential**, at any
+   level, whoever wrote it. It is read as it is written (`logging/redact.ts`):
+   what a header, a field, a parameter of an address or a variable names as a
+   credential, or follows `Bearer`, is `[REDACTED]`, and bytes are counted. An
+   address keeps its path and its other parameters. What nothing names (a key
+   in a folder's name, `?t=<key>`, one alone after a `?`) cannot be known, and
+   is logged. Redaction takes time proportional to the text; a text longer than
+   16,384 characters is cut there, and says how long it was. What is said
+   outside the log, as the gateway starts, is held to the same. It is no setting: `logging.redactSecrets` is taken and changes
    nothing. An audit's entries are held to the same rule; no gateway keeps an
    audit today.
 2. **Every answer says `nosniff` and a type that is shown, not run**
@@ -37,8 +39,9 @@ by route.
    studio, that route must be let past this rule, by its name and for its own
    files alone.
 3. **An answer names a file from the library's top**, or by its unit, and the
-   home folder as `~` (`lib/places.ts`). A refusal, and a production route's
-   answer in the runtime's words, are held to it as they are sent. A file's own
+   home folder as `~`; one of the engine's own is `(engine)/…` (`lib/places.ts`).
+   A refusal, a production route's answer in the runtime's words and what a
+   tool run says are held to it as they are sent or kept. A file's own
    text is never touched: it is served as it is.
 
 ## Consequences

@@ -1278,7 +1278,10 @@ refused `404` with the first missing level's code (`CHANNEL_NOT_FOUND`,
 `SHOT_NOT_FOUND`), writing nothing: both made the folders of any names they
 were asked (#200). A runtime that ran and refused is `422 RUNTIME_REFUSED`;
 one that could not be reached `503 RUNTIME_UNREACHABLE` or
-`RUNTIME_TIMEOUT`. Init answers `{ ok: true, data }`.
+`RUNTIME_TIMEOUT`. Init answers `{ ok: true, data }`:
+`data.path` is the new episode's folder from the library's top
+(`<channel>/series/<series>/episodes/<episode>`); it was its full path on the
+machine.
 
 A unit's stages are read and moved under
 `/api/channels/:channel/series/:series/episodes/:episode` (a film's unit with
@@ -2258,8 +2261,12 @@ Uploads are multipart and capped on their own.
 - **Log redaction.** Every line of the log, at every level and whatever
   wrote it, is held to one rule as it is written: what a header, a field, a
   parameter of an address or a variable names as a credential (`Authorization`,
-  a token, a signature, a key, a password) is `[REDACTED]`. An address keeps its
-  path and its other parameters. The audit's entries are held to the same rule.
+  a token, a signature, a key, a password) is `[REDACTED]`, and so is what
+  follows `Bearer`. An address keeps its path and its other parameters. What
+  nothing names (a key in a folder's name, `?t=<key>`, one alone after a `?`)
+  cannot be told from another word, and is logged. A text of a line longer than
+  16,384 characters is cut there, and says how long it was: `… (cut: n
+  characters)`. The audit's entries are held to the same rule.
 - **A file is never a page of the gateway's.** Every answer says
   `X-Content-Type-Options: nosniff`. A file is sent as the picture, the sound,
   the video, the text or the data it is by its name; one a browser would run
@@ -2270,7 +2277,8 @@ Uploads are multipart and capped on their own.
 - **An answer does not say where things are on the machine.** A file of the
   library is named from the library's top (a style's `path`, its `dir`, what it
   `replaced`), or by its unit; a template of the engine's own has `path: null`,
-  and is named by its `id` and `origin`. In a refusal's words, and in what
+  and is named by its `id` and `origin`. What a tool run says names the
+  engine's own files as `(engine)/…`. In a refusal's words, and in what
   `/health` and the agent's routes say of the program they found, the home
   folder is `~`. `GET /` says the libraries' real places, to whoever holds the
   token, and a film, a scene or a shot made says its `path` (`UnitDirectory`).

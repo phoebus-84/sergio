@@ -1,8 +1,8 @@
 import type { FastifyRequest } from "fastify";
 import type { LoggingConfig } from "../config/schema.js";
 
-export { redactObject, redactHeaders, redactLine, redactText, redactUrl, SENSITIVE_KEY_PATTERNS, SENSITIVE_HEADER_PATTERNS, REDACTED } from "./redact.js";
-import { redactLine, redactUrl } from "./redact.js";
+export { MOST_TEXT, redactObject, redactHeaders, redactLine, redactText, redactUrl, redactWhole, SENSITIVE_KEY_PATTERNS, SENSITIVE_HEADER_PATTERNS, REDACTED } from "./redact.js";
+import { redactLine, redactText, redactUrl } from "./redact.js";
 
 /**
  * The gateway's logger options. One function, so the server and the test
@@ -40,4 +40,9 @@ export function gatewayLoggerOptions(config: LoggingConfig) {
       ? { target: "pino-pretty", options: { colorize: true } }
       : undefined,
   };
+}
+
+/** Say a line where the process was started, for what is said outside the log (before it is made, or by what is handed none): held to the log's rule. */
+export function say(line: string, how: "error" | "warn" = "error"): void {
+  console[how](redactText(line));
 }
