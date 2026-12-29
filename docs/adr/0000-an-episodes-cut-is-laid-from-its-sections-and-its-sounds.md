@@ -42,7 +42,7 @@ one laid by hand from the sections was silent.
    renders nothing, and starts nothing. What is asked of the cut itself, its locks,
    its clips and its format, is asked before any section is looked at, so that
    nobody renders sections to hear then that the cut is locked.
-   - **It answers in a time that has an end**, whatever is at a file's name. A file is
+   - **The assembly answers in a time that has an end**, whatever is at a file's name. A file is
      opened once, without waiting, and its hash is of what was opened; a pipe, a
      folder or a device is refused. A sound over **2 GiB** is refused unread, by its
      size and that number: it is the most the engine takes of a file from a provider
@@ -51,8 +51,12 @@ one laid by hand from the sections was silent.
      `GET {unit}/sections` reads a section's file as it did, and says its hash; one
      over 2 GiB it reads only if a record says that the engine made one as long.
 4. **Over a cut that is there, by a shot's rule**, on the tracks it lays: the
-   picture track that has sections on it, or the first where none has, and for each
-   sound track of the timeline the cut's of the same id. With clips on them it is refused, 409 `cut-exists`, unless `replace` is
+   sections' picture track, and for each sound track of the timeline the cut's of the
+   same id. The sections' is, of the tracks for the picture and never of the overlays,
+   the one with the most clips of sections; of two with as many, the first; and so the
+   first where none has any. A cut of overlays alone is given one. Where another
+   picture track has sections and is locked, the assembly is refused as for the one
+   it lays. With clips on them it is refused, 409 `cut-exists`, unless `replace` is
    asked; then their clips are laid again, with the timeline's `muted` and `duck`,
    and a note names each track where one of the two was otherwise.
    Where a person locked one of these tracks, or a clip of one, it is refused, 409
@@ -86,8 +90,8 @@ one laid by hand from the sections was silent.
 8. **What each file was is kept in the cut**, its hash and its length, by the name the clips
    have it by (`metadata.assembled`), so that a clip cut in two or moved is told as
    before, and a step taken back takes it back too. The check compares, and reads
-   no file that is longer than the one that was laid; one that is another now is a
-   warning, `source-changed`, which names it. It stops no render, and the cut is not laid again by itself. What is kept has an end, 4000
+   none of these files that has another length than it was laid with; one that is
+   another now is a warning, `source-changed`, which names it. It stops no render, and the cut is not laid again by itself. What is kept has an end, 4000
    files and 1 MiB: past it the assembly is refused, 409 `too-many-sources`.
 9. **Sources are the episode's or the channel's, by ADR-0116's rule**: a file of the
    episode by `path`; one of the channel's theme, or of a source the episode pins, by
