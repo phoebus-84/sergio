@@ -320,6 +320,38 @@ export const RECORD_FOLDERS = Object.freeze([
   ["staging", STAGING_DIR], ["requests", REQUESTS_DIR], ["reference-snapshot", SNAPSHOT.join("/")],
 ]);
 
+/**
+ * Whether each kind goes with its channel when that is shared (git), or stays on
+ * the machine it was made on. A kind is written here with a yes or a no: what a
+ * colleague is to have to read the work as it is, and what only this machine can
+ * use, or would be wrong on another. travels.mjs makes git's rules of it.
+ */
+export const RECORD_TRAVELS = Object.freeze({
+  journal: true, // the state of a unit is read from it, and its history
+  "sheet-review": true, // a decision
+  reference: true,
+  "reference-snapshot": true, // what an approval is of
+  "reference-source": true,
+  turns: true, // the whole lists that a line of the journal names the first of; those of an open turn are in a cache
+  "agent-session": false, // what a person and the agent said: to share it is a choice of its own
+  revisions: false, // undo is of the machine a change was made on, but for REVISIONS_THAT_TRAVEL
+  "cut-history": false,
+  "cut-work": false, // a lock, a lease, and what a render lays out or has yet to say
+  sections: false, // of files this machine drew
+  locks: false, // of processes of this machine
+  steps: false, // finished by who began them
+  staging: false,
+  requests: false,
+  "media-copies": false, // made again
+  "render-cache": false,
+  pairings: false, // of the library, as the machines it rents
+  rentals: false,
+});
+/** The part of a level's earlier contents that travels: what the record of a reference picture was before, by which a still a provider gave stays known as one (ADR-0095). */
+export const REVISIONS_THAT_TRAVEL = Object.freeze([REVISIONS_DIR, REFERENCES_DIR, `*${REFERENCE_SUFFIX}`]);
+/** Folders that hold records, or none, and stay whole on the machine: what is made again, and a cut's own workings. */
+export const LOCAL_FOLDERS = Object.freeze([".cache", ".cut"]);
+
 /** Whether `dir/name` is a unit's record of its session with the agent. */
 export function isAgentSessionRecord(dir, name) {
   return engineRecordAt([basename(dir), name]) === "agent-session";

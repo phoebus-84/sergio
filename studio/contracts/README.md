@@ -354,6 +354,12 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
+**0.55.0** (ADR-0130) has what of a channel travels with it when it is shared, and what stays on the machine it was made on.
+`RECORD_TRAVELS` (`src/engine-records.mjs`) says it of each kind of the engine's records, with `REVISIONS_THAT_TRAVEL` and
+`LOCAL_FOLDERS`; a kind added says its own. `src/travels.mjs` makes of it the rules a channel's `.gitignore` has
+(`LOCAL_PLACES`), and says of a file whether it stays (`localPlaceOf`) or is the work the channel is shared for (`isWork`). It only
+adds: no schema changes, and nothing breaks for a client.
+
 **0.54.0** (ADR-0125) has the making of a unit take a request's key, and be made once. `UNIT_MAKING_ROUTES`
 (`src/request-key.mjs`) is the seven routes that make a channel, a series, an episode, a film, a scene or a shot; they are among
 `REQUEST_KEY_ROUTES`. A key is one making's in the whole library, whatever it is to be made in. `makesUnit` says whether a request is of one of them. **What breaks for a client**:

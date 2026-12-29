@@ -16,9 +16,10 @@
 // ---------------------------------------------------------------------------
 
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { closeSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { entriesIn, noText, openIn, textOf } from "./channel-files.js";
+import { entriesIn, noText, openIn, shown, textOf, unseenAway, Unwritten } from "./channel-files.js";
 
 /** Settings are given to git by the environment from this version on. */
 const LEAST_GIT = [2, 31] as const;
@@ -35,6 +36,21 @@ const OFF: readonly (readonly [string, string])[] = [
   ["core.hooksPath", "/dev/null"],
   ...EVENTS.map((event) => [`hook.${event}.enabled`, "false"] as const),
 ];
+
+/** What a link leads to, in words. */
+function leadsTo(link: Buffer): string {
+  try {
+    return statSync(link).isDirectory() ? "a link to a folder" : "a link to what is no folder";
+  } catch {
+    return "a link to nothing";
+  }
+}
+
+/** The id git gives a file's bytes, as long as another of the repository's. */
+const blobId = (content: Buffer, length: number) => createHash(length === 64 ? "sha256" : "sha1").update(`blob ${content.length}\0`).update(content).digest("hex");
+
+const heldBy = (lock: string) => `${shown(lock)} is there: another git is at work in this channel, or one ended before it took its lock away. When no git is at work there, take that file away, and run this again`;
+const identityOf = (author?: { name: string; email: string }): Settings => (author ? [["user.name", author.name], ["user.email", author.email]] : []);
 
 /** How long one git is waited for: far more than any takes, so that it is said, and not for ever, when what git reads never answers. */
 const WAIT_MS = 10 * 60_000;
@@ -59,6 +75,9 @@ function environment(dir: string, settings: Settings, more: Record<string, strin
 
 interface Asked { input?: string | Buffer; /** An open file it reads, in place of `input`. */ from?: number; well?: readonly number[]; more?: Record<string, string>; /** The folder its files are said to be in, when not the channel: asked after another call has found the repository the person's own. */ over?: string; waitMs?: number }
 
+/** What git says of itself: every line after the first is said to be git's, so that none passes for the engine's, whatever name it has. */
+const gitsWords = (said: Buffer) => unseenAway(said.toString("utf-8").trim()).split(/\n+/).join("\n  git: ");
+
 /** git's answer, as bytes; it throws git's own words for a status not in `well`. */
 function ask(dir: string, settings: Settings, args: readonly string[], { input, from, well = [0], more, waitMs = WAIT_MS }: Asked = {}): { status: number; stdout: Buffer } {
   const run = spawnSync("git", ["-C", dir, ...args], {
@@ -67,11 +86,11 @@ function ask(dir: string, settings: Settings, args: readonly string[], { input, 
   });
   const command = args.find((arg) => /^[a-z]/.test(arg));
   if ((run.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") {
-    throw new Error(`git ${command} did not answer in ${waitMs / 1000} seconds in ${dir}, and was stopped. Something it reads gives no answer: a pipe where a file should be (a file its settings include, or core.excludesFile), or the disk`);
+    throw new Error(`git ${command} did not answer in ${waitMs / 1000} seconds in ${shown(dir)}, and was stopped. Something it reads gives no answer: a pipe where a file should be (a file its settings include, or core.excludesFile), or the disk`);
   }
   // one that ended before it read what it is asked (EPIPE) says why itself
   if (run.error && run.status === null) throw new Error((run.error as NodeJS.ErrnoException).code === "ENOENT" ? "git is not on PATH: install it to make a channel a repository" : `git did not run: ${run.error.message}`);
-  if (run.status === null || !well.includes(run.status)) throw new Error(`git ${command} did not do it in ${dir}: ${run.stderr.toString("utf-8").trim() || `status ${run.status ?? run.signal}`}`);
+  if (run.status === null || !well.includes(run.status)) throw new Error(`git ${command} did not do it in ${shown(dir)}: ${gitsWords(run.stderr) || `status ${run.status ?? run.signal}`}`);
   return { status: run.status, stdout: run.stdout };
 }
 
@@ -80,7 +99,7 @@ function hooks(dir: string, waitMs?: number): [string, string][] {
   const { stdout } = ask(dir, OFF, ["config", "--includes", "--null", "--name-only", "--get-regexp", "^hook\\."], { well: [0, 1], waitMs });
   // hook.<name>.<key>: the name may hold dots, the key does not
   const keys = textOf(stdout);
-  if (keys === null) throw new Error(`git's settings for ${dir} name a hook whose name is no text (UTF-8), and the engine cannot turn it off by that name. Nothing was written. Give it another name, and run this again`);
+  if (keys === null) throw new Unwritten(`git's settings for ${shown(dir)} name a hook whose name is no text (UTF-8), and the engine cannot turn it off by that name. Nothing was written. Give it another name, and run this again`);
   const names = new Set(keys.split("\0").filter(Boolean).map((key) => key.slice(0, key.lastIndexOf("."))).filter((name) => name.includes(".")));
   return [...names].map((name) => [`${name}.enabled`, "false"]);
 }
@@ -97,24 +116,24 @@ function requireOwn(dir: string): void {
   const own = join(dir, ".git");
   const there = lstatSync(own, { throwIfNoEntry: false });
   if (there && !there.isDirectory()) {
-    throw new Error(`${own} is ${there.isSymbolicLink() ? "a link" : "a file"} that leads to a repository kept elsewhere, and the engine runs git only in a channel that holds its own. Nothing was written. ` +
+    throw new Unwritten(`${shown(own)} is ${there.isSymbolicLink() ? "a link" : "a file"} that leads to a repository kept elsewhere, and the engine runs git only in a channel that holds its own. Nothing was written. ` +
       `Move the repository's folder there as .git, or make the commits yourself, with git`);
   }
   if (there) {
     requirePlain(dir, own, true);
     if (lstatSync(join(own, "commondir"), { throwIfNoEntry: false })) {
-      throw new Error(`${join(own, "commondir")} says that this repository's commits are kept in another, and the engine runs git only in a channel that holds its own. Nothing was written. ` +
+      throw new Unwritten(`${shown(join(own, "commondir"))} says that this repository's commits are kept in another, and the engine runs git only in a channel that holds its own. Nothing was written. ` +
         `Make the commits yourself, with git, or make the channel a repository of its own`);
     }
     const format = requireHere(dir, own);
     const id = requireBranch(own);
     if (id && id.length !== (format === "sha256" ? 64 : 40)) {
-      throw new Error(`${join(own, "config")} says that this repository's ids are ${format} (objectFormat), and they are not: git could read none of its commits. Nothing was written. Set it as it was when the repository was made, and run this again`);
+      throw new Unwritten(`${shown(join(own, "config"))} says that this repository's ids are ${format} (objectFormat), and they are not: git could read none of its commits. Nothing was written. Set it as it was when the repository was made, and run this again`);
     }
   }
   const inside = nested(dir, dir);
   if (inside) {
-    throw new Error(`${inside} is a repository of its own inside this channel, and git would follow that one's settings too. Nothing was written. ` +
+    throw new Unwritten(`${shown(inside)} is a repository of its own inside this channel, and git would follow that one's settings too. Nothing was written. ` +
       `Move it out of the channel, or take its .git away if its files are the channel's, and run this again`);
   }
 }
@@ -129,7 +148,7 @@ function requireHere(dir: string, own: string): string {
     const rows = stdout.toString("utf-8").split("\0");
     format = rows.filter((row) => row.startsWith("extensions.objectformat\n")).at(-1)?.split("\n")[1]?.toLowerCase() ?? format;
     if (rows.some((row) => row.slice(row.indexOf("\n") + 1).includes("://"))) {
-      throw new Error(`${config} says that this repository's branches or objects are kept elsewhere (an address in [extensions]), and the engine runs git only in a channel that holds its own. Nothing was written. ` +
+      throw new Unwritten(`${shown(config)} says that this repository's branches or objects are kept elsewhere (an address in [extensions]), and the engine runs git only in a channel that holds its own. Nothing was written. ` +
         `Make the commits yourself, with git, or make the channel a repository of its own`);
     }
   }
@@ -139,7 +158,7 @@ function requireHere(dir: string, own: string): string {
   const elsewhere = existsSync(list) && readFileSync(list, "utf-8").split("\n").some((row) => row !== "" && !row.startsWith("#")) ? list
     : listing(objects).filter(({ entry }) => entry.isDirectory()).map(({ name }) => join(objects, name, "info", "alternates")).find((path) => existsSync(path));
   if (elsewhere) {
-    throw new Error(`${elsewhere} says that some of this repository's objects are kept in another (it was cloned with --shared or --reference), and the engine runs git only in a channel that holds its own. Nothing was written. ` +
+    throw new Unwritten(`${shown(elsewhere)} says that some of this repository's objects are kept in another (it was cloned with --shared or --reference), and the engine runs git only in a channel that holds its own. Nothing was written. ` +
       `Run git repack -a -d in the channel, which brings them in, take that file away, and run this again`);
   }
   return format;
@@ -165,10 +184,10 @@ function requirePlain(dir: string, folder: string, top = false): void {
   for (const { name, isText, entry } of listing(folder)) {
     const path = join(folder, name);
     if (top && NOT_OPENED.has(name)) continue;
-    if (!isText) throw noText(relative(dir, folder), entry, name, "Give it another name (a branch, with git branch -m) or take it away");
+    if (!isText) throw noText(relative(dir, folder), entry, "Give it another name (a branch, with git branch -m) or take it away");
     if (entry.isDirectory()) requirePlain(dir, path);
     else if (!entry.isFile() && !entry.isSocket()) {
-      throw new Error(`${relative(dir, path).split(sep).join("/")} is ${entry.isSymbolicLink() ? "a link" : "no file (a pipe or a device)"}, and the engine runs git only in a channel whose repository is all in its own .git. Nothing was written. ` +
+      throw new Unwritten(`${shown(relative(dir, path).split(sep).join("/"))} is ${entry.isSymbolicLink() ? "a link" : "no file (a pipe or a device)"}, and the engine runs git only in a channel whose repository is all in its own .git. Nothing was written. ` +
         `Put what it leads to in its place, or take it away, and run this again`);
     }
   }
@@ -197,7 +216,7 @@ function requireBranch(own: string): string | null {
     if (!isBranch(to)) break;
     at = to;
   }
-  throw new Error(`${join(own, ...at.split("/"))} names no branch and no commit, and the engine commits to nothing else. Nothing was written. Set it with git switch <branch>, and run this again`);
+  throw new Unwritten(`${shown(join(own, ...at.split("/")))} names no branch and no commit, and the engine commits to nothing else. Nothing was written. Set it with git switch <branch>, and run this again`);
 }
 
 /** Folders a machine makes for itself: never versioned, nor looked in. */
@@ -212,11 +231,11 @@ function nested(channel: string, dir: string): string | null {
     if (name.toLowerCase() === ".git") {
       if (dir !== channel) return said(dir);
     } else if (entry.isDirectory()) {
-      if (!isText) throw noText(relative(channel, dir), entry, name);
+      if (!isText) throw noText(relative(channel, dir), entry);
       const found = (LOCAL_FOLDERS as readonly string[]).includes(name) ? null : nested(channel, join(dir, name));
       if (found) return found;
     } else if (READ_ANYWHERE.has(name) && !entry.isFile() && !entry.isSymbolicLink()) {
-      throw new Error(`${said(join(dir, name))} is no file (a pipe or a device), and git would read it. Nothing was written. Move it away, and run this again`);
+      throw new Unwritten(`${shown(said(join(dir, name)))} is no file (a pipe or a device), and git would read it. Nothing was written. Move it away, and run this again`);
     }
   }
   return null;
@@ -241,6 +260,17 @@ function isAlive(pid: number): boolean {
   }
 }
 
+/**
+ * A path that was staged and is not for a first commit: it is off the index.
+ * `disk`: "same", what was staged is there; "other", something else is, in a
+ * file; "none", there is no file, and no link on its way; or in words, what is
+ * in the way of knowing. `id`: by which git has what was staged, until it clears
+ * what nothing names; null for a submodule's entry, which is none of git's here.
+ */
+export interface OffIndex { path: Buffer; disk: "same" | "other" | "none" | { inTheWay: string }; id: string | null; what: "a file" | "an empty file" | "a program" | "a link" | "a submodule" }
+/** A commit made, by its short id, or null when all was committed already; and what was staged that it could not have. */
+export interface Committed { id: string | null; off: OffIndex[] }
+
 export interface LibraryGit {
   /** Make the repository, from no template. */
   init(): void;
@@ -248,21 +278,38 @@ export interface LibraryGit {
   ask(args: readonly string[], options?: { input?: string; well?: readonly number[] }): string;
   /** Every path the last commit has, in NFC, each with its id: nothing before there is one. */
   committed(): Map<string, string>;
+  /** Whether the next commit is as a first one: there is none, or the last has no file. The one place that says so. */
+  isFirst(): boolean;
+  /** Refuses, in git's words, a commit nobody could be said to have made: git knows no name and address. Asked before a word is written. */
+  requireIdentity(author?: { name: string; email: string }): void;
+  /** Take away what a run of the engine's own left that ended; answers what to say of a lock that is there all the same, or null. With `look`, nothing is taken away. */
+  clear(look?: boolean): string | null;
+  /** What is under way in the repository, which a commit beside it would come between, or that no branch is checked out, and what puts older files back then; null when nothing is. */
+  underWay(): string | null;
+  /** Every entry of the last commit, or of the person's index, by the bytes of its path; `what` is its mode and its id. */
+  entries(of: "commit" | "index"): { path: Buffer; what: string }[];
+  /** What a file of the repository's holds, by its id. */
+  content(id: string): Buffer;
   /** Every path the person's index has, in NFC. */
   staged(): Set<string>;
   /** Of these paths of the channel, those a .gitignore leaves out, staged or not, in NFC. */
   ignored(paths: readonly string[]): Set<string>;
   /**
    * A commit on the one there is, of `files`, paths in the channel: what the
-   * person has staged stays staged, and is not in it. Or the first, whenever the
+   * person has staged stays staged, and is not in it. Or the first (`isFirst`), whenever the
    * repository has none: of all the person has staged, as they staged it, and of
    * every other file it does not ignore, but those of `leaving` (their paths in
    * NFC). Each file is as it is, byte for byte: a
    * link as a link, a program as a program. Its short id, or null when all is
    * committed already: then an index with none of `own`, the engine's files that
-   * the last commit has, is given them, as one left behind by it.
+   * the last commit has, is given them, as one left behind by it. `gone`, paths
+   * of the last commit, are not in the one made, nor in the index any more:
+   * nothing of them is touched on the disk. The first commit has no path that is
+   * `never`, and what was staged of one is taken off the index, or the person's
+   * next commit would have it. One of `files` that is in
+   * `contents` is committed as that says, and not as it is on the disk.
    */
-  commit(message: string, files: readonly string[], { author, leaving }?: { author?: { name: string; email: string }; leaving?: readonly string[]; own?: readonly string[]; telling?: (message: string) => void }): string | null;
+  commit(message: string, files: readonly string[], { author, leaving }?: { author?: { name: string; email: string }; leaving?: readonly string[]; own?: readonly string[]; gone?: readonly Buffer[]; never?: (path: string) => boolean; contents?: ReadonlyMap<string, Buffer>; telling?: (message: string) => void }): Committed;
 }
 
 /** git in the repository `channelDir` is, or is to be. Throws where the engine does not run it, or git does not: nothing is written yet. */
@@ -279,14 +326,14 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
   // git's own refusals (whose it is, a setting it does not know) come before a word is written
   if (existsSync(join(dir, ".git"))) {
     // a folder that holds no repository: git would say one above, whose path the ceiling does not stop when it has a colon
-    const none = (more: string, cause?: unknown) => new Error(`${join(dir, ".git")} is not a git repository as it is${more}. Nothing was written. It may hold a history all the same, as when only its HEAD is lost: mend it, or move it away, and run this again`, { cause });
+    const none = (more: string, cause?: unknown) => new Unwritten(`${shown(join(dir, ".git"))} is not a git repository as it is${more}. Nothing was written. It may hold a history all the same, as when only its HEAD is lost: mend it, or move it away, and run this again`, { cause });
     let found;
     try {
       found = resolve(dir, git(["rev-parse", "--git-dir"]).stdout.toString("utf-8").replace(/\n$/, ""));
     } catch (error) {
       throw /not a git repository/.test(String(error)) ? none("", error) : error;
     }
-    if (found !== join(dir, ".git")) throw none(`, and the one at ${found} is not the channel's`);
+    if (found !== join(dir, ".git")) throw none(`, and the one at ${shown(found)} is not the channel's`);
   } else hooks(dir, waitMs); // what the person's own settings hold is known to be read, before a repository is made
   const line = (args: readonly string[], asked: Asked = {}, settings: Settings = []) => git(args, asked, settings).stdout.toString("utf-8").trim();
   /** The person's, of what they stage. */
@@ -302,11 +349,68 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
     return paths;
   }
 
+  const isFirst = () => last() === null || git(["ls-tree", "-z", "HEAD"]).stdout.length === 0;
+
+  /** The person's index: each path, by its bytes, its mode and its id. */
+  const inIndex = () => listed(git(["ls-files", "-z", "--stage"]).stdout).map((row) => {
+    const tab = row.indexOf(0x09);
+    const [mode = "", id = ""] = row.subarray(0, tab).toString("utf-8").split(" ");
+    return { path: row.subarray(tab + 1), mode, id };
+  });
+
+  /** What the disk has at a path of the channel: its bytes, null for nothing, or in words what is in the way of knowing. No link is followed. */
+  function atPath(path: Buffer): Buffer | null | { inTheWay: string } {
+    const parts = path.toString("latin1").split("/");
+    for (let i = 1; i <= parts.length; i++) {
+      const upTo = Buffer.from(parts.slice(0, i).join("/"), "latin1");
+      const at = Buffer.concat([Buffer.from(`${dir}/`), upTo]);
+      const there = lstatSync(at, { throwIfNoEntry: false });
+      if (!there) return null;
+      if (i < parts.length && !there.isDirectory()) return { inTheWay: `${shown(upTo)} is ${there.isSymbolicLink() ? leadsTo(at) : "no folder"}` };
+      if (i === parts.length && there.isDirectory()) return { inTheWay: "a folder is there now" };
+      if (i === parts.length && !there.isFile() && !there.isSymbolicLink()) return { inTheWay: "what is there now is no file" };
+    }
+    try {
+      const opened = openIn(dir, path);
+      if ("link" in opened) return opened.link;
+      try {
+        return readFileSync(opened.fd);
+      } finally {
+        closeSync(opened.fd);
+      }
+    } catch {
+      return { inTheWay: "the file there now cannot be read" };
+    }
+  }
+
+  /** What is to be said of a staged file that is to leave the index, beside what the disk has. */
+  function offIndex({ path, mode, id }: ReturnType<typeof inIndex>[number]): OffIndex {
+    if (mode === "160000") return { path, disk: { inTheWay: "" }, id: null, what: "a submodule" };
+    const isEmpty = id === blobId(Buffer.alloc(0), id.length);
+    const what = mode === "120000" ? "a link" : isEmpty ? "an empty file" : mode === "100755" ? "a program" : "a file";
+    const now = atPath(path);
+    if (now === null) return { path, disk: "none", id, what };
+    if (!Buffer.isBuffer(now)) return { path, disk: now, id, what };
+    // an empty one that was staged is nothing the disk lacks; line ends are git's to write
+    const isSame = blobId(now, id.length) === id || isEmpty || isTextOf(now, id);
+    return { path, disk: isSame ? "same" : "other", id, what };
+  }
+
+  /** Whether these bytes are those git has by an id, but for line ends. */
+  function isTextOf(now: Buffer, id: string): boolean {
+    const text = (content: Buffer) => content.toString("latin1").replaceAll("\r\n", "\n");
+    try {
+      return text(now) === text(git(["cat-file", "blob", id]).stdout);
+    } catch {
+      return false; // too large to be compared: it is said to be another
+    }
+  }
+
   /** Every file git does not know and does not ignore, by its path; none of a machine's own folders, nor one half written. */
   function others(): Buffer[] {
     const paths = listed(git(["ls-files", "-z", "--others", "--exclude-standard", ...LOCAL_FOLDERS.map((name) => `--exclude=${name}/`), "--exclude=.*.sergio-write"]).stdout);
     const repository = paths.find((path) => path.at(-1) === 0x2f);
-    if (repository) throw new Error(`${repository.toString("utf-8")} is a repository of its own inside this channel: nothing was committed`);
+    if (repository) throw new Error(`${shown(repository)} is a repository of its own inside this channel: nothing was committed`);
     return paths;
   }
 
@@ -346,7 +450,7 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
           // a program, or a file
           row.mode = (opened.stat.mode & 0o100n) !== 0n ? "100755" : "100644";
           if (opened.stat.size > LARGE) {
-            if (opened.stat.size > HUGE) telling(`keeping ${path.toString("utf-8")} in git (${Math.round(Number(opened.stat.size) / 1e6)} MB)`);
+            if (opened.stat.size > HUGE) telling(`keeping ${shown(path)} in git (${Math.round(Number(opened.stat.size) / 1e6)} MB)`);
             row.object = line(["hash-object", "-w", "--no-filters", "--stdin"], { from: opened.fd });
             continue;
           }
@@ -404,7 +508,7 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      throw new Error(`${lock} is there: another git is at work in this channel, or one ended before it took its lock away. Nothing was committed. When no git is at work there, take that file away, and run this again`, { cause: error });
+      throw new Error(`${heldBy(lock)}. Nothing was committed`, { cause: error });
     }
     return () => rmSync(lock, { force: true });
   }
@@ -441,11 +545,33 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
       const [what = "", ...path] = row.toString("utf-8").split("\t");
       return [path.join("\t").normalize("NFC"), what.split(" ")[2] ?? ""];
     })),
+    clear(look = false) {
+      if (!look) clearLeft();
+      return existsSync(`${index}.lock`) ? heldBy(`${index}.lock`) : null;
+    },
+    isFirst,
+    requireIdentity(author) {
+      for (const who of ["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"]) ask(dir, [...identityOf(author), ...OFF, ...hooks(dir, waitMs)], ["var", who], { waitMs });
+    },
+    underWay() {
+      const there = (...names: string[]) => names.some((name) => existsSync(join(dir, ".git", name)));
+      const what = there(join("rebase-apply", "applying")) ? "a git am" : there("rebase-merge", "rebase-apply") ? "a rebase"
+        : there("MERGE_HEAD") ? "a merge" : there("REVERT_HEAD") ? "a revert" : there("CHERRY_PICK_HEAD", "sequencer") ? "a cherry-pick" : null;
+      if (what) return `${what} is under way, and to abort it`;
+      if (there("BISECT_LOG")) return "a bisect is under way, and each step of it";
+      return git(["symbolic-ref", "-q", "HEAD"], { well: [0, 1] }).status === 0 ? null : "no branch is checked out (a detached HEAD), and to switch to one from before";
+    },
+    entries: (of) => (of === "commit" && last() === null ? [] : listed(git(of === "commit" ? ["ls-tree", "-r", "-z", "HEAD"] : ["ls-files", "-z", "--stage"]).stdout)).map((row) => {
+      const tab = row.indexOf(0x09);
+      const [mode, second, third] = row.subarray(0, tab).toString("utf-8").split(" ");
+      return { path: row.subarray(tab + 1), what: `${mode} ${of === "commit" ? third : second}` }; // mode, type, id; mode, id, stage
+    }),
+    content: (id) => git(["cat-file", "blob", id]).stdout,
     staged: () => new Set(listed(git(["ls-files", "-z", "--cached"]).stdout).map((path) => path.toString("utf-8").normalize("NFC"))),
     // each after ./ and back without: a name of its own could be read as a rule
     ignored: (paths) => new Set(listed(git(["check-ignore", "-z", "--no-index", "--stdin"], { input: paths.map((path) => `./${path}\0`).join(""), well: [0, 1] }).stdout)
       .map((path) => path.toString("utf-8").slice(2).normalize("NFC"))),
-    commit(message, files, { author, leaving = [], own: engines = [], telling = () => undefined } = {}) {
+    commit(message, files, { author, leaving = [], own: engines = [], gone = [], never = () => false, contents = new Map(), telling = () => undefined } = {}) {
       clearLeft();
       const work = mkdtempSync(join(dir, ".git", `sergio-${process.pid}-`));
       const [own, next, was, over] = ["index", "next", "was", "nothing"].map((name) => join(work, name)) as [string, string, string, string];
@@ -455,11 +581,25 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
         letGo = hold(work);
         const head = last();
         const left = new Set(leaving);
-        const lines = kept(head ? files.map((file) => Buffer.from(file, "utf-8")) : [...others().filter((path) => !left.has(path.toString("utf-8").normalize("NFC"))), ...listed(git(["ls-files", "-z", "--cached", "--", ...files]).stdout)], telling);
+        const said = files.filter((file) => contents.has(file)); // not as they are on the disk
+        const isSaid = (path: Buffer) => said.includes(path.toString("utf-8"));
+        const first = isFirst();
+        const paths = !first ? files.map((file) => Buffer.from(file, "utf-8"))
+          : [...others().filter((path) => !left.has(path.toString("utf-8").normalize("NFC")) && !never(path.toString("utf-8"))), ...listed(git(["ls-files", "-z", "--cached", "--", ...files]).stdout)];
+        const put = Buffer.concat([kept(paths.filter((path) => !isSaid(path)), telling),
+          ...said.map((file) => Buffer.from(`100644 ${line(["hash-object", "-w", "--no-filters", "--stdin"], { input: contents.get(file) ?? "" })}\t${file}\0`))]);
+        const none = "0".repeat(line(["hash-object", "--stdin"], { input: "" }).length);
+        const without = (some: readonly Buffer[]) => some.flatMap((path) => [Buffer.from(`0 ${none}\t`), path, Buffer.from([0])]);
         // The commit's own index: the last commit's files, or what is staged for the first, and these.
         const more = { GIT_INDEX_FILE: own };
-        if (!head) copyIndex(own);
-        git(["read-tree", head ?? (existsSync(own) ? line(["write-tree"], { more, over }) : "--empty")], { more });
+        if (first) copyIndex(own);
+        const base = !first && head ? head : existsSync(own) ? line(["write-tree"], { more, over }) : null;
+        // one that is only marked to be added is in the index, and in no tree of it: it holds nothing
+        const holds = first && base ? new Set(listed(git(["ls-tree", "-r", "-z", "--name-only", base]).stdout).map((path) => path.toString("latin1"))) : new Set<string>();
+        const staying = !first ? [] : inIndex().filter(({ path }) => never(path.toString("utf-8")));
+        const off = staying.map(offIndex).filter(({ path, disk }) => holds.has(path.toString("latin1")) || disk === "same");
+        const lines = Buffer.concat([put, ...without([...gone, ...staying.map(({ path }) => path)])]);
+        git(["read-tree", base ?? "--empty"], { more });
         git(["update-index", "-z", "--add", "--index-info"], { input: lines, more });
         const tree = line(["write-tree"], { more });
         alsoStaged(next, lines, over);
@@ -471,9 +611,9 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
             alsoStaged(next, git(["ls-tree", "-z", "HEAD", "--", ...engines]).stdout, over);
           }
           if (!isStaged) renameSync(next, index);
-          return null;
+          return { id: null, off: [] };
         }
-        const identity: Settings = author ? [["user.name", author.name], ["user.email", author.email]] : [];
+        const identity = identityOf(author);
         const made = line(["commit-tree", tree, ...(head ? ["-p", head] : []), "-m", message], {}, identity);
         // The index first: a run that ends in between leaves the files staged, never a commit that the index would undo.
         copyIndex(was);
@@ -486,7 +626,7 @@ export function libraryGit(channelDir: string, { waitMs }: { waitMs?: number } =
           else rmSync(index, { force: true });
           throw error;
         }
-        return line(["rev-parse", "--short", made]);
+        return { id: line(["rev-parse", "--short", made]), off };
       } finally {
         letGo();
         rmSync(work, { recursive: true, force: true });

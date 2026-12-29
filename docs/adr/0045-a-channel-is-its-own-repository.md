@@ -15,7 +15,7 @@ The operator also wants several people to work on the same channel. A channel we
 ## Decision
 
 **Each channel is its own git repository, versioning its text. Its heavy media are named by hash, not stored.**
-- **`vpr channel init <channel> [--commit]`** makes `library/<channel>/` a repository. A repository, `.gitignore` or `.gitattributes` already there is kept as it is.
+- **`vpr channel init <channel> [--commit]`** makes `library/<channel>/` a repository. A repository, `.gitignore` or `.gitattributes` already there is kept as it is; since [ADR-0130](0130-what-of-a-channel-travels.md) a `.gitignore` is given the rules it lacks for what stays on one machine.
   - **`.gitignore`** leaves out the heavy media (pictures, audio, video, fonts, `.blend`, `.zip`, in any letter case), what a machine makes for itself (`.cache/`, `node_modules/`, `*.tmp`) and the timeline backups a rebuild leaves (`*.bak.json`), whose role git takes over. When a `.gitignore` is kept, `init` lists the media it would let into git.
   - **`.gitattributes`** merges the stage journals (`**/journal/*.jsonl`) and the media lock by union: two people's lines merge without a hand. It marks sealed `*.cjs` bundles as generated. When one is kept, `init` warns of a missing union rule.
   - **`--commit`** commits everything in a repository `init` made, but only its own files in one it found, never the person's other work. With nothing new, it commits nothing.

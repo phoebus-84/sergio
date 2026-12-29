@@ -1574,7 +1574,8 @@ a film's level itself; `studio/gateway/docs/API.md` has their answers):
 `GET session` reads it, `POST messages` sends the agent a message, and
 `POST stop` stops the turn in progress. What was said and done is kept in
 the unit's folder, `journal/agent-session.jsonl`, and is there after the
-gateway restarts (ADR-0064). With Pi, a message is Pi's `prompt` (into the
+gateway restarts (ADR-0064). It stays on the machine where it was said: a
+channel shared by git does not carry it. With Pi, a message is Pi's `prompt` (into the
 turn in progress, if one runs; a new production or a rerun after it), and a
 stop is Pi's `abort`. Nobody is there to answer a dialog an extension opens
 (`select`, `confirm`, `input`, `editor`): the gateway refuses it at once, and
@@ -1994,7 +1995,9 @@ runs nothing the channel's own repository names: no hook, no filter, no signing.
 Your own filters (git-lfs, line endings) and your signing do not run in its one
 commit either: each file is in it as it is on the disk. Sign or amend it yourself if
 you want them. The first commit of a repository holds everything: what you have
-staged, as you staged it, and every file git does not ignore. Heavy media you have
+staged, as you staged it, and every file git does not ignore. What stays on your
+machine (below) is not in it: had you staged some, it is taken off the index, is on
+the disk as it was, and the run says which. Heavy media you have
 not staged stay out of it even where your own `.gitignore` does not name them, and
 the run says which: they stay files git does not know, so a `git clean` of yours
 would delete them. A later one holds only the files Sergio keeps there
@@ -2010,6 +2013,40 @@ Sergio keeps there is a link.
 node studio/runtime/dist/src/cli.js channel init my-channel --commit --library "$PWD/library"
 node studio/runtime/dist/src/cli.js channel media my-channel --check --library "$PWD/library"
 ```
+
+**What a colleague gets, and what stays on each machine.** With `git pull` they
+get the work: specs, settings, cuts, takes, reviews, decisions, and the history of
+what changed. The heavy media come by the media lock. These stay where they were
+made, and `vpr channel init` writes the rules for it in the channel's
+`.gitignore`, after your own lines:
+- **undo:** the earlier contents of files and of the cut. You see a colleague's
+  change in the history, and cannot take it back from there;
+- **your conversation with Sergio** in each unit;
+- **work in progress:** locks, the keys of requests, what a tool is making, caches.
+
+**A channel made before may have some of these in git.** `vpr channel media <channel>
+--check` says so. Taking them out needs everyone, because git deletes
+them from the disk of whoever pulls that change:
+1. Run `vpr channel init <channel> --untrack-local`. It changes nothing: it lists the
+   files and says this again.
+2. Tell everyone who has the channel to run it in their own copy, with
+   `--everyone-told`, **before they pull**. Each keeps all their files. Where two
+   copies have a `.gitignore` of their own each, git stops at that file on the pull:
+   keep the lines of both, with Sergio's block last.
+3. Run it yourself with `--everyone-told`: it makes one commit. Then push, and pull
+   from each other as always.
+
+**On your own disk too:** from then on git does not look after these files. When you
+check out a commit or a branch from before and come back, revert that commit, or merge
+or pull a branch that changed one of them, git deletes them or puts old content over
+them, without asking. What changed in them since is in no commit:
+copy them out of the channel before you go back that far. The command refuses
+while a rebase, a merge or the like is under way, and where no branch is checked out.
+
+Whoever pulls first loses those files from their disk, undo among them. They are
+still in the commits before it: `git restore --source=<commit> -- <file>` brings one back.
+So is all that was shared before, your conversations with Sergio included, in every
+copy of the channel: this takes nothing out of the history.
 
 **A channel's sources** (ADR-0035) are material made once and pinned by the
 episodes that use it: a poem's text, recital, timing and pictures, shared by a

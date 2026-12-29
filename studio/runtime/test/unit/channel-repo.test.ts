@@ -42,7 +42,7 @@ describe("initChannelRepo", () => {
     expect(made.created).toEqual([".gitignore", ".gitattributes", MEDIA_LOCK]);
     expect(existsSync(join(channel(), ".git"))).toBe(true);
     expect(git("ls-files").trim().split("\n").sort()).toEqual([".gitattributes", ".gitignore", "channel.json", MEDIA_LOCK, `${EP}/episode-spec.json`, `${EP}/journal/events.jsonl`]);
-    expect(git("log", "--format=%s").trim()).toBe("The sample channel as a repository: its media named in media.lock.jsonl");
+    expect(git("log", "--format=%s").trim()).toBe("The channel as a repository: its media named in media.lock.jsonl");
     const attributes = readFileSync(join(channel(), ".gitattributes"), "utf-8");
     // Two people appending to one stage journal, or naming new media, merge by union, never by hand.
     expect(attributes).toContain("**/journal/*.jsonl merge=union");
@@ -84,9 +84,10 @@ describe("initChannelRepo", () => {
     expect(made.created).toEqual([".gitattributes", MEDIA_LOCK]);
     expect(made.kept).toEqual([".git", ".gitignore"]);
     expect(made.notIgnored).toEqual([`${EP}/assets/images/sea.png`, `${EP}/assets/takes/recital.wav`, `${EP}/output/render-1.mp4`]);
-    expect(readFileSync(join(channel(), ".gitignore"), "utf-8")).toBe("my-notes/\n");
+    // the person's lines first, and as they were
+    expect(readFileSync(join(channel(), ".gitignore"), "utf-8")).toMatch(/^my-notes\/\n\n# What stays on this machine/);
     // Its own three files, never the person's other work.
-    expect(git("show", "--name-only", "--format=").trim().split("\n").sort()).toEqual([".gitattributes", MEDIA_LOCK]);
+    expect(git("show", "--name-only", "--format=").trim().split("\n").sort()).toEqual([".gitattributes", ".gitignore", MEDIA_LOCK]);
   });
 
   it("makes the first commit of a repository it finds of everything, but the media its .gitignore does not leave out", () => {
@@ -103,7 +104,7 @@ describe("initChannelRepo", () => {
     expect(git("ls-tree", "-r", "--name-only", "HEAD").trim().split("\n").sort()).toEqual([
       ".gitattributes", ".gitignore", "channel.json", "draft.md", MEDIA_LOCK, `${EP}/artifacts/edit-timeline.1a2b3c4d.bak.json`, `${EP}/episode-spec.json`, `${EP}/journal/events.jsonl`, "staged.md"]);
     expect(git("show", "HEAD:staged.md")).toBe("as staged");
-    expect(git("status", "--porcelain").trimEnd().split("\n").sort()).toEqual([" M staged.md", "?? .cache/", `?? ${EP}/.cache/`, `?? ${EP}/assets/`, `?? ${EP}/output/`]);
+    expect(git("status", "--porcelain").trimEnd().split("\n").sort()).toEqual([" M staged.md", `?? ${EP}/assets/`, `?? ${EP}/output/`]);
   });
 
   it("says of no media the person committed that they are left out, and names only the first of many", () => {

@@ -97,5 +97,11 @@ export declare function engineRecordIn(parts: readonly string[], folds?: boolean
   record: EngineRecord;
   owner: number;
 } | null;
+/** Whether each kind goes with its channel when that is shared, or stays on the machine it was made on. */
+export declare const RECORD_TRAVELS: Readonly<Record<EngineRecord, boolean>>;
+/** The part of a level's earlier contents that travels, by its names; the last is any name so ending. */
+export declare const REVISIONS_THAT_TRAVEL: readonly string[];
+/** Folders that stay whole on the machine, with the records they hold. */
+export declare const LOCAL_FOLDERS: readonly string[];
 /** Whether `dir/name` is a unit's record of its session with the agent. */
 export declare function isAgentSessionRecord(dir: string, name: string): boolean;
