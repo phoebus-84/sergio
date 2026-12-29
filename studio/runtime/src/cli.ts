@@ -40,7 +40,7 @@ import { keyReplacedSaid, namePerson, personHere, replaceKey } from "./person.js
 import { approveReference, listReferences, withdrawReference } from "./references.js";
 import { reviewSheet, sheetReviewStatus } from "./sheet-review.js";
 import { releaseTemplate, sealTheme, ThemeReleaseError } from "./theme-release.js";
-import { shown, unseenAway } from "./channel-files.js";
+import { lineOf, shown, unseenAway } from "./channel-files.js";
 import { checkMedia, initChannelRepo, localTracked, MEDIA_LOCK, untrackLocal, writeMediaLock } from "./channel-repo.js";
 import { verifySeriesReference } from "@studio/contracts/src/series-references.mjs";
 import { channelPath, seriesPath } from "@studio/contracts/src/layout.mjs";
@@ -1265,8 +1265,9 @@ async function cmdChannel(ctx: CliContext, args: string[]): Promise<number> {
         process.removeListener("SIGTERM", cancel);
       }
     }
+    const telling = (message: string) => void process.stderr.write(`${lineOf(channel, message)}…\n`);
     if (untrack) {
-      const left = untrackLocal(dir, { everyoneTold: args.includes("--everyone-told") && !ctx.dryRun, telling: (message) => process.stderr.write(`${named}: ${unseenAway(message)}\n`) });
+      const left = untrackLocal(dir, { everyoneTold: args.includes("--everyone-told") && !ctx.dryRun, telling });
       const many = left.files.slice(0, 20);
       say({
         message: `${named}: ${left.said}${left.commit ? `; committed ${left.commit}` : ""}${many.map((file) => `\n  ${file}`).join("")}${left.files.length > many.length ? `\n  and ${left.files.length - many.length} more` : ""}${left.warnings.map((w) => `\nwarning: ${w}`).join("")}`,
@@ -1276,7 +1277,7 @@ async function cmdChannel(ctx: CliContext, args: string[]): Promise<number> {
     }
     if (sub === "init") {
       const commit = args.includes("--commit");
-      const made = initChannelRepo(dir, { commit, telling: (message) => process.stderr.write(`${named}: ${unseenAway(message)}…\n`) });
+      const made = initChannelRepo(dir, { commit, telling });
       const warnings = [
         ...made.warnings,
         ...(made.uncommitted.length ? [`not in the last commit as ${made.uncommitted.length > 1 ? "they are" : "it is"}: ${made.uncommitted.join(", ")}. Whoever takes this repository goes without: commit ${made.uncommitted.length > 1 ? "them" : "it"}`] : []),

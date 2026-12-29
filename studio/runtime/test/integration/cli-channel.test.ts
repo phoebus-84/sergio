@@ -95,6 +95,7 @@ describe("vpr channel", { timeout: 120_000 }, () => {
         encoding: "latin1", env: { ...process.env, GIT_AUTHOR_NAME: "T", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "T", GIT_COMMITTER_EMAIL: "t@example.invalid" },
       });
       expect(run.status, run.stderr).toBe(0);
+      if (json.length > 0) expect(JSON.parse(run.stdout), args.join(" ")).toBeTypeOf("object");
       expect(`${run.stdout}${run.stderr}`, args.join(" ")).not.toMatch(/[\0-\x08\x0b-\x1f\x7f]|\xc2[\x80-\x9f]|\xe2\x80[\xa8-\xae]/);
     }
   });
@@ -114,6 +115,7 @@ describe("vpr channel", { timeout: 120_000 }, () => {
         encoding: "latin1", env: { ...process.env, GIT_AUTHOR_NAME: "T", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "T", GIT_COMMITTER_EMAIL: "t@example.invalid" },
       });
       const said = `${done.stdout}${done.stderr}`;
+      if (json.length > 0) expect(JSON.parse(done.stdout), args.join(" ")).toBeTypeOf("object");
       expect(said, args.join(" ")).not.toMatch(/[\0-\x09\x0b-\x1f\x7f]|\xe2\x80[\xa8-\xae]|^warning: run me/m);
       return [done.status, said] as const;
     };
@@ -122,6 +124,8 @@ describe("vpr channel", { timeout: 120_000 }, () => {
     expect(told).toContain("vpr channel init <channel> --untrack-local --everyone-told");
     expect(run("media", name)[0]).toBe(0);
     expect(run("media", name, "--check")[0]).toBe(0);
+    const [, scoped] = run("media", name, "--check", "--episode", "one/\u202etwo");
+    expect(scoped).toContain(json.length > 0 ? "one/\\\\u202etwo: every media file" : "one/\\u202etwo: every media file");
     expect(run("init", `${name}2`)[0]).toBe(2);
     writeFileSync(path.join(channel, ".git", "HEAD"), "x");
     expect(run("init", name)[0]).toBe(2);

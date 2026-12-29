@@ -41,7 +41,31 @@ export function textOf(content: Buffer): string | null {
 }
 
 /** The disk's refusal of whoever runs this. */
-const isRefused = (error: unknown) => ["EACCES", "EPERM"].includes(code(error) ?? "");
+const isRefused = (error: unknown) => ["EACCES", "EPERM", "EROFS"].includes(code(error) ?? "");
+
+/** Refuses a channel whoever runs this may not write in, before anything is. */
+export function requireWritable(channelDir: string): void {
+  try {
+    accessSync(channelDir, constants.W_OK);
+  } catch (error) {
+    if (!isRefused(error)) throw error;
+    throw new Error(`${shown(channelDir)} cannot be written in by whoever runs this`, { cause: error });
+  }
+}
+
+/**
+ * Do `work`, which writes the files it names in `written` as they are; what it
+ * throws says them, or that there was none, where it does not itself.
+ */
+export function sayingWritten<T>(work: (written: string[]) => T): T {
+  const written: string[] = [];
+  try {
+    return work(written);
+  } catch (error) {
+    if (!(error instanceof Error) || error.message.includes("Nothing was written")) throw error;
+    throw new Error(`${error.message.replace(/\.$/, "")}. ${written.length > 0 ? `Written before that: ${written.join(", ")}` : "Nothing was written"}`, { cause: error });
+  }
+}
 
 /** What a folder holds, each by its name; `isText` is false for a name that is no text, by which nothing can be opened. Refuses, in words, one whose files whoever runs this cannot come to. */
 export function entriesIn(folder: string): { name: string; isText: boolean; entry: Dirent<Buffer> }[] {
@@ -53,7 +77,7 @@ export function entriesIn(folder: string): { name: string; isText: boolean; entr
     });
   } catch (error) {
     if (!isRefused(error)) throw error;
-    throw new Error(`${shown(folder)} cannot be listed and entered by whoever runs this . Its owner lets them in with chmod u+rx; then run this again`, { cause: error });
+    throw new Error(`${shown(folder)} cannot be listed and entered by whoever runs this. Its owner lets them in with chmod u+rx`, { cause: error });
   }
 }
 
@@ -83,6 +107,9 @@ export function shown(path: string | Buffer): string {
   }
   return said;
 }
+
+/** A line, or more, told of the channel of this name. */
+export const lineOf = (name: string, message: string) => `${shown(name)}: ${unseenAway(message)}`;
 
 /** What is said, before anything is written, of a name in a folder of the channel by which nothing can be opened. */
 export const noText = (folder: string, entry: Dirent<Buffer>, mend = "Give it another name") => new Error(`${shown(folder.split(sep).join("/")) || "The channel's folder"} holds ${entry.isDirectory() ? "a folder" : "a file"} whose name is no text (UTF-8), which reads as ${shown(entry.name)}. Nothing was written. ${mend}, and run this again`);
@@ -191,6 +218,15 @@ export const ownText = (channelDir: string, path: string): string | null => ownB
 
 /** Write one of the engine's own files in the channel, new, making the folder it is in. */
 export function putOwn(channelDir: string, path: string, content: string | Buffer): void {
+  try {
+    putOwnNow(channelDir, path, content);
+  } catch (error) {
+    if (!isRefused(error)) throw error;
+    throw new Error(`${said(path)} cannot be written by whoever runs this`, { cause: error });
+  }
+}
+
+function putOwnNow(channelDir: string, path: string, content: string | Buffer): void {
   const channel = realpathSync(channelDir);
   const [folder, name] = split(bytes(path));
   if (folder.length > 0 && !wayTo(channel, folder)) {

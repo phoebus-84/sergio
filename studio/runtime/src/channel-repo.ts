@@ -18,7 +18,7 @@
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, lstatSync, readSync, statSync } from "node:fs";
 import { basename, dirname, extname, join, relative, sep } from "node:path";
-import { entriesIn, noText, openIn, ownBytes, ownText, placesOf, putOwn, shown } from "./channel-files.js";
+import { entriesIn, noText, openIn, ownBytes, ownText, placesOf, putOwn, requireWritable, sayingWritten, shown } from "./channel-files.js";
 import { isWork, LOCAL_PLACES, localPlaceOf, TRAVELLING_EXAMPLE, WORK_EXAMPLES } from "@studio/contracts/src/travels.mjs";
 import { libraryGit, LOCAL_FOLDERS, type LibraryGit, type OffIndex } from "./library-git.js";
 
@@ -224,6 +224,13 @@ export function writeMediaLock(
   channelDir: string,
   options: { prune?: boolean; verify?: boolean } = {},
 ): { files: number; bytes: number; absent: number; pruned: number } {
+  return sayingWritten((written) => {
+    requireWritable(channelDir);
+    return lockMedia(channelDir, options, written);
+  });
+}
+
+function lockMedia(channelDir: string, options: { prune?: boolean; verify?: boolean }, written: string[]): ReturnType<typeof writeMediaLock> {
   placesOf(channelDir, [HASHES, MEDIA_LOCK]);
   const before = readMediaLock(channelDir);
   const hash = hasher(channelDir, options);
@@ -235,6 +242,7 @@ export function writeMediaLock(
     if ("size" in entry) bytes += entry.size;
   }
   hash.save();
+  written.push(HASHES);
   let absent = 0;
   let pruned = 0;
   for (const [key, entries] of before) {
@@ -248,6 +256,7 @@ export function writeMediaLock(
   const rows = [...lines].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .flatMap(([path, entries]) => entries.map((entry) => JSON.stringify({ path, ...entry })));
   putOwn(channelDir, MEDIA_LOCK, [JSON.stringify(HEADER), ...rows, ""].join("\n"));
+  written.push(MEDIA_LOCK);
   return { files: lines.size, bytes, absent, pruned };
 }
 
@@ -312,26 +321,36 @@ export function initChannelRepo(
   channelDir: string,
   options: { commit?: boolean; author?: { name: string; email: string }; /** Told, in words, how far a long run is. */ telling?: (message: string) => void } = {},
 ): ChannelRepo {
+  return sayingWritten((written) => initNow(channelDir, options, written));
+}
+
+function initNow(channelDir: string, options: NonNullable<Parameters<typeof initChannelRepo>[1]>, written: string[]): ChannelRepo {
   if (!existsSync(channelDir) || !statSync(channelDir).isDirectory()) throw new Error(`${shown(channelDir)} is not a channel folder`);
   const git = libraryGit(channelDir);
   placesOf(channelDir, [GITIGNORE_AT, GITATTRIBUTES_AT, HASHES, MEDIA_LOCK]);
   mediaFiles(channelDir);
   if (options.commit) git.requireIdentity(options.author);
+  requireWritable(channelDir);
   const created: string[] = [];
   const kept: string[] = [];
   const added: string[] = [];
   if (existsSync(join(channelDir, ".git"))) kept.push(".git");
-  else git.init();
+  else {
+    git.init();
+    written.push(".git");
+  }
   for (const [name, content] of OWN) {
     const there = ownBytes(channelDir, name);
     if (there && name === GITIGNORE_AT) added.push(...addRules(channelDir, there));
+    if (added.length > 0 && name === GITIGNORE_AT) written.push(name);
     if (there) kept.push(name);
     else {
       putOwn(channelDir, name, content);
+      written.push(name);
       created.push(name);
     }
   }
-  const media = writeMediaLock(channelDir);
+  const media = lockMedia(channelDir, {}, written);
   created.push(MEDIA_LOCK);
 
   // git is asked by the names on the disk, whatever way they are spelled
@@ -541,6 +560,10 @@ export function untrackLocal(
   channelDir: string,
   options: { everyoneTold?: boolean; author?: { name: string; email: string }; telling?: (message: string) => void } = {},
 ): Untracked {
+  return sayingWritten((written) => untrackNow(channelDir, options, written));
+}
+
+function untrackNow(channelDir: string, options: NonNullable<Parameters<typeof untrackLocal>[1]>, written: string[]): Untracked {
   if (!existsSync(channelDir) || !statSync(channelDir).isDirectory()) throw new Error(`${shown(channelDir)} is not a channel folder`);
   if (!lstatSync(join(channelDir, ".git"), { throwIfNoEntry: false })) throw new Error(`${shown(channelDir)} is no git repository: nothing of it is in git. Make it one with vpr channel init`);
   const git = libraryGit(channelDir);
@@ -561,10 +584,10 @@ export function untrackLocal(
     return { ...found, said: `${counted(places)} would leave git, and stay on this disk. Nothing was written. ${told}. Once everyone is told: ${UNTRACK} --everyone-told`, warnings: held ? [held] : [], commit: null };
   }
   git.requireIdentity(options.author);
+  requireWritable(channelDir);
   options.telling?.(told);
   const there = ownBytes(channelDir, GITIGNORE_AT);
-  if (there) addRules(channelDir, there);
-  else putOwn(channelDir, GITIGNORE_AT, GITIGNORE);
+  if (there ? addRules(channelDir, there).length > 0 : (putOwn(channelDir, GITIGNORE_AT, GITIGNORE), true)) written.push(GITIGNORE_AT);
   const rules = ofOurs(git, channelDir, GITIGNORE_AT, GITIGNORE);
   const commit = git.commit(`What stays on one machine leaves git: run \`${UNTRACK} --everyone-told\` before pulling this`, rules ? [GITIGNORE_AT] : [], { author: options.author, gone: committed, contents: new Map(rules ? [[GITIGNORE_AT, rules]] : []) }).id;
   const warnings = [

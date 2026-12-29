@@ -11,17 +11,17 @@ import { join } from "node:path";
  * the disk, one after another, and put back before each later one.
  */
 
-const calls = vi.hoisted(() => ({ before: null as ((name: string, at: unknown) => void) | null }));
+const calls = vi.hoisted(() => ({ before: null as ((name: string, at: unknown, how?: unknown) => void) | null }));
 vi.mock("node:fs", async (original) => {
   const real = await original<typeof Fs>();
   const told = Object.fromEntries(Object.entries(real).map(([name, value]) => [name, typeof value === "function" && name.endsWith("Sync")
-    ? (...args: unknown[]) => { calls.before?.(name, args[0]); return (value as (...all: unknown[]) => unknown)(...args); } : value]));
+    ? (...args: unknown[]) => { calls.before?.(name, args[0], args[1]); return (value as (...all: unknown[]) => unknown)(...args); } : value]));
   return { ...told, default: told };
 });
 const fs = await vi.importActual<typeof Fs>("node:fs");
 const { openIn, putOwn } = await import("../../src/channel-files.js");
 const { libraryGit } = await import("../../src/library-git.js");
-const { initChannelRepo, writeMediaLock } = await import("../../src/channel-repo.js");
+const { initChannelRepo, untrackLocal, writeMediaLock } = await import("../../src/channel-repo.js");
 
 const PRIVATE = "not the channel's";
 let root: string;
@@ -152,17 +152,84 @@ it("the engine's file is whole before it has its name, and nothing is left of on
   expect(fs.readdirSync(join(channel(), "notes")).sort()).toEqual(["deep", "hashes.json", "link", "one.md"]);
 });
 
-it.each(["EACCES", "EPERM"])("a folder that cannot be entered is refused in words, before anything is written (%s)", (code) => {
-  const closed = join(channel(), "notes", "a\nb");
-  fs.mkdirSync(closed);
-  calls.before = (name, at) => { if (name === "accessSync" && String(at) === closed) throw Object.assign(new Error(`${code}: raw words`), { code }); };
-  for (const ask of [() => initChannelRepo(channel()), () => writeMediaLock(channel())]) expect(ask).toThrow(/notes\/a\\x0ab cannot be listed and entered/);
-  expect(fs.readdirSync(channel())).toEqual(["notes"]);
-});
+describe("what the disk refuses is said in words, with what was written before, if anything was", () => {
+  const author = { name: "Test", email: "test@example.invalid" };
+  const refusing = (is: (name: string, at: string) => boolean, code = "EACCES") => {
+    calls.before = (name, at) => { if (is(name, String(at))) throw Object.assign(new Error(`${code}: raw words, open '/proc/self/fd/3/x'`), { code }); };
+  };
+  const said = (work: () => unknown) => {
+    try { work(); } catch (error) { return (error as Error).message; }
+    return "";
+  };
+  const ASKS: Record<string, () => unknown> = {
+    init: () => initChannelRepo(channel(), { commit: true, author }),
+    media: () => writeMediaLock(channel()),
+  };
 
-it("a file that cannot be read is refused in words", () => {
-  calls.before = (name, at) => { if (name === "openSync" && String(at).endsWith("/one.md")) throw Object.assign(new Error("EACCES: raw words"), { code: "EACCES" }); };
-  expect(() => openIn(channel(), "notes/one.md")).toThrow("notes/one.md cannot be read by whoever runs this");
+  it.each([["init", "EACCES"], ["init", "EPERM"], ["media", "EACCES"]])("a folder that cannot be entered: %s, %s", (ask, code) => {
+    const closed = join(channel(), "notes", "a\nb");
+    fs.mkdirSync(closed);
+    refusing((name, at) => name === "accessSync" && at === closed, code);
+    expect(said(ASKS[ask]!)).toMatch(/notes\/a\\x0ab cannot be listed and entered by whoever runs this\. Its owner lets them in with chmod u\+rx\. Nothing was written$/);
+    expect(fs.readdirSync(channel())).toEqual(["notes"]);
+  });
+
+  it("a media file that cannot be read, once the rules are there: init says what it wrote", () => {
+    fs.writeFileSync(join(channel(), "notes", "sea.png"), "a sea");
+    refusing((name, at) => name === "openSync" && at.endsWith("/sea.png"));
+    expect(said(ASKS.init!)).toBe("notes/sea.png cannot be read by whoever runs this. Written before that: .git, .gitignore, .gitattributes");
+    expect(fs.readdirSync(channel()).sort()).toEqual([".git", ".gitattributes", ".gitignore", "notes"]);
+    // the next run finds them there, and has written nothing
+    expect(said(ASKS.init!)).toBe("notes/sea.png cannot be read by whoever runs this. Nothing was written");
+    expect(said(ASKS.media!)).toBe("notes/sea.png cannot be read by whoever runs this. Nothing was written");
+  });
+
+  it.each([["init"], ["media"]])("a channel nobody may write in, before anything is: %s", (ask) => {
+    calls.before = (name, at, how) => { if (name === "accessSync" && String(at) === channel() && how === fs.constants.W_OK) throw Object.assign(new Error("EACCES: raw words"), { code: "EACCES" }); };
+    expect(said(ASKS[ask]!)).toMatch(/channel cannot be written in by whoever runs this\. Nothing was written$/);
+    expect(fs.readdirSync(channel())).toEqual(["notes"]);
+  });
+
+  it.each([["EACCES"], ["EROFS"]])("a file of the engine's that cannot be made, though the channel can be written in (%s)", (code) => {
+    refusing((name, at) => name === "writeFileSync" && at.includes(".gitattributes"), code);
+    expect(said(ASKS.init!)).toBe(".gitattributes cannot be written by whoever runs this. Written before that: .git, .gitignore");
+  });
+
+  it("a .gitignore of the channel's own that the rules were added to is said as written", () => {
+    fs.writeFileSync(join(channel(), ".gitignore"), "mine\n");
+    refusing((name, at) => name === "writeFileSync" && at.includes(".gitattributes"));
+    expect(said(ASKS.init!)).toBe(".gitattributes cannot be written by whoever runs this. Written before that: .git, .gitignore");
+    expect(fs.readFileSync(join(channel(), ".gitignore"), "utf-8")).toMatch(/^mine\n[^]*\.locks/);
+  });
+
+  it("the hashes are said as written when the lock after them cannot be", () => {
+    refusing((name, at) => name === "writeFileSync" && at.includes("media.lock.jsonl"));
+    expect(said(ASKS.media!)).toMatch(/^media\.lock\.jsonl cannot be written by whoever runs this\. Written before that: \S+\.json$/);
+  });
+
+  describe("as local files leave git", () => {
+    const untrack = () => untrackLocal(channel(), { everyoneTold: true, author });
+    beforeEach(() => {
+      fs.mkdirSync(join(channel(), ".locks"));
+      fs.writeFileSync(join(channel(), ".locks", "a"), "x");
+      const git = (...args: string[]) => execFileSync("git", ["-C", channel(), "-c", "user.name=T", "-c", "user.email=t@example.invalid", ...args]);
+      git("init", "-q");
+      git("add", "-A");
+      git("commit", "-qm", "before");
+    });
+
+    it("a channel nobody may write in", () => {
+      calls.before = (name, at, how) => { if (name === "accessSync" && String(at) === channel() && how === fs.constants.W_OK) throw Object.assign(new Error("EACCES: raw words"), { code: "EACCES" }); };
+      expect(said(untrack)).toMatch(/channel cannot be written in by whoever runs this\. Nothing was written$/);
+      expect(fs.existsSync(join(channel(), ".gitignore"))).toBe(false);
+    });
+
+    it.each([["none"], ["one of the channel's own"]])("a commit that fails says the rules it wrote before (%s there)", (there) => {
+      if (there !== "none") fs.writeFileSync(join(channel(), ".gitignore"), "mine\n");
+      calls.before = (_name, at, how) => { if (`${String(at)} ${String(how)}`.includes("index.lock") && fs.existsSync(join(channel(), ".gitignore")) && fs.readFileSync(join(channel(), ".gitignore"), "utf-8").includes(".locks")) throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" }); };
+      expect(said(untrack)).toMatch(/\. Written before that: \.gitignore$/);
+    });
+  });
 });
 
 it("the index is locked too on a disk with no hard links", () => {

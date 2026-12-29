@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openIn, putOwn, shown, unseenAway } from "../../src/channel-files.js";
+import { lineOf, openIn, putOwn, shown, unseenAway } from "../../src/channel-files.js";
 import { checkMedia, initChannelRepo, localTracked, untrackLocal, writeMediaLock } from "../../src/channel-repo.js";
 
 /**
@@ -126,6 +126,7 @@ it("what cannot be seen in a name is said as an escape, each in its own way", ()
   expect(unseen.map((one) => shown(`a${one}b`))).toEqual([
     "a\\x0ab", "a\\x09b", "a\\x7fb", "a\\u0085b", "a\\u00adb", "a\\u061cb", "a\\u200bb", "a\\u200db", "a\\u200eb", "a\\u202eb", "a\\u2028b", "a\\u2029b", "a\\u2060b", "a\\u2066b", "a\\ufe0fb", "a\\ufeffb", "a\\udb40\\udc41b"]);
   expect(shown("é 海 𝄞 a'b\"$x")).toBe("é 海 𝄞 a'b\"$x");
+  expect(lineOf("a\u202e\nb", "keeping\n  c\u202e")).toBe("a\\u202e\\x0ab: keeping\n  c\\u202e");
   // the last net keeps the lines of what is said
   expect(unseenAway("a\n  b\u202e\tc")).toBe("a\n  b\\u202e\\x09c");
 });
