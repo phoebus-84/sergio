@@ -11,6 +11,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { appendJournalEvent } from "@studio/contracts/src/journal.mjs";
+import { createCharacter, releaseForm, updateCharacter } from "@studio/cast";
 import { createFilm, createScene, createShot } from "@studio/film";
 import { loadConfig } from "../src/config/index.js";
 import { resolveOperatorKey, resolveToken } from "../src/auth/index.js";
@@ -38,16 +39,15 @@ const LEVELS = [CHANNEL, SERIES, ...UNITS];
 /** What an answer does say of the machine, on purpose, and why. */
 const SAID: Record<string, string> = {
   "GET /": "the libraries it serves, by their real places, for an agent to know it works on the same one; asked with the token",
-  // Until the unit-key step: UnitDirectory of film-units.schema.json is "a full path on the machine".
-  "POST /api/films": "`path`, by its contract",
-  "POST /api/films/:film/scenes": "`path`, by its contract",
-  "POST /api/films/:film/scenes/:scene/shots": "`path`, by its contract",
 };
 
 /** Routes that answered nothing here that is not a refusal, and why. */
 const LEVEL_PREFIXES = ["/api/channels/:channel", "/api/channels/:channel/series/:series", "/api/channels/:channel/series/:series/episodes/:episode"];
 const UNIT_PREFIX = LEVEL_PREFIXES[2]!;
 const ONLY_REFUSED: Record<string, string> = {
+  "GET /api/channels/:channel/manifest": "a channel has none: the refusal says so",
+  "PUT /api/channels/:channel/manifest": "the same",
+  [`POST ${UNIT_PREFIX}/cut/assemble`]: "there is nothing to lay it from here: its answer is a cut, as PUT gives one",
   "GET /events": "its answer never ends: what it says is the events' own contract",
   "GET /ws": "a WebSocket's, whose events are the same",
   "POST /api/pi/start": "no agent is started by a test",
@@ -136,6 +136,12 @@ beforeAll(async () => {
   createFilm(library, { slug: "tide", title: "Tide", format: { id: "tiny-24", width: 160, height: 90, fps: 24 } });
   createScene(library, { film: "tide", slug: "010-shore", title: "The shore" });
   createShot(library, { film: "tide", scene: "010-shore", slug: "010-sky", title: "The sky", source: "generated" });
+  for (const owner of [["kitchen"], ["tide"]] as const) {
+    createCharacter(library, owner, { id: "fox", name: "Fox", voice: { profile: "low" } });
+    updateCharacter(library, owner, "fox", { form: { id: "rig", medium: "rig-3d" } });
+    put(`${owner[0]}/characters/fox/forms/rig/v1/a.glb`, "glb");
+    releaseForm(library, owner, "fox", { form: "rig", release: "v1", entry: "a.glb" });
+  }
   put("tide/scenes/010-shore/shots/010-sky/assets/manifest.json", readFileSync(join(library, "kitchen/series/basics/episodes/ep-one/assets/manifest.json")));
   put("tide/scenes/010-shore/shots/010-sky/notes/a.md", "# a\n");
   put("tide/scenes/010-shore/shots/010-sky/music/tema.strudel", 'drums: s("bd hh")\n');
@@ -180,7 +186,8 @@ async function readAll(): Promise<void> {
     "/api/keys", "/api/pi/sessions", "/api/agent/models", "/api/tools", "/api/models", "/api/models?channel=kitchen", "/api/archives",
     `${CHANNEL}/series`, "/api/channels/tide/series", `${SERIES}/episodes`, "/api/channels/tide/series/010-shore/episodes", `${CHANNEL}/sources`, `${CHANNEL}/journal`, `${SERIES}/journal`, `${SERIES}/waiting`,
     "/api/films/tide/tree", "/api/films/tide/journal", "/api/films/tide/reviews/waiting", "/api/films/tide/footage", "/api/style/kitchen/_", "/api/style/kitchen/basics", "/api/style/tide/_", "/api/style/tide/010-shore",
-    `${CUT}/manifest`, `${CUT}/control`, "/api/films/tide/units/_/_/control", `${CUT}/cut`, `${CUT}/cut/check`, "/library/kitchen/notes/a.md"]) await ask("GET", url);
+    "/api/person", "/api/films/tide/places", `${CHANNEL}/manifest`, `${SERIES}/manifest`, ...[CHANNEL, SERIES, "/api/channels/tide", "/api/channels/tide/series/010-shore"].flatMap((level) => [`${level}/characters`, `${level}/cast`]),
+    `${EPISODE}/cut`, `${EPISODE}/cut/check`, `${EPISODE}/cut/render`, `${CUT}/manifest`, `${CUT}/control`, "/api/films/tide/units/_/_/control", `${CUT}/cut`, `${CUT}/cut/check`, "/library/kitchen/notes/a.md"]) await ask("GET", url);
   for (const level of LEVELS) {
     for (const what of ["/files", "/files?path=notes", "/file/notes/a.md", "/revisions?path=notes/a.md", "/media/notes/a.md", "/music", "/research/sources", "/research/references", "/space"]) await ask("GET", level + what);
   }
@@ -245,6 +252,27 @@ describe.skipIf(!hasFfmpeg)("where things are on the machine", () => {
       const brought = (await ask("POST", `${logged}/footage`, { files: [join(dir, "clip.mp4")], origin: "camera" })).body;
       await ask("PATCH", `${logged}/footage/${brought.results[0].clip.id}`, { notes: "good" });
     }
+    // The person of this copy, and what a channel and a series say of themselves.
+    expect((await ask("PUT", "/api/person", { name: "Ada" })).status).toBe(200);
+    for (const level of [CHANNEL, SERIES]) {
+      const { hash } = (await ask("GET", `${level}/manifest`)).body;
+      await ask("PUT", `${level}/manifest`, { set: { approach: { direction: "Slow." } }, ...(hash ? { expectedHash: hash } : {}) });
+    }
+    // Who plays what: a role given, and taken out.
+    for (const level of [SERIES, "/api/channels/tide"]) {
+      const given = await ask("PUT", `${level}/cast/guide`, { character: "fox", form: "rig", release: "v1", expectedRevision: null });
+      expect(given.status, JSON.stringify(given.body)).toBe(200);
+      await ask("GET", `${level}/cast`);
+      expect((await ask("DELETE", `${level}/cast/guide?expectedRevision=${given.body.revision}`)).status).toBe(200);
+    }
+    // An episode's cut, as a film's shot's; and laid where there is nothing to lay it from.
+    await ask("POST", `${EPISODE}/cut/assemble`, {});
+    for (const [method, what, payload] of [
+      ["PUT", "", { expectedRevision: 0, ops: [{ op: "add-clip", track: "v1", clip: { id: "c", source: { color: "#203050" }, duration: 4 } }] }],
+      ["PUT", "", { expectedRevision: 1, ops: [{ op: "add-clip", track: "v1", clip: { id: "d", source: { color: "#305020" }, duration: 4 } }] }],
+      ["POST", "/undo", { expectedRevision: 2 }], ["POST", "/redo", { expectedRevision: 3 }], ["POST", "/accept", {}], ["POST", "/frame", { frame: 0 }], ["GET", "/check", undefined], ["POST", "/render", { quality: "preview" }], ["GET", "/render", undefined], ["DELETE", "/render", undefined],
+      ["POST", "/assemble", { replace: true }],
+    ] as const) await ask(method, `${EPISODE}/cut${what}`, payload);
     // The cut of a shot, and a render of it stopped or done.
     put("tide/scenes/010-shore/shots/010-sky/assets/video/take.mp4", readFileSync(join(dir, "clip.mp4")));
     for (const [method, what, payload] of [
@@ -313,7 +341,7 @@ describe.skipIf(!hasFfmpeg)("where things are on the machine", () => {
   it("is said by no error met reading or changing what is broken", async () => {
     const from = asked.length;
     for (const file of [
-      "kitchen/channel.json", "kitchen/style/style.json", "kitchen/journal/events.jsonl", "kitchen/notes/a.md", "kitchen/music/tema.strudel", "kitchen/series/basics/series.json", "kitchen/series/basics/journal/events.jsonl", "tide/film.yaml", "tide/style/style.json", "tide/footage/catalog.json",
+      "kitchen/channel.json", "kitchen/characters/fox/character.yaml", "kitchen/series/basics/cast.yaml", "tide/cast.yaml", "tide/characters/fox/character.yaml", "kitchen/style/style.json", "kitchen/journal/events.jsonl", "kitchen/notes/a.md", "kitchen/music/tema.strudel", "kitchen/series/basics/series.json", "kitchen/series/basics/journal/events.jsonl", "tide/film.yaml", "tide/style/style.json", "tide/footage/catalog.json",
       ...["kitchen/series/basics/episodes/ep-one", "tide/scenes/010-shore/shots/010-sky"].flatMap((unit) => ["journal/events.jsonl", "episode.json", "shot.yaml", "pipeline.yaml", "artifacts/cut.json", "artifacts/layout-sheet/sheet.json", "artifacts/narration/narration-manifest.json", "assets/manifest.json", "footage/catalog.json", "source/pins/flour.json", "notes/a.md"].map((name) => `${unit}/${name}`)),
     ]) {
       rmSync(join(library, file), { recursive: true, force: true });
@@ -326,7 +354,9 @@ describe.skipIf(!hasFfmpeg)("where things are on the machine", () => {
         ["PUT", "/files", { path: "notes/a.md", content: "a" }], ["POST", "/music/render", { path: "music/tema.strudel", cycles: 1 }], ["POST", "/space/free", { dryRun: true }], ["PUT", "/manifest", { set: { title: "x" } }],
       ] as const) await ask(method, unit + what, payload);
     }
-    for (const what of ["/cut/assemble", "/cut/render", "/cut/frame"]) await ask("POST", CUT + what, { replace: true });
+    for (const what of ["/cut/assemble", "/cut/render", "/cut/frame"]) for (const unit of [CUT, EPISODE]) await ask("POST", unit + what, what === "/cut/assemble" ? { replace: true } : {});
+    for (const level of [SERIES, "/api/channels/tide"]) await ask("PUT", `${level}/cast/guide`, { character: "fox", form: "rig", release: "v1", expectedRevision: null });
+    for (const level of [CHANNEL, SERIES]) await ask("PUT", `${level}/manifest`, { set: { approach: { direction: "x" } } });
     for (const at of ["/api/style/kitchen/_", "/api/style/tide/_"]) await ask("POST", at, { style: "chalkboard", replace: true });
     const answers = asked.slice(from);
     // It did meet errors: the list is not one of answers about nothing.
