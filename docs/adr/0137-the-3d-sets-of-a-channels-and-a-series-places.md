@@ -21,7 +21,8 @@ request and the answer.
 2. **An episode asks, and pays.** The four tools that make a step take `channel`, `series` and `episode` in place of `film`, all
    three or none, and refuse without them. The price is known before, and set aside on the ledger of that episode, under its budget: by the same
    functions as a film's (`paidCall`, `resolveBudgetEnvelope`). No price known is refused under a budget; settings that cannot be read start nothing.
-   No other episode's ledger, and none of the channel's or the series', is written.
+   Nothing is set aside on another episode's ledger, nor on one of the channel's or the series'; what a job set aside on its own
+   episode's is closed there by whoever asks next, when its call could not.
 3. **The place is the one the episode's series sees by that id**, its own before its channel's. No call names an owner, so no
    call reaches another channel's place, nor a series' that is not the episode's. A series' own place that is `broken` stops a step, where a reading
    passes over it: what is paid for would go in the channel's while somebody is about to mend the nearer one. Its pictures are
@@ -36,13 +37,20 @@ request and the answer.
 6. **The note is written before the request leaves**, with the request, the name it is sent under (`Idempotency-Key`) and the reservation. So whatever stops a
    call after, the same episode asks again and the same request goes again under the same name, on the same reservation. No second one is prepared or reserved.
    A request that was never answered is sent again for 24 hours. That is a choice made here, and no fact of the provider's: how long it remembers a name is not in its documentation.
+   Just before the note is written, after what may take long, the call looks again whether the set is still its to work on, whether another job was noted and whether the step was made
+   meanwhile. While the settings or the prices cannot be read nothing is sent, a noted request that was never answered among it.
 7. **The note is the engine's own record**: `.place-jobs/<place>/<set>.json` in the folder of the level (`place-jobs`), written by no route of files
    and no other tool. It is beside the places and not in the set, whose files are anyone's. It does not travel (ADR-0130): it is collected on the
    machine whose ledger has its reservation. Whose a job is is read from the ledgers, not from the note's word: the episode that has the reservation goes on with
    it. When none has it, the episode was deleted, or its folder is elsewhere, and any may: a job the provider has is collected for nothing, and one that was never answered is
    set aside for again by who goes on, under the same name.
+   **It goes by its own mark alone**: written once the files are kept or the job has ended, and after its reservation is closed. Nothing the set's own files say ends it. So
+   a reservation of a set that is open with no note is of a call that sent nothing, and the next asking of that episode gives it back; one that could not be closed
+   is said, and closed by the next asking of anyone.
 8. **The episode that began a job stops it.** The note goes when the job has ended, and not when stopping was asked for; one that had finished stays to be
    collected. `giveUp` forgets one that can be neither collected nor stopped: its price stays on the ledger, and the step asked for again is a new payment.
+   A job that ended with nothing made, stopped, failed or given up, is counted by the engine beside the note, and the count is in the name of the next: asked for again, the step is a new
+   job. Should the provider answer a new request with a job that had ended before, nothing is paid for it: the reservation is given back, and what that job made, if anything, is collected.
 9. **No link is followed below the level's folder**, to read a picture or a set, to write one or to note its job.
 10. **`pva_stage_shot` takes such a set by its place** (`locationSet`), as an episode sees it; there the rule of the places holds as it is, and a broken nearer one is passed over.
 11. **`GET {level}/places` says each place's sets**, as a film's answer does, with who began each and the job it has. The schema is closed: a
@@ -59,6 +67,13 @@ request and the answer.
   its provenance say what each step was taken to cost, and who asked. A job of its that another episode collects for nothing is so too; that episode's ledger has no
   line of it. Only what is asked again, for a request that was never answered, is on the ledger of who goes on.
 - One job for a set, whatever its step, means that views and a mesh of the same set are not made at once, as a film's may be.
+- **An episode renamed while its job runs** goes on with it by its new name, as its ledger went with it. Should another episode ask first, that one collects the job for nothing, the
+  reservation of the first stays open, and the set names the one that collected as who paid.
+- The name of a set's folder and what is in it are anyone's to change. A set whose folder is renamed or deleted, or whose `set.json` is edited, while a job runs may cost its next step a second time, on the ledger of who asks
+  then.
+- A place that is deleted and made again under the same id has the job that was noted for the first: it refuses other steps until that one is collected or given up.
+- **Two machines that share a channel do not see each other's jobs.** Asked on both, a step is two jobs, and two episodes pay.
+- A name that the provider forgets within the 24 hours is a new job there, and the ledger has one.
 - A call held up for minutes holds the set for as long. Another set of the place is free meanwhile.
 - A channel shared before this has a `.gitignore` without `.place-jobs/`; its sets travel as the rest of the place does, and may be large.
 - Left open: the agent's tools take the episode that a call names, as every tool of theirs does, and are not held to one; what a step costs is still not told by

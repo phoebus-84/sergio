@@ -1310,7 +1310,8 @@ own budget, and the place is the one its series sees by that id. The set is the 
 `locations/<id>/sets/<set>/` of the channel or the series, for every episode; its pictures are named from the place's own
 folder. Such a set has one job at a time: another episode that asks meanwhile is told whose it is, and pays nothing. A job that
 outlasts its call is collected by the episode that began it, with the same call. That episode alone stops it, and `cancel` with `giveUp` forgets
-one that can be neither collected nor stopped, at its full price.
+one that can be neither collected nor stopped, at its full price. A step whose job ended with nothing made is a new job, and a new payment, when it is
+asked for again.
 
 - **The key** is `WLT_API_KEY`, in the environment or the untracked `.env`
   at the repository root, like the other providers' keys (the environment
