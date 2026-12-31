@@ -1359,6 +1359,7 @@ async function makeFolderOnce(history, { path: asked, named = asked, allow }) {
     if (no) return no;
     await clear(history, levelDir, held, leftOf(place));
     if (await isThere(place.real)) return { outcome: "exists", path: named };
+    if (await goesThroughFile(place.real)) return { outcome: "not-a-file", path: named };
     await held.check();
     await make(() => fs.mkdir(place.real, { recursive: true }), { places: [place.real] });
     await say(history, { change: "created", path: place.key, kind: "directory", previous: null });

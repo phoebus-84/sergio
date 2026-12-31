@@ -109,3 +109,24 @@ describe.each(["characters/owl/character.yaml", "cast.yaml", "notes.md"])("a mov
     expect([readFileSync(at("lessons/kept", file), "utf-8"), readFileSync(at("lessons/notes/a.md"), "utf-8")]).toEqual(["as it was", "a note"]);
   });
 });
+
+it.each(["agent", "person"] as const)("a move into a folder that is kept through a link, and one it makes there, is still allowed to the %s's credential", async (who) => {
+  put("lessons/kept/a.md", "x");
+  mkdirSync(at("lessons/series"));
+  symlinkSync(at("lessons/kept"), at("lessons/series/physics"));
+  for (const to of ["series/physics/b.md", "series/physics/new/c.md"]) {
+    put("lessons/notes/a.md", "a note");
+    const answer = await move(who, "lessons", "notes/a.md", to);
+    expect(answer.status, answer.body).toBe(200);
+    expect(readFileSync(at("lessons", to), "utf-8")).toBe("a note");
+  }
+});
+
+it.each(["agent", "person"] as const)("a folder is not made under a file, and that is said plainly to the %s's credential", async (who) => {
+  put("lessons/notes.md", "as it was");
+  for (const path of ["notes.md/a", "notes.md/a/b"]) {
+    const answer = await gateway.app.inject({ method: "POST", url: "/api/channels/lessons/files", headers: { authorization: `Bearer ${tokens[who]}` }, payload: { path, kind: "directory" } });
+    expect([answer.statusCode, answer.json().error], answer.body).toEqual([400, "BAD_REQUEST"]);
+  }
+  expect(readFileSync(at("lessons/notes.md"), "utf-8")).toBe("as it was");
+});
