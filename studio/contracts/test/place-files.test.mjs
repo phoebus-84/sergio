@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { askedThrough, inOneGo } from "../src/doors.mjs";
-import { engineRecordAt, isPlaceRecord } from "../src/engine-records.mjs";
+import { engineRecordAt, isPlaceRecord, personsRecordAt, personsRecordOn } from "../src/engine-records.mjs";
 import { writeFiles } from "../src/file-history.mjs";
 import { changedNames, guardedNames, isUntouchedBy } from "../src/guarded-names.mjs";
 import { putFile, putMade, takeAway } from "../src/guarded-write.mjs";
@@ -91,6 +91,26 @@ test("a path through a record's name is held as the record is, by its own place 
   fs.symlinkSync(at("harbour/kept"), at("harbour/series"));
   for (const through of ["harbour/kept/boats/locations/new/location.yaml", "harbour/kept/boats/cast.yaml", "harbour/kept/new/cast.yaml", "harbour/kept/new/locations/quay/location.yaml"]) await refused(`${through}/x.md`);
   await as("agent", () => putFile(at("harbour/kept/boats/locations/new/pictures/x.md"), "x"));
+});
+
+test("a path through a record that is itself a link is held where the link leads, whether or not anything is there", async () => {
+  for (const [i, record] of [...PLACES, "harbour/series/boats/cast.yaml"].entries()) {
+    fs.rmSync(at(record), { force: true });
+    fs.symlinkSync(at("harbour", `later-${i}.yaml`), at(record));
+    for (const below of ["", "/x.md", "/a/b/x.md"]) await refused(`harbour/later-${i}.yaml${below}`);
+    assert.equal(fs.existsSync(at("harbour", `later-${i}.yaml`)), false);
+  }
+  await as("agent", () => putFile(at("harbour/later-9.yaml"), "x"));
+});
+
+test("a path goes through a record's place by its own names, and what is kept of earlier contents is another door's", () => {
+  const on = (place) => personsRecordOn(place.split("/"), false);
+  assert.deepEqual([on("harbour/series/boats/cast.yaml/a/b.md"), on("harbour/locations/quay/location.yaml/b.md"), on("harbour/references/a.reference.json/b.md")].map((found) => [found.record, found.level]), [["cast", 3], ["location", 1], ["reference-picture", 1]]);
+  // The store keeps what a record said before in a folder of the record's name.
+  const kept = "harbour/.revisions/references/a.reference.json";
+  assert.equal(on(`${kept}/1`), null);
+  assert.equal(engineRecordAt(`${kept}/1`.split("/")), "revisions");
+  assert.equal(personsRecordAt(kept.split("/"), false).record, "reference-picture");
 });
 
 test("what is made by a record's name where a level's link leads to nothing yet, or in a folder set aside, is not taken for nothing", async () => {

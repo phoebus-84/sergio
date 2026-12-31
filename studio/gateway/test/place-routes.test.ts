@@ -236,7 +236,7 @@ describe.each([["a channel", CHANNEL], ["a series", SERIES]])("a place of %s", (
 });
 
 describe("a record's name", () => {
-  // A folder there leaves its level's record not read, and nobody the file.
+  // What is at a record's place is the record, and a file.
   const RECORDS = [["a place's", `${SERIES}`, FILE], ["a channel's place's", CHANNEL, FILE], ["a series' cast", SERIES, "cast.yaml"], ["a film's cast", FILM, "cast.yaml"]] as const;
   it.each(RECORDS)("%s is not made a folder with the agent's credential, by any way the file routes have", async (_what, level, file) => {
     const dir = { ...HERE, [FILM]: "tide" }[level]!;
@@ -278,6 +278,14 @@ describe("a record's name", () => {
       expect([status, answer.error], JSON.stringify(body)).toEqual([403, "operator"]);
     }
     expect((await own()).name).toBe("The quay");
+  });
+
+  it("and that of a level's settings, is not made a folder with the agent's credential", async () => {
+    for (const [url, path] of [[CHANNEL, "settings.yaml"], [SERIES, "settings.yaml"], [`${SERIES}/episodes/tides`, "settings.yaml"], [CHANNEL, "series/physics/settings.yaml"]] as const) {
+      const { status, body } = await ask("agent", "PUT", `${url}/files`, { path: `${path}/x.md`, content: "x" });
+      expect([status, body.error], `${url} ${path}`).toEqual([403, "operator"]);
+    }
+    expect((await ask("agent", "PUT", `${CHANNEL}/files`, { path: "notes/settings.yaml/x.md", content: "x" })).status).toBe(200);
   });
 
   it("in a series that the agent renames goes with it", async () => {

@@ -71,7 +71,7 @@ Nothing said which episodes use a place.
 - A picture that a record names and is not there is said, and one that a place no longer names stays in its folder.
 - A place's picture is a file, not a statement that it may be used: one kept as a reference only (ADR-0095) and copied there is not
   known for one by its place. Who sends a place's pictures to a provider asks for that then.
-- **What the doors do not hold.** A link of a person's at `locations/<id>/` that leads to nothing can be taken away with the agent's credential. An episode's
+- **What the doors do not hold.** A link to nothing at a place's address is no record, and is not guarded as one. An episode's
   record is anyone's to change, so either credential says which places an episode uses, by any id.
 - The agent's tools read a record in their own process, up to 256 KB: one made to be slow to read holds that process, and not the gateway's.
 - `usedIn` costs one small file read for each episode of the level. It is held to the ceilings of the answer, and one that was reached is in
