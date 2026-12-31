@@ -274,7 +274,8 @@ export async function kept(name: string, ask: Ask): Promise<Kept & { said: strin
   const inOrder = <T>(list: T[]): T[] => (ask.tool === "pva_generate_images" || ask.film ? list.map((one) => [JSON.stringify(one), one] as const).sort(([a], [b]) => (a < b ? -1 : 1)).map(([, one]) => one) : list);
   return {
     sent: inOrder(sent),
-    reserved: inOrder(reserved.map(({ reserveId: _id, ...rest }) => rest)),
+    // The mark of the machine is made up on each (place-jobs.ts).
+    reserved: inOrder(reserved.map(({ reserveId: _id, detail, ...rest }) => ({ ...rest, ...(detail ? { detail: { ...detail, ...("mark" in (detail as object) ? { mark: "of this machine" } : {}) } } : {}) }))),
     // That it is refused, and nothing is sent, is what is held: how it is said may get better.
     ...(failed ? { refused: "yes" } : {}),
     price: price.includes("would be refused") ? `${ask.tool}: would be refused` : price,

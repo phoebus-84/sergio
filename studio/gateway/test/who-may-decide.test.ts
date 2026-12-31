@@ -430,3 +430,42 @@ describe("GET and PUT …/control", () => {
     for (const unit of ["_/_", "010-shore/010-sky"]) expect(validateFilmUnits("UnitControl", await t.control(unit)), unit).toEqual([]);
   });
 });
+
+// Each refusal keeps its own code, and they are asked in this order (ADR-0138): the engine's record, the job of a 3D set, who may do it.
+describe("a folder that would change who decides, and has a 3D set in it", () => {
+  const JOB = JSON.stringify({ version: 1, step: "pose", by: { channel: "tide", series: "_", episode: "_" }, over: null });
+  const FILES = { "locations/quay/any.yaml": LAX, "locations/quay/sets/a/set.json": "{}" };
+
+  it("is refused for the set's job first, to anyone; once that is over, to the agent for who decides, and to a person for nothing", async () => {
+    const t = await tide({ ...FILES, ".place-jobs/quay/a/pose.json": JOB });
+    const move = async (by: By) => { const said = await t.ask(by, "POST", `${FILM}/move`, { from: "locations/quay", to: "pipelines" }); return [said.statusCode, said.json().error]; };
+    for (const by of ["agent", "operator"] as const) expect(await move(by)).toEqual([409, "SET_JOB_UNDER_WAY"]);
+    t.put(".place-jobs/quay/a/pose.json", JSON.stringify({ ...JSON.parse(JOB), over: { spent: true } }));
+    // By its new place the set's record would be the record of none, which is anybody's to move.
+    expect(await move("agent")).toEqual([403, "operator"]);
+    expect(await move("operator")).toEqual([200, undefined]);
+  });
+
+  it("with settings in it that cannot be told is refused for the engine's record, for the set's job, for those settings, and only then for who decides", async () => {
+    const t = await tide({ ...FILES, "locations/quay/settings.yaml": `# ${"x".repeat(2 ** 21)}\n`, "stash/a/set.json": "{}", "stash/a/settings.yaml": `# ${"x".repeat(2 ** 21)}\n`, ".place-jobs/quay/a/pose.json": JOB });
+    const move = async (by: By, from: string, to: string) => { const said = await t.ask(by, "POST", `${FILM}/move`, { from, to }); return [said.statusCode, said.json().error, /is no regular file, or is larger than any settings/.test(said.json().message ?? "")]; };
+    expect(await move("agent", "stash/a", "locations/quay/sets/b")).toEqual([403, "ENGINE_RECORD", false]);
+    for (const by of ["agent", "operator"] as const) expect(await move(by, "locations/quay", "pipelines")).toEqual([409, "SET_JOB_UNDER_WAY", false]);
+    t.put(".place-jobs/quay/a/pose.json", JSON.stringify({ ...JSON.parse(JOB), over: { spent: true } }));
+    expect(await move("agent", "locations/quay", "pipelines")).toEqual([403, "operator", true]);
+    expect(await move("operator", "locations/quay", "pipelines")).toEqual([200, undefined, false]);
+  });
+
+  it("is refused for the engine's record before either", async () => {
+    const t = await tide({ ...FILES, "stash/a/set.json": "{}", ".place-jobs/quay/b/pose.json": JOB });
+    const said = await t.ask("agent", "POST", `${FILM}/move`, { from: "stash/a", to: "locations/quay/sets/b" });
+    expect([said.statusCode, said.json().error]).toEqual([403, "ENGINE_RECORD"]);
+  });
+
+  it("is not deleted while the job is under way, nor by the agent after, when it leaves a person asked less", async () => {
+    const t = await tide({ [`${UNIT}/pipeline.yaml`]: "pipeline: mine\n", "pipelines/mine.yaml": LAX.replace("id: film-shot", "id: mine").replace("review: none", "review: human"), ".place-jobs/quay/a/pose.json": JOB, "locations/quay/sets/a/set.json": "{}" });
+    const remove = async (by: By, path: string) => { const said = await t.ask(by, "DELETE", `${FILM}/files?path=${path}&recursive=true`); return [said.statusCode, said.json().error]; };
+    expect(await remove("agent", "locations/quay")).toEqual([409, "SET_JOB_UNDER_WAY"]);
+    expect(await remove("agent", "pipelines")).toEqual([403, "operator"]);
+  });
+});

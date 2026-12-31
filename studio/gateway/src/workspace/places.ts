@@ -8,7 +8,7 @@
 // ---------------------------------------------------------------------------
 
 import type { FilmPlace, HeldFile, PlaceList, PlaceSet, PlaceViews, ReadProblem } from "@studio/contracts/bindings/ts/character-answers.ts";
-import { channelPath } from "@studio/contracts/src/layout.mjs";
+import { PLACE_JOBS_DIR, channelPath } from "@studio/contracts/src/layout.mjs";
 import type { ReadOptions } from "./characters.js";
 import { HeldLevel, HeldReading, Said, namesOf } from "./held-reading.js";
 
@@ -22,14 +22,13 @@ export async function placesOf(root: string, film: string, { ceilings, signal }:
   const level = await reading.level({ level: "film", channel: film }, channelPath(root, film));
   const answer: PlaceList = { at: level.at, places: [], problems: reading.problems, limits: reading.limits };
   const look = await level.look([LOCATIONS]);
-  if (look.is === "missing") return answer;
-  if (look.is !== "folder") {
+  if (look.is !== "folder" && look.is !== "missing") {
     reading.beside(look.is === "file" ? level.problem("not-regular", LOCATIONS, `${LOCATIONS} is a file, where a folder should be`) : level.problemOf(LOCATIONS, look));
     return answer;
   }
 
   const places = new Map<string, { text: boolean; folder: boolean; problems: ReadProblem[] }>();
-  for (const { name, is } of (await level.names([LOCATIONS])).found) {
+  for (const { name, is } of look.is === "folder" ? (await level.names([LOCATIONS])).found : []) {
     if (name.startsWith(".")) continue;
     const path = `${LOCATIONS}/${name}`;
     // A text of the folder itself is no place.
@@ -54,9 +53,39 @@ export async function placesOf(root: string, film: string, { ceilings, signal }:
     if (!reading.room({ at: level.at, path: place.path }, place)) break;
     answer.places.push(place);
     if (folder) await setsOf(level, [LOCATIONS, name], place);
+    await notedSets(level, place);
+  }
+  // Nor has the place of the first job of all to be more than a name.
+  for (const name of (await foldersIn(level, [PLACE_JOBS_DIR])).filter((one) => !places.has(one))) {
+    const place: FilmPlace = { name, path: `${LOCATIONS}/${name}`, description: null, sets: [], problems: [] };
+    await notedSets(level, place);
+    if (place.sets.length === 0) continue;
+    if (!reading.room({ at: level.at, path: place.path }, place)) break;
+    answer.places.push(place);
   }
   return answer;
 }
+
+/** The sets of a film's place whose first job is under way: they have no folder yet. */
+async function notedSets(level: HeldLevel, place: FilmPlace): Promise<void> {
+  const noted = [PLACE_JOBS_DIR, place.name];
+  const names = (await foldersIn(level, noted)).filter((name) => SET_NAME.test(name) && !place.sets.some((set) => set.name === name));
+  for (const name of level.first("sets", names, noted.join("/"))) {
+    const one = notReadYet(name, `${place.path}/sets/${name}`);
+    one.pending = await jobsOf(level, [LOCATIONS, place.name, "sets", name], one.problems);
+    if (one.pending.length === 0) continue;
+    if (!level.reading.room({ at: level.at, path: one.path }, one)) return;
+    place.sets.push(one);
+  }
+}
+
+const foldersIn = async (level: HeldLevel, folder: readonly string[]): Promise<string[]> =>
+  (await level.look(folder)).is === "folder" ? (await level.names(folder)).found.filter(({ is }) => is === "folder").map(({ name }) => name) : [];
+
+/** A set of which nothing is read yet. */
+export const notReadYet = (name: string, path: string): PlaceSet => ({
+  name, path, state: "not-read", provider: null, createdAt: null, size: null, prompt: null, pictures: [], posed: null, splats: [], meshes: [], views: [], licence: null, pending: [], problems: [],
+});
 
 /** What is said besides of a set several episodes share, by its record; and the steps it waits for, in place of the notes in its folder. */
 export type AboutSet = (set: PlaceSet, record: Said | null) => Promise<void>;
@@ -80,9 +109,7 @@ export async function setsOf(level: HeldLevel, place: readonly string[], { sets,
 /** Put a set in the answer, with what it holds; false when the answer has no room for more. */
 async function describeSet(level: HeldLevel, folder: readonly string[], name: string, sets: PlaceSet[], about?: AboutSet): Promise<boolean> {
   const path = folder.join("/");
-  const one: PlaceSet = {
-    name, path, state: "not-read", provider: null, createdAt: null, size: null, prompt: null, pictures: [], posed: null, splats: [], meshes: [], views: [], licence: null, pending: [], problems: [],
-  };
+  const one = notReadYet(name, path);
   const put = (): boolean => level.reading.room({ at: level.at, path }, one) && sets.push(one) > 0;
   const look = await level.look(folder);
   if (look.is !== "folder") {
@@ -92,7 +119,7 @@ async function describeSet(level: HeldLevel, folder: readonly string[], name: st
   one.state = "there";
   const licence = await record(level, [...folder, "licence.json"], one.problems);
   if (licence) one.licence = { plan: licence.text("plan"), commercialUse: licence.flag("commercialUse") };
-  if (!about) one.pending = await jobsOf(level, [...folder, "jobs"], one.problems);
+  if (!about) one.pending = await jobsOf(level, folder, one.problems);
   const said = await record(level, [...folder, "set.json"], one.problems, true);
   await about?.(one, said);
   if (!said) return put();
@@ -165,14 +192,27 @@ async function stillsIn(level: HeldLevel, folder: readonly string[], problems: R
   return stills;
 }
 
-/** The steps asked for and not collected: the names of the notes in jobs/. */
-async function jobsOf(level: HeldLevel, folder: readonly string[], problems: ReadProblem[]): Promise<string[]> {
-  const look = await level.look(folder);
-  if (look.is === "missing") return [];
-  if (look.is !== "folder") {
-    level.reading.note(problems, look.is === "file" ? level.problem("not-regular", folder.join("/"), `${folder.join("/")} is a file, where a folder should be`) : level.problemOf(folder.join("/"), look));
-    return [];
+/** The steps of a film's set asked for and not collected: the names of the notes of their jobs, beside the film's places (ADR-0138), and in the set's own jobs/, where they were before. */
+async function jobsOf(level: HeldLevel, set: readonly string[], problems: ReadProblem[]): Promise<string[]> {
+  const steps: string[] = [];
+  const [, place, , name] = set as [string, string, string, string];
+  for (const folder of [[PLACE_JOBS_DIR, place, name], [...set, "jobs"]]) {
+    const look = await level.look(folder);
+    if (look.is === "missing") continue;
+    if (look.is !== "folder") {
+      level.reading.note(problems, look.is === "file" ? level.problem("not-regular", folder.join("/"), `${folder.join("/")} is a file, where a folder should be`) : level.problemOf(folder.join("/"), look));
+      continue;
+    }
+    const isOld = folder[0] !== PLACE_JOBS_DIR;
+    const notes = (await level.names(folder)).found.filter(({ name: note, is }) => is === "file" && (isOld ? note.endsWith(".json") && !note.startsWith(".") : isJobNote(note)));
+    for (const { name: note } of level.first("pending", notes, folder.join("/"))) {
+      const step = note.slice(0, -".json".length);
+      // One that is over is only to be let go.
+      if (!steps.includes(step) && (isOld || !(await record(level, [...folder, note], problems))?.part("over"))) steps.push(step);
+    }
   }
-  const notes = (await level.names(folder)).found.filter(({ name, is }) => is === "file" && name.endsWith(".json") && !name.startsWith("."));
-  return level.first("pending", notes, folder.join("/")).map(({ name }) => name.slice(0, -".json".length));
+  return steps;
 }
+
+/** Whether a name in the folder of a level's jobs is a note's: what is kept beside one has a dot in its name. */
+export const isJobNote = (name: string): boolean => /^[^.]+\.json$/.test(name);

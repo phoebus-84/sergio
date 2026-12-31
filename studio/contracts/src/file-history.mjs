@@ -59,6 +59,7 @@ import { movedAt } from "./move-at-once.mjs";
 import { OVERTAKEN, UNCOUNTED, isCounted, movedLater, movesRead, whichLibrary } from "./library-moves.mjs";
 import { madeInTurn, madeSince, madeSoFar } from "./one-at-a-time.mjs";
 import { FilesBusyError, fileLockAsked, withLibraryLocks } from "./file-locks.mjs";
+import { setJobAt } from "./set-jobs.mjs";
 import { damagedRevision, noLongerKept, recordCopy, recordRevision, removeHalfKept, revisionFile, revisionOfFile } from "./file-revisions.mjs";
 import { newStepId } from "./step-id.mjs";
 import { MOST_LEFT, bytesOwed, canBeFinished, clearSteps, dropStep, readSteps, statesOf, stepsLock, writeStep } from "./step-record.mjs";
@@ -897,6 +898,8 @@ async function deleteOnce(history, { path: asked, named = asked, expected, recur
       // A record only the engine writes, or a folder that holds one (#264).
       const hit = await recordTouched(levelDir, target, named, { ...doorOf(history, looks), tree: true });
       if (hit) return { outcome: "record", path: named, hit };
+      const job = await jobNoted(history, levelDir, [target]);
+      if (job) return { outcome: "set-job", path: named, job };
       const refusal = allow ? await allow({ real: place.real, looks }) : null;
       if (refusal) return { outcome: "refused", path: named, refusal };
       await askTaken(history, named, target);
@@ -947,6 +950,12 @@ async function deleteOnce(history, { path: asked, named = asked, expected, recur
     await remove();
     return { outcome: "deleted", path: named, previous };
   });
+}
+
+/** The job noted for a 3D set that a folder, or a link to one, is or holds; or would be, moved there: a file is none's (set-jobs.mjs). */
+async function jobNoted(history, levelDir, [target, ...to]) {
+  const stat = await fs.lstat(target).catch(() => null);
+  return stat && !stat.isFile() ? setJobAt(history.root, levelDir, [target, ...to]) : null;
 }
 
 /** The revision a kept content's id says. */
@@ -1582,6 +1591,8 @@ async function moveAsked(history, { from: source, to: destination, namedFrom = s
       looks = {};
       const hit = await recordTouched(levelDir, from, namedFrom, { ...doorOf(history, looks), tree: true, to: { target: to, named: namedTo, file: stat.isFile() } });
       if (hit) return { outcome: "record", path: hit.path, hit };
+      const job = await jobNoted(history, levelDir, [from, to]);
+      if (job) return { outcome: "set-job", path: namedFrom, job };
       const refusal = allow ? await allow({ looks }) : null;
       if (refusal) return { outcome: "refused", path: namedFrom, refusal };
       await askTaken(history, namedFrom, from);

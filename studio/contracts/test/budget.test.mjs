@@ -159,7 +159,7 @@ describe("on disk", () => {
     const [open, settled, released] = [await reserve(1, { purpose: "a set" }), await reserve(1, { purpose: "b" }), await reserve(1)];
     await settleSpend(dir, { episode: REF, reserveId: settled.reserveId, cost: USD(1), basis: "estimate" });
     await releaseSpend(dir, { episode: REF, reserveId: released.reserveId, reason: "refused" });
-    assert.deepEqual(await Promise.all([open, settled, released].map(({ reserveId }) => reservationIn(dir, reserveId))), [{ state: "open", purpose: "a set" }, { state: "settled", purpose: "b" }, { state: "released", purpose: null }]);
+    assert.deepEqual(await Promise.all([open, settled, released].map(({ reserveId }) => reservationIn(dir, reserveId))), [{ state: "open", purpose: "a set", estimate: USD(1) }, { state: "settled", purpose: "b", estimate: USD(1) }, { state: "released", purpose: null, estimate: USD(1) }]);
     assert.equal(await reservationIn(dir, "spend-none"), null);
     assert.equal(await reservationIn(path.join(root, "nowhere"), open.reserveId), null);
     await writeFile(path.join(dir, JOURNAL_RELATIVE_PATH), "{ not a line\n");

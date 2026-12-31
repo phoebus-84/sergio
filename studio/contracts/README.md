@@ -356,6 +356,17 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
+**0.62.0** (ADR-0138) has the record of a 3D set as the engine's own, and a set that keeps its folder while a job of it is under way. `SetJobRefusal`
+(`level-files.schema.json`) is how `POST {level}/move` and `DELETE {level}/files` refuse such a folder: 409 `SET_JOB_UNDER_WAY`, with `details` `path`, `set`, `step` and `askedBy`.
+**What breaks for a client**:
+
+- an `EngineRecord` may be `place-set`, a set's `set.json` and what is in its `jobs/`: a validator of an earlier version refuses the refusal that names it. A client that wrote or
+  deleted a `set.json` is refused, 403 `ENGINE_RECORD`: it only reads it;
+- a move or a delete of a folder may be refused with a code there was not, to a person too: a client shows its `message`, which says what frees the folder, and does not send the same again by itself;
+- a journal line of a `set.json` has no `undo`, and a `PlaceSet` of a film may be `not-read` with a step in `pending`: its first job is under way, and it has no folder yet.
+
+In `src/`: `set-jobs.mjs`, the jobs noted for the sets in a folder; `filmSetJobPath` (`layout.mjs`); `reservationIn` (`budget.mjs`) answers the reservation's `estimate` too.
+
 **0.61.0** (ADR-0136) has who says each value of a unit's control, and what a change of it was made on. `UnitControl` is the definition of what `GET` and `PUT …/control` answer, which had none, with three fields more than the engine gave: `values`, each
 value the level has as it is in force (`pipeline`, `from`, `file`, `state`, `problem`, `underWay`, `unjudged`), and `revision`, both always there; and
 `warnings`, which may be missing, as `unjudged` may in a value. `UnitControlChange` is the body of the PUT, which takes `expected`. A `FilmRefusal` may have

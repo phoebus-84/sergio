@@ -419,7 +419,7 @@ export async function reservationIn(episodeDir, reserveId, { root } = {}) {
   let found = null;
   for (const event of await readEvents(episodeDir, root)) {
     if (event?.data?.reserveId !== reserveId) continue;
-    if (event.type === "spend-reserved") found ??= { state: "open", purpose: typeof event.data.purpose === "string" ? event.data.purpose : null };
+    if (event.type === "spend-reserved") found ??= { state: "open", purpose: typeof event.data.purpose === "string" ? event.data.purpose : null, estimate: isMoney(event.data.estimate) ? event.data.estimate : null };
     else if (found?.state === "open" && event.type === "spend-settled") found.state = "settled";
     else if (found?.state === "open" && event.type === "spend-released") found.state = "released";
   }

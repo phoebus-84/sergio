@@ -18,7 +18,8 @@ implemented:
 
 Amended by [ADR-0133](0133-a-channel-and-a-series-have-places-of-their-own.md): a channel and a series have
 places of their own, with a record; a film's stay as they are here. Their 3D sets are
-[ADR-0137](0137-the-3d-sets-of-a-channels-and-a-series-places.md).
+[ADR-0137](0137-the-3d-sets-of-a-channels-and-a-series-places.md). By [ADR-0138](0138-a-sets-record-is-the-engines.md) `set.json` is the
+engine's own record, and a job is noted beside the film's places, in `.place-jobs/<name>/<set>/<step>.json`, and no more in the set.
 
 What the documentation says, what the first real run showed and what is
 still to run, and what a first reading made without the documentation got
@@ -162,7 +163,7 @@ In the film, with the location it is of, never in git (ADR-0021):
   draft.glb    refined.glb                 the mesh of each
   views/<id>/000001.jpg …  views.json  plate.mp4
   provenance/<operation>.json              one per operation
-  jobs/<step>.json                         a job submitted and not yet collected
+  jobs/<step>.json                         a job submitted and not yet collected (before ADR-0138)
 ```
 
 It is made in steps, each its own tool, each looked at before the next:

@@ -21,7 +21,7 @@ import { isPlaceId, placesNamed } from "@studio/contracts/src/place.mjs";
 import type { Level } from "@studio/contracts/src/research.mjs";
 import type { CastingLevel, ReadOptions } from "./characters.js";
 import { HeldLevel, HeldReading, type Said } from "./held-reading.js";
-import { record, setsOf } from "./places.js";
+import { isJobNote, notReadYet, record, setsOf } from "./places.js";
 
 type Read =
   | { state: "usable"; place: Place; revision: string }
@@ -59,8 +59,6 @@ function askerOf(said: Said | null, channel: string): SetAsker | null {
   return of === channel && series && episode ? { series, episode } : null;
 }
 
-/** What is noted beside a note, of the engine's own too, has a dot in its name. */
-const isSetNote = (name: string): boolean => /^[^.]+\.json$/.test(name);
 const noteOf = (level: HeldLevel, id: string, set: PlaceSet): Promise<Said | null> => record(level, [PLACE_JOBS_DIR, id, `${set.name}.json`], set.problems);
 
 /** The job a note is of; null when it is over, and is only to be let go. */
@@ -83,10 +81,10 @@ async function sharedSets(level: HeldLevel, id: string, problems: ReadProblem[])
   // One whose first job is under way has no folder yet.
   const noted = [PLACE_JOBS_DIR, id];
   if ((await level.look(noted)).is === "folder") {
-    const names = (await level.names(noted)).found.filter(({ name, is }) => is === "file" && isSetNote(name)).map(({ name }) => name.slice(0, -".json".length));
+    const names = (await level.names(noted)).found.filter(({ name, is }) => is === "file" && isJobNote(name)).map(({ name }) => name.slice(0, -".json".length));
     for (const name of level.first("sets", names.filter((one) => !sets.some((set) => set.name === one)), noted.join("/"))) {
       const path = `${folderOf(id)}/sets/${name}`;
-      const set: PlaceSet = { name, path, state: "not-read", provider: null, createdAt: null, size: null, prompt: null, pictures: [], posed: null, splats: [], meshes: [], views: [], licence: null, pending: [], problems: [] };
+      const set = notReadYet(name, path);
       const job = jobOf(await noteOf(level, id, set), channel);
       if (!job) continue;
       set.pending = [job.step];

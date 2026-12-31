@@ -71,7 +71,7 @@ library/
     ├── settings.yaml                   # `budget:` covers every scene and shot under it; `agent: {mode}` (ADR-0073)
     ├── bible/                          # film knowledge: the look and sound every shot is held to
     ├── characters/
-    ├── locations/                      # <name>.md · <name>/sets/<set>/: a location's 3D set (ADR-0057)
+    ├── locations/                      # <name>.md · <name>/sets/<set>/: a location's 3D set (ADR-0057); its set.json is the engine's (ADR-0138)
     ├── references/
     ├── skills/
     ├── sources/

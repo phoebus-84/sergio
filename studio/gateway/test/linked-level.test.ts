@@ -178,6 +178,15 @@ describe.each(["agent", "person"] as const)("with the %s's credential", (who) =>
     for (const answer of await all(Array(1100).fill("abcd").join("/"))) expect(answer.body.length).toBeLessThan(600);
   });
 
+  it("such a path is told before the job of a 3D set in what would be moved there, and after a set's record", async () => {
+    put("lessons/locations/quay/sets/a/set.json", "{}");
+    put("lessons/.place-jobs/quay/a.json", JSON.stringify({ version: 1, step: "pose", by: { channel: "lessons", series: "physics", episode: "tides" }, over: null }));
+    const moved = async (to: string) => { const answer = await send("POST", "/move", { from: "locations/quay", to }); return [answer.statusCode, answer.json().error]; };
+    expect(await moved("elsewhere")).toEqual([409, "SET_JOB_UNDER_WAY"]);
+    expect(await moved(long)).toEqual([400, "BAD_REQUEST"]);
+    expect(await moved(`locations/pier/sets/b/jobs/${long}`)).toEqual([403, "ENGINE_RECORD"]);
+  });
+
   it("a link that leads to itself is not there to be read, by its own name", async () => {
     put("lessons/notes/a.md", "x");
     symlinkSync("loop", at("lessons/loop"));

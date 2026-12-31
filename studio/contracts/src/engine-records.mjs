@@ -90,7 +90,14 @@
 //                   that started paid or long work, each with its answer (the
 //                   gateway's requests/keys.ts, ADR-0103): one removed lets the
 //                   same request do its work again, one written answers for it.
-//   place-jobs      `<level>/.place-jobs/<place>/<set>.json`: the job a 3D set of a
+//   place-set       `<level>/locations/<place>/sets/<set>/set.json`: what a 3D set of a
+//                   film's place, a channel's or a series' holds, what each step was
+//                   made by and what it is taken to have cost (agent set-record.ts,
+//                   ADR-0138): the next step is asked for by it. And
+//                   `…/jobs/<step>.json`, where a film's set noted its jobs before. It is
+//                   of its set's folder, and goes with it. The set's other files are anyone's.
+//   place-jobs      `<level>/.place-jobs/<place>/<set>.json`, and a film's
+//                   `<film>/.place-jobs/<place>/<set>/<step>.json`: the job a 3D set of a
 //                   channel's or a series' place has at a provider, which episode
 //                   asked for it and on which reservation (agent place-jobs.ts,
 //                   ADR-0137): one written by another would have work asked for that
@@ -217,6 +224,10 @@ const BY_TAIL = [
   { record: "reference", tail: ["templates", "*", "references", "*.json"] },
 ];
 
+/** The record of a 3D set, and its notes of before, from the folder its place is in; and how many of these names are the set's folder, whose they are. */
+const SET_TAILS = [[LOCATIONS_DIR, "*", "sets", "*", "set.json"], [LOCATIONS_DIR, "*", "sets", "*", "jobs", "*"]];
+const SET_DEPTH = 4;
+
 /** The case a name is compared in: folded where the file system folds it. */
 export const foldName = (name, folds) => (folds ? name.normalize("NFC").toLowerCase() : name);
 
@@ -286,6 +297,9 @@ export function engineRecordIn(parts, folds = false) {
   if (placeJobs >= 0) return { record: "place-jobs", owner: placeJobs };
   for (let i = 0; i + SNAPSHOT.length < at.length; i++) {
     if (SNAPSHOT.every((name, j) => at[i + j] === name)) return { record: "reference-snapshot", owner: i };
+  }
+  for (const tail of SET_TAILS) {
+    if (at.length >= tail.length && tail.every((pattern, i) => matches(pattern, at[at.length - tail.length + i]))) return { record: "place-set", owner: at.length - tail.length + SET_DEPTH };
   }
   for (const { record, tail } of BY_TAIL) {
     if (at.length < tail.length) continue;
@@ -396,6 +410,7 @@ export const RECORD_TRAVELS = Object.freeze({
   steps: false, // finished by who began them
   staging: false,
   requests: false,
+  "place-set": true, // what the set is: without it a colleague has files, and no set
   "place-jobs": false, // collected on the ledger of an episode of this machine, by whoever began it
   "media-copies": false, // made again
   "render-cache": false,
