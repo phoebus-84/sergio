@@ -2239,7 +2239,7 @@ one's series sees the id. An id that episodes name and no place that can be used
 `PlaceSet`, as a film's place has them, with its paths from the folder of the place's `at`. `askedBy` is the episode that began it,
 `{ series, episode }`, or null when its record does not say. `job` is what it has under way at the provider, or null: `{ step, askedBy, startedAt, heard }`. A set has
 one job at a time, and the episode in `askedBy` collects it, by asking for the step again; `heard: false` when the provider's answer
-was not. A set is made by the agent's tools, or by a person with `POST {episode}/tool-runs` (`pva_location_set` and the three after it): the episode of the address
+was not. A set whose first job is under way has no folder yet: it is said with its `set` `not-read` and that step in `pending`. A set is made by the agent's tools, or by a person with `POST {episode}/tool-runs` (`pva_location_set` and the three after it): the episode of the address
 pays. The sets of a place that is `not-read` are not said.
 
 **When a series' own place is taken away** (its folder or its `location.yaml`, by the file routes), the series sees its channel's of the same id

@@ -15,7 +15,7 @@ import {
   type CastBy, type Owner, type Place, type PlaceInput, type PlacePatch,
 } from "@studio/cast";
 import type { PlaceSet, ReadProblem } from "@studio/contracts/bindings/ts/character-answers.ts";
-import type { LevelPlaces, MissingPlace, PlaceChanged, PlaceUse, SeenPlace, SetAsker, SharedSet } from "@studio/contracts/bindings/ts/place-answers.ts";
+import type { LevelPlaces, MissingPlace, PlaceChanged, PlaceUse, SeenPlace, SetAsker, SetJob, SharedSet } from "@studio/contracts/bindings/ts/place-answers.ts";
 import { EPISODES_CONTAINER, LOCATIONS_DIR, PLACE_JOBS_DIR, PLACE_MANIFEST, SERIES_CONTAINER, episodePath, episodesContainerPath, isLevelName, seriesContainerPath } from "@studio/contracts/src/layout.mjs";
 import { isPlaceId, placesNamed } from "@studio/contracts/src/place.mjs";
 import type { Level } from "@studio/contracts/src/research.mjs";
@@ -59,17 +59,42 @@ function askerOf(said: Said | null, channel: string): SetAsker | null {
   return of === channel && series && episode ? { series, episode } : null;
 }
 
+/** What is noted beside a note, of the engine's own too, has a dot in its name. */
+const isSetNote = (name: string): boolean => /^[^.]+\.json$/.test(name);
+const noteOf = (level: HeldLevel, id: string, set: PlaceSet): Promise<Said | null> => record(level, [PLACE_JOBS_DIR, id, `${set.name}.json`], set.problems);
+
+/** The job a note is of; null when it is over, and is only to be let go. */
+function jobOf(note: Said | null, channel: string): SetJob | null {
+  const [step, startedAt, askedBy] = [note?.text("step"), note?.text("startedAt"), askerOf(note?.part("by") ?? null, channel)];
+  return note && !note.part("over") && step && startedAt && askedBy ? { step, askedBy, startedAt, heard: note.text("operationId") !== null } : null;
+}
+
 /** The 3D sets of a place, each with who asked for it and the job it has (ADR-0137): the engine's note, beside the places. */
 async function sharedSets(level: HeldLevel, id: string, problems: ReadProblem[]): Promise<SharedSet[]> {
   const { channel } = level.at;
   const about = new Map<PlaceSet, Omit<SharedSet, "set">>();
   const sets: PlaceSet[] = [];
   await setsOf(level, [LOCATIONS_DIR, id], { sets, problems }, async (set, said) => {
-    const note = await record(level, [PLACE_JOBS_DIR, id, `${set.name}.json`], set.problems);
-    const [step, startedAt, askedBy] = [note?.text("step"), note?.text("startedAt"), askerOf(note?.part("by") ?? null, channel)];
-    if (step) set.pending = [step];
-    about.set(set, { askedBy: askerOf(said?.part("askedBy") ?? null, channel), job: note && step && startedAt && askedBy ? { step, askedBy, startedAt, heard: note.text("operationId") !== null } : null });
+    const note = await noteOf(level, id, set);
+    const job = jobOf(note, channel);
+    if (job) set.pending = [job.step];
+    about.set(set, { askedBy: askerOf(said?.part("askedBy") ?? null, channel), job });
   });
+  // One whose first job is under way has no folder yet.
+  const noted = [PLACE_JOBS_DIR, id];
+  if ((await level.look(noted)).is === "folder") {
+    const names = (await level.names(noted)).found.filter(({ name, is }) => is === "file" && isSetNote(name)).map(({ name }) => name.slice(0, -".json".length));
+    for (const name of level.first("sets", names.filter((one) => !sets.some((set) => set.name === one)), noted.join("/"))) {
+      const path = `${folderOf(id)}/sets/${name}`;
+      const set: PlaceSet = { name, path, state: "not-read", provider: null, createdAt: null, size: null, prompt: null, pictures: [], posed: null, splats: [], meshes: [], views: [], licence: null, pending: [], problems: [] };
+      const job = jobOf(await noteOf(level, id, set), channel);
+      if (!job) continue;
+      set.pending = [job.step];
+      about.set(set, { askedBy: null, job });
+      if (!level.reading.room({ at: level.at, path }, set)) break;
+      sets.push(set);
+    }
+  }
   return sets.map((set) => ({ set, ...(about.get(set) ?? { askedBy: null, job: null }) }));
 }
 

@@ -369,6 +369,20 @@ describe("the 3D sets of a place", () => {
     expect((await write("PATCH", CHANNEL, { text: "Old.", expectedRevision: place!.revision! })).sets).toHaveLength(2);
   });
 
+  it("are said from when the first job is noted, before there is a folder; and a job that is over is none", async () => {
+    await createPlace(root, OF, { id: "quay", name: "The quay" });
+    note("lessons", "a", { step: "pose", operationId: null, over: null });
+    put("lessons/.place-jobs/quay/a.request.json", "{}");
+    put("lessons/.place-jobs/quay/a.ended.json", JSON.stringify({ pose: 1 }));
+    expect((await own(CHANNEL)).sets.map(({ set: one, askedBy, job }) => [one.name, one.path, one.state, one.pending, askedBy, job])).toEqual([
+      ["a", "locations/quay/sets/a", "not-read", ["pose"], null, { step: "pose", askedBy: { series: "physics", episode: "waves" }, startedAt: "2026-12-31T10:05:00.000Z", heard: false }],
+    ]);
+    note("lessons", "a", { over: { spent: true } });
+    expect((await own(CHANNEL)).sets).toEqual([]);
+    set("lessons", "a");
+    expect((await own(CHANNEL)).sets.map(({ set: one, job }) => [one.state, one.pending, job])).toEqual([["there", [], null]]);
+  });
+
   it("say what cannot be read of one, follow no link, and name no episode of another channel", async () => {
     await createPlace(root, OF, { id: "quay", name: "The quay" });
     set("lessons", "a", { askedBy: { channel: "elsewhere", series: "x", episode: "y" } });
