@@ -281,7 +281,8 @@
           "from": "film",
           "file": "tide/pipeline.yaml",
           "state": "named",
-          "underWay": false
+          "underWay": false,
+          "unjudged": null
         }
       },
       "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -317,7 +318,11 @@
           "from": "scene",
           "file": "tide/scenes/010-shore/pipeline.yaml",
           "state": "unreadable",
-          "underWay": false,
+          "underWay": true,
+          "unjudged": {
+            "unit": "tide/010-shore/010-sky",
+            "why": "what it asks a person cannot be told, since tide/scenes/010-shore/pipeline.yaml does not parse"
+          },
           "problem": "tide/scenes/010-shore/pipeline.yaml does not parse"
         }
       },

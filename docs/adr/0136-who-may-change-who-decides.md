@@ -54,11 +54,18 @@ operator`, and nothing is written.**
 
 - `GET …/control` says, of each value, the pipeline in force, the level and the file that say it, or that it
   is the default; whether it cannot be read, or is defined in the file's own text; and `underWay`, so that a
-  client knows before it asks which choices are a person's.
+  client knows before it asks which choices are a person's. `unjudged` names the first unit under way whose
+  asking cannot be told as things are, with why, in the refusal's own words: the agent is refused every change
+  of that value until it is put right.
 - `PUT …/control` takes `expected`, the `revision` last read: `409 revision-conflict`, with what is there now,
   when who decides moved meanwhile, here or at a level above. It refuses an id that names no pipeline of that
   level (`422 no-pipeline`), and never writes over a file that cannot be read (`409 unreadable`) nor over a
   pipeline defined in the file's text (`409 inline`), whoever asks.
+
+### A list of its own
+
+These files are not in the list of a person's records (`PERSONS_RECORDS`). That list holds a file whole, by its
+name, always; this rule turns on what the file would say and on whether work is under way.
 
 ## A series' episode
 
@@ -75,6 +82,10 @@ be held, in a step of its own. A pipeline named for one call is judged for an ep
 - `vpr --pipeline`, run by the agent, is refused a pipeline that asks less than the unit's own. A terminal that
   holds no operator key is the agent's.
 - An id that names no pipeline, or one of another level, is refused to a person too, where it was written.
+- `GET …/control` reads the manifests of every unit a value is of, and not only the declarations. Each
+  `pipelines/` folder is read once in a request, and a pipeline is resolved once for the units that read the
+  same folders, so a film costs by its scenes and not by its shots. A journal is read for this only where a
+  unit cannot be told.
 - `POST …/episodes/:episode/init` no longer takes `pipeline`, which it did nothing with.
 - A unit under way that the agent brings back from where no unit is read is refused to it: what it was asked
   there is not known. A person brings it back.

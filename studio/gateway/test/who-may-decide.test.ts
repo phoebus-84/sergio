@@ -195,6 +195,20 @@ describe("GET and PUT …/control", () => {
     expect(put.json()).toMatchObject({ pipeline: "film-shot-auto", values: { pipeline: { from: "shot", file: `tide/${UNIT}/pipeline.yaml`, underWay: true } } });
   });
 
+  it("a unit that cannot be told is said before the agent asks, as it is then refused to it", async () => {
+    const t = await tide({ "scenes/010-shore/pipelines/mine.yaml": "pipeline: [\n" });
+    const film = await t.control("_/_");
+    expect(validateFilmUnits("UnitControl", film)).toEqual([]);
+    expect(film.values.pipeline.unjudged).toBeNull();
+    const { unit, why } = film.values.shots!.unjudged!;
+    expect({ unit, why }).toEqual({ unit: "tide/010-shore/010-sky", why: 'what it asks a person cannot be told, since "tide/scenes/010-shore/pipelines/mine.yaml" is there and cannot be read as a pipeline' });
+    const change = (by: By) => t.ask(by, "PUT", "/api/films/tide/units/_/_/control", { shots: "film-shot-directed" });
+    const refused = await change("agent");
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json().message).toContain(`${unit}, where work is under way: ${why}`);
+    expect((await change("operator")).statusCode).toBe(200);
+  });
+
   it("a change made on what has moved on is 409, with what is there now", async () => {
     const t = await tide();
     const { revision } = await t.control();

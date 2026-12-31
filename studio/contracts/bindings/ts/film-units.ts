@@ -113,6 +113,13 @@ export interface UnitControlValue {
   problem?: string;
   /** Whether any stage was claimed or done, or a review asked for or given, in what the value is of: the unit itself for `pipeline`; for `scenes` and `shots`, those under it that no nearer file speaks for. Where it is true, the agent's credential changes the value only to one that asks a person as much; a person's changes it to any. */
   underWay: boolean;
+  /** The first unit under way in what the value is of whose asking cannot be told as things are: the agent's credential is refused every change of the value until that is put right, and a person's is not. Null when there is none. A reader that finds no such field knows nothing of it. */
+  unjudged?: {
+    /** The unit as a person names it: the film, its scene and its shot, with a `/` between. */
+    unit: string;
+    /** Why, in the words the refusal says it: a sentence to show, with files from the library's top. */
+    why: string;
+  } | null;
 }
 
 export interface UnitControl {
@@ -138,7 +145,7 @@ export interface UnitControl {
     scenes?: UnitControlValue;
     shots?: UnitControlValue;
   };
-  /** The state `values` was read in, but for `underWay`: what a change sends back as `expected`. */
+  /** The state `values` was read in, but for `underWay` and `unjudged`: what a change sends back as `expected`. */
   revision: string;
 }
 

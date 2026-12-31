@@ -234,7 +234,7 @@ describe("a pipeline named for one call", () => {
 });
 
 describe("what a control is", () => {
-  const value = (pipeline: string | null, from: string, file: string | null, more = {}) => ({ pipeline, from, file, state: "named", underWay: false, ...more });
+  const value = (pipeline: string | null, from: string, file: string | null, more = {}) => ({ pipeline, from, file, state: "named", underWay: false, unjudged: null, ...more });
 
   it("each value, with the level that says it, and what is under way in it", () => {
     const { root } = library({ "a-film/pipeline.yaml": "scenes: film-scene-auto\nshots: film-shot-directed\n", [`${UNITS.scene}/pipeline.yaml`]: "shots: film-shot-auto\n" }, ["shot"]);
@@ -263,6 +263,53 @@ describe("what a control is", () => {
     expect(controlOf(root, SHOT).revision).toBe(first);
     put("a-film/pipeline.yaml", "shots: film-shot-auto\n");
     expect(controlOf(root, SHOT).revision).not.toBe(first);
+  });
+});
+
+// What a control says of a unit that cannot be told is what the agent is then refused, to the word.
+describe("a value says which unit under way cannot be told, as the refusal of a change does", () => {
+  const INLINE = "pipeline: { id: mine, stages: [] }\n";
+  const cannot = (why: string) => `what it asks a person cannot be told, since ${why}`;
+  /** Changes that ask as much of whoever can be told: what is refused of them is only what cannot be. */
+  const strict = { pipeline: "film-shot-directed", scenes: "film-scene", shots: "film-shot-directed" };
+
+  it.each<{ what: string; says: Record<string, string>; underWay: Name[]; of: Name; key: "pipeline" | "scenes" | "shots"; unjudged: { unit: string; why: string } | null }>([
+    { what: "nothing that cannot be read", says: { "a-film/pipelines/own.yaml": OWN }, underWay: ["shot", "next", "far"], of: "film", key: "shots", unjudged: null },
+    { what: "a scene's file that does not parse, of the shots under it", says: { [`${UNITS.scene}/pipeline.yaml`]: "shots: [\n" }, underWay: ["next"], of: "scene", key: "shots", unjudged: { unit: "a-film/010-one/020-b", why: cannot(`${UNITS.scene}/pipeline.yaml does not parse`) } },
+    { what: "a shot's own file that does not parse", says: { [`${UNITS.shot}/pipeline.yaml`]: "pipeline: [\n" }, underWay: ["shot"], of: "shot", key: "pipeline", unjudged: { unit: "a-film/010-one/010-a", why: cannot(`${UNITS.shot}/pipeline.yaml does not parse`) } },
+    { what: "the same, of the film's shots: it is told by its own file, which the film's value does not change", says: { [`${UNITS.shot}/pipeline.yaml`]: "pipeline: [\n" }, underWay: ["shot", "next"], of: "film", key: "shots", unjudged: null },
+    { what: "a manifest below that does not parse", says: { [`${UNITS.other}/pipelines/mine.yaml`]: "pipeline: [\n" }, underWay: ["shot", "far"], of: "film", key: "shots", unjudged: { unit: "a-film/020-two/010-a", why: cannot(`"${UNITS.other}/pipelines/mine.yaml" is there and cannot be read as a pipeline`) } },
+    { what: "the same, with nothing under way that reads it", says: { [`${UNITS.other}/pipelines/mine.yaml`]: "pipeline: [\n" }, underWay: ["shot"], of: "film", key: "shots", unjudged: null },
+    { what: "a manifest of the film's, of its scenes: the first of them that is under way", says: { "a-film/pipelines/mine.yaml": "pipeline: [\n" }, underWay: ["other"], of: "film", key: "scenes", unjudged: { unit: "a-film/020-two", why: cannot('"a-film/pipelines/mine.yaml" is there and cannot be read as a pipeline') } },
+    { what: "a pipeline in the text of the scene's file, of the shots under it", says: { [`${UNITS.scene}/pipeline.yaml`]: INLINE.replace("pipeline", "shots") }, underWay: ["shot"], of: "scene", key: "shots", unjudged: { unit: "a-film/010-one/010-a", why: cannot(`${UNITS.scene}/pipeline.yaml defines a pipeline in its own text`) } },
+    { what: "a pipeline in the text of a shot's file, of the film's shots", says: { [`${UNITS.shot}/pipeline.yaml`]: INLINE }, underWay: ["shot"], of: "film", key: "shots", unjudged: null },
+    { what: "an id that names no pipeline", says: { "a-film/pipeline.yaml": "shots: there-is-none\n" }, underWay: ["far"], of: "film", key: "shots", unjudged: { unit: "a-film/020-two/010-a", why: cannot('there is no pipeline "there-is-none" that this unit can run') } },
+  ])("$what", ({ says, underWay, of, key, unjudged }) => {
+    const { root, judged } = library(says, underWay);
+    const file = `${UNITS[of]}/pipeline.yaml`;
+    const [series = "_", episode = "_"] = UNITS[of].split("/").filter((_, i) => i === 2 || i === 4);
+    expect(controlOf(root, { channel: "a-film", series, episode }).values[key]?.unjudged).toEqual(unjudged);
+    expect(judged({ [file]: `${key}: ${strict[key]}\n` })).toEqual(unjudged);
+  });
+
+  it("a journal that cannot be read may say the unit is under way, and is no reason by itself", () => {
+    const { root, put, judged } = library();
+    put(`${UNITS.far}/journal/events.jsonl`, "{ cut short\n");
+    expect(controlOf(root, FILM).values.shots).toMatchObject({ underWay: true, unjudged: null });
+    expect(judged({ "a-film/pipeline.yaml": "shots: film-shot-directed\n" })).toBeNull();
+    put(`${UNITS.other}/pipelines/mine.yaml`, "pipeline: [\n");
+    const { unjudged } = controlOf(root, FILM).values.shots!;
+    expect(unjudged).toMatchObject({ unit: "a-film/020-two/010-a" });
+    expect(judged({ "a-film/pipeline.yaml": "shots: film-shot-directed\n" })).toEqual(unjudged);
+  });
+
+  it("does not move the revision, which is of what is declared", () => {
+    const { root, put } = library({}, ["shot"]);
+    const first = controlOf(root, SHOT);
+    put(`${UNITS.scene}/pipelines/mine.yaml`, "pipeline: [\n");
+    const then = controlOf(root, SHOT);
+    expect([first.values.pipeline!.unjudged, then.values.pipeline!.unjudged?.unit]).toEqual([null, "a-film/010-one/010-a"]);
+    expect(then.revision).toBe(first.revision);
   });
 });
 

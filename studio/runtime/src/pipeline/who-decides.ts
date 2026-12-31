@@ -61,6 +61,7 @@ interface Folder { manifests: Map<string, PipelineDefinition | null>; unread: st
 class Reading {
   private readonly texts = new Map<string, ReturnType<LibraryView["read"]>>();
   private readonly folders = new Map<string, Folder>();
+  private readonly told = new Map<string, string | null>();
 
   constructor(private readonly root: string, private readonly view: LibraryView) {}
 
@@ -176,6 +177,21 @@ class Reading {
     }
   }
 
+  /**
+   * Why what a unit is asked cannot be told, or null when it can. Told once of
+   * the units that run one pipeline out of the same folders, as a scene's shots do.
+   */
+  untold(unit: Pick<Unit, "level" | "chain">): string | null {
+    const declared = this.declared(unit.level, unit.chain);
+    if (declared.is !== "named") return unknownIn(declared);
+    const key = canonicalJson([declared.name, unit.chain[unit.level === "shot" ? 1 : 0]!]);
+    if (!this.told.has(key)) {
+      const found = this.stagesOf(unit, declared.name);
+      this.told.set(key, "why" in found ? found.why : null);
+    }
+    return this.told.get(key)!;
+  }
+
   /** All that says what a unit is asked, as one text: the same twice, it is asked the same. */
   signOf(unit: Unit): string {
     return canonicalJson({ declared: this.declared(unit.level, unit.chain), folders: this.foldersOf(unit).map(({ texts, unread }) => ({ texts, unread: unread.map((file) => this.inLibrary(file)) })) });
@@ -251,15 +267,15 @@ export function isUnderWay(unitDir: string): boolean {
 const unknownIn = (declared: Declared): string | null =>
   (declared.is === "named" ? null : declared.is === "inline" ? `${declared.file} defines a pipeline in its own text` : `${declared.file} ${declared.why}`);
 
+const cannotTell = (why: string): string => `what it asks a person cannot be told, since ${why}`;
+
 /** Why it cannot be shown that a unit is asked as much, or that it is asked less; null when it is asked as much. */
 function lessOf(now: { reading: Reading; unit: Unit }, then: { reading: Reading; unit: Unit }): string | null {
-  const [is, would] = [now.reading.declared(now.unit.level, now.unit.chain), then.reading.declared(then.unit.level, then.unit.chain)];
-  const unknown = unknownIn(is) ?? unknownIn(would);
-  if (unknown !== null) return `what it asks a person cannot be told, since ${unknown}`;
-  const [isNamed, wouldNamed] = [is, would] as { name: string }[] as [{ name: string }, { name: string }];
+  // What it is asked now first: `GET control` says the same of it, before any change (`unjudged`).
+  const why = now.reading.untold(now.unit) ?? then.reading.untold(then.unit);
+  if (why !== null) return cannotTell(why);
+  const [isNamed, wouldNamed] = [now.reading.declared(now.unit.level, now.unit.chain), then.reading.declared(then.unit.level, then.unit.chain)] as { name: string }[] as [{ name: string }, { name: string }];
   const [before, after] = [now.reading.stagesOf(now.unit, isNamed.name), then.reading.stagesOf(then.unit, wouldNamed.name)];
-  const why = "why" in before ? before.why : "why" in after ? after.why : null;
-  if (why !== null) return `what it asks a person cannot be told, since ${why}`;
   const less = asksLess((before as { stages: StageDefinition[] }).stages, (after as { stages: StageDefinition[] }).stages);
   if (less === null) return null;
   return isNamed.name === wouldNamed.name ? `the pipeline it runs, "${wouldNamed.name}", then ${less}` : `it runs "${isNamed.name}", and "${wouldNamed.name}" ${less}`;
@@ -314,7 +330,7 @@ export function whyNotNamed(libraryRoot: string, ref: Ref, named: string): strin
   const unit = unitAt(root, ref);
   const [is, would] = own === null ? [{ why: "what the library declares for it cannot be read" }, null] : [reading.stagesOf(unit, own), reading.stagesOf(unit, named)];
   const why = "why" in is ? is.why : would !== null && "why" in would ? would.why : null;
-  const less = why !== null ? `what it asks a person cannot be told, since ${why}`
+  const less = why !== null ? cannotTell(why)
     : asksLess((is as { stages: StageDefinition[] }).stages, (would as { stages: StageDefinition[] }).stages);
   if (less === null) return null;
   return `${unitName(ref)} runs ${own === null ? "another pipeline" : `"${own}"`}, and ${called(named)} is not shown to ask a person as much: ${why !== null ? less : `it ${less}`} (ADR-0136). ` +
@@ -358,6 +374,12 @@ export interface ControlValue {
   problem?: string;
   /** Whether anything was claimed, done, asked or decided in what this value is of. */
   underWay: boolean;
+  /**
+   * The first unit of what this value is of that is under way and whose asking
+   * cannot be told, with why: until that is put right the agent is refused every
+   * change of the value, in these words. Null when there is none.
+   */
+  unjudged: { unit: string; why: string } | null;
 }
 
 export interface ControlReading {
@@ -384,9 +406,14 @@ export function controlOf(libraryRoot: string, ref: Ref): ControlReading {
     const declared = key === "pipeline" ? reading.declared(level, chain) : belowBy(reading, level, chain, key);
     const governed = key === "pipeline" ? under.filter(({ unit }) => unit.chain[0] === chain[0])
       : under.filter(({ unit }) => unit.level === of && !unit.chain.slice(0, unit.chain.indexOf(chain[0]!)).some((at, i) => reading.said(at, i === 0 ? "pipeline" : key).is !== "nothing"));
-    values[key] = { ...valueOf(declared), underWay: governed.some(({ folder }) => isUnderWay(folder)) };
+    // Whether it can be told is asked first: a journal is then read only of a unit where it cannot.
+    const untold = governed.find(({ folder, unit }) => reading.untold(unit) !== null && isUnderWay(folder))?.unit;
+    values[key] = {
+      ...valueOf(declared), underWay: governed.some(({ folder }) => isUnderWay(folder)),
+      unjudged: untold === undefined ? null : { unit: untold.name, why: cannotTell(reading.untold(untold)!) },
+    };
   }
-  const read = Object.fromEntries(Object.entries(values).map(([key, { underWay: _underWay, ...value }]) => [key, { ...value, said: own[key as ControlKey] }]));
+  const read = Object.fromEntries(Object.entries(values).map(([key, { underWay: _underWay, unjudged: _unjudged, ...value }]) => [key, { ...value, said: own[key as ControlKey] }]));
   return { level, values, own, revision: createHash("sha256").update(canonicalJson(read)).digest("hex") };
 }
 
@@ -399,7 +426,7 @@ function belowBy(reading: Reading, level: FilmLevel, chain: readonly string[], k
   return { is: "named", name: DEFAULT_FILM_PIPELINES[key === "scenes" ? "scene" : "shot"], from: null, file: null };
 }
 
-function valueOf(declared: Declared): Omit<ControlValue, "underWay"> {
+function valueOf(declared: Declared): Omit<ControlValue, "underWay" | "unjudged"> {
   const { from, file } = declared;
   const by = { from: from ?? "default" as const, file };
   if (declared.is === "named") return { pipeline: declared.name, ...by, state: "named" };
