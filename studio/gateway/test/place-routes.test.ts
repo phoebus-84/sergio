@@ -277,6 +277,9 @@ describe("where a place is used", () => {
     expect((await say("physics", "tides", ["quay", "cellar"])).manifest).toEqual({ title: "tides", places: ["quay", "cellar"] });
     await say("history", "ports", ["quay", "nowhere"]);
     expect(await uses(CHANNEL)).toEqual({ "channel cellar": ["physics/tides"], "channel quay": ["history/ports", "physics/tides"] });
+    // What nothing has is said, with who names it, and is no error.
+    expect((await read(CHANNEL)).missing).toEqual([{ id: "nowhere", namedIn: [{ series: "history", episode: "ports" }] }]);
+    expect((await read(SERIES)).missing).toEqual([]);
     // With a place of its own, the series' episodes use that one, and the other series' the channel's still.
     await createPlace(root, OF_SERIES, { id: "quay", name: "The old quay" });
     expect(await uses(CHANNEL)).toEqual({ "channel cellar": ["physics/tides"], "channel quay": ["history/ports"] });
@@ -289,6 +292,22 @@ describe("where a place is used", () => {
     await say("physics", "moon", null);
     expect(JSON.parse(text("lessons/series/physics/episodes/moon/episode.json"))).toEqual({ title: "tides" });
     expect((await uses(SERIES))["channel cellar"]).toEqual([]);
+  });
+
+  it("is said of a place no one has, or that is broken with none above it; and the channel's is seen again when the series' own is taken away", async () => {
+    await say("physics", "tides", ["quay", "pier"]);
+    const namedIn = [{ series: "physics", episode: "tides" }];
+    expect((await read()).missing).toEqual([{ id: "quay", namedIn }, { id: "pier", namedIn }]);
+    put("lessons/series/physics/locations/pier/location.yaml", "name: [");
+    await createPlace(root, OF, { id: "quay", name: "The quay" });
+    await createPlace(root, OF_SERIES, { id: "quay", name: "The old quay" });
+    expect([(await read()).missing, (await own()).name]).toEqual([[{ id: "pier", namedIn }], "The old quay"]);
+    expect((await ask("person", "DELETE", `${SERIES}/files?path=${FILE}`)).status).toBe(200);
+    expect(await own()).toMatchObject({ name: "The quay", at: { level: "channel" }, usedIn: namedIn });
+    // The series' own is among the versions kept.
+    const { body } = await ask("person", "GET", `${SERIES}/revisions?path=${FILE}`);
+    expect((await ask("person", "POST", `${SERIES}/revisions/restore`, { path: FILE, id: body.revisions[0].id })).status).toBe(200);
+    expect(await own()).toMatchObject({ name: "The old quay", at: { level: "series" }, usedIn: namedIn });
   });
 
   it("is refused for what is no list of ids, and one in the file is said and names nothing", async () => {

@@ -189,10 +189,11 @@
       "required": [
         "at",
         "places",
+        "missing",
         "problems",
         "limits"
       ],
-      "description": "The places a channel or a series sees: its own by id, then its channel's that none of its own takes the place of.",
+      "description": "The places a channel or a series sees: its own by id, then its channel's that none of its own takes the place of. A series' own that is taken away is not here any more, and its channel's of the same id, where it has one, is seen again: `at` says whose each is.",
       "properties": {
         "at": {
           "$ref": "research.schema.json#/$defs/Level",
@@ -203,6 +204,13 @@
           "items": {
             "$ref": "#/$defs/SeenPlace"
           }
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MissingPlace"
+          },
+          "description": "What the episodes of the level name and no place answers to: no error of theirs, and one made under the id is used from then on."
         },
         "problems": {
           "type": "array",
@@ -378,6 +386,26 @@
               },
               "description": "With `BAD_REQUEST` and `invalid-place`: where what was given, or the record, does not hold."
             }
+          }
+        }
+      }
+    },
+    "MissingPlace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "namedIn"
+      ],
+      "description": "An id that episodes name and no place that can be used has: none of their series' own, nor of the channel.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "namedIn": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlaceUse"
           }
         }
       }

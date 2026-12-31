@@ -56,6 +56,8 @@ export interface LevelPlaces {
   /** The level asked. */
   at: Level;
   places: SeenPlace[];
+  /** What the episodes of the level name and no place answers to: no error of theirs, and one made under the id is used from then on. */
+  missing: MissingPlace[];
   /** What could not be read beside them. */
   problems: ReadProblem[];
   /** The ceilings the reading reached: what is beyond them is not here. Empty when all was read. */
@@ -103,3 +105,8 @@ export type PlaceRefusal = GatewayError & {
   }[];
   };
 };
+
+export interface MissingPlace {
+  id: string;
+  namedIn: PlaceUse[];
+}

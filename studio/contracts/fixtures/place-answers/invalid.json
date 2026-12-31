@@ -113,5 +113,17 @@
         "value": "no-character"
       }
     ]
+  },
+  {
+    "name": "a missing place that does not say who names it",
+    "definition": "LevelPlaces",
+    "base": 0,
+    "code": "required",
+    "patch": [
+      {
+        "op": "remove",
+        "path": "/missing/0/namedIn"
+      }
+    ]
   }
 ]

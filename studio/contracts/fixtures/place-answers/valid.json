@@ -119,6 +119,17 @@
           ]
         }
       ],
+      "missing": [
+        {
+          "id": "attic",
+          "namedIn": [
+            {
+              "series": "physics",
+              "episode": "tides"
+            }
+          ]
+        }
+      ],
       "problems": [],
       "limits": [
         {
@@ -139,6 +150,7 @@
         "channel": "lessons"
       },
       "places": [],
+      "missing": [],
       "problems": [],
       "limits": []
     }

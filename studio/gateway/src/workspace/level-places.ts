@@ -15,7 +15,7 @@ import {
   type CastBy, type Owner, type Place, type PlaceInput, type PlacePatch,
 } from "@studio/cast";
 import type { ReadProblem } from "@studio/contracts/bindings/ts/character-answers.ts";
-import type { LevelPlaces, PlaceUse, SeenPlace } from "@studio/contracts/bindings/ts/place-answers.ts";
+import type { LevelPlaces, MissingPlace, PlaceUse, SeenPlace } from "@studio/contracts/bindings/ts/place-answers.ts";
 import { EPISODES_CONTAINER, LOCATIONS_DIR, PLACE_MANIFEST, SERIES_CONTAINER, episodePath, episodesContainerPath, isLevelName, seriesContainerPath } from "@studio/contracts/src/layout.mjs";
 import { isPlaceId, placesNamed } from "@studio/contracts/src/place.mjs";
 import type { Level } from "@studio/contracts/src/research.mjs";
@@ -122,10 +122,10 @@ class Places {
   /**
    * Say of each place seen which episodes of the level asked name it. An id an
    * episode names is looked for as its series does, so that one a series has a
-   * place of its own for is not said to use the channel's.
+   * place of its own for is not said to use the channel's. What they name and no
+   * place that can be used has goes to `missing`, when that is asked.
    */
-  async sayUses(seen: readonly { owner: Owner; place: SeenPlace }[]): Promise<void> {
-    if (seen.length === 0) return;
+  async sayUses(seen: readonly { owner: Owner; place: SeenPlace }[], missing?: MissingPlace[]): Promise<void> {
     const { channel } = this.asked;
     const ids = new Set(seen.map(({ place }) => place.id));
     const places = new Map(seen.map(({ owner, place }) => [[...owner, place.id].join("/"), place]));
@@ -138,10 +138,15 @@ class Places {
       if (!holder) continue;
       for (const episode of await this.levelsIn(holder, EPISODES_CONTAINER, episodesContainerPath(this.root, channel, series))) {
         for (const id of await this.namedBy(channel, series, episode)) {
-          if (!ids.has(id)) continue;
+          if (!missing && !ids.has(id)) continue;
           const { used } = judgePlaces(await Promise.all(owners.map((owner) => this.read(owner, id))));
           const place = typeof used === "number" ? places.get([...owners[used]!, id].join("/")) : undefined;
           const use: PlaceUse = { series, episode };
+          if (used === null && missing) {
+            const said = missing.find((one) => one.id === id) ?? { id, namedIn: [] };
+            if (!this.reading.room({ at: holder.at, path: folderOf(id) }, use)) continue;
+            if (said.namedIn.push(use) === 1) missing.push(said);
+          }
           if (place && this.reading.room({ at: place.at, path: place.path }, use)) place.usedIn.push(use);
         }
       }
@@ -189,7 +194,7 @@ class Places {
 export async function levelPlaces(root: string, asked: CastingLevel, options: ReadOptions = {}): Promise<LevelPlaces> {
   const places = new Places(root, asked, options);
   const { reading, owners } = places;
-  const answer: LevelPlaces = { at: atOf(owners[0]!), places: [], problems: reading.problems, limits: reading.limits };
+  const answer: LevelPlaces = { at: atOf(owners[0]!), places: [], missing: [], problems: reading.problems, limits: reading.limits };
   const ids: { id: string; owner: Owner }[] = [];
   const taken = new Set<string>();
   for (const owner of owners) for (const id of await places.ids(owner)) if (!taken.has(id)) ids.push({ id, owner }), taken.add(id);
@@ -209,7 +214,7 @@ export async function levelPlaces(root: string, asked: CastingLevel, options: Re
     if (!reading.room(here, found.map(({ place }) => place))) break;
     seen.push(...found);
   }
-  await places.sayUses(seen);
+  await places.sayUses(seen, answer.missing);
   // The level's own by id, and then those of the one above it.
   for (const owner of owners) answer.places.push(...seen.filter((one) => one.owner === owner).map(({ place }) => place));
   return answer;

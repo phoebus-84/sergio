@@ -61,7 +61,10 @@ Nothing said which episodes use a place.
 - One place is written once for every episode that goes back to it, and changed for all of them. An episode does not pin the state of a
   place it was made with: the history of the place says what it was.
 - A series that changes one thing of its channel's place takes a copy of the whole, and gets nothing the channel's is given later.
-- A place that is named by an episode and is not there is no error. A place that comes later under that id is used from then on. The agent's
+- **A series' own place taken away shows its channel's again**, which was there all along: `GET {series}/places` says whose each place is
+  (`at`). The series' own is brought back from the versions kept when its `location.yaml` was deleted by itself; a folder deleted
+  whole is not kept, as no folder is.
+- A place that is named by an episode and is not there is no error: `GET {level}/places` lists the id in `missing`, with the episodes that name it. A place that comes later under that id is used from then on. The agent's
   tool names only places that are there.
 - The comments a person wrote in a `location.yaml` are lost when it is changed; the text that had them is among its versions. A record
   with a field that this version does not know is `broken` to it, and left as it is.
@@ -75,7 +78,6 @@ Nothing said which episodes use a place.
 
 ## Left open
 
-- Deleting a place, and one that is no longer to be used. A person who takes a series' `locations/<id>/` away by the file routes has the series see
-  its channel's again, and the episodes that name a place that is gone go on naming it.
+- Deleting a place, and one that is no longer to be used. The episodes that name a place that is gone go on naming it.
 - 3D sets of these places, and the films, scenes and shots made in them.
 - A cast's character and a place have the same rule in two functions.

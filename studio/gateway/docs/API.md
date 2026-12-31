@@ -2217,7 +2217,7 @@ that could not be read, or a `cast.yaml` with a byte that is not UTF-8, with why
 
 | Route | Answer |
 |---|---|
-| `GET {level}/places` | `200 LevelPlaces`: `{ at, places, problems, limits }` |
+| `GET {level}/places` | `200 LevelPlaces`: `{ at, places, missing, problems, limits }` |
 | `POST {level}/places` | `201 PlaceChanged`: `{ place }`; the operator's key |
 | `PATCH {level}/places/:place` | `200 PlaceChanged`: `{ place }`; the operator's key |
 
@@ -2232,7 +2232,11 @@ the two are never merged. `state` is `usable`; `broken`, when its record is not 
 used while it is; or `not-read`, for a link or a record past a ceiling: which of the two is used is then not known, and is to be shown so. `path` and each
 picture's `file.path` are relative to the place's `at`: `GET {that level}/file/<path>` serves them. A picture that is not there has `there: false`.
 `usedIn` are the episodes of the level asked, `{ series, episode }`, that name the place in their record (`places`, by `PUT …/episodes/:episode/manifest`), as each
-one's series sees the id.
+one's series sees the id. An id that episodes name and no place that can be used has is in `missing`, `{ id, namedIn }`: it fails nothing.
+
+**When a series' own place is taken away** (its folder or its `location.yaml`, by the file routes), the series sees its channel's of the same id
+again, and the answer says so by its `at`: nothing of the channel's was lost while it was hidden. A `location.yaml` deleted by itself is
+among the versions kept, and `{level}/revisions/restore` brings the series' own back; a folder deleted whole is not kept.
 
 **Made** (`PlaceCreation`): `{ id, name, text?, pictures?, tags? }`. Never over one that is there, whatever its record holds: `409 place-exists`.
 **Changed** (`PlaceChange`): `{ name?, text?, pictures?, tags?, expectedRevision }`; what is not named stays, `pictures` and `tags` are given
