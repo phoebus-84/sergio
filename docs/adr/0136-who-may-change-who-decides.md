@@ -122,6 +122,8 @@ be held, in a step of its own.
 - A unit set aside is held where it is kept, and not to what is said above it there: brought back, it runs what is
   in force where it is put, and the person who brings it back sees that in the control. A unit
   made anew is a new unit: it is held to an earlier one of its name only where the engine finds that one beside it.
+- Between two processes of the engine nothing is waited for: that two changes are judged one after the other
+  supposes that a process, once it has told of its write, makes it before the other has judged its own.
 - What an agent with a shell can write is not held by this step, as ADR-0073 says of the studio's files.
   Holding it needs the choice signed by the person, which is a later step.
 - The level a library's own pipeline is for is told by the engine's that it extends. One that extends none is
