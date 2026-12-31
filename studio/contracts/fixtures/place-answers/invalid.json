@@ -12,15 +12,39 @@
     ]
   },
   {
-    "name": "sets, which these places do not have yet",
+    "name": "a place that does not say its sets",
+    "definition": "LevelPlaces",
+    "base": 0,
+    "code": "required",
+    "patch": [
+      {
+        "op": "remove",
+        "path": "/places/0/sets"
+      }
+    ]
+  },
+  {
+    "name": "a set that does not say who asked for it",
+    "definition": "LevelPlaces",
+    "base": 0,
+    "code": "required",
+    "patch": [
+      {
+        "op": "remove",
+        "path": "/places/0/sets/0/askedBy"
+      }
+    ]
+  },
+  {
+    "name": "a job that says what it cost, which its ledger says",
     "definition": "LevelPlaces",
     "base": 0,
     "code": "additionalProperties",
     "patch": [
       {
         "op": "add",
-        "path": "/places/0/sets",
-        "value": []
+        "path": "/places/0/sets/0/job/price",
+        "value": 1
       }
     ]
   },

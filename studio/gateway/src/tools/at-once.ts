@@ -28,7 +28,8 @@ export function refusedBeside(running: readonly ToolRun[], call: { tool: string;
 }
 
 /** The units a tool works on, from what holds it to its unit (operator-tools.ts `prepareParams`): a series' episode, a film's, or both. */
-export function unitsOf(tool: { episodeOnly: boolean; parameters: Record<string, unknown> }): ("episode" | "film")[] {
+export function unitsOf(tool: { episodeOnly: boolean; filmOrEpisode?: boolean; parameters: Record<string, unknown> }): ("episode" | "film")[] {
   if (tool.episodeOnly) return ["episode"];
-  return Object.hasOwn((tool.parameters.properties ?? {}) as object, "film") ? ["film"] : ["episode", "film"];
+  const named = (tool.parameters.properties ?? {}) as object;
+  return Object.hasOwn(named, "film") && !(tool.filmOrEpisode && Object.hasOwn(named, "episode")) ? ["film"] : ["episode", "film"];
 }

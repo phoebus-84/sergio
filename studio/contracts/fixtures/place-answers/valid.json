@@ -42,6 +42,56 @@
             "path": "locations/harbour"
           },
           "instead": null,
+          "sets": [
+            {
+              "set": {
+                "name": "a",
+                "path": "locations/harbour/sets/a",
+                "state": "there",
+                "provider": "worldlabs-atlas",
+                "createdAt": "2026-12-31T10:00:00.000Z",
+                "size": "1280x720",
+                "prompt": null,
+                "pictures": [
+                  {
+                    "path": "locations/harbour/pictures/quay.png",
+                    "there": true,
+                    "bytes": 12,
+                    "contentType": "image/png"
+                  }
+                ],
+                "posed": {
+                  "at": "2026-12-31T10:00:00.000Z",
+                  "frames": 1,
+                  "files": []
+                },
+                "splats": [],
+                "meshes": [],
+                "views": [],
+                "licence": {
+                  "plan": "paid",
+                  "commercialUse": true
+                },
+                "pending": [
+                  "splat-draft"
+                ],
+                "problems": []
+              },
+              "askedBy": {
+                "series": "physics",
+                "episode": "tides"
+              },
+              "job": {
+                "step": "splat-draft",
+                "askedBy": {
+                  "series": "physics",
+                  "episode": "tides"
+                },
+                "startedAt": "2026-12-31T10:05:00.000Z",
+                "heard": true
+              }
+            }
+          ],
           "usedIn": [
             {
               "series": "physics",
@@ -73,6 +123,39 @@
             },
             "path": "locations/pier"
           },
+          "sets": [
+            {
+              "set": {
+                "name": "a",
+                "path": "locations/harbour/sets/a",
+                "state": "there",
+                "provider": "worldlabs-atlas",
+                "createdAt": "2026-12-31T10:00:00.000Z",
+                "size": "1280x720",
+                "prompt": null,
+                "pictures": [
+                  {
+                    "path": "locations/harbour/pictures/quay.png",
+                    "there": true,
+                    "bytes": 12,
+                    "contentType": "image/png"
+                  }
+                ],
+                "posed": null,
+                "splats": [],
+                "meshes": [],
+                "views": [],
+                "licence": {
+                  "plan": "paid",
+                  "commercialUse": true
+                },
+                "pending": [],
+                "problems": []
+              },
+              "askedBy": null,
+              "job": null
+            }
+          ],
           "usedIn": [],
           "problems": [
             {
@@ -104,6 +187,7 @@
           "createdAt": null,
           "hides": null,
           "instead": null,
+          "sets": [],
           "usedIn": [],
           "problems": [
             {
@@ -192,6 +276,7 @@
           "path": "locations/harbour"
         },
         "instead": null,
+        "sets": [],
         "usedIn": [
           {
             "series": "physics",

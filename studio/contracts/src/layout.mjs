@@ -375,6 +375,27 @@ export function placePath(root, { channel, series }, id) {
   return join(series === undefined ? channelPath(root, channel) : seriesPath(root, channel, series), LOCATIONS_DIR, id);
 }
 
+/** What the name of a place's 3D set, or of a step of one, is made of: a film's too (ADR-0057). */
+const SET_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+function holdSetName(set) {
+  if (typeof set !== "string" || !SET_NAME.test(set)) throw new UnitNameError(UNIT_NAME, `${said(set)} is no name of a set: lowercase letters, digits, underscores and hyphens, at most 64`);
+}
+
+/** The folder of a 3D set of a place of a channel or of a series, laid out as a film's (ADR-0137). */
+export function placeSetPath(root, level, id, set) {
+  holdSetName(set);
+  return join(placePath(root, level, id), "sets", set);
+}
+
+/** Where a channel or a series keeps the job each set of its places has at a provider: the engine's own (engine-records.mjs, `place-jobs`). */
+export const PLACE_JOBS_DIR = ".place-jobs";
+
+/** The note of the one job a set of such a place can have (ADR-0137): beside the places, and not in the set, whose files are anyone's. */
+export function placeJobPath(root, level, id, set) {
+  holdSetName(set);
+  return join(placePath(root, level, id), "..", "..", PLACE_JOBS_DIR, id, `${set}.json`);
+}
+
 /** Path to a channel source: shared material episodes pin, never copy (ADR-0035). */
 export function sourcePath(root, channel, name) {
   return join(channelPath(root, channel), "sources", name);

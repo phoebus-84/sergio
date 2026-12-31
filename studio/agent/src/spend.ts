@@ -24,7 +24,7 @@
 import { load as loadYaml } from "js-yaml";
 import { listProfiles, priceOf, type MeasuredInput, type PricedProfile } from "@av/fal-media";
 import {
-  SpendRefused, withSpend, resolveBudgetEnvelope, settleSpend, toMicros,
+  SpendRefused, withSpend, budgetLedgerDir, releaseSpend, resolveBudgetEnvelope, settleSpend, toMicros,
   type Money, type SpendCall,
 } from "@studio/contracts/src/budget.mjs";
 
@@ -52,6 +52,8 @@ export interface PaidCall {
   purpose: string;
   /** The model chosen for it, and why (ADR-0096): the line that closes the spend says it, failed or not. */
   binding?: ModelBinding | Readonly<Record<string, unknown>> | undefined;
+  /** What the reservation is of, for who finds it later. */
+  detail?: Record<string, unknown>;
   /** What it is expected to cost. Without one: what fal's default request of the model costs. */
   estimate?: Estimate;
 }
@@ -144,7 +146,7 @@ async function paidOn<T>(target: PaidCallTarget, call: PaidCall, perform: Parame
     root: target.libraryRoot,
     episode: ref, actor: runActor(), correlationId: runStep(),
     capability: call.capability, provider: call.provider, profile, purpose: call.purpose,
-    binding: call.binding, estimate, priced, envelope, ...(!priced && note ? { unpricedBecause: note } : {}),
+    binding: call.binding, ...(call.detail ? { detail: call.detail } : {}), estimate, priced, envelope, ...(!priced && note ? { unpricedBecause: note } : {}),
   }, (spend) => answered(unit, call.purpose, spend, perform), {
     // The work happened and its output is on disk; the reservation stays
     // open, so the budget keeps counting it until someone looks.
@@ -242,4 +244,24 @@ export async function settleLeftOpen(
   const { ledgerDir } = await resolveBudgetEnvelope(target.libraryRoot, ref, (text) => loadYaml(text));
   const result = await settleSpend(ledgerDir, { root: target.libraryRoot, episode: ref, actor: runActor(), correlationId: runStep(), reserveId, cost, basis, binding, ...(providerRequestId ? { providerRequestId } : {}) });
   return result.ok;
+}
+
+/** Throw unless the settings a budget is read from can be read, as a paid call does: for work that goes on, on a reservation there is, and is about to be asked for. */
+export async function budgetToBeRead({ libraryRoot, channel, series, episode }: PaidCallTarget): Promise<void> {
+  await heard(() => resolveBudgetEnvelope(libraryRoot, { channel, series, episode }, (text) => loadYaml(text)));
+}
+
+/**
+ * Close a reservation of a series' episode that is over: at `cost`, or, with
+ * null, given back for `why`. Its ledger is its own journal, whatever its
+ * settings say or whether they can be read. Null when it is closed, now or
+ * before; else why it is not.
+ */
+export async function closeOver({ libraryRoot, ...episode }: PaidCallTarget, reserveId: string, cost: Money | null, why: string, extra: { providerRequestId?: string | undefined; binding?: ModelBinding | undefined } = {}): Promise<string | null> {
+  const dir = budgetLedgerDir(libraryRoot, episode);
+  const line = { root: libraryRoot, episode, actor: runActor(), correlationId: runStep(), reserveId, binding: extra.binding };
+  const closed = cost
+    ? await settleSpend(dir, { ...line, cost, basis: "estimate", ...(extra.providerRequestId ? { providerRequestId: extra.providerRequestId } : {}) })
+    : await releaseSpend(dir, { ...line, reason: why });
+  return closed.ok || closed.code === "BUDGET_NOT_OPEN" ? null : closed.reason;
 }

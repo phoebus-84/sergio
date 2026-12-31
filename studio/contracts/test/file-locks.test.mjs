@@ -191,6 +191,12 @@ test("a name held while something is made is refused to a second at once, and no
     await writeFile(path.join(root, ".locks", left), JSON.stringify({ token: "dead", expiresAt: new Date(0).toISOString(), resource: name }));
   }, taken);
   assert.equal(await withNameHeld(root, name, async () => "again", taken), "again");
+  // Its holder asks whether it is held still: not once its file is another's, or gone.
+  await withNameHeld(root, name, async (held) => {
+    assert.equal(await held(), true);
+    await rm(path.join(root, ".locks"), { recursive: true });
+    assert.equal(await held(), false);
+  }, taken);
 });
 
 /** A process that holds `name` until it is killed; answers once it does. */

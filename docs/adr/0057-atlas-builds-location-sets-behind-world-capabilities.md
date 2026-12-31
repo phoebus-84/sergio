@@ -17,7 +17,8 @@ implemented:
 - sets in the skills `film-breakdown` and `shot-production`.
 
 Amended by [ADR-0133](0133-a-channel-and-a-series-have-places-of-their-own.md): a channel and a series have
-places of their own, with a record; a film's stay as they are here.
+places of their own, with a record; a film's stay as they are here. Their 3D sets are
+[ADR-0137](0137-the-3d-sets-of-a-channels-and-a-series-places.md).
 
 What the documentation says, what the first real run showed and what is
 still to run, and what a first reading made without the documentation got

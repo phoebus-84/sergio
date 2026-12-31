@@ -13,7 +13,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { StageShotReport } from "@av/blender/stage-shot";
-import { castRole, createCharacter, releaseForm, updateCharacter } from "@studio/cast";
+import { castRole, createCharacter, createPlace, releaseForm, updateCharacter } from "@studio/cast";
 import { describeStageShot, placeOf, registerStageShotTools } from "../src/stage-shot-tools.js";
 import { writeFace, writeTake } from "./fixtures/face-episode.js";
 
@@ -183,7 +183,7 @@ describe("pva_stage_shot", () => {
     await expect(fresh({ set: "assets/blender/street/scene.fbx" })).rejects.toThrow("a set is a .blend file or a .glb of a place: assets/blender/street/scene.fbx");
     await expect(fresh({ setScale: 2 })).rejects.toThrow("setScale, setTurn and setMove put a .glb set on the stage: a .blend is placed by whoever made it");
     await expect(fresh({ locationSet: { location: "yard", set: "a" } })).rejects.toThrow("give set or locationSet, not both");
-    await expect(fresh({ set: undefined, setCamera: undefined, locationSet: { location: "yard", set: "a" } })).rejects.toThrow("a location's set belongs to a film, and sample-channel is not one");
+    await expect(fresh({ set: undefined, setCamera: undefined, locationSet: { location: "yard", set: "a" } })).rejects.toThrow('there is no place "yard" in sample-channel/sample-series or sample-channel');
     await expect(fresh({ view: "front" })).rejects.toThrow("the set's own camera is not asked for in words");
     await expect(fresh({ set: undefined })).rejects.toThrow("the set's own camera was asked for, and there is no set");
     await expect(fresh({ players: [{ role: "host", rigPath: "assets/models/child.glb" }] })).rejects.toThrow("say which character is filmed: a rig of the episode (rigPath) or a role of the series' cast (role), one or the other");
@@ -433,6 +433,26 @@ describe("pva_stage_shot on a .glb of a place", () => {
     expect(provenance().set).not.toHaveProperty("placement");
     await stage({ shotId: "take", overwrite: true, set: "assets/models/yard.glb", setScale: 0.5 });
     expect(provenance().set).toEqual({ file: "assets/models/yard.glb", sha256: expect.any(String), placement: { scale: 0.5 } });
+  });
+
+  it("stages in the 3D set of a place that the episode's series sees: its own before its channel's (ADR-0137)", async () => {
+    const at = { channel: "jokes", series: "sketches", episode: "one" };
+    const mine = mkdirOf(root, "jokes", "series", "sketches", "episodes", "one");
+    writeFileSync(join(mkdirOf(mine, "assets", "models"), "guard.glb"), "the guard, at rest");
+    await createPlace(root, { channel: "jokes" }, { id: "yard", name: "The yard" });
+    const set = (level: string[], text: string) => writeFileSync(join(mkdirOf(root, "jokes", ...level, "locations", "yard", "sets", "a"), "draft.glb"), text);
+    const kept = () => JSON.parse(readFileSync(join(mine, "assets", "video", "take.provenance.json"), "utf8")).set;
+    await expect(stage({ ...at, locationSet: { location: "yard", set: "a" } })).rejects.toThrow('the place yard of jokes has no locations/yard/sets/a/draft.glb: make the set\'s mesh with pva_location_mesh { channel: "jokes", series: "sketches", episode: "one", location: "yard", set: "a" }');
+    set([], "the channel's");
+    await stage({ ...at, locationSet: { location: "yard", set: "a" } });
+    const ofTheChannel = kept();
+    expect(ofTheChannel).toMatchObject({ file: "locations/yard/sets/a/draft.glb", of: "jokes", locationSet: { location: "yard", set: "a" } });
+    await createPlace(root, { channel: "jokes", series: "sketches" }, { id: "yard", name: "Its own" });
+    set(["series", "sketches"], "the series'");
+    await stage({ ...at, overwrite: true, locationSet: { location: "yard", set: "a" } });
+    expect(kept()).toMatchObject({ of: "jokes/sketches" });
+    expect(kept().sha256).not.toBe(ofTheChannel.sha256);
+    await expect(stage({ ...at, locationSet: { location: "attic", set: "a" } })).rejects.toThrow('there is no place "attic"');
   });
 
   it("says what to make when the set has no mesh, and stays inside the film", async () => {

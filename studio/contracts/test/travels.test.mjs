@@ -24,7 +24,7 @@ test("every kind of record says whether it travels, and no other name does", () 
 
 test("which kinds stay is the decision of ADR-0130: another answer is another decision", () => {
   assert.deepEqual(Object.entries(RECORD_TRAVELS).filter(([, travels]) => !travels).map(([kind]) => kind).sort(), [
-    "agent-session", "cut-history", "cut-work", "locks", "media-copies", "pairings", "render-cache", "rentals", "requests", "revisions", "sections", "staging", "steps"]);
+    "agent-session", "cut-history", "cut-work", "locks", "media-copies", "pairings", "place-jobs", "render-cache", "rentals", "requests", "revisions", "sections", "staging", "steps"]);
   assert.deepEqual(LOCAL_FOLDERS, [".cache", ".cut"]);
 });
 
@@ -62,7 +62,7 @@ test("the rules are these, in this order: git takes the last that holds, and loo
   assert.deepEqual(LOCAL_PLACES.flatMap(({ rules }) => rules), [
     ".cache/", ".cut/", "**/journal/steps/",
     "!**/.revisions/", "**/.revisions/*", "!**/.revisions/references/", "**/.revisions/references/*", "!**/.revisions/references/*.reference.json/",
-    ".locks/", ".making/", ".requests/", "**/journal/agent-session.jsonl", "**/artifacts/cut.json.lock",
+    ".locks/", ".making/", ".requests/", ".place-jobs/", "**/journal/agent-session.jsonl", "**/artifacts/cut.json.lock",
     ".*.[0-9]*.[0-9]*.sergio-write", ".*.[0-9]*.[0-9]*.sergio-removing", ".*.[0-9]*.[0-9]*.sergio-removed"]);
 });
 

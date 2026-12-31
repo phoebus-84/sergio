@@ -352,6 +352,78 @@ describe("the places a series sees", () => {
   });
 });
 
+describe("the 3D sets of a place", () => {
+  /** A set as the agent's tools keep one, in the place at `dir`. */
+  const set = (dir: string, name: string, doc: object = {}) => {
+    put(`${dir}/locations/quay/sets/${name}/set.json`, JSON.stringify({ version: 1, location: "quay", set: name, provider: "worldlabs-atlas", createdAt: "2026-12-31T10:00:00.000Z", size: "1280x720", pictures: [{ file: "locations/quay/a.png" }], views: {}, splats: {}, meshes: { draft: { file: "draft.glb", from: "draft", at: "2026-12-31T10:01:00.000Z" } }, askedBy: { channel: "lessons", series: "physics", episode: "tides" }, ...doc }));
+    put(`${dir}/locations/quay/sets/${name}/draft.glb`, "a mesh");
+  };
+  const note = (dir: string, name: string, doc: object = {}) => put(`${dir}/.place-jobs/quay/${name}.json`, JSON.stringify({ version: 1, step: "splat-draft", by: { channel: "lessons", series: "physics", episode: "waves" }, startedAt: "2026-12-31T10:05:00.000Z", operationId: "op_1", ...doc }));
+
+  it("are said with it: what each holds, who began it, and the job it has, whose own place each is", async () => {
+    await createPlace(root, OF, { id: "quay", name: "The quay" });
+    await createPlace(root, OF_SERIES, { id: "quay", name: "Its own" });
+    put("lessons/locations/quay/a.png", "a picture");
+    set("lessons", "a");
+    set("lessons", "b", { askedBy: undefined });
+    note("lessons", "a");
+    const [place] = (await read(CHANNEL)).places;
+    const by = { series: "physics", episode: "tides" };
+    expect(place!.sets.map(({ set: { name, path, state, pictures, meshes, pending }, askedBy, job }) => [name, path, state, pictures[0]?.there ?? null, meshes[0]!.file.bytes, pending, askedBy, job])).toEqual([
+      ["a", "locations/quay/sets/a", "there", true, 6, ["splat-draft"], by, { step: "splat-draft", askedBy: { series: "physics", episode: "waves" }, startedAt: "2026-12-31T10:05:00.000Z", heard: true }],
+      ["b", "locations/quay/sets/b", "there", true, 6, [], null, null],
+    ]);
+    expect(place!.problems).toEqual([]);
+    // The series sees its own place whole, which has none yet.
+    expect((await own(SERIES)).sets).toEqual([]);
+    set("lessons/series/physics", "c");
+    note("lessons/series/physics", "c", { operationId: null });
+    expect((await own(SERIES)).sets.map(({ set: one, job }) => [one.name, job?.heard])).toEqual([["c", false]]);
+    // As the answer to a change says it too.
+    expect((await write("PATCH", CHANNEL, { text: "Old.", expectedRevision: place!.revision! })).sets).toHaveLength(2);
+  });
+
+  it("are said from when the first job is noted, before there is a folder; and a job that is over is none", async () => {
+    await createPlace(root, OF, { id: "quay", name: "The quay" });
+    note("lessons", "a", { step: "pose", operationId: null, over: null });
+    put("lessons/.place-jobs/quay/a.request.json", "{}");
+    put("lessons/.place-jobs/quay/a.record.json", JSON.stringify({ version: 1 }));
+    expect((await own(CHANNEL)).sets.map(({ set: one, askedBy, job }) => [one.name, one.path, one.state, one.pending, askedBy, job])).toEqual([
+      ["a", "locations/quay/sets/a", "not-read", ["pose"], null, { step: "pose", askedBy: { series: "physics", episode: "waves" }, startedAt: "2026-12-31T10:05:00.000Z", heard: false }],
+    ]);
+    note("lessons", "a", { over: { spent: true } });
+    expect((await own(CHANNEL)).sets).toEqual([]);
+    set("lessons", "a");
+    expect((await own(CHANNEL)).sets.map(({ set: one, job }) => [one.state, one.pending, job])).toEqual([["there", [], null]]);
+  });
+
+  it("say what cannot be read of one, follow no link, and name no episode of another channel", async () => {
+    await createPlace(root, OF, { id: "quay", name: "The quay" });
+    set("lessons", "a", { askedBy: { channel: "elsewhere", series: "x", episode: "y" } });
+    put("lessons/.place-jobs/quay/a.json", "{");
+    put("away/set.json", JSON.stringify({ provider: "secret" }));
+    symlinkSync(at("away"), at("lessons/locations/quay/sets/b"));
+    put("lessons/locations/quay/sets/c/set.json", "[]");
+    const { sets } = await own(CHANNEL);
+    expect(sets.map(({ set: { name, state, provider, problems }, askedBy, job }) => [name, state, provider, askedBy, job, problems.map(({ code, path }) => [code, path])])).toEqual([
+      ["a", "there", "worldlabs-atlas", null, null, [["unreadable", ".place-jobs/quay/a.json"], ["missing", "locations/quay/a.png"]]],
+      ["b", "not-read", null, null, null, [["link", "locations/quay/sets/b"]]],
+      ["c", "there", null, null, null, [["invalid", "locations/quay/sets/c/set.json"]]],
+    ]);
+  });
+
+  it("have the notes of their jobs written by no route of files, and move with their level", async () => {
+    await createPlace(root, OF_SERIES, { id: "quay", name: "Its own" });
+    note("lessons/series/physics", "a");
+    for (const who of ["agent", "person"] as const) {
+      for (const [method, url, body] of [["PUT", `${SERIES}/files`, { path: ".place-jobs/quay/a.json", content: "{}" }], ["PUT", `${SERIES}/files`, { path: ".place-jobs/quay/new.json", content: "{}" }], ["DELETE", `${SERIES}/files?path=.place-jobs/quay/a.json`, undefined]] as const) {
+        const answer = await ask(who, method, url, body);
+        expect([answer.status, answer.body.error, answer.body.details.record], `${who} ${method} ${url}`).toEqual([403, "ENGINE_RECORD", "place-jobs"]);
+      }
+    }
+  });
+});
+
 describe("where a place is used", () => {
   const uses = async (level: string) => Object.fromEntries((await read(level)).places.map(({ id, at: owner, usedIn }) => [`${owner.level} ${id}`, usedIn.map(({ series, episode }) => `${series}/${episode}`)]));
   const say = async (series: string, episode: string, places: string[] | null) => {

@@ -233,6 +233,17 @@ describe("every tool the studio registers", () => {
     expect(() => refuseReferencesGiven(root, "pva_made_up", { takes: [{ at: "lessons/physics/none", still: "nothing/there.png" }, { channel: "nobody", still: "own.png" }] })).not.toThrow();
   });
 
+  it("is refused one of a place of a channel or of its series, named from the place's own folder", () => {
+    for (const level of ["lessons", "lessons/series/physics"]) {
+      put(`${level}/locations/harbour/photos/still.png`, STILL);
+      const { parameters } = registered.get("pva_location_set")!;
+      const ask = (pictures: string[]) => () => refuseReferencesGiven(root, "pva_location_set", { ...EPISODE, location: "harbour", set: "a", pictures }, { schema: parameters });
+      expect(ask(["photos/still.png"]), level).toThrow(/photos\/still\.png is kept as a reference only/);
+      put(`${level}/locations/harbour/photos/still.png`, "mine");
+      expect(ask(["photos/still.png"]), level).not.toThrow();
+    }
+  });
+
   it("is refused one by a list that names it, a list in that list, and a numbered name that counts it", () => {
     const at = "lessons/series/physics/episodes/tides";
     const stitch = (clip: string) => refuseReferencesGiven(root, "pva_stitch_video_clips", { ...EPISODE, clipPaths: [clip] });

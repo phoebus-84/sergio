@@ -15,6 +15,7 @@ import type { GatewayEvent } from "../src/events/bus.js";
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
+import { unitsOf } from "../src/tools/at-once.js";
 
 const FAKE = new URL("./support/fake-tools.ts", import.meta.url).href;
 const EPISODE = "/api/channels/kitchen/series/basics/episodes/ep-one";
@@ -136,6 +137,14 @@ describe("what a run's line says beside how it ended", () => {
 });
 
 describe("the list", () => {
+  it("offers a tool of a film or an episode at both, by the names it takes", () => {
+    const names = (...of: string[]) => ({ properties: Object.fromEntries(of.map((name) => [name, {}])) });
+    const both = names("film", "channel", "series", "episode");
+    expect(unitsOf({ episodeOnly: false, filmOrEpisode: true, parameters: both })).toEqual(["episode", "film"]);
+    expect(unitsOf({ episodeOnly: false, filmOrEpisode: false, parameters: both })).toEqual(["film"]);
+    expect(unitsOf({ episodeOnly: false, filmOrEpisode: true, parameters: names("film") })).toEqual(["film"]);
+  });
+
   it("lists what is on the allowlist and registered, with its schema as it is, to either credential", async () => {
     for (const headers of [operator, agent]) {
       const { status, body } = await ask("GET", "/api/tools", undefined, headers);

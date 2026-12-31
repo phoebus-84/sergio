@@ -5,7 +5,7 @@
  */
 
 import type { Level } from "./research.js";
-import type { ReadProblem, ReadLimit, HeldFile } from "./character-answers.js";
+import type { ReadProblem, ReadLimit, HeldFile, PlaceSet } from "./character-answers.js";
 import type { Slug, PlaceName, PlaceText, PlacePictures, PlaceTags } from "./place.js";
 import type { GatewayError } from "./gateway-error.js";
 
@@ -28,6 +28,28 @@ export interface PlaceUse {
   episode: string;
 }
 
+export interface SetAsker {
+  series: string;
+  episode: string;
+}
+
+export interface SetJob {
+  /** As in `pending` of the set. */
+  step: string;
+  askedBy: SetAsker;
+  startedAt: string;
+  /** Whether the provider said it has it. False: the step, asked for again by the same episode, goes on with it. */
+  heard: boolean;
+}
+
+export interface SharedSet {
+  /** What it holds, as a film's set is said; its paths are from the folder of the place's level. */
+  set: PlaceSet;
+  /** The episode that began it. Null when its record does not say. */
+  askedBy: SetAsker | null;
+  job: SetJob | null;
+}
+
 export interface SeenPlace {
   id: string;
   /** The level whose folder the paths here are relative to: `GET {that level}/file/<path>` serves each. */
@@ -47,6 +69,8 @@ export interface SeenPlace {
   hides: PlaceElsewhere | null;
   /** Of one that is `broken`: the place of the same id that is used while it is. Null when there is none, or when that one was not read. */
   instead: PlaceElsewhere | null;
+  /** Its 3D sets. None of one that is `not-read`. */
+  sets: SharedSet[];
   /** The episodes of the level asked that name it, as each one's series sees it: those that name a series' own place of this id are not here. */
   usedIn: PlaceUse[];
   problems: ReadProblem[];
