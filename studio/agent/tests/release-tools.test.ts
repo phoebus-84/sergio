@@ -414,6 +414,16 @@ describe("pva_release_model", () => {
     return "artifacts/face/guide";
   };
 
+  it("a face stopped before it has its place leaves neither the folder nor the record, nor what it was made in", async () => {
+    pose(RIG, ["walking"]);
+    await release();
+    const face = faceOf(readFileSync(join(character(), "forms/rig/v1/rig.glb")));
+    const before = [readFileSync(join(character(), "character.yaml"), "utf-8"), listed(character())];
+    await expect(tool.execute("call", { ...REF, character: "guide", face }, AbortSignal.abort(new Error("stopped")))).rejects.toThrow("stopped");
+    expect([readFileSync(join(character(), "character.yaml"), "utf-8"), listed(character())]).toEqual(before);
+    expect(existsSync(join(root, REF.channel, ".making"))).toBe(false);
+  });
+
   it("releases a rig with the face made on it: its files, its sheet, and what its form can now do with it", async () => {
     pose(RIG, ["walking"]);
     const result = await release({ face: faceOf(RIG) });

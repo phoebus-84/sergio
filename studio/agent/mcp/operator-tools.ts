@@ -312,6 +312,9 @@ function strays(schema: unknown, value: unknown, path: string, opaque: readonly 
   });
 }
 
+/** Whether a text is an id as one is made (@studio/cast `assertSlug`): no path, and no name of an owner. */
+const isId = (text: string): boolean => text.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(text);
+
 /** A tool as far as its parameters are held by it. */
 export type HeldTool = Pick<OperatorTool, "name" | "parameters"> & Partial<Pick<OperatorTool, "episodeOnly" | "opaque" | "idsAlone" | "asksOfAnother">>;
 
@@ -383,7 +386,7 @@ function held(tool: HeldTool, unit: RunUnit, sent: Record<string, unknown>, { va
   if (elsewhere.length > 0) return refused("unit", elsewhere.map(({ path }) => ({ path, message: `names a unit below the top: the run is of ${key}, which the address names` })));
   const problems: ParamProblem[] = found.map(({ path }) => ({ path, message: `is not a parameter of ${tool.name}` }));
   for (const name of tool.idsAlone ?? []) {
-    if (typeof params[name] === "string" && params[name].includes("/")) problems.push({ path: `$.${name}`, message: `is an id alone here, of what ${key} has or the level above it: another owner's is not a person's to name` });
+    if (typeof params[name] === "string" && !isId(params[name])) problems.push({ path: `$.${name}`, message: `is an id alone here, lowercase letters, digits and single hyphens, of what ${key} has or the level above it: another owner's is not a person's to name` });
   }
   for (const error of values ? Value.Errors(tool.parameters as never, params) : []) {
     const missing = (error.params as { requiredProperties?: string[] } | undefined)?.requiredProperties;

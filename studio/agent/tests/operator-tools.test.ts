@@ -74,7 +74,7 @@ describe("the list of a person's tools", () => {
     const release = tool("pva_release_model");
     for (const unit of [EPISODE, SHOT]) {
       expect(prepareParams(release, unit, { modelPath: "assets/models/a.glb", character: "guide" })).toMatchObject({ ok: true, params: { character: "guide", channel: unit.channel, series: unit.series, episode: unit.episode } });
-      for (const character of ["other/guide", `${unit.channel}/guide`, `${unit.channel}/${unit.series}/guide`, "../guide"]) {
+      for (const character of ["other/guide", `${unit.channel}/guide`, `${unit.channel}/${unit.series}/guide`, "../guide", `${unit.channel}\\guide`, ".", "..", "_", "", "a".repeat(65)]) {
         expect(prepareParams(release, unit, { modelPath: "assets/models/a.glb", character }), character).toMatchObject({ ok: false, reason: "params", problems: [{ path: "$.character" }] });
       }
       // So is one asked about.
