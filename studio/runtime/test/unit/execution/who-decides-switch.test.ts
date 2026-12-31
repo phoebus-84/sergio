@@ -1,0 +1,331 @@
+// A unit whose "who decides" is changed while it is under way (ADR-0135):
+// what a guided pipeline left in the journal, read by the automatic one the
+// unit runs now, and by the guided one when it goes back.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
+import { ExecutionService } from "../../../src/execution/service.js";
+import { JournalReviewGate } from "../../../src/execution/journal-review-gate.js";
+import { pipelineOf } from "../../../src/pipeline/declared.js";
+import type { Principal } from "../../../src/execution/types.js";
+import { ok } from "../../../src/result.js";
+
+const BUILTIN = fileURLToPath(new URL("../../../../pipelines/pipelines", import.meta.url));
+const KEY = "operator-key-for-tests";
+const roots: string[] = [];
+// What a person signs is dated by the clock: each decision here is a second after the one before it.
+beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-01-10T10:00:00.000Z") }); });
+afterEach(() => { vi.useRealTimers(); });
+afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))); });
+
+const FILM = { channel: "a-film", series: "_", episode: "_" };
+const SCENE = { channel: "a-film", series: "010-one", episode: "_" };
+const SHOT = { channel: "a-film", series: "010-one", episode: "010-a" };
+
+interface Level {
+  ref: typeof FILM; guided: string; auto: string;
+  /** What is done first, and asks nobody in either. */
+  before: [stage: string, file: string][];
+  /** The stage a person reviews in the guided pipeline, and the one built on it. */
+  stage: string; file: string; next: string;
+}
+const LEVELS: [string, Level][] = [
+  ["a film", { ref: FILM, guided: "film-project", auto: "film-project-auto", before: [], stage: "development", file: "treatment.md", next: "screenplay" }],
+  ["a scene", { ref: SCENE, guided: "film-scene", auto: "film-scene-auto", before: [], stage: "direction", file: "scene-direction.md", next: "shots" }],
+  ["a shot", { ref: SHOT, guided: "film-shot", auto: "film-shot-auto", before: [["plan", "shot-plan.md"]], stage: "media", file: "shot-takes.json", next: "cut" }],
+  ["a scene by pipelines of the library's own", { ref: SCENE, guided: "own-asks", auto: "own-asks-nobody", before: [], stage: "words", file: "words.md", next: "picture" }],
+];
+
+const OWN = (id: string, review: string) => `pipeline:
+  id: ${id}
+  version: "1.0.0"
+  stages:
+    - { id: words, name: Words, type: editorial, outputs: [{ contract: words.md, version: "1.0.0" }], gates: { autopilot: true, review: ${review}, retry_on_failure: 0 }, depends_on: [] }
+    - { id: picture, name: Picture, type: editorial, outputs: [{ contract: picture.md, version: "1.0.0" }], gates: { autopilot: true, review: none, retry_on_failure: 0 }, depends_on: [words] }
+`;
+
+async function unit(level: Level, { key = KEY as string | null } = {}) {
+  const root = await mkdtemp(join(tmpdir(), "who-decides-"));
+  roots.push(root);
+  const { ref } = level;
+  await mkdir(join(root, "a-film"));
+  await writeFile(join(root, "a-film", "film.yaml"), "title: A film\n");
+  const dir = episodePath(root, ref.channel, ref.series, ref.episode);
+  await mkdir(join(dir, "artifacts"), { recursive: true });
+  await mkdir(join(root, "pipelines"));
+  await writeFile(join(root, "pipelines", "own-asks.yaml"), OWN("own-asks", "human"));
+  await writeFile(join(root, "pipelines", "own-asks-nobody.yaml"), OWN("own-asks-nobody", "none"));
+  await writeFile(join(root, "pipelines", "spec-asks.yaml"), OWN("spec-asks", "human").replaceAll("words", "spec"));
+  await writeFile(join(root, "pipelines", "spec-asks-nobody.yaml"), OWN("spec-asks-nobody", "none").replaceAll("words", "spec"));
+  await writeFile(join(root, "pipelines", "own-asks-the-agent.yaml"), OWN("own-asks-the-agent", "skill"));
+
+  const serviceWith = (operatorKey: string | null) => new ExecutionService({
+    libraryRoot: root, builtinPipelines: BUILTIN, operatorKey, review: new JournalReviewGate(operatorKey),
+    budget: { maySpend: async () => ok({ reserveId: "none", estimatedCost: 0 }) },
+  });
+  const service = serviceWith(key);
+  const set = (pipeline: string) => writeFile(join(dir, "pipeline.yaml"), `pipeline: ${pipeline}\n`);
+  await set(level.guided);
+  const runs = () => pipelineOf(root, ref);
+  const status = async (principal: Principal = "agent", pipeline = runs()) => {
+    const answer = await service.status(ref, pipeline, { principal });
+    if (!answer.ok) throw new Error(answer.error.message);
+    return answer.value;
+  };
+  const report = async (stageId: string, principal: Principal = "agent", pipeline = runs()) =>
+    (await status(principal, pipeline)).stages.find((stage) => stage.stageId === stageId)!;
+  const claim = async (stage: string, opts: { rerun?: boolean; principal?: Principal; dryRun?: boolean } = {}, pipeline = runs()) => {
+    const answer = await service.claim(ref, pipeline, { stage, ...opts });
+    if (!answer.ok) throw new Error(answer.error.message);
+    return answer.value;
+  };
+  const perform = async (stage: string, file: string, text: string, opts: { rerun?: boolean } = {}) => {
+    const claimed = await claim(stage, { principal: "operator", ...opts });
+    expect(claimed.status, claimed.reason).toBe("claimed");
+    await writeFile(join(dir, "artifacts", file), file.endsWith(".json") ? JSON.stringify({ text }) : text);
+    const done = await service.complete(ref, runs(), stage, { leaseId: claimed.leaseId!, outputs: [`artifacts/${file}`], principal: "operator" });
+    if (!done.ok) throw new Error(done.error.message);
+    expect(["completed", "awaiting_review"], done.value.reason).toContain(done.value.status);
+    return done.value;
+  };
+  const decide = async (decision: "approved" | "rejected" | "requested", principal: Principal = "operator", note = "too slow") => {
+    vi.setSystemTime(Date.now() + 1000);
+    const answer = await service.review(ref, runs(), level.stage, { decision, principal, ...(decision === "rejected" ? { note } : {}) });
+    if (!answer.ok) throw new Error(answer.error.message);
+    return answer.value;
+  };
+  const select = async (attemptNumber: number, principal: Principal) => {
+    const answer = await service.select(ref, runs(), level.stage, { attemptNumber, principal });
+    if (!answer.ok) throw new Error(answer.error.message);
+    return answer.value;
+  };
+  const journal = () => readFile(join(dir, JOURNAL_RELATIVE_PATH), "utf-8");
+  const lines = async () => parseJournal(await journal());
+  const append = (line: object) => appendFile(join(dir, JOURNAL_RELATIVE_PATH), `${JSON.stringify(line)}\n`);
+  for (const [stage, file] of level.before) await perform(stage, file, "planned");
+  await perform(level.stage, level.file, "the first");
+  return { root, dir, service, serviceWith, set, status, report, claim, perform, decide, select, journal, lines, append };
+}
+
+/** The stage after it can be taken, and every reader says the same of it. */
+async function goesOn(u: Awaited<ReturnType<typeof unit>>, level: Level) {
+  const stage = await u.report(level.stage);
+  expect(stage).toMatchObject({ state: "completed", acceptance: { by: "nobody" } });
+  expect(stage.stateReason).toBeUndefined();
+  expect(await u.report(level.next)).toMatchObject({ state: "runnable" });
+  expect(await u.claim(level.next, { dryRun: true })).toMatchObject({ status: "would-run" });
+}
+/** The stage after it is held by the rejection, and the status says why and what frees it. */
+async function isHeld(u: Awaited<ReturnType<typeof unit>>, level: Level, says: RegExp = /was rejected: too slow.*until it is run again/) {
+  for (const principal of ["agent", "operator"] as const) {
+    expect(await u.report(level.stage, principal)).toMatchObject({ state: "completed", stateReasonCode: "review", stateReason: expect.stringMatching(says) });
+    expect(await u.report(level.next, principal)).toMatchObject({ state: "blocked", stateReasonCode: "review", stateReason: expect.stringMatching(says) });
+    expect(await u.claim(level.next, { principal })).toMatchObject({ status: "blocked", reasonCode: "review", reason: expect.stringMatching(says) });
+  }
+}
+
+describe.each(LEVELS)("%s changed to ask nobody while it is under way", (_name, level) => {
+  it("goes on from a stage a person approved", async () => {
+    const u = await unit(level);
+    expect(await u.decide("approved")).toMatchObject({ status: "approved" });
+    await u.set(level.auto);
+    await goesOn(u, level);
+  });
+
+  it("goes on from a stage that waited for its review, and nobody is asked", async () => {
+    const u = await unit(level);
+    expect(await u.report(level.stage)).toMatchObject({ state: "awaiting_review" });
+    await u.set(level.auto);
+    await goesOn(u, level);
+    const before = await u.journal();
+    expect(await u.decide("approved")).toMatchObject({ status: "blocked", reason: `"${level.stage}" declares no review, so there is nothing to decide` });
+    expect(await u.journal()).toBe(before);
+  });
+
+  it("is held by a person's rejection until the stage is run again and completed", async () => {
+    const u = await unit(level);
+    expect(await u.decide("rejected")).toMatchObject({ status: "rejected" });
+    await u.set(level.auto);
+    await isHeld(u, level);
+    const again = await u.claim(level.stage, { rerun: true });
+    expect(again).toMatchObject({ status: "claimed" });
+    // Taken again is not completed again: given back, the rejection holds as it did.
+    await u.service.complete(level.ref, level.auto, level.stage, { leaseId: again.leaseId!, released: true });
+    await isHeld(u, level);
+    expect(await u.perform(level.stage, level.file, "the second", { rerun: true })).toMatchObject({ status: "completed" });
+    await goesOn(u, level);
+  });
+
+  it("goes back to asking as before: the same output keeps its yes, and what was done unasked waits for one", async () => {
+    const u = await unit(level);
+    await u.decide("approved");
+    const before = await u.journal();
+    await u.set(level.auto);
+    await u.status();
+    await u.set(level.guided);
+    expect(await u.report(level.stage)).toMatchObject({ state: "completed" });
+    expect((await u.report(level.next, "operator")).state).toBe("runnable");
+    // The rule is in how the records are read: reading wrote none.
+    expect(await u.journal()).toBe(before);
+
+    await u.set(level.auto);
+    await u.perform(level.stage, level.file, "the second", { rerun: true });
+    await goesOn(u, level);
+    await u.set(level.guided);
+    expect(await u.report(level.stage)).toMatchObject({ state: "awaiting_review" });
+    expect(await u.claim(level.next, { principal: "operator" })).toMatchObject({ status: "blocked", reasonCode: "review" });
+    expect(await u.decide("approved")).toMatchObject({ status: "approved" });
+    expect((await u.report(level.next, "operator")).state).toBe("runnable");
+  });
+});
+
+const SHOT_LEVEL = LEVELS[2]![1];
+const OWN_LEVEL = LEVELS[3]![1];
+
+describe("what a rejection is ended by, where nobody is asked", () => {
+  it("not by a request for a review, whoever makes it", async () => {
+    const u = await unit(SHOT_LEVEL);
+    await u.decide("rejected");
+    expect(await u.decide("approved", "agent")).toMatchObject({ status: "requested" });
+    await u.set(SHOT_LEVEL.auto);
+    await isHeld(u, SHOT_LEVEL);
+  });
+
+  it("by a person's approval given after it", async () => {
+    const u = await unit(SHOT_LEVEL);
+    await u.decide("rejected");
+    await u.decide("approved");
+    await u.set(SHOT_LEVEL.auto);
+    await goesOn(u, SHOT_LEVEL);
+  });
+
+  it("not by an approval that nothing shows to be a person's, nor by an earlier one written again", async () => {
+    const u = await unit(SHOT_LEVEL);
+    await u.decide("approved");
+    await u.decide("rejected");
+    const approval = (await u.lines()).find((line) => line.type === "approval-granted")!;
+    await u.append(approval);
+    await u.set(SHOT_LEVEL.auto);
+    await isHeld(u, SHOT_LEVEL);
+    const { signature: _signature, ...unsigned } = approval.data as Record<string, unknown>;
+    await u.append({ ...approval, data: { ...unsigned, at: "2099-01-01T00:00:00.000Z" } });
+    await isHeld(u, SHOT_LEVEL);
+    await u.append({ ...approval, data: { ...unsigned, origin: "agent" } });
+    await isHeld(u, SHOT_LEVEL);
+    // Signed, and for another unit.
+    await u.append({ ...approval, data: { ...approval.data, episode: "a-film/010-one/020-b", at: "2099-01-01T00:00:00.000Z" } });
+    await isHeld(u, SHOT_LEVEL);
+  });
+
+  it.each(["approval-granted", "approval-requested"])("not by its line being given the type %s", async (type) => {
+    const u = await unit(SHOT_LEVEL);
+    await u.decide("rejected");
+    const lines = (await u.lines()).map((line) => JSON.stringify(line.type === "approval-rejected" ? { ...line, type } : line));
+    await writeFile(join(u.dir, JOURNAL_RELATIVE_PATH), `${lines.join("\n")}\n`);
+    await u.set(SHOT_LEVEL.auto);
+    await isHeld(u, SHOT_LEVEL);
+  });
+
+  it("holds the same for a reader that has no operator key", async () => {
+    const u = await unit(SHOT_LEVEL);
+    await u.decide("rejected");
+    await u.set(SHOT_LEVEL.auto);
+    const answer = await u.serviceWith(null).claim(SHOT_LEVEL.ref, SHOT_LEVEL.auto, { stage: SHOT_LEVEL.next });
+    expect(answer).toMatchObject({ ok: true, value: { status: "blocked", reasonCode: "review" } });
+  });
+
+  it("not by a new attempt kept beside the take a person holds, until that one is chosen", async () => {
+    const u = await unit(SHOT_LEVEL);
+    expect(await u.select(1, "operator")).toMatchObject({ status: "selected" });
+    await u.decide("rejected");
+    await u.set(SHOT_LEVEL.auto);
+    await u.perform(SHOT_LEVEL.stage, SHOT_LEVEL.file, "the second", { rerun: true });
+    // The stage stands on what was rejected.
+    await isHeld(u, SHOT_LEVEL, /was rejected: too slow.*until one completed since is chosen/);
+    expect(await u.select(2, "operator")).toMatchObject({ status: "selected" });
+    await goesOn(u, SHOT_LEVEL);
+  });
+
+  it("and it holds again when the take that was rejected is put back", async () => {
+    const u = await unit(SHOT_LEVEL);
+    await u.decide("rejected");
+    await u.set(SHOT_LEVEL.auto);
+    await u.perform(SHOT_LEVEL.stage, SHOT_LEVEL.file, "the second", { rerun: true });
+    await goesOn(u, SHOT_LEVEL);
+    expect(await u.select(1, "agent")).toMatchObject({ status: "selected" });
+    await isHeld(u, SHOT_LEVEL, /was rejected: too slow.*until one completed since is chosen/);
+  });
+});
+
+describe("the agent's own decisions, where nobody is asked", () => {
+  it("its rejection holds as a person's does, and its later approval ends it", async () => {
+    const level = { ...OWN_LEVEL, guided: "own-asks-the-agent" };
+    const u = await unit(level);
+    await u.decide("rejected", "agent");
+    await u.set(level.auto);
+    await isHeld(u, level);
+    await u.set(level.guided);
+    await u.decide("approved", "agent");
+    await u.set(level.auto);
+    await goesOn(u, level);
+    // A person's is not answered by the agent's.
+    await u.set(level.guided);
+    await u.decide("rejected");
+    await u.decide("approved", "agent");
+    await u.set(level.auto);
+    await isHeld(u, level);
+  });
+});
+
+describe("a spec, where nobody is asked", () => {
+  const SPEC: Level = { ref: SHOT, guided: "spec-asks", auto: "spec-asks-nobody", before: [], stage: "spec", file: "spec.md", next: "picture" };
+
+  it("approved before, holds nothing", async () => {
+    const u = await unit(SPEC);
+    await u.decide("approved");
+    await u.set(SPEC.auto);
+    await goesOn(u, SPEC);
+  });
+
+  it("sent back by a person, waits for a person's approval, and running it again does not free it (ADR-0107)", async () => {
+    const u = await unit(SPEC);
+    await u.decide("rejected");
+    await u.set(SPEC.auto);
+    await u.perform(SPEC.stage, SPEC.file, "the second", { rerun: true });
+    expect(await u.report("spec")).toMatchObject({ state: "awaiting_review", acceptance: { by: "person" } });
+    expect(await u.claim("picture", { principal: "operator" })).toMatchObject({ status: "blocked", reasonCode: "review" });
+    expect(await u.decide("approved")).toMatchObject({ status: "approved" });
+    await goesOn(u, SPEC);
+  });
+});
+
+describe("a stage that does ask", () => {
+  it("is asked of still when a pipeline the unit does not run is named", async () => {
+    const u = await unit(SHOT_LEVEL);
+    for (const principal of ["agent", "operator"] as const) {
+      expect(await u.claim(SHOT_LEVEL.next, { principal }, SHOT_LEVEL.auto)).toMatchObject({ status: "blocked", reasonCode: "review" });
+      expect((await u.report(SHOT_LEVEL.next, principal, SHOT_LEVEL.auto)).state).toBe("blocked");
+    }
+  });
+
+  it("is asked again when who reviews it changed since it was approved", async () => {
+    const u = await unit(OWN_LEVEL);
+    await u.decide("approved");
+    await u.set("own-asks-the-agent");
+    expect(await u.report("words")).toMatchObject({ state: "awaiting_review", stateReason: expect.stringContaining("the stage definition changed since it was approved") });
+    expect(await u.claim("picture")).toMatchObject({ status: "blocked", reasonCode: "review" });
+  });
+
+  it("keeps the yes for its take in the pipeline that asks at every step", async () => {
+    const u = await unit(SHOT_LEVEL);
+    await u.decide("approved");
+    await u.set("film-shot-directed");
+    expect(await u.report("media")).toMatchObject({ state: "completed" });
+    // The plan was done unasked, and is asked of now.
+    expect(await u.report("plan")).toMatchObject({ state: "awaiting_review" });
+  });
+});

@@ -45,6 +45,8 @@ import { acceptanceOf, REVIEW_SATISFIED_BY } from "./journal-review-gate.js";
 import { decisionTime, isSpecSentBack, journalLines, personsRejection } from "@studio/contracts/src/spec-hold.mjs";
 import { attemptDecided, SPEC_STAGE, specHold, specUnderReview, type SpecHold } from "./spec-hold.js";
 import { stalenessOf } from "./staleness-report.js";
+import { wasEverRejected } from "./unasked-review.js";
+import { pipelineOf } from "../pipeline/declared.js";
 import { planRerun } from "../rerun/index.js";
 import type { RerunMode, RerunPlan } from "../rerun/index.js";
 import { propagate } from "../staleness/index.js";
@@ -336,6 +338,15 @@ export class ExecutionService {
     return { people: this.people(ref), episode: episodeSlug(ref) };
   }
 
+  /** What the review gate is told of the unit, and of the pipeline its stages are judged by (ADR-0135). */
+  private reviewContext(ref: EpisodeRef, pipeline: string): ReviewContext {
+    let own = false;
+    try {
+      own = pipelineOf(this.options.libraryRoot, ref) === pipeline;
+    } catch { /* a declaration that cannot be read names no pipeline: every review asked for holds */ }
+    return { episode: episodeSlug(ref), own };
+  }
+
   private episodeDir(ref: EpisodeRef): string {
     return episodePath(this.options.libraryRoot, ref.channel, ref.series, ref.episode);
   }
@@ -610,7 +621,7 @@ export class ExecutionService {
     // stage in the loop below. See `whyBlocked`.
     const verdicts = new Map<string, ReviewVerdict>();
     // Which episode a human receipt must be signed for (avg-qr4.3 final review).
-    const reviewCtx: ReviewContext = { episode: episodeSlug(ref) };
+    const reviewCtx = this.reviewContext(ref, pipeline);
 
     // Which take each stage stands on (avg-qr4.6). Polled, so its files are
     // compared by `quickDriftOf` (#232): stat-ed, and hashed only when
@@ -700,11 +711,12 @@ export class ExecutionService {
         // say about it — the gate answers "did this get accepted", not
         // "does that acceptance still describe what it depends on".
         const staleness = stale.get(stage.definition.id);
+        const unasked = stage.definition.gates.review === "none" && !(hold && stage.definition.id === SPEC_STAGE);
         if (staleness) {
           state = "stale";
           stateReasonCode = "stale";
           stateReason = staleness.reason;
-        } else if (stage.definition.gates.review === "none" && !(hold && stage.definition.id === SPEC_STAGE)) {
+        } else if (unasked && !(reviewCtx.own && wasEverRejected(events.value, stage.definition.id))) {
           state = "completed";
         } else {
           // avg-qr4.3 defined what an approval is, so status no longer has to
@@ -725,7 +737,9 @@ export class ExecutionService {
               stateReasonCode = "review";
             }
           }
-          state = verdict?.state === "approved" ? "completed" : "awaiting_review";
+          // A stage nobody is asked about waits for nobody (ADR-0135): one a
+          // rejection still holds is done, and says why nothing goes on from it.
+          state = unasked || verdict?.state === "approved" ? "completed" : "awaiting_review";
           if (verdict?.state === "outstanding" && verdict.reason) {
             stateReason = `"${stage.definition.id}" ${verdict.reason}`;
             stateReasonCode = "review";
@@ -1324,7 +1338,7 @@ export class ExecutionService {
     // ── Gate ──────────────────────────────────────────────────────────────
     // Dependencies, attendance and review, answered by the same code `status`
     // uses, so the two cannot report different things about one stage.
-    const refusal = await this.whyBlocked(stage, stages, derived, stale, episodeDir, { episode: episodeSlug(ref) },
+    const refusal = await this.whyBlocked(stage, stages, derived, stale, episodeDir, this.reviewContext(ref, pipeline),
       await this.holdOf(ref, stages, events.value), undefined, principal);
     if (refusal) return blocked(refusal.reason, refusal.code);
 

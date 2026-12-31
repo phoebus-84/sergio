@@ -127,6 +127,14 @@ shots: film-shot-directed
 The browser studio sets these from each level's **Who decides** panel. A clip
 or a track a person locked in a cut stays theirs whatever the pipeline.
 
+It can be changed while a film is under way. Where the unit's pipeline now asks
+nobody about a stage, an approval given before and a request nobody answered
+hold nothing, and the stages after it go on. A rejection still holds them until
+that stage is run again and completed; the status says so. Going back to a
+pipeline that asks, an approval of the very same output counts again, and what
+was done without asking waits for one
+([ADR-0135](adr/0135-what-an-earlier-review-holds-where-nobody-is-asked-now.md)).
+
 ## The series-production family
 
 `series-production` (`studio/pipelines/pipelines/series-production.yaml`) is

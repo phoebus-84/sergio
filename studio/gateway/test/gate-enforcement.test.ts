@@ -594,9 +594,9 @@ describe("dependency gates", () => {
     });
   }
 
-  it("blocks a stage whose dependency is still awaiting review", async () => {
+  it("asks nothing of a dependency nobody is asked about: a request left on it holds nothing (ADR-0135)", async () => {
+    // `narration` declares `review: none`, and this is the pipeline the episode runs.
     const { root, dir, relative } = await narrated();
-
     await record(dir, "approval-requested", buildGateReview({
       stageId: "narration",
       decision: "requested",
@@ -607,14 +607,7 @@ describe("dependency gates", () => {
 
     const result = await gatewayService(root).run(REF, "narrated-illustrated-video", { stage: "captions" });
 
-    // Assert the absence of work before the status: a status-only regression
-    // must not hide the fact that the handler ran anyway.
-    await expect(readFile(join(dir, "artifacts", "captions.srt"), "utf-8")).rejects.toThrow();
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.status).toBe("blocked");
-    expect(result.value.reason).toMatch(/narration/);
-    expect(result.value.reason).toMatch(/awaiting review/);
+    expect(result.ok && result.value.status, JSON.stringify(result)).toBe("completed");
   });
 
   // ── At a real human gate ───────────────────────────────────────────────
@@ -766,30 +759,27 @@ describe("dependency gates", () => {
     await expectRefusedAtScript(root, dir, /invalidated review: .*changed since it was approved/);
   });
 
-  it("keeps a recorded halt at a review gate across the next execute", async () => {
+  it("blocks a stage whose dependency is still awaiting review, and keeps the halt across the next execute", async () => {
     // The half of the original that survives: given the record a halt is
     // supposed to leave, the refusal is repeated on a fresh service — the gate
-    // is consulted every time and nothing caches its answer.
-    const { root, dir, relative } = await narrated();
+    // is consulted every time and nothing caches its answer. At `script`,
+    // which declares `review: human`.
+    const { root, dir, script } = await scripted();
     await record(dir, "approval-requested", buildGateReview({
-      stageId: "narration",
+      stageId: "script",
       decision: "requested",
       origin: "human",
       actor: "gateway",
-      binding: { planHash: "0".repeat(64), outputs: await hashArtifacts(dir, [relative]) },
+      binding: { planHash: "0".repeat(64), outputs: await hashArtifacts(dir, [script]) },
     }));
 
-    const first = await gatewayService(root).run(REF, "narrated-illustrated-video", { stage: "captions" });
-    const second = await gatewayService(root).run(REF, "narrated-illustrated-video", { stage: "captions" });
-
-    for (const result of [first, second]) {
-      expect(result.ok).toBe(true);
-      if (!result.ok) return;
-      expect(result.value.status).toBe("blocked");
-      expect(result.value.reason).toMatch(/narration/);
-      expect(result.value.reason).toMatch(/awaiting review/);
+    for (const result of [await runTiming(root), await runTiming(root)]) {
+      expect(result.status).toBe("blocked");
+      expect(result.reason).toMatch(/script/);
+      expect(result.reason).toMatch(/awaiting review/);
+      expect(result.outputs).toEqual([]);
     }
-    await expect(readFile(join(dir, "artifacts", "captions.srt"), "utf-8")).rejects.toThrow();
+    expect((await journal(dir)).some((event) => event.type === "stage-leased" && (event.data as { stageId?: string }).stageId === "timing")).toBe(false);
   });
 
   // The load-bearing one, asserted with NOTHING hand-authored — "this is the
