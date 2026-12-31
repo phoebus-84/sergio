@@ -224,3 +224,18 @@ describe("a channel's cast", () => {
     expect(existsSync(join(character("sergeant"), "character.md"))).toBe(true);
   });
 });
+
+it("a voice's key is changed and taken away while what else is said of it stays, and a change that says the same writes nothing", () => {
+  const root = mkdtempSync(join(tmpdir(), "cast-voice-"));
+  const owner = ["jokes"] as const;
+  mkdirSync(join(root, "jokes"));
+  createCharacter(root, owner, { id: "hale", name: "Hale", voice: { profile: "low", note: "hoarse" } });
+  expect(updateCharacter(root, owner, "hale", { voiceProfile: "gruff" }).voice).toEqual({ profile: "gruff", note: "hoarse" });
+  expect(updateCharacter(root, owner, "hale", { voiceProfile: null }).voice).toEqual({ note: "hoarse" });
+  const file = join(root, "jokes/characters/hale/character.yaml");
+  const text = `# by hand\n${readFileSync(file, "utf-8")}`;
+  writeFileSync(file, text);
+  updateCharacter(root, owner, "hale", { voiceProfile: null });
+  expect(readFileSync(file, "utf-8")).toBe(text);
+  rmSync(root, { recursive: true, force: true });
+});

@@ -260,6 +260,14 @@ describe.skipIf(!hasFfmpeg)("where things are on the machine", () => {
     }
     // Who plays what: a role given, and taken out.
     for (const level of [SERIES, "/api/channels/tide"]) {
+      const made = await ask("POST", `${level}/characters`, { id: "gull", name: "Gull" });
+      expect(made.status).toBe(201);
+      if (level === SERIES) {
+        const { revision } = (await ask("GET", `${CHANNEL}/characters`)).body.characters.find(({ id }: { id: string }) => id === "fox");
+        await ask("POST", `${level}/characters/fox/copy`, { expectedRevision: revision });
+        rmSync(join(library, "kitchen/series/basics/characters/fox"), { recursive: true, force: true });
+      }
+      expect((await ask("PATCH", `${level}/characters/gull`, { name: "Old gull", expectedRevision: made.body.character.revision })).status).toBe(200);
       const given = await ask("PUT", `${level}/cast/guide`, { character: "fox", form: "rig", release: "v1", expectedRevision: null });
       expect(given.status, JSON.stringify(given.body)).toBe(200);
       await ask("GET", `${level}/cast`);

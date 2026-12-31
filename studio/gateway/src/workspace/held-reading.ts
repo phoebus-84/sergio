@@ -13,7 +13,7 @@
 // the paths begin.
 // ---------------------------------------------------------------------------
 
-import { lstat, opendir, realpath } from "node:fs/promises";
+import { constants, copyFile, lstat, opendir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { setImmediate as turn } from "node:timers/promises";
 import { RECORD_LONGEST, RECORD_MS, RecordNotRead, inTreeOrder, readRecord, type NotReadWhy, type RecordAsked, type RecordCost, type RecordRead } from "@studio/cast";
@@ -321,6 +321,13 @@ export class HeldLevel {
     if (look.is === "file") return { path: full, there: true, bytes: look.bytes, contentType: contentTypeFor(full) };
     this.reading.note(problems, look.is === "folder" ? this.problem("not-regular", full, `${full} is a folder, where a file should be`) : this.problemOf(full, look));
     return look.is === "missing" ? { path: full, there: false, bytes: null, contentType: contentTypeFor(full) } : null;
+  }
+
+  /** Copy a file that was looked at to `to`, in a staging of the caller's; false when a link has come on the way to it since: what is at `to` is then not to be used. */
+  async copy(names: readonly string[], to: string): Promise<boolean> {
+    const from = this.place(names);
+    await copyFile(from, to, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL);
+    return (await realpath(from).catch(() => null)) === from;
   }
 
   /** Where a path really is, for what reads the bytes of a file that was looked at. */

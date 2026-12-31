@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { castRole, castText, createCharacter, readCast, releaseForm, uncastRole, updateCharacter, withoutRole, writeCast } from "../src/index.js";
+import { castRole, recordText, createCharacter, readCast, releaseForm, uncastRole, updateCharacter, withoutRole, writeCast } from "../src/index.js";
 
 let scratch: string, root: string, outside: string;
 const owner = ["jokes"] as const;
@@ -93,5 +93,5 @@ it("a cast longer than one that is read, or nested too deep to be written out, i
   const deep: Record<string, unknown> = {};
   let at = deep;
   for (let i = 0; i < 100_000; i += 1) at = at.b = {} as Record<string, unknown>;
-  expect(castText({ apiVersion: "studio.video/v1alpha1", kind: "Cast", roles: [], metadata: deep } as never)).toBeNull();
+  expect(recordText({ apiVersion: "studio.video/v1alpha1", kind: "Cast", roles: [], metadata: deep } as never)).toBeNull();
 });

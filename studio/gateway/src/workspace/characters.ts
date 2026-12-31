@@ -41,47 +41,50 @@ const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const RELEASED_FORM_FILE = "form.json";
 
 /** An owner as a level's name says it. */
-function levelOf(root: string, owner: Owner): Level {
+export function levelOf(root: string, owner: Owner): Level {
   const film = projectKind(root, owner[0]) === "film";
   return owner.length === 2 ? { level: film ? "scene" : "series", channel: owner[0], series: owner[1] } : { level: film ? "film" : "channel", channel: owner[0] };
 }
 
 /** The owners a level sees the characters of, the nearest first. */
-const ownersSeen = (root: string, level: CastingLevel): Owner[] => {
+export const ownersSeen = (root: string, level: CastingLevel): Owner[] => {
   const production = productionAt(root, level);
   return production ? castingOwners(production) : [[level.channel]];
 };
 
-const folderOf = (root: string, owner: Owner): string => (owner.length === 2 ? seriesPath(root, owner[0], owner[1]) : channelPath(root, owner[0]));
+export const folderOf = (root: string, owner: Owner): string => (owner.length === 2 ? seriesPath(root, owner[0], owner[1]) : channelPath(root, owner[0]));
 
 // ── A character ─────────────────────────────────────────────────────────────
 
-type Read =
-  | { state: "usable"; stored: StoredCharacter; manifest: CharacterManifest }
+/** `revision`: the state its record was read at; null when it was not opened. */
+export type Read = { revision: string | null } & (
+  | { state: "usable"; stored: StoredCharacter; manifest: CharacterManifest; /** About how long it is, written out. */ written: number; /** A byte of it is no text's. */ isDamaged: boolean }
   | { state: "broken"; stored: StoredCharacter; problem: ReadProblem }
-  | { state: "not-read"; problem: ReadProblem };
+  | { state: "not-read"; problem: ReadProblem });
 
-/** A character's record, as far as it can be read; null when there is none, as @studio/cast has it: a folder with no manifest is not one. */
-async function readOne(level: HeldLevel, id: string): Promise<Read | null> {
+/** A character's record, as far as it can be read; null when there is none, as @studio/cast has it: a folder with no manifest is not one. `whole`: as it is to be written again, with its metadata. */
+export async function readOne(level: HeldLevel, id: string, whole = false): Promise<Read | null> {
+  const notRead = (problem: ReadProblem, revision: string | null = null): Read => ({ state: "not-read", problem, revision });
   const folder = [CHARACTERS_DIR, id];
   const names = [...folder, CHARACTER_MANIFEST];
   const path = names.join("/");
   const look = await level.look(names);
   if (look.is === "missing") return null;
-  if (look.is === "folder") return { state: "not-read", problem: level.problem("not-regular", path, `${path} is a folder, where a file should be`) };
-  if (look.is !== "file") return { state: "not-read", problem: level.problemOf(path, look) };
+  if (look.is === "folder") return notRead(level.problem("not-regular", path, `${path} is a folder, where a file should be`));
+  if (look.is !== "file") return notRead(level.problemOf(path, look));
   const read = await level.text(names, look);
-  if ("problem" in read) return { state: "not-read", problem: level.problem(read.problem, path, read.message) };
-  const said = await level.reading.record({ kind: "character", id, text: read.text }, { at: level.at, path });
-  if (!("kind" in said)) return { state: "not-read", problem: said };
+  if ("problem" in read) return notRead(level.problem(read.problem, path, read.message));
+  const revision = revisionOf(read.bytes);
+  const said = await level.reading.record({ kind: "character", id, text: read.text, whole }, { at: level.at, path });
+  if (!("kind" in said)) return notRead(said, revision);
   if (said.kind !== "character") throw new Error("a character was asked for, and a cast was read");
   // What YAML says once and points at many times is written out each time in an answer.
-  if (said.written > RECORD_WRITTEN_MOST) return { state: "not-read", problem: level.problem("too-large", path, `${path} says more, written out, than a record may`) };
+  if (said.written > RECORD_WRITTEN_MOST) return notRead(level.problem("too-large", path, `${path} says more, written out, than a record may`), revision);
   const stored: StoredCharacter = { manifest: said.manifest, exists: true, dir: level.place(folder), problems: said.problems };
   if (!stored.manifest || stored.problems.length > 0) {
-    return { state: "broken", stored, problem: level.problem("invalid", path, `it cannot be used: ${stored.problems.map((p) => `${p.path} ${p.message}`).slice(0, 3).join("; ")}`) };
+    return { state: "broken", stored, revision, problem: level.problem("invalid", path, `it cannot be used: ${stored.problems.map((p) => `${p.path} ${p.message}`).slice(0, 3).join("; ")}`) };
   }
-  return { state: "usable", stored, manifest: stored.manifest };
+  return { state: "usable", stored, manifest: stored.manifest, revision, written: said.written, isDamaged: !isUtf8(read.bytes) };
 }
 
 /** What a level sees: CharacterList. */
@@ -102,13 +105,13 @@ export async function charactersSeen(root: string, asked: CastingLevel, { ceilin
         reading.reached("characters", { at: level.at, path: `${CHARACTERS_DIR}/${id}` }, ids.length - place);
         break;
       }
-      const read: Read | null = link ? { state: "not-read", problem: level.problemOf(`${CHARACTERS_DIR}/${id}`, { is: "link", at: `${CHARACTERS_DIR}/${id}` }) } : await readOne(level, id);
+      const read: Read | null = link ? { state: "not-read", revision: null, problem: level.problemOf(`${CHARACTERS_DIR}/${id}`, { is: "link", at: `${CHARACTERS_DIR}/${id}` }) } : await readOne(level, id);
       if (!read) continue;
       left -= 1;
       const one = shell(level, id, read);
       if (read.state === "usable") {
         taken.add(id);
-        if (above && await isThere(above, id)) one.hides = { at: above.at, path: `${CHARACTERS_DIR}/${id}` };
+        one.hides = await hiddenBy(above, id);
       }
       if (!reading.room({ at: level.at, path: one.path }, one)) break reading;
       characters.push(one);
@@ -145,13 +148,17 @@ async function idsIn(level: HeldLevel): Promise<{ id: string; link: boolean }[]>
 }
 
 /** Whether a level has something a casting would look at under this id. */
-const isThere = async (level: HeldLevel, id: string): Promise<boolean> => (await level.look([CHARACTERS_DIR, id, CHARACTER_MANIFEST])).is !== "missing";
+export const isThere = async (level: HeldLevel, id: string): Promise<boolean> => (await level.look([CHARACTERS_DIR, id, CHARACTER_MANIFEST])).is !== "missing";
+
+/** The character of the level above that one of this level of the same id is seen in place of; null for none. */
+export const hiddenBy = async (above: HeldLevel | undefined, id: string): Promise<SeenCharacter["hides"]> =>
+  (above && await isThere(above, id) ? { at: above.at, path: `${CHARACTERS_DIR}/${id}` } : null);
 
 /** What an answer says of a character before its forms and its texts are looked at. */
-function shell(level: HeldLevel, id: string, read: Read): SeenCharacter {
+export function shell(level: HeldLevel, id: string, read: Read): SeenCharacter {
   const path = `${CHARACTERS_DIR}/${id}`;
   const one: SeenCharacter = {
-    id, at: level.at, path, state: read.state, name: null, summary: null, nature: null, status: null, voice: null,
+    id, at: level.at, path, state: read.state, revision: read.revision, name: null, summary: null, nature: null, status: null, voice: null, likeness: null,
     tags: [], documents: [], forms: [], hides: null, problems: [],
   };
   if (read.state !== "usable") {
@@ -161,12 +168,12 @@ function shell(level: HeldLevel, id: string, read: Read): SeenCharacter {
   const { manifest } = read;
   return Object.assign(one, {
     name: manifest.name, summary: manifest.summary ?? null, nature: manifest.nature ?? null, status: manifest.status ?? null,
-    voice: manifest.voice?.profile ?? null, tags: level.first("tags", manifest.tags ?? [], path),
+    voice: manifest.voice?.profile ?? null, likeness: manifest.likeness ?? null, tags: level.first("tags", manifest.tags ?? [], path),
   });
 }
 
 /** The texts and the forms of a character, put in what the answer says of it. */
-async function describe(level: HeldLevel, one: SeenCharacter, manifest: CharacterManifest): Promise<void> {
+export async function describe(level: HeldLevel, one: SeenCharacter, manifest: CharacterManifest): Promise<void> {
   const folder = [CHARACTERS_DIR, one.id];
   for (const as of ["identity", "backstory", "performance"] as const) {
     const said = manifest.documents?.[as];
@@ -408,14 +415,14 @@ export class CastMoved extends Error {
   }
 }
 
-/** The text of a cast, written out apart from this process's other work. */
-async function textApart(cast: CastManifest, options: Parameters<typeof writeOut>[1]): Promise<string | null> {
+/** The text of a record, written out apart from this process's other work. */
+export async function textApart(what: "cast" | "character", record: Parameters<typeof writeOut>[0], options: Parameters<typeof writeOut>[1]): Promise<string | null> {
   try {
-    return await writeOut(cast, options);
+    return await writeOut(record, options);
   } catch (error) {
     if (!(error instanceof RecordNotRead) || error.why === "failed") throw error;
-    if (error.why === "time" || error.why === "memory") throw new CastError("the cast was not written: its metadata takes too long, or too much memory, to be written out. Make it plainer by hand", "too-large");
-    throw new CastError("the cast was not written: the engine was busy with other records, and its turn did not come in time. Try again", "FILE_BUSY");
+    if (error.why === "time" || error.why === "memory") throw new CastError(`the ${what} was not written: its metadata takes too long, or too much memory, to be written out. Make it plainer by hand`, "too-large");
+    throw new CastError(`the ${what} was not written: the engine was busy with other records, and its turn did not come in time. Try again`, "FILE_BUSY");
   }
 }
 
@@ -490,7 +497,7 @@ export async function changeRole(root: string, asked: CastingLevel, { role, expe
 
   let revision: string;
   try {
-    revision = await writeCast(root, production, stored, next.cast, by, { throughLinks: false, textOf: (cast) => textApart(cast, { length: written, waitMs: reading.ceilings.waiting, signal }) });
+    revision = await writeCast(root, production, stored, next.cast, by, { throughLinks: false, textOf: (cast) => textApart("cast", cast, { length: written, waitMs: reading.ceilings.waiting, signal }) });
   } catch (error) {
     if (!(error instanceof CastNotWritten)) throw error;
     if (error.refusal.outcome === "stale") throw new CastMoved(error.refusal.stale.currentRevision, scene);
@@ -498,6 +505,34 @@ export async function changeRole(root: string, asked: CastingLevel, { role, expe
     throw error;
   }
   return { at: level.at, path: CAST_MANIFEST, revision, role: next.role && await casting.member(next.role, production, level.at) };
+}
+
+/** The files of a release's folder that are counted in its tree, in the order they are; none where there is no folder; or why they are not all known. */
+export async function releasedFiles(level: HeldLevel, folder: readonly string[]): Promise<{ names: string[]; bytes: number }[] | { unknown: string }> {
+  const look = await level.look(folder);
+  if (look.is === "missing" || look.is === "file") return [];
+  if (look.is !== "folder") return { unknown: unknownFor(level, folder.join("/"), look) };
+  const files: { names: string[]; bytes: number }[] = [];
+  const walk = async (names: readonly string[]): Promise<string | null> => {
+    const { found, whole } = await level.names(names);
+    if (!whole) return `the names in ${names.join("/")} could not all be read`;
+    for (const { name, is } of found) {
+      if (!isReleased(name) || is === "not-regular") continue;
+      await level.reading.breathe();
+      const here = [...names, name];
+      const what = await level.look(here);
+      if (what.is === "folder") {
+        const why = await walk(here);
+        if (why !== null) return why;
+      } else if (what.is === "file") {
+        if (!level.reading.take("hashed-bytes", what.bytes)) return "there is more to compare than one reading compares";
+        files.push({ names: here, bytes: what.bytes });
+      } else return unknownFor(level, here.join("/"), what);
+    }
+    return null;
+  };
+  const why = await walk(folder);
+  return why === null ? files : { unknown: why };
 }
 
 /** One reading of the characters a cast names: each record, and each release, once. */
@@ -587,30 +622,8 @@ class Casting {
 
   /** The files of a release beside the tree on record: @studio/cast's comparison, of files read without following a link. */
   private async lookAtFiles(level: HeldLevel, folder: readonly string[], release: FormRelease): Promise<FilesRead> {
-    const look = await level.look(folder);
-    if (look.is === "missing" || look.is === "file") return { state: "missing" };
-    if (look.is !== "folder") return { unknown: unknownFor(level, folder.join("/"), look) };
-    const files: { names: string[]; bytes: number }[] = [];
-    const walk = async (names: readonly string[]): Promise<string | null> => {
-      const { found, whole } = await level.names(names);
-      if (!whole) return `the names in ${names.join("/")} could not all be read`;
-      for (const { name, is } of found) {
-        if (!isReleased(name) || is === "not-regular") continue;
-        await this.reading.breathe();
-        const here = [...names, name];
-        const what = await level.look(here);
-        if (what.is === "folder") {
-          const why = await walk(here);
-          if (why !== null) return why;
-        } else if (what.is === "file") {
-          if (!this.reading.take("hashed-bytes", what.bytes)) return "there is more to compare than one reading compares";
-          files.push({ names: here, bytes: what.bytes });
-        } else return unknownFor(level, here.join("/"), what);
-      }
-      return null;
-    };
-    const why = await walk(folder);
-    if (why !== null) return { unknown: why };
+    const files = await releasedFiles(level, folder);
+    if ("unknown" in files) return files;
     if (files.length === 0) return { state: "missing" };
     try {
       const hashed: { path: string; sha256: string; bytes: number }[] = [];

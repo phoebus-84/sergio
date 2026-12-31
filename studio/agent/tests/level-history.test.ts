@@ -1,6 +1,6 @@
 // What the agent's tools write in a series' and a channel's own files is in
 // that level's history, whoever runs them, and undone as one step; in a film
-// a cast is, and the other tools leave its journal as it was.
+// a character and a cast are, and the other tools leave its journal as it was.
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -213,10 +213,41 @@ it("a channel or a series made by its tool, with a style or not, begins with an 
   expect(linesOf("bay/series/fog").map(({ data }) => [data.path, data.fromNothing])).toEqual([["series.md", true]]);
 });
 
-it("in a film the same tools write what they wrote, and its journal says no more than it did", async () => {
+it("a film's character is made, changed and released in the film's history, each one step that is undone", async () => {
+  const run = tools();
+  const ref = { channel: "shore", series: "_", episode: "_" };
+  const had = linesOf("shore").length;
+  const states = [snapshot("shore")];
+  const step = async (name: string, params: Record<string, unknown>, who?: "human") => {
+    await run(name, params, who);
+    states.push(snapshot("shore"));
+  };
+  await step("pva_create_character", { owner: "shore", id: "guide", name: "Guide" });
+  await step("pva_update_character", { owner: "shore", id: "guide", form: { id: "dot", medium: "graphic" } }, "human");
+  mkdirSync(join(root, "shore/characters/guide/forms/dot/v1"), { recursive: true });
+  writeFileSync(join(root, "shore/characters/guide/forms/dot/v1/dot.json"), "{}");
+  states[2] = snapshot("shore");
+  await step("pva_update_character", { owner: "shore", id: "guide", release: { form: "dot", release: "v1" } });
+  const lines = linesOf("shore").slice(had);
+  expect(lines.every((line) => line.type === "file-changed" && JSON.stringify(line.episodeRef) === JSON.stringify(ref))).toBe(true);
+  expect(lines.map(({ actor, data }) => [actor, data.path.replace("characters/guide/", ""), data.fromNothing === true])).toEqual([
+    ...["character.yaml", "character.md", "backstory.md", "performance.md"].map((name) => ["pi", name, true]), ["human", "character.yaml", false], ["pi", "character.yaml", false],
+  ]);
+  const steps = [...new Set(lines.map(({ correlationId }) => correlationId as string))];
+  expect(steps).toHaveLength(3);
+  const history = { root, unit: ref, levelDir: join(root, "shore"), origin: "human" as const, asked: true };
+  expect((await undoStep(history, steps[2]!)).outcome).toBe("undone");
+  expect(snapshot("shore")).toEqual(states[2]);
+  rmSync(join(root, "shore/characters/guide/forms"), { recursive: true });
+  expect((await undoStep(history, steps[1]!)).outcome).toBe("undone");
+  expect(snapshot("shore")).toEqual(states[1]);
+  expect((await undoStep(history, steps[0]!)).outcome).toBe("undone");
+  expect(snapshot("shore")).toEqual(states[0]);
+});
+
+it("in a film a style is written as it was, and its journal says no more than it did", async () => {
   const run = tools();
   const before = linesOf("shore");
-  await run("pva_create_character", { owner: "shore", id: "guide", name: "Guide" });
   await run("pva_apply_style", { channel: "shore", style: "risograph" });
   await run("pva_set_style", { channel: "shore", brief: "Plain." });
   expect(linesOf("shore")).toEqual(before);

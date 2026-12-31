@@ -60,7 +60,7 @@ ADR-0090).
 | `model-profile.schema.json` | What a model is, whoever runs it: what it takes and makes, its parameters, its price, where it runs; a kind of work one is asked for (ADR-0092); and the list of both, with the question it is asked (ADR-0091); `validateModelProfile` in `src/model-profile.mjs` |
 | `people.schema.json` | Whose decisions count in a channel that several people decide in (ADR-0127): its list, what each vouches for, what is kept of who left, the lists accepted; this copy's person, as `GET` and `PUT /api/person` answer; `Decider`, whose a decision is, in other answers. `peopleOf`, the one judge of a person's decision, `validatePeople` and `PERSON_ROUTES` in `src/people.mjs` |
 | `archives.schema.json` | The archives of media and of stills a person can search, as `GET /api/archives` lists them; the `details` of the two tools that search them, each result with its preview's address at the gateway, and how a preview is refused (ADR-0109); `validateArchives`, `ARCHIVE_ROUTES`, `ARCHIVE_TOOLS` and `PREVIEW_PREFIX` in `src/archives.mjs` |
-| `character-answers.schema.json` | The characters a level sees with their forms and releases, a production's cast with whether what it pins still stands, and a film's places with their sets, as the gateway answers them (ADR-0120); `validateCharacterAnswer` and `CHARACTER_ROUTES` in `src/character-answers.mjs` |
+| `character-answers.schema.json` | The characters a level sees with their forms and releases, a production's cast with whether what it pins still stands, and a film's places with their sets, as the gateway answers them (ADR-0120); and what `PUT` and `DELETE {level}/cast/:role` (ADR-0129), `POST {level}/characters`, `PATCH {level}/characters/:id` and `POST {level}/characters/:id/copy` (ADR-0134) take, answer and refuse; `validateCharacterAnswer` and `CHARACTER_ROUTES` in `src/character-answers.mjs` |
 | `place.schema.json` | The record of a place of a channel or of a series, `locations/<id>/location.yaml` (ADR-0133); `validatePlace`, `isPlaceId` and `placesNamed`, the places an episode names, in `src/place.mjs` |
 | `place-answers.schema.json` | The places a channel or a series sees, which hides which and which episodes name each, and what makes and changes one, as the gateway answers and refuses them (ADR-0133); `validatePlaceAnswer` and `PLACE_ROUTES` in `src/place-answers.mjs` |
 | `research.schema.json` | What informs a production and does not end up in it (ADR-0095): `ResearchSource`, `ReferencePicture`, the citations of a text, and the answers of `GET …/research/sources` and `…/research/references`; `validateResearch` in `src/research.mjs` |
@@ -355,6 +355,23 @@ the `previewUrl` it had, and the `details` of `pva_search_media` have `leftOut`.
 library file's is, by the same recipe: its path begins with `/library/`, and no folder of the library has it. A
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
+
+**0.59.0** (ADR-0134) has a series, or a film's scene, take a copy of its own of a character of the level above: `POST {level}/characters/:id/copy`, with
+`CharacterCopy`, answered by a `CharacterChanged`. A `CharacterRefusal` may say `release-changed` and `other-disk`, of that route alone. It may say `ENGINE_FOLDER` too,
+of any of its routes: they answered it before, and the schema did not list it.
+**What breaks for a client**, the schemas being closed: the `file-changed` event of a character so copied has `copiedFrom`, where it was and the
+revision it was copied at, and a validator of an earlier version refuses that event. Every other answer is as it was.
+
+**0.58.0** (ADR-0134) has a person make and change a character: `POST {level}/characters` and `PATCH {level}/characters/:id`, with
+`CharacterCreation`, `CharacterChange`, `CharacterChanged` and `CharacterRefusal` in `character-answers.schema.json`. A `SeenCharacter` has two
+more fields, always there: `revision`, the state its record was read at, which a change sends back, and `likeness`. **What breaks for a client**,
+the schemas being closed, both ways:
+
+- a validator of an earlier version refuses the answer of `GET {level}/characters` as soon as there is a character in it;
+- a validator of this version refuses the same answer of an earlier engine, which has neither field. A list with no character is held by both.
+
+In `src/`: the guarded name `character`, a character's record of a channel, a series, a film or a scene, which the agent changes by a writer that says
+`own: "character"` alone; `isCharacterPlace` of `engine-records.mjs`.
 
 **0.57.0** (ADR-0133) has the places of a channel and of a series: `place.schema.json` and `place-answers.schema.json`, of `GET` and `POST
 {level}/places` and `PATCH {level}/places/:place`, with `src/place.mjs` and `src/place-answers.mjs`. `EpisodeManifestChange` takes `places`, the ids of the

@@ -15,7 +15,10 @@
 //
 // A film's documents, and an episode's, are written by the same functions and
 // are no level's own: for them the work is done as `inOneGo` does it, and
-// nothing more.
+// nothing more, but where the caller names the unit whose history it is. A
+// unit may have an agent's turn open on it: what is written is then told from
+// what the agent did to the same files by itself, as a file's change is
+// (`besideTurns`, turn-files.mjs).
 // ---------------------------------------------------------------------------
 
 import { lstatSync, readdirSync } from "node:fs";
@@ -28,6 +31,7 @@ import { ownerOf, placeIn, realPathOf } from "./file-place.mjs";
 import { revisionOfFile } from "./file-revisions.mjs";
 import { recordRevisionNow } from "./file-revisions-now.mjs";
 import { newStepId } from "./step-id.mjs";
+import { besideTurns } from "./turn-files.mjs";
 import { withKeeping } from "./write-ledger.mjs";
 
 const isIn = (dir, file) => file.startsWith(dir + path.sep);
@@ -40,18 +44,22 @@ const filesUnder = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e
  * the folder `dir` is, or is in. `places`: the files and folders below `dir`
  * that it writes, held while it does; `aside`, folders of the level where the
  * work sets a copy aside of what it replaces, which the history keeps itself:
- * what is made there is not said.
+ * what is made there is not said. `unit`: the film's unit that `dir` is the folder of, whose journal says it.
+ * `copied`: of a file that is made by it, by its path in the level, what it is a copy of, said in its line.
  */
-export async function keptInOneGo(root, dir, places, work, { aside = [], warn = (message) => console.warn(message) } = {}) {
-  const owner = await ownerOf(root, dir, "x");
+export async function keptInOneGo(root, dir, places, work, { aside = [], unit = null, copied = null, warn = (message) => console.warn(message) } = {}) {
+  const owner = unit ? { dir } : await ownerOf(root, dir, "x");
   if (!owner) return inOneGo(root, work);
   const { origin, step = newStepId(), writer = "pi" } = whoAsks();
   const level = await realPathOf(owner.dir);
-  const history = { root, unit: null, levelDir: owner.dir, origin, writer, correlationId: step, warn };
+  const history = { root, unit, levelDir: owner.dir, origin, writer, correlationId: step, warn };
   const locks = [];
+  const reals = [];
   for (const place of places) {
     const found = await placeIn(root, owner.dir, path.resolve(dir, place));
-    if (found) locks.push(found.lock); // one that leads out is refused as it is written
+    if (!found) continue; // one that leads out is refused as it is written
+    locks.push(found.lock);
+    reals.push(found.real);
   }
   return withLibraryLocks(root, [...new Set(locks)], async (held) => {
     /** Each file first met, by its path: what it is kept under, or null where nothing was. A folder is told by its files (guarded-write.mjs). */
@@ -63,6 +71,7 @@ export async function keptInOneGo(root, dir, places, work, { aside = [], warn = 
         before.set(file, stat?.isFile() ? recordRevisionNow(level, path.relative(level, file).split(path.sep).join("/"), file) : null);
       }
     };
+    const noted = unit ? await besideTurns(history, held, reals, { tree: true }) : async () => undefined;
     try {
       return await withKeeping(keep, () => inOneGo(root, () => {
         held.checkNow(); // the look taken for the work may take a while
@@ -70,13 +79,14 @@ export async function keptInOneGo(root, dir, places, work, { aside = [], warn = 
       }));
     } finally {
       // The change is made, whatever comes of this.
-      await sayWritten(history, level, before, aside).catch((error) => warn(`what was changed in ${path.basename(level)} could not all be said in its journal: ${error.message}`));
+      await sayWritten(history, level, before, aside, copied).catch((error) => warn(`what was changed in ${path.basename(level)} could not all be said in its journal: ${error.message}`));
+      await noted().catch((error) => warn(`what was changed in ${path.basename(level)} could not be told from an agent's own work there: ${error.message}`));
     }
   });
 }
 
 /** Say what became of each file: made, written over or taken away; nothing of one that is as it was. */
-async function sayWritten(history, level, before, aside) {
+async function sayWritten(history, level, before, aside, copied) {
   const now = new Map();
   for (const file of before.keys()) {
     const stat = await fs.lstat(file).catch(() => null);
@@ -91,6 +101,6 @@ async function sayWritten(history, level, before, aside) {
     if (revision === (was?.revision ?? null)) continue;
     const key = at.join("/");
     if (revision === null) await say(history, { change: "deleted", path: key, kind: "file", previous: was.id });
-    else await say(history, { change: "written", path: key, kind: "file", revision, ...(was ? { previous: was.id } : { previous: null, fromNothing: true }) });
+    else await say(history, { change: "written", path: key, kind: "file", revision, ...(was ? { previous: was.id } : { previous: null, fromNothing: true, ...(copied?.path === key ? { copiedFrom: copied.from } : {}) }) });
   }
 }

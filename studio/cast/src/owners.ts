@@ -90,6 +90,11 @@ export function productionAt(root: string, { channel, series }: { channel: strin
   return projectKind(root, channel) === "film" ? { film: channel } : null;
 }
 
+/** The unit whose journal says a change of an owner's files: a film's or a scene's own; null for a channel or a series, whose history is its level's (ADR-0118). */
+export function unitOf(root: string, [project, inner = SELF]: Owner): { channel: string; series: string; episode: string } | null {
+  return projectKind(root, project) === "film" ? { channel: project, series: inner, episode: SELF } : null;
+}
+
 /** What a production is, in a word. */
 export function productionKind(root: string, production: Production): "series" | "scene" | "film" {
   if ("film" in production) return "film";

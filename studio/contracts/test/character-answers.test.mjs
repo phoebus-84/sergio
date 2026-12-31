@@ -12,7 +12,7 @@ const { $defs } = read("../schemas/v1alpha1/character-answers.schema.json");
 
 test("each route names the definition its answer is", () => {
   for (const [route, answer] of [CHARACTER_ROUTES, CHARACTER_REQUESTS, CHARACTER_REFUSALS].flatMap(Object.entries)) {
-    assert.match(route, /^(?:GET|PUT|DELETE) /);
+    assert.match(route, /^(?:GET|POST|PUT|PATCH|DELETE) /);
     assert.ok($defs[answer], answer);
   }
   assert.deepEqual(Object.keys(CHARACTER_REQUESTS), Object.keys(CHARACTER_ROUTES).filter((route) => !route.startsWith("GET ")));
@@ -47,6 +47,20 @@ test("a change of a role takes what a role holds, held as cast.yaml holds it", (
   assert.deepEqual([character.pattern, character.maxLength], [Role.properties.character.pattern, Role.properties.character.maxLength]);
   for (const slug of [rest.form, rest.release]) assert.deepEqual([slug.pattern, slug.maxLength], [Slug.pattern, Slug.maxLength]);
   assert.ok(expectedRevision);
+});
+
+test("a character is made and changed with what its record holds, held as character.yaml holds it", () => {
+  const { Character, Form, Slug, Voice } = read("../schemas/v1alpha1/character.schema.json").$defs;
+  const bounds = ({ minLength, maxLength }) => [minLength, maxLength];
+  const [made, changed] = [$defs.CharacterCreation.properties, $defs.CharacterChange.properties];
+  for (const of of [made, changed]) {
+    for (const key of ["name", "summary", "nature"]) assert.deepEqual(bounds(of[key]), bounds(Character.properties[key]), key);
+    assert.deepEqual(bounds(of.voice), bounds(Voice.properties.profile));
+    assert.deepEqual([of.tags.items, of.tags.uniqueItems], [Character.properties.tags.items, true]);
+  }
+  assert.deepEqual(changed.status.enum, [...CHARACTER_STATUSES]);
+  for (const key of ["title", "description"]) assert.deepEqual(bounds(changed.form.properties[key]), bounds(Form.properties[key]), key);
+  for (const slug of [made.id, changed.defaultForm, changed.form.properties.id, changed.form.properties.current]) assert.deepEqual([slug.pattern, slug.maxLength], [Slug.pattern, Slug.maxLength]);
 });
 
 test("refuses to hold a document to a definition there is not", () => {
