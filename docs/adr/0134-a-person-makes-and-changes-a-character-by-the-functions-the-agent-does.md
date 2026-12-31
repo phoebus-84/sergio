@@ -46,6 +46,22 @@ read at, nor whose likeness it is, so it could not send a change back safely.
 8. **A release's folder is held by its hash**, and by no door: it may be any folder of the character, and the agent puts
    its files there before it records them. No tool writes in one that is on record. A file of it changed by the file
    routes is kept as any is, and until it is put back the release is not what was released: every role that has it reads `broken`.
+9. **A series has its own copy of its channel's character by one act**, `POST {level}/characters/:id/copy`, a person's; a
+   film's scene, of its film's. The rule of who is found stays `findCharacter`'s: the whole of the
+   series' own hides the whole of the channel's, with its voice and its other forms. So the copy is whole: the record to the
+   letter, the texts and files it names, and its releases. A release is a folder inside its character's own, and its record
+   cannot name one elsewhere, so the files are copied and each release is held to its hash as it is. What a role pinned is
+   then in the copy too, under the same hash. It is made aside and given its place by one rename, on the state of the other
+   that the person read; never over anything. It is refused whole where a release is not what was released.
+   The history says it as one step, and `copiedFrom`, in the line of the record, what it is a copy of.
+
+## Costs
+
+- **A copy takes the space of every release of the character again**, all versions of all forms, where the disk cannot share the
+  blocks of a file with its copy (APFS, Btrfs and XFS can; ext4 and NTFS cannot). A rig is tens of megabytes, and a character with ten
+  releases some hundreds. A shared channel carries both.
+- One of more than 2 GiB is not copied: that is what one reading compares.
+- The files are read once more to be hashed, twice in all: the request lasts as long as that takes.
 
 ## Consequences
 
@@ -67,4 +83,10 @@ read at, nor whose likeness it is, so it could not send a change back safely.
 - Each look the doors take at a library lists the folder of each character too. What did not change since is not listed again.
 - A character is not deleted by a route of its own. A making undone leaves its folder, empty, which is no character.
 
-**Left open:** a series' own copy of its channel's character, and releasing a form by a person.
+- Later changes of the channel's character do not arrive in a series' copy, and nothing brings one to the other. To go back to the
+  channel's, the copying is undone, or a person deletes the series' folder.
+- A role that names the channel's as `owner/id` keeps that one.
+- `FileChangedData` of a journal may have `copiedFrom`. The schema is closed: a client pinned to an earlier version refuses a journal
+  with such a line.
+
+**Left open:** releasing a form by a person; overriding one form alone.

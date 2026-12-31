@@ -269,6 +269,104 @@ describe("a character changed", () => {
   });
 });
 
+describe.each([["a series, of its channel's", SERIES, CHANNEL, { level: "channel", channel: "lessons" }], ["a film's scene, of its film's", SCENE, FILM, { level: "film", channel: "tide" }]])("a copy of a character in %s", (_what, level, above, at_) => {
+  const [dir, from] = [DIRS[level]!, DIRS[above]!];
+  const owner = [from] as const;
+  const production = { channel: from, series: dir.split("/").at(-1)! };
+  const files = (folder: string) => Object.fromEntries((readdirSync(at(folder), { recursive: true }) as string[]).filter((name) => lstatSync(at(folder, name)).isFile()).sort().map((name) => [name, readFileSync(at(folder, name), "base64")]));
+  const copy = async () => done("POST", `${level}/characters/seal/copy`, { expectedRevision: (await read(above, "seal")).revision });
+  const refusedCopy = (expectedRevision: string | null) => refused("POST", `${level}/characters/seal/copy`, { expectedRevision });
+
+  beforeEach(() => {
+    createCharacter(root, owner, { id: "seal", name: "Seal", voice: { profile: "low" } });
+    updateCharacter(root, owner, "seal", { form: { id: "rig", medium: "rig-3d" } });
+    for (const version of ["v1", "v2"]) {
+      put(`${from}/characters/seal/forms/rig/${version}/rig.glb`, version);
+      put(`${from}/characters/seal/forms/rig/${version}/clips/walk.glb`, `${version} walks`);
+      releaseForm(root, owner, "seal", { form: "rig", release: version, entry: "rig.glb" });
+    }
+  });
+
+  it("is the whole of it, hides the other, and leaves a role in the release it pinned", async () => {
+    await castRole(root, production, { role: "guide", character: "seal", release: "v1" });
+    const cast = text(`${dir}/cast.yaml`);
+    const source = files(`${from}/characters/seal`);
+    const made = await copy();
+    expect(made.hides).toEqual({ at: at_, path: "characters/seal" });
+    expect(files(`${dir}/characters/seal`)).toEqual(source);
+    expect(files(`${from}/characters/seal`)).toEqual(source);
+    expect(text(`${dir}/cast.yaml`)).toBe(cast);
+    const role = async () => (await ask("person", "GET", `${level}/cast`)).body.roles[0];
+    expect(await role()).toMatchObject({ state: "behind", pinned: { release: "v1" }, found: { at: made.at } });
+    // What is changed after in one does not arrive in the other.
+    await change(above, "seal", { name: "The other", form: { id: "rig", current: "v1" } });
+    await change(level, "seal", { voice: "gruff" });
+    expect([(await read(level, "seal")).name, (await read(level, "seal")).voice, (await read(above, "seal")).voice]).toEqual(["Seal", "gruff", "low"]);
+    expect(await role()).toMatchObject({ state: "behind", current: "v2" });
+  });
+
+  it("is one step of the level's history, which says what it is a copy of, and is undone whole", async () => {
+    const { revision } = await read(above, "seal");
+    await copy();
+    const said = lines(dir).filter(({ type }) => type === "file-changed");
+    expect(said.map(({ data }) => data.path).sort()).toEqual(Object.keys(files(`${from}/characters/seal`)).map((name) => `characters/seal/${name}`).sort());
+    expect(new Set(said.map(({ correlationId }) => correlationId)).size).toBe(1);
+    expect(said.every(({ actor, data }) => actor === "human" && data.fromNothing === true)).toBe(true);
+    expect(said.filter(({ data }) => data.copiedFrom).map(({ data }) => [data.path, data.copiedFrom])).toEqual([["characters/seal/character.yaml", { channel: from, path: "characters/seal/character.yaml", revision }]]);
+    const url = level === SCENE ? "/api/channels/tide/series/shore/episodes/_" : level;
+    const undone = await ask("person", "POST", `${url}/generations/undo`, { step: said[0].correlationId });
+    expect(undone.status, JSON.stringify(undone.body)).toBe(200);
+    expect((await read(level, "seal")).at).toEqual(at_);
+    // And one is made again where it was.
+    await copy();
+  });
+
+  it("never overwrites, and is made once when it is asked twice at once", async () => {
+    const { revision } = await read(above, "seal");
+    const both = await Promise.all([1, 2].map(() => ask("person", "POST", `${level}/characters/seal/copy`, { expectedRevision: revision })));
+    expect(both.map(({ status }) => status).sort()).toEqual([201, 409]);
+    expect(await refusedCopy(revision)).toMatchObject({ status: 409, error: "character-exists" });
+    rmSync(at(`${dir}/characters/seal`), { recursive: true });
+    put(`${dir}/characters/seal/notes.md`, "somebody's");
+    expect(await refusedCopy(revision)).toMatchObject({ status: 409, error: "character-exists" });
+  });
+
+  it("is refused, and leaves nothing, of one that moved on, is not there, or is not one", async () => {
+    const { revision } = await read(above, "seal");
+    await change(above, "seal", { name: "Old seal" });
+    const now = (await read(above, "seal")).revision;
+    expect(await refusedCopy(revision)).toMatchObject({ status: 409, error: "CONFLICT", details: { currentRevision: now } });
+    expect(await refused("POST", `${level}/characters/nobody/copy`, { expectedRevision: now })).toMatchObject({ status: 404, error: "no-character" });
+    expect(await refusedCopy(null)).toMatchObject({ status: 400 });
+    expect(await refused("POST", `${level}/characters/seal/copy`, { expectedRevision: now }, "agent")).toMatchObject({ status: 403, error: "OPERATOR_REQUIRED" });
+    put(`${from}/characters/seal/character.yaml`, "kind: Cast\n");
+    expect(await refusedCopy(revisionOf(Buffer.from("kind: Cast\n")))).toMatchObject({ status: 422, error: "invalid-character" });
+  });
+
+  it("is refused, and leaves nothing, where a release is not what was released, is not there, or is behind a link", async () => {
+    const { revision } = await read(above, "seal");
+    const clip = `${from}/characters/seal/forms/rig/v2/clips/walk.glb`;
+    put(clip, "another walk");
+    expect(await refusedCopy(revision)).toMatchObject({ status: 422, error: "release-changed", message: expect.stringContaining('"v2"') });
+    put(clip, "v2 walks");
+    put("tide/kept.glb", "v2 walks");
+    rmSync(at(clip));
+    symlinkSync(at("tide/kept.glb"), at(clip));
+    expect(await refusedCopy(revision)).toMatchObject({ status: 422, error: "not-read" });
+    rmSync(at(`${from}/characters/seal/forms/rig/v2`), { recursive: true });
+    expect(await refusedCopy(revision)).toMatchObject({ status: 422, error: "release-changed" });
+    expect(readdirSync(at(dir)).filter((name) => name === ".making")).toEqual([]);
+  });
+
+  it("goes through no link in the level it is made in", async () => {
+    const { revision } = await read(above, "seal");
+    mkdirSync(join(box, "elsewhere"));
+    symlinkSync(join(box, "elsewhere"), at(`${dir}/characters`));
+    expect(await refusedCopy(revision)).toMatchObject({ status: 422, error: "not-read" });
+    expect(readdirSync(join(box, "elsewhere"))).toEqual([]);
+  });
+});
+
 it("the agent's credential makes and changes no character here", async () => {
   const expectedRevision = (await read(CHANNEL, "fox")).revision;
   for (const level of Object.keys(DIRS)) {

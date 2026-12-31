@@ -79,6 +79,7 @@ it("every source of a tool that names a settings.yaml is known, and what it does
 const MOVERS: Record<string, string> = {
   "studio/agent/src/location-tools.ts": "takeFolder: a location's, where nothing is in it",
   "studio/agent/src/release-tools.ts": "takeFolder×2: a release of a character that was put there and is not on record",
+  "studio/cast/src/kept.ts": "takeFolder: a character's, where nothing is in it nor in any folder of it",
   "studio/contracts/src/unit-outputs.mjs": "deleteFile: a file that a step no longer makes, in its unit",
   "studio/episode/src/references.ts": "takeFolder: a unit's copy of its references",
   "studio/episode/src/version-compare.ts": "moveFolder: a comparison, in the unit's cache",
