@@ -94,20 +94,33 @@ function changedKeys(before: unknown, after: unknown): string[] {
     .sort();
 }
 
+/** The document anew with each key set, or taken away (null); null where another value of the file is said by one of them (`*name`), and would go or change with it. */
+function anewWith(source: string, asked: readonly (readonly [string, string | null])[], wanted: Record<string, unknown>): string | null {
+  // An empty or absent file has no mapping to set a key in: start one.
+  const document = source.trim() ? parseDocument(source) : new Document({});
+  for (const [key, value] of asked) {
+    if (value === null) document.delete(key);
+    else document.set(key, value);
+  }
+  try {
+    const text = document.toString();
+    return changedKeys(wanted, parseDocument(text).toJS()).length === 0 ? text : null;
+  } catch {
+    return null; // a name that nothing has any more
+  }
+}
+
 /**
  * The text of a pipeline.yaml with each key set to a value, or taken away
  * (null), and every other byte as it was; null where it cannot be done so, and
  * the document is written anew.
  */
-function withValues(source: string, asked: readonly (readonly [string, string | null])[]): string | null {
+function withValues(source: string, asked: readonly (readonly [string, string | null])[], wanted: Record<string, unknown>): string | null {
   if (source.trim() === "") return null;
-  const wanted = mappingOf(parseDocument(source).toJS());
   let text = source;
   for (const [key, value] of asked) {
     const top = parseDocument(text).contents;
     if (!isMap(top) || top.flow) return null;
-    if (value === null) delete wanted[key];
-    else wanted[key] = value;
     const pair = top.items.find((one) => isScalar(one.key) && one.key.value === key);
     if (!pair) {
       if (value !== null) text = `${text}${text.endsWith("\n") ? "" : "\n"}${key}: ${value}\n`;
@@ -123,7 +136,11 @@ function withValues(source: string, asked: readonly (readonly [string, string | 
     }
   }
   const read = parseDocument(text);
-  return read.errors.length === 0 && changedKeys(wanted, read.toJS()).length === 0 ? text : null;
+  try {
+    return read.errors.length === 0 && changedKeys(wanted, read.toJS()).length === 0 ? text : null;
+  } catch {
+    return null; // a name that nothing has any more
+  }
 }
 
 export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptions): void {
@@ -365,15 +382,18 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
         try {
           source = readFileSync(file, "utf-8");
         } catch { /* written new */ }
-        // An empty or absent file has no mapping to set a key in: start one.
-        const document = source.trim() ? parseDocument(source) : new Document({});
-        const before = mappingOf(document.toJS());
+        const before = mappingOf(source.trim() ? parseDocument(source).toJS() : {});
+        const wanted = { ...before };
         for (const [key, value] of asked) {
-          if (value === null) document.delete(key);
-          else document.set(key, value);
+          if (value === null) delete wanted[key];
+          else wanted[key] = value;
         }
-        const keys = changedKeys(before, mappingOf(document.toJS()));
-        if (keys.length > 0) putFile(file, withValues(source, asked) ?? document.toString());
+        const keys = changedKeys(before, wanted);
+        if (keys.length > 0) {
+          const text = withValues(source, asked, wanted) ?? anewWith(source, asked, wanted);
+          if (text === null) return { refused: [409, "value-in-use", `another value of ${path.relative(root, file).split(path.sep).join("/")} is said by ${asked.map(([key]) => `"${key}"`).join(" or ")}, and would go or change with it: say that one by itself in the file first. Nothing was written`] };
+          putFile(file, text);
+        }
         return { keys };
       });
       if ("refused" in done) return refuse(reply, ...done.refused);

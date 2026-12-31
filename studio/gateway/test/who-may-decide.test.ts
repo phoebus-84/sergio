@@ -339,6 +339,29 @@ describe("GET and PUT …/control", () => {
     else expect(existsSync(t.at(`${UNIT}/pipeline.yaml`))).toBe(false);
   });
 
+  it("a value that another of the file is said by is neither taken away nor replaced, and the refusal says so", async () => {
+    const text = "pipeline: &one film-project\nmodels: { still-from-prompt: *one }\nscenes: film-scene\n";
+    const t = await tide({ "pipeline.yaml": text });
+    for (const by of ["operator", "agent"] as const) for (const value of [null, "film-project-auto"]) {
+      const res = await t.ask(by, "PUT", "/api/films/tide/units/_/_/control", { pipeline: value });
+      expect(res.statusCode, res.body).toBe(409);
+      expect(res.json()).toMatchObject({ error: "value-in-use", message: expect.stringMatching(/another value of tide\/pipeline\.yaml is said by "pipeline".*Nothing was written/) });
+      expect(validateFilmUnits("FilmRefusal", res.json())).toEqual([]);
+      expect(readFileSync(t.at("pipeline.yaml"), "utf-8")).toBe(text);
+    }
+    // Another key beside it is changed.
+    expect((await t.ask("operator", "PUT", "/api/films/tide/units/_/_/control", { scenes: "film-scene-auto" })).statusCode).toBe(200);
+    expect(readFileSync(t.at("pipeline.yaml"), "utf-8")).toBe(text.replace("scenes: film-scene", "scenes: film-scene-auto"));
+  });
+
+  it("a key with nothing after it but a comment is set, and the file written anew", async () => {
+    const t = await tide({ "pipeline.yaml": "pipeline:   # to choose\nscenes:   film-scene\n" });
+    expect((await t.ask("operator", "PUT", "/api/films/tide/units/_/_/control", { pipeline: "film-project-auto" })).statusCode).toBe(200);
+    const now = readFileSync(t.at("pipeline.yaml"), "utf-8");
+    expect(now).toContain("# to choose");
+    expect((await t.control("_/_")).declared).toMatchObject({ pipeline: "film-project-auto", scenes: "film-scene" });
+  });
+
   // Each key a level has, with a pipeline defined under it in several lines and a comment, and other keys beside it.
   it.each([
     ["_/_", "pipeline.yaml", "pipeline", "film-project"], ["_/_", "pipeline.yaml", "scenes", "film-scene"], ["_/_", "pipeline.yaml", "shots", "film-shot"],
