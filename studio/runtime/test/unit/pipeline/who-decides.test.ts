@@ -242,6 +242,14 @@ describe("a unit set aside", () => {
     expect(judged({ "a-film/elsewhere/pipeline.yaml": lax })).toBeNull();
   });
 
+  it("is a unit under a name that begins with a dot as under one that begins with `_`: what is said above it is of it", () => {
+    for (const aside of ["a-film/scenes/010-one/shots/_a", "a-film/scenes/010-one/shots/.a", "a-film/scenes/_one/shots/010-a", "a-film/scenes/.one/shots/010-a"]) {
+      const { put, judged } = library();
+      put(`${aside}/journal/events.jsonl`, DONE);
+      expect(judged({ "a-film/pipeline.yaml": "shots: film-shot-auto\n" }), aside).toMatchObject({ unit: aside.replace("/scenes/", "/").replace("/shots/", "/"), why: expect.stringContaining('asks nobody to review "media"') });
+    }
+  });
+
   it("holds the unit made again under its name", () => {
     const { root, put, judged } = library();
     put(`${UNITS.shot}/journal/events.jsonl`, `${JSON.stringify({ type: "stage-leased", episodeRef: { channel: "a-film", series: "010-one", episode: "010-a" }, data: {} })}\n`);
