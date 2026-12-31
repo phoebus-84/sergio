@@ -34,19 +34,27 @@ const isRejection = (event: JournalEvent, stageId: string): boolean =>
 /** Whether the journal holds any rejection of the stage: what is worth asking `standingRejection` about. */
 export const wasEverRejected = (events: readonly JournalEvent[], stageId: string): boolean => events.some((event) => isRejection(event, stageId));
 
-/** Whether a take is what the rejection is of: every file it names, the same to the byte. Not, when either names none to compare. */
-function isRejected(rejection: JournalEvent, take: readonly Named[] | null | undefined): boolean {
+/**
+ * Whether a take gives something else in place of what was rejected: the bytes
+ * of at least one rejected file are gone from it, and it holds bytes that were
+ * not rejected. Told by the bytes, whatever the files are called. So neither a
+ * file renamed, nor one left out, nor one put beside them is an answer. Where
+ * the rejection names no files, or the take kept none to compare, it is one.
+ */
+function isSomethingElse(rejection: JournalEvent, take: readonly Named[] | null | undefined): boolean {
   const { binding, outputs } = dataOf(rejection);
-  const named = binding?.outputs ?? outputs ?? [];
-  return named.length > 0 && named.every((file) => (take ?? []).some((one) => one.path === file.path && one.sha256 === file.sha256));
+  const rejected = new Set((binding?.outputs ?? outputs ?? []).map(({ sha256 }) => sha256));
+  if (rejected.size === 0 || !take || take.length === 0) return true;
+  const given = new Set(take.map(({ sha256 }) => sha256));
+  return [...rejected].some((sha) => !given.has(sha)) && [...given].some((sha) => !rejected.has(sha));
 }
 
 /** A rejection that holds, and what of the stage's takes says what would free it. */
 export interface StandingRejection {
   note?: string;
-  /** Something else was completed since, and the stage does not stand on it: choosing it is enough. */
+  /** A take was completed that no rejection holds, and the stage does not stand on it: choosing it is enough. */
   elsewhere: boolean;
-  /** It was completed since, and gave the files that were rejected each time. */
+  /** The take it stands on was completed since, and gives nothing else in place of what was rejected. */
   same: boolean;
   /** A person chose the take it stands on, and only a person changes that. */
   locked: boolean;
@@ -56,9 +64,8 @@ export interface StandingRejection {
  * The rejection that holds a stage nobody is asked about, or null.
  *
  * It ends in one of two ways. The stage stands on a take completed after it, by
- * the place of the lines, that is not the files it names, to the byte; where it
- * names none, or the take keeps none to compare, completed after it is enough.
- * Or it was answered by a later approval. A person's is answered only by a
+ * the place of the lines, that gives something else (`isSomethingElse`). Or it
+ * was answered by a later approval. A person's is answered only by a
  * person's, proven and of this unit, and told by when the two were signed where
  * both are proven, so that an earlier approval written again answers nothing. A
  * request answers nothing.
@@ -75,18 +82,26 @@ export function standingRejection(
       : at > rejectedAt;
   };
 
-  const { selected } = deriveTakes([...events], [stageId], { people, episode }).get(stageId)!;
-  for (let i = events.length - 1; i >= 0; i -= 1) {
-    const rejection = events[i]!;
-    if (!isRejection(rejection, stageId)) continue;
-    if (events.some((event, at) => answers(event, at, rejection, i))) continue;
-    const since = events.slice(i + 1).flatMap((event) => (event.type === "stage-completed" && dataOf(event).stageId === stageId ? [event.data as Completion] : []));
-    const others = since.filter(({ digests }) => !isRejected(rejection, digests));
-    if (selected && others.some(({ leaseId }) => leaseId === selected.leaseId)) continue;
-    const { note } = dataOf(rejection);
-    return { ...(note ? { note } : {}), elsewhere: others.length > 0, same: since.length > 0 && others.length === 0, locked: selected?.locked === true };
-  }
-  return null;
+  const { selected, candidates } = deriveTakes([...events], [stageId], { people, episode }).get(stageId)!;
+  const standing = events.flatMap((event, at) =>
+    (isRejection(event, stageId) && !events.some((other, i) => answers(other, i, event, at)) ? [{ rejection: event, at }] : []));
+  const completions = new Map(events.flatMap((event, at) =>
+    (event.type === "stage-completed" && dataOf(event).stageId === stageId ? [[(event.data as Completion).leaseId, { at, digests: (event.data as Completion).digests }] as const] : [])));
+  const holds = (leaseId: string | undefined, { rejection, at }: { rejection: JournalEvent; at: number }): boolean => {
+    const take = completions.get(leaseId);
+    return !take || take.at < at || !isSomethingElse(rejection, take.digests);
+  };
+
+  // The latest that holds the take it stands on; what could be chosen instead is one that none of them holds.
+  const held = standing.filter((one) => holds(selected?.leaseId, one)).at(-1);
+  if (!held) return null;
+  const { note } = dataOf(held.rejection);
+  return {
+    ...(note ? { note } : {}),
+    elsewhere: candidates.some(({ leaseId }) => !standing.some((one) => holds(leaseId, one))),
+    same: (completions.get(selected?.leaseId)?.at ?? -1) > held.at,
+    locked: selected?.locked === true,
+  };
 }
 
 /** Why it holds and what frees it, said after the stage's name. */
@@ -94,7 +109,8 @@ export const whyRejectionHolds = ({ note, elsewhere, same, locked }: StandingRej
   `was rejected: ${note ?? "no note given"}. Nobody is asked to review it now, and the rejection holds all the same` +
   (elsewhere
     ? locked
-      ? " until a person chooses one completed since that gives something else: a person chose the take it stands on, and only a person changes that"
-      : " until one completed since that gives something else is chosen: the take it stands on is what was rejected, or from before it"
-    : `${same ? ": it was run again since and gave the same files. It holds" : ""} until it is run again (a rerun) and gives something else` +
+      ? " until a person chooses a take made since that gives something else in place of what was rejected: a person chose the one it stands on, and only a person changes that"
+      : " until a take made since that gives something else in place of what was rejected is chosen: the one it stands on does not"
+    : `${same ? ": the take it stands on was made since, and gives nothing else in place of what was rejected. It holds" : ""}` +
+      " until it is run again (a rerun) and gives something else in place of what was rejected" +
       (locked ? ", and a person chooses that: a person chose the take it stands on, and only a person changes that" : ""));

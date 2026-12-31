@@ -130,11 +130,11 @@ or a track a person locked in a cut stays theirs whatever the pipeline.
 It can be changed while a film is under way. Where the unit's pipeline now asks
 nobody about a stage, an approval given before and a request nobody answered
 hold nothing, and the stages after it go on. A rejection still holds them until
-that stage is run again and gives something else than what was rejected; the
-status says so. Going back to a pipeline that asks, an approval counts again
-while the files it names are as they were, also when the stage has since made
-another file beside them, which nobody is then asked about. Anything else done
-without asking waits for a yes
+that stage is run again and gives something else in place of what was rejected:
+leaving a bad file out is not an answer by itself. The status says so. Going
+back to a pipeline that asks, an approval counts again while the files it names
+are as they were: it is of those files, and says nothing of any other. What was
+done without asking otherwise waits for a yes.
 ([ADR-0135](adr/0135-what-an-earlier-review-holds-where-nobody-is-asked-now.md)).
 
 ## The series-production family

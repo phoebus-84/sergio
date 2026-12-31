@@ -320,23 +320,58 @@ describe("what a rejection is ended by, where nobody is asked", () => {
     await u.set(SHOT_LEVEL.auto);
     for (let i = 0; i < 2; i += 1) {
       await u.perform(SHOT_LEVEL.stage, SHOT_LEVEL.file, "the first", { rerun: true });
-      await isHeld(u, SHOT_LEVEL, /was rejected: too slow.*run again since and gave the same files.*until it is run again \(a rerun\) and gives something else/);
+      await isHeld(u, SHOT_LEVEL, /was rejected: too slow.*made since, and gives nothing else in place of what was rejected.*until it is run again \(a rerun\) and gives something else/);
     }
     await u.perform(SHOT_LEVEL.stage, SHOT_LEVEL.file, "the second", { rerun: true });
     await goesOn(u, SHOT_LEVEL);
     // Those files again, by a later attempt: they were said no to.
     await u.perform(SHOT_LEVEL.stage, SHOT_LEVEL.file, "the first", { rerun: true });
-    await isHeld(u, SHOT_LEVEL, /was rejected: too slow.*until one completed since that gives something else is chosen/);
+    await isHeld(u, SHOT_LEVEL, /was rejected: too slow.*until a take made since that gives something else in place of what was rejected is chosen/);
   });
 
-  it("not by a file put beside the very same ones", async () => {
+  const TAKES = "shot-takes.json";
+  it.each<[string, Record<string, string>, boolean]>([
+    ["the same two files", { [TAKES]: '"a"', "wide.md": "b" }, false],
+    ["one of them by another name", { [TAKES]: '"a"', "close.md": "b" }, false],
+    ["one of them left out", { [TAKES]: '"a"' }, false],
+    ["a third put beside them", { [TAKES]: '"a"', "wide.md": "b", "notes.md": "c" }, false],
+    ["the bytes of the one in the other, and one left out", { [TAKES]: '"a"', "wide.md": '"a"' }, false],
+    ["one of them changed", { [TAKES]: '"a"', "wide.md": "c" }, true],
+    ["one of them left out, and another file made", { [TAKES]: '"a"', "close.md": "c" }, true],
+    ["both changed", { [TAKES]: '"c"', "wide.md": "d" }, true],
+  ])("two files rejected, then %s", async (_how, files, frees) => {
     const u = await unit(SHOT_LEVEL);
+    const make = async (made: Record<string, string>) => {
+      const claimed = await u.claim(SHOT_LEVEL.stage, { principal: "operator", rerun: true });
+      for (const [file, text] of Object.entries(made)) await writeFile(join(u.dir, "artifacts", file), text);
+      const outputs = Object.keys(made).map((file) => `artifacts/${file}`);
+      const done = await u.service.complete(SHOT, pipelineOf(u.root, SHOT), SHOT_LEVEL.stage, { leaseId: claimed.leaseId!, outputs, principal: "operator" });
+      expect(done.ok && ["completed", "awaiting_review"].includes(done.value.status), JSON.stringify(done)).toBe(true);
+    };
+    await make({ [TAKES]: '"a"', "wide.md": "b" });
     await u.decide("rejected");
     await u.set(SHOT_LEVEL.auto);
-    const again = await u.claim(SHOT_LEVEL.stage, { rerun: true });
-    await writeFile(join(u.dir, "artifacts", "notes.md"), "beside it");
-    await u.service.complete(SHOT, SHOT_LEVEL.auto, SHOT_LEVEL.stage, { leaseId: again.leaseId!, outputs: [`artifacts/${SHOT_LEVEL.file}`, "artifacts/notes.md"] });
     await isHeld(u, SHOT_LEVEL);
+    await make(files);
+    if (frees) await goesOn(u, SHOT_LEVEL);
+    else await isHeld(u, SHOT_LEVEL, /made since, and gives nothing else in place of what was rejected/);
+  });
+
+  it("not by going back to what was rejected first, and no rejected take is said to be the way out", async () => {
+    const u = await unit(SHOT_LEVEL);
+    await u.decide("rejected");
+    await u.perform(SHOT_LEVEL.stage, SHOT_LEVEL.file, "the second", { rerun: true });
+    await u.decide("rejected", "operator", "too dark");
+    await u.set(SHOT_LEVEL.auto);
+    await isHeld(u, SHOT_LEVEL, /was rejected: too dark.* until it is run again/);
+    await u.perform(SHOT_LEVEL.stage, SHOT_LEVEL.file, "the first", { rerun: true });
+    await isHeld(u, SHOT_LEVEL, /was rejected: too slow.*made since, and gives nothing else in place of what was rejected\. It holds until it is run again/);
+    expect((await u.report(SHOT_LEVEL.stage)).stateReason).not.toMatch(/is chosen/);
+    await u.perform(SHOT_LEVEL.stage, SHOT_LEVEL.file, "the third", { rerun: true });
+    await goesOn(u, SHOT_LEVEL);
+    // Now there is one to choose.
+    await u.select(2, "agent");
+    await isHeld(u, SHOT_LEVEL, /was rejected: too dark.*until a take made since that gives something else in place of what was rejected is chosen/);
   });
 
   it("by any completion after it, where it names no files to compare", async () => {
@@ -374,7 +409,7 @@ describe("what a rejection is ended by, where nobody is asked", () => {
     await u.set(SHOT_LEVEL.auto);
     await u.perform(SHOT_LEVEL.stage, SHOT_LEVEL.file, "the second", { rerun: true });
     // The stage stands on what was rejected.
-    await isHeld(u, SHOT_LEVEL, /was rejected: too slow.*until a person chooses one completed since/);
+    await isHeld(u, SHOT_LEVEL, /was rejected: too slow.*until a person chooses a take made since that gives something else in place of what was rejected/);
     expect(await u.select(2, "agent")).toMatchObject({ status: "blocked" });
     expect(await u.select(2, "operator")).toMatchObject({ status: "selected" });
     await goesOn(u, SHOT_LEVEL);
@@ -387,7 +422,7 @@ describe("what a rejection is ended by, where nobody is asked", () => {
     await u.perform(SHOT_LEVEL.stage, SHOT_LEVEL.file, "the second", { rerun: true });
     await goesOn(u, SHOT_LEVEL);
     expect(await u.select(1, "agent")).toMatchObject({ status: "selected" });
-    await isHeld(u, SHOT_LEVEL, /was rejected: too slow.*until one completed since that gives something else is chosen/);
+    await isHeld(u, SHOT_LEVEL, /was rejected: too slow.*until a take made since that gives something else in place of what was rejected is chosen/);
   });
 });
 
@@ -399,7 +434,7 @@ describe("a person's own choice of a take", () => {
     await u.decide("rejected");
     expect(await u.select(1, "operator")).toMatchObject({ status: "selected" });
     await u.set(SHOT_LEVEL.auto);
-    await isHeld(u, SHOT_LEVEL, /was rejected: too slow.*gives something else, and a person chooses that: a person chose the take it stands on/);
+    await isHeld(u, SHOT_LEVEL, /was rejected: too slow.*gives something else in place of what was rejected, and a person chooses that: a person chose the take it stands on/);
   });
 });
 
