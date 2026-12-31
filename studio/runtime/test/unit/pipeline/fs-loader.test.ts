@@ -198,3 +198,18 @@ describe("one loader asked more than once at a time", () => {
     }
   });
 });
+
+describe("a file whose name begins with a dot", () => {
+  it.each([["valid", VALID_CAPABILITY], ["one that does not parse", "pipeline: ["], ["empty", ""]])("is no pipeline, and nothing that could not be read: %s", async (_how, text) => {
+    const dir = writeTempYaml(text, ".hidden.yaml");
+    writeFileSync(resolve(dir, "seen.yaml"), VALID_CAPABILITY.replace("id: test-pipeline", "id: seen"));
+    try {
+      const loader = new FileSystemPipelineLoader([dir]);
+      expect(await loader.list()).toEqual(["seen"]);
+      expect(await loader.load("test-pipeline")).toBeNull();
+      expect(loader.unread).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

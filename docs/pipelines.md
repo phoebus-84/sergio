@@ -44,6 +44,7 @@ an edited manifest is the one the next `status` or claim reads (#253,
 [ADR-0066](adr/0066-a-librarys-pipelines-are-read-from-its-pipelines-folders.md)).
 A manifest left anywhere else is not read: `vpr validate library` and the
 gateway's start name each one, with the folder to move it to.
+One whose name begins with a dot, or in a folder so named, is not read anywhere.
 
 Editorial stages use `type: editorial` without a capability. Capabilities describe
 what is requested, not which vendor/tool executes it. Versioned series overrides

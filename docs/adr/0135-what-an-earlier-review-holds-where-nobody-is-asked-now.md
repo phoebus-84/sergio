@@ -58,8 +58,9 @@ that gives something else in place of what was rejected.**
   `pipeline.yaml` on the unit's path that is there and cannot be read, or says what is no pipeline, and a
   manifest in the unit's `pipelines/` folders that cannot be read or does not hold to the schema, leave it
   unknown what the library asks: every review on record then holds, as before, and the status names the
-  file, by its place in the library, and says that it is to be mended or taken away. A file whose name
-  begins with a dot, as a system or an editor leaves, is not counted.
+  file, by its place in the library, and says that it is to be mended or taken away.
+- **A file whose name begins with a dot is no pipeline**, valid or not, as a folder so called holds none: a
+  system or an editor leaves such files beside what a person wrote. It is neither read nor counted.
 - **Nothing is written.** No receipt, journal line or request is changed, added or removed: the rule is
   in how they are read.
 - **One function**, `standingRejection` (`studio/runtime/src/execution/unasked-review.ts`), asked by the
@@ -90,6 +91,7 @@ that gives something else in place of what was rejected.**
 
 ## Consequences
 
+- Who loses something: a manifest whose name begins with a dot is no longer read. Rename it.
 - A unit stopped by such a change before this record goes on by itself: nothing has to be repaired.
 - A client that shows `stateReason` on a `completed` stage shows why the film stands still. The contracts
   are not changed.

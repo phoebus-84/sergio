@@ -177,14 +177,9 @@ export class FileSystemPipelineLoader implements PipelineLoader {
    * What the folders hold as a manifest and could not be taken as one: a file
    * that cannot be read, does not parse or does not hold to the schema, and a
    * folder that cannot be listed. A pipeline found without it may be another's
-   * of the same id (ADR-0135). Not what begins with a dot, which a system or an
-   * editor leaves beside a file and nobody wrote as a manifest.
+   * of the same id (ADR-0135).
    */
   readonly unread: string[] = [];
-
-  private notTaken(place: string): void {
-    if (!path.basename(place).startsWith(".")) this.unread.push(place);
-  }
 
   constructor(
     private readonly searchPaths: string[],
@@ -221,21 +216,24 @@ export class FileSystemPipelineLoader implements PipelineLoader {
     try {
       const entries = await fs.readdir(dirPath, { withFileTypes: true });
       for (const entry of entries) {
+        // A name that begins with a dot is no pipeline's, a file's or a folder's:
+        // a system or an editor leaves such beside what a person wrote.
+        if (entry.name.startsWith(".")) continue;
         const named = entry.name.endsWith(".yaml") || entry.name.endsWith(".yml");
         // A folder or a link by a manifest's name is none that is read.
-        if (named && !entry.isFile()) this.notTaken(path.join(dirPath, entry.name));
+        if (named && !entry.isFile()) this.unread.push(path.join(dirPath, entry.name));
         if (entry.isFile() && named) {
           const fullPath = path.join(dirPath, entry.name);
           if (seen.has(fullPath)) continue;
           seen.add(fullPath);
           await this.loadFile(fullPath);
-        } else if (entry.isDirectory() && entry.name !== "node_modules" && !entry.name.startsWith(".")) {
+        } else if (entry.isDirectory() && entry.name !== "node_modules") {
           await this.scanDirectory(path.join(dirPath, entry.name), seen);
         }
       }
     } catch {
       // Directory doesn't exist — skip. One that is there and cannot be listed is said.
-      if (!await isAbsent(dirPath)) this.notTaken(dirPath);
+      if (!await isAbsent(dirPath)) this.unread.push(dirPath);
     }
   }
 
@@ -247,7 +245,7 @@ export class FileSystemPipelineLoader implements PipelineLoader {
       if (!raw?.pipeline?.id) {
         // Not a pipeline file — skip (could be format.yaml, config, etc.),
         // unless it is one that lost its id, or everything.
-        if (raw === null || typeof raw !== "object" || "pipeline" in raw) this.notTaken(fullPath);
+        if (raw === null || typeof raw !== "object" || "pipeline" in raw) this.unread.push(fullPath);
         return;
       }
 
@@ -259,7 +257,7 @@ export class FileSystemPipelineLoader implements PipelineLoader {
             `\n    ${schemaErrors.join("\n    ")}`,
         );
         // Do not load invalid pipelines
-        this.notTaken(fullPath);
+        this.unread.push(fullPath);
         return;
       }
 
@@ -267,7 +265,7 @@ export class FileSystemPipelineLoader implements PipelineLoader {
       this.definitions.set(def.name, def);
       this.log?.(`  ${def.name} @ ${def.version} from ${path.basename(fullPath)}`);
     } catch (err) {
-      this.notTaken(fullPath);
+      this.unread.push(fullPath);
       this.log?.(`  WARNING: Failed to load ${fullPath}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
@@ -383,8 +381,8 @@ function existsDir(dir: string): boolean {
  *
  * Walks the whole library once, as the loader used to at every reading: for
  * the gateway's start and `vpr validate`, never for a status reading.
- * Skips `node_modules` and folders whose name starts with a dot, as the
- * loader did.
+ * Skips `node_modules`, and files and folders whose name starts with a dot, as
+ * the loader does.
  */
 export async function misplacedPipelines(libraryRoot: string): Promise<MisplacedPipeline[]> {
   const root = path.resolve(libraryRoot);
@@ -397,9 +395,10 @@ export async function misplacedPipelines(libraryRoot: string): Promise<Misplaced
       return;
     }
     for (const entry of entries) {
+      if (entry.name.startsWith(".")) continue;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        if (entry.name !== "node_modules" && !entry.name.startsWith(".")) await walk(full);
+        if (entry.name !== "node_modules") await walk(full);
         continue;
       }
       if (!entry.isFile() || !/\.ya?ml$/.test(entry.name)) continue;
