@@ -90,6 +90,37 @@ it.each(Object.entries(KINDS).slice(0, 2))("%s that a person moved or took away 
   }
 }, 60_000);
 
+it.each(Object.entries(KINDS).slice(0, 2))("%s where the level above has its settings: what the agent asks of the one below is answered, and what comes after", async (_kind, make) => {
+  for (const [above, what, request, quiet] of [
+    ["lessons", "a write of a series' settings", { method: "PUT", url: `${LESSONS}/series/physics/files`, body: { path: "settings.yaml", content: "# none\n" } }, "lessons/series/physics"],
+    ["lessons", "a series renamed", { method: "POST", url: `${LESSONS}/move`, body: { from: "series/physics", to: "series/optics" } }, "lessons/series/physics"],
+    ["lessons/series/physics", "an episode renamed", { method: "POST", url: `${LESSONS}/move`, body: { from: "series/physics/episodes/one", to: "series/physics/episodes/two" } }, "lessons/series/physics/episodes/one"],
+    ["tide", "a scene renamed", { method: "POST", url: `${TIDE}/move`, body: { from: "scenes/shore", to: "scenes/other" } }, "tide/scenes/shore"],
+  ] as const) {
+    library();
+    put(`${quiet}/settings.yaml`, "# nothing is set\n");
+    make(at(above, "settings.yaml"));
+    const answer = await ask("agent", request);
+    const after = answer === "no answer" ? answer : await ask("person", { method: "GET", url: "/health" });
+    if (after === "no answer") {
+      gateway.process.removeAllListeners("exit").kill("SIGKILL");
+      await start();
+    }
+    expect([what, answer, after], what).toMatchObject([what, { status: 200 }, { status: 200 }]);
+  }
+}, 120_000);
+
+it("settings of 1 MiB are read, and the agent changes them as any; of one byte more it is refused, and a person is not", async () => {
+  for (const [bytes, agents] of [[2 ** 20, 200], [2 ** 20 + 1, 403]] as const) {
+    for (const who of ["agent", "person"] as const) {
+      library();
+      put("lessons/settings.yaml", `#${"x".repeat(bytes - 2)}\n`);
+      const answer = await ask(who, { method: "PUT", url: `${LESSONS}/files`, body: { path: "settings.yaml", content: "# none\n" } });
+      expect([bytes, who, (answer as { status: number }).status]).toEqual([bytes, who, who === "agent" ? agents : 200]);
+    }
+  }
+});
+
 describe.each(Object.entries(PLACES))("the settings.yaml of %s", (_where, { at: folder, own, path = "settings.yaml", project, folder: named, around }) => {
   const dir = dirname(path) === "." ? "" : dirname(path);
   const part = (name: string, more = "") => ["--b", `Content-Disposition: form-data; name="${name}"${more}`, ""].join("\r\n");

@@ -1,8 +1,9 @@
 import { describe, it, beforeEach, afterEach } from "node:test";
 import { strict as assert } from "node:assert";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { agentMode, agentModeFromSettings, agentModeOfEpisode, agentModeOfFiles } from "../src/agent-mode.mjs";
 
 // The tests need a YAML parser only for these shapes; JSON is YAML.
@@ -103,4 +104,19 @@ describe("agentModeOfFiles", () => {
     assert.equal(agentModeOfFiles(files, parse, instead(channelSettings(), null)).mode, "guarded");
     assert.equal(agentModeOfFiles(files, parse, instead(channelSettings(), JSON.stringify({ budget: {} }))).mode, "guarded");
   });
+});
+
+it("is guarded where the settings are no regular file, by each way it is asked, and is answered", () => {
+  for (const make of [(file) => execFileSync("mkfifo", [file]), (file) => symlinkSync("/dev/zero", file)]) {
+    rmSync(channelSettings(), { force: true });
+    make(channelSettings());
+    // In a process of its own, which is ended if no answer comes: nothing here takes a part of that time.
+    const asked = spawnSync(process.execPath, ["--input-type=module", "-e", `
+      import { agentMode, agentModeOfEpisode, agentModeOfFiles } from ${JSON.stringify(new URL("../src/agent-mode.mjs", import.meta.url).href)};
+      const [root, ref, episode, file] = process.argv.slice(1), parse = () => ({ agent: { mode: "free" } });
+      const all = [() => agentMode(root, JSON.parse(ref), parse), () => agentModeOfEpisode(episode, parse), () => agentModeOfFiles([file], parse)];
+      console.log(all.map((ask) => ask().mode).join(" "));
+    `, root, JSON.stringify(REF), dirname(episodeSettings()), channelSettings()], { encoding: "utf-8", timeout: 20_000, killSignal: "SIGKILL" });
+    assert.deepEqual([asked.signal, asked.stdout.trim()], [null, "guarded guarded guarded"], asked.stderr);
+  }
 });
