@@ -154,7 +154,7 @@ export declare function readBudget(episodeDir: string, opts?: { envelope?: Budge
 type Bound = ModelBinding | Readonly<Record<string, unknown>>;
 
 /** What a ledger says of one reservation, and what it was for; null when it is not on it. Throws BudgetUnreadable. */
-export declare function reservationIn(episodeDir: string, reserveId: string, opts?: { root?: string }): Promise<{ state: "open" | "settled" | "released"; purpose: string | null } | null>;
+export declare function reservationIn(episodeDir: string, reserveId: string, opts?: { root?: string }): Promise<{ state: "open" | "settled" | "released"; purpose: string | null; estimate: Money | null } | null>;
 
 export interface ReserveInput {
   episode: EpisodeRef;

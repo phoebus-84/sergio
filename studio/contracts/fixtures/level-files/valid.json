@@ -426,6 +426,14 @@
       "details": { "path": "artifacts/cut-record.json" }
     }
   ],
+  "SetJobRefusal": [
+    {
+      "error": "SET_JOB_UNDER_WAY",
+      "message": "The 3D set locations/quay/sets/a has a job under way (splat-draft, asked for by lessons/physics/tides), noted by its name: locations/quay is not moved or deleted, or that step would be paid again. Nothing was changed",
+      "correlationId": "5d1a7c2e-3b4f-4e8a-9c0d-1f2e3a4b5c6f",
+      "details": { "path": "locations/quay", "set": "locations/quay/sets/a", "step": "splat-draft", "askedBy": "lessons/physics/tides" }
+    }
+  ],
   "EngineRecordRefusal": [
     {
       "error": "ENGINE_RECORD",

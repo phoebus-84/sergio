@@ -45,8 +45,8 @@ export const LEVEL_FILES_ROUTES = Object.freeze({
 /** The definitions that are a route's whole answer. */
 export const LEVEL_FILES_ANSWERS = Object.freeze([...new Set(Object.values(LEVEL_FILES_ROUTES))]);
 
-/** Every definition a document can be held to: the answers, one entry of a listing, one stored state, a folder an episode's file read lists, the refusal of what is a person's, and of a record only the engine writes, the peaks of a measured file's sound, and where its proxy stands. */
-export const LEVEL_FILES_DEFINITIONS = Object.freeze([...LEVEL_FILES_ANSWERS, "FileEntry", "RevisionMeta", "FolderListing", "FileRefusal", "EngineRecordRefusal", "MediaProxy", "MediaPeaks"]);
+/** Every definition a document can be held to: the answers, one entry of a listing, one stored state, a folder an episode's file read lists, the refusal of what is a person's, and of a record only the engine writes, that of a folder whose 3D set has a job, the peaks of a measured file's sound, and where its proxy stands. */
+export const LEVEL_FILES_DEFINITIONS = Object.freeze([...LEVEL_FILES_ANSWERS, "FileEntry", "RevisionMeta", "FolderListing", "FileRefusal", "SetJobRefusal", "EngineRecordRefusal", "MediaProxy", "MediaPeaks"]);
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);

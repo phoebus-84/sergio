@@ -396,6 +396,16 @@ export function placeJobPath(root, level, id, set) {
   return join(placePath(root, level, id), "..", "..", PLACE_JOBS_DIR, id, `${set}.json`);
 }
 
+/** What a step of a set is called: its kind, and the name of what it makes. */
+const SET_STEP = /^[a-z0-9][a-z0-9_-]{0,80}$/;
+/** The note of the job a step of a film's set can have (ADR-0138): one for each step, since a film's may be made at once. */
+export function filmSetJobPath(root, film, location, set, step) {
+  if (projectKind(root, film) !== "film") throw new UnitNameError("PLACE_OF_FILM", `${film} is no film: the jobs of its places' sets are noted by their place`);
+  for (const name of [location, set]) holdSetName(name);
+  if (typeof step !== "string" || !SET_STEP.test(step)) throw new UnitNameError(UNIT_NAME, `${said(step)} is no name of a set's step`);
+  return join(channelPath(root, film), PLACE_JOBS_DIR, location, set, `${step}.json`);
+}
+
 /** Path to a channel source: shared material episodes pin, never copy (ADR-0035). */
 export function sourcePath(root, channel, name) {
   return join(channelPath(root, channel), "sources", name);

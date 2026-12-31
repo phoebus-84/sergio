@@ -295,8 +295,8 @@ async function recordIn(levelDir, target, named, options) {
     for (const base of [from, into]) {
       if (!base) continue;
       const found = engineRecordIn([...base, ...below], level.folds);
-      // Its owner inside the folder: the record goes, or travels, with it whole.
-      if (found && found.owner < base.length) return { record: found.record, path: [...base, ...below].join("/") };
+      // Its owner inside the folder: the record goes, or travels, with it whole. The record of a set does when it was one: made as another file, it is brought to a set by nobody (ADR-0138).
+      if (found && (found.owner < base.length || (found.record === "place-set" && base === into && from && engineRecordAt([...from, ...below], level.folds) !== "place-set"))) return { record: found.record, path: [...base, ...below].join("/") };
     }
     // A render a reference names goes with nothing short of its series.
     const all = from && [...from, ...below];

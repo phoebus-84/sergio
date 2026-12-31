@@ -8,6 +8,7 @@ import type { RevisionMeta } from "../bindings/ts/level-files.ts";
 import type { EpisodeRef, JournalActor } from "./journal.mjs";
 import type { LibraryLockOptions } from "./file-locks.mjs";
 import type { RecordHit } from "./file-place.mjs";
+import type { SetJobNoted } from "./set-jobs.mjs";
 
 /** Whose history a change goes into, and who asked for it. */
 export interface FileHistory {
@@ -181,6 +182,8 @@ export type FileDeleted<R = never> =
   /** The level's own folder. */
   | { outcome: "root"; path: string }
   | { outcome: "refused"; path: string; refusal: R }
+  /** A job is noted for a 3D set that is the folder, or in it (ADR-0138). */
+  | { outcome: "set-job"; path: string; job: SetJobNoted }
   | FileRefusal;
 
 /** Delete a file, keeping its content; or a folder, whose content is not kept. */
@@ -276,6 +279,8 @@ export type FileMovedTo<R = never> =
   /** Something is where it would go. */
   | { outcome: "exists"; path: string }
   | { outcome: "refused"; path: string; refusal: R }
+  /** A job is noted for a 3D set that is the folder, or in it, or would be where it goes (ADR-0138). */
+  | { outcome: "set-job"; path: string; job: SetJobNoted }
   | FileRefusal;
 
 /** Move or rename a file, a link (as the link) or a folder of the level to a path where nothing is; what comes there meanwhile is never replaced. */
