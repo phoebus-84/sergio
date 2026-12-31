@@ -147,13 +147,15 @@ describe.each(["agent", "person"] as const)("with the %s's credential", (who) =>
     symlinkSync("loop", at("lessons/loop"));
     const before = names();
     const folder = dirname(path);
-    for (const [what, answer] of [
+    // An address with a NUL in it is no address, whatever is asked at it.
+    const made = [400, "BAD_REQUEST"], lookedFor = [404, "NOT_FOUND"];
+    for (const [what, answer, refusal = made] of [
       ["a folder", await send("POST", "/files", { path, kind: "directory" })], ["a file", await send("POST", "/files", { path, content: "x" })], ["a write", await send("PUT", "/files", { path, content: "x" })],
-      ["a move there", await send("POST", "/move", { from: "notes/a.md", to: path })], ["a move from there", await send("POST", "/move", { from: path, to: "notes/b.md" })],
-      ["a restore", await send("POST", "/revisions/restore", { path, id: "1" })], ["a delete", await send("DELETE", `/files?path=${encodeURIComponent(path)}`)], ["a read", await send("GET", `/file/${encodeURIComponent(path)}`)],
+      ["a move there", await send("POST", "/move", { from: "notes/a.md", to: path })], ["a move from there", await send("POST", "/move", { from: path, to: "notes/b.md" }), lookedFor],
+      ["a restore", await send("POST", "/revisions/restore", { path, id: "1" }), lookedFor], ["a delete", await send("DELETE", `/files?path=${encodeURIComponent(path)}`), lookedFor], ["a read", await send("GET", `/file/${encodeURIComponent(path)}`), path.includes("\0") ? made : lookedFor],
       ["an upload", await upload(folder === "." ? "" : folder, path.split("/").at(-1)!)],
-    ] as const) {
-      expect([what, answer.statusCode, answer.json().error], answer.body).toEqual([what, 400, "BAD_REQUEST"]);
+    ] as [string, Awaited<ReturnType<typeof send>>, [number, string]?][]) {
+      expect([what, answer.statusCode, answer.json().error], answer.body).toEqual([what, ...refusal]);
       expect(answer.body).not.toContain(box);
     }
     expect(names()).toEqual(before);

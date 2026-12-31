@@ -245,7 +245,8 @@ async function whyNoPath(level: string, name: string): Promise<string | null> {
 /** A name as it is said in a refusal: one that is too long is not said whole. */
 const inShort = (name: string): string => (name.length > 200 ? `${name.slice(0, 200)}…` : name).replaceAll("\0", "\uFFFD");
 
-const refuseNoPath = (reply: FastifyReply, name: string, why: string): FastifyReply => fail(reply, 400, "BAD_REQUEST", `There can be no file at ${inShort(name)}: ${why}. Nothing was read or changed`);
+/** Refuse a path where there can be nothing: to make something there is a wrong request, and what is looked for there is not there. */
+const refuseNoPath = (reply: FastifyReply, name: string, why: string, isLookedFor = false): FastifyReply => fail(reply, isLookedFor ? 404 : 400, isLookedFor ? "NOT_FOUND" : "BAD_REQUEST", `There can be no file at ${inShort(name)}: ${why}. Nothing was read or changed`);
 
 /**
  * Hold every path of a level that a request names, in its address, its query
@@ -269,10 +270,13 @@ export function registerUnreadGuard(app: FastifyInstance, root: string): void {
     } catch {
       return; // a unit the layout cannot place is its route's to refuse
     }
-    if (BY_PATH.test(request.routeOptions.url ?? "") && (request.method !== "GET" || params["*"] !== undefined)) {
+    const url = request.routeOptions.url ?? "";
+    if (BY_PATH.test(url) && (request.method !== "GET" || params["*"] !== undefined)) {
+      const { from } = (request.body ?? {}) as { from?: unknown };
+      const looksOnly = ["GET", "DELETE"].includes(request.method) || url.endsWith("/restore");
       for (const name of inLevel) {
         const why = typeof name === "string" ? await whyNoPath(level, name) : null;
-        if (why !== null) return refuseNoPath(reply, name as string, why);
+        if (why !== null) return refuseNoPath(reply, name as string, why, looksOnly || (url.endsWith("/move") && name === from));
       }
     }
     const isPath = (name: unknown): name is string => typeof name === "string" && name !== "" && !name.includes("\0");
