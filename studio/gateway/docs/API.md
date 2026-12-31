@@ -1220,8 +1220,10 @@ withdrawn names (`reference-source`), anything in a `.revisions`
 stages and of its spend ledger, and the mark that what is kept of an episode's
 renders is the engine's, without which none of it is used and no section's record
 is believed, ADR-0117; the library's own hold the mark of each open
-turn too), anything in a `.place-jobs` (`place-jobs`: the job a 3D set of a
-channel's or a series' place has at a provider, ADR-0137), anything in a `.making` (`staging`: what its tools at work are
+turn too), the `set.json` of a 3D set, a film's or a place's, and anything in its
+`jobs` (`place-set`: what the set holds, ADR-0138; a set's folder is still moved or deleted whole,
+and none is made of a folder that was not one), anything in a `.place-jobs` (`place-jobs`: the jobs that 3D sets
+have at a provider, ADR-0137, ADR-0138), anything in a `.making` (`staging`: what its tools at work are
 making, which no listing shows), anything in a unit's `.cache/turns`
 (`turns`: there while the agent's turn is, ADR-0090; so `.cache` itself is not
 removed then) or `journal/turns` (`turns` too), anything in a unit's

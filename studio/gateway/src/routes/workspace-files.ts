@@ -274,6 +274,7 @@ const RECORD_NAMES: Record<RecordHit["record"], string> = {
   pairings: "among the library's proven pairings, which a person's approval alone makes",
   rentals: "among what is kept of the library's rented machines: what runs, what was approved and what each cost",
   requests: "in the folder of the keys of the requests that started work here",
+  "place-set": "the record of a 3D set, which the tools that make its steps write",
   "place-jobs": "in the folder of the jobs that the 3D sets of places here have at a provider",
   "media-copies": "in the folder of what is measured of the files and of their light copies",
   "cut-history": "in the folder of the cuts that a unit's cut replaced, which an undo puts back",
