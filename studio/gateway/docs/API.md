@@ -683,7 +683,7 @@ works on a film's unit.
 | `GET /api/films/:film/reviews/waiting` | What waits for a person's review in the film, with the request and the last rejection of each stage (#209); kept current by `review.requested`, `review.answered` and the stages' events |
 | `GET` · `POST /api/films/:film/footage` · `PATCH /api/films/:film/footage/:clip` | The footage log · bring files on this machine in · change a clip's entry (`footage-answers.schema.json`; an episode's is [below](#an-episodes-footage-authenticated)) |
 | `GET` · `PUT …/units/:scene/:shot/manifest` | A unit's manifest · `{ set?, order?, expectedHash? }`, `UnitManifestChange` (#194): the fields and the order written together, only when the result holds; with `expectedHash`, only when the file is still in that state, else `409 revision-conflict` and nothing written (below). Both answer `UnitManifestAnswer` (#193): `{ unit, level, manifest, problems, hash }`, the manifest as its file holds it (open; null when the file is missing or does not parse, with the problem `missing` or `yaml`) and `hash`, the state it is in. A scene or a shot that is not there is `404 no-unit` on both (the read answered it 200 with the problem `missing`), and a film that is not there too |
-| `GET` · `PUT …/control` | Who decides in a unit and in the levels under it, as the pipelines they run: `UnitControl`, with, of each value, the level and the file that say it whether anything of it is `underWay`, and which unit of it is `unjudged` · `{ pipeline?, scenes?, shots?, expected? }`, `UnitControlChange`, null taking a declaration away: [below](#who-decides-in-a-film) |
+| `GET` · `PUT …/control` | Who decides in a unit and in the levels under it, as the pipelines they run: `UnitControl`, with, of each value, the level and the file that say it, whether anything of it is `underWay`, and which unit of it is `unjudged`, and `warnings`, what a person choosing is told · `{ pipeline?, scenes?, shots?, expected? }`, `UnitControlChange`, null taking a declaration away: [below](#who-decides-in-a-film) |
 | `GET` · `PUT …/cut` | The cut with its problems and status · `{ cut \| ops, expectedRevision }`: refused with `409 revision-conflict` when the cut moved on since it was read. `ops` are edited as the credential's: with the operator key a person's; with the gateway token the agent's, refused `400 bad-edit` to change, move, remove or ripple a clip a person locked, to touch a locked track, to lock or unlock, to add a track holding a locked clip (#229), or to change the place of a locked track, or of one with a locked clip, among the others (ADR-0113). A whole `cut` sent with the gateway token is held to the locks the same |
 | `POST …/cut/undo` · `POST …/cut/redo` | Take back the last step of the cut · do again the step last taken back ([ADR-0112](../../../docs/adr/0112-a-cuts-history-is-its-own.md)): `{ expectedRevision }`, `CutStepBack` in `film-cut.schema.json`. The cut the step leads to is written as a new revision, one more than the cut's. With the operator's key, whoever made the step; with the gateway's token, the agent's, only its own (its edits, and the assemblies it asked for), and to do again only one it took back itself: `403 operator` for any other, and `400 bad-edit` when the step would change what a person locked. `409 nothing-to-undo` / `nothing-to-redo`, `409 revision-conflict`, `409 history-damaged` when the cut the step leads to is not kept any more as it was, `409 outside-change` for a cut held, `422 invalid-cut` when the cut it leads to no longer holds. Answers `CutAnswer` |
 | `GET …/cut/check` | What a render would refuse or warn about, files and effects included; `?quality=final\|preview`, left out it is final, anything else is `400 bad-input` |
@@ -1172,10 +1172,11 @@ a disk that does not answer. Then the agent changes nothing in the library until
 or the project's link is taken out of it; a person's changes elsewhere are made.
 
 <a id="who-decides-in-a-film"></a>
-**Who decides in a film is a person's to lower** ([ADR-0136](../../../docs/adr/0136-who-may-change-who-decides.md)).
+**Who decides, in a film and in a series' episode, is a person's to lower** ([ADR-0136](../../../docs/adr/0136-who-may-change-who-decides.md)).
 The agent's credential is refused `403 operator` a change that would have a person asked less on work under
 way, or that is not shown not to: of `PUT …/control`, of the keys `pipeline`, `scenes` and `shots` of a film's
-`pipeline.yaml` files, and of the manifests in its `pipelines/` folders, by any route that writes, uploads,
+`pipeline.yaml` files, of `pipeline` in an episode's, its series' and its channel's, and of the manifests in
+the `pipelines/` folders they read, by any route that writes, uploads,
 moves, restores or deletes a file. The rest of those files stays its own. `POST {unit}/execute` with a
 `pipeline` that is not the unit's own is refused to it the same way. With the operator's key none of it is
 refused. Before asking, `GET …/control` says it: where a value's `underWay` is true, the agent changes it only
@@ -1185,8 +1186,13 @@ puts that right. `why` is the refusal's own sentence.
 
 `PUT …/control` answers, to anyone: `409 revision-conflict` when `expected`, the `revision` last read, is not
 what is there, with `details.control` as it is now; `422 no-pipeline` for an id that names no pipeline of that
-level; `409 inline` for a value the file defines in its own text, and `409 unreadable` for a file that cannot
-be read. Nothing is then written.
+level that what the value is of can run; `409 inline` for a value the file defines in its own text, and `409
+unreadable` for a file that cannot be read. Nothing is then written. A value that is read and is no pipeline's
+id is replaced, or taken away with null. A manifest that cannot be read stops no person: `warnings` names it,
+here and in `GET …/control`. A change leaves every other byte of the file as it was, where the file is written
+as a plain mapping.
+
+Two changes sent together are judged as one after the other: the second is judged with the first made.
 
 **What may be spent is a person's to say** (ADR-0115). The agent's credential is refused `403 operator` a
 change of a `settings.yaml`, of any level or in any other folder of a project, that would make, change or remove its `budget`, or leave the file

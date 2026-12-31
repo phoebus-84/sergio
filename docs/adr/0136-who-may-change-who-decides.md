@@ -27,14 +27,20 @@ operator`, and nothing is written.**
 
 - **Under way**: a stage of the unit was claimed, done, asked a review of or decided on, whatever came of it,
   as its journal says. A journal that cannot be read may say so.
+  A unit set aside, in a folder that is no level's or under a name that begins with `_` or a dot, is held
+  where it is kept; and one made again under the name of a unit set aside beside it, that is under way, is
+  held to what that one was asked.
 - **What a value is of**: a unit's own `pipeline`, that unit; a film's `scenes`, its scenes; `shots`, the
   shots under the level that says it. A unit that a nearer file speaks for is of that one, and not of the
   value above. Each unit is judged by what it runs before and after.
-- **As much**: at every stage where a person is asked, by a review or because the stage is kept for them, the
-  new pipeline asks as much, and what waited for that stage waits for it still. It is told by what the two
+- **As much**: the new pipeline has every stage the old one has. At every stage where a person is asked, by a
+  review or because the stage is kept for them, it asks as much, and what waited for that stage waits for it
+  still. A review that only the agent gives, or that nobody the engine can name does, is less than a
+  person's. A stage that only the new one has waits for each stage a person is asked at, or comes before it:
+  what it does cannot be told, so it is never done beside what a person has yet to see. It is told by what the two
   pipelines declare once inherited, and never by their names, so one of the library's is judged as the
   engine's are.
-- **What cannot be told is not as much**: a stage the new pipeline does not have, an id that names none, a
+- **What cannot be told is not as much**: an id that names none, a
   file that cannot be read, a pipeline defined in the text of a `pipeline.yaml`, two manifests of one id in a
   folder, on either side.
 - **A declaration taken away is a change to what is then in force**: the level above, or the default.
@@ -43,10 +49,11 @@ operator`, and nothing is written.**
   unit under way runs it, or while each that does is asked as much.
 - **One rule, at every door.** One judge (`studio/runtime/src/pipeline/who-decides.ts`) reads the library as
   it is and as it would be, and compares each unit with itself. The control's route, the file routes, the
-  tools' writes and the history ask it (`studio/contracts/src/who-decides.mjs`), of all the files of one
-  request together. Where no judge was given to a process, the agent changes none of this there.
+  tools' writes and the history, whoever calls it, ask it (`studio/contracts/src/who-decides.mjs`), of all the files of one
+  request together. Two requests at once are judged as one after the other. Where no judge was given to a process, the agent changes none of this there.
 - **A pipeline named for one call**, in `POST …/execute` or `vpr --pipeline`, is the unit's own, or for the
-  agent one that asks as much. A command that only reads takes any. A person names any.
+  agent one that asks as much. `vpr status`, `takes` and `validate` write nothing and take any; `vpr resolve`
+  keeps a snapshot of what it resolved, so it is held as `run` is. A person names any.
 - **The refusal says what a person can do**: which unit, which stage, and that the change is theirs to make in
   the studio. Sergio proposes it, and says so.
 
@@ -60,7 +67,9 @@ operator`, and nothing is written.**
 - `PUT …/control` takes `expected`, the `revision` last read: `409 revision-conflict`, with what is there now,
   when who decides moved meanwhile, here or at a level above. It refuses an id that names no pipeline of that
   level (`422 no-pipeline`), and never writes over a file that cannot be read (`409 unreadable`) nor over a
-  pipeline defined in the file's text (`409 inline`), whoever asks.
+  pipeline defined in the file's text (`409 inline`), whoever asks. A value that is no id is replaced or taken
+  away.
+- A manifest that cannot be read keeps no person from choosing: `warnings` says which it is.
 
 ### A list of its own
 
@@ -69,9 +78,10 @@ name, always; this rule turns on what the file would say and on whether work is 
 
 ## A series' episode
 
-Nothing changes there. An episode has no control of its own: its status says who accepts each stage
-(`acceptance`, ADR-0126). Who decides on its layout sheet is the settings' `sheet`, and that is where it will
-be held, in a step of its own. A pipeline named for one call is judged for an episode too.
+It is held as a film's shot is, by the same judge and at the same ways in: its own `pipeline.yaml`, its series'
+and its channel's, and the manifests they lead to. It has no control's route: its status says who accepts each
+stage (`acceptance`, ADR-0126), and a person changes the file. Who decides on its layout sheet is the settings' `sheet`, and that is where it will
+be held, in a step of its own.
 
 ## Costs, and who loses something
 
@@ -81,7 +91,12 @@ be held, in a step of its own. A pipeline named for one call is judged for an ep
 - An agent's workflow that lowered the control in the middle of a film is refused, and says it to a person.
 - `vpr --pipeline`, run by the agent, is refused a pipeline that asks less than the unit's own. A terminal that
   holds no operator key is the agent's.
-- An id that names no pipeline, or one of another level, is refused to a person too, where it was written.
+- A person is refused, by the control's route, an id that names no pipeline that anything the value is of can
+  run, and one the engine has for another level: a film told to run a shot's pipeline has none of its stages.
+  Both were written before. So are they refused a change of a value that the file defines in its own text, or of
+  a file that does not parse, which was replaced before. The file itself is theirs to write.
+- The agent adds no stage beside one that a person is asked at, and drops none, on work under way, though it may
+  mean no harm by it: a person makes that change.
 - `GET …/control` reads the manifests of every unit a value is of, and not only the declarations. Each
   `pipelines/` folder is read once in a request, and a pipeline is resolved once for the units that read the
   same folders, so a film costs by its scenes and not by its shots. A journal is read for this only where a
@@ -92,6 +107,8 @@ be held, in a step of its own. A pipeline named for one call is judged for an ep
 
 ## Who has to act
 
+- `PUT …/control` answers a person `422 no-pipeline`, `409 inline`, `409 unreadable` and `409 revision-conflict`,
+  which a client shows.
 - A client that offers a change of who decides reads `values` first: `declared` is null for a value the file
   defines in its own text or that cannot be read, as it is for one that is not declared, and only `state`
   tells them apart. It offers no change where `state` is not `named`, and for the agent none to ask less where
@@ -99,6 +116,9 @@ be held, in a step of its own. A pipeline named for one call is judged for an ep
 
 ## Limits
 
+- A unit set aside is held where it is kept, and not to what is said above it there: brought back, it runs what is
+  in force where it is put, and the person who brings it back sees that in the control. One made again under the
+  name of a unit set aside is held to it while that one is beside it, and not where it is kept elsewhere.
 - What an agent with a shell can write is not held by this step, as ADR-0073 says of the studio's files.
   Holding it needs the choice signed by the person, which is a later step.
 - The level a library's own pipeline is for is told by the engine's that it extends. One that extends none is
