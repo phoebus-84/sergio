@@ -83,6 +83,9 @@ read at, nor whose likeness it is, so it could not send a change back safely.
 - Each look the doors take at a library lists the folder of each character too. What did not change since is not listed again.
 - A character is not deleted by a route of its own. A making undone leaves its folder, empty, which is no character.
 
+- A copy whose process is killed before it has its place is not there at all: what was made aside is swept by the next that makes something
+  aside in that level, 30 seconds later or more. One killed right after is there whole, and the journal has no line of it: it is not
+  undone, and a person deletes it.
 - Later changes of the channel's character do not arrive in a series' copy, and nothing brings one to the other. To go back to the
   channel's, the copying is undone, or a person deletes the series' folder.
 - A role that names the channel's as `owner/id` keeps that one.

@@ -4,7 +4,9 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { castRole, createCharacter, releaseForm, updateCharacter } from "@studio/cast";
 import { validateCharacterAnswer, type CharacterAnswer } from "@studio/contracts/src/character-answers.mjs";
@@ -63,6 +65,15 @@ const refused = async (method: Method, url: string, body: object, who: Who = "pe
   expect(all()).toEqual(before);
   return { status: answer.status, error: answer.body.error, details: answer.body.details, message: answer.body.message as string };
 };
+/** Have what a killed process held lapse, as it does by itself after 30 seconds: nothing here waits for a clock. */
+const lapse = () => {
+  for (const name of readdirSync(root, { recursive: true }) as string[]) {
+    if (name.endsWith(".lock")) put(name, JSON.stringify({ ...JSON.parse(text(name)), expiresAt: new Date(0).toISOString() }));
+  }
+};
+/** Copy the seal in a process of its own that is killed at the point named: the signal it ended by. */
+const killedCopy = ({ channel, series }: { channel: string; series: string }, revision: string, when: string) =>
+  spawnSync(process.execPath, ["--import", "tsx", fileURLToPath(new URL("./character-copy-killed.worker.ts", import.meta.url)), root, channel, series, "seal", revision, when], { stdio: "inherit" }).signal;
 const lines = (dir: string): any[] => (existsSync(at(dir, "journal/events.jsonl")) ? text(`${dir}/journal/events.jsonl`).trim().split("\n").map((line) => JSON.parse(line)) : []);
 
 beforeAll(async () => {
@@ -356,6 +367,33 @@ describe.each([["a series, of its channel's", SERIES, CHANNEL, { level: "channel
     rmSync(at(`${from}/characters/seal/forms/rig/v2`), { recursive: true });
     expect(await refusedCopy(revision)).toMatchObject({ status: 422, error: "release-changed" });
     expect(readdirSync(at(dir)).filter((name) => name === ".making")).toEqual([]);
+  });
+
+  it.each(["copying", "placing"])("whose process is killed as it is %s is not there at all, and what was made aside goes with the next", { timeout: 60_000 }, async (when) => {
+    const { revision } = await read(above, "seal");
+    const before = await read(level, "seal");
+    expect(killedCopy(production, revision!, when)).toBe("SIGKILL");
+    expect(readdirSync(at(dir, ".making")).length).toBeGreaterThan(0);
+    // The level sees what it saw, by every road: no name of the copy is anywhere but aside, and no line says it.
+    expect(await read(level, "seal")).toEqual(before);
+    expect(existsSync(at(dir, "characters/seal"))).toBe(false);
+    expect(JSON.stringify((await ask("person", "GET", `${level}/files?recursive=true`)).body)).not.toContain("making");
+    expect(lines(dir).filter(({ type }) => type === "file-changed")).toEqual([]);
+    lapse();
+    await copy();
+    expect(files(`${dir}/characters/seal`)).toEqual(files(`${from}/characters/seal`));
+    expect(existsSync(at(dir, ".making"))).toBe(false);
+  });
+
+  it("whose process is killed once it has its place is there whole, and the history does not say it", { timeout: 60_000 }, async () => {
+    const { revision } = await read(above, "seal");
+    expect(killedCopy(production, revision!, "placed")).toBe("SIGKILL");
+    expect(files(`${dir}/characters/seal`)).toEqual(files(`${from}/characters/seal`));
+    expect((await read(level, "seal")).hides).toEqual({ at: at_, path: "characters/seal" });
+    expect(lines(dir).filter(({ type }) => type === "file-changed")).toEqual([]);
+    // It is a character like another from then on.
+    lapse();
+    expect((await change(level, "seal", { name: "The series' seal" })).name).toBe("The series' seal");
   });
 
   it("goes through no link in the level it is made in", async () => {
