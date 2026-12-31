@@ -11,6 +11,8 @@ import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journ
 import { ExecutionService } from "../../../src/execution/service.js";
 import { JournalReviewGate } from "../../../src/execution/journal-review-gate.js";
 import { pipelineOf } from "../../../src/pipeline/declared.js";
+import { createDefaultLoader } from "../../../src/pipeline/fs-loader.js";
+import { resolvePipeline } from "../../../src/pipeline/resolver.js";
 import type { Principal } from "../../../src/execution/types.js";
 import { ok } from "../../../src/result.js";
 
@@ -40,6 +42,12 @@ const LEVELS: [string, Level][] = [
   ["a scene by pipelines of the library's own", { ref: SCENE, guided: "own-asks", auto: "own-asks-nobody", before: [], stage: "words", file: "words.md", next: "picture" }],
 ];
 
+/** A cut, which a completion reads as one. */
+const CUT = {
+  apiVersion: "studio.video/v1alpha1", kind: "CutTimeline", revision: 1,
+  format: { width: 160, height: 90, fps: 24 },
+  tracks: [{ id: "v1", kind: "video", clips: [{ id: "a", source: { color: "#000000" }, at: 0, duration: 24 }] }],
+};
 const OWN = (id: string, review: string) => `pipeline:
   id: ${id}
   version: "1.0.0"
@@ -86,15 +94,15 @@ async function unit(level: Level, { key = KEY as string | null } = {}) {
   const perform = async (stage: string, file: string, text: string, opts: { rerun?: boolean } = {}) => {
     const claimed = await claim(stage, { principal: "operator", ...opts });
     expect(claimed.status, claimed.reason).toBe("claimed");
-    await writeFile(join(dir, "artifacts", file), file.endsWith(".json") ? JSON.stringify({ text }) : text);
+    await writeFile(join(dir, "artifacts", file), file === "cut.json" ? JSON.stringify({ ...CUT, unit: ref, metadata: { text } }) : file.endsWith(".json") ? JSON.stringify({ text }) : text);
     const done = await service.complete(ref, runs(), stage, { leaseId: claimed.leaseId!, outputs: [`artifacts/${file}`], principal: "operator" });
     if (!done.ok) throw new Error(done.error.message);
     expect(["completed", "awaiting_review"], done.value.reason).toContain(done.value.status);
     return done.value;
   };
-  const decide = async (decision: "approved" | "rejected" | "requested", principal: Principal = "operator", note = "too slow") => {
+  const decide = async (decision: "approved" | "rejected" | "requested", principal: Principal = "operator", note = "too slow", stage = level.stage) => {
     vi.setSystemTime(Date.now() + 1000);
-    const answer = await service.review(ref, runs(), level.stage, { decision, principal, ...(decision === "rejected" ? { note } : {}) });
+    const answer = await service.review(ref, runs(), stage, { decision, principal, ...(decision === "rejected" ? { note } : {}) });
     if (!answer.ok) throw new Error(answer.error.message);
     return answer.value;
   };
@@ -180,6 +188,56 @@ describe.each(LEVELS)("%s changed to ask nobody while it is under way", (_name, 
     expect(await u.claim(level.next, { principal: "operator" })).toMatchObject({ status: "blocked", reasonCode: "review" });
     expect(await u.decide("approved")).toMatchObject({ status: "approved" });
     expect((await u.report(level.next, "operator")).state).toBe("runnable");
+  });
+});
+
+// Every shipped variant of a level to every other, at every stage something is
+// built on: what holds is told by what the pipeline the unit runs now asks.
+const VARIANTS: [string, typeof FILM, string[]][] = [
+  ["a film", FILM, ["film-project", "film-project-auto"]],
+  ["a scene", SCENE, ["film-scene", "film-scene-auto"]],
+  ["a shot", SHOT, ["film-shot", "film-shot-auto", "film-shot-directed"]],
+];
+const PAIRS = VARIANTS.flatMap(([name, ref, all]) => all.flatMap((from) => all.filter((to) => to !== from).map((to) => ({ name, ref, from, to }))));
+
+describe.each(PAIRS)("$name from $from to $to", ({ ref, from, to }) => {
+  it("is held at each stage by what it asks now, and by a rejection until the stage is run again", async () => {
+    const stagesOf = async (id: string) => (await resolvePipeline(createDefaultLoader(tmpdir(), BUILTIN), id)).stages.map(({ definition }) => definition);
+    const [before, after] = [await stagesOf(from), await stagesOf(to)];
+    const asks = (stages: typeof before, id: string) => stages.find((stage) => stage.id === id)!.gates.review !== "none";
+    let judged = 0;
+    for (const [at, { id }] of before.entries()) {
+      const next = before.find((stage) => stage.dependsOn.includes(id) && stage.dependsOn.every((on) => before.findIndex((one) => one.id === on) <= at));
+      if (!next) continue;
+      const file = (one: string) => before.find((stage) => stage.id === one)!.produces[0]!.label;
+      for (const left of asks(before, id) ? ["approved", "requested", "rejected"] as const : ["done"] as const) {
+        const u = await unit({ ref, guided: from, auto: to, before: [], stage: before[0]!.id, file: file(before[0]!.id), next: next.id });
+        for (const { id: one } of before.slice(0, at + 1)) {
+          if (one !== before[0]!.id) await u.perform(one, file(one), "made");
+          if (asks(before, one) && (one !== id || left === "approved" || left === "rejected")) {
+            expect(await u.decide(one === id && left === "rejected" ? "rejected" : "approved", "operator", "too slow", one)).toMatchObject({ status: one === id ? left : "approved" });
+          }
+        }
+        await u.set(to);
+        const where = `${id}, ${left}`;
+        const goes = async () => {
+          expect(await u.report(id, "operator"), where).toMatchObject({ state: "completed" });
+          // What comes next may need another stage too, done unasked and asked about now.
+          if (next.dependsOn.some((on) => on !== id && asks(after, on) && !asks(before, on))) return;
+          expect(await u.claim(next.id, { principal: "operator", dryRun: true }), where).toMatchObject({ status: "would-run" });
+        };
+        if (asks(after, id) ? left === "approved" : left !== "rejected") await goes();
+        else {
+          expect(await u.report(id, "operator"), where).toMatchObject({ state: asks(after, id) ? "awaiting_review" : "completed" });
+          expect(await u.claim(next.id, { principal: "operator" }), where).toMatchObject({ status: "blocked", reasonCode: "review" });
+          if (asks(after, id)) expect(await u.decide("approved", "operator", "", id), where).toMatchObject({ status: "approved" });
+          else await u.perform(id, file(id), "made again", { rerun: true });
+          await goes();
+        }
+        judged += 1;
+      }
+    }
+    expect(judged).toBeGreaterThan(2);
   });
 });
 
