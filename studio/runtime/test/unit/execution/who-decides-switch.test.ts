@@ -13,7 +13,7 @@ import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journ
 import { ExecutionService } from "../../../src/execution/service.js";
 import { JournalReviewGate } from "../../../src/execution/journal-review-gate.js";
 import { pipelineOf } from "../../../src/pipeline/declared.js";
-import { createDefaultLoader } from "../../../src/pipeline/fs-loader.js";
+import { FileSystemPipelineLoader } from "../../../src/pipeline/fs-loader.js";
 import { resolvePipeline } from "../../../src/pipeline/resolver.js";
 import type { Principal } from "../../../src/execution/types.js";
 import { ok } from "../../../src/result.js";
@@ -205,46 +205,51 @@ const VARIANTS: [string, typeof FILM, string[]][] = [
   ["a scene", SCENE, ["film-scene", "film-scene-auto"]],
   ["a shot", SHOT, ["film-shot", "film-shot-auto", "film-shot-directed"]],
 ];
-const PAIRS = VARIANTS.flatMap(([name, ref, all]) => all.flatMap((from) => all.filter((to) => to !== from).map((to) => ({ name, ref, from, to }))));
+/** The engine's own pipelines, read from their folder alone: no library is asked. */
+const engines = new FileSystemPipelineLoader([BUILTIN]);
+await engines.list();
+const SHIPPED = new Map(await Promise.all(VARIANTS.flatMap(([, , all]) => all).map(async (id) =>
+  [id, (await resolvePipeline(engines, id)).stages.map(({ definition }) => definition)] as const)));
+const asks = (pipeline: string, id: string) => SHIPPED.get(pipeline)!.find((stage) => stage.id === id)!.gates.review !== "none";
+const PAIRS = VARIANTS.flatMap(([name, ref, all]) => all.flatMap((from) => all.filter((to) => to !== from).flatMap((to) => {
+  const stages = SHIPPED.get(from)!;
+  return stages.flatMap(({ id }, at) => {
+    const next = stages.find((stage) => stage.dependsOn.includes(id) && stage.dependsOn.every((on) => stages.findIndex((one) => one.id === on) <= at));
+    if (!next) return [];
+    return (asks(from, id) ? ["approved", "requested", "rejected"] : ["done"]).map((left) => ({ name, ref, from, to, id, at, next, left }));
+  });
+})));
 
-describe.each(PAIRS)("$name from $from to $to", ({ ref, from, to }) => {
-  it("is held at each stage by what it asks now, and by a rejection until the stage is run again", async () => {
-    const stagesOf = async (id: string) => (await resolvePipeline(createDefaultLoader(tmpdir(), BUILTIN), id)).stages.map(({ definition }) => definition);
-    const [before, after] = [await stagesOf(from), await stagesOf(to)];
-    const asks = (stages: typeof before, id: string) => stages.find((stage) => stage.id === id)!.gates.review !== "none";
-    let judged = 0;
-    for (const [at, { id }] of before.entries()) {
-      const next = before.find((stage) => stage.dependsOn.includes(id) && stage.dependsOn.every((on) => before.findIndex((one) => one.id === on) <= at));
-      if (!next) continue;
-      const file = (one: string) => before.find((stage) => stage.id === one)!.produces[0]!.label;
-      for (const left of asks(before, id) ? ["approved", "requested", "rejected"] as const : ["done"] as const) {
-        const u = await unit({ ref, guided: from, auto: to, before: [], stage: before[0]!.id, file: file(before[0]!.id), next: next.id });
-        for (const { id: one } of before.slice(0, at + 1)) {
-          if (one !== before[0]!.id) await u.perform(one, file(one), "made");
-          if (asks(before, one) && (one !== id || left === "approved" || left === "rejected")) {
-            expect(await u.decide(one === id && left === "rejected" ? "rejected" : "approved", "operator", "too slow", one)).toMatchObject({ status: one === id ? left : "approved" });
-          }
-        }
-        await u.set(to);
-        const where = `${id}, ${left}`;
-        const goes = async () => {
-          expect(await u.report(id, "operator"), where).toMatchObject({ state: "completed" });
-          // What comes next may need another stage too, done unasked and asked about now.
-          if (next.dependsOn.some((on) => on !== id && asks(after, on) && !asks(before, on))) return;
-          expect(await u.claim(next.id, { principal: "operator", dryRun: true }), where).toMatchObject({ status: "would-run" });
-        };
-        if (asks(after, id) ? left === "approved" : left !== "rejected") await goes();
-        else {
-          expect(await u.report(id, "operator"), where).toMatchObject({ state: asks(after, id) ? "awaiting_review" : "completed" });
-          expect(await u.claim(next.id, { principal: "operator" }), where).toMatchObject({ status: "blocked", reasonCode: "review" });
-          if (asks(after, id)) expect(await u.decide("approved", "operator", "", id), where).toMatchObject({ status: "approved" });
-          else await u.perform(id, file(id), "made again", { rerun: true });
-          await goes();
-        }
-        judged += 1;
-      }
+it("every pair of variants of a level is tried, at more than one stage", () => {
+  const tried = (from: string, to: string) => new Set(PAIRS.filter((pair) => pair.from === from && pair.to === to).map(({ id }) => id)).size;
+  for (const [, , all] of VARIANTS) for (const from of all) for (const to of all) if (to !== from) expect(tried(from, to), `${from} to ${to}`).toBeGreaterThan(1);
+});
+
+describe("a unit from one shipped variant to another is held by what the new one asks, and by a rejection until the stage gives something else", () => {
+  it.each(PAIRS)("$name, $from to $to: $id $left", async ({ ref, from, to, id, at, next, left }) => {
+    const before = SHIPPED.get(from)!;
+    const first = before[0]!.id;
+    const file = (one: string) => before.find((stage) => stage.id === one)!.produces[0]!.label;
+    const u = await unit({ ref, guided: from, auto: to, before: [], stage: first, file: file(first), next: next.id });
+    for (const { id: one } of before.slice(0, at + 1)) {
+      if (one !== first) await u.perform(one, file(one), "made");
+      if (!asks(from, one) || (one === id && left === "requested")) continue;
+      const decision = one === id && left === "rejected" ? "rejected" : "approved";
+      expect(await u.decide(decision, "operator", "too slow", one)).toMatchObject({ status: decision });
     }
-    expect(judged).toBeGreaterThan(2);
+    await u.set(to);
+    const goes = async () => {
+      expect(await u.report(id, "operator")).toMatchObject({ state: "completed" });
+      // What comes next may need another stage too, done unasked and asked about now.
+      if (next.dependsOn.some((on) => on !== id && asks(to, on) && !asks(from, on))) return;
+      expect(await u.claim(next.id, { principal: "operator", dryRun: true })).toMatchObject({ status: "would-run" });
+    };
+    if (asks(to, id) ? left === "approved" : left !== "rejected") return goes();
+    expect(await u.report(id, "operator")).toMatchObject({ state: asks(to, id) ? "awaiting_review" : "completed" });
+    expect(await u.claim(next.id, { principal: "operator" })).toMatchObject({ status: "blocked", reasonCode: "review" });
+    if (asks(to, id)) expect(await u.decide("approved", "operator", "", id)).toMatchObject({ status: "approved" });
+    else await u.perform(id, file(id), "made again", { rerun: true });
+    await goes();
   });
 });
 
