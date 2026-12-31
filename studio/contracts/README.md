@@ -61,6 +61,8 @@ ADR-0090).
 | `people.schema.json` | Whose decisions count in a channel that several people decide in (ADR-0127): its list, what each vouches for, what is kept of who left, the lists accepted; this copy's person, as `GET` and `PUT /api/person` answer; `Decider`, whose a decision is, in other answers. `peopleOf`, the one judge of a person's decision, `validatePeople` and `PERSON_ROUTES` in `src/people.mjs` |
 | `archives.schema.json` | The archives of media and of stills a person can search, as `GET /api/archives` lists them; the `details` of the two tools that search them, each result with its preview's address at the gateway, and how a preview is refused (ADR-0109); `validateArchives`, `ARCHIVE_ROUTES`, `ARCHIVE_TOOLS` and `PREVIEW_PREFIX` in `src/archives.mjs` |
 | `character-answers.schema.json` | The characters a level sees with their forms and releases, a production's cast with whether what it pins still stands, and a film's places with their sets, as the gateway answers them (ADR-0120); `validateCharacterAnswer` and `CHARACTER_ROUTES` in `src/character-answers.mjs` |
+| `place.schema.json` | The record of a place of a channel or of a series, `locations/<id>/location.yaml` (ADR-0133); `validatePlace`, `isPlaceId` and `placesNamed`, the places an episode names, in `src/place.mjs` |
+| `place-answers.schema.json` | The places a channel or a series sees, which hides which and which episodes name each, and what makes and changes one, as the gateway answers and refuses them (ADR-0133); `validatePlaceAnswer` and `PLACE_ROUTES` in `src/place-answers.mjs` |
 | `research.schema.json` | What informs a production and does not end up in it (ADR-0095): `ResearchSource`, `ReferencePicture`, the citations of a text, and the answers of `GET …/research/sources` and `…/research/references`; `validateResearch` in `src/research.mjs` |
 | `production-answers.schema.json` | What the gateway answers about where a unit's stages stand (`GET …/status`), with who may do each and who accepts it (`acceptance`, ADR-0126), a claim and its completion (`…/claim`, `…/complete`), a gate's decision (`…/approve`, `…/reject`), the takes (`GET …/takes`) and a selection (`…/select`), and how they refuse when the runtime does (#195); `validateProductionAnswer` and `PRODUCTION_ROUTES` in `src/production-answers.mjs` |
 | `tool-runs.schema.json` | The tools a person may run (`GET /api/tools`), a run of one on a unit, a unit's runs and what starts one, and how those routes refuse (ADR-0085); `validateToolRuns`, `TOOL_RUN_ROUTES` and `TOOL_RUN_BODIES` in `src/tool-runs.mjs` |
@@ -353,6 +355,12 @@ the `previewUrl` it had, and the `details` of `pva_search_media` have `leftOut`.
 library file's is, by the same recipe: its path begins with `/library/`, and no folder of the library has it. A
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
+
+**0.57.0** (ADR-0133) has the places of a channel and of a series: `place.schema.json` and `place-answers.schema.json`, of `GET` and `POST
+{level}/places` and `PATCH {level}/places/:place`, with `src/place.mjs` and `src/place-answers.mjs`. `EpisodeManifestChange` takes `places`, the ids of the
+places an episode uses. In `src/`: `placePath`, `LOCATIONS_DIR` and `PLACE_MANIFEST` of `layout.mjs`; the guarded name `location`, the record of such a
+place, which the agent changes by a writer that says `own: "location"` alone. It only adds for a client: a film's places, and every
+answer there was, are as they were.
 
 **0.56.0** (ADR-0131) has the assemble of an episode's cut lay it, from the episode's sections and the sounds of its timeline.
 `CutAssembled` may have `notLaid` (`film-cut.schema.json`): what the timeline says and the cut does not, or not the same, each a

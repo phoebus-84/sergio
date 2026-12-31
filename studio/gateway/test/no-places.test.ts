@@ -186,7 +186,7 @@ async function readAll(): Promise<void> {
     "/api/keys", "/api/pi/sessions", "/api/agent/models", "/api/tools", "/api/models", "/api/models?channel=kitchen", "/api/archives",
     `${CHANNEL}/series`, "/api/channels/tide/series", `${SERIES}/episodes`, "/api/channels/tide/series/010-shore/episodes", `${CHANNEL}/sources`, `${CHANNEL}/journal`, `${SERIES}/journal`, `${SERIES}/waiting`,
     "/api/films/tide/tree", "/api/films/tide/journal", "/api/films/tide/reviews/waiting", "/api/films/tide/footage", "/api/style/kitchen/_", "/api/style/kitchen/basics", "/api/style/tide/_", "/api/style/tide/010-shore",
-    "/api/person", "/api/films/tide/places", `${CHANNEL}/manifest`, `${SERIES}/manifest`, ...[CHANNEL, SERIES, "/api/channels/tide", "/api/channels/tide/series/010-shore"].flatMap((level) => [`${level}/characters`, `${level}/cast`]),
+    "/api/person", "/api/films/tide/places", `${CHANNEL}/manifest`, `${SERIES}/manifest`, ...[CHANNEL, SERIES, "/api/channels/tide", "/api/channels/tide/series/010-shore"].flatMap((level) => [`${level}/characters`, `${level}/cast`, `${level}/places`]),
     `${EPISODE}/cut`, `${EPISODE}/cut/check`, `${EPISODE}/cut/render`, `${CUT}/manifest`, `${CUT}/control`, "/api/films/tide/units/_/_/control", `${CUT}/cut`, `${CUT}/cut/check`, "/library/kitchen/notes/a.md"]) await ask("GET", url);
   for (const level of LEVELS) {
     for (const what of ["/files", "/files?path=notes", "/file/notes/a.md", "/revisions?path=notes/a.md", "/media/notes/a.md", "/music", "/research/sources", "/research/references", "/space"]) await ask("GET", level + what);
@@ -265,6 +265,15 @@ describe.skipIf(!hasFfmpeg)("where things are on the machine", () => {
       await ask("GET", `${level}/cast`);
       expect((await ask("DELETE", `${level}/cast/guide?expectedRevision=${given.body.revision}`)).status).toBe(200);
     }
+    // A place, made, changed and named by an episode.
+    for (const level of [CHANNEL, SERIES]) {
+      const made = await ask("POST", `${level}/places`, { id: "pantry", name: "The pantry", pictures: [{ path: "a.png" }] });
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      expect((await ask("PATCH", `${level}/places/pantry`, { text: "Cold.", expectedRevision: made.body.place.revision })).status).toBe(200);
+      await ask("POST", `${level}/places`, { id: "pantry", name: "Another" });
+      await ask("PATCH", `${level}/places/pantry`, { text: "Warm.", expectedRevision: made.body.place.revision });
+    }
+    await ask("PUT", `${EPISODE}/manifest`, { set: { places: ["pantry"] } });
     // An episode's cut, as a film's shot's; and laid where there is nothing to lay it from.
     await ask("POST", `${EPISODE}/cut/assemble`, {});
     for (const [method, what, payload] of [

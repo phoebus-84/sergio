@@ -14,10 +14,12 @@
  *   [channel]/
  *     channel.md  settings.yaml  .workspace/
  *     brand/ characters/ references/ skills/ voices/     <- channel knowledge
+ *     locations/[place]/location.yaml                    <- its places, once it has one (ADR-0133)
  *     series/
  *       [series]/
  *         series.md  settings.yaml  .workspace/
  *         visual-bible/ skills/ templates/ sources/ pipelines/  <- series knowledge
+ *         locations/[place]/location.yaml                <- its own places
  *         episodes/
  *           [episode]/
  *             episode.yaml artifacts/ assets/ attempts/ …
@@ -101,6 +103,11 @@ export const FILM_MANIFEST = "film.yaml";
 export const SCENE_MANIFEST = "scene.yaml";
 /** A shot's own description, in its directory. */
 export const SHOT_MANIFEST = "shot.yaml";
+
+/** The folder of a channel, a series or a film that holds its places. In a film they have no record (ADR-0057). */
+export const LOCATIONS_DIR = "locations";
+/** The record of a place of a channel or a series, in the place's own folder (ADR-0133). */
+export const PLACE_MANIFEST = "location.yaml";
 
 /** Knowledge folders created at the film level. */
 export const FILM_KNOWLEDGE = Object.freeze([
@@ -354,6 +361,18 @@ export function seriesReferencePath(root, channel, series, templateId, reference
 /** A reference's withdrawal: beside its descriptor, append-only like it (avg-jao.6). */
 export function seriesReferenceWithdrawalPath(root, channel, series, templateId, referenceId) {
   return seriesReferencePath(root, channel, series, templateId, referenceId).replace(/\.json$/, ".withdrawal.json");
+}
+
+/**
+ * The folder of a place of a channel (`series` left out) or of a series: its
+ * record, its pictures, and its 3D sets in `sets/<set>/`, as a film's place
+ * keeps them (ADR-0133). A film has no such place: refused.
+ */
+export function placePath(root, { channel, series }, id) {
+  if (projectKind(root, channel) === "film") throw new UnitNameError("PLACE_OF_FILM", `${channel} is a film: its places have no record`);
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) || id.length > 64) throw new UnitNameError(UNIT_NAME, `${said(id)} is no name of a place: lowercase letters, digits and single hyphens, at most 64`);
+  holdLevelName(channel);
+  return join(series === undefined ? channelPath(root, channel) : seriesPath(root, channel, series), LOCATIONS_DIR, id);
 }
 
 /** Path to a channel source: shared material episodes pin, never copy (ADR-0035). */

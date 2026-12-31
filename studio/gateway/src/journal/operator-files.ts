@@ -37,6 +37,9 @@
 // the agent casts with its tool, which holds what it writes to the characters
 // there are. A level set aside, renamed or deleted takes its own with it; one that
 // comes back with a cast in it is a person's to bring.
+// So is the record of a place of a channel or a series, `locations/<id>/location.yaml`
+// (ADR-0133), and as a cast's: the agent's tools make and change one, and a level
+// takes its own with it. A folder of places moved by itself does not.
 // So are the prices a person writes in the library's `.render`, where a link
 // has a level's route reach them.
 // Which file a change is of is told by where it is, not by how it is named: the
@@ -53,7 +56,7 @@ import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { agentModeOfFiles } from "@studio/contracts/src/agent-mode.mjs";
 import { EPISODES_CONTAINER, SCENES_CONTAINER, SERIES_CONTAINER, SHOTS_CONTAINER, channelPath, isLevelName, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
-import { REVIEWS_DIR, REVISIONS_DIR, guardedName, isCastPlace, isPeoplePlace, isThreadName, isThreadPlace } from "@studio/contracts/src/engine-records.mjs";
+import { REVIEWS_DIR, REVISIONS_DIR, guardedName, isPeoplePlace, isPersonsName, isThreadName, isThreadPlace, personsRecordAt, personsRecordOn } from "@studio/contracts/src/engine-records.mjs";
 import { REFERENCES_DIR, REFERENCE_SUFFIX } from "@studio/contracts/src/research.mjs";
 import { changedNames, guardedAt, guardedNames, type GuardedLibrary, type Looks } from "@studio/contracts/src/guarded-names.mjs";
 import { refusedToMake } from "@studio/contracts/src/doors.mjs";
@@ -162,11 +165,10 @@ function setsMode(names: GuardedLibrary, place: string): boolean {
 
 // ── What a place is ─────────────────────────────────────────────────────────
 
-/** Whether `place` is where a unit's cut record is: a film's, or an episode's (ADR-0116); by its names, of any folder of a project, since one set aside is a unit again when a person brings it back. */
-function isCutRecord(root: string, place: string): boolean {
+/** Which record the agent does not write as any file is read at `place` (contracts `personsRecordAt`), or on the way to it (`personsRecordOn`). */
+function recordOf(root: string, place: string, of: typeof personsRecordAt): ReturnType<typeof personsRecordAt> {
   const parts = partsOf(root, place);
-  const record = CUT_RECORD_PATH.split("/");
-  return parts !== null && parts.length > record.length && parts.slice(-record.length).map(guardedName).join("/") === CUT_RECORD_PATH;
+  return parts && of(parts, projectKind(root, parts[0]!) === "film");
 }
 
 const namesReference = (name: string): boolean => guardedName(name).endsWith(REFERENCE_SUFFIX);
@@ -196,12 +198,6 @@ function isReferenceRecord(root: string, place: string): boolean {
 function isThread(root: string, place: string): boolean {
   const parts = partsOf(root, place);
   return parts !== null && isThreadPlace(parts, projectKind(root, parts[0]!) === "film");
-}
-
-/** Whether `place` is where a production's cast is read (ADR-0052). */
-function isCast(root: string, place: string): boolean {
-  const parts = partsOf(root, place);
-  return parts !== null && isCastPlace(parts, projectKind(root, parts[0]!) === "film");
 }
 
 /** Whether `place` is the folder that says whose decisions count, a project's or the library's, or in it (ADR-0127). */
@@ -238,6 +234,12 @@ function isSettingsPlace(root: string, place: string): boolean {
   return parts.length === 2 || levelAt(root, path.dirname(place)) !== null;
 }
 
+/** Whether `place` goes through where a level's settings are: made, it would be a folder there. */
+function throughSettings(root: string, place: string): boolean {
+  const parts = partsOf(root, place) ?? [];
+  return parts.some((part, i) => i < parts.length - 1 && guardedName(part) === SETTINGS && isSettingsPlace(root, path.join(root, ...parts.slice(0, i + 1))));
+}
+
 const gone = (file: string): never => {
   throw Object.assign(new Error(`${file} is not there`), { code: "ENOENT" });
 };
@@ -257,6 +259,7 @@ const refusals = {
   "review-thread": (named: string) => `${named} is a review thread, with what a person said in it (ADR-0080): the file is a person's to change, not the agent's. The agent reads it, and answers the person in the conversation. Nothing was changed`,
   people: (named: string) => `${named} is where a person says whose decisions count (ADR-0127): it is a person's to change, not the agent's. Nothing was changed`,
   cast: (named: string) => `${named} is where a series or a film says who plays what (ADR-0052): the agent changes it with pva_cast, not by its file. Nothing was changed`,
+  location: (named: string) => `${named} is the record of a place (ADR-0133): the agent makes one with pva_create_place and changes it with pva_update_place, not by its file. Nothing was changed`,
   place: (named: string) => `${named} is where the operator's settings are read (ADR-0073): no folder is made there by the agent. Nothing was changed`,
   prices: (named: string) => `${named} is where a person says what is paid (ADR-0115): it is a person's to change, not the agent's. Nothing was changed`,
   settings: (named: string, before: string, after: string) => `${named} would change the operator's agent.mode from ${before} to ${after} (ADR-0073): that is a person's to choose, not the agent's. Nothing was changed`,
@@ -269,11 +272,12 @@ const textOf = (change: FileChange): string | null =>
 function refusedByName(root: string, change: FileChange, named: string): string | null {
   const library = realPathOfSync(path.resolve(root));
   const places = placesOf(library, root, change);
-  if (places.some((place) => isCutRecord(library, place))) return refusals["cut-record"](named);
-  if (places.some((place) => isReferenceRecord(library, place))) return refusals["reference-picture"](named);
-  if (places.some((place) => isThread(library, place))) return refusals["review-thread"](named);
   if (places.some((place) => isPeople(library, place))) return refusals.people(named);
-  if (places.some((place) => isCast(library, place))) return refusals.cast(named);
+  for (const place of places) {
+    const record = recordOf(library, place, personsRecordOn);
+    if (record) return refusals[record.record](named);
+    if (throughSettings(library, place)) return refusals.place(named);
+  }
   for (const files of places.map((place) => modeSettingsAt(library, place)).filter((each) => each !== null)) {
     if (change.folder) return refusals.place(named);
     const before = modeWith(files, null, null);
@@ -298,7 +302,7 @@ function refusedByLink(names: GuardedLibrary, change: FileChange, named: string)
   const real = realPathOfSync(path.resolve(change.absolute));
   const settings: string[] = [];
   for (const { record, place } of guardedAt(names, real)) {
-    if (record === "cut-record" || record === "reference-picture" || record === "prices" || record === "review-thread" || record === "people" || record === "cast") return refusals[record](named);
+    if (record === "cut-record" || record === "reference-picture" || record === "prices" || record === "review-thread" || record === "people" || record === "cast" || record === "location") return refusals[record](named);
     if (record === "settings") settings.push(place);
   }
   for (const place of settings) {
@@ -377,7 +381,7 @@ export async function refusedMove(
       return { path: named(from), message: `${named(from)} would leave ${inLibrary(change.left)} where it is not read as what it is, with a person's file in it that the agent may not change (ADR-0073). Ask the person to set it aside; the agent may rename it, or move it to another place of the same kind. Nothing was changed` };
     }
     const as = change.before || to === null ? named(from) : named(to);
-    if (record === "cut-record" || record === "reference-picture" || record === "prices" || record === "review-thread" || record === "people" || record === "cast") return { path: as, message: refusals[record](as) };
+    if (record === "cut-record" || record === "reference-picture" || record === "prices" || record === "review-thread" || record === "people" || record === "cast" || record === "location") return { path: as, message: refusals[record](as) };
   }
   // A level that comes or goes has a mode too: that of what it is in, where it has no settings.
   for (const [place, { record }] of [...before.names, ...after.names]) if (record === "settings") settings.add(place);
@@ -527,6 +531,16 @@ async function changesOfTree(root: string, from: string, to: string | null): Pro
     [file, ...(to === null ? [] : [path.join(to, path.relative(from, file))])]
       // Asked of the disk only where the names say it may be one: a unit holds many files.
       .some((each) => isThreadName(path.basename(each)) && guardedName(path.basename(path.dirname(entryAt(each)))) === REVIEWS_DIR && isThread(library, entryAt(each)));
+  /** Whether `file`, a file or a folder, has the place of a record where it is or where it would be, and the level that is of is not what is moved: a level takes its own with it, and one that comes with some is told by the level (`came`). */
+  const isRecordMoved = (file: string): boolean =>
+    isPersonsName(path.basename(file)) && [file, ...(to === null ? [] : [path.join(to, path.relative(from, file))])].some((each) => {
+      const entry = entryAt(each);
+      const record = recordOf(library, entry, personsRecordAt);
+      if (!record) return false;
+      const up = partsOf(library, entry)!.length - record.level;
+      const inside = path.relative(path.resolve(from), path.resolve(file, ...Array<string>(up).fill("..")));
+      return inside.startsWith("..") || path.isAbsolute(inside);
+    });
   const stat = await fs.lstat(from).catch(() => null);
   if (!stat) return changes;
   if (!stat.isDirectory()) {
@@ -539,7 +553,11 @@ async function changesOfTree(root: string, from: string, to: string | null): Pro
       // What a record said before is kept in a folder of its name, that of one deleted since too: it goes as the record does.
       if (entry.isDirectory() && namesReference(entry.name)) {
         if (!travelsWithItsLevel(file)) changes.push({ absolute: file, after: null });
-      } else if (entry.isDirectory()) await walk(file);
+      } else if (entry.isDirectory()) {
+        // A folder by a record's name takes its place, whatever is in it.
+        if (isRecordMoved(file)) await add(file);
+        await walk(file);
+      }
       else if (guardedName(entry.name) === SETTINGS) await add(file);
       else if (namesReference(entry.name)) {
         if (!travelsWithItsLevel(file)) await add(file);
@@ -547,9 +565,14 @@ async function changesOfTree(root: string, from: string, to: string | null): Pro
       else if (isThreadHere(file)) {
         if (!goesWithItsUnit(file)) await add(file);
       }
-      else if (guardedName(entry.name) === path.basename(CUT_RECORD_PATH) && !travelsWithItsUnit(file)) await add(file);
+      else if (guardedName(entry.name) === path.basename(CUT_RECORD_PATH)) {
+        if (!travelsWithItsUnit(file)) await add(file);
+      }
+      else if (isRecordMoved(file)) await add(file);
     }
   };
+  // The folder itself: it may be, or go, where a record is read.
+  await add(from);
   await walk(from);
   return changes;
 }

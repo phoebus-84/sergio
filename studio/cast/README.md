@@ -28,6 +28,15 @@ a dot, a sound, a voice and nothing else.
 | `forms` | `releaseForm` records a folder with the hash of its tree and never the same release twice; `verifyRelease`; `checkCharacter` says everything wrong with a character as it is on disk |
 | `casting` | `findCharacter` finds the character a production names (itself, then what is above it, or `owner/id`); `recast` and `withoutRole` say what a cast becomes when a role is given or taken out, and read no file; `writeCast` writes it, kept in the history; `castRole` and `uncastRole` do both for the agent's tool; `resolveCast` says of each role of one cast.yaml whether what it pins is there and is what it was; `castSeen` is the cast a shot is filmed with, each role with whose it is, chosen by `rolesSeen`, which the gateway's `GET {level}/cast` calls too; `checkAsks` holds a script's requests to what the forms can do |
 
+## Places
+
+The places of a channel and of its series are here too (ADR-0133), read by the same thread
+and written as a cast is: `places` has `judgePlaces`, which of the places of one id is used
+and which a level sees; `findPlace` and `listPlaces`, by it, as the agent's tools read them; `newPlace`
+and `patchedPlace`, which read no file; `writePlace`, the one writer of a `location.yaml`,
+kept in the history; `createPlace` and `updatePlace`, both together. A film's places have no record, and are
+none of this module's.
+
 ## What a role's state means
 
 | State | |

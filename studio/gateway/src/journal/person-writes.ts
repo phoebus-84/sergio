@@ -93,6 +93,9 @@ const KEPT_BY_HISTORY: readonly string[] = [CHANNEL, SERIES, UNIT].flatMap((leve
   // A role of a series', a film's or a scene's cast (ADR-0129).
   `PUT ${level}/cast/:role`,
   `DELETE ${level}/cast/:role`,
+  // A place of a channel or a series (ADR-0133).
+  `POST ${level}/places`,
+  `PATCH ${level}/places/:place`,
 ])).concat([
   // How a series is meant to be made, in its series.json.
   `PUT ${SERIES}/manifest`,
