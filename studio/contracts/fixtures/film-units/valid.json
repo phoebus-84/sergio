@@ -150,7 +150,21 @@
       "problems": [],
       "approach": {
         "picture": null,
-        "sound": { "voice": { "value": "recorded", "from": "film" }, "music": { "value": "code", "from": "scene" }, "effects": null, "ambience": { "value": "stock", "from": "film" } },
+        "sound": {
+          "voice": {
+            "value": "recorded",
+            "from": "film"
+          },
+          "music": {
+            "value": "code",
+            "from": "scene"
+          },
+          "effects": null,
+          "ambience": {
+            "value": "stock",
+            "from": "film"
+          }
+        },
         "direction": null
       },
       "hash": "3f5b1c0e9a7d2b4f6e8a0c1d3b5f7e9a2c4d6f8b0a1c3e5d7f9b2a4c6e8d0f1a"
@@ -176,7 +190,11 @@
           "message": "must be one of footage, stock, generated, animation, graphics, screen, mixed"
         }
       ],
-      "approach": { "picture": null, "sound": null, "direction": null },
+      "approach": {
+        "picture": null,
+        "sound": null,
+        "direction": null
+      },
       "hash": "9c2e4a6b8d0f1e3c5a7b9d1f3e5c7a9b0d2f4e6a8c0b1d3f5e7a9c2b4d6f8e0a"
     },
     {
@@ -194,7 +212,11 @@
           "message": "does not parse: Nested mappings are not allowed in compact mappings"
         }
       ],
-      "approach": { "picture": null, "sound": null, "direction": null },
+      "approach": {
+        "picture": null,
+        "sound": null,
+        "direction": null
+      },
       "hash": null
     },
     {
@@ -212,26 +234,249 @@
           "message": "scene.yaml is not there"
         }
       ],
-      "approach": { "picture": null, "sound": null, "direction": null },
+      "approach": {
+        "picture": null,
+        "sound": null,
+        "direction": null
+      },
       "hash": null
     }
   ],
+  "UnitControl": [
+    {
+      "unit": {
+        "channel": "tide",
+        "series": "_",
+        "episode": "_"
+      },
+      "level": "film",
+      "pipeline": "film-project",
+      "declared": {
+        "pipeline": null,
+        "scenes": null,
+        "shots": "film-shot-auto"
+      },
+      "defaults": {
+        "film": "film-project",
+        "scene": "film-scene",
+        "shot": "film-shot"
+      },
+      "values": {
+        "pipeline": {
+          "pipeline": "film-project",
+          "from": "default",
+          "file": null,
+          "state": "named",
+          "underWay": true
+        },
+        "scenes": {
+          "pipeline": "film-scene",
+          "from": "default",
+          "file": null,
+          "state": "named",
+          "underWay": false
+        },
+        "shots": {
+          "pipeline": "film-shot-auto",
+          "from": "film",
+          "file": "tide/pipeline.yaml",
+          "state": "named",
+          "underWay": false,
+          "unjudged": null
+        }
+      },
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "warnings": [
+        "\"tide/pipelines/mine.yaml\" is there and cannot be read as a pipeline: what it defines is not found, and the rest is read without it"
+      ]
+    },
+    {
+      "unit": {
+        "channel": "tide",
+        "series": "010-shore",
+        "episode": "_"
+      },
+      "level": "scene",
+      "pipeline": "film-scene",
+      "declared": {
+        "pipeline": null,
+        "shots": null
+      },
+      "defaults": {
+        "film": "film-project",
+        "scene": "film-scene",
+        "shot": "film-shot"
+      },
+      "values": {
+        "pipeline": {
+          "pipeline": null,
+          "from": "scene",
+          "file": "tide/scenes/010-shore/pipeline.yaml",
+          "state": "unreadable",
+          "underWay": false,
+          "problem": "tide/scenes/010-shore/pipeline.yaml does not parse"
+        },
+        "shots": {
+          "pipeline": null,
+          "from": "scene",
+          "file": "tide/scenes/010-shore/pipeline.yaml",
+          "state": "unreadable",
+          "underWay": true,
+          "unjudged": {
+            "unit": "tide/010-shore/010-sky",
+            "why": "what it asks a person cannot be told, since tide/scenes/010-shore/pipeline.yaml does not parse"
+          },
+          "problem": "tide/scenes/010-shore/pipeline.yaml does not parse"
+        }
+      },
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "unit": {
+        "channel": "tide",
+        "series": "010-shore",
+        "episode": "010-sky"
+      },
+      "level": "shot",
+      "pipeline": "mine",
+      "declared": {
+        "pipeline": null
+      },
+      "defaults": {
+        "film": "film-project",
+        "scene": "film-scene",
+        "shot": "film-shot"
+      },
+      "values": {
+        "pipeline": {
+          "pipeline": "mine",
+          "from": "shot",
+          "file": "tide/scenes/010-shore/shots/010-sky/pipeline.yaml",
+          "state": "inline",
+          "underWay": false
+        }
+      },
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
   "UnitManifestChange": [
-    {"set": {"title": "The evening sky", "notes": null}},
-    {"set": {"title": "The long shore"}, "order": ["020-wave", "010-sky"], "expectedHash": "3f5b1c0e9a7d2b4f6e8a0c1d3b5f7e9a2c4d6f8b0a1c3e5d7f9b2a4c6e8d0f1a"},
-    {"order": ["010-shore", "020-lamp"]},
+    {
+      "set": {
+        "title": "The evening sky",
+        "notes": null
+      }
+    },
+    {
+      "set": {
+        "title": "The long shore"
+      },
+      "order": [
+        "020-wave",
+        "010-sky"
+      ],
+      "expectedHash": "3f5b1c0e9a7d2b4f6e8a0c1d3b5f7e9a2c4d6f8b0a1c3e5d7f9b2a4c6e8d0f1a"
+    },
+    {
+      "order": [
+        "010-shore",
+        "020-lamp"
+      ]
+    },
     {},
-    {"expectedHash": null}
+    {
+      "expectedHash": null
+    }
+  ],
+  "UnitControlChange": [
+    {
+      "shots": "film-shot-auto",
+      "expected": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "pipeline": null
+    },
+    {}
   ],
   "FilmRefusal": [
-    {"error": "no-unit", "message": "there is no shot tide/010-shore/090-gone", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f10"},
-    {"error": "not-a-film", "message": "nowhere is not a film: there is no nowhere/film.yaml", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f11"},
-    {"error": "bad-input", "message": "\"slug\" is what the unit is: it is not changed", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f12"},
-    {"error": "bad-manifest", "message": "the shot cannot be described that way: $.source must be one of footage, stock, generated, animation, graphics, screen, mixed", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f13", "details": {"problems": [{"code": "enum", "path": "$.source", "message": "must be one of footage, stock, generated, animation, graphics, screen, mixed"}]}},
-    {"error": "invalid-cut", "message": "the cut cannot be rendered", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f14", "details": {"problems": [{"code": "json", "path": "$", "message": "artifacts/cut.json is not JSON", "severity": "error"}]}},
-    {"error": "render-in-progress", "message": "tide/_/_ is being rendered (final): wait for it, or stop it", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f15", "details": {"rendering": "tide/_/_"}, "retryable": true},
-    {"error": "render-in-progress", "message": "A render of the film is being started by another process, the agent's or a stage's: wait for it", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f16", "details": {"rendering": null}, "retryable": true},
-    {"error": "revision-conflict", "message": "the shot.yaml of tide/010-shore/010-sky changed since it was read: read it again and repeat the change", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f17", "details": {"expectedHash": "3f5b1c0e9a7d2b4f6e8a0c1d3b5f7e9a2c4d6f8b0a1c3e5d7f9b2a4c6e8d0f1a", "hash": "9c2e4a6b8d0f1e3c5a7b9d1f3e5c7a9b0d2f4e6a8c0b1d3f5e7a9c2b4d6f8e0a"}},
-    {"error": "revision-conflict", "message": "the scene.yaml of tide/020-lamp/_ appeared since it was read: read it again and repeat the change", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f18", "details": {"expectedHash": null, "hash": "9c2e4a6b8d0f1e3c5a7b9d1f3e5c7a9b0d2f4e6a8c0b1d3f5e7a9c2b4d6f8e0a"}}
+    {
+      "error": "no-unit",
+      "message": "there is no shot tide/010-shore/090-gone",
+      "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f10"
+    },
+    {
+      "error": "not-a-film",
+      "message": "nowhere is not a film: there is no nowhere/film.yaml",
+      "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f11"
+    },
+    {
+      "error": "bad-input",
+      "message": "\"slug\" is what the unit is: it is not changed",
+      "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f12"
+    },
+    {
+      "error": "bad-manifest",
+      "message": "the shot cannot be described that way: $.source must be one of footage, stock, generated, animation, graphics, screen, mixed",
+      "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f13",
+      "details": {
+        "problems": [
+          {
+            "code": "enum",
+            "path": "$.source",
+            "message": "must be one of footage, stock, generated, animation, graphics, screen, mixed"
+          }
+        ]
+      }
+    },
+    {
+      "error": "invalid-cut",
+      "message": "the cut cannot be rendered",
+      "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f14",
+      "details": {
+        "problems": [
+          {
+            "code": "json",
+            "path": "$",
+            "message": "artifacts/cut.json is not JSON",
+            "severity": "error"
+          }
+        ]
+      }
+    },
+    {
+      "error": "render-in-progress",
+      "message": "tide/_/_ is being rendered (final): wait for it, or stop it",
+      "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f15",
+      "details": {
+        "rendering": "tide/_/_"
+      },
+      "retryable": true
+    },
+    {
+      "error": "render-in-progress",
+      "message": "A render of the film is being started by another process, the agent's or a stage's: wait for it",
+      "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f16",
+      "details": {
+        "rendering": null
+      },
+      "retryable": true
+    },
+    {
+      "error": "revision-conflict",
+      "message": "the shot.yaml of tide/010-shore/010-sky changed since it was read: read it again and repeat the change",
+      "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f17",
+      "details": {
+        "expectedHash": "3f5b1c0e9a7d2b4f6e8a0c1d3b5f7e9a2c4d6f8b0a1c3e5d7f9b2a4c6e8d0f1a",
+        "hash": "9c2e4a6b8d0f1e3c5a7b9d1f3e5c7a9b0d2f4e6a8c0b1d3f5e7a9c2b4d6f8e0a"
+      }
+    },
+    {
+      "error": "revision-conflict",
+      "message": "the scene.yaml of tide/020-lamp/_ appeared since it was read: read it again and repeat the change",
+      "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f18",
+      "details": {
+        "expectedHash": null,
+        "hash": "9c2e4a6b8d0f1e3c5a7b9d1f3e5c7a9b0d2f4e6a8c0b1d3f5e7a9c2b4d6f8e0a"
+      }
+    }
   ]
 }

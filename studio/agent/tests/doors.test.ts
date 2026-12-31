@@ -7,6 +7,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { askedThrough, inOneGo } from "@studio/contracts/src/doors.mjs";
+import { moveFolder, putCopy, putFile, putFiles, putMade, takeAway, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
 import { runHostedTool } from "../mcp/host.js";
 import { createPvaServer } from "../mcp/server.js";
 import { putInUnit } from "../src/unit-writes.js";
@@ -67,5 +69,53 @@ describe("the tools ask before they write", () => {
     expect(readFileSync(at("c/settings.yaml"), "utf-8")).toBe(GUARDED);
     await put("artifacts/other.md");
     expect(existsSync(join(unit, "artifacts", "other.md"))).toBe(true);
+  });
+});
+
+describe("who decides in a film under way is a person's to lower (ADR-0136)", () => {
+  const SHOT = "f/scenes/010/shots/a";
+  const AUTO = "pipeline: film-shot-auto\n";
+  const LAX = `pipeline:\n  id: film-shot\n  version: "1.0.0"\n  stages:\n    - { id: media, name: Takes, type: editorial, outputs: [{ contract: takes.md, version: "1.0.0" }], gates: { autopilot: true, review: none, retry_on_failure: 0 }, depends_on: [] }\n`;
+  const put = (file: string, text: string) => { mkdirSync(join(at(file), ".."), { recursive: true }); writeFileSync(at(file), text); };
+  beforeAll(() => {
+    for (const [file, text] of Object.entries({ "f/film.yaml": "title: F\n", "f/scenes/010/scene.yaml": "title: S\n", [`${SHOT}/shot.yaml`]: "title: A\n", [`${SHOT}/journal/events.jsonl`]: '{"type":"stage-leased"}\n', "f/scenes/010/shots/b/shot.yaml": "title: B\n", "made/auto.yaml": AUTO, "made/lax/lax.yaml": LAX })) put(file, text);
+  });
+  const says = /would change who decides in f\/010\/a, where work is under way: .* is a person's to choose/;
+
+  // Each function that a tool of the agent's writes by; asked again as a person's run, it is done.
+  it.each<[string, () => void]>([
+    ["a file written", () => putFile(at(SHOT, "pipeline.yaml"), AUTO)],
+    ["several written", () => putFiles([{ file: at(SHOT, "notes.md"), content: "x" }, { file: at(SHOT, "pipeline.yaml"), content: AUTO }])],
+    ["a copy", () => putCopy(at("made/auto.yaml"), at(SHOT, "pipeline.yaml"))],
+    ["what was made beside its place", () => { putFileBeside("made/again.yaml", AUTO); putMade(at("made/again.yaml"), at(SHOT, "pipeline.yaml")); }],
+    ["a folder of manifests moved in", () => { putFileBeside("made/more/lax.yaml", LAX); moveFolder(at("made/more"), at("f/pipelines"), ["lax.yaml"]); }],
+  ])("%s", async (_what, write) => {
+    const as = (by: "agent" | "human") => askedThrough({ by, entry: "a test" }, () => inOneGo(root, write));
+    const clean = () => { rmSync(at(SHOT, "pipeline.yaml"), { force: true }); rmSync(at("f/pipelines"), { recursive: true, force: true }); };
+    await expect(as("agent")).rejects.toMatchObject({ code: "operator", message: expect.stringMatching(says) });
+    expect([existsSync(at(SHOT, "pipeline.yaml")), existsSync(at("f/pipelines"))]).toEqual([false, false]);
+    await as("human");
+    clean();
+  });
+  const putFileBeside = (file: string, text: string) => put(file, text);
+
+  it("a declaration, or a folder of manifests, taken away", async () => {
+    const as = (by: "agent" | "human", work: () => void) => askedThrough({ by, entry: "a test" }, () => inOneGo(root, work));
+    put(`${SHOT}/pipeline.yaml`, "pipeline: film-shot-directed\n");
+    await expect(as("agent", () => takeAway(at(SHOT, "pipeline.yaml")))).rejects.toMatchObject({ message: expect.stringMatching(says) });
+    await as("human", () => takeAway(at(SHOT, "pipeline.yaml")));
+    put(`${SHOT}/pipeline.yaml`, "pipeline: mine\n");
+    put("f/pipelines/mine.yaml", LAX.replace("id: film-shot", "id: mine").replace("review: none", "review: human"));
+    await expect(as("agent", () => takeFolder(at("f/pipelines")))).rejects.toMatchObject({ message: expect.stringMatching(says) });
+    rmSync(at(SHOT, "pipeline.yaml"));
+    rmSync(at("f/pipelines"), { recursive: true });
+  });
+
+  it("through a unit's history, where one is under way and not where none is", async () => {
+    const into = (shot: string, content: string) => putInUnit(root, at("f/scenes/010/shots", shot), [{ path: at("f/scenes/010/shots", shot, "pipeline.yaml"), content }]);
+    await expect(into("a", AUTO)).rejects.toThrow(says);
+    await into("a", "pipeline: film-shot-directed\n");
+    await into("b", AUTO);
+    expect(readFileSync(at("f/scenes/010/shots/b/pipeline.yaml"), "utf-8")).toBe(AUTO);
   });
 });

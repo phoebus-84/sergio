@@ -101,6 +101,19 @@ export interface ReviewGate {
 export interface ReviewContext {
   /** The "channel/series/episode" slug built from the service's `EpisodeRef`. */
   episode: string;
+  /**
+   * Whether the pipeline the stage is judged by is the one the library declares
+   * for the unit (ADR-0135). Only then does its asking nobody about a stage let
+   * go of a review another pipeline asked for: a caller that names a pipeline
+   * the unit does not run changes nothing of who is asked. Absent, it is not.
+   */
+  own?: boolean;
+  /**
+   * With `own` false: the files that are there and could not be read, for which
+   * it is not known what the unit's pipeline asks, from the library's top. To
+   * be said where a review of a stage nobody is asked about holds.
+   */
+  unread?: readonly string[];
 }
 
 /**
@@ -372,7 +385,10 @@ export type StageState =
  * - `attendance`: it declares `autopilot: false` and the caller is not the
  *   operator: a person has to take it.
  * - `review`: a review is outstanding, on a stage it depends on or on its
- *   own work, or the review gate could not be asked.
+ *   own work, or the review gate could not be asked. On a `completed` stage:
+ *   nobody is asked about it now, and an earlier rejection still holds what
+ *   follows until it is run again and gives something else in its
+ *   place, or a file that says what is asked could not be read (ADR-0135).
  * - `budget`: no budget guard is configured, or the guard refuses.
  * - `stale`: what it was built on changed after it ran.
  * - `stale-upstream`: a stage it depends on is stale; the sentence names it.

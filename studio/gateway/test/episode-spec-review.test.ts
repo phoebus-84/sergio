@@ -368,10 +368,11 @@ describe("only a person's approval ends a person's rejection (ADR-0107)", () => 
     ["has no such stage", "pipeline: narrated-illustrated-video\n", null],
     ["is not there", "pipeline: no-such-pipeline\n", null],
     ["does not parse", "pipeline: [\n", null],
-  ])("holds where the agent wrote that the unit's pipeline %s; and a person can approve there", async (_what, declared, manifest) => {
+  ])("holds where a person wrote that the unit's pipeline %s, which the agent may not; and a person can approve there", async (_what, declared, manifest) => {
     const s = await sentBack();
     if (manifest) expect((await send(s, "agent", "PUT", `${SERIES}/files`, { path: "pipelines/own.yaml", content: manifest })).status).toBe(200);
-    expect((await s.ask("agent", "PUT", "/files", { path: "pipeline.yaml", content: declared })).status).toBe(200);
+    expect((await s.ask("agent", "PUT", "/files", { path: "pipeline.yaml", content: declared })).status).toBe(403);
+    expect((await s.ask("person", "PUT", "/files", { path: "pipeline.yaml", content: declared })).status).toBe(200);
     const { reviewOf } = await held(s, "the pipeline changed");
     const status = (await s.ask("person", "GET", "/status")).body;
     if (status.ok) {
@@ -412,7 +413,7 @@ describe("only a person's approval ends a person's rejection (ADR-0107)", () => 
   it.each(["skill"])("holds where the spec's review is `%s`, which the agent may give: it is then asked of a person", async (review) => {
     const s = await sentBack();
     await send(s, "agent", "PUT", `${SERIES}/files`, { path: "pipelines/own.yaml", content: reviewed("own", review) });
-    await s.ask("agent", "PUT", "/files", { path: "pipeline.yaml", content: "pipeline: own\n" });
+    expect((await s.ask("person", "PUT", "/files", { path: "pipeline.yaml", content: "pipeline: own\n" })).status).toBe(200);
     expect((await s.ask("agent", "POST", "/stages/spec/approve", { note: "It is fine." })).body.outcome.status).toBe("requested");
     const { reviewOf } = await held(s, "the agent approved");
     expect((await s.stages()).spec).toMatchObject({ state: "awaiting_review", review: { state: "requested", origin: "agent" }, hold: { code: "spec-sent-back" } });
@@ -422,7 +423,7 @@ describe("only a person's approval ends a person's rejection (ADR-0107)", () => 
   it("the agent's own rejection is not a person's: it holds nothing beyond what the gate made of it", async () => {
     const s = await studio();
     await send(s, "agent", "PUT", `${SERIES}/files`, { path: "pipelines/own.yaml", content: reviewed("own", "skill") });
-    await s.ask("agent", "PUT", "/files", { path: "pipeline.yaml", content: "pipeline: own\n" });
+    expect((await s.ask("agent", "PUT", "/files", { path: "pipeline.yaml", content: "pipeline: own\n" })).status).toBe(200);
     expect((await s.ask("agent", "POST", "/stages/spec/reject", { note: "Mine." })).body.outcome.status).toBe("rejected");
     expect((await s.stages()).spec).toMatchObject({ state: "awaiting_review", review: { state: "rejected", origin: "agent" } });
     expect((await s.stages()).spec).not.toHaveProperty("hold");

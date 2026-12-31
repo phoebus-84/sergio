@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parse } from "yaml";
 import { readsSettingsBy } from "../src/budget-said.mjs";
+import { decidesBy } from "../src/who-decides.mjs";
 import { DoorRefused, askedThrough, atTheDoors } from "../src/doors.mjs";
 import { keepContents, makeFolder, restoreFile, writeFiles } from "../src/file-history.mjs";
 import { realPathOfSync } from "../src/write-place.mjs";
@@ -18,6 +19,8 @@ import { placeAsked, putCopy, putFile, putFiles, putMade } from "../src/guarded-
 
 // As every process that writes for the agent does: with none, no settings that say anything are the agent's (money-files.test.mjs).
 readsSettingsBy((text) => parse(text));
+// Nothing here is of who decides in a film (ADR-0136), whose judge is the runtime's.
+decidesBy(() => null);
 
 const FREE = "agent:\n  mode: free\n";
 

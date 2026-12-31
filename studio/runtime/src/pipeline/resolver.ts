@@ -3,6 +3,7 @@
 // ---------------------------------------------------------------------------
 
 import type {
+  PipelineDefinition,
   PipelineLoader,
   ResolvedPipeline,
   ResolvedStage,
@@ -60,10 +61,28 @@ export async function resolvePipeline(
   version?: string,
   options: ResolveOptions = {},
 ): Promise<ResolvedPipeline> {
+  // Its own and those it extends, one at a time: what they come to is told at once.
+  const found = new Map<string, PipelineDefinition | null>();
+  let next: { name: string; version?: string | undefined } | undefined = { name, version };
+  while (next && !found.has(next.name) && found.size < (options.maxExtendsDepth ?? DEFAULT_MAX_DEPTH)) {
+    const definition: PipelineDefinition | null = await loader.load(next.name, next.version);
+    found.set(next.name, definition);
+    next = definition?.extends && { name: definition.extends.pipeline, version: definition.extends.version };
+  }
+  return resolveFrom((id) => found.get(id) ?? null, name, version, options);
+}
+
+/** The same of definitions already read, at once: for what cannot wait (who-decides.ts). */
+export function resolveFrom(
+  find: (name: string) => PipelineDefinition | null,
+  name: string,
+  version?: string,
+  options: ResolveOptions = {},
+): ResolvedPipeline {
   const maxDepth = options.maxExtendsDepth ?? DEFAULT_MAX_DEPTH;
   const diagnostics: ResolutionDiag[] = [];
 
-  const resolved = await resolveChain(loader, name, version, maxDepth, diagnostics, []);
+  const resolved = resolveChain(find, name, version, maxDepth, diagnostics, []);
 
   // Validate capabilities against canonical vocabulary
   validateCapabilities(resolved.stages, diagnostics, name);
@@ -104,14 +123,14 @@ export async function resolvePipeline(
   };
 }
 
-async function resolveChain(
-  loader: PipelineLoader,
+function resolveChain(
+  find: (name: string) => PipelineDefinition | null,
   name: string,
   version: string | undefined,
   maxDepth: number,
   diagnostics: ResolutionDiag[],
   visited: string[],
-): Promise<ChainResult> {
+): ChainResult {
   // Cycle detection in inheritance
   if (visited.includes(name)) {
     diagnostics.push({
@@ -133,7 +152,7 @@ async function resolveChain(
     throw new PipelineResolutionError("Max depth exceeded", diagnostics);
   }
 
-  const def = await loader.load(name, version);
+  const def = find(name);
   if (!def) {
     diagnostics.push({
       severity: "error",
@@ -151,8 +170,8 @@ async function resolveChain(
   let chain: string[] = [name];
 
   if (def.extends) {
-    const parent = await resolveChain(
-      loader,
+    const parent = resolveChain(
+      find,
       def.extends.pipeline,
       def.extends.version,
       maxDepth,

@@ -44,7 +44,9 @@ export function waitingKind(stage: Report, stages: readonly Report[]): WaitingKi
   if (code === "stale-upstream" || code === "dependencies" || code === "review") return null;
   if (!attended) return code === "retry-limit" || code === "budget" ? code : null;
   // The agent is told of the attendance before the review of the stage it follows.
-  return stage.dependsOn.some((id) => stages.find((each) => each.stageId === id)?.state === "awaiting_review") ? null : "attendance";
+  // One that a rejection holds, where nobody is asked, is the agent's to run again (ADR-0135).
+  const holds = (before: Report | undefined) => before?.state === "awaiting_review" || (before?.state === "completed" && before.stateReasonCode === "review");
+  return stage.dependsOn.some((id) => holds(stages.find((each) => each.stageId === id))) ? null : "attendance";
 }
 
 const at = (event: ParsedEvent | undefined): string | null => (typeof event?.at === "string" && event.at !== "" ? event.at : null);

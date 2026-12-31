@@ -44,6 +44,7 @@ an edited manifest is the one the next `status` or claim reads (#253,
 [ADR-0066](adr/0066-a-librarys-pipelines-are-read-from-its-pipelines-folders.md)).
 A manifest left anywhere else is not read: `vpr validate library` and the
 gateway's start name each one, with the folder to move it to.
+One whose name begins with a dot, or in a folder so named, is not read anywhere.
 
 Editorial stages use `type: editorial` without a capability. Capabilities describe
 what is requested, not which vendor/tool executes it. Versioned series overrides
@@ -126,6 +127,22 @@ shots: film-shot-directed
 
 The browser studio sets these from each level's **Who decides** panel. A clip
 or a track a person locked in a cut stays theirs whatever the pipeline.
+
+A person changes them at any time. The agent does where nothing is under way, or
+where a person is asked as much as before; to ask less on work under way is a
+person's to choose
+([ADR-0136](adr/0136-who-may-change-who-decides.md)).
+
+It can be changed while a film is under way. Where the unit's pipeline now asks
+nobody about a stage, an approval given before and a request nobody answered
+hold nothing, and the stages after it go on. A rejection still holds them until
+that stage is run again and gives something else in place of what was rejected:
+leaving a bad file out is not an answer by itself. The status says so. Going
+back to a pipeline that asks, an approval counts again while the files it names
+are as they were: it is of those files, and says nothing of any other. What was
+done without asking otherwise waits for a yes. A `pipeline.yaml` or a manifest
+that is there and cannot be read lets go of nothing: the status names the file
+([ADR-0135](adr/0135-what-an-earlier-review-holds-where-nobody-is-asked-now.md)).
 
 ## The series-production family
 

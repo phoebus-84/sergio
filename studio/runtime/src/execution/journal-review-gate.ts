@@ -14,8 +14,10 @@ import { deriveGateState } from "@studio/contracts/src/gate-review.mjs";
 import { peopleOf } from "@studio/contracts/src/people.mjs";
 import { whereUnitIs } from "@studio/contracts/src/unit-outputs.mjs";
 import { planHashOf } from "@studio/contracts/src/receipt.mjs";
+import { personsRejection, SPEC_STAGE } from "@studio/contracts/src/spec-hold.mjs";
 import type { ResolvedStage } from "../pipeline/types.js";
 import type { ReviewContext, ReviewGate, ReviewVerdict, StageAcceptance } from "./types.js";
+import { standingRejection, whyRejectionHolds, whyUnreadHolds } from "./unasked-review.js";
 
 /**
  * Which origins satisfy a manifest's `gates.review`.
@@ -82,11 +84,34 @@ export class JournalReviewGate implements ReviewGate {
       };
     }
 
+    const people = peopleOf(whereUnitIs(episodeDir).root, ctx.episode.split("/")[0]!, { key: this.key });
+
+    // A stage the unit's own pipeline asks nobody about (ADR-0135): what was
+    // asked and approved under another holds nothing, and a rejection does. A
+    // spec a person sent back is a person's to approve whatever the pipeline
+    // asks (ADR-0107), so it is judged below, as one that is asked about.
+    const letGo = stage.definition.gates.review === "none" &&
+      !(stageId === SPEC_STAGE && personsRejection(events, { unit: ctx.episode, people }));
+    const unasked = letGo && ctx.own === true;
+    if (unasked) {
+      const rejection = standingRejection(events, stageId, { people, episode: ctx.episode });
+      return rejection ? { state: "outstanding", reason: whyRejectionHolds(rejection) } : { state: "no-record" };
+    }
+
     const state = await deriveGateState(events, stageId, episodeDir, {
-      people: peopleOf(whereUnitIs(episodeDir).root, ctx.episode.split("/")[0]!, { key: this.key }),
+      people,
       planHash: planHashOf(stage.definition),
       episode: ctx.episode,
     });
+    const verdict = this.verdictOf(state, stage);
+    // Nobody is asked about it, and it holds for a file that could not be read:
+    // what is said names the file, since nothing else frees it.
+    return letGo && ctx.unread?.length && verdict.state === "outstanding"
+      ? { ...verdict, reason: `${verdict.reason}. ${whyUnreadHolds(ctx.unread)}` }
+      : verdict;
+  }
+
+  private verdictOf(state: Awaited<ReturnType<typeof deriveGateState>>, stage: ResolvedStage): ReviewVerdict {
     switch (state.state) {
       case "none":
         // The journal is readable and holds no review for this stage. The gate

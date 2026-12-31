@@ -206,7 +206,7 @@ const CASES: Record<string, Case> = {
   },
   "POST /api/channels/:channel/series/:series/episodes/:episode/cut/render": { unit: EPISODE, first: episodeCut, needs: hasFfmpeg, ask: (s, by) => spawned(s, by, "preview", CHANNELS) },
   "PUT /api/films/:film/units/:scene/:shot/manifest": { unit: FILM, ask: (s, by) => s.ask(by, "PUT", `${FILM_UNIT}/manifest`, { set: { title: "High tide" } }) },
-  "PUT /api/films/:film/units/:scene/:shot/control": { unit: FILM, ask: (s, by) => s.ask(by, "PUT", `${FILM_UNIT}/control`, { shots: "by-hand" }) },
+  "PUT /api/films/:film/units/:scene/:shot/control": { unit: FILM, ask: (s, by) => s.ask(by, "PUT", `${FILM_UNIT}/control`, { shots: "film-shot-directed" }) },
   "PUT /api/channels/:channel/series/:series/episodes/:episode/manifest": { unit: EPISODE, ask: (s, by) => s.ask(by, "PUT", `${CHANNELS}/manifest`, { set: { title: "High tide" } }) },
   "POST /api/films/:film/scenes": { unit: FILM, first: styled, ask: (s, by) => s.ask(by, "POST", "/api/films/tide/scenes", { slug: "020-cliff", title: "Cliff", sequence: "one", sequenceTitle: "One" }) },
   "POST /api/films/:film/scenes/:scene/shots": { unit: FILM, first: styled, ask: (s, by) => s.ask(by, "POST", "/api/films/tide/scenes/010-shore/shots", { slug: "030-wide", title: "Wide", source: "generated" }) },

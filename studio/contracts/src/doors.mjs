@@ -24,8 +24,9 @@ import { realPathOf, rendersNamedIn } from "./file-place.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
 import { NO_SETTINGS, budgetChange, isNoSettings, settingsNow, textHeld } from "./budget-said.mjs";
 import { takesKeptCut } from "./cut-kept.mjs";
-import { UNCOUNTED, isCounted, movesRead, whichLibrary } from "./library-moves.mjs";
+import { UNCOUNTED, isCounted, movesRead, whichLibrary, OVERTAKEN } from "./library-moves.mjs";
 import { movedAt, movesOf, movingIn, whichFolder } from "./move-at-once.mjs";
+import { isReadForIt, mayDecide, whoDecidesChange } from "./who-decides.mjs";
 import { madeAtOnce, madeSoFar } from "./one-at-a-time.mjs";
 import { carryTouched, hasLedger } from "./older-spend.mjs";
 import { guardedAt, guardedNames, isInCacheWay, isPersons, keptThroughLinks, madeAt, refuseWhileUnknown } from "./guarded-names.mjs";
@@ -306,6 +307,13 @@ export function askForBudget(look, asked, real, content) {
   if (why !== null) throw new DoorRefused("operator", why, { path: named });
 }
 
+/** Throw when the agent would have a person decide less in a film under way (who-decides.mjs, ADR-0136): `change`, the files it writes and what it takes away. */
+export function askWhoDecides(look, asked, change) {
+  const named = path.relative(look.root, path.resolve(asked)).split(path.sep).join("/");
+  const why = whoDecidesChange(look, named, change);
+  if (why !== null) throw new DoorRefused("operator", why, { path: named });
+}
+
 /** What `real` is by its own name in the library: a record, a person's file, or null. */
 function byName(look, real) {
   const { disk, root } = look;
@@ -502,8 +510,14 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false, onl
   }
   if (by === "agent") {
     askForBudget(look, asked, real, content);
+    // A folder that is made says nothing: what goes in it is asked for by itself.
+    if (gone) askWhoDecides(look, asked, { op: { taken: real, put: null } });
+    if (content === null ? !gone : content !== undefined || file || isReadForIt(real)) askWhoDecides(look, asked, { writes: [{ real, content }] });
     carryFirst(look, real, named, brings);
+    // Judging takes a while, and another process waits for nothing here: what it moved meanwhile, or wrote of who decides, was not judged by.
+    if (!here.oneGo?.begun && movesOf(look.root) !== here.moves) throw new MovedMeanwhile();
   }
+  here.first = !here.oneGo?.begun;
   if (here.oneGo && !only) here.oneGo.begun = true;
   // It is made at once, next: whoever was judged before it is told, and what this request makes after it is not stopped by it.
   if (!(only && tells)) madeAtOnce(look.root, { alone, places: tells ? [quiet ? { quiet: real } : real] : null });
@@ -512,13 +526,24 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false, onl
   for (let each = here; each !== undefined; each = each.outer) if (each.seen === was) each.seen = now;
 }
 
-/** Move, take away or link what was asked for (`gone`), at `file`, by `work`, at once: the library's other processes are told (move-at-once.mjs), and what this request does after it is not stopped by it. With no look taken it throws, and nothing is done. */
-export function movedHere(file, work) {
+/** Move, take away or link what was asked for (`gone`), at `file`, by `work`, at once: the library's other processes are told (move-at-once.mjs), and what this request does after it is not stopped by it. With no look taken it throws, and nothing is done. `judged`: only while nothing else was told of since it was judged, else it is asked again (MovedMeanwhile). */
+export function movedHere(file, work, { judged = false } = {}) {
   const here = shared.here.getStore();
   // Nothing says which library it is in: refused there.
   if (!here?.look) return movingIn(file, work, undefined);
   const was = here.moves;
-  return movedAt(here.look.root, was, work, (now) => {
+  const isJudged = judged && here.first && (here.by ?? shared.by) === "agent";
+  const done = movedAt(here.look.root, was, work, (now) => {
     for (let each = here; each !== undefined; each = each.outer) if (each.moves === was) each.moves = now;
-  });
+  }, { judged: isJudged });
+  if (done !== OVERTAKEN) return done;
+  // Nothing is written yet: it is looked at again, as where it was asked.
+  if (here.oneGo) here.oneGo.begun = false;
+  throw new MovedMeanwhile();
+}
+
+/** Whether what is written at `real` may change who decides in the library that was looked at: it is then told of as a move is, for what was judged before it. */
+export function mayDecideHere(real) {
+  const look = shared.here.getStore()?.look;
+  return Boolean(look) && mayDecide(look, real);
 }

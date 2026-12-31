@@ -9,6 +9,10 @@ import { join } from "node:path";
 import test from "node:test";
 import { judgements, moveFile, restoreFile, writeFiles } from "../src/file-history.mjs";
 import { TurnBusy, madeAtOnce, madeInTurn, madeSoFar, waits } from "../src/one-at-a-time.mjs";
+import { decidesBy } from "../src/who-decides.mjs";
+
+// Nothing here is of who decides (ADR-0136), whose judge is the runtime's.
+decidesBy(() => null);
 
 /** Works that end when told to, and what is under way. */
 function works(root) {

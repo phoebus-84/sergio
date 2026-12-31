@@ -174,3 +174,54 @@ describe("FileSystemPipelineLoader schema validation", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 });
+
+describe("one loader asked more than once at a time", () => {
+  it("answers each from the whole reading: the nearest declaration, and all that could not be read", async () => {
+    // The nearest folder says another version of the same id, and has a manifest that does not parse.
+    const far = writeTempYaml(VALID_CAPABILITY);
+    const near = writeTempYaml(VALID_CAPABILITY.replace('version: "1.0.0"', 'version: "2.0.0"'));
+    writeFileSync(resolve(near, "zz-broken.yaml"), "pipeline: [");
+    try {
+      const loader = new FileSystemPipelineLoader([far, near]);
+      const ask = async () => {
+        const version = (await loader.load("test-pipeline"))?.version;
+        return { version, unread: [...loader.unread] };
+      };
+      const whole = { version: "2.0.0", unread: [resolve(near, "zz-broken.yaml")] };
+      const [first, names, second] = await Promise.all([ask(), loader.list(), ask()]);
+      expect([first, second]).toEqual([whole, whole]);
+      expect(names).toEqual(["test-pipeline"]);
+      // Read once: asked again, nothing is counted twice.
+      expect(await ask()).toEqual(whole);
+    } finally {
+      for (const dir of [far, near]) rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("a file whose name begins with a dot", () => {
+  it("does not stand in for the engine's pipeline of its id", async () => {
+    const engines = writeTempYaml(VALID_CAPABILITY);
+    const own = writeTempYaml(VALID_CAPABILITY.replace('version: "1.0.0"', 'version: "2.0.0"'), ".test-pipeline.yaml");
+    try {
+      const loader = new FileSystemPipelineLoader([engines, own]);
+      expect((await loader.load("test-pipeline"))?.version).toBe("1.0.0");
+      expect(loader.unread).toEqual([]);
+    } finally {
+      for (const dir of [engines, own]) rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([["valid", VALID_CAPABILITY], ["one that does not parse", "pipeline: ["], ["empty", ""]])("is no pipeline, and nothing that could not be read: %s", async (_how, text) => {
+    const dir = writeTempYaml(text, ".hidden.yaml");
+    writeFileSync(resolve(dir, "seen.yaml"), VALID_CAPABILITY.replace("id: test-pipeline", "id: seen"));
+    try {
+      const loader = new FileSystemPipelineLoader([dir]);
+      expect(await loader.list()).toEqual(["seen"]);
+      expect(await loader.load("test-pipeline")).toBeNull();
+      expect(loader.unread).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

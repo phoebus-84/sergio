@@ -13,6 +13,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { deleteFile, makeFolder, moveFile, revisionOf, writeFiles } from "../src/file-history.mjs";
 import { parseJournal } from "../src/journal.mjs";
+import { decidesBy } from "../src/who-decides.mjs";
+
+// Nothing here is of who decides (ADR-0136), whose judge is the runtime's.
+decidesBy(() => null);
 
 const UNIT = { channel: "lessons", series: "physics", episode: "tides" };
 const HISTORY = new URL("../src/file-history.mjs", import.meta.url).href;
@@ -54,11 +58,13 @@ function stopped({ pid, exitCode }) {
 function other(t, { root }, change, { wrap = "", clock = `{ ttlMs: ${TTL} }` } = {}) {
   const source = `
     import fsp from "node:fs/promises";
+    import fs from "node:fs";
     import { syncBuiltinESMExports } from "node:module";
     const { writeFiles, deleteFile, restoreFile, moveFile, makeFolder } = await import(${JSON.stringify(HISTORY)});
+    (await import(${JSON.stringify(new URL("../src/who-decides.mjs", import.meta.url).href)})).decidesBy(() => null);
     const ms = (n) => new Promise((resolve) => setTimeout(resolve, n));
     const freeze = () => { process.stdout.write("frozen\\n"); process.kill(process.pid, "SIGSTOP"); };
-    const real = { ...fsp };
+    const [real, realNow] = [{ ...fsp }, { ...fs }];
     ${wrap}
     syncBuiltinESMExports();
     const history = { root: ${JSON.stringify(root)}, unit: ${JSON.stringify(UNIT)}, origin: "agent", lockClock: ${clock} };
@@ -92,13 +98,20 @@ function other(t, { root }, change, { wrap = "", clock = `{ ttlMs: ${TTL} }` } =
 }
 
 const WRITE = `writeFiles(history, [{ path: "a.md", content: Buffer.from("theirs") }])`;
-/** Freeze once, before or after the call named, when \`when\` holds of its arguments. */
+/** Freeze once, before or after the call named, or the same made at once, when \`when\` holds of its arguments. */
 const freezing = (call, when, side = "before") => `
   let done = false;
   fsp.${call} = async (...args) => {
     const now = !done && (${when})(...args);
     if (now && "${side}" === "before") { done = true; freeze(); }
     const answer = await real.${call}(...args);
+    if (now && "${side}" === "after") { done = true; freeze(); }
+    return answer;
+  };
+  fs.${call}Sync = (...args) => {
+    const now = !done && (${when})(...args);
+    if (now && "${side}" === "before") { done = true; freeze(); }
+    const answer = realNow.${call}Sync(...args);
     if (now && "${side}" === "after") { done = true; freeze(); }
     return answer;
   };`;

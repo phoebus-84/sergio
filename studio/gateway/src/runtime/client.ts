@@ -184,11 +184,8 @@ export class RuntimeClient {
   // ── Command wrappers ──────────────────────────────────────────────────────
 
   /** vpr init <channel>/<series>/<episode> */
-  async init(ref: EpisodeRef, pipeline?: string): Promise<RuntimeCommandResult> {
-    const episodeRef = `${ref.channel}/${ref.series}/${ref.episode}`;
-    const args = ["init", episodeRef];
-    if (pipeline) args.push("--pipeline", pipeline);
-    return this.exec(args);
+  async init(ref: EpisodeRef): Promise<RuntimeCommandResult> {
+    return this.exec(["init", `${ref.channel}/${ref.series}/${ref.episode}`]);
   }
 
   /** vpr resolve <channel>/<series>/<episode> [--pipeline <name>] */

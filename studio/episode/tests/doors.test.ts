@@ -14,6 +14,10 @@ import { proposeReference } from "../src/references.js";
 import { registerTake } from "../src/take-register.js";
 import { specEpisode } from "../src/testing.js";
 import { WRITERS, REF, dir, fetched, heard, library, put, series, spoken, tone, voice } from "./writers.js";
+import { decidesBy } from "@studio/contracts/src/who-decides.mjs";
+
+// Nothing here is of who decides (ADR-0136), whose judge is the runtime's.
+decidesBy(() => null);
 
 vi.mock("@av/remotion-composer", async (importOriginal) => (await import("./fake-sheet.js")).withFakeSheet(importOriginal));
 

@@ -26,6 +26,10 @@
       "import": "./dist/src/execution/spec-hold.js",
       "types": "./dist/src/execution/spec-hold.d.ts"
     },
+    "./who-decides": {
+      "import": "./dist/src/pipeline/who-decides.js",
+      "types": "./dist/src/pipeline/who-decides.d.ts"
+    },
     "./principal": {
       "import": "./dist/src/execution/principal.js",
       "types": "./dist/src/execution/principal.d.ts"
