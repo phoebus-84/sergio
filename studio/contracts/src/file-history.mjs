@@ -1359,6 +1359,7 @@ async function makeFolderOnce(history, { path: asked, named = asked, allow }) {
     if (no) return no;
     await clear(history, levelDir, held, leftOf(place));
     if (await isThere(place.real)) return { outcome: "exists", path: named };
+    if (await goesThroughFile(place.real)) return { outcome: "not-a-file", path: named };
     await held.check();
     await make(() => fs.mkdir(place.real, { recursive: true }), { places: [place.real] });
     await say(history, { change: "created", path: place.key, kind: "directory", previous: null });
@@ -1469,6 +1470,15 @@ export async function moveFile(history, change) {
 /** Where a folder moved may bring a file the engine keeps a record of: a unit's cut, with its artifacts or with the unit. */
 const HELD_IN_FOLDER = ["cut.json", "artifacts/cut.json"];
 
+/** Whether the nearest thing there is on the way to a path is no folder: nothing can be put at it. */
+async function goesThroughFile(file) {
+  for (let at = path.dirname(file); at !== path.dirname(at); at = path.dirname(at)) {
+    const stat = await fs.stat(at).catch((error) => (error.code === "ENOENT" || error.code === "ENOTDIR" ? null : Promise.reject(error)));
+    if (stat) return !stat.isDirectory();
+  }
+  return false;
+}
+
 async function moveAsked(history, { from: source, to: destination, namedFrom = source, namedTo = destination, allow }) {
   const levelDir = levelOf(history);
   if (!levelDir) return { outcome: "no-unit", path: namedFrom };
@@ -1503,6 +1513,7 @@ async function moveAsked(history, { from: source, to: destination, namedFrom = s
       return null;
     });
     if (no) return no;
+    if (await goesThroughFile(to)) return { outcome: "not-a-file", path: namedTo };
 
     const directory = stat.isDirectory();
     // Of a folder, the file it brings that has a record: a unit's own, or its artifacts'.

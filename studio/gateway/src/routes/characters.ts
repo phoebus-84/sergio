@@ -5,6 +5,7 @@
 //   GET {level}/characters         the characters the level sees, their forms and releases
 //   POST {level}/characters        a character of the level, made
 //   PATCH {level}/characters/:id   one changed, on the state it was read at
+//   POST {level}/characters/:id/copy  a series' own copy of its channel's, or a scene's of its film's
 //   GET {level}/cast               who plays what, and whether what is pinned still stands
 //   PUT {level}/cast/:role         the role given to a character, or in another release
 //   DELETE {level}/cast/:role      the role taken out
@@ -21,10 +22,10 @@ import { UnitNameError, projectKind } from "@studio/contracts/src/layout.mjs";
 import { CastError, CharacterMoved } from "@studio/cast";
 import { CAST_MANIFEST } from "@studio/contracts/src/character.mjs";
 import { validateCharacterAnswer } from "@studio/contracts/src/character-answers.mjs";
-import type { CastRead, CastRoleChange, CastRoleChanged, CastRoleRemoval, CharacterChange, CharacterChanged, CharacterCreation, CharacterList, PlaceList } from "../contracts/types.js";
+import type { CastRead, CastRoleChange, CastRoleChanged, CastRoleRemoval, CharacterChange, CharacterChanged, CharacterCopy, CharacterCreation, CharacterList, PlaceList } from "../contracts/types.js";
 import { ErrorCode, refuse, refuseCarried } from "../errors/index.js";
 import { CastMoved, CastNotRead, castAbove, castRead, changeRole, charactersSeen, type RoleAsked, type CastingLevel, type ReadOptions } from "../workspace/characters.js";
-import { CharacterNotRead, changeAsked, makeAsked, recordPath } from "../workspace/character-changes.js";
+import { CharacterNotRead, changeAsked, copyAsked, makeAsked, recordPath } from "../workspace/character-changes.js";
 import { missingIn } from "../workspace/filesystem-service.js";
 import type { Ceilings } from "../workspace/held-reading.js";
 import { placesOf } from "../workspace/places.js";
@@ -91,7 +92,7 @@ export function registerCharacterRoutes(app: FastifyInstance, { root, hashOf, ce
   };
 
   /** Make or change the character `id`, by `work`, and answer it as the level sees it, or why not. */
-  const changeOne = async (reply: FastifyReply, id: string, expected: string | null, work: () => Promise<CharacterChanged>): Promise<CharacterChanged | FastifyReply> => {
+  const changeOne = async (reply: FastifyReply, id: string, expected: string | null, work: () => Promise<CharacterChanged | FastifyReply>): Promise<CharacterChanged | FastifyReply> => {
     try {
       return await work();
     } catch (error) {
@@ -122,6 +123,17 @@ export function registerCharacterRoutes(app: FastifyInstance, { root, hashOf, ce
         const { id, ...level } = request.params as CastingLevel & { id: string };
         const change = body as CharacterChange;
         return changeOne(reply, id, change.expectedRevision, () => changeAsked(root, level, id, change, keptOf(request), options));
+      });
+    if (prefix.includes(":series")) route<CharacterChanged>("POST", `${prefix}/characters/:id/copy`, "Give a series its own copy of its channel's character, or a film's scene of its film's: the record, its texts and its releases, whole: CharacterCopy in character-answers.schema.json, { expectedRevision }, and 201 CharacterChanged. A person's alone. From then on the copy is the one the level sees, and later changes of the other do not arrive; the roles that hold it by its id keep the release they pinned. Never overwrites: 409 character-exists. The files are copied, and take their space again where the disk cannot share them. Refused as CharacterRefusal says.", "characters",
+      async (request, reply, options) => {
+        const body = request.body ?? null;
+        const found = validateCharacterAnswer("CharacterCopy", body);
+        if (found.length > 0) return refuse(reply, 400, ErrorCode.BAD_REQUEST, "The body is not one this route takes: expectedRevision, the revision of the character above as it was read.", problems(found));
+        const { id, ...level } = request.params as CastingLevel & { id: string };
+        const { expectedRevision } = body as CharacterCopy;
+        const answer = await changeOne(reply, id, expectedRevision, async () => await copyAsked(root, level, id, expectedRevision, keptOf(request), options)
+          ?? refuse(reply, 400, ErrorCode.BAD_REQUEST, "A film has no level above it to copy a character from: name one of its scenes."));
+        return "character" in answer ? reply.status(201).send(answer) : answer;
       });
     read<CastRead>(`${prefix}/cast`, "Who plays what in a series, a film or a film's scene, whose roles are its own and those of the film that it does not cast itself, and whether what each role pins is still what was released: CastRead in character-answers.schema.json. 404 no-cast for a channel, which casts nobody.", "characters",
       async (request, reply, options) => await castRead(root, request.params as CastingLevel, { ...options, hashOf: (file) => hashOf(file, options.signal) })

@@ -251,6 +251,7 @@ const ELSEWHERE: Record<string, string> = {
   "POST /api/films/:film/units/:scene/:shot/cut/accept": "below",
   // A person's alone: the agent's credential is refused.
   ...Object.fromEntries(["/api/channels/:channel", "/api/channels/:channel/series/:series"].flatMap((level) => [`POST ${level}/characters`, `PATCH ${level}/characters/:id`]).map((route) => [route, "below"])),
+  "POST /api/channels/:channel/series/:series/characters/:id/copy": "characters-by-person.test.ts: written by the same door",
   "POST /api/channels/:channel/series/:series/episodes/:episode/cut/accept": "below",
   "POST /api/channels/:channel/series/:series/episodes/:episode/cut/assemble": "episode-cut.test.ts: it writes nothing yet",
 };

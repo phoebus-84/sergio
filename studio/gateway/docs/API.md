@@ -2141,6 +2141,7 @@ candidates are within it whatever the archives, and several hundred of most: ask
 | `GET {level}/characters` | `200 CharacterList`: `{ at, characters, problems, limits }` |
 | `POST {level}/characters` | `201 CharacterChanged`: `{ character, problems, limits }`; the operator's key |
 | `PATCH {level}/characters/:id` | `200 CharacterChanged`; the operator's key |
+| `POST {level}/characters/:id/copy` | `201 CharacterChanged`, of a series or a scene; the operator's key |
 | `GET {level}/cast` | `200 CastRead`: `{ at, path, exists, revision, roles, problems, limits }` |
 | `PUT {level}/cast/:role` | `200 CastRoleChanged`: `{ at, path, revision, role }`; the operator's key |
 | `DELETE {level}/cast/:role?expectedRevision=…` | `200 CastRoleChanged`, its `role` null; the operator's key |
@@ -2172,6 +2173,13 @@ no-character`, which says so. What is replaced is kept: `{level}/revisions?path=
 address of what has the journal: `{level}/generations/undo` of a channel or a series, `{unit}/generations/undo` of a film (`…/series/_/episodes/_`) or a scene (`…/series/:scene/episodes/_`). The agent
 has its tools, `pva_create_character` and `pva_update_character`, and its credential is refused here and, for `character.yaml`, by the file routes, which also keep it from moving or deleting the
 folder of a character.
+
+**A series' own copy of its channel's character** (`CharacterCopy`), or a scene's of its film's: `{ expectedRevision }`, the
+`revision` of the one above as it was read. The record, the files it names and its releases are copied whole, and the answer is the copy, with the
+other in `hides`. The level sees the copy from then on, and later changes of the other do not arrive. A role that holds it by its id keeps the
+release it pinned. Never over anything: `409 character-exists`. It is one step of the level's journal, whose line of `character.yaml` has
+`copiedFrom`. It takes the space of the releases again where the disk cannot share it, and one of over 2 GiB, texts and releases together, is refused.
+A channel and a film have no level above them: `400 BAD_REQUEST`.
 
 **A cast**: each role with what it pins and its `state`: `ready`, `behind`, `on-paper`, `unpinned`
 or `broken` as `pva_cast` says them, with the released files read again and compared; or
@@ -2231,7 +2239,7 @@ no-character`, `no-form`, `form-needed` (several forms and no default) and `no-r
 that could not be read, or a `cast.yaml` with a byte that is not UTF-8, with why in `details.problem`. A character made or changed
 (`CharacterRefusal`), with nothing written: `400 BAD_REQUEST` and `bad-slug`; `403 OPERATOR_REQUIRED`; `404 no-character`; `413 PAYLOAD_TOO_LARGE`; `409
 character-exists`, `CONFLICT` with `details.currentRevision`, and `FILE_BUSY`; `422 no-form`; `422 invalid-character` for a
-`character.yaml` that is not one, and for a change that would make it so, a release or a form it has not among them; `422 too-large`,
+`character.yaml` that is not one, and for a change that would make it so, a release or a form it has not among them; `422 release-changed` for a copy with a release whose files are not what was released, or not there; `422 other-disk` for a copy where `characters` is on another disk than its level; `409 ENGINE_FOLDER` where a folder the engine keeps its work in is a link or a file; `422 too-large`,
 `link` and `not-read`, as for a cast.
 
 ### Places of a channel and of a series (authenticated)

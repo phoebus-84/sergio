@@ -24,6 +24,7 @@ export const CHARACTER_ROUTES = Object.freeze({
   "DELETE {level}/cast/:role": "CastRoleChanged",
   "POST {level}/characters": "CharacterChanged",
   "PATCH {level}/characters/:id": "CharacterChanged",
+  "POST {level}/characters/:id/copy": "CharacterChanged",
 });
 
 /** What each route that changes a character or a cast takes, in its body or its query, by its definition. */
@@ -32,6 +33,7 @@ export const CHARACTER_REQUESTS = Object.freeze({
   "DELETE {level}/cast/:role": "CastRoleRemoval",
   "POST {level}/characters": "CharacterCreation",
   "PATCH {level}/characters/:id": "CharacterChange",
+  "POST {level}/characters/:id/copy": "CharacterCopy",
 });
 
 /** How each of those refuses, by its definition. */
@@ -40,6 +42,7 @@ export const CHARACTER_REFUSALS = Object.freeze({
   "DELETE {level}/cast/:role": "CastRefusal",
   "POST {level}/characters": "CharacterRefusal",
   "PATCH {level}/characters/:id": "CharacterRefusal",
+  "POST {level}/characters/:id/copy": "CharacterRefusal",
 });
 
 /** Every definition a document can be held to. */

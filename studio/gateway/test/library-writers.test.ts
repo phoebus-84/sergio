@@ -94,6 +94,7 @@ const APART: Record<string, readonly [string, string]> = {
   "gateway/src/rpc/run-choice.ts": ["the gateway's own file, outside the library", "renameSync rmSync writeFileSync"],
   "gateway/src/server.ts": ["the gateway's address, outside the library", "renameSync rmSync unlinkSync writeFileSync"],
   "gateway/src/workspace/media-measures.ts": ["in a measure's own folder until it is whole: that, and every name given or taken away in the store, is asked for by media-store.ts", "writeFile×2"],
+  "gateway/src/workspace/held-reading.ts": ["in a copy's staging, until it is whole and is asked for (@studio/cast placeCopy)", "copyFile"],
   "gateway/src/workspace/create-units.ts": ["a unit's own hidden folder, until it is whole and is asked for (putMade), and those a gateway that was killed left", "rm rmSync rmdirSync writeFileSync"],
   "integrations/graphics/src/index.ts": ["in a run's staging", "writeFileSync"],
   "runtime/src/channel-files.ts": ["the command line's: the files the engine keeps in a channel's folder, made there and never through a link", "renameSync rmSync writeFileSync"],

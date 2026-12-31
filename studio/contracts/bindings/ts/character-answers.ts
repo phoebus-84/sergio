@@ -228,6 +228,11 @@ export interface CharacterChange {
   expectedRevision: CharacterRevision;
 }
 
+export interface CharacterCopy {
+  /** The `revision` of the character above as it was read. In another state it is refused 409 `CONFLICT`, and nothing is copied. */
+  expectedRevision: CharacterRevision;
+}
+
 export interface CharacterChanged {
   /** As GET {level}/characters says it, with the `revision` for the next change. */
   character: SeenCharacter;
@@ -238,7 +243,7 @@ export interface CharacterChanged {
 }
 
 export type CharacterRefusal = GatewayError & {
-  error?: "BAD_REQUEST" | "PAYLOAD_TOO_LARGE" | "bad-slug" | "UNAUTHORIZED" | "OPERATOR_REQUIRED" | "ENGINE_RECORD" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND" | "SCENE_NOT_FOUND" | "no-character" | "character-exists" | "CONFLICT" | "FILE_BUSY" | "no-form" | "invalid-character" | "too-large" | "link" | "not-read";
+  error?: "BAD_REQUEST" | "PAYLOAD_TOO_LARGE" | "bad-slug" | "UNAUTHORIZED" | "OPERATOR_REQUIRED" | "ENGINE_RECORD" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND" | "SCENE_NOT_FOUND" | "no-character" | "character-exists" | "CONFLICT" | "ENGINE_FOLDER" | "FILE_BUSY" | "no-form" | "invalid-character" | "release-changed" | "other-disk" | "too-large" | "link" | "not-read";
   details?: {
     /** With `CONFLICT`: the state it is in; null when it is not there, or cannot be read. */
     currentRevision?: CharacterRevision | null;

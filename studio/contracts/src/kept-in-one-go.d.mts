@@ -14,6 +14,8 @@ export declare function keptInOneGo<T>(root: string, dir: string, places: readon
   aside?: readonly string[];
   /** The film's unit that `dir` is the folder of: its journal says what was changed. */
   unit?: { channel: string; series: string; episode: string } | null | undefined;
+  /** Of a file it makes, by its path in the level: what that is a copy of, said in its line. */
+  copied?: { path: string; from: { channel: string; path: string; revision: string } } | null | undefined;
   /** Told of a line that could not be written: the console by default. */
   warn?: (message: string) => void;
 }): Promise<T>;

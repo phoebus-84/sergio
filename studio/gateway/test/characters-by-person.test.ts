@@ -3,8 +3,12 @@
 // what is replaced is kept, and put back by the routes every file has.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import fsp from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { castRole, createCharacter, releaseForm, updateCharacter } from "@studio/cast";
 import { validateCharacterAnswer, type CharacterAnswer } from "@studio/contracts/src/character-answers.mjs";
@@ -63,6 +67,15 @@ const refused = async (method: Method, url: string, body: object, who: Who = "pe
   expect(all()).toEqual(before);
   return { status: answer.status, error: answer.body.error, details: answer.body.details, message: answer.body.message as string };
 };
+/** Have what a killed process held lapse, as it does by itself after 30 seconds: nothing here waits for a clock. */
+const lapse = () => {
+  for (const name of readdirSync(root, { recursive: true }) as string[]) {
+    if (name.endsWith(".lock")) put(name, JSON.stringify({ ...JSON.parse(text(name)), expiresAt: new Date(0).toISOString() }));
+  }
+};
+/** Copy the seal in a process of its own that is killed at the point named: the signal it ended by. */
+const killedCopy = ({ channel, series }: { channel: string; series: string }, revision: string, when: string) =>
+  spawnSync(process.execPath, ["--import", "tsx", fileURLToPath(new URL("./character-copy-killed.worker.ts", import.meta.url)), root, channel, series, "seal", revision, when], { stdio: "inherit" }).signal;
 const lines = (dir: string): any[] => (existsSync(at(dir, "journal/events.jsonl")) ? text(`${dir}/journal/events.jsonl`).trim().split("\n").map((line) => JSON.parse(line)) : []);
 
 beforeAll(async () => {
@@ -166,6 +179,14 @@ describe("a character made", () => {
     expect(text("lessons/characters/wren/character.md")).toBe("written before");
   });
 
+  it("is refused where a file is in the way of its folder", async () => {
+    for (const [place, status, error] of [["tide/characters", 422, "not-read"], ["tide/characters/owl", 409, "character-exists"]] as const) {
+      put(place, "a file");
+      expect(await refused("POST", `${FILM}/characters`, { id: "owl", name: "Owl" }), place).toMatchObject({ status, error });
+      rmSync(at("tide/characters"), { recursive: true });
+    }
+  });
+
   it("asked by two at once is made by one", async () => {
     const both = await Promise.all(["One", "Two"].map((name) => ask("person", "POST", `${CHANNEL}/characters`, { id: "owl", name })));
     expect(both.map(({ status }) => status).sort()).toEqual([201, 409]);
@@ -267,6 +288,236 @@ describe("a character changed", () => {
       renameSync(kept, at(linked));
     }
   });
+});
+
+describe.each([["a series, of its channel's", SERIES, CHANNEL, { level: "channel", channel: "lessons" }], ["a film's scene, of its film's", SCENE, FILM, { level: "film", channel: "tide" }]])("a copy of a character in %s", (_what, level, above, at_) => {
+  const [dir, from] = [DIRS[level]!, DIRS[above]!];
+  const owner = [from] as const;
+  const production = { channel: from, series: dir.split("/").at(-1)! };
+  const files = (folder: string) => Object.fromEntries((readdirSync(at(folder), { recursive: true }) as string[]).filter((name) => lstatSync(at(folder, name)).isFile()).sort().map((name) => [name, readFileSync(at(folder, name), "base64")]));
+  const copy = async () => done("POST", `${level}/characters/seal/copy`, { expectedRevision: (await read(above, "seal")).revision });
+  const refusedCopy = (expectedRevision: string | null) => refused("POST", `${level}/characters/seal/copy`, { expectedRevision });
+
+  beforeEach(() => {
+    createCharacter(root, owner, { id: "seal", name: "Seal", voice: { profile: "low" } });
+    updateCharacter(root, owner, "seal", { form: { id: "rig", medium: "rig-3d" } });
+    for (const version of ["v1", "v2"]) {
+      put(`${from}/characters/seal/forms/rig/${version}/rig.glb`, version);
+      put(`${from}/characters/seal/forms/rig/${version}/clips/walk.glb`, `${version} walks`);
+      releaseForm(root, owner, "seal", { form: "rig", release: version, entry: "rig.glb" });
+    }
+  });
+
+  it("is the whole of it, hides the other, and leaves a role in the release it pinned", async () => {
+    await castRole(root, production, { role: "guide", character: "seal", release: "v1" });
+    const cast = text(`${dir}/cast.yaml`);
+    const source = files(`${from}/characters/seal`);
+    const made = await copy();
+    expect(made.hides).toEqual({ at: at_, path: "characters/seal" });
+    expect(files(`${dir}/characters/seal`)).toEqual(source);
+    expect(files(`${from}/characters/seal`)).toEqual(source);
+    expect(text(`${dir}/cast.yaml`)).toBe(cast);
+    const role = async () => (await ask("person", "GET", `${level}/cast`)).body.roles[0];
+    expect(await role()).toMatchObject({ state: "behind", pinned: { release: "v1" }, found: { at: made.at } });
+    // What is changed after in one does not arrive in the other.
+    await change(above, "seal", { name: "The other", form: { id: "rig", current: "v1" } });
+    await change(level, "seal", { voice: "gruff" });
+    expect([(await read(level, "seal")).name, (await read(level, "seal")).voice, (await read(above, "seal")).voice]).toEqual(["Seal", "gruff", "low"]);
+    expect(await role()).toMatchObject({ state: "behind", current: "v2" });
+  });
+
+  it("is one step of the level's history, which says what it is a copy of, and is undone whole", async () => {
+    const { revision } = await read(above, "seal");
+    await copy();
+    const said = lines(dir).filter(({ type }) => type === "file-changed");
+    expect(said.map(({ data }) => data.path).sort()).toEqual(Object.keys(files(`${from}/characters/seal`)).map((name) => `characters/seal/${name}`).sort());
+    expect(new Set(said.map(({ correlationId }) => correlationId)).size).toBe(1);
+    expect(said.every(({ actor, data }) => actor === "human" && data.fromNothing === true)).toBe(true);
+    expect(said.filter(({ data }) => data.copiedFrom).map(({ data }) => [data.path, data.copiedFrom])).toEqual([["characters/seal/character.yaml", { channel: from, path: "characters/seal/character.yaml", revision }]]);
+    const url = level === SCENE ? "/api/channels/tide/series/shore/episodes/_" : level;
+    const undone = await ask("person", "POST", `${url}/generations/undo`, { step: said[0].correlationId });
+    expect(undone.status, JSON.stringify(undone.body)).toBe(200);
+    expect((await read(level, "seal")).at).toEqual(at_);
+    // And one is made again where it was.
+    await copy();
+  });
+
+  it("never overwrites, and is made once when it is asked twice at once", async () => {
+    const { revision } = await read(above, "seal");
+    const both = await Promise.all([1, 2].map(() => ask("person", "POST", `${level}/characters/seal/copy`, { expectedRevision: revision })));
+    expect(both.map(({ status }) => status).sort()).toEqual([201, 409]);
+    expect(await refusedCopy(revision)).toMatchObject({ status: 409, error: "character-exists" });
+    rmSync(at(`${dir}/characters/seal`), { recursive: true });
+    put(`${dir}/characters/seal/notes.md`, "somebody's");
+    expect(await refusedCopy(revision)).toMatchObject({ status: 409, error: "character-exists" });
+  });
+
+  it("is refused, and leaves nothing, of one that moved on, is not there, or is not one", async () => {
+    const { revision } = await read(above, "seal");
+    await change(above, "seal", { name: "Old seal" });
+    const now = (await read(above, "seal")).revision;
+    expect(await refusedCopy(revision)).toMatchObject({ status: 409, error: "CONFLICT", details: { currentRevision: now } });
+    expect(await refused("POST", `${level}/characters/nobody/copy`, { expectedRevision: now })).toMatchObject({ status: 404, error: "no-character" });
+    expect(await refusedCopy(null)).toMatchObject({ status: 400 });
+    expect(await refused("POST", `${level}/characters/seal/copy`, { expectedRevision: now }, "agent")).toMatchObject({ status: 403, error: "OPERATOR_REQUIRED" });
+    put(`${from}/characters/seal/character.yaml`, "kind: Cast\n");
+    expect(await refusedCopy(revisionOf(Buffer.from("kind: Cast\n")))).toMatchObject({ status: 422, error: "invalid-character" });
+  });
+
+  it("is refused, and leaves nothing, where a release is not what was released, is not there, or is behind a link", async () => {
+    const { revision } = await read(above, "seal");
+    const clip = `${from}/characters/seal/forms/rig/v2/clips/walk.glb`;
+    put(clip, "another walk");
+    expect(await refusedCopy(revision)).toMatchObject({ status: 422, error: "release-changed", message: expect.stringContaining('"v2"') });
+    put(clip, "v2 walks");
+    put("tide/kept.glb", "v2 walks");
+    rmSync(at(clip));
+    symlinkSync(at("tide/kept.glb"), at(clip));
+    expect(await refusedCopy(revision)).toMatchObject({ status: 422, error: "not-read" });
+    rmSync(at(`${from}/characters/seal/forms/rig/v2`), { recursive: true });
+    expect(await refusedCopy(revision)).toMatchObject({ status: 422, error: "release-changed" });
+    expect(readdirSync(at(dir)).filter((name) => name === ".making")).toEqual([]);
+  });
+
+  it("is refused, with why, where the level's characters are on another disk than the level", async () => {
+    const { revision } = await read(above, "seal");
+    mkdirSync(at(dir, "characters"), { recursive: true });
+    const { renameSync: rename } = fs;
+    fs.renameSync = (source, to) => {
+      if (String(to).endsWith(join("characters", "seal"))) throw Object.assign(new Error("EXDEV: cross-device link not permitted"), { code: "EXDEV" });
+      rename(source, to);
+    };
+    syncBuiltinESMExports();
+    try {
+      expect(await refusedCopy(revision)).toMatchObject({ status: 422, error: "other-disk" });
+    } finally {
+      fs.renameSync = rename;
+      syncBuiltinESMExports();
+    }
+    await copy();
+  });
+
+  it.each(["copying", "placing"])("whose process is killed as it is %s is not there at all, and what was made aside goes with the next", { timeout: 60_000 }, async (when) => {
+    const { revision } = await read(above, "seal");
+    const before = await read(level, "seal");
+    expect(killedCopy(production, revision!, when)).toBe("SIGKILL");
+    expect(readdirSync(at(dir, ".making")).length).toBeGreaterThan(0);
+    // The level sees what it saw, by every road: no name of the copy is anywhere but aside, and no line says it.
+    expect(await read(level, "seal")).toEqual(before);
+    expect(existsSync(at(dir, "characters/seal"))).toBe(false);
+    expect(JSON.stringify((await ask("person", "GET", `${level}/files?recursive=true`)).body)).not.toContain("making");
+    expect(lines(dir).filter(({ type }) => type === "file-changed")).toEqual([]);
+    lapse();
+    await copy();
+    expect(files(`${dir}/characters/seal`)).toEqual(files(`${from}/characters/seal`));
+    expect(existsSync(at(dir, ".making"))).toBe(false);
+  });
+
+  it("whose process is killed once it has its place is there whole, and the history does not say it", { timeout: 60_000 }, async () => {
+    const { revision } = await read(above, "seal");
+    expect(killedCopy(production, revision!, "placed")).toBe("SIGKILL");
+    expect(files(`${dir}/characters/seal`)).toEqual(files(`${from}/characters/seal`));
+    expect((await read(level, "seal")).hides).toEqual({ at: at_, path: "characters/seal" });
+    expect(lines(dir).filter(({ type }) => type === "file-changed")).toEqual([]);
+    // It is a character like another from then on.
+    lapse();
+    expect((await change(level, "seal", { name: "The series' seal" })).name).toBe("The series' seal");
+  });
+
+  /** Do `then` once, as soon as the file of the other that ends so is copied, or `first`, before it is. */
+  const during = async <T>(ending: string, { first, then }: { first?: () => void; then?: () => void }, work: () => Promise<T>): Promise<T> => {
+    const { copyFile } = fsp;
+    let times = 0;
+    fsp.copyFile = async (...args: Parameters<typeof copyFile>) => {
+      const isIt = String(args[0]).endsWith(ending) && (times += 1) === 1;
+      if (isIt) first?.();
+      await copyFile(...args);
+      if (isIt) then?.();
+    };
+    syncBuiltinESMExports();
+    try {
+      return await work();
+    } finally {
+      fsp.copyFile = copyFile;
+      syncBuiltinESMExports();
+      expect(times).toBe(1);
+    }
+  };
+  const nothingCopied = () => expect([".making", "characters/seal"].filter((name) => existsSync(at(dir, name)))).toEqual([]);
+  const record = `${from}/characters/seal/character.yaml`;
+
+  it("is refused, and leaves nothing, of one that is changed while it is copied, for good or only as its record is read", async () => {
+    const { revision } = await read(above, "seal");
+    const before = text(record);
+    const other = before.replace("name: Seal", "name: Another");
+    const change = () => put(record, other);
+    const back = () => put(record, before);
+    const asked = () => ask("person", "POST", `${level}/characters/seal/copy`, { expectedRevision: revision });
+    for (const [ending, on] of [["v1/rig.glb", { then: change }], ["character.yaml", { first: change, then: back }]] as const) {
+      const { status, body } = await during(ending, on, asked);
+      expect([status, body.error, body.details], `${ending} ${JSON.stringify(body)}`).toEqual([409, "CONFLICT", { path: "characters/seal/character.yaml", expectedRevision: revision, currentRevision: revisionOf(Buffer.from(other)) }]);
+      nothingCopied();
+      back();
+    }
+    await copy();
+  });
+
+  it("has the files its record names, its voice's sound and what permits its likeness among them; one that is a link is refused, and so is one there is no room to compare", async () => {
+    put(record, `${text(record).replace("voice:", "voice:\n  motif: sounds/motif.wav")}likeness:\n  of: A teacher who agreed\n  permission: Signed\n  evidence: papers/release.pdf\n`);
+    put(`${from}/characters/seal/sounds/motif.wav`, "a sound");
+    put(`${from}/characters/seal/papers/release.pdf`, "a paper");
+    const { revision } = await read(above, "seal");
+    for (const name of ["character.md", "sounds/motif.wav", "papers/release.pdf"]) {
+      const file = at(from, "characters/seal", name);
+      const was = readFileSync(file);
+      rmSync(file);
+      put("tide/kept.md", was);
+      symlinkSync(at("tide/kept.md"), file);
+      const { status, error, message } = await refusedCopy(revision);
+      expect([status, error, message], name).toEqual([422, "not-read", expect.stringMatching(/symbolic link.*Nothing was copied$/)]);
+      nothingCopied();
+      rmSync(file);
+      // As long as three gigabytes, and none of the disk's.
+      put(`${from}/characters/seal/${name}`, "");
+      truncateSync(file, 3 * 1024 ** 3);
+      const answer = await ask("person", "POST", `${level}/characters/seal/copy`, { expectedRevision: revision });
+      expect([answer.status, answer.body.error], name).toEqual([422, "not-read"]);
+      nothingCopied();
+      rmSync(file);
+      put(`${from}/characters/seal/${name}`, was);
+    }
+    await copy();
+    expect(files(`${dir}/characters/seal`)).toEqual(files(`${from}/characters/seal`));
+  });
+
+  it("is refused where a file, or a link, is in the way of its folder, or of the one it is made aside in", async () => {
+    const { revision } = await read(above, "seal");
+    put(`${dir}/characters`, "a file");
+    expect(await refusedCopy(revision)).toMatchObject({ status: 422, error: "not-read", details: { problem: { code: "not-regular", path: "characters" } } });
+    rmSync(at(dir, "characters"));
+    put(`${dir}/.making`, "a file");
+    expect(await refusedCopy(revision)).toMatchObject({ status: 409, error: "ENGINE_FOLDER" });
+    rmSync(at(dir, ".making"));
+    mkdirSync(join(box, "elsewhere"));
+    symlinkSync(join(box, "elsewhere"), at(dir, ".making"));
+    expect(await refusedCopy(revision)).toMatchObject({ status: 409, error: "ENGINE_FOLDER" });
+    rmSync(at(dir, ".making"));
+    await copy();
+  });
+
+  it("goes through no link in the level it is made in", async () => {
+    const { revision } = await read(above, "seal");
+    mkdirSync(join(box, "elsewhere"));
+    symlinkSync(join(box, "elsewhere"), at(`${dir}/characters`));
+    expect(await refusedCopy(revision)).toMatchObject({ status: 422, error: "not-read" });
+    expect(readdirSync(join(box, "elsewhere"))).toEqual([]);
+  });
+});
+
+it("a channel and a film have no level above them to copy a character from", async () => {
+  const { revision } = await read(CHANNEL, "fox");
+  createCharacter(root, ["tide"], { id: "fox", name: "Fox" });
+  for (const url of [`${CHANNEL}/series/_`, `${FILM}/series/_`]) expect(await refused("POST", `${url}/characters/fox/copy`, { expectedRevision: revision }), url).toMatchObject({ status: 400, error: "BAD_REQUEST" });
 });
 
 it("the agent's credential makes and changes no character here", async () => {

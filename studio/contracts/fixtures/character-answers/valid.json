@@ -745,6 +745,11 @@
    "expectedRevision": "208b8be455f5cc43"
   }
  ],
+ "CharacterCopy": [
+  {
+   "expectedRevision": "208b8be455f5cc43"
+  }
+ ],
  "CastRefusal": [
   {
    "error": "CONFLICT",

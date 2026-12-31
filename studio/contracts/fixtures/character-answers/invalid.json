@@ -27,5 +27,6 @@
   {"name": "a character changed on no state", "definition": "CharacterChange", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/expectedRevision"}]},
   {"name": "a release's record given by hand", "definition": "CharacterChange", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/form", "value": {"id": "rig", "releases": []}}]},
   {"name": "a character with its name taken away", "definition": "CharacterChange", "base": 0, "code": "type", "patch": [{"op": "add", "path": "/name", "value": null}]},
-  {"name": "a refusal of a cast's", "definition": "CharacterRefusal", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/error", "value": "no-role"}]}
+  {"name": "a refusal of a cast's", "definition": "CharacterRefusal", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/error", "value": "no-role"}]},
+  {"name": "a copy of another owner's", "definition": "CharacterCopy", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/from", "value": "tide/fox"}]}
 ]
