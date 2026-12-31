@@ -292,7 +292,7 @@ async function cmdResolve(ctx: CliContext, args: string[]): Promise<number> {
     emit(ctx, { error: `Invalid path "${remaining[0]}". Expected: <channel>/<series>/<episode>` });
     return EX_USAGE;
   }
-  const pipelineId = pipelineFor(ctx, args, parsed, pipelineName, { reads: true });
+  const pipelineId = pipelineFor(ctx, args, parsed, pipelineName);
   if (typeof pipelineId === "number") return pipelineId;
   try {
     const { settings, report } = resolveSettings({

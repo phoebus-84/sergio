@@ -1476,6 +1476,18 @@ describe("vpr with --pipeline", () => {
       expect(said, name).toMatch(/f\/s\/a runs \\?"film-shot\\?", and \\?"film-shot-auto\\?" is not shown to ask a person as much/);
       expect(status, name).not.toBe(0);
     }
+    // What only reads takes any pipeline, and leaves the library as it was: every file of it, by its bytes.
+    const library = async (): Promise<Record<string, string>> => Object.fromEntries(await Promise.all((await readdir(root, { recursive: true, withFileTypes: true }))
+      .map(async (entry) => { const at = path.join(entry.parentPath, entry.name); return [path.relative(root, at), entry.isFile() ? await readFile(at, "utf-8") : "a folder"] as const; })));
+    const before = await library();
+    for (const command of ["status", "takes", "validate"]) {
+      const { said } = vpr("agent", command, "--pipeline", "film-shot-auto");
+      expect(said, command).not.toMatch(/is not shown to ask/);
+      expect(await library(), command).toEqual(before);
+    }
+    // It writes a snapshot of what it resolved, so it is held as what runs a stage is.
+    expect(vpr("agent", "resolve", "--pipeline", "film-shot-auto").said).toMatch(/is not shown to ask/);
+    expect(await library()).toEqual(before);
     expect(vpr("agent", "status", "--pipeline", "film-shot-auto").said).toContain("media");
     expect(vpr("agent", "run", "--pipeline", "film-shot-directed").said).not.toMatch(/is not shown to ask/);
     const person = vpr("person", "run", "plan", "--pipeline", "film-shot-auto");
