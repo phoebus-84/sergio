@@ -1,0 +1,402 @@
+// ---------------------------------------------------------------------------
+// The jobs and the record of a film's 3D sets (ADR-0138)
+// ---------------------------------------------------------------------------
+// What shared-place-sets.test.ts holds of a place's sets, for a film's, which
+// go by the same road: a step is one job and one payment, whatever stops a call
+// and whoever asks beside it. What differs: a job is of a step, so that two
+// steps are made at once; and a set made before this goes on as it is.
+//
+// Against FakeAtlas: nothing leaves the machine and nothing is spent. A process
+// that ends is told by the library as it was at that moment, gone on with from
+// a copy.
+// ---------------------------------------------------------------------------
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { execFile } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { AtlasClient, FAKE_API_ROOT, FakeAtlas, NoopSleeper, estimate, type FakeAtlasOptions } from "@av/worldlabs-atlas";
+import { toMicros } from "@studio/contracts/src/budget.mjs";
+import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { putFile } from "@studio/contracts/src/guarded-write.mjs";
+import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
+import { ATLAS_SETTINGS_RELATIVE, LOCATION_MESH_TOOL, LOCATION_SETS_TOOL, LOCATION_SET_TOOL, LOCATION_SPLAT_TOOL, LOCATION_VIEWS_TOOL, registerLocationTools } from "../src/location-tools.js";
+
+type Params = Record<string, unknown>;
+interface Tool { name: string; execute: (...args: unknown[]) => Promise<{ content: Array<{ text: string }>; details: Params }> }
+
+const WORKER = fileURLToPath(new URL("./shared-place-sets.worker.ts", import.meta.url));
+const WHERE = { film: "tide", location: "car_park", set: "a" };
+const PICTURES = ["a", "b", "c"].map((name) => `locations/car_park/photos/${name}.png`);
+const CREDITS = { images2PosedRGBD: 100, splats2Mesh: 1000, "atlasGenerate.perView": 50 };
+const VIEWS = { viewsId: "around", path: "orbit", count: 2 };
+const micros = (...of: Parameters<typeof estimate>) => toMicros(estimate(of[0], of[1], CREDITS).usd);
+const [POSE, DRAFT, MESH, TWO_VIEWS] = [micros("images2PosedRGBD", {}), micros("posedImages2Splats", { refine: false }), micros("splats2Mesh", {}), micros("atlasGenerate", { views: 2 })];
+
+let root: string;
+let fake: FakeAtlas;
+let tools: Record<string, Tool>;
+let between: { before?: (path: string) => Promise<void> | void; after?: (path: string) => Promise<void> | void };
+let bin: string[];
+const previous = process.env.AVG_LIBRARY_ROOT;
+const isTask = (path: string) => path.includes("/tasks:");
+const filmDir = () => join(root, "tide");
+const setDir = () => join(filmDir(), "locations/car_park/sets/a");
+const noted = (step: string) => join(filmDir(), ".place-jobs/car_park/a", `${step}.json`);
+
+function open(at = root): void {
+  root = at;
+  process.env.AVG_LIBRARY_ROOT = at;
+  const registered: Tool[] = [];
+  registerLocationTools({ registerTool: (tool: Tool) => registered.push(tool) } as never, {
+    client: ({ onEvent }) => new AtlasClient({
+      config: { apiKey: "wl_live_test_key", baseUrl: FAKE_API_ROOT, maxRetries: 0 }, fetchBytes: fake.fetchBytes, sleeper: new NoopSleeper(), random: () => 0.5, ...(onEvent ? { onEvent } : {}),
+      transport: { request: async (request, signal) => {
+        const path = new URL(request.url).pathname;
+        await between.before?.(path);
+        const answer = await fake.transport.request(request, signal);
+        await between.after?.(path);
+        return answer;
+      } },
+    }),
+  });
+  tools = Object.fromEntries(registered.map((tool) => [tool.name, tool]));
+}
+const atlas = (options: FakeAtlasOptions = {}) => { fake = new FakeAtlas(options); open(); };
+const account = (value: Params = { plan: "paid", credits: CREDITS }) => {
+  mkdirSync(join(root, ".render"), { recursive: true });
+  writeFileSync(join(root, ATLAS_SETTINGS_RELATIVE), JSON.stringify(value));
+};
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "film-sets-"));
+  bin = [root];
+  between = {};
+  mkdirSync(join(filmDir(), "journal"), { recursive: true });
+  mkdirSync(join(filmDir(), "locations/car_park/photos"), { recursive: true });
+  writeFileSync(join(filmDir(), "film.yaml"), "title: Tide\n");
+  for (const picture of PICTURES) {
+    const head = Buffer.alloc(24);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(head);
+    head.writeUInt32BE(13, 8);
+    head.write("IHDR", 12);
+    head.writeUInt32BE(1280, 16);
+    head.writeUInt32BE(720, 20);
+    writeFileSync(join(filmDir(), picture), Buffer.concat([head, Buffer.from(picture)]));
+  }
+  account();
+  atlas();
+});
+afterEach(() => {
+  for (const dir of bin) rmSync(dir, { recursive: true, force: true });
+  if (previous === undefined) delete process.env.AVG_LIBRARY_ROOT;
+  else process.env.AVG_LIBRARY_ROOT = previous;
+});
+
+const run = (tool: string, params: Params = {}, signal?: AbortSignal) => tools[tool]!.execute("call", { ...WHERE, ...params }, signal, undefined, {});
+const pose = () => run(LOCATION_SET_TOOL, { pictures: PICTURES });
+const stop = async (step: string, more: Params = {}) => (await tools[LOCATION_SETS_TOOL]!.execute("call", { film: "tide", cancel: { location: "car_park", set: "a", step, ...more } }, undefined, undefined, {})).content[0]!.text;
+const failed = (call: Promise<unknown>): Promise<Error> => call.then(() => { throw new Error("it did not fail"); }, (e) => e as Error);
+const journal = () => (existsSync(join(filmDir(), JOURNAL_RELATIVE_PATH)) ? parseJournal(readFileSync(join(filmDir(), JOURNAL_RELATIVE_PATH), "utf-8")) : []);
+const spent = () => journal().filter(({ type }) => type.startsWith("spend-")).map(({ type, data }) => [type.slice(6), (data as { cost?: { micros: number } }).cost?.micros ?? (data as { estimate?: { micros: number } }).estimate?.micros]);
+const record = () => JSON.parse(readFileSync(join(setDir(), "set.json"), "utf-8"));
+const keys = () => fake.requests.filter(({ path }) => isTask(path)).map(({ headers }) => headers["idempotency-key"]);
+const short = () => account({ plan: "paid", credits: CREDITS, maxWaitMinutes: 1 });
+
+/** The library as a process that ends now leaves it; the call that was cut off never hears more. */
+function endsAt(when: (path: string) => boolean, moment: "before" | "after"): { left: Promise<string>; let: () => void } {
+  let leave!: (at: string) => void;
+  let release!: () => void;
+  const left = new Promise<string>((resolve) => { leave = resolve; });
+  const hold = new Promise<void>((resolve) => { release = resolve; });
+  let done = false;
+  between[moment] = async (path) => {
+    if (done || !when(path)) return;
+    done = true;
+    const at = mkdtempSync(join(tmpdir(), "film-sets-left-"));
+    bin.push(at);
+    cpSync(root, at, { recursive: true, filter: (from) => !/[\\/]\.(locks|making)$/.test(from) });
+    leave(at);
+    await hold;
+  };
+  return { left, let: release };
+}
+/** Go on from what a call that is cut off leaves; the call is let go after, on its own library. */
+async function cutOff(call: () => Promise<unknown>, when: (path: string) => boolean, moment: "before" | "after", after: () => Promise<void>): Promise<void> {
+  const cut = endsAt(when, moment);
+  const lost = call().catch(() => undefined);
+  const first = root;
+  open(await cut.left);
+  await after();
+  process.env.AVG_LIBRARY_ROOT = first;
+  cut.let();
+  await lost;
+}
+
+/** The Atlas of the test for another process of the machine, which asks for a step; `first` is waited for before each request is answered. */
+async function beside(tool: string, params: Params, work: () => Promise<void> = async () => undefined, first?: (url: string) => Promise<void>): Promise<{ made: boolean; text: string }> {
+  const server = createServer((request, response) => void (async () => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk as Buffer);
+    const { url, request: asked, text, bytes } = JSON.parse(Buffer.concat(chunks).toString("utf-8"));
+    if (url) return void response.end(JSON.stringify({ bytes: Buffer.from(await fake.fetchBytes(url)).toString("base64") }));
+    await first?.(asked.url);
+    response.end(JSON.stringify(await fake.transport.request({ ...asked, ...(text !== undefined ? { body: text } : bytes !== undefined ? { body: new Uint8Array(Buffer.from(bytes, "base64")) } : {}) })));
+  })().catch((error: unknown) => { response.statusCode = 500; response.end(String(error)); }));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const over = new AbortController();
+  try {
+    const other = promisify(execFile)(process.execPath, ["--import", "tsx", WORKER, root, `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, tool, JSON.stringify({ ...WHERE, ...params })], { signal: over.signal, killSignal: "SIGKILL", timeout: 45_000 });
+    await work();
+    return JSON.parse((await other).stdout);
+  } finally {
+    over.abort();
+    await new Promise((resolve) => void server.close(resolve));
+  }
+}
+
+it("the ledger of a film whose steps all come out is as it always was: a reservation and what it cost for each, in their order", async () => {
+  await pose();
+  await run(LOCATION_VIEWS_TOOL, VIEWS);
+  await run(LOCATION_SPLAT_TOOL, { withViews: ["around"] });
+  await run(LOCATION_MESH_TOOL);
+  const lines = journal().filter(({ type }) => type.startsWith("spend-")).map(({ type, data }) => {
+    const { capability, provider, profile, purpose, estimate: of, cost, basis } = data as Record<string, { micros: number } & string>;
+    return type === "spend-reserved" ? [type, capability, provider, profile, purpose, of!.micros] : [type, cost!.micros, basis];
+  });
+  expect(lines).toEqual([
+    ["spend-reserved", "world.reconstruct", "worldlabs-atlas", "worldlabs-atlas/images2PosedRGBD", "location car_park, set a: pose 3 pictures", POSE], ["spend-settled", POSE, "estimate"],
+    ["spend-reserved", "world.render", "worldlabs-atlas", "worldlabs-atlas/atlasGenerate.perView", "location car_park, set a: views around (2)", TWO_VIEWS], ["spend-settled", TWO_VIEWS, "estimate"],
+    ["spend-reserved", "world.reconstruct", "worldlabs-atlas", "worldlabs-atlas/posedImages2Splats.draft", "location car_park, set a: draft splat from 5 frames", DRAFT], ["spend-settled", DRAFT, "estimate"],
+    ["spend-reserved", "world.mesh", "worldlabs-atlas", "worldlabs-atlas/splats2Mesh", "location car_park, set a: mesh draft from the draft splat", MESH], ["spend-settled", MESH, "estimate"],
+  ]);
+  expect(record()).toMatchObject({ film: "tide", location: "car_park", set: "a", posed: { frames: 3 } });
+  for (const name of ["of", "askedBy"]) expect(record()).not.toHaveProperty(name);
+});
+
+describe("a film's step whose job ended with nothing made", () => {
+  it("is a new job when it is asked for again: stopped, failed or given up, each once on the ledger", async () => {
+    await pose();
+    short();
+    atlas({ looksUntilDone: 30 });
+    await failed(run(LOCATION_SPLAT_TOOL));
+    expect(await stop("splat-draft")).toContain("🛑 Atlas stopped");
+    await failed(run(LOCATION_SPLAT_TOOL));
+    expect(await stop("splat-draft", { giveUp: true })).toContain("is given up");
+    await failed(run(LOCATION_SPLAT_TOOL));
+    expect([fake.submitted("posedImages2Splats").length, new Set(keys()).size, spent().filter(([type, cost]) => type === "settled" && cost === DRAFT).length]).toEqual([3, 3, 3]);
+  });
+
+  it("failed: a mesh, whose failure may be charged, is made and paid again; a splat, which is free when it fails, is given back", async () => {
+    await pose();
+    atlas({ failing: { posedImages2Splats: { reason: "BAD", message: "no" } } });
+    await failed(run(LOCATION_SPLAT_TOOL));
+    await failed(run(LOCATION_SPLAT_TOOL));
+    expect([fake.submitted("posedImages2Splats").length, spent().slice(2).map(([type]) => type)]).toEqual([2, ["reserved", "released", "reserved", "released"]]);
+    atlas();
+    await run(LOCATION_SPLAT_TOOL);
+    atlas({ failing: { splats2Mesh: { reason: "NO_SURFACE", message: "no" } } });
+    await failed(run(LOCATION_MESH_TOOL));
+    await failed(run(LOCATION_MESH_TOOL));
+    expect([fake.submitted("splats2Mesh").length, spent().filter(([type, cost]) => type === "settled" && cost === MESH).length]).toEqual([2, 2]);
+  });
+});
+
+describe("two who ask for a film's step at once", () => {
+  it("are one job and one payment, and the second is told", async () => {
+    let reached!: () => void;
+    let letGo!: () => void;
+    const atTheDoor = new Promise<void>((resolve) => { reached = resolve; });
+    const refused = new Promise<void>((resolve) => { letGo = resolve; });
+    let message = "";
+    const made = await beside(LOCATION_SET_TOOL, { pictures: PICTURES }, async () => {
+      await atTheDoor;
+      ({ message } = await failed(pose()));
+      letGo();
+    }, async (url) => { if (isTask(url)) { reached(); await refused; } });
+    expect(made).toMatchObject({ made: true });
+    expect(message).toMatch(/another call is at work on this step of locations\/car_park\/sets\/a now \(a job is noted there: pose, begun .*Nothing was submitted or reserved/);
+    expect([fake.submitted("images2PosedRGBD").length, spent()]).toEqual([1, [["reserved", POSE], ["settled", POSE]]]);
+  }, 60_000);
+
+  it("ask for two steps, and both are made, each by its own job; the record has both", async () => {
+    await pose();
+    let other: Promise<{ made: boolean }> | undefined;
+    // While the splat is at Atlas's door, another process makes views.
+    between.before = async (path) => { if (isTask(path) && !other) { other = beside(LOCATION_VIEWS_TOOL, VIEWS); await other; } };
+    await run(LOCATION_SPLAT_TOOL);
+    expect(await other).toMatchObject({ made: true });
+    expect(record()).toMatchObject({ splats: { draft: { file: "draft.spz" } }, views: { around: { frames: 2 } } });
+    expect([keys().length, spent().filter(([type]) => type === "settled").length]).toEqual([3, 3]);
+  }, 60_000);
+});
+
+describe("a call for a film's step that is cut off", () => {
+  it.each<[string, (path: string) => boolean, "before" | "after"]>([
+    ["before Atlas heard the request", isTask, "before"],
+    ["when Atlas had the job and its answer was not heard", isTask, "after"],
+    ["while it waited for the job", (path) => /\/operations\//.test(path), "before"],
+  ])("%s is gone on with: one job, one payment", async (_name, when, moment) => {
+    await cutOff(pose, when, moment, async () => {
+      expect(spent()).toEqual([["reserved", POSE]]);
+      await pose();
+      expect([fake.submitted("images2PosedRGBD").length, new Set(keys()).size, spent()]).toEqual([1, 1, [["reserved", POSE], ["settled", POSE]]]);
+      expect(existsSync(noted("pose"))).toBe(false);
+    });
+  });
+
+  it("in its uploads leaves money that the next asking gives back", async () => {
+    await cutOff(pose, (path) => path.includes("asset"), "before", async () => {
+      await pose();
+      expect(spent().map(([type]) => type)).toEqual(["reserved", "released", "reserved", "settled"]);
+    });
+  });
+
+  it("on another machine leaves money that stays counted, and that is said", async () => {
+    await pose();
+    await cutOff(() => run(LOCATION_SPLAT_TOOL), (path) => /\/operations\//.test(path), "before", async () => {
+      rmSync(join(filmDir(), ".place-jobs"), { recursive: true });
+      const made = await run(LOCATION_SPLAT_TOOL);
+      expect(made.content[0]!.text).toMatch(/is open on the ledger of tide, and stays counted/);
+      expect(spent().slice(2).map(([type]) => type)).toEqual(["reserved", "reserved", "settled"]);
+    });
+  });
+});
+
+describe("a film's set made before its record was the engine's", () => {
+  /** A set and the job of its splat, as the tools left them before. */
+  const before = async (purpose = "location car_park, set a: draft splat from 3 frames") => {
+    await pose();
+    short();
+    atlas({ looksUntilDone: 8 });
+    await failed(run(LOCATION_SPLAT_TOOL));
+    const now = JSON.parse(readFileSync(noted("splat-draft"), "utf-8"));
+    rmSync(join(filmDir(), ".place-jobs"), { recursive: true });
+    const { posed: { framesSha256: _hash, ...posed }, ...rest } = record();
+    writeFileSync(join(setDir(), "set.json"), JSON.stringify({ ...rest, posed }));
+    // Its reservation was left open, by a session that ended.
+    const lines = journal();
+    const at = lines.findIndex(({ type, data }) => type === "spend-settled" && (data as { reserveId: string }).reserveId === now.reserveId);
+    writeFileSync(join(filmDir(), JOURNAL_RELATIVE_PATH), lines.filter((_, i) => i !== at).map((line) => JSON.stringify((line.data as { reserveId?: string }).reserveId === now.reserveId ? { ...line, data: { ...line.data as object, purpose, detail: undefined } } : line)).join("\n") + "\n");
+    mkdirSync(join(setDir(), "jobs"));
+    writeFileSync(join(setDir(), "jobs/splat-draft.json"), JSON.stringify({ step: "splat-draft", task: now.task, operationId: now.operationId, asked: now.asked, reserveId: now.reserveId, submittedAt: now.startedAt, price: { ...now.price, usd: 0 }, request: { refine: false } }));
+  };
+
+  it("goes on as it is: its job is collected and paid once, at what was set aside, and the next steps are made", async () => {
+    await before();
+    const text = (await tools[LOCATION_SETS_TOOL]!.execute("call", { film: "tide" }, undefined, undefined, {})).content[0]!.text;
+    expect(text).toContain("⏳ job splat-draft: Atlas operation");
+    // To look is to change nothing.
+    expect([existsSync(join(setDir(), "jobs/splat-draft.json")), existsSync(join(filmDir(), ".place-jobs"))]).toEqual([true, false]);
+    await run(LOCATION_SPLAT_TOOL);
+    expect([fake.submitted("posedImages2Splats").length, spent().slice(2)]).toEqual([1, [["reserved", DRAFT], ["settled", DRAFT]]]);
+    expect([existsSync(join(setDir(), "jobs")), existsSync(noted("splat-draft"))]).toEqual([false, false]);
+    account();
+    await run(LOCATION_MESH_TOOL);
+    await run(LOCATION_VIEWS_TOOL, VIEWS);
+    expect(record()).toMatchObject({ splats: { draft: {} }, meshes: { draft: {} }, views: { around: { framesSha256: expect.any(String) } } });
+  });
+
+  it("closes no reservation but one of its own set, whatever its note says", async () => {
+    await before("location yard, set b: draft splat from 3 frames");
+    await run(LOCATION_SPLAT_TOOL);
+    expect(spent().slice(2)).toEqual([["reserved", DRAFT]]);
+  });
+
+  it("with a note that names no job, is asked nothing for that step, and the note is left", async () => {
+    await before();
+    const at = join(setDir(), "jobs/splat-draft.json");
+    for (const text of ["{", "null", JSON.stringify({ step: "splat-draft" })]) {
+      writeFileSync(at, text);
+      await expect(run(LOCATION_SPLAT_TOOL), text).rejects.toThrow(/jobs\/splat-draft\.json, a note of a job from before .*nothing was asked for/);
+      expect(readFileSync(at, "utf-8")).toBe(text);
+    }
+    expect(keys()).toHaveLength(1);
+  });
+});
+
+describe("the record of a film's set", () => {
+  it("is written by the tools that make its steps, and by no other write of the agent's or a person's", async () => {
+    await pose();
+    for (const by of ["agent", "human"] as const) {
+      for (const file of ["set.json", "jobs/pose.json"]) {
+        await expect(askedThrough({ by, entry: "a tool" }, () => atTheDoors(root, () => putFile(join(setDir(), file), "{}"))), `${by} ${file}`).rejects.toMatchObject({ code: "ENGINE_RECORD", details: { record: "place-set" } });
+      }
+    }
+    // The tools themselves, asked by the agent.
+    await askedThrough({ by: "agent", entry: "a tool" }, () => atTheDoors(root, () => run(LOCATION_SPLAT_TOOL)));
+    expect(record().splats.draft).toMatchObject({ file: "draft.spz" });
+    // No line of the history of files says it: what a person puts back is the set's files.
+    expect(journal().filter(({ data }) => JSON.stringify(data).includes("set.json"))).toEqual([]);
+    expect(journal().filter(({ data }) => JSON.stringify(data).includes("draft.spz")).length).toBeGreaterThan(0);
+  });
+
+  it("that is not what the tools write is refused in words, and left as it is", async () => {
+    await pose();
+    const whole = record();
+    for (const text of ["{", "null", JSON.stringify({ ...whole, views: undefined }), JSON.stringify({ ...whole, splats: { draft: {} } }), JSON.stringify({ ...whole, posed: 1 }), JSON.stringify({ ...whole, pictures: [1] })]) {
+      writeFileSync(join(setDir(), "set.json"), text);
+      await expect(run(LOCATION_VIEWS_TOOL, VIEWS), text).rejects.toThrow(/set\.json is not the record of a set, as these tools write it\. It was left as it is, and nothing was asked for/);
+      expect(readFileSync(join(setDir(), "set.json"), "utf-8")).toBe(text);
+    }
+    expect([keys().length, spent().length]).toEqual([1, 2]);
+  });
+
+  it("knows the frames that a later step is made from: a file that is another is refused before anything is asked", async () => {
+    await pose();
+    await run(LOCATION_VIEWS_TOOL, VIEWS);
+    const asked = keys().length;
+    for (const [file, params] of [["views/around/views.json", { withViews: ["around"] }], ["posed.json", {}]] as const) {
+      const text = readFileSync(join(setDir(), file), "utf-8");
+      writeFileSync(join(setDir(), file), text.replace(/asset_\d+/, "asset_9999"));
+      await expect(run(LOCATION_SPLAT_TOOL, params), file).rejects.toThrow(`${file} is not as it was kept`);
+      writeFileSync(join(setDir(), file), text);
+    }
+    expect(keys()).toHaveLength(asked);
+    await run(LOCATION_SPLAT_TOOL, { withViews: ["around"] });
+  });
+
+  it("says of a step whose file was taken away that it may be made again; asked for the same, Atlas gives what it made, for nothing", async () => {
+    await pose();
+    await run(LOCATION_SPLAT_TOOL);
+    await expect(run(LOCATION_SPLAT_TOOL)).rejects.toThrow("draft.spz already exists");
+    rmSync(join(setDir(), "draft.spz"));
+    expect((await run(LOCATION_SPLAT_TOOL)).content[0]!.text).toContain("nothing was paid for it now");
+    expect([existsSync(join(setDir(), "draft.spz")), fake.submitted("posedImages2Splats").length, spent().at(-1)![0]]).toEqual([true, 1, "released"]);
+  });
+
+  it("kept through a link in a folder that is no set's is not gone by", async () => {
+    await pose();
+    const away = join(filmDir(), "stash");
+    cpSync(setDir(), away, { recursive: true });
+    rmSync(setDir(), { recursive: true });
+    symlinkSync(away, setDir());
+    await expect(run(LOCATION_SPLAT_TOOL)).rejects.toThrow(/is kept through a link, in a folder that is no set's/);
+    expect(keys()).toHaveLength(1);
+  });
+});
+
+it("a film's set whose first job was asked for and not heard of is listed, though it has no folder yet", async () => {
+  await cutOff(pose, isTask, "after", async () => {
+    expect(existsSync(setDir())).toBe(false);
+    const list = async (more: Params = {}) => (await tools[LOCATION_SETS_TOOL]!.execute("call", { film: "tide", ...more }, undefined, undefined, {})).content[0]!.text;
+    expect(await list()).toMatch(/car_park\/sets\/a — nothing in it yet\n {3}⏳ job pose: .* whether Atlas has it was not heard/);
+    expect(await list({ location: "yard" })).toContain("has no location sets");
+  });
+});
+
+it("a film's note is by its step, and what is known beside it is no note", async () => {
+  await pose();
+  short();
+  atlas({ looksUntilDone: 30 });
+  await failed(run(LOCATION_SPLAT_TOOL));
+  await failed(run(LOCATION_VIEWS_TOOL, VIEWS));
+  expect(readdirSync(join(noted("pose"), "..")).filter((name) => /^[^.]+\.json$/.test(name))).toEqual(["splat-draft.json", "views-around.json"]);
+  await expect(stop("mesh-draft")).rejects.toThrow("has no job named mesh-draft: its jobs are splat-draft, views-around");
+  vi.restoreAllMocks();
+});

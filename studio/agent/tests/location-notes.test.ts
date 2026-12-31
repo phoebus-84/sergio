@@ -1,6 +1,6 @@
-// The note a job of a location's set leaves is a file of the set, that anyone
-// who writes there can write: it says which job to wait for, and nothing it
-// holds has anything sent. Against the fake Atlas (location-tools.test.ts).
+// The notes that a film's set left of its jobs in its own `jobs/`, before they were
+// noted beside the places (ADR-0138): each is taken over for the job it names, and
+// nothing it holds has anything sent. Against the fake Atlas (location-tools.test.ts).
 
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -32,6 +32,17 @@ function atlas(looksUntilDone = 1) {
   const run = (tool: string, params: Record<string, unknown>) => tools.get(tool)!.execute("call", { ...WHERE, ...params }, undefined, undefined, {});
   return { fake, run, sent: () => fake.requests.filter((request) => request.method !== "GET").map((request) => request.path) };
 }
+/** A job of the pose under way, as the tools noted one before: in the set, with its request, and nothing beside the places. */
+const notedBefore = async (run: ReturnType<typeof atlas>["run"]) => {
+  await expect(run(LOCATION_SET_TOOL, { pictures: PICTURES })).rejects.toThrow("did not finish within 60s");
+  const jobs = join(filmDir, ".place-jobs");
+  const now = JSON.parse(readFileSync(join(jobs, "yard/a/pose.json"), "utf-8"));
+  rmSync(jobs, { recursive: true });
+  const old = { step: "pose", task: now.task, operationId: now.operationId, asked: now.asked, reserveId: now.reserveId, submittedAt: now.startedAt, price: now.price, request: { frames: [] } };
+  mkdirSync(join(note, ".."), { recursive: true });
+  writeFileSync(note, JSON.stringify(old));
+  return old;
+};
 const lines = (type: string) => parseJournal(readFileSync(join(filmDir, JOURNAL_RELATIVE_PATH), "utf-8")).filter((event) => event.type === type).length;
 
 beforeEach(() => {
@@ -63,9 +74,8 @@ it("whatever a job's note holds, nothing is sent for it and nothing is reserved"
   const pose = { pictures: PICTURES };
   // One the tool wrote itself: its job outlasts the wait.
   const first = atlas(50);
-  await expect(first.run(LOCATION_SET_TOOL, pose)).rejects.toThrow("did not finish within 60s");
+  const real: Record<string, unknown> & { request: object; price: object } = await notedBefore(first.run);
   expect(first.sent().filter((path) => path.includes("/tasks:"))).toHaveLength(1);
-  const real = JSON.parse(readFileSync(note, "utf-8"));
   // A reservation given back, and one of another step's, still open.
   const reserve = async (purpose: string) => {
     const open = await reserveSpend(filmDir, { episode: { channel: FILM, series: "_", episode: "_" }, capability: "world.mesh", provider: "worldlabs-atlas", profile: "a mesh", purpose, estimate: { currency: "USD", micros: toMicros(1) } });
@@ -97,6 +107,7 @@ it("whatever a job's note holds, nothing is sent for it and nothing is reserved"
   const texts = { ...Object.fromEntries(Object.entries(notes).map(([what, value]) => [what, JSON.stringify(value)])), "with nothing in it": "", "that is no JSON": "{ operationId: " };
   for (const [what, text] of Object.entries(texts)) {
     const { run, sent, fake } = atlas();
+    rmSync(join(filmDir, ".place-jobs"), { recursive: true, force: true });
     mkdirSync(join(note, ".."), { recursive: true });
     writeFileSync(note, text);
     for (const [tool, params] of [[LOCATION_SET_TOOL, pose], [LOCATION_SETS_TOOL, {}]] as const) {
@@ -112,10 +123,10 @@ it("whatever a job's note holds, nothing is sent for it and nothing is reserved"
 it("a job that is there and ended is collected by its note, whatever else the note says, and no job is asked for or reserved", async () => {
   const pose = { pictures: PICTURES };
   const { fake, run, sent } = atlas(8);
-  await expect(run(LOCATION_SET_TOOL, pose)).rejects.toThrow("did not finish within 60s");
+  const real = await notedBefore(run);
   const jobs = () => sent().filter((path) => path.includes("/tasks:")).length;
   const [before, reserved] = [jobs(), lines("spend-reserved")];
-  writeFileSync(note, JSON.stringify({ ...JSON.parse(readFileSync(note, "utf-8")), request: { chosen: true }, reserveId: undefined }));
+  writeFileSync(note, JSON.stringify({ ...real, request: { chosen: true }, reserveId: undefined }));
   await askedThrough({ by: "agent", entry: "a test" }, () => atTheDoors(root, () => run(LOCATION_SET_TOOL, pose)));
   expect([jobs(), lines("spend-reserved"), fake.submitted("images2PosedRGBD").length]).toEqual([before, reserved, 1]);
   expect(existsSync(note)).toBe(false);

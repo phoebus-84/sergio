@@ -15,7 +15,7 @@ import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, delimiter, dirname, join, relative } from "node:path";
+import { basename, delimiter, dirname, join, relative, sep } from "node:path";
 import fsp from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { FAKE_API_ROOT } from "@av/worldlabs-atlas";
@@ -24,6 +24,7 @@ import { createFilm, createScene, createShot, editCut, unitOf } from "@studio/fi
 import { deleteFile, restoreFile } from "@studio/contracts/src/file-history.mjs";
 import { UNIT_SPACE_TOOLS, validateUnitSpace } from "@studio/contracts/src/unit-space-answers.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal, type JournalEvent } from "@studio/contracts/src/journal.mjs";
+import { engineRecordAt } from "@studio/contracts/src/engine-records.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { reconcileTurn, takeBaseline } from "@studio/contracts/src/turn-files.mjs";
 import { promptPathOf } from "@studio/contracts/src/generation-assets.mjs";
@@ -241,8 +242,9 @@ const PAID = new Set([
   "pva_generate_model", "pva_rig_model", "pva_generate_motion", "pva_location_set", "pva_location_views", "pva_location_splat", "pva_location_mesh",
 ]);
 
-/** The machine's or the engine's own, in no history: caches, locks, the kept versions, the journal itself. */
-const OWN = new Set([".cache", ".cut", ".locks", ".making", ".revisions", "journal"]);
+/** The machine's or the engine's own, in no history: caches, locks, the kept versions, the jobs of the sets, the journal itself; and a set's record (ADR-0138). */
+const OWN = new Set([".cache", ".cut", ".locks", ".making", ".place-jobs", ".revisions", "journal"]);
+const isSetRecord = (file: string): boolean => engineRecordAt(file.split(sep)) === "place-set";
 const revisionOf = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex").slice(0, 16);
 /** The unit's files by their revision; a film's or a scene's leave out the units in it. */
 function tree(dir: string): Map<string, string> {
@@ -250,7 +252,7 @@ function tree(dir: string): Map<string, string> {
   const walk = (at: string) => {
     for (const entry of readdirSync(at, { withFileTypes: true })) {
       const file = join(at, entry.name);
-      if (OWN.has(entry.name) || (at === dir && ["scenes", "shots"].includes(entry.name))) continue;
+      if (OWN.has(entry.name) || isSetRecord(file) || (at === dir && ["scenes", "shots"].includes(entry.name))) continue;
       if (entry.isDirectory()) walk(file);
       else files.set(relative(dir, file), revisionOf(readFileSync(file)));
     }
