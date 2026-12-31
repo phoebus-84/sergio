@@ -287,7 +287,7 @@ export async function estimateCost(name: string, params: Params, deps: EstimateD
 async function priceOf(name: string, asked: Params, deps: EstimateDeps): Promise<Found> {
   if (Object.hasOwn(PRICED_TOOLS, name)) return PRICED_TOOLS[name]!(asked, deps.libraryRoot, deps.signal);
   // What it costs is not known here, and which model it uses is: said, or why the tool would refuse it.
-  if (Object.hasOwn(LOCATION_ROLES, name) && typeof asked.film === "string") placeModelOf(deps.libraryRoot, name, asked as { film: string; quality?: string });
+  if (Object.hasOwn(LOCATION_ROLES, name) && (typeof asked.film === "string" || [asked.channel, asked.series, asked.episode].every((one) => typeof one === "string"))) placeModelOf(deps.libraryRoot, name, asked as Parameters<typeof placeModelOf>[2]);
   if (name === FLUX3_MAX_TOOL) flux3Model(deps.libraryRoot, asked);
   if (name === "pva_clean_voice") voiceCleaner(deps.libraryRoot, asked);
   if (Object.hasOwn(UNKNOWN_COST_TOOLS, name)) return notKnown(UNKNOWN_COST_TOOLS[name]!);

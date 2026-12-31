@@ -248,6 +248,20 @@ describe("what a tool is called with", () => {
     expect(prepareParams(tool("pva_edit_audio"), EPISODE, { recipe: { tracks: [{ clips: [{ source: { take: "t" } }] }] } })).toMatchObject({ ok: true });
   });
 
+  it("runs the steps of a place's 3D set on a film itself, or for the episode of the address, which pays", () => {
+    const names = ["pva_location_set", "pva_location_views", "pva_location_splat", "pva_location_mesh"];
+    expect(tools.list().filter(({ filmOrEpisode }) => filmOrEpisode).map(({ name }) => name).sort()).toEqual([...names].sort());
+    const sent = { location: "yard", set: "a", pictures: ["a.png"], viewsId: "v", path: "orbit" };
+    for (const name of names) {
+      const params = Object.fromEntries(Object.entries(sent).filter(([key]) => key in (tool(name).parameters.properties as object)));
+      expect(prepareParams(tool(name), FILM, params), name).toEqual({ ok: true, params: { ...params, film: "tide" } });
+      expect(prepareParams(tool(name), EPISODE, params), name).toEqual({ ok: true, params: { ...params, channel: "kitchen", series: "basics", episode: "ep-one" } });
+      for (const unit of [SCENE, SHOT]) expect(prepareParams(tool(name), unit, params), name).toMatchObject({ ok: false, reason: "unit", problems: [{ path: "$.scene" }] });
+      // Another episode is not made to pay by naming it.
+      for (const other of [{ episode: "ep-two" }, { channel: "garden" }, { film: "tide" }]) expect(prepareParams(tool(name), EPISODE, { ...params, ...other }), name).toMatchObject({ ok: false, reason: "unit" });
+    }
+  });
+
   it("runs on a film's levels what works there, its settings the film's or the scene's, and refuses an episode's tool plainly", () => {
     for (const unit of [FILM, SCENE, SHOT]) {
       const prepared = prepareParams(tool("pva_search_media"), unit, { query: "tide" });

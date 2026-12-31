@@ -1220,7 +1220,8 @@ withdrawn names (`reference-source`), anything in a `.revisions`
 stages and of its spend ledger, and the mark that what is kept of an episode's
 renders is the engine's, without which none of it is used and no section's record
 is believed, ADR-0117; the library's own hold the mark of each open
-turn too), anything in a `.making` (`staging`: what its tools at work are
+turn too), anything in a `.place-jobs` (`place-jobs`: the job a 3D set of a
+channel's or a series' place has at a provider, ADR-0137), anything in a `.making` (`staging`: what its tools at work are
 making, which no listing shows), anything in a unit's `.cache/turns`
 (`turns`: there while the agent's turn is, ADR-0090; so `.cache` itself is not
 removed then) or `journal/turns` (`turns` too), anything in a unit's
@@ -2226,13 +2227,20 @@ that could not be read, or a `cast.yaml` with a byte that is not UTF-8, with why
 ([ADR-0133](../../../docs/adr/0133-a-channel-and-a-series-have-places-of-their-own.md)). Read by either credential, changed by a
 person's; in `place-answers.schema.json`, held with `validatePlaceAnswer`.
 
-**A place** is `{ id, at, path, state, revision, name, text, pictures, tags, createdAt, hides, instead, usedIn, problems }`. A series sees its
+**A place** is `{ id, at, path, state, revision, name, text, pictures, tags, createdAt, hides, instead, sets, usedIn, problems }`. A series sees its
 own places and then its channel's; one of its own takes the whole place of its channel's of the same id, which `hides` names, and
 the two are never merged. `state` is `usable`; `broken`, when its record is not one: it is passed over, and `instead` names the place that is
 used while it is; or `not-read`, for a link or a record past a ceiling: which of the two is used is then not known, and is to be shown so. `path` and each
 picture's `file.path` are relative to the place's `at`: `GET {that level}/file/<path>` serves them. A picture that is not there has `there: false`.
 `usedIn` are the episodes of the level asked, `{ series, episode }`, that name the place in their record (`places`, by `PUT …/episodes/:episode/manifest`), as each
 one's series sees the id. An id that episodes name and no place that can be used has is in `missing`, `{ id, namedIn }`: it fails nothing.
+
+**Its 3D sets** (`sets`, [ADR-0137](../../../docs/adr/0137-the-3d-sets-of-a-channels-and-a-series-places.md)) are each `{ set, askedBy, job }`. `set` is a
+`PlaceSet`, as a film's place has them, with its paths from the folder of the place's `at`. `askedBy` is the episode that began it,
+`{ series, episode }`, or null when its record does not say. `job` is what it has under way at the provider, or null: `{ step, askedBy, startedAt, heard }`. A set has
+one job at a time, and the episode in `askedBy` collects it, by asking for the step again; `heard: false` when the provider's answer
+was not. A set is made by the agent's tools, or by a person with `POST {episode}/tool-runs` (`pva_location_set` and the three after it): the episode of the address
+pays. The sets of a place that is `not-read` are not said.
 
 **When a series' own place is taken away** (its folder or its `location.yaml`, by the file routes), the series sees its channel's of the same id
 again, and the answer says so by its `at`: nothing of the channel's was lost while it was hidden. A `location.yaml` deleted by itself is
@@ -2399,7 +2407,8 @@ film's unit as `<film>/<scene>/<shot>` with `_` for a level itself.
   `series`, `episode`; `film`, `scene`, `shot`; `project`) are filled from it:
   a form leaves them out, and `source` with them. Sent, they must name the
   same unit. A film's tool is run on a film's unit, and one that works on the
-  film itself (a location's set) at `<film>/_/_`; one made for a series'
+  film itself (a location's set) at `<film>/_/_`, or at an episode, for a set of a
+  place its series sees: that episode asks for it, and pays (ADR-0137); one made for a series'
   episode (`pva_compose_video`, `pva_layout_sheet`,
   `pva_compose_multitrack_video`, `pva_extend_episode`) is refused on a film's
   unit. The rest is held to the tool's schema, and a parameter it does not

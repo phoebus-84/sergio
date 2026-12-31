@@ -29,6 +29,8 @@ export interface AllowedTool {
   kind: ToolKind;
   /** It writes nothing and spends nothing: it is answered at once. */
   readOnly?: true;
+  /** It works on a film itself, by `film`, or for a series' episode, by `channel`, `series` and `episode` (ADR-0137); on no scene and no shot. */
+  filmOrEpisode?: true;
   /** It works on a series' episode, by its series' rules or its timeline, and never on a film's unit, whose cut has tools of its own. */
   episodeOnly?: true;
   /**
@@ -84,7 +86,7 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
   pva_generate_images: { kind: "image", why: "makes several pictures of the unit at once" },
   pva_cut_frame: { kind: "image", why: "writes one frame of the unit's cut as a picture" },
   pva_layout_sheet: { kind: "image", episodeOnly: true, why: "renders the stills and the grid of the episode's layout sheet" },
-  pva_location_views: { kind: "image", why: "renders views, or a plate, of a location's set" },
+  pva_location_views: { kind: "image", filmOrEpisode: true, why: "renders views, or a plate, of a location's set" },
   pva_render_graphics: { kind: "image", why: "draws a title card, an overlay, a lower third or an end card" },
 
   // Video
@@ -122,9 +124,9 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
   pva_generate_motion: { kind: "model3d", why: "makes a motion for a rig" },
   pva_make_face: { kind: "model3d", why: "gives a rig a face that speaks" },
   pva_blender_render: { kind: "video", why: "renders a Blender scene, a still or a clip" },
-  pva_location_set: { kind: "model3d", why: "starts a location's set from pictures" },
-  pva_location_splat: { kind: "model3d", why: "makes the splat of a location's set" },
-  pva_location_mesh: { kind: "model3d", why: "makes the mesh of a location's set" },
+  pva_location_set: { kind: "model3d", filmOrEpisode: true, why: "starts a location's set from pictures" },
+  pva_location_splat: { kind: "model3d", filmOrEpisode: true, why: "makes the splat of a location's set" },
+  pva_location_mesh: { kind: "model3d", filmOrEpisode: true, why: "makes the mesh of a location's set" },
 
   // Files made from files
   pva_edit_audio: { kind: "edit", why: "cuts, layers and mixes sound", opaque: { "$.recipe": "the edit's own document: the folder it works in is found from the unit before it is read" } },
@@ -222,6 +224,8 @@ export interface OperatorTool {
   episodeOnly: boolean;
   /** The places its schema leaves open that it hands on as data: any name may be there. */
   opaque: readonly string[];
+  /** It works on a film itself or for a series' episode, by the names of either. */
+  filmOrEpisode: boolean;
   /** Its `tool` and `params` are another tool's call, held as that call would be. */
   asksOfAnother: boolean;
 }
@@ -300,7 +304,7 @@ function strays(schema: unknown, value: unknown, path: string, opaque: readonly 
 }
 
 /** A tool as far as its parameters are held by it. */
-export type HeldTool = Pick<OperatorTool, "name" | "parameters"> & Partial<Pick<OperatorTool, "episodeOnly" | "opaque" | "asksOfAnother">>;
+export type HeldTool = Pick<OperatorTool, "name" | "parameters"> & Partial<Pick<OperatorTool, "episodeOnly" | "filmOrEpisode" | "opaque" | "asksOfAnother">>;
 
 /**
  * What the tool is called with, from what a person sent: the parameters that
@@ -341,7 +345,8 @@ function held(tool: HeldTool, unit: RunUnit, sent: Record<string, unknown>, { va
   if (tool.episodeOnly && unit.film) {
     return refused("unit", [{ path: "$.channel", message: `${tool.name} works on a series' episode, and ${key} is a film's: a film's picture is its cut` }]);
   }
-  if (has(properties, "film")) {
+  const forEpisode = tool.filmOrEpisode === true && !unit.film && has(properties, "episode");
+  if (has(properties, "film") && !forEpisode) {
     if (!unit.film) return refused("unit", [{ path: "$.film", message: `${tool.name} works in a film, and ${key} is not one's` }]);
     for (const [name, expected] of [["scene", names.scene], ["shot", names.shot]] as const) {
       if (expected !== undefined && !has(properties, name)) {
@@ -359,7 +364,7 @@ function held(tool: HeldTool, unit: RunUnit, sent: Record<string, unknown>, { va
       others.push({ path: `$.${name}`, message: `names another unit than ${key}, which the address names: leave it out` });
     }
     // A tool that names a unit either way (a cut's) is told a film's by film, scene and shot alone.
-    const otherWay = has(properties, "film") && ["channel", "series", "episode"].includes(name);
+    const otherWay = !forEpisode && has(properties, "film") && ["channel", "series", "episode"].includes(name);
     if (expected !== undefined && has(properties, name) && !otherWay) params[name] = expected;
     else delete params[name];
   }
@@ -460,7 +465,7 @@ export async function openOperatorTools(options: OperatorToolsOptions): Promise<
   }
 
   const tools = new Map<string, OperatorTool>();
-  for (const [name, { kind, readOnly, episodeOnly, opaque, asksOfAnother }] of Object.entries(OPERATOR_TOOLS)) {
+  for (const [name, { kind, readOnly, episodeOnly, filmOrEpisode, opaque, asksOfAnother }] of Object.entries(OPERATOR_TOOLS)) {
     const tool = host.tools.get(name);
     if (!tool) continue;
     tools.set(name, {
@@ -472,6 +477,7 @@ export async function openOperatorTools(options: OperatorToolsOptions): Promise<
       kind,
       readOnly: readOnly === true,
       episodeOnly: episodeOnly === true,
+      filmOrEpisode: filmOrEpisode === true,
       opaque: Object.keys(opaque ?? {}),
       asksOfAnother: asksOfAnother === true,
     });
