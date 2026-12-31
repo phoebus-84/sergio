@@ -398,7 +398,7 @@ async function oldNote(at: PlaceSetAt, payer: AskingEpisode): Promise<{ file: st
   const startedAt = isText(old["submittedAt"]) ? old["submittedAt"] : new Date().toISOString();
   const job: Omit<PlaceJob, "requestSha256"> = {
     version: 1, step: at.step, task: old["task"] as AtlasTask, asked: old["asked"] as string, by: payer, reserveId: ours ? old["reserveId"] as string : "none", purpose: ours?.purpose ?? "not known",
-    price: { key: "splats2Mesh", units: 1, credits: Math.round((ours?.usd ?? 0) * 1000), usd: ours?.usd ?? 0, priced: ours !== null && ours.usd > 0, basis: "operator" },
+    price: { key: old["task"] as AtlasEstimate["key"], units: 1, credits: Math.round((ours?.usd ?? 0) * 1000), usd: ours?.usd ?? 0, priced: ours !== null && ours.usd > 0, basis: "operator" },
     key: `before-${old["operationId"] as string}`, startedAt, madeBefore: 0, operationId: old["operationId"] as string, over: null,
   };
   return { file, job, request };
