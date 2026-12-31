@@ -16,6 +16,9 @@ implemented:
   `pva_stage_shot`;
 - sets in the skills `film-breakdown` and `shot-production`.
 
+Amended by [ADR-0133](0133-a-channel-and-a-series-have-places-of-their-own.md): a channel and a series have
+places of their own, with a record; a film's stay as they are here.
+
 What the documentation says, what the first real run showed and what is
 still to run, and what a first reading made without the documentation got
 wrong, are in [the notes](../notes/worldlabs-atlas-api.md).
@@ -177,7 +180,8 @@ sizes, and a single picture is not put on one of them unless it is asked.
 
 A set is immutable in each of its parts: a quality's splat is made once, a
 views id is used once, and a retake is another set. Location sets are a
-film's because locations are (ADR-0050); a channel has no `locations/`.
+film's because locations were (ADR-0050). A channel and a series have places too since
+[ADR-0133](0133-a-channel-and-a-series-have-places-of-their-own.md), and no sets of them yet.
 
 ### Money
 

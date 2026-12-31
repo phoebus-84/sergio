@@ -41,7 +41,7 @@ read at, nor whose likeness it is, so it could not send a change back safely.
 7. **`character.yaml` is changed for the agent by its tools alone**, as `cast.yaml` is (ADR-0129). It says what was
    released, by a hash of its files, which is what "a release is never edited" stands on. The doors know it by its
    place, whatever name or link leads there: the file routes refuse the agent's credential, and so does any tool that writes there without
-   saying that it keeps a character. A person's credential writes it as any file. It goes with a series or a scene that the agent
+   saying that it keeps a character. Its place is held whole, as a cast's and a place's are (ADR-0133): no folder is made there either. A person's credential writes it as any file. It goes with a series or a scene that the agent
    renames, sets aside or deletes. Its texts, and the files of a form that is being made, stay the agent's to write.
 8. **A release's folder is held by its hash**, and by no door: it may be any folder of the character, and the agent puts
    its files there before it records them. No tool writes in one that is on record. A file of it changed by the file

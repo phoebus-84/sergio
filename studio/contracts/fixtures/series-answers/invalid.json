@@ -279,5 +279,31 @@
       }
     ],
     "code": "required"
+  },
+  {
+    "name": "a place by its owner",
+    "definition": "EpisodeManifestChange",
+    "base": 5,
+    "code": "pattern",
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/set/places/0",
+        "value": "lessons/harbour"
+      }
+    ]
+  },
+  {
+    "name": "a place twice",
+    "definition": "EpisodeManifestChange",
+    "base": 5,
+    "code": "uniqueItems",
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/set/places/0",
+        "value": "cellar"
+      }
+    ]
   }
 ]
