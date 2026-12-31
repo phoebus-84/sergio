@@ -81,13 +81,21 @@
       {#each ROWS[level] as row (row.key)}
         {@const declared = control.declared[row.key] ?? null}
         {@const own = row.key === "pipeline"}
-        {@const effective = own ? control.pipeline : (declared ?? control.defaults[row.governs])}
+        {@const value = control.values[row.key]!}
+        {@const effective = value.pipeline}
+        {@const inline = value.state === "inline" && value.from === level}
         {@const known = VARIANTS[row.governs].some((v) => v.id === effective)}
         <label class="control-row">
           <span class="control-label">{row.label}</span>
-          <select value={declared ?? ""} onchange={(event) => declare(row.key, event.currentTarget.value)}>
+          <select value={declared ?? ""} disabled={inline} onchange={(event) => declare(row.key, event.currentTarget.value)}>
             <option value="">
-              {own && level !== "film" ? `As the level above says (${labelOf(row.governs, control.pipeline)})` : `Not stated here (${labelOf(row.governs, own ? control.pipeline : control.defaults[row.governs])})`}
+              {#if inline}
+                Defined in this level's file
+              {:else if value.state === "unreadable"}
+                Cannot be read
+              {:else}
+                {own && level !== "film" ? "As the level above says" : "Not stated here"} ({labelOf(row.governs, effective)})
+              {/if}
             </option>
             {#each VARIANTS[row.governs] as variant (variant.id)}
               <option value={variant.id}>{variant.label}</option>
@@ -97,7 +105,11 @@
             {/if}
           </select>
           <span class="control-says">
-            {#if known}
+            {#if inline}
+              A pipeline written in <code>{value.file}</code>: change it there, or move it to a file in <code>pipelines/</code>.
+            {:else if value.state === "unreadable"}
+              {value.problem}
+            {:else if known}
               {VARIANTS[row.governs].find((v) => v.id === effective)?.says}
             {:else}
               Runs <code>{effective}</code>, a pipeline of this library.
@@ -106,6 +118,9 @@
         </label>
       {/each}
     </div>
+    {#each control.warnings ?? [] as warning (warning)}
+      <p class="control-note">{warning}</p>
+    {/each}
     <p class="control-note">
       Kept in this level's <code>pipeline.yaml</code>. A clip or a track you lock in a cut is left alone by the agent whatever is chosen here.
     </p>

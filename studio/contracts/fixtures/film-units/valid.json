@@ -285,7 +285,10 @@
           "unjudged": null
         }
       },
-      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "warnings": [
+        "\"tide/pipelines/mine.yaml\" is there and cannot be read as a pipeline: what it defines is not found, and the rest is read without it"
+      ]
     },
     {
       "unit": {

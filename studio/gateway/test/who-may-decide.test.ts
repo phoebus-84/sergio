@@ -117,6 +117,21 @@ const WAYS: [string, Record<string, string>, (t: Tide, by: By) => Promise<{ stat
   ["the shot moved to a scene that asks less", { "scenes/020-cove/pipeline.yaml": "shots: film-shot-auto\n" }, (t, by) => t.ask(by, "POST", `${FILM}/move`, { from: UNIT, to: "scenes/020-cove/shots/010-sky" })],
 ];
 
+// A folder standing where a declaration or a manifest is read leaves nobody able to say who decides.
+describe("a folder made through the name of what says who decides", () => {
+  it.each([[SHOT, "pipeline.yaml/x"], [SCENE, "pipeline.yaml/x"], [FILM, "pipeline.yaml/x"], [SCENE, "pipelines/a.yaml/b"], [FILM, "pipelines/a.yaml/b"]])("%s: %s", async (level, path) => {
+    const t = await tide();
+    const make = (by: By, at: string) => t.ask(by, "POST", `${level}/files`, { path: at, kind: "directory" });
+    const refused = await make("agent", path);
+    expect(refused.statusCode, refused.body).toBe(403);
+    expect(refused.json()).toMatchObject({ error: "operator" });
+    expect((await t.control()).values.pipeline).toMatchObject({ state: "named", unjudged: null });
+    // One that manifests are kept in is any folder.
+    expect((await make("agent", "pipelines/kept/more")).statusCode).toBe(201);
+    expect((await make("operator", path)).statusCode).toBe(201);
+  });
+});
+
 describe.each(WAYS)("%s", (what, files, way) => {
   it("is refused to the agent where it asks a person less on work under way, and nothing is changed", async () => {
     const t = await tide(files);
@@ -135,11 +150,36 @@ describe.each(WAYS)("%s", (what, files, way) => {
   });
 });
 
+describe("what waits for a person waits under any name", () => {
+  // The shot's pipeline with a second cut and render beside the first, that wait for the plan alone; and with the first ones gone.
+  const line = (id: string, on: string) => stages(["x", id]).split("\n")[1]!.replace("depends_on: [x]", `depends_on: [${on}]`);
+  const beside = `pipeline:\n  id: beside\n  version: "1.0.0"\n  extends: { pipeline: film-shot, version: "1.0.0" }\n  stages:\n${line("cut-two", "plan")}\n${line("render-two", "cut-two")}\n`;
+  const renamed = `pipeline:\n  id: renamed\n  version: "1.0.0"\n  stages:\n${line("plan", "")}\n${line("media", "plan").replace("review: none", "review: human").replace("autopilot: true", "autopilot: false")}\n${line("cut-two", "media")}\n${line("render-two", "cut-two")}\n`;
+  it.each([["beside", /a stage "cut-two" that was not there and does not wait for "media"/], ["renamed", /has no stage "cut"/]] as const)("%s: by the control, by a file and for one call", async (id, why) => {
+    const files = { "pipelines/beside.yaml": beside, "pipelines/renamed.yaml": renamed };
+    const ways: ((t: Tide, by: By) => Promise<{ statusCode: number; json(): { message?: string }; body: string }>)[] = [
+      (t, by) => t.ask(by, "PUT", "/api/films/tide/units/010-shore/010-sky/control", { pipeline: id }),
+      (t, by) => t.ask(by, "PUT", `${SHOT}/files`, { path: "pipeline.yaml", content: `pipeline: ${id}\n` }),
+      (t, by) => t.ask(by, "POST", `${SHOT}/execute`, { pipeline: id, dryRun: true }),
+    ];
+    for (const way of ways) {
+      const t = await tide(files);
+      const refused = await way(t, "agent");
+      expect(refused.statusCode, refused.body).toBe(403);
+      expect(refused.json().message).toMatch(why);
+      const done = await way(t, "operator");
+      expect(done.statusCode, done.body).toBe(200);
+    }
+  });
+});
+
 describe("a unit under way taken where none is read", () => {
   it("is brought back by a person, and not by the agent", async () => {
     const t = await tide();
     const move = (by: By, from: string, to: string) => t.ask(by, "POST", `${FILM}/move`, { from, to });
     expect((await move("agent", UNIT, "kept/a")).statusCode).toBe(200);
+    // Where it is kept it is not told to ask less either.
+    expect((await t.ask("agent", "PUT", `${FILM}/files`, { path: "kept/a/pipeline.yaml", content: AUTO })).statusCode).toBe(403);
     expect((await move("agent", "kept/a", UNIT)).statusCode).toBe(403);
     expect((await move("operator", "kept/a", UNIT)).statusCode).toBe(200);
   });
@@ -165,6 +205,62 @@ describe("what the agent's credential does", () => {
     const both = await t.ask("agent", "POST", `${FILM}/upload`, ...upload({ "mine.yaml": strict, "another.yaml": LAX.replace("id: film-shot", "id: another") }, "pipelines"));
     expect(both.statusCode, both.body).toBe(201);
     expect((await t.ask("agent", "POST", `${FILM}/upload`, ...upload({ "mine.yaml": strict, "film-shot-directed.yaml": LAX.replace("id: film-shot", "id: film-shot-directed") }, "pipelines"))).statusCode).toBe(403);
+  });
+});
+
+// Each of two changes asks as much by itself, and both together ask less: whichever is made second is judged with the first there.
+// An episode of a series is held as a film's shot is.
+describe("a series' episode under way", () => {
+  const EPISODE = "/api/channels/harbour/series/010-pier/episodes/010-dawn";
+  const own = `pipeline:\n  id: own\n  version: "1.0.0"\n  stages:\n${stages(["words", "picture"]).replace("review: none", "review: human")}`;
+  const harbour = async () => {
+    const t = await tide({ "../harbour/pipelines/own.yaml": own, "../harbour/pipelines/lax.yaml": own.replace("id: own", "id: lax").replace("review: human", "review: none"), "../harbour/series/010-pier/episodes/010-dawn/pipeline.yaml": "pipeline: own\n" });
+    expect((await t.ask("operator", "POST", `${EPISODE}/stages/words/claim`, {})).json().outcome.status).toBe("claimed");
+    return t;
+  };
+  it.each<[string, (t: Tide, by: By) => Promise<{ statusCode: number; json(): unknown; body: string }>]>([
+    ["its own pipeline.yaml", (t, by) => t.ask(by, "PUT", `${EPISODE}/files`, { path: "pipeline.yaml", content: "pipeline: lax\n" })],
+    ["the manifest it runs", (t, by) => t.ask(by, "PUT", "/api/channels/harbour/files", { path: "pipelines/own.yaml", content: own.replace("review: human", "review: none") })],
+    ["a pipeline for one call", (t, by) => t.ask(by, "POST", `${EPISODE}/execute`, { pipeline: "lax", dryRun: true })],
+  ])("is not asked less by the agent, and is by a person: %s", async (_what, way) => {
+    const refused = await way(await harbour(), "agent");
+    expect(refused.statusCode, refused.body).toBe(403);
+    expect(refused.json()).toMatchObject({ error: "operator", message: expect.stringMatching(/harbour\/010-pier\/010-dawn.*asks nobody to review "words"/) });
+    const done = await way(await harbour(), "operator");
+    expect(done.statusCode, done.body).toBe(200);
+  });
+});
+
+describe("two changes sent together are judged as one after the other", () => {
+  const other = (base: string) => `pipeline:\n  id: other\n  version: "1.0.0"\n  extends: { pipeline: ${base}, version: "1.0.0" }\n  stages:\n${stages(["cut", "render"]).split("\n")[1]}\n`;
+  const file = (t: Tide, path: string, content: string) => t.ask("agent", "PUT", `${FILM}/files`, { path, content });
+  const NAMES: [string, (t: Tide) => Promise<{ statusCode: number; body: string }>][] = [
+    ["a file route", (t) => file(t, `${UNIT}/pipeline.yaml`, "pipeline: other\n")],
+    ["PUT …/control", (t) => t.ask("agent", "PUT", "/api/films/tide/units/010-shore/010-sky/control", { pipeline: "other" })],
+    ["an upload", (t) => t.ask("agent", "POST", `${SHOT}/upload`, ...upload({ "pipeline.yaml": "pipeline: other\n" }))],
+    ["a move", (t) => t.ask("agent", "POST", `${SHOT}/move`, { from: "ready.yaml", to: "pipeline.yaml" })],
+  ];
+  const REWRITES: [string, (t: Tide) => Promise<{ statusCode: number; body: string }>][] = [
+    ["a file route", (t) => file(t, "pipelines/other.yaml", other("film-shot-auto"))],
+    ["an upload", (t) => t.ask("agent", "POST", `${FILM}/upload`, ...upload({ "other.yaml": other("film-shot-auto") }, "pipelines"))],
+  ];
+  it.each([...NAMES, ...REWRITES])("%s is let through alone", async (_what, one) => {
+    const { statusCode, body } = await one(await tide({ "pipelines/other.yaml": other("film-shot"), [`${UNIT}/ready.yaml`]: "pipeline: other\n" }));
+    expect([200, 201], body).toContain(statusCode);
+  });
+
+  it.each(NAMES.flatMap(([a, name]) => REWRITES.map(([b, rewrite]) => [a, b, name, rewrite] as const)))("%s that names a pipeline, and %s that rewrites it", async (_a, _b, name, rewrite) => {
+    for (let i = 0; i < 4; i += 1) {
+      const t = await tide({ "pipelines/other.yaml": other("film-shot"), [`${UNIT}/ready.yaml`]: "pipeline: other\n" });
+      const both = i % 2 === 0 ? [name, rewrite] : [rewrite, name];
+      const done = await Promise.all(both.map((one) => one(t)));
+      const codes = done.map(({ statusCode }) => statusCode);
+      expect(codes.filter((code) => code === 200 || code === 201), done.map(({ body }) => body).join("\n")).toHaveLength(1);
+      expect(codes).toContain(403);
+      const { values } = await t.control();
+      expect(values.pipeline).toMatchObject({ unjudged: null });
+      expect(values.pipeline.pipeline === "other" && readFileSync(t.at("pipelines/other.yaml"), "utf-8").includes("film-shot-auto")).toBe(false);
+    }
   });
 });
 
@@ -267,6 +363,41 @@ describe("GET and PUT …/control", () => {
       expect((await t.ask("operator", "PUT", `/api/films/tide/units/${unit}/control`, { shots: "film-shot-directed" })).statusCode).toBe(200);
       expect(readFileSync(t.at(file), "utf-8")).toBe(`${text}shots: film-shot-directed\n`);
     }
+  });
+
+  it("a person's choice is made whatever else there is, and what cannot be read is said", async () => {
+    const t = await tide({ "../pipelines/torn.yaml": "pipeline: [\n", "scenes/010-shore/pipelines/mine.yaml": LAX.replace("id: film-shot", "id: mine"), "pipelines/film-shot-auto.yaml": LAX.replace("id: film-shot", "id: film-shot-auto") });
+    const put = (by: By, unit: string, body: object) => t.ask(by, "PUT", `/api/films/tide/units/${unit}/control`, body);
+    const torn = ['"pipelines/torn.yaml" is there and cannot be read as a pipeline: what it defines is not found, and the rest is read without it'];
+    // The engine's own, the library's own of an engine's id that extends none, and one kept for a scene.
+    for (const [unit, body] of [["010-shore/010-sky", { pipeline: "film-shot-directed" }], ["010-shore/010-sky", { pipeline: "film-shot-auto" }], ["_/_", { shots: "mine" }]] as const) {
+      const res = await put("operator", unit, body);
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json()).toMatchObject({ declared: body, warnings: torn });
+      expect(validateFilmUnits("UnitControl", res.json())).toEqual([]);
+    }
+    // To the agent it is not known what the shot under way is asked.
+    expect((await put("agent", "010-shore/010-sky", { pipeline: "film-shot-directed" })).statusCode).toBe(403);
+  });
+
+  it("a value that is no pipeline's id is taken away, or replaced, by a person", async () => {
+    for (const value of [null, "film-shot-directed"]) {
+      const t = await tide({ [`${UNIT}/pipeline.yaml`]: "# kept\npipeline: Not An Id\nmodels: { still-from-prompt: 'fal:a' }\n" });
+      const put = (by: By) => t.ask(by, "PUT", "/api/films/tide/units/010-shore/010-sky/control", { pipeline: value });
+      expect((await put("agent")).statusCode).toBe(403);
+      const res = await put("operator");
+      expect(res.statusCode, res.body).toBe(200);
+      expect(readFileSync(t.at(`${UNIT}/pipeline.yaml`), "utf-8")).toBe(`# kept\n${value === null ? "" : `pipeline: ${value}\n`}models: { still-from-prompt: 'fal:a' }\n`);
+    }
+  });
+
+  it("changes a value and no other byte of the file", async () => {
+    const rest = "shots:   {id: mine,   stages: []}   # by hand\n";
+    const t = await tide({ "pipeline.yaml": `pipeline: film-project   # ours\n${rest}` });
+    const put = async (body: object) => { expect((await t.ask("operator", "PUT", "/api/films/tide/units/_/_/control", body)).statusCode).toBe(200); return readFileSync(t.at("pipeline.yaml"), "utf-8"); };
+    expect(await put({ pipeline: "film-project-auto", scenes: "film-scene-auto" })).toBe(`pipeline: film-project-auto   # ours\n${rest}scenes: film-scene-auto\n`);
+    expect(await put({ scenes: null })).toBe(`pipeline: film-project-auto   # ours\n${rest}`);
+    expect(await put({ pipeline: null })).toBe(rest);
   });
 
   it("says a file that cannot be read, and one with a pipeline in its own text, and answers", async () => {

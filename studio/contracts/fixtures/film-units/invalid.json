@@ -34,6 +34,7 @@
   {"name": "a control that does not say what is under way", "definition": "UnitControl", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/values/shots/underWay"}]},
   {"name": "a control's value from a level there is not", "definition": "UnitControl", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/values/shots/from", "value": "channel"}]},
   {"name": "a control that says a unit cannot be judged and not why", "definition": "UnitControl", "base": 1, "code": "required", "patch": [{"op": "remove", "path": "/values/shots/unjudged/why"}]},
+  {"name": "a control's warning that says nothing", "definition": "UnitControl", "base": 0, "code": "minLength", "patch": [{"op": "replace", "path": "/warnings/0", "value": ""}]},
   {"name": "a control with no revision", "definition": "UnitControl", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/revision"}]},
   {"name": "a change of a control to what is no id", "definition": "UnitControlChange", "base": 0, "code": "pattern", "patch": [{"op": "replace", "path": "/shots", "value": "Film Shot"}]},
   {"name": "a change of a control with its state misspelt", "definition": "UnitControlChange", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/expectedRevision", "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}

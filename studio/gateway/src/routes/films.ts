@@ -16,7 +16,7 @@ import { unitTitle } from "@studio/contracts/src/unit-title.mjs";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
-import { Document, parseDocument } from "yaml";
+import { Document, parseDocument, isMap, isScalar } from "yaml";
 import { CONTROL_KEYS, DEFAULT_FILM_PIPELINES, controlOf, defaultPipeline, whyNotOfLevel, type ControlKey } from "@studio/runtime";
 import { libraryUrlPath } from "@studio/contracts/src/library-url.mjs";
 import { FILM_FORMATS, approachInForce, validateFilmFormat } from "@studio/contracts/src/film.mjs";
@@ -92,6 +92,38 @@ function changedKeys(before: unknown, after: unknown): string[] {
   return [...new Set([...Object.keys(a), ...Object.keys(b)])]
     .filter((key) => JSON.stringify(a[key]) !== JSON.stringify(b[key]))
     .sort();
+}
+
+/**
+ * The text of a pipeline.yaml with each key set to a value, or taken away
+ * (null), and every other byte as it was; null where it cannot be done so, and
+ * the document is written anew.
+ */
+function withValues(source: string, asked: readonly (readonly [string, string | null])[]): string | null {
+  if (source.trim() === "") return null;
+  const wanted = mappingOf(parseDocument(source).toJS());
+  let text = source;
+  for (const [key, value] of asked) {
+    const top = parseDocument(text).contents;
+    if (!isMap(top) || top.flow) return null;
+    if (value === null) delete wanted[key];
+    else wanted[key] = value;
+    const pair = top.items.find((one) => isScalar(one.key) && one.key.value === key);
+    if (!pair) {
+      if (value !== null) text = `${text}${text.endsWith("\n") ? "" : "\n"}${key}: ${value}\n`;
+      continue;
+    }
+    const [from] = (isScalar(pair.key) && pair.key.range) || [];
+    const [start, end] = (isScalar(pair.value) && pair.value.range) || [];
+    if (from === undefined || start === undefined || end === undefined) return null;
+    if (value !== null) text = text.slice(0, start) + value + text.slice(end);
+    else {
+      const next = text.indexOf("\n", end);
+      text = text.slice(0, text.lastIndexOf("\n", from) + 1) + (next < 0 ? "" : text.slice(next + 1));
+    }
+  }
+  const read = parseDocument(text);
+  return read.errors.length === 0 && changedKeys(wanted, read.toJS()).length === 0 ? text : null;
 }
 
 export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptions): void {
@@ -267,7 +299,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
 
   const controlView = (ref: UnitRef): UnitControl => {
     existingUnitDir(root, ref);
-    const { level, values, own, revision } = controlOf(root, ref);
+    const { level, values, own, revision, warnings } = controlOf(root, ref);
     return {
       unit: { channel: ref.channel, series: ref.series, episode: ref.episode },
       level,
@@ -276,6 +308,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       defaults: { ...DEFAULT_FILM_PIPELINES },
       values: values as UnitControl["values"],
       revision,
+      warnings,
     };
   };
 
@@ -321,7 +354,8 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
         if (expected !== undefined && expected !== now.revision) return { refused: [409, "revision-conflict", "who decides here changed since it was read: look at it again, and repeat the change on it. Nothing was written", { control: now }] };
         for (const [key, value] of asked) {
           const said = own[key]!;
-          if (said.is === "unread") return { refused: [409, "unreadable", `${path.relative(root, file).split(path.sep).join("/")} ${said.why}: it is not written over. Mend it, or take it away, first. Nothing was written`] };
+          // A value that is no id is mended by another in its place, or by none.
+          if (said.is === "unread" && !said.mends) return { refused: [409, "unreadable", `${path.relative(root, file).split(path.sep).join("/")} ${said.why}: it is not written over. Mend it, or take it away, first. Nothing was written`] };
           if (said.is === "inline") return { refused: [409, "inline", `"${key}" is a pipeline defined in the text of ${path.relative(root, file).split(path.sep).join("/")}: it is not replaced here. Move it to a file in pipelines/ and name it by its id, or change the file. Nothing was written`] };
           // What it says already is not judged again: it is there, whatever it is.
           const why = value === null || (said.is === "named" && said.name === value) ? null : whyNotOfLevel(root, ref, key, value);
@@ -339,7 +373,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
           else document.set(key, value);
         }
         const keys = changedKeys(before, mappingOf(document.toJS()));
-        if (keys.length > 0) putFile(file, document.toString());
+        if (keys.length > 0) putFile(file, withValues(source, asked) ?? document.toString());
         return { keys };
       });
       if ("refused" in done) return refuse(reply, ...done.refused);

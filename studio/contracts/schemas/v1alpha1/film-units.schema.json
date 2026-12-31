@@ -267,11 +267,7 @@
     },
     "FilmRefusal": {
       "type": "object",
-      "allOf": [
-        {
-          "$ref": "gateway-error.schema.json#/$defs/GatewayError"
-        }
-      ],
+      "allOf": [{ "$ref": "gateway-error.schema.json#/$defs/GatewayError" }],
       "description": "How a film route refuses when the route itself builds the refusal, in the gateway's error (gateway-error.schema.json, ADR-0079): a code a client switches on, a sentence it shows, and, when the refusal is about a document, what is wrong with it in `details.problems`. The status says the kind: 400 for a request the route does not take (`bad-input`, `bad-slug`, …), 404 for what is not there (`no-unit`, `not-a-film`, …), 403 for what is a person's to do and was asked with the agent's credential (`operator`: keeping a cut changed outside the tools, writing where a person's file is, by its own path or through a link, or having a person asked less on work under way; `ENGINE_RECORD`: writing where a record only the engine writes is, to any credential, and before `operator` where both hold), 409 for a conflict (`name-taken`: a film, a scene or a shot asked for where something has its name, with `details.takenBy` and `details.unit`; `revision-conflict`: a manifest that moved on since the state a change names, with both states in `details`, or a control that did, with what it is now in `details.control`; `inline`: a control whose file defines a pipeline in its own text; `unreadable`: one whose file cannot be read; `outside-change`: a cut held because it was changed outside the tools against a lock; `render-in-progress`, with `retryable`; `FILE_BUSY`, with `retryable`: a file another change holds, or, to the agent's credential, something in the library moved since the request began or a project of it on a disk that does not answer: `message` says which), 422 for a manifest that would not hold (`bad-manifest`) and a control named by what is no pipeline of its level (`no-pipeline`), 500 for a unit whose making failed (`write-failed`: nothing of it is kept, but what `details.left` names, what stayed at its own place; `made-unfinished`: it is made and is there, `details.unit`, and what comes after failed: asking again makes nothing; `making-not-known`: the disk could not be looked at after, so look in the library before asking again). A unit the layout cannot place (a shot named without its scene) is the route's own refusal, `bad-unit`. A request refused before the route runs (a body that does not parse, one too large, no credential) is answered in the same shape with the gateway's own codes (`BAD_REQUEST`, `PAYLOAD_TOO_LARGE`, `UNAUTHORIZED`). The problems and the unit being rendered were beside `error` until #186; they are in `details`.",
       "properties": {
         "details": {
@@ -282,12 +278,8 @@
               "type": "array",
               "items": {
                 "anyOf": [
-                  {
-                    "$ref": "library-answers.schema.json#/$defs/ManifestProblem"
-                  },
-                  {
-                    "$ref": "library-answers.schema.json#/$defs/CutProblem"
-                  }
+                  { "$ref": "library-answers.schema.json#/$defs/ManifestProblem" },
+                  { "$ref": "library-answers.schema.json#/$defs/CutProblem" }
                 ]
               },
               "description": "What is wrong with the document the refusal is about: a manifest's problems, or a cut's with their severity. Absent, or empty, when it is about no document."
@@ -305,15 +297,7 @@
               "description": "With `revision-conflict` on a control: what it is now. Repeat the change on it."
             },
             "rendering": {
-              "oneOf": [
-                {
-                  "type": "string",
-                  "pattern": "^[^/]+/[^/]+/[^/]+$"
-                },
-                {
-                  "type": "null"
-                }
-              ],
+              "oneOf": [{ "type": "string", "pattern": "^[^/]+/[^/]+/[^/]+$" }, { "type": "null" }],
               "description": "With `render-in-progress`: the unit being rendered, as `film/scene/shot` with `_` for a level, so a client can show it or wait for it; null while another process has taken the film's render lease and not yet written what it renders (#201)."
             }
           }
@@ -494,6 +478,14 @@
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
           "description": "The state `values` was read in, but for `underWay` and `unjudged`: what a change sends back as `expected`."
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "What a person choosing here is told and is not stopped by, each a sentence to show: a manifest that the unit, or one under it, would read and that cannot be read, so that what it defines is not found. Empty when there is nothing."
         }
       }
     },

@@ -147,6 +147,8 @@ export interface UnitControl {
   };
   /** The state `values` was read in, but for `underWay` and `unjudged`: what a change sends back as `expected`. */
   revision: string;
+  /** What a person choosing here is told and is not stopped by, each a sentence to show: a manifest that the unit, or one under it, would read and that cannot be read, so that what it defines is not found. Empty when there is nothing. */
+  warnings?: string[];
 }
 
 export interface UnitControlChange {
