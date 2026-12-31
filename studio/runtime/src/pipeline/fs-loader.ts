@@ -163,11 +163,43 @@ export function pipelineIn(raw: unknown): PipelineDefinition | null {
   return !id || validateYamlPipeline(raw) ? null : toPipelineDef("", raw as YamlPipeline);
 }
 
+/** Whether nothing at all has the name; a link to nothing has it. */
+const isAbsent = (place: string): Promise<boolean> =>
+  fs.lstat(place).then(() => false, (error: NodeJS.ErrnoException) => error.code === "ENOENT");
+
+/**
+ * What a file of a `pipelines/` folder is, by its text: a pipeline; `unread`,
+ * with what is wrong with it, one that cannot be taken as one; or null, a YAML
+ * file that is something else (format.yaml, a config).
+ */
+export function manifestIn(content: string): { definition: PipelineDefinition } | { unread: string[]; schema?: true } | null {
+  let raw: unknown;
+  try {
+    raw = loadYaml(content);
+  } catch (error) {
+    return { unread: [error instanceof Error ? error.message : String(error)] };
+  }
+  if (!(raw as YamlPipeline | null)?.pipeline?.id) {
+    // One that lost its id, or everything, was one.
+    return raw === null || typeof raw !== "object" || "pipeline" in raw ? { unread: ["it says no pipeline's id"] } : null;
+  }
+  const problems = validateYamlPipeline(raw);
+  return problems ? { unread: problems, schema: true } : { definition: toPipelineDef("", raw as YamlPipeline) };
+}
+
 // ── Loader implementation ───────────────────────────────────────────────────
 
 export class FileSystemPipelineLoader implements PipelineLoader {
   private definitions = new Map<string, PipelineDefinition>();
-  private loaded = false;
+  /** The one reading of the folders, which every question waits for the end of: answered before it, a pipeline is missed or is another's. */
+  private scanned: Promise<void> | undefined;
+  /**
+   * What the folders hold as a manifest and could not be taken as one: a file
+   * that cannot be read, does not parse or does not hold to the schema, and a
+   * folder that cannot be listed. A pipeline found without it may be another's
+   * of the same id (ADR-0135).
+   */
+  readonly unread: string[] = [];
 
   constructor(
     private readonly searchPaths: string[],
@@ -178,21 +210,16 @@ export class FileSystemPipelineLoader implements PipelineLoader {
     name: string,
     _version?: string,
   ): Promise<PipelineDefinition | null> {
-    if (!this.loaded) {
-      await this.scan();
-    }
+    await (this.scanned ??= this.scan());
     return this.definitions.get(name) ?? null;
   }
 
   async list(): Promise<string[]> {
-    if (!this.loaded) {
-      await this.scan();
-    }
+    await (this.scanned ??= this.scan());
     return [...this.definitions.keys()];
   }
 
   private async scan(): Promise<void> {
-    this.loaded = true;
     const seen = new Set<string>();
 
     for (const searchPath of this.searchPaths) {
@@ -209,47 +236,45 @@ export class FileSystemPipelineLoader implements PipelineLoader {
     try {
       const entries = await fs.readdir(dirPath, { withFileTypes: true });
       for (const entry of entries) {
-        if (entry.isFile() && (entry.name.endsWith(".yaml") || entry.name.endsWith(".yml"))) {
+        // A name that begins with a dot is no pipeline's, a file's or a folder's:
+        // a system or an editor leaves such beside what a person wrote.
+        if (entry.name.startsWith(".")) continue;
+        const named = entry.name.endsWith(".yaml") || entry.name.endsWith(".yml");
+        // A folder or a link by a manifest's name is none that is read.
+        if (named && !entry.isFile()) this.unread.push(path.join(dirPath, entry.name));
+        if (entry.isFile() && named) {
           const fullPath = path.join(dirPath, entry.name);
           if (seen.has(fullPath)) continue;
           seen.add(fullPath);
           await this.loadFile(fullPath);
-        } else if (entry.isDirectory() && entry.name !== "node_modules" && !entry.name.startsWith(".")) {
+        } else if (entry.isDirectory() && entry.name !== "node_modules") {
           await this.scanDirectory(path.join(dirPath, entry.name), seen);
         }
       }
     } catch {
-      // Directory doesn't exist — skip
+      // Directory doesn't exist — skip. One that is there and cannot be listed is said.
+      if (!await isAbsent(dirPath)) this.unread.push(dirPath);
     }
   }
 
   private async loadFile(fullPath: string): Promise<void> {
+    let read: ReturnType<typeof manifestIn>;
     try {
-      const content = await fs.readFile(fullPath, "utf-8");
-      const raw = loadYaml(content) as YamlPipeline;
-
-      if (!raw?.pipeline?.id) {
-        // Not a pipeline file — skip (could be format.yaml, config, etc.)
-        return;
-      }
-
-      // Validate against canonical schema
-      const schemaErrors = validateYamlPipeline(raw);
-      if (schemaErrors) {
-        this.log?.(
-          `  WARNING: ${path.basename(fullPath)} failed schema validation:` +
-            `\n    ${schemaErrors.join("\n    ")}`,
-        );
-        // Do not load invalid pipelines
-        return;
-      }
-
-      const def = toPipelineDef(fullPath, raw);
-      this.definitions.set(def.name, def);
-      this.log?.(`  ${def.name} @ ${def.version} from ${path.basename(fullPath)}`);
+      read = manifestIn(await fs.readFile(fullPath, "utf-8"));
     } catch (err) {
-      this.log?.(`  WARNING: Failed to load ${fullPath}: ${err instanceof Error ? err.message : String(err)}`);
+      read = { unread: [err instanceof Error ? err.message : String(err)] };
     }
+    if (read === null) return;
+    if ("unread" in read) {
+      this.unread.push(fullPath);
+      this.log?.(read.schema
+        ? `  WARNING: ${path.basename(fullPath)} failed schema validation:\n    ${read.unread.join("\n    ")}`
+        : `  WARNING: Failed to load ${fullPath}: ${read.unread.join("; ")}`);
+      return;
+    }
+    const def = read.definition;
+    this.definitions.set(def.name, def);
+    this.log?.(`  ${def.name} @ ${def.version} from ${path.basename(fullPath)}`);
   }
 }
 
@@ -323,6 +348,8 @@ export interface MisplacedPipeline {
   id: string;
   /** The `pipelines/` folder, relative to the library, nearest to where it lies: where to move it. */
   moveTo: string;
+  /** Its name begins with a dot: it is read nowhere until it is renamed. */
+  hidden?: true;
 }
 
 /**
@@ -363,8 +390,8 @@ function existsDir(dir: string): boolean {
  *
  * Walks the whole library once, as the loader used to at every reading: for
  * the gateway's start and `vpr validate`, never for a status reading.
- * Skips `node_modules` and folders whose name starts with a dot, as the
- * loader did.
+ * Skips `node_modules`, and folders whose name starts with a dot, as the
+ * loader does. A manifest whose own name starts with one is said, wherever it is.
  */
 export async function misplacedPipelines(libraryRoot: string): Promise<MisplacedPipeline[]> {
   const root = path.resolve(libraryRoot);
@@ -377,15 +404,17 @@ export async function misplacedPipelines(libraryRoot: string): Promise<Misplaced
       return;
     }
     for (const entry of entries) {
+      const hidden = entry.name.startsWith(".");
+      if (hidden && !entry.isFile()) continue;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        if (entry.name !== "node_modules" && !entry.name.startsWith(".")) await walk(full);
+        if (entry.name !== "node_modules") await walk(full);
         continue;
       }
       if (!entry.isFile() || !/\.ya?ml$/.test(entry.name)) continue;
       const relative = path.relative(root, full);
       const moveTo = nearestPipelinesFolder(root, relative);
-      if (relative.startsWith(moveTo + path.sep)) continue;
+      if (!hidden && relative.startsWith(moveTo + path.sep)) continue;
       let raw: YamlPipeline | undefined;
       try {
         raw = loadYaml(await fs.readFile(full, "utf-8")) as YamlPipeline;
@@ -393,7 +422,7 @@ export async function misplacedPipelines(libraryRoot: string): Promise<Misplaced
         continue;
       }
       if (!raw?.pipeline?.id || validateYamlPipeline(raw)) continue;
-      found.push({ file: relative, id: raw.pipeline.id, moveTo });
+      found.push({ file: relative, id: raw.pipeline.id, moveTo, ...(hidden ? { hidden } : {}) });
     }
   };
   await walk(root);
@@ -402,6 +431,7 @@ export async function misplacedPipelines(libraryRoot: string): Promise<Misplaced
 
 /** A warning for each misplaced manifest: what it is and where to move it. */
 export function misplacedPipelineWarnings(misplaced: readonly MisplacedPipeline[]): string[] {
-  return misplaced.map(({ file, id, moveTo }) =>
-    `pipeline "${id}" in ${file} is not read: a library's pipelines are read from pipelines/ folders only (ADR-0066); move it to ${moveTo}/`);
+  return misplaced.map(({ file, id, moveTo, hidden }) => hidden
+    ? `pipeline "${id}" in ${file} is not read: its name begins with a dot, and such a file is passed over; rename it${file.startsWith(moveTo + path.sep) ? "" : `, in ${moveTo}/`}`
+    : `pipeline "${id}" in ${file} is not read: a library's pipelines are read from pipelines/ folders only (ADR-0066); move it to ${moveTo}/`);
 }

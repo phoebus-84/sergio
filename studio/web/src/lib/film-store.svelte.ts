@@ -32,6 +32,9 @@ export interface UnitControl {
   pipeline: string;
   declared: Record<string, string | null>;
   defaults: Record<FilmLevel, string>;
+  /** Each value as it is in force: `declared` alone does not tell one that is not stated from one that cannot be read, or that the file defines in its own text. */
+  values: Record<string, { pipeline: string | null; from: FilmLevel | "default"; file: string | null; state: "named" | "inline" | "unreadable"; problem?: string }>;
+  warnings?: string[];
 }
 
 export interface RenderEvent {

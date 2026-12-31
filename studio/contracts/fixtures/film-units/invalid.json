@@ -30,5 +30,12 @@
   {"name": "a change whose state is a number", "definition": "UnitManifestChange", "base": 1, "code": "oneOf", "patch": [{"op": "replace", "path": "/expectedHash", "value": 0}]},
   {"name": "an order that names a unit by its title", "definition": "UnitManifestChange", "base": 2, "code": "pattern", "patch": [{"op": "add", "path": "/order/-", "value": "The lamp"}]},
   {"name": "fields to set given as a list", "definition": "UnitManifestChange", "base": 0, "code": "type", "patch": [{"op": "replace", "path": "/set", "value": ["title"]}]},
-  {"name": "a conflict that says the state the manifest is in by a part of it", "definition": "FilmRefusal", "base": 7, "code": "oneOf", "patch": [{"op": "replace", "path": "/details/hash", "value": "9c2e"}]}
+  {"name": "a conflict that says the state the manifest is in by a part of it", "definition": "FilmRefusal", "base": 7, "code": "oneOf", "patch": [{"op": "replace", "path": "/details/hash", "value": "9c2e"}]},
+  {"name": "a control that does not say what is under way", "definition": "UnitControl", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/values/shots/underWay"}]},
+  {"name": "a control's value from a level there is not", "definition": "UnitControl", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/values/shots/from", "value": "channel"}]},
+  {"name": "a control that says a unit cannot be judged and not why", "definition": "UnitControl", "base": 1, "code": "required", "patch": [{"op": "remove", "path": "/values/shots/unjudged/why"}]},
+  {"name": "a control's warning that says nothing", "definition": "UnitControl", "base": 0, "code": "minLength", "patch": [{"op": "replace", "path": "/warnings/0", "value": ""}]},
+  {"name": "a control with no revision", "definition": "UnitControl", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/revision"}]},
+  {"name": "a change of a control to what is no id", "definition": "UnitControlChange", "base": 0, "code": "pattern", "patch": [{"op": "replace", "path": "/shots", "value": "Film Shot"}]},
+  {"name": "a change of a control with its state misspelt", "definition": "UnitControlChange", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/expectedRevision", "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}
 ]

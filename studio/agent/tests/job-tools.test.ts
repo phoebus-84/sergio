@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
 import { hostname } from "node:os";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import type { Writable } from "node:stream";
@@ -44,6 +44,8 @@ let root: string;
 let clock: number;
 let rp: ReturnType<typeof fakeRunPod>;
 let homes: Map<string, string>;
+/** By a machine's home, the reading end of the pipe that whatever runs on it holds open. */
+let held: Map<string, number>;
 let calls: { destination: string; command: string }[];
 let locks: { taken: number; released: number };
 let currentDeps: JobDeps;
@@ -91,6 +93,39 @@ function write(rel: string, body: string): string {
   return file;
 }
 
+/** What a unit of a job does until the test ends: then, and not after some time, it goes on (`machineOff`). */
+const UNTIL_THE_END = 'until [ -e "$HOME/end" ]; do sleep 0.05; done';
+
+/** A machine's home, with a pipe that each command there holds open, and all that it starts: it says when nothing runs there any more. */
+function newHome(destination: string): string {
+  const home = mkdtempSync(join(tmpdir(), `pva-job-${destination.replace(/[^a-z0-9]/gi, "")}-`));
+  if (spawnSync("mkfifo", [join(home, "alive")]).status !== 0) throw new Error("this machine makes no named pipe (mkfifo)");
+  held.set(home, openSync(join(home, "alive"), constants.O_RDONLY | constants.O_NONBLOCK));
+  return home;
+}
+
+/**
+ * Take a machine away once all that a test started on it has ended. A run that
+ * is cancelled stops its shell and no script under it, which on a rented
+ * machine go with the machine: here they go on, and would make their folders
+ * again while they are removed.
+ */
+async function machineOff(home: string): Promise<void> {
+  writeFileSync(join(home, "end"), "");
+  const pipe = held.get(home)!;
+  const isAlive = () => {
+    try {
+      return readSync(pipe, Buffer.alloc(1)) > 0; // nothing: nobody holds the other end
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EAGAIN") return true;
+      throw error;
+    }
+  };
+  while (isAlive()) await new Promise((done) => setTimeout(done, 10));
+  closeSync(pipe);
+  rmSync(home, { recursive: true, force: true });
+}
+
 /** One local shell per destination, each with its own home: separate "machines". The GPU lock answers as flock would. */
 function machinesExec(): Exec {
   return async (destination, command, input = {}) => {
@@ -109,8 +144,8 @@ function machinesExec(): Exec {
       return { code: 0, stdout: "", stderr: "" };
     }
     let home = homes.get(destination);
-    if (!home) homes.set(destination, (home = mkdtempSync(join(tmpdir(), `pva-job-${destination.replace(/[^a-z0-9]/gi, "")}-`))));
-    return localShellExec(shell, { ...process.env, HOME: home })(destination, command, input);
+    if (!home) homes.set(destination, (home = newHome(destination)));
+    return localShellExec(shell, { ...process.env, HOME: home })(destination, `exec 87>"$HOME/alive"\n${command}`, input);
   };
 }
 
@@ -141,6 +176,7 @@ beforeEach(() => {
   for (let i = 1; i <= 4; i++) write(`chan/ser/episodes/ep1/in${i}.txt`, `line ${i}`);
   clock = Date.parse("2026-11-29T10:00:00Z");
   homes = new Map();
+  held = new Map();
   calls = [];
   locks = { taken: 0, released: 0 };
   rp = fakeRunPod();
@@ -158,16 +194,15 @@ beforeEach(() => {
   setJobDeps(currentDeps);
 });
 
-afterEach(() => {
+afterEach(async () => {
   setMachineDeps();
   setJobDeps();
   for (const [name, value] of Object.entries(saved)) {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
   }
+  await Promise.all([...homes.values()].map(machineOff));
   rmSync(root, { recursive: true, force: true });
-  // a process the test stopped may still be leaving its folder: retry a moment
-  for (const home of homes.values()) rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 });
 
 describe("declarations: found by name, checked", () => {
@@ -395,7 +430,10 @@ describe.skipIf(!usable)("where a batch runs", () => {
 
   it("a cancel during the final step is reported as cancelled, not done", async () => {
     write("chan/kits/talk/jobs/finale.job.yaml", JOB.replace("name: shout", "name: finale")
-      .replace('command: "cat part.bin {{output}}/{{id}}.txt > {{final}}"', 'command: "touch ../final-started; sleep 5; cat part.bin > {{final}}"'));
+      .replace('command: "cat part.bin {{output}}/{{id}}.txt > {{final}}"', `command: |
+    touch ../final-started
+    ${UNTIL_THE_END}
+    cat part.bin > {{final}}`));
     const call = new AbortController();
     const started = join(root, ".render", "job-runs", "run-1", "staging", "final-started");
     const watch = setInterval(() => existsSync(started) && call.abort(), 25);
@@ -507,7 +545,7 @@ describe.skipIf(!usable)("on a rented machine: one budgeted door, always deleted
   });
 
   it("cancel stops a background run: the machine is deleted, what it lived is settled, the run says cancelled", async () => {
-    write("chan/kits/talk/jobs/slow.job.yaml", JOB.replace("name: shout", "name: slow").replace("bash {{kit}}/tools/up.sh {{text}} > {{out}}/{{id}}.txt", "sleep 4\n  bash {{kit}}/tools/up.sh {{text}} > {{out}}/{{id}}.txt"));
+    write("chan/kits/talk/jobs/slow.job.yaml", JOB.replace("name: shout", "name: slow").replace("bash {{kit}}/tools/up.sh {{text}} > {{out}}/{{id}}.txt", `${UNTIL_THE_END}\n  bash {{kit}}/tools/up.sh {{text}} > {{out}}/{{id}}.txt`));
     const tool = tools();
     const started = await tool.execute("1", { job: "slow", units: units(2), executor: "cloud-box", ...UNIT, ...HERE, ...PAID });
     expect(started.details).toMatchObject({ started: true, runId: "run-1" });
@@ -533,7 +571,7 @@ describe.skipIf(!usable)("on a rented machine: one budgeted door, always deleted
   });
 
   it("cancel on a machine that cannot be shown deleted keeps the run's reservation open, named in its lease; stopping the machine settles it there", async () => {
-    write("chan/kits/talk/jobs/slow.job.yaml", JOB.replace("name: shout", "name: slow").replace("bash {{kit}}/tools/up.sh {{text}} > {{out}}/{{id}}.txt", "sleep 4\n  bash {{kit}}/tools/up.sh {{text}} > {{out}}/{{id}}.txt"));
+    write("chan/kits/talk/jobs/slow.job.yaml", JOB.replace("name: shout", "name: slow").replace("bash {{kit}}/tools/up.sh {{text}} > {{out}}/{{id}}.txt", `${UNTIL_THE_END}\n  bash {{kit}}/tools/up.sh {{text}} > {{out}}/{{id}}.txt`));
     const tool = tools();
     await tool.execute("1", { job: "slow", units: units(2), executor: "cloud-box", ...UNIT, ...HERE, ...PAID });
     for (let i = 0; i < 400 && !jobRunStatus(root, "run-1").lease; i++) await new Promise((r) => setTimeout(r, 25));

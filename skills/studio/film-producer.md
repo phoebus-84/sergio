@@ -138,8 +138,19 @@ So "do it all yourself and show me the film" is `film-project-auto` with
 `scenes: film-scene-auto` and `shots: film-shot-auto`; "I direct every shot"
 is `shots: film-shot-directed`; and one difficult scene can be directed by
 hand inside an otherwise automatic film by a `pipeline.yaml` of its own.
-**Set this from what the person asked for, and say what you set.** When they
-did not say, leave the defaults: they ask at the creative steps.
+**Set this from what the person asked for, before you start, and say what you
+set.** When they did not say, leave the defaults: they ask at the creative
+steps.
+
+Once a stage of a unit is under way, who decides there is only yours to raise:
+
+- **To ask the person more**, change it, and say that you did. You cannot take
+  it back yourself.
+- **To ask them less**, propose it, with what they would no longer be asked, and
+  wait: they change it in the studio, under Who decides. Do not write
+  `pipeline.yaml`, or a manifest in `pipelines/`, another way to get there; a
+  refusal that says it is a person's to choose is the end of it, and you repeat
+  it to them.
 
 Whatever the pipeline, two things are always the person's:
 

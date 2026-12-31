@@ -294,6 +294,7 @@ describe("vpr retry", () => {
   it("supports dry-run and a signed grant, but refuses headless callers even with a key path", async () => {
     const { root, dir } = await fixture(); const key = join(root, "test-operator-key");
     await writeFile(key, KEY, { mode: 0o600 });
+    await writeFile(join(dir, "pipeline.yaml"), `pipeline: ${PIPELINE}\n`);
     const args = [cli, "retry", "test/travel/pisa", "animatic", "--after-attempt", "3", "--note", operator.note,
       "--pipeline", PIPELINE, "--library", root, "--json"];
     const invoke = (headless: string, more: string[] = []) => spawnSync(process.execPath, [...args, ...more], {

@@ -121,6 +121,21 @@ describe("a manifest no unit reads any more (#253)", () => {
     );
   });
 
+  it("is named where its own name begins with a dot, in a pipelines/ folder too", async () => {
+    const { root } = await library();
+    const named = (id: string) => manifest("9.0.0").replace(`"${ID}"`, `"${id}"`);
+    await mkdir(join(root, "chan", "pipelines"), { recursive: true });
+    await writeFile(join(root, "chan", "pipelines", ".mine.yaml"), named("mine"));
+    await writeFile(join(root, "chan", ".loose.yaml"), named("loose"));
+    // What a system leaves beside a file is no manifest.
+    await writeFile(join(root, "chan", "pipelines", "._mine.yaml"), Buffer.from([0, 5, 22, 7, 0, 2, 0, 0]));
+    const { misplacedPipelines, misplacedPipelineWarnings } = await import("../../../src/pipeline/fs-loader.js");
+    expect(misplacedPipelineWarnings(await misplacedPipelines(root)).sort()).toEqual([
+      `pipeline "loose" in ${join("chan", ".loose.yaml")} is not read: its name begins with a dot, and such a file is passed over; rename it, in ${join("chan", "pipelines")}/`,
+      `pipeline "mine" in ${join("chan", "pipelines", ".mine.yaml")} is not read: its name begins with a dot, and such a file is passed over; rename it`,
+    ]);
+  });
+
   it("passes over what is in a folder set aside, whatever it is called, and still finds every other", async () => {
     const { root } = await library();
     const named = (id: string) => manifest("9.0.0").replace(`"${ID}"`, `"${id}"`);

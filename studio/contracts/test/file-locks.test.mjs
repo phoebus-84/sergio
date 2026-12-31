@@ -16,6 +16,10 @@ import { MOVES_FILE } from "../src/library-moves.mjs";
 import { isNameHeld, withLibraryLocks, withNameHeld } from "../src/file-locks.mjs";
 import { readLock, reclaimLock, releaseLock, renewLock, takeLock } from "../src/lock-file.mjs";
 import { parseJournal } from "../src/journal.mjs";
+import { decidesBy } from "../src/who-decides.mjs";
+
+// Nothing here is of who decides (ADR-0136), whose judge is the runtime's.
+decidesBy(() => null);
 
 const UNIT = { channel: "lessons", series: "physics", episode: "tides" };
 const HISTORY = new URL("../src/file-history.mjs", import.meta.url).href;

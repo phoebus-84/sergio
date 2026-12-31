@@ -48,7 +48,7 @@ const APART: Record<string, readonly [string, string]> = {
   "agent/src/vector-animation.ts": ["in a run's staging", "rm×3 writeFile"],
   "contracts/src/cache-mark.mjs": ["what is kept of an episode's renders, emptied once, and the engine's mark that it was", "rename rm×2 rmdir×2 writeFile"],
   "contracts/src/disk.mjs": ["the wrapper the history function asks the disk by: what is called by it is counted where it is", "fs[…]×2"],
-  "contracts/src/file-history.mjs": ["the history function", "copyFile×4 link×2 rename×9 renameSync×2 rm×15 rmdir symlink×2 writeFile×2"],
+  "contracts/src/file-history.mjs": ["the history function", "copyFile×4 link×2 linkSync rename×8 renameSync×6 rm×15 rmdir symlink×2 symlinkSync writeFile×2"],
   "contracts/src/file-place.mjs": ["the probe of whether a disk folds case, removed as it is made", "….writeFile"],
   "contracts/src/file-revisions.mjs": ["the history function's store", "copyFile×2 rename×3 rm×5 writeFile×4"],
   "contracts/src/file-revisions-now.mjs": ["the same store, for what is written in one go", "copyFileSync renameSync rmSync writeFileSync"],

@@ -11,7 +11,8 @@ import path from "node:path";
 import { parseJournal } from "../src/journal.mjs";
 import { recoveredFiles } from "../src/recovered.mjs";
 import { OutputRefused, cacheOutput, orRescue, placeOutputs, rescueOutputs, stagedFiles, whereUnitIs, withStaging } from "../src/unit-outputs.mjs";
-import { deleteFile, revisionOf, writeFiles } from "../src/file-history.mjs";
+import { deleteFile, moveFile, restoreFile, revisionOf, writeFiles } from "../src/file-history.mjs";
+import { decidesBy } from "../src/who-decides.mjs";
 import { withFileLocks } from "../src/file-locks.mjs";
 
 async function library(t) {
@@ -712,4 +713,31 @@ test("a file is taken away only at the revision it was read at, when one is give
   await remove(revisionOf("another's"));
   assert.equal(existsSync(path.join(dir, "pin.json")), false);
   await assert.rejects(remove(revisionOf("another's")), (error) => error.code === "OUTPUT_STALE");
+});
+
+test("what says who decides is taken away, moved and put back for the agent only where the judge lets it, whoever asks for it (ADR-0136)", async (t) => {
+  const { root, dir } = await library(t);
+  const [declares, aside] = ["pipeline.yaml", "was.yaml"].map((name) => path.join(dir, name));
+  t.after(() => decidesBy(undefined));
+  let less = null;
+  const asked = [];
+  decidesBy((_root, _key, change) => { asked.push(change); return less; });
+  const history = { root, unit: { channel: "lessons", series: "physics", episode: "tides" }, origin: "agent" };
+  const person = { ...history, origin: "human" };
+  assert.equal((await writeFiles(person, [{ path: "pipeline.yaml", content: Buffer.from("pipeline: one\n") }])).outcome, "written");
+  const { files: [{ previous }] } = await writeFiles(person, [{ path: "pipeline.yaml", content: Buffer.from("pipeline: two\n") }]);
+  assert.deepEqual(asked, [], "a person is not judged");
+  less = { unit: "lessons/physics/tides", why: "it runs less" };
+  const refused = (error) => /it runs less \(ADR-0136\)/.test(`${error.message} ${error.cause?.message ?? ""}`);
+  await assert.rejects(placeOutputs(dir, [], undefined, { remove: ["pipeline.yaml"] }), refused);
+  await assert.rejects(deleteFile(history, { path: "pipeline.yaml" }), refused);
+  await assert.rejects(moveFile(history, { from: "pipeline.yaml", to: "was.yaml" }), refused);
+  await assert.rejects(restoreFile(history, { path: "pipeline.yaml", id: previous.id }), refused);
+  assert.equal(await readFile(declares, "utf-8"), "pipeline: two\n");
+  assert.equal(existsSync(aside), false);
+  assert.deepEqual(asked.at(-1).writes, [{ real: declares, content: "pipeline: one\n" }]);
+  less = null;
+  assert.equal((await restoreFile(history, { path: "pipeline.yaml", id: previous.id })).outcome, "restored");
+  await placeOutputs(dir, [], undefined, { remove: ["pipeline.yaml"] });
+  assert.equal(existsSync(declares), false);
 });

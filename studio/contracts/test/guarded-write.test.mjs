@@ -8,6 +8,10 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { DoorRefused, askedThrough, atTheDoors } from "../src/doors.mjs";
 import { moveFolder, placeAsked, putCopy, putFile, putFiles, putMade, takeAway, takeFolder } from "../src/guarded-write.mjs";
+import { decidesBy } from "../src/who-decides.mjs";
+
+// Nothing here is of who decides (ADR-0136), whose judge is the runtime's.
+decidesBy(() => null);
 
 /** A channel whose settings are kept in `kept/`, and an episode of it whose journal is. */
 function library(t) {

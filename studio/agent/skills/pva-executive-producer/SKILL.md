@@ -119,7 +119,8 @@ commands become available through the agent.
 - `pva_list_models { role, channel, series, episode }` — **Which model does a kind of work
   here, and why.** A tool asks for a kind of work (`still-from-prompt`, `speech-from-text`,
   `clip-from-first-frame`…), and who does it is written down: in the unit's `pipeline.yaml`
-  under `models`, in its pipeline, or as the studio's default. So leave `provider`, `model`
+  under `models` (yours to write; the keys beside it that say who decides are not always, see
+  `film-producer`), in its pipeline, or as the studio's default. So leave `provider`, `model`
   and `engine` out of a call unless the person names one for it: naming one goes over what
   they chose. When a tool refuses the choice, say why and what would do, and let them
   choose; never name another yourself to get past it. The clip tools are each one model's
@@ -325,7 +326,9 @@ work on a film's units that way.
 
 How much a person decides is declared per level in `pipeline.yaml` (`pipeline:`,
 `scenes:`, `shots:`): from every step (`film-shot-directed`) to only the final review
-(`film-project-auto` with `film-scene-auto` and `film-shot-auto`). A stage a person
+(`film-project-auto` with `film-scene-auto` and `film-shot-auto`). Set it from what the
+person asked before you start; on work under way you may only have them asked more, and
+to ask them less you propose it and they change it in the studio. A stage a person
 decides is also theirs to take: your claim of it is refused until they take it for you,
 and then answered with their claim; the order is in `film-producer`. The skills are
 `film-producer` (start here), `film-development`, `film-breakdown`, `footage-ingest`,

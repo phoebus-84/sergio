@@ -68,6 +68,7 @@ import { CUT_RECORD_PATH } from "@studio/film";
 import { budgetInSettings } from "@studio/runtime";
 import { budgetChange, textHeld } from "@studio/contracts/src/budget-said.mjs";
 import { readBudget } from "@studio/contracts/src/budget.mjs";
+import { isReadForIt, whoDecidesChange } from "@studio/contracts/src/who-decides.mjs";
 import { carryMoved, carryTouched, saysSpend } from "@studio/contracts/src/older-spend.mjs";
 import { originOf } from "./edits.js";
 import { refuse } from "../errors/index.js";
@@ -341,6 +342,8 @@ export async function refusedToAgent(
     const message = refusedByName(root, change, named) ?? refusedByLink(await (looks.library ??= guardedNames(root)), change, named);
     if (message) return { path: named, message };
   }
+  const decides = whoDecidesRefused(await (looks.library ??= guardedNames(root)), root, changes);
+  if (decides) return decides;
   for (const change of changes) {
     const kept = carried(await (looks.library ??= guardedNames(root)), [entryAt(change.absolute), realPathOfSync(path.resolve(change.absolute))], namedIn(root, change), { brings: !change.folder && change.after !== null && saysSpend(textOf(change)!) });
     if (kept) return kept;
@@ -399,6 +402,9 @@ export async function refusedMove(
     const why = budgetChange(named(from), textAt(before, place), textAt(after, place));
     if (why !== null) return { path: named(from), message: why };
   }
+  // Who decides in a film's units, as they would be read after it (ADR-0136).
+  const decides = whoDecidesChange(before, named(from), { op: { taken: entryAt(from), put: to === null ? null : entryAt(to) } });
+  if (decides !== null) return { path: named(from), message: decides };
   const held = await refusedByBudget(before, after, to === null);
   if (held !== null) return { path: named(from), message: `${named(from)} ${held}` };
   return carried(before, [entryAt(from), ...(to === null ? [] : [entryAt(to)])], named(from), { brings: to !== null, ...(to === null ? {} : { moved: entryAt(from) }) });
@@ -463,6 +469,23 @@ function carried(names: GuardedLibrary, places: readonly string[], named: string
   } catch (error) {
     return { path: named, message: `${named} was not changed: ${(error as Error).message}` };
   }
+}
+
+/** The changes of a request, judged together by who decides after them (ADR-0136); each as it is where its links lead. */
+function whoDecidesRefused(look: GuardedLibrary, root: string, changes: readonly FileChange[]): OperatorRefusal | null {
+  const [first] = changes;
+  if (!first) return null;
+  const writes = changes.flatMap((change) => {
+    const real = realPathOfSync(path.resolve(change.absolute));
+    const judged = isReadForIt(real);
+    // A folder says nothing, but by a declaration's name or a manifest's, where none can then be read.
+    if (change.folder) return judged ? [{ real, content: undefined }] : [];
+    // A kept text is read only for a file that is judged by it.
+    return [{ real, content: typeof change.after === "function" && !judged ? undefined : textOf(change) }];
+  });
+  const named = namedIn(root, changes.find((change) => isReadForIt(realPathOfSync(path.resolve(change.absolute)))) ?? first);
+  const message = whoDecidesChange(look, named, { writes });
+  return message === null ? null : { path: named, message };
 }
 
 /** The refusal, as the file routes send it: 403 `operator` (level-files.schema.json: FileRefusal). */

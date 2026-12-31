@@ -9,6 +9,10 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { askedThrough } from "@studio/contracts/src/doors.mjs";
 import { applyStyle } from "../src/index.js";
+import { decidesBy } from "@studio/contracts/src/who-decides.mjs";
+
+// Nothing here is of who decides in a film (ADR-0136), whose judge is the runtime's.
+decidesBy(() => null);
 
 let root: string;
 beforeEach(() => {

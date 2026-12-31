@@ -7,7 +7,7 @@
 
 import { accessSync, appendFileSync, constants, existsSync, lstatSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import * as path from "node:path";
-import { NONE, TOLD, countOf, folderOf, goOn, movesFile, uncounted } from "./library-moves.mjs";
+import { NONE, TOLD, countOf, folderOf, goOn, isAlone, movesFile, OVERTAKEN, uncounted } from "./library-moves.mjs";
 
 /** The count of the library at `root` (its real path) as it is now, to be compared with itself. */
 export function movesOf(root) {
@@ -50,11 +50,13 @@ function tell(root) {
 /**
  * Move, take away or link something of the library at `root` by `work`, at
  * once, and tell of it. `moved` is handed the count to go on by, for whoever
- * had read `before`, whether or not `work` throws.
+ * had read `before`, whether or not `work` throws. `judged`: `work` is done
+ * only where nothing else was told of since `before`, else OVERTAKEN is answered.
  */
-export function movedAt(root, before, work, moved) {
+export function movedAt(root, before, work, moved, { judged = false } = {}) {
   const from = movesOf(root);
   tell(root);
+  if (judged && !isAlone(before, movesOf(root))) return OVERTAKEN;
   try {
     return work();
   } finally {

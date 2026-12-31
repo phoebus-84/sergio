@@ -44,10 +44,11 @@ import { lineOf, shown, unseenAway } from "./channel-files.js";
 import { checkMedia, initChannelRepo, localTracked, MEDIA_LOCK, untrackLocal, writeMediaLock } from "./channel-repo.js";
 import { verifySeriesReference } from "@studio/contracts/src/series-references.mjs";
 import { channelPath, seriesPath } from "@studio/contracts/src/layout.mjs";
-import { createRequire } from "node:module";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pipelineOf, PipelineDeclarationError } from "./pipeline/declared.js";
+import { enginesPipelines } from "./pipeline/builtin.js";
+import { whyNotNamed } from "./pipeline/who-decides.js";
 import type { RerunMode } from "./rerun/index.js";
 import { err, ok } from "./result.js";
 import type { Result } from "./result.js";
@@ -138,7 +139,7 @@ function makeSnapshotStore(libraryRoot: string): FileSystemSnapshotStore {
 function makeLoader(args: string[] = [], unit?: { channel: string; series: string; episode: string }): PipelineLoader {
   const libraryRoot = libraryFrom(args);
   if (libraryRoot) {
-    return createDefaultLoader(libraryRoot, builtinPipelines(), unit) as unknown as PipelineLoader;
+    return createDefaultLoader(libraryRoot, enginesPipelines(), unit) as unknown as PipelineLoader;
   }
   return new InMemoryPipelineLoader() as unknown as PipelineLoader;
 }
@@ -369,7 +370,7 @@ async function cmdStatus(ctx: CliContext, args: string[]): Promise<number> {
     return EX_RUNTIME;
   }
   const operatorKey = credential.operatorKey;
-  const pipeline = pipelineFor(ctx, args, parsed, pipelineName);
+  const pipeline = pipelineFor(ctx, args, parsed, pipelineName, { reads: true });
   if (typeof pipeline === "number") return pipeline;
   // Only status and a decision read a series episode's stages from its files: the bridge loads the composer, which nothing else here needs.
   const unloaded = await loadStageEvidence();
@@ -638,7 +639,7 @@ async function cmdValidate(ctx: CliContext, args: string[]): Promise<number> {
     try {
       resolveSettings({ channel: emptyLayer(), series: emptyLayer(), episode: emptyLayer() });
       const loader = makeLoader(args, parsed);
-      const pipelineId = pipelineFor(ctx, args, parsed, extractPipeline(args).pipeline);
+      const pipelineId = pipelineFor(ctx, args, parsed, extractPipeline(args).pipeline, { reads: true });
       if (typeof pipelineId === "number") return pipelineId;
       const pipeline = await resolvePipeline(loader, pipelineId);
       const warnings = await misplaced();
@@ -901,7 +902,7 @@ async function cmdPairing(ctx: CliContext, args: string[]): Promise<number> {
     emit(ctx, { error: `there is no pairing ${id} in this library: vpr pairing list says which there are` });
     return EX_RUNTIME;
   }
-  const pipelines = builtinPipelines();
+  const pipelines = enginesPipelines();
   if (!pipelines) {
     emit(ctx, { error: "Sergio's own pipelines are not there, beside which its list is" });
     return EX_RUNTIME;
@@ -1480,7 +1481,7 @@ async function cmdTakes(ctx: CliContext, args: string[]): Promise<number> {
     emit(ctx, { error: ttl.error });
     return EX_USAGE;
   }
-  const pipeline = pipelineFor(ctx, args, parsed, pipelineName);
+  const pipeline = pipelineFor(ctx, args, parsed, pipelineName, { reads: true });
   if (typeof pipeline === "number") return pipeline;
   const service = makeService(args, ttl.value, operatorKey);
   const takes = await service.takes(parsed, pipeline);
@@ -1614,21 +1615,39 @@ function cliOperatorKey(ctx: CliContext): string | null | number {
   }
 }
 
+/** Whose this command is; a key that cannot be used says nobody's, and the command says why where it needs one. */
+function principalHere(): Principal {
+  try {
+    return resolveCliCredential().principal;
+  } catch {
+    return "agent";
+  }
+}
+
 /**
  * The pipeline a command runs on an episode (avg-sxk): `--pipeline`, else
  * the one the library declares (`pipeline.yaml` in the episode, series or
  * channel — the files the gateway reads, though the gateway passes over one
  * it can't read), else the default of what the unit is. A declaration that can't be read
  * is an error here, never the default: the default would run another
- * pipeline's stages on the episode.
+ * pipeline's stages on the episode. `reads`, for a command that changes nothing:
+ * one is then read by any pipeline, whoever asks.
  */
 function pipelineFor(
   ctx: CliContext,
   args: string[],
   ref: { channel: string; series: string; episode: string },
   explicit: string | undefined,
+  { reads = false } = {},
 ): string | number {
-  if (explicit) return explicit;
+  if (explicit) {
+    // The agent does something by another pipeline than the unit's own only where that asks a person as much (ADR-0136).
+    if (reads || principalHere() === "operator") return explicit;
+    const why = whyNotNamed(libraryFrom(args) || ".", ref, explicit);
+    if (why === null) return explicit;
+    emit(ctx, { error: why, code: "operator" });
+    return EX_RUNTIME;
+  }
   try {
     // An episode's default is one pipeline; each level of a film has its own (ADR-0050).
     return pipelineOf(libraryFrom(args) || ".", ref);
@@ -1637,23 +1656,6 @@ function pipelineFor(
     // Before the service is asked anything: a command stopped here wrote nothing.
     emit(ctx, { error: e.message, code: e.code });
     return EX_RUNTIME;
-  }
-}
-
-/**
- * Where the built-in pipeline manifests live: `AVG_BUILTIN_PIPELINES` when
- * the operator sets it, else `@studio/pipelines`' directory, resolved through
- * the package as the gateway resolves it (ADR-0026). The CLI is a
- * composition root, like the gateway; the runtime library itself still takes
- * the path as a parameter (`createDefaultLoader`).
- */
-function builtinPipelines(): string | undefined {
-  if (process.env.AVG_BUILTIN_PIPELINES) return process.env.AVG_BUILTIN_PIPELINES;
-  try {
-    const manifest = createRequire(import.meta.url).resolve("@studio/pipelines/package.json");
-    return manifest.replace(/package\.json$/, "pipelines");
-  } catch {
-    return undefined;
   }
 }
 
@@ -1750,7 +1752,7 @@ function makeService(args: string[], leaseTtlMs: number, operatorKey: string | n
     // gateway's production.ts: an empty string is not nullish, so it does not
     // trigger `createDefaultLoader`'s `??` fallback — the operator's escape
     // hatch would be dead exactly when it is reached for.
-    builtinPipelines: builtinPipelines(),
+    builtinPipelines: enginesPipelines(),
     // The journal's spend ledger (avg-91o), the same guard the gateway
     // composes: a stage that declares a paid capability is refused once the
     // episode's budget is used up. It reserves nothing — the paid call does.
@@ -1782,7 +1784,7 @@ function makeService(args: string[], leaseTtlMs: number, operatorKey: string | n
 function serviceLoader(args: string[], unit: { channel: string; series: string; episode: string }): PipelineLoader {
   return createDefaultLoader(
     libraryFrom(args) || ".",
-    builtinPipelines(),
+    enginesPipelines(),
     unit,
   ) as unknown as PipelineLoader;
 }
