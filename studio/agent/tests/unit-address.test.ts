@@ -303,7 +303,7 @@ describe("a unit named to a tool", () => {
 
   it("is refused by a tool that runs in a process of its own exactly as by one that runs in the gateway's", async () => {
     const apart = [...host.tools.values()].filter((tool) => tool.apart).map(({ name }) => name).sort();
-    expect(apart).toEqual(["pva_music_render", "pva_render_graphics", "pva_stitch_video_clips", "pva_synthesize_sound"]);
+    expect(apart).toEqual(["pva_music_render", "pva_release_model", "pva_render_graphics", "pva_stitch_video_clips", "pva_synthesize_sound"]);
     const GIVEN: Record<string, object> = { pva_render_graphics: { contentKind: "overlay", text: "t" }, pva_music_render: { path: "music/a.strudel", cycles: 1 } };
     const before = beside();
     const answers = async (here: boolean) => {

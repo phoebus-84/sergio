@@ -1225,7 +1225,7 @@ before the rig is released. A rig gets its motion three ways: stock clips
 asked for with it (`pva_stock_clips` lists them), a clip carried from
 another skeleton (`pva_retarget_clip`, local), and a person's motion made
 from a sentence (`pva_generate_motion`, Hunyuan Motion through fal, paid per
-motion). `pva_release_model` makes the rig the character's in one step: it
+motion). `pva_release_model`, which a person runs too, makes the rig the character's in one step: it
 stands the figure in its file (facing +z, feet on the ground, at the height
 given), copies it with its clips, sheets and records into the character's
 folder, and records the release. `pva_rig_shot` then films a role of the

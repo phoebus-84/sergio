@@ -14,6 +14,8 @@ import { fileURLToPath } from "node:url";
 import { filmGrabFetch } from "@av/reference-stills/testing";
 import { createFilm, createScene, createShot, ingestFootage } from "@studio/film";
 import { decideSpec, specEpisode } from "@studio/episode/testing";
+import { createCharacter } from "@studio/cast";
+import { BIPED, rigGlb } from "../../agent/tests/fixtures/rig-glb.js";
 import { validateMeaningAnswer } from "@studio/contracts/src/media-meaning.mjs";
 import { validateCostEstimate } from "@studio/contracts/src/cost-estimate.mjs";
 import { validateImageProvenance } from "@studio/contracts/src/image-provenance.mjs";
@@ -242,7 +244,7 @@ describe("a sound a person makes", () => {
     const { tools } = (await gateway.app.inject({ method: "GET", url: "/api/tools", headers: operator })).json() as { tools: { name: string; kind: string }[] };
     const kinds = Object.fromEntries(tools.map(({ name, kind }) => [name, kind]));
     expect(kinds).toMatchObject({ pva_synthesize_sound: "sound", pva_stitch_video_clips: "video", pva_render_graphics: "image" });
-    for (const name of ["pva_render_terminal", "pva_blender_create_scene", "pva_release_model"]) expect(kinds).not.toHaveProperty(name);
+    for (const name of ["pva_render_terminal", "pva_blender_create_scene"]) expect(kinds).not.toHaveProperty(name);
   });
 
   it.each([["an episode", EPISODE], ["a film", FILM]])("is made in a process of its own, and is in the unit and its history: %s", async (_what, unit) => {
@@ -358,6 +360,39 @@ describe.skipIf(!readsGraphs)("a sound a person edits", () => {
   }, 60_000);
 });
 
+describe("a rig of an episode, published by a person as a form of a character", () => {
+  it("is refused another owner's character and a rig never posed, and is one release however often it is asked for", async () => {
+    const models = join(episode, "assets/models");
+    mkdirSync(models, { recursive: true });
+    const rig = rigGlb(BIPED);
+    writeFileSync(join(models, "guide.glb"), rig);
+    createCharacter(library, ["kitchen"], { id: "guide", name: "The Guide" });
+    createCharacter(library, ["tide"], { id: "guide", name: "The film's" });
+    const release = { modelPath: "assets/models/guide.glb", character: "guide" };
+    const publish = () => finished(EPISODE, "pva_release_model", release);
+    const record = (of: string) => readFileSync(join(library, of, "characters/guide/character.yaml"), "utf-8");
+    const before = [record("kitchen"), record("tide")];
+
+    for (const character of ["tide/guide", "kitchen/guide"]) {
+      const { status, body } = await run(EPISODE, "pva_release_model", { ...release, character });
+      expect([status, body.error, body.details.problems[0].path]).toEqual([400, "BAD_PARAMS", "$.character"]);
+    }
+    const unposed = await publish();
+    expect([unposed.state, JSON.stringify(unposed)]).toEqual(["failed", expect.stringContaining("the rig was never posed")]);
+    expect([record("kitchen"), record("tide")]).toEqual(before);
+
+    writeFileSync(join(models, "guide.poses.png"), PNG);
+    writeFileSync(join(models, "guide.sheet.json"), JSON.stringify({ version: 1, rigFile: "guide.glb", rigSha256: createHash("sha256").update(rig).digest("hex"), rig: { edges: 45000, skeleton: "biped" }, poses: { sheet: "guide.poses.png", list: [] }, clips: [] }));
+    const first = await publish();
+    expect(first.state, JSON.stringify(first)).toBe("completed");
+    const again = await publish();
+    expect([again.state, JSON.stringify(again)]).toEqual(["completed", expect.stringContaining("nothing was released again")]);
+    const { characters } = (await gateway.app.inject({ url: "/api/channels/kitchen/characters", headers: operator })).json();
+    expect(characters[0].forms).toMatchObject([{ id: "rig", medium: "rig-3d", current: "v1", releases: [{ id: "v1", state: "there" }] }]);
+    expect(record("tide")).toBe(before[1]);
+  }, 120_000);
+});
+
 describe("what a call would cost, asked first", () => {
   const ask = (params: Record<string, unknown>, unit = EPISODE) => run(unit, "pva_estimate_cost", params);
 
@@ -424,7 +459,7 @@ describe("what a call would cost, asked first", () => {
       [{ tool: "pva_generate_image", params: { episode: "ep-two" } }, "UNIT_MISMATCH", "$.params.episode"],
       [{ tool: "pva_generate_images", params: { images: [{ episode: "ep-two" }] } }, "UNIT_MISMATCH", "$.params.images[0].episode"],
       [{ tool: "pva_generate_image", params: { modle: "x" } }, "BAD_PARAMS", "$.params.modle"],
-      [{ tool: "pva_release_model" }, "BAD_PARAMS", "$.tool"],
+      [{ tool: "pva_blender_create_scene" }, "BAD_PARAMS", "$.tool"],
       [{ tool: "pva_run_pipeline" }, "BAD_PARAMS", "$.tool"],
       [{ tool: "pva_nowhere" }, "BAD_PARAMS", "$.tool"],
       [{ tool: "pva_estimate_cost", params: { tool: "pva_generate_image" } }, "BAD_PARAMS", "$.tool"],

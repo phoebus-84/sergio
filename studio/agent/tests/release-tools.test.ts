@@ -9,7 +9,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import fs from "node:fs";
+import { spawnSync } from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
 import { castRole, checkCharacter, createCharacter, readCharacter, resolveCast, updateCharacter } from "@studio/cast";
@@ -191,6 +195,115 @@ describe("pva_release_model", () => {
     expect(readReleasedForm(join(character(), "forms", "rig", "v2"))!.stand.move).toEqual([0, 0.5, 0]);
     await expect(release({ release: "v2" })).rejects.toThrow('the release "v2" of guide\'s form "rig" is already there: a release is never edited');
     await expect(release({ release: "Second One" })).rejects.toThrow("must be lowercase letters, digits and single hyphens");
+  });
+
+  it("asked for again as it was makes no other release, and makes one where anything asked is other than it is", async () => {
+    await release({ note: "the first", licence: { id: "CC0-1.0" } });
+    const manifest = () => readFileSync(join(character(), "character.yaml"), "utf-8");
+    const before = [manifest(), listed(character())];
+    for (const params of [{}, { note: "the first" }, { licence: { id: "CC0-1.0" }, clips: ["wave", "walking"] }]) {
+      const again = await release(params);
+      expect(again.content[0]!.text).toBe('The Guide (sample-channel/guide): "rig" v1 is this already, file by file: nothing was released again');
+      expect(again.details).toMatchObject({ release: { id: "v1" }, form: { entry: "rig.glb" } });
+    }
+    expect([manifest(), listed(character())]).toEqual(before);
+    const ids = () => readCharacter(root, [REF.channel], "guide").manifest!.forms![0]!.releases!.map(({ id }) => id);
+    await release({ note: "another" });
+    await release({ height: 1.3 });
+    await release({ release: "by-name", height: 1.3 });
+    expect(ids()).toEqual(["v1", "v2", "v3", "by-name"]);
+    // It is the newest that is compared, whichever is current; and one whose folder is gone is no release to answer with.
+    updateCharacter(root, [REF.channel], "guide", { form: { id: "rig", current: "v1" } });
+    expect((await release({ height: 1.3 })).content[0]!.text).toContain("It is not the form's current release");
+    rmSync(join(character(), "forms/rig/by-name"), { recursive: true });
+    await release({ height: 1.3 });
+    expect(ids()).toEqual(["v1", "v2", "v3", "by-name", "v4"]);
+    // Nor is one whose files are not what was released.
+    writeFileSync(join(character(), "forms/rig/v4/clips/wave.glb"), "another");
+    await release({ height: 1.3 });
+    expect(ids()).toEqual(["v1", "v2", "v3", "by-name", "v4", "v5"]);
+  });
+
+  it("a face asked for again as it was makes no other release", async () => {
+    pose(RIG, ["walking"]);
+    await release();
+    const face = faceOf(readFileSync(join(character(), "forms/rig/v1/rig.glb")));
+    const give = () => tool.execute("call", { ...REF, character: "guide", face });
+    expect((await give()).content[0]!.text).toContain('"rig" v2 released from v1 with a face');
+    expect((await give()).content[0]!.text).toContain('"rig" v2 is this already');
+    expect(existsSync(join(character(), "forms/rig/v3"))).toBe(false);
+  });
+
+  it("asked for twice at once is one, and the other is told so in plain words", async () => {
+    const both = await Promise.allSettled([release({ note: "one" }), release({ note: "two" })]);
+    const [lost] = both.filter((each) => each.status === "rejected") as PromiseRejectedResult[];
+    expect(both.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
+    expect(String(lost!.reason.message)).toBe("the release v1 is already there: another was made meanwhile. Ask again to take the next one");
+    expect(readCharacter(root, [REF.channel], "guide").manifest!.forms![0]!.releases).toHaveLength(1);
+    expect(checkCharacter(root, [REF.channel], "guide").filter(({ severity }) => severity === "error")).toEqual([]);
+  });
+
+  it("on another disk than its level's, mounted there or by a link, is refused, with why, and nothing of it is left", async () => {
+    const before = [readFileSync(join(character(), "character.yaml"), "utf-8"), listed(character())];
+    const { renameSync } = fs;
+    fs.renameSync = (from, to) => {
+      if (String(to).endsWith(join("rig", "v1"))) throw Object.assign(new Error(`EXDEV: cross-device link not permitted, rename '${String(from)}' -> '${String(to)}'`), { code: "EXDEV" });
+      renameSync(from, to);
+    };
+    syncBuiltinESMExports();
+    const failed = await release().catch((error: Error) => error).finally(() => { fs.renameSync = renameSync; syncBuiltinESMExports(); });
+    expect((failed as Error).message).toMatch(/on another disk than the rest of its level.*nothing was released/);
+    expect((failed as Error).message).not.toContain(root);
+    expect([readFileSync(join(character(), "character.yaml"), "utf-8"), listed(character())]).toEqual(before);
+
+    const elsewhere = mkdtempSync(join(tmpdir(), "pva-elsewhere-"));
+    fs.cpSync(join(root, REF.channel, "characters"), join(elsewhere, "characters"), { recursive: true });
+    rmSync(join(root, REF.channel, "characters"), { recursive: true });
+    symlinkSync(join(elsewhere, "characters"), join(root, REF.channel, "characters"));
+    try {
+      await expect(release()).rejects.toThrow("through a symbolic link");
+      expect(listed(character())).toEqual(before[1]);
+    } finally {
+      rmSync(elsewhere, { recursive: true });
+    }
+  });
+
+  it.each(["making", "placing", "placed"])("killed as it is %s, a rig's or a face's: no release that a role can have, and the next is whole", { timeout: 60_000 }, async (when) => {
+    const killed = (params: object) => spawnSync(process.execPath, ["--import", "tsx", fileURLToPath(new URL("./release-killed.worker.ts", import.meta.url)), root, when, JSON.stringify({ ...REF, character: "guide", ...params })], { stdio: "inherit" }).signal;
+    /** What a killed process held lapses by itself after 30 seconds: nothing here waits for a clock. */
+    const lapse = () => {
+      for (const name of readdirSync(root, { recursive: true }) as string[]) {
+        const file = join(root, name);
+        if (name.endsWith(".lock")) writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf-8")), expiresAt: new Date(0).toISOString() }));
+      }
+    };
+    const said = () => readCharacter(root, [REF.channel], "guide").manifest!.forms ?? [];
+    const errors = () => checkCharacter(root, [REF.channel], "guide").filter(({ severity }) => severity === "error");
+    const ids = () => said()[0]!.releases!.map(({ id }) => id);
+    pose(RIG, ["walking"]);
+
+    expect(killed({ modelPath: "assets/models/guide.glb" })).toBe("SIGKILL");
+    expect([said(), errors()]).toEqual([[], []]);
+    lapse();
+    await release();
+    // The folder of one killed right after it had its place is on no record, and its number is passed over.
+    const first = when === "placed" ? "v2" : "v1";
+    expect([ids(), errors()]).toEqual([[first], []]);
+
+    const face = faceOf(readFileSync(join(character(), "forms/rig", first, "rig.glb")));
+    const before = readFileSync(join(character(), "character.yaml"), "utf-8");
+    expect(killed({ face })).toBe("SIGKILL");
+    expect([readFileSync(join(character(), "character.yaml"), "utf-8"), errors()]).toEqual([before, []]);
+    lapse();
+    await tool.execute("call", { ...REF, character: "guide", face });
+    expect([ids(), errors()]).toEqual([[first, when === "placed" ? "v4" : "v2"], []]);
+    expect(existsSync(join(root, REF.channel, ".making"))).toBe(false);
+  });
+
+  it("stopped before it has its place, leaves neither the folder nor the record, nor what it was made in", async () => {
+    const before = readFileSync(join(character(), "character.yaml"), "utf-8");
+    await expect(tool.execute("call", { ...REF, modelPath: "assets/models/guide.glb", character: "guide" }, AbortSignal.abort(new Error("stopped")))).rejects.toThrow("stopped");
+    expect([existsSync(join(character(), "forms")), readFileSync(join(character(), "character.yaml"), "utf-8"), existsSync(join(root, REF.channel, ".making"))]).toEqual([false, before, false]);
   });
 
   it("says when its sheet showed poses that pulled the surface, and that no licence was stated", async () => {

@@ -122,6 +122,26 @@ async function during(s: Studio, unit: Ref, work: () => Promise<unknown>) {
   };
 }
 
+/** A rig of the unit in `dir`, with the sheet pva_rig_sheet leaves beside it. */
+function posedRig(dir: string): void {
+  const models = join(dir, "assets/models");
+  mkdirSync(models, { recursive: true });
+  const rig = rigGlb(BIPED);
+  writeFileSync(join(models, "guide.glb"), rig);
+  writeFileSync(join(models, "guide.poses.png"), "poses");
+  writeFileSync(join(models, "guide.sheet.json"), JSON.stringify({ version: 1, rigSha256: createHash("sha256").update(rig).digest("hex"), rig: { edges: 9, skeleton: "biped" }, poses: { sheet: "guide.poses.png", list: [] }, clips: [] }));
+}
+
+/** A face of the unit in `dir`, as pva_make_face leaves one made on `rig`. */
+function madeFace(dir: string, rig: Buffer): string {
+  const at = join(dir, "artifacts/face/guide");
+  mkdirSync(at, { recursive: true });
+  for (const file of ["base.png", "masks.png", "landmark.png", "sheet.png"]) writeFileSync(join(at, file), file);
+  writeFileSync(join(at, "face.json"), "{}");
+  writeFileSync(join(at, "sheet.json"), JSON.stringify({ found: "painted", rigSha256: createHash("sha256").update(rig).digest("hex"), mouths: ["A"], expressions: ["neutral"] }));
+  return "artifacts/face/guide";
+}
+
 interface Case {
   unit: Ref;
   /** Done before the turn. */
@@ -315,12 +335,7 @@ describe("a route that writes a unit's files, asked while the agent's turn is op
   it.each(["agent", "person"] as const)("pva_release_model in the film, by the %s: said once, as one step of who asked, and nothing of what it was made in", { timeout: 120_000 }, async (who) => {
     const s = await studio();
     createCharacter(s.root, ["tide"], { id: "guide", name: "Guide" });
-    const models = join(s.film, "assets/models");
-    mkdirSync(models, { recursive: true });
-    const rig = rigGlb(BIPED);
-    writeFileSync(join(models, "guide.glb"), rig);
-    writeFileSync(join(models, "guide.poses.png"), "poses");
-    writeFileSync(join(models, "guide.sheet.json"), JSON.stringify({ version: 1, rigSha256: createHash("sha256").update(rig).digest("hex"), rig: { edges: 9, skeleton: "biped" }, poses: { sheet: "guide.poses.png", list: [] }, clips: [] }));
+    posedRig(s.film);
     vi.stubEnv("AVG_LIBRARY_ROOT", s.root);
     const tools = new Map<string, { execute: (...args: unknown[]) => Promise<unknown> }>();
     registerReleaseTools(stepPerCall({ registerTool: (tool: { name: string }) => tools.set(tool.name, tool as never) }, () => s.root) as never);
@@ -331,14 +346,35 @@ describe("a route that writes a unit's files, asked while the agent's turn is op
       const { changed } = await during(s, FILM, () => withRunContext(context, async () => {
         await tools.get("pva_release_model")!.execute("1", { ...FILM, modelPath: "assets/models/guide.glb", character: "guide" }, undefined);
         await tools.get("pva_update_character")!.execute("2", { owner: "tide", id: "guide", summary: "Who shows the way" }, undefined);
+        // And a face on the rig that was released.
+        const made = readFileSync(join(s.film, "characters/guide/forms/rig/v1/rig.glb"));
+        await tools.get("pva_release_model")!.execute("3", { ...FILM, character: "guide", face: madeFace(s.film, made) }, undefined);
       }));
       const lines = readFileSync(join(s.film, "journal/events.jsonl"), "utf-8").trim().split("\n").map((line) => JSON.parse(line)).filter(({ type, data }) => type === "file-changed" && data.path.startsWith("characters/"));
       expect(new Set(lines.map(({ correlationId, actor, data }) => `${correlationId} ${actor} ${data.origin}`))).toEqual(new Set([`${step} ${context.actor} ${context.origin}`]));
-      // The record is written by each of the two; every other file is said once.
-      expect(lines.map(({ data }) => data.path).sort()).toEqual([...changed, "characters/guide/character.yaml"].sort());
+      // The record is written by each of the three; every other file is said once.
+      expect(changed.some((path) => path.startsWith("characters/guide/forms/rig/v2/face/"))).toBe(true);
+      expect(lines.map(({ data }) => data.path).sort()).toEqual([...changed.filter((path) => path.startsWith("characters/")), "characters/guide/character.yaml", "characters/guide/character.yaml"].sort());
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  it("POST …/tool-runs of pva_release_model on the film: a person's, run in a process of its own, is said once as theirs", { timeout: 120_000 }, async () => {
+    const s = await studio();
+    createCharacter(s.root, ["tide"], { id: "guide", name: "Guide" });
+    posedRig(s.film);
+    let run = "";
+    const { changed, agents, unknown } = await during(s, FILM, async () => {
+      const over = new Promise<{ type: string; data: Record<string, unknown> }>((resolve) => s.gateway.events.bus.subscribe({ close: () => {}, isAlive: () => true, send: (event) => { if (/^tool-run\.(completed|failed)$/.test(event.type)) resolve(event as never); } }));
+      run = (await s.ask("person", "POST", "/api/channels/tide/series/_/episodes/_/tool-runs", { tool: "pva_release_model", params: { modelPath: "assets/models/guide.glb", character: "guide" } })).id;
+      const ended = await over;
+      expect([ended.type, ended.data.run], JSON.stringify(ended.data)).toEqual(["tool-run.completed", run]);
+    });
+    expect([agents, unknown]).toEqual([[], []]);
+    const lines = readFileSync(join(s.film, "journal/events.jsonl"), "utf-8").trim().split("\n").map((line) => JSON.parse(line)).filter(({ type, data }) => type === "file-changed" && data.path.startsWith("characters/"));
+    expect(lines.map(({ data }) => data.path).sort()).toEqual(changed);
+    expect(new Set(lines.map(({ actor, correlationId }) => `${actor} ${correlationId}`))).toEqual(new Set([`human ${run}`]));
   });
 
   it("a character's record that the agent wrote by itself and then changed with its tool, in the film: each change is said once, the first the turn's", async () => {

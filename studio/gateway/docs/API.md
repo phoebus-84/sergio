@@ -2181,6 +2181,10 @@ release it pinned. Never over anything: `409 character-exists`. It is one step o
 `copiedFrom`. It takes the space of the releases again where the disk cannot share it, and one of over 2 GiB, texts and releases together, is refused.
 A channel and a film have no level above them: `400 BAD_REQUEST`.
 
+**A rig or a model of a unit, published as a form** of a character is a run of `pva_release_model` at the unit (`POST
+{unit}/tool-runs`), whose `character` is an id alone: `owner/id` is `400 BAD_PARAMS`. Its files are lines of the journal of the level
+whose the character is, and it is undone there. Asked for again as it was, it answers the release there is.
+
 **A cast**: each role with what it pins and its `state`: `ready`, `behind`, `on-paper`, `unpinned`
 or `broken` as `pva_cast` says them, with the released files read again and compared; or
 `not-checked`, when that could not be told, with why in `reason`: it is not to be shown as ready.

@@ -54,6 +54,14 @@ read at, nor whose likeness it is, so it could not send a change back safely.
    then in the copy too, under the same hash. It is made aside and given its place by one rename, on the state of the other
    that the person read; never over anything. It is refused whole where a release is not what was released.
    The history says it as one step, and `copiedFrom`, in the line of the record, what it is a copy of.
+10. **A person publishes a rig or a model of a unit by the agent's own tool**, `pva_release_model`, on the list of the tools a
+    person runs (ADR-0085). Of its parameters `character` is an id alone for a person: of the unit's series or its channel, or of the
+    film or the scene; one that names an owner too is refused, whoever that is. The agent keeps what it had. The exam, the
+    sheet and the rule of the clips are the tool's, for both. A release is made in the staging of the level whose the character
+    is, hashed there, and given its folder and its record at once: both, or neither. One that would say what the newest release of
+    the form says, file by file, is not made again, for the agent too: the answer names the one there is. The gateway runs
+    it in a process of its own (ADR-0093), since it reads and hashes tens of megabytes several times. It writes nothing in the unit: its
+    files are lines of the level whose the character is, and the step is undone there.
 
 ## Costs
 
@@ -92,4 +100,11 @@ read at, nor whose likeness it is, so it could not send a change back safely.
 - `FileChangedData` of a journal may have `copiedFrom`. The schema is closed: a client pinned to an earlier version refuses a journal
   with such a line.
 
-**Left open:** releasing a form by a person; overriding one form alone.
+- A run of the release that is killed between the folder and the record, which follow each other with nothing read between, leaves a
+  folder that no record names. The next release takes the number after it, and no role can have it.
+- What an earlier version was making as it was killed, `.<release>.making-<process>` beside a form's releases, is swept by nothing: the
+  name alone does not prove that its process has ended, on a machine that may be another. It is in no record, and a person removes it.
+- A character whose folder is on another disk than the rest of its level is refused a release, with that said.
+- A run begins some seconds later than the agent's call does, for its process.
+
+**Left open:** overriding one form alone; recording a form of another medium by a person.

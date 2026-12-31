@@ -70,6 +70,18 @@ describe("the list of a person's tools", () => {
     }
   });
 
+  it("takes a character for a release by its id alone, and refuses another owner's, whoever that is; the agent's own call is held by nothing here", () => {
+    const release = tool("pva_release_model");
+    for (const unit of [EPISODE, SHOT]) {
+      expect(prepareParams(release, unit, { modelPath: "assets/models/a.glb", character: "guide" })).toMatchObject({ ok: true, params: { character: "guide", channel: unit.channel, series: unit.series, episode: unit.episode } });
+      for (const character of ["other/guide", `${unit.channel}/guide`, `${unit.channel}/${unit.series}/guide`, "../guide"]) {
+        expect(prepareParams(release, unit, { modelPath: "assets/models/a.glb", character }), character).toMatchObject({ ok: false, reason: "params", problems: [{ path: "$.character" }] });
+      }
+      // So is one asked about.
+      expect(prepareParams(tool("pva_estimate_cost"), unit, { tool: "pva_release_model", params: { character: "other/guide" } }, (name) => tools.get(name))).toMatchObject({ ok: false, problems: [{ path: "$.params.character" }] });
+    }
+  });
+
   it("holds no tool a person has a route for, nor one of the agent's own", () => {
     for (const name of [
       "pva_claim_stage", "pva_complete_stage", "pva_run_stage", "pva_run_pipeline", "pva_request_approval", "pva_snapshot", "pva_journal",
@@ -89,7 +101,7 @@ describe("the list of a person's tools", () => {
 
   it("leaves out, with why, a tool that a parameter could turn on another place, that runs commands, or that writes in the unit unkept", () => {
     expect(Object.keys(LEFT_OUT).sort()).toEqual([
-      "pva_blender_create_scene", "pva_release_model", "pva_render_terminal",
+      "pva_blender_create_scene", "pva_render_terminal",
     ]);
     for (const [name, why] of Object.entries(LEFT_OUT)) {
       expect([name, tools.get(name), name in OPERATOR_TOOLS]).toEqual([name, null, false]);
