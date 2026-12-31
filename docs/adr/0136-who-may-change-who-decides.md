@@ -50,7 +50,9 @@ operator`, and nothing is written.**
 - **One rule, at every door.** One judge (`studio/runtime/src/pipeline/who-decides.ts`) reads the library as
   it is and as it would be, and compares each unit with itself. The control's route, the file routes, the
   tools' writes and the history, whoever calls it, ask it (`studio/contracts/src/who-decides.mjs`), of all the files of one
-  request together. Two requests at once are judged as one after the other. Where no judge was given to a process, the agent changes none of this there.
+  request together. Two requests at once are judged as one after the other, in one process of the engine or in two: a file
+  that says who decides is told of as a move of the library is, and is given its name only while nothing else was
+  told of since it was judged. Where no judge was given to a process, the agent changes none of this there.
 - **A pipeline named for one call**, in `POST …/execute` or `vpr --pipeline`, is the unit's own, or for the
   agent one that asks as much. `vpr status`, `takes` and `validate` write nothing and take any; `vpr resolve`
   keeps a snapshot of what it resolved, so it is held as `run` is. A person names any.
@@ -107,7 +109,8 @@ be held, in a step of its own.
 
 ## Who has to act
 
-- `PUT …/control` answers a person `422 no-pipeline`, `409 inline`, `409 unreadable` and `409 revision-conflict`,
+- `PUT …/control` answers a person `422 no-pipeline`, `409 inline`, `409 unreadable`, `409 value-in-use` and `409
+  revision-conflict`,
   which a client shows.
 - A client that offers a change of who decides reads `values` first: `declared` is null for a value the file
   defines in its own text or that cannot be read, as it is for one that is not declared, and only `state`
@@ -117,8 +120,8 @@ be held, in a step of its own.
 ## Limits
 
 - A unit set aside is held where it is kept, and not to what is said above it there: brought back, it runs what is
-  in force where it is put, and the person who brings it back sees that in the control. One made again under the
-  name of a unit set aside is held to it while that one is beside it, and not where it is kept elsewhere.
+  in force where it is put, and the person who brings it back sees that in the control. A unit
+  made anew is a new unit: it is held to an earlier one of its name only where the engine finds that one beside it.
 - What an agent with a shell can write is not held by this step, as ADR-0073 says of the studio's files.
   Holding it needs the choice signed by the person, which is a later step.
 - The level a library's own pipeline is for is told by the engine's that it extends. One that extends none is

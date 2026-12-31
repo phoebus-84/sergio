@@ -1189,10 +1189,15 @@ what is there, with `details.control` as it is now; `422 no-pipeline` for an id 
 level that what the value is of can run; `409 inline` for a value the file defines in its own text, and `409
 unreadable` for a file that cannot be read. Nothing is then written. A value that is read and is no pipeline's
 id is replaced, or taken away with null. A manifest that cannot be read stops no person: `warnings` names it,
-here and in `GET …/control`. A change leaves every other byte of the file as it was, where the file is written
-as a plain mapping.
+here and in `GET …/control`. `409 value-in-use` is for a value that another of the file is said by (`&name` and
+`*name`): it would go, or change, with it.
 
-Two changes sent together are judged as one after the other: the second is judged with the first made.
+A change leaves every other byte of the file as it was. Two kinds of file are written anew instead, with the same
+values and other spacing: one whose whole text is in the `{ … }` form, and one where the key that is set stands
+with nothing after it, or only a comment.
+
+Two changes sent together, to one gateway or to two processes of the engine on one library, are judged as one
+after the other: the second is judged with the first made, or answered `409 FILE_BUSY` with nothing written.
 
 **What may be spent is a person's to say** (ADR-0115). The agent's credential is refused `403 operator` a
 change of a `settings.yaml`, of any level or in any other folder of a project, that would make, change or remove its `budget`, or leave the file
