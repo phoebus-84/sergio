@@ -507,6 +507,34 @@ export async function changeRole(root: string, asked: CastingLevel, { role, expe
   return { at: level.at, path: CAST_MANIFEST, revision, role: next.role && await casting.member(next.role, production, level.at) };
 }
 
+/** The files of a release's folder that are counted in its tree, in the order they are; none where there is no folder; or why they are not all known. */
+export async function releasedFiles(level: HeldLevel, folder: readonly string[]): Promise<{ names: string[]; bytes: number }[] | { unknown: string }> {
+  const look = await level.look(folder);
+  if (look.is === "missing" || look.is === "file") return [];
+  if (look.is !== "folder") return { unknown: unknownFor(level, folder.join("/"), look) };
+  const files: { names: string[]; bytes: number }[] = [];
+  const walk = async (names: readonly string[]): Promise<string | null> => {
+    const { found, whole } = await level.names(names);
+    if (!whole) return `the names in ${names.join("/")} could not all be read`;
+    for (const { name, is } of found) {
+      if (!isReleased(name) || is === "not-regular") continue;
+      await level.reading.breathe();
+      const here = [...names, name];
+      const what = await level.look(here);
+      if (what.is === "folder") {
+        const why = await walk(here);
+        if (why !== null) return why;
+      } else if (what.is === "file") {
+        if (!level.reading.take("hashed-bytes", what.bytes)) return "there is more to compare than one reading compares";
+        files.push({ names: here, bytes: what.bytes });
+      } else return unknownFor(level, here.join("/"), what);
+    }
+    return null;
+  };
+  const why = await walk(folder);
+  return why === null ? files : { unknown: why };
+}
+
 /** One reading of the characters a cast names: each record, and each release, once. */
 class Casting {
   private readonly levels = new Map<string, Promise<HeldLevel>>();
@@ -594,30 +622,8 @@ class Casting {
 
   /** The files of a release beside the tree on record: @studio/cast's comparison, of files read without following a link. */
   private async lookAtFiles(level: HeldLevel, folder: readonly string[], release: FormRelease): Promise<FilesRead> {
-    const look = await level.look(folder);
-    if (look.is === "missing" || look.is === "file") return { state: "missing" };
-    if (look.is !== "folder") return { unknown: unknownFor(level, folder.join("/"), look) };
-    const files: { names: string[]; bytes: number }[] = [];
-    const walk = async (names: readonly string[]): Promise<string | null> => {
-      const { found, whole } = await level.names(names);
-      if (!whole) return `the names in ${names.join("/")} could not all be read`;
-      for (const { name, is } of found) {
-        if (!isReleased(name) || is === "not-regular") continue;
-        await this.reading.breathe();
-        const here = [...names, name];
-        const what = await level.look(here);
-        if (what.is === "folder") {
-          const why = await walk(here);
-          if (why !== null) return why;
-        } else if (what.is === "file") {
-          if (!this.reading.take("hashed-bytes", what.bytes)) return "there is more to compare than one reading compares";
-          files.push({ names: here, bytes: what.bytes });
-        } else return unknownFor(level, here.join("/"), what);
-      }
-      return null;
-    };
-    const why = await walk(folder);
-    if (why !== null) return { unknown: why };
+    const files = await releasedFiles(level, folder);
+    if ("unknown" in files) return files;
     if (files.length === 0) return { state: "missing" };
     try {
       const hashed: { path: string; sha256: string; bytes: number }[] = [];

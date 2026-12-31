@@ -138,6 +138,17 @@
         "revisionUnknown": { "const": true, "description": "Present, and true, when the file is there and its `revision` is not given because its bytes were not read (ADR-0090): a picture, a sound or a clip the agent made or replaced by itself." },
         "fromNothing": { "const": true, "description": "Present, and true, when nothing was at the path before (ADR-0084): on `written`, `uploaded` and `restored`, where `previous` is then null. A `created` file or folder is always from nothing, and says so by its kind. Absent from an older line, whose null `previous` does not tell a new file from one that was not kept." },
         "restored": { "type": "string", "minLength": 1, "description": "The id of the kept content put back; only on `restored`." },
+        "copiedFrom": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["channel", "path", "revision"],
+          "description": "Present on the record of something that was copied whole from the level above, with the files it names (ADR-0134): a series' own copy of a character. Where it was, by the channel or the film and the path in its folder, and the revision it was copied at.",
+          "properties": {
+            "channel": { "type": "string", "minLength": 1 },
+            "path": { "type": "string", "minLength": 1 },
+            "revision": { "type": "string", "pattern": "^[0-9a-f]{16}$" }
+          }
+        },
         "origin": { "$ref": "#/$defs/ChangedBy" }
       },
       "allOf": [

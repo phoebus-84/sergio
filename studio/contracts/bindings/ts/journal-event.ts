@@ -61,6 +61,12 @@ export interface FileChangedData {
   fromNothing?: true;
   /** The id of the kept content put back; only on `restored`. */
   restored?: string;
+  /** Present on the record of something that was copied whole from the level above, with the files it names (ADR-0134): a series' own copy of a character. Where it was, by the channel or the film and the path in its folder, and the revision it was copied at. */
+  copiedFrom?: {
+    channel: string;
+    path: string;
+    revision: string;
+  };
   origin: ChangedBy;
 }
 

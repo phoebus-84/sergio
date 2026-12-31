@@ -45,8 +45,9 @@ const filesUnder = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e
  * that it writes, held while it does; `aside`, folders of the level where the
  * work sets a copy aside of what it replaces, which the history keeps itself:
  * what is made there is not said. `unit`: the film's unit that `dir` is the folder of, whose journal says it.
+ * `copied`: of a file that is made by it, by its path in the level, what it is a copy of, said in its line.
  */
-export async function keptInOneGo(root, dir, places, work, { aside = [], unit = null, warn = (message) => console.warn(message) } = {}) {
+export async function keptInOneGo(root, dir, places, work, { aside = [], unit = null, copied = null, warn = (message) => console.warn(message) } = {}) {
   const owner = unit ? { dir } : await ownerOf(root, dir, "x");
   if (!owner) return inOneGo(root, work);
   const { origin, step = newStepId(), writer = "pi" } = whoAsks();
@@ -78,14 +79,14 @@ export async function keptInOneGo(root, dir, places, work, { aside = [], unit = 
       }));
     } finally {
       // The change is made, whatever comes of this.
-      await sayWritten(history, level, before, aside).catch((error) => warn(`what was changed in ${path.basename(level)} could not all be said in its journal: ${error.message}`));
+      await sayWritten(history, level, before, aside, copied).catch((error) => warn(`what was changed in ${path.basename(level)} could not all be said in its journal: ${error.message}`));
       await noted().catch((error) => warn(`what was changed in ${path.basename(level)} could not be told from an agent's own work there: ${error.message}`));
     }
   });
 }
 
 /** Say what became of each file: made, written over or taken away; nothing of one that is as it was. */
-async function sayWritten(history, level, before, aside) {
+async function sayWritten(history, level, before, aside, copied) {
   const now = new Map();
   for (const file of before.keys()) {
     const stat = await fs.lstat(file).catch(() => null);
@@ -100,6 +101,6 @@ async function sayWritten(history, level, before, aside) {
     if (revision === (was?.revision ?? null)) continue;
     const key = at.join("/");
     if (revision === null) await say(history, { change: "deleted", path: key, kind: "file", previous: was.id });
-    else await say(history, { change: "written", path: key, kind: "file", revision, ...(was ? { previous: was.id } : { previous: null, fromNothing: true }) });
+    else await say(history, { change: "written", path: key, kind: "file", revision, ...(was ? { previous: was.id } : { previous: null, fromNothing: true, ...(copied?.path === key ? { copiedFrom: copied.from } : {}) }) });
   }
 }

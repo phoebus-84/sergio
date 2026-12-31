@@ -1024,8 +1024,13 @@ export async function changedNames(before, after, { strict = false, linkless = f
   if (letGo.late()) await letGo();
   const stays = new Set([...after.levels.values()].map((level) => `${level.kind} ${disk.key(level.origin ?? "")}`));
   if (letGo.late()) await letGo();
+  // What a level is known by: the engine's first, which is no one's to change, and else a person's, which a person may.
   const heldBy = new Map();
-  for (const name of before.names.values()) if (name.linked && name.origin !== null && !heldBy.has(name.level)) heldBy.set(name.level, name);
+  for (const name of before.names.values()) {
+    if (!name.linked || name.origin === null) continue;
+    const first = heldBy.get(name.level);
+    if (first === undefined || (isPersons(first.record) && !isPersons(name.record))) heldBy.set(name.level, name);
+  }
   for (const level of before.levels.values()) {
     if (letGo.due()) await letGo();
     const name = heldBy.get(level.place) ?? (level.record ? before.names.get(path.join(level.place, ...CUT_RECORD)) ?? recordOf(level) : undefined);

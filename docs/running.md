@@ -1195,8 +1195,8 @@ then `character-forms`. What it does:
   the actions, expressions, mouth shapes and views it has, by the names a
   script uses.
 - **Its history:** what a change replaces is kept, in a channel, a series and
-  a film. A person makes and changes characters too, from an application
-  (ADR-0134).
+  a film. A person makes and changes characters too, from an application, and
+  gives a series its own copy of the channel's (ADR-0134).
 - **Releases:** the same tool records a release of a form: a folder
   (`forms/<form>/<release>/` by default) with the hash of its entry file and
   of its whole tree, what made it and its licence. A release is never
