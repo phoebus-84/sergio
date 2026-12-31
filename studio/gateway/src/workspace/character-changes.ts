@@ -51,7 +51,7 @@ async function said(root: string, asked: CastingLevel, id: string, { manifest, r
   return { character, problems: reading.problems, limits: reading.limits };
 }
 
-/** Refuse a file, or a pipe, that is where the level has the folder of its characters. */
+/** Refuse what is no folder where the level has that of its characters. */
 async function refuseFileThere(level: HeldLevel, whatOfIt: string): Promise<void> {
   const { is } = await level.look([CHARACTERS_DIR]);
   if (is !== "file" && is !== "not-regular") return;

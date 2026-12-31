@@ -147,3 +147,11 @@ test("a folder that would become a series with a place already in it is a change
   assert.deepEqual(await changes("harbour/aside/two", "harbour/series/two"), [["harbour/series/two", "location"]]);
   assert.deepEqual(await changes("harbour/series/boats", "harbour/series/ships"), []);
 });
+
+test("settings that are no regular file, or longer than any, are not the agent's to write, whatever they would say; and a person's to take away", async () => {
+  const file = at("harbour/notes/settings.yaml");
+  put("harbour/notes/settings.yaml", `# ${"x".repeat(2 ** 21)}\n`);
+  for (const write of [() => putFile(file, "a: 1\n"), () => takeAway(file)]) await assert.rejects(as("agent", write), { code: "operator", message: /is no regular file, or is larger than any settings/ });
+  await as("human", () => takeAway(file));
+  assert.equal(fs.existsSync(file), false);
+});

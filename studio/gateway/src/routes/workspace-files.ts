@@ -23,7 +23,7 @@ import { UiIgnore } from "../workspace/uiignore.js";
 import { isSessionRecord } from "../agent/session-record.js";
 import { engineRecordAt } from "@studio/contracts/src/engine-records.mjs";
 import type { Looks } from "@studio/contracts/src/guarded-names.mjs";
-import { placeIn, realPathOf, type RecordHit } from "@studio/contracts/src/file-place.mjs";
+import { recordTouched, placeIn, realPathOf, type RecordHit } from "@studio/contracts/src/file-place.mjs";
 import { EventBus, createEvent } from "../events/bus.js";
 import { GatewayError, ErrorCode, refuse, withoutLibraryPlace } from "../errors/index.js";
 import { isEngineOnly } from "@studio/contracts/src/path-guard.mjs";
@@ -229,11 +229,11 @@ export function refuseRecord(reply: FastifyReply, hit: RecordHit): FastifyReply 
 /** The routes that read or change a file by the path a request gives: a level's, whatever the level. */
 const BY_PATH = /\/(?:files|file\/\*|upload|move|revisions\/restore)$/;
 
-/** Why nothing can be at a path of a level, by the name it was asked by; null where something may be. Asked of the disk, which says how long a name of its own can be. */
-async function whyNoPath(level: string, name: string): Promise<string | null> {
+/** Why nothing can be at a path of a level, by the name it was asked by; null where something may be. Asked of the disk, which says how long a name of its own can be; `isRead`, of what is there and not of a link at it. */
+async function whyNoPath(level: string, name: string, isRead = false): Promise<string | null> {
   if (name.includes("\0")) return "a name has a character in it that none can have";
   const at = path.resolve(level, name.replace(/^\/+/, ""));
-  const said = async (place: string): Promise<string | undefined> => fs.lstat(place).then(() => undefined, (error: NodeJS.ErrnoException) => error.code);
+  const said = async (place: string): Promise<string | undefined> => (isRead ? fs.stat(place) : fs.lstat(place)).then(() => undefined, (error: NodeJS.ErrnoException) => error.code);
   const whole = await said(at);
   if (whole === "ELOOP") return "it goes through a symbolic link that leads to itself";
   // In a folder that is not there, a name too long is told only by itself.
@@ -270,22 +270,28 @@ export function registerUnreadGuard(app: FastifyInstance, root: string): void {
     } catch {
       return; // a unit the layout cannot place is its route's to refuse
     }
-    const url = request.routeOptions.url ?? "";
-    if (BY_PATH.test(url) && (request.method !== "GET" || params["*"] !== undefined)) {
-      const { from } = (request.body ?? {}) as { from?: unknown };
-      const looksOnly = ["GET", "DELETE"].includes(request.method) || url.endsWith("/restore");
-      for (const name of inLevel) {
-        const why = typeof name === "string" ? await whyNoPath(level, name) : null;
-        if (why !== null) return refuseNoPath(reply, name as string, why, looksOnly || (url.endsWith("/move") && name === from));
-      }
-    }
     const isPath = (name: unknown): name is string => typeof name === "string" && name !== "" && !name.includes("\0");
     const places = [...inLevel.filter(isPath).map((name) => ({ name, at: path.resolve(level, name.replace(/^\/+/, "")) })), ...onMachine.filter(isPath).map((name) => ({ name, at: path.resolve(name) }))];
-    if (places.length === 0) return;
     const library = await realPathOf(path.resolve(root));
     for (const { name, at } of places) {
       if (!isEngineOnly(path.resolve(root), at) && !isEngineOnly(library, await realPathOf(at))) continue;
       return refuse(reply, 403, ErrorCode.ENGINE_RECORD, `${withoutLibraryPlace(name, root)} is ${RECORD_NAMES.requests}, which only the engine reads and writes. Nothing was read or changed`, { path: withoutLibraryPlace(name, root), record: "requests" });
+    }
+    const url = request.routeOptions.url ?? "", isRead = request.method === "GET";
+    if (!BY_PATH.test(url) || (isRead && params["*"] === undefined)) return;
+    const { from } = (request.body ?? {}) as { from?: unknown };
+    for (const name of inLevel) {
+      // A path out of the level is refused as that, by its route.
+      const at = typeof name === "string" ? resolveInside(level, name) : null;
+      if (at === null || typeof name !== "string") continue;
+      const why = await whyNoPath(level, name, isRead);
+      if (why === null) continue;
+      // What is not to be changed there is said first, as of any other path.
+      const hit = isRead ? null : await recordTouched(level, at, inShort(name)).catch(() => null);
+      if (hit) return refuseRecord(reply, hit);
+      const held = isRead ? null : await refusedToAgent(root, request, [{ absolute: at, after: "", named: inShort(name) }]).catch(() => null);
+      if (held) return refuseToAgent(reply, held);
+      return refuseNoPath(reply, name, why, isRead || request.method === "DELETE" || url.endsWith("/restore") || (url.endsWith("/move") && name === from));
     }
   });
 }

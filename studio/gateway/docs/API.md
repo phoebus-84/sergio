@@ -1102,7 +1102,10 @@ unit then showed in the library (#200). Opening a review thread (`POST
 
 A path that no file can have is refused on each of these but the listings, with why, and nothing is read or changed: `400 BAD_REQUEST` where
 something would be made or written at it, and `404 NOT_FOUND` where it is looked for, to be read, moved, deleted or restored. It is one with a
-NUL in it (in an address, always `400`), one longer than the disk takes, and one through a symbolic link that leads to itself (they were a 500).
+NUL in it (in an address, always `400`), one longer than the disk takes, and one through a symbolic link that leads to itself (they were a 500). What may not be changed at such a path is said first, as at any other.
+
+A `settings.yaml` that is no regular file, or is over 1 MiB, says nothing that can be told: the gateway's token is refused `403 operator` whatever it asks of
+it, of its folder or of the level around it. A person moves it or takes it away.
 
 **What a change replaces is kept, whatever its size and type**
 ([ADR-0084](../../../docs/adr/0084-what-replaces-a-file-keeps-what-it-replaced.md)):

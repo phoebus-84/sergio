@@ -22,7 +22,7 @@ import { CONTAINERS, FILM_MANIFEST, SCENE_MANIFEST, SHOT_MANIFEST, WORKSPACE_DIR
 import { PRICE_FILES, RENDER_DIR, engineRecordAt, guardedName, isPeoplePlace, personsRecordOn } from "./engine-records.mjs";
 import { realPathOf, rendersNamedIn } from "./file-place.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
-import { budgetChange, settingsNow, textHeld } from "./budget-said.mjs";
+import { NO_SETTINGS, budgetChange, isNoSettings, settingsNow, textHeld } from "./budget-said.mjs";
 import { takesKeptCut } from "./cut-kept.mjs";
 import { UNCOUNTED, isCounted, movesRead, whichLibrary } from "./library-moves.mjs";
 import { movedAt, movesOf, movingIn, whichFolder } from "./move-at-once.mjs";
@@ -302,7 +302,7 @@ export function askForBudget(look, asked, real, content) {
   const parts = path.relative(look.root, real).split(path.sep);
   if (guardedName(path.basename(real)) !== "settings.yaml" || parts.length < 2 || parts[0] === ".." || guardedName(parts[0]) === RENDER_DIR) return;
   const named = path.relative(look.root, path.resolve(asked)).split(path.sep).join("/");
-  const why = budgetChange(named, settingsNow(real), content === undefined || content === null ? content : textHeld(content));
+  const why = isNoSettings(real) ? `${named} ${NO_SETTINGS}` : budgetChange(named, settingsNow(real), content === undefined || content === null ? content : textHeld(content));
   if (why !== null) throw new DoorRefused("operator", why, { path: named });
 }
 

@@ -167,7 +167,25 @@ describe.each(["agent", "person"] as const)("with the %s's credential", (who) =>
     expect((await send("POST", "/move", { from: "loop", to: "notes/loop" })).statusCode).toBe(200);
   });
 
-  it("a pipe is moved, alone or in its folder, and nobody is kept waiting for what it would say", async () => {
+  it("such a path keeps the refusal it had where it is not to be asked for, and a long one is not said whole", async () => {
+    const all = (path: string) => Promise.all([send("PUT", "/files", { path, content: "x" }), send("POST", "/files", { path, kind: "directory" }), send("POST", "/move", { from: "channel.md", to: path }), send("DELETE", `/files?path=${encodeURIComponent(path)}`)]);
+    for (const [path, error] of [[`../other/${long}`, "FORBIDDEN"], [`.making/x/${long}`, "ENGINE_RECORD"], [`.revisions/x/${long}`, "ENGINE_RECORD"]] as const) {
+      expect((await all(path)).map((answer) => [answer.statusCode, answer.json().error]), path.slice(0, 30)).toEqual(Array(4).fill([403, error]));
+    }
+    const record = (await all(`cast.yaml/${long}`)).map((answer) => answer.json().error), inSeries = await send("PUT", "/files", { path: `series/physics/cast.yaml/${long}`, content: "x" });
+    expect(record).not.toContain("INTERNAL");
+    expect([inSeries.statusCode, inSeries.json().error]).toEqual(who === "agent" ? [403, "operator"] : [400, "BAD_REQUEST"]);
+    for (const answer of await all(Array(1100).fill("abcd").join("/"))) expect(answer.body.length).toBeLessThan(600);
+  });
+
+  it("a link that leads to itself is not there to be read, by its own name", async () => {
+    put("lessons/notes/a.md", "x");
+    symlinkSync("loop", at("lessons/loop"));
+    const answer = await send("GET", "/file/loop");
+    expect([answer.statusCode, answer.json().error]).toEqual([404, "NOT_FOUND"]);
+  });
+
+  it("a move is judged by regular files alone", async () => {
     mkdirSync(at("lessons/notes"), { recursive: true });
     execFileSync("mkfifo", [at("lessons/notes/pipe")]);
     for (const [from, to] of [["notes/pipe", "notes/other"], ["notes", "aside"], ["aside/other", "pipe"]] as const) expect((await send("POST", "/move", { from, to })).statusCode, from).toBe(200);

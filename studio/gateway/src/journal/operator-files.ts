@@ -54,7 +54,7 @@
 // ---------------------------------------------------------------------------
 
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { promises as fs, readFileSync } from "node:fs";
+import { constants, promises as fs } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { agentModeOfFiles } from "@studio/contracts/src/agent-mode.mjs";
@@ -66,7 +66,7 @@ import { refusedToMake } from "@studio/contracts/src/doors.mjs";
 import { realPathOfSync } from "@studio/contracts/src/write-place.mjs";
 import { CUT_RECORD_PATH } from "@studio/film";
 import { budgetInSettings } from "@studio/runtime";
-import { budgetChange, textHeld } from "@studio/contracts/src/budget-said.mjs";
+import { NO_SETTINGS, budgetChange, isNoSettings, readSettingsSync, textHeld } from "@studio/contracts/src/budget-said.mjs";
 import { readBudget } from "@studio/contracts/src/budget.mjs";
 import { carryMoved, carryTouched, saysSpend } from "@studio/contracts/src/older-spend.mjs";
 import { originOf } from "./edits.js";
@@ -139,7 +139,7 @@ function modeAt(names: GuardedLibrary, place: string, written?: { real: string; 
     const name = names.names.get(candidate);
     // `place` is where the text is read, also when nothing is there yet.
     if (written && (candidate === place || (name && same(name.real, written.real)))) return written.text ?? gone(candidate);
-    return name?.origin ? readFileSync(name.origin, "utf-8") : gone(candidate);
+    return name?.origin ? readSettingsSync(name.origin) : gone(candidate);
   }).mode;
 }
 
@@ -154,7 +154,7 @@ function textAt(names: GuardedLibrary, place: string, written?: { real: string; 
 /** What is in a file now; null when there is none. What is there and cannot be read says no settings that can be told. */
 function textIn(file: string): string | null {
   try {
-    return readFileSync(file, "utf-8");
+    return readSettingsSync(file);
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : ": unreadable: [";
   }
@@ -251,7 +251,7 @@ const gone = (file: string): never => {
 function modeWith(files: string[], file: string | null, text: string | null): string {
   const read = (candidate: string): string => {
     if (file !== null && same(candidate, file)) return text ?? gone(candidate);
-    return readFileSync(candidate, "utf-8");
+    return readSettingsSync(candidate);
   };
   return agentModeOfFiles(files, parseYaml, read).mode;
 }
@@ -266,8 +266,12 @@ const refusals = {
   character: (named: string) => `${named} is the record of a character (ADR-0052): the agent makes and changes it with pva_create_character and pva_update_character, not by its file. Nothing was changed`,
   place: (named: string) => `${named} is where the operator's settings are read (ADR-0073): no folder is made there by the agent. Nothing was changed`,
   prices: (named: string) => `${named} is where a person says what is paid (ADR-0115): it is a person's to change, not the agent's. Nothing was changed`,
+  "no-settings": (named: string) => `${named} ${NO_SETTINGS}`,
   settings: (named: string, before: string, after: string) => `${named} would change the operator's agent.mode from ${before} to ${after} (ADR-0073): that is a person's to choose, not the agent's. Nothing was changed`,
 };
+
+/** Whether a path is that of settings in a project, in a level's folder or in any other. */
+const isOfSettings = (root: string, place: string): boolean => guardedName(path.basename(place)) === SETTINGS && (partsOf(root, place) ?? []).length > 1;
 
 const textOf = (change: FileChange): string | null =>
   (change.after === null ? null : typeof change.after === "function" ? change.after() : textHeld(change.after));
@@ -281,6 +285,7 @@ function refusedByName(root: string, change: FileChange, named: string): string 
     const record = recordOf(library, place, personsRecordOn);
     if (record) return refusals[record.record](named);
     if (throughSettings(library, place)) return refusals.place(named);
+    if (!change.folder && isOfSettings(library, place) && isNoSettings(place)) return refusals["no-settings"](named);
   }
   for (const files of places.map((place) => modeSettingsAt(library, place)).filter((each) => each !== null)) {
     if (change.folder) return refusals.place(named);
@@ -290,7 +295,7 @@ function refusedByName(root: string, change: FileChange, named: string): string 
   }
   for (const place of places) {
     // Of any folder of a project, a level's or not: one set aside is a level's again when a person renames it.
-    if (guardedName(path.basename(place)) !== SETTINGS || (partsOf(library, place) ?? []).length < 2) continue;
+    if (!isOfSettings(library, place)) continue;
     if (change.folder) {
       if (isSettingsPlace(library, place)) return refusals.place(named);
       continue;
@@ -311,6 +316,8 @@ function refusedByLink(names: GuardedLibrary, change: FileChange, named: string)
   }
   for (const place of settings) {
     if (change.folder) return refusals.place(named);
+    const origin = names.names.get(place)?.origin;
+    if (origin && isNoSettings(origin)) return refusals["no-settings"](named);
     const written = { real, text: textOf(change) };
     if (setsMode(names, place)) {
       const [before, after] = [modeAt(names, place), modeAt(names, place, written)];
@@ -392,6 +399,7 @@ export async function refusedMove(
   for (const place of settings) {
     const [then, now] = [before.names.get(place), after.names.get(place)];
     if (then?.origin === now?.origin) continue;
+    if ([then, now].some((each) => each?.origin && isNoSettings(each.origin))) return { path: named(from), message: refusals["no-settings"](named(from)) };
     if (setsMode(before, place)) {
       const [was, would] = [modeAt(before, place), modeAt(after, place)];
       if (was !== would) return { path: named(from), message: refusals.settings(named(from), was, would) };
@@ -470,6 +478,18 @@ export function refuseToAgent(reply: FastifyReply, refusal: OperatorRefusal): Fa
   return refuse(reply, 403, "operator", refusal.message, { path: refusal.path });
 }
 
+/** The bytes of a regular file, what was opened being looked at and not waited for; null for anything else, and for one that cannot be read. */
+async function bytesOf(file: string): Promise<Buffer | null> {
+  const opened = await fs.open(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0)).catch(() => null);
+  try {
+    return opened && (await opened.stat()).isFile() ? await opened.readFile() : null;
+  } catch {
+    return null;
+  } finally {
+    await opened?.close();
+  }
+}
+
 /**
  * The changes a move or a delete of a folder makes to the files that matter
  * here: each cut record, reference picture's record and settings.yaml under `from` is gone, and, for a
@@ -507,8 +527,8 @@ async function changesOfTree(root: string, from: string, to: string | null): Pro
     const link = await fs.lstat(file).then((stat) => stat.isSymbolicLink(), () => false);
     changes.push({ absolute: file, after: null, ...(link ? { entry: true as const } : {}) });
     if (to !== null) {
-      // A pipe has no text, and would keep who opens it waiting for one.
-      const text = await fs.stat(file).then((stat) => (stat.isFile() ? fs.readFile(file) : null)).catch(() => null);
+      // A move is judged by regular files alone.
+      const text = await bytesOf(file);
       changes.push({ absolute: path.join(to, path.relative(from, file)), after: text });
     }
   };
