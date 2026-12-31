@@ -821,16 +821,18 @@ describe("the last look before a request leaves", () => {
       expect([spent(ONE).at(-1)![0], fake.submitted("posedImages2Splats").length, existsSync(note())]).toEqual(["released", 0, false]);
     }, 60_000);
 
-    it("and its own next asking goes on with its request as it was, whatever another asked for meanwhile; for something else, it is let go", async () => {
+    it("and its own next asking goes on with its request as it was, whatever another asked for meanwhile", async () => {
       await pose();
-      const views = (unit: typeof ONE, viewsId: string) => run(LOCATION_VIEWS_TOOL, unit, { viewsId, path: "orbit", count: 2 });
       await heldUp("before", () => viewsBeside("v"), () => run(LOCATION_SPLAT_TOOL, ONE));
       await run(LOCATION_SPLAT_TOOL, ONE);
       expect([fake.submitted("posedImages2Splats").length, spent(ONE).slice(2)]).toEqual([1, [["reserved", DRAFT], ["settled", DRAFT]]]);
-      const [before, count] = [spent(ONE).length, fake.submitted("splats2Mesh").length];
-      await heldUp("before", () => viewsBeside("w"), () => run(LOCATION_MESH_TOOL, ONE));
-      await views(ONE, "x");
-      expect([spent(ONE).slice(before).map(([type]) => type), fake.submitted("splats2Mesh").length]).toEqual([["reserved", "released", "reserved", "settled"], count]);
+    }, 60_000);
+
+    it("and its own next asking for something else lets it go", async () => {
+      await pose();
+      await heldUp("before", () => viewsBeside("w"), () => run(LOCATION_SPLAT_TOOL, ONE));
+      await run(LOCATION_VIEWS_TOOL, ONE, { viewsId: "x", path: "orbit", count: 2 });
+      expect([spent(ONE).slice(2).map(([type]) => type), fake.submitted("posedImages2Splats").length]).toEqual([["reserved", "released", "reserved", "settled"], 0]);
     }, 60_000);
 
     it("between its note and its request, leaves what the next asking lets go; and leaves nothing of its own when it wakes", async () => {
