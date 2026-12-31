@@ -720,7 +720,16 @@ async function begin(place: SetPlace): Promise<void> {
 async function onlyOneAtTheSet<T>(libraryRoot: string, asked: AskedSet, work: () => Promise<T>): Promise<T> {
   if (asked.film !== undefined) return work();
   // Held by the names of a call: whichever of the two places of one id is meant, the two wait for each other.
-  return withNameHeld(libraryRoot, setHold(asked), work, () => new Error(`another call is at work on the set ${asked.set} of ${asked.location} now: a set has one job at a time, whoever asks. Wait for it, and look again (${LOCATION_SETS_TOOL}): what it makes is there for every episode. Nothing was submitted or reserved`));
+  const held = new Error("held");
+  try {
+    return await withNameHeld(libraryRoot, setHold(asked), work, () => held);
+  } catch (error) {
+    if (error !== held) throw error;
+  }
+  // Whose it is, once that call has noted its job; what is wrong with this one is said as it would be with the set free.
+  const { shared } = await setAsked(libraryRoot, asked);
+  const job = shared && await placeJob(shared).catch(() => null);
+  throw new Error(`another call is at work on the set ${asked.set} of ${asked.location} now${job ? `, for the episode ${labelOf(job.by)}, which pays (${job.step}, begun ${job.startedAt})` : ""}: a set has one job at a time, whoever asks. Wait for it, and look again (${LOCATION_SETS_TOOL}): what it makes is there for every episode. Nothing was submitted or reserved`);
 }
 /**
  * Stop the job of a shared set, for the episode that asked for it. The note goes

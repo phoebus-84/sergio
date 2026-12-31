@@ -12,6 +12,11 @@
 // ---------------------------------------------------------------------------
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { execFile } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,6 +37,7 @@ const OTHER = { channel: "jokes", series: "news", episode: "one" };
 const WHERE = { location: "kitchen", set: "a" };
 const PICTURES = ["photos/a.png", "photos/b.png", "photos/c.png"];
 const CREDITS = { images2PosedRGBD: 100, splats2Mesh: 1000, "atlasGenerate.perView": 50 };
+const WORKER = fileURLToPath(new URL("./shared-place-sets.worker.ts", import.meta.url));
 const NOTE = ".place-jobs/kitchen/a.json";
 
 /** A PNG's first 24 bytes, saying 1280 × 720, and then anything. */
@@ -183,12 +189,49 @@ describe("a set of a place that several episodes share", () => {
     between.before = async (path) => { if (isTask(path) && !second) { second = failed(pose(TWO)); await second; } };
     const [first] = await Promise.all([pose(ONE)]);
     expect(first.content[0]!.text).toContain("✅");
-    expect((await second!).message).toMatch(/another call is at work on the set a of kitchen now: .*Nothing was submitted or reserved/);
+    expect((await second!).message).toMatch(/another call is at work on the set a of kitchen now, for the episode jokes\/sketches\/one, which pays .*Nothing was submitted or reserved/);
     expect([keys().length, spent(ONE), spent(TWO)]).toEqual([1, [["reserved", POSE], ["settled", POSE]], []]);
     // Asked again once it is there: there is nothing to pay for.
     await expect(pose(TWO)).rejects.toThrow("already has its posed frames");
     expect(spent(TWO)).toEqual([]);
   });
+
+  it.each([["one while the other's request is at Atlas, and is told whose it is", true], ["in the same instant, and one is told", false]])("is one job and one reservation for two processes of the machine that ask %s", async (_when, after) => {
+    // The Atlas of both. The first request for a job is answered only once the other process has ended.
+    let reached!: () => void;
+    let letGo!: () => void;
+    const atTheDoor = new Promise<void>((resolve) => { reached = resolve; });
+    const otherEnded = new Promise<void>((resolve) => { letGo = resolve; });
+    const server = createServer((request, response) => void (async () => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk as Buffer);
+      const { url, request: asked, text, bytes } = JSON.parse(Buffer.concat(chunks).toString("utf-8"));
+      if (url) return void response.end(JSON.stringify({ bytes: Buffer.from(await fake.fetchBytes(url)).toString("base64") }));
+      if (isTask(asked.url)) { reached(); await otherEnded; }
+      response.end(JSON.stringify(await fake.transport.request({ ...asked, ...(text !== undefined ? { body: text } : bytes !== undefined ? { body: new Uint8Array(Buffer.from(bytes, "base64")) } : {}) })));
+    })().catch((error: unknown) => { response.statusCode = 500; response.end(String(error)); }));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+    const asks = (unit: typeof ONE) => promisify(execFile)(process.execPath, ["--import", "tsx", WORKER, root, address, LOCATION_SET_TOOL, JSON.stringify({ ...unit, ...WHERE, pictures: PICTURES })])
+      .then(({ stdout }) => ({ unit, ...JSON.parse(stdout) as { made: boolean; text: string } }));
+    try {
+      const first = asks(ONE);
+      if (after) await Promise.race([atTheDoor, first]);
+      const both = [first, asks(TWO)];
+      // One of them is refused while the other's request is held; whichever ends first lets the other go.
+      const refused = await Promise.race(both);
+      letGo();
+      const made = (await Promise.all(both)).find(({ unit }) => unit !== refused.unit)!;
+      expect([refused.made, made.made], `${refused.text}\n${made.text}`).toEqual([false, true]);
+      expect(refused.text).toMatch(/another call is at work on the set a of kitchen now.*Nothing was submitted or reserved/);
+      if (after) expect([refused.unit, refused.text]).toEqual([TWO, expect.stringContaining("for the episode jokes/sketches/one, which pays (pose, begun ")]);
+      expect([keys().length, fake.submitted("images2PosedRGBD").length, spent(made.unit), spent(refused.unit)]).toEqual([1, 1, [["reserved", POSE], ["settled", POSE]], []]);
+      expect([record().askedBy, existsSync(note())]).toEqual([made.unit, false]);
+    } finally {
+      letGo();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }, 60_000);
 
   it("keeps a job that is under way for the episode that began it: another is told whose it is, and no other step begins", async () => {
     await pose();
