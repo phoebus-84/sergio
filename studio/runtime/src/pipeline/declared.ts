@@ -22,7 +22,7 @@
 // person in one scene.
 // ---------------------------------------------------------------------------
 
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { load as loadYaml } from "js-yaml";
 import { nameable } from "@studio/contracts/src/nameable.mjs";
@@ -126,9 +126,37 @@ export function pipelineDeclaredIn(raw: string, key: string, file: string): stri
   return name;
 }
 
+/**
+ * The pipeline a unit runs by a declaration read whole (ADR-0135), or null when
+ * one that counts for it is there and cannot be read: `pipelineOf` goes past a
+ * file it cannot open, to the level above and then the default, which says what
+ * the unit runs and not that nobody declared anything else.
+ */
+export function pipelineSurelyOf(libraryRoot: string, ref: Ref): string | null {
+  let unread = false;
+  try {
+    const name = declaredPipeline(libraryRoot, ref, () => { unread = true; })?.name ?? defaultPipeline(libraryRoot, ref);
+    return unread ? null : name;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether nothing at all has the name: a link to nothing is there, and cannot be read. */
+function isAbsent(file: string): boolean {
+  try {
+    lstatSync(file);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
+}
+
+/** The nearest declaration of a unit's pipeline. `unread` is told of each file on the way that is there and could not be read. */
 export function declaredPipeline(
   libraryRoot: string,
   ref: Ref,
+  unread?: (file: string) => void,
 ): DeclaredPipeline | null {
   for (const { dir, key } of declarations(libraryRoot, ref)) {
     const absolute = path.join(dir, "pipeline.yaml");
@@ -137,6 +165,7 @@ export function declaredPipeline(
     try {
       raw = readFileSync(absolute, "utf-8");
     } catch {
+      if (unread && !isAbsent(absolute)) unread(file);
       continue;
     }
     const name = pipelineDeclaredIn(raw, key, file);

@@ -439,6 +439,65 @@ describe("two rejections, or an approval before one", () => {
   });
 });
 
+describe("a declaration that cannot be read lets go of no review", () => {
+  /** A shot directed by a person, its plan waiting for them, asked by the pipeline a client falls back to. */
+  const DIRECTED: Level = { ref: SHOT, guided: "film-shot-directed", auto: "film-shot", before: [], stage: "plan", file: "shot-plan.md", next: "media" };
+  const strict = async (u: Awaited<ReturnType<typeof unit>>, level: Level, pipeline: string) => {
+    for (const principal of ["agent", "operator"] as const) {
+      expect((await u.report(level.next, principal, pipeline)).state).toBe("blocked");
+      expect(await u.claim(level.next, { principal }, pipeline)).toMatchObject({ status: "blocked" });
+    }
+    expect(await u.claim(level.next, { principal: "operator" }, pipeline)).toMatchObject({ reasonCode: "review", reason: expect.stringContaining("is awaiting review") });
+  };
+
+  it("goes on when nothing is declared, by the level's default", async () => {
+    const u = await unit(DIRECTED);
+    await rm(join(u.dir, "pipeline.yaml"));
+    expect(await u.claim("media", { principal: "operator" }, "film-shot")).toMatchObject({ status: "claimed" });
+  });
+
+  it.each<[string, (file: string) => Promise<unknown>]>([
+    ["does not parse", (file) => writeFile(file, "pipeline: [film-shot")],
+    ["names what is no pipeline", (file) => writeFile(file, "pipeline: Film Shot\n")],
+    ["is a folder", async (file) => { await rm(file); await mkdir(file); }],
+    ["is a link to nothing", async (file) => { await rm(file); await symlink("gone.yaml", file); }],
+  ])("the unit's pipeline.yaml %s", async (_how, broken) => {
+    const u = await unit(DIRECTED);
+    await broken(join(u.dir, "pipeline.yaml"));
+    await strict(u, DIRECTED, "film-shot");
+  });
+
+  it("one of the level above, where the unit has none of its own", async () => {
+    const u = await unit(DIRECTED);
+    await rm(join(u.dir, "pipeline.yaml"));
+    await mkdir(join(u.root, "a-film", "scenes", "010-one", "pipeline.yaml"));
+    await strict(u, DIRECTED, "film-shot");
+  });
+
+  it.each<[string, (file: string) => Promise<unknown>]>([
+    ["does not parse", (file) => writeFile(file, "pipeline: [")],
+    ["does not hold to the schema", (file) => writeFile(file, "pipeline: { id: film-shot-auto, stages: 3 }\n")],
+    ["lost its id", (file) => writeFile(file, "pipeline: { version: 1.0.0 }\n")],
+    ["is empty", (file) => writeFile(file, "")],
+    ["is a folder", async (file) => { await rm(file); await mkdir(file); }],
+    ["is a link to nothing", async (file) => { await rm(file); await symlink("gone.yaml", file); }],
+  ])("a library's own manifest of an id the engine has too, which asks a person, that %s", async (_how, broken) => {
+    const level: Level = { ref: SHOT, guided: "film-shot-auto", auto: "film-shot-auto", before: [["plan", "shot-plan.md"]], stage: "media", file: "shot-takes.json", next: "cut" };
+    const own = join("scenes", "010-one", "pipelines");
+    const u = await unit(level, { manifests: { [join(own, "film-shot-auto.yaml")]: (await readFile(join(BUILTIN, "film-shot.yaml"), "utf-8")).replace("id: film-shot", "id: film-shot-auto") } });
+    expect(await u.report("media")).toMatchObject({ state: "awaiting_review" });
+    await broken(join(u.root, "a-film", own, "film-shot-auto.yaml"));
+    await strict(u, level, "film-shot-auto");
+  });
+
+  it("a file beside the manifests that is no pipeline changes nothing", async () => {
+    const u = await unit(SHOT_LEVEL);
+    await writeFile(join(u.root, "pipelines", "notes.yaml"), "format: tiny\n");
+    await u.set(SHOT_LEVEL.auto);
+    await goesOn(u, SHOT_LEVEL);
+  });
+});
+
 describe("a spec, where nobody is asked", () => {
   const SPEC: Level = { ref: SHOT, guided: "spec-asks", auto: "spec-asks-nobody", before: [], stage: "spec", file: "spec.md", next: "picture" };
 

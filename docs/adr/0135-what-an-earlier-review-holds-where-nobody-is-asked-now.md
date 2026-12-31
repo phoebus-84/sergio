@@ -49,6 +49,10 @@ rejected, completed after it.**
 - **Only the unit's own pipeline has this reading**: the one the library declares for the unit, or its
   level's default. A stage judged by any other pipeline a caller names is held by every review on record,
   as before.
+- **And only when it was read.** That nothing is declared is known from there being no file. A
+  `pipeline.yaml` on the unit's path that is there and cannot be read, or says what is no pipeline, and a
+  manifest in the unit's `pipelines/` folders that cannot be read or does not hold to the schema, leave it
+  unknown what the library asks: every review on record then holds, as before.
 - **Nothing is written.** No receipt, journal line or request is changed, added or removed: the rule is
   in how they are read.
 - **One function**, `standingRejection` (`studio/runtime/src/execution/unasked-review.ts`), asked by the
@@ -64,6 +68,8 @@ rejected, completed after it.**
   about the other.
 - A person's own choice of an earlier take does not end the rejection of a later one, also when they had
   approved the earlier one: the stage does not stand on work completed after the no.
+- One manifest that cannot be read, in a `pipelines/` folder that a unit reads, keeps this reading from the
+  unit whichever pipeline it runs, until the manifest is mended or taken away.
 - A person who rejected a stage and changes their mind after the switch cannot approve it: it declares no
   review. They have it done again, or go back to the pipeline that asks, approve, and switch again.
 - Where a person rejected a stage whose review the agent may give too, and the agent approved it after,

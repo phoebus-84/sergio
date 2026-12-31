@@ -163,11 +163,22 @@ export function pipelineIn(raw: unknown): PipelineDefinition | null {
   return !id || validateYamlPipeline(raw) ? null : toPipelineDef("", raw as YamlPipeline);
 }
 
+/** Whether nothing at all has the name; a link to nothing has it. */
+const isAbsent = (place: string): Promise<boolean> =>
+  fs.lstat(place).then(() => false, (error: NodeJS.ErrnoException) => error.code === "ENOENT");
+
 // ── Loader implementation ───────────────────────────────────────────────────
 
 export class FileSystemPipelineLoader implements PipelineLoader {
   private definitions = new Map<string, PipelineDefinition>();
   private loaded = false;
+  /**
+   * What the folders hold as a manifest and could not be taken as one: a file
+   * that cannot be read, does not parse or does not hold to the schema, and a
+   * folder that cannot be listed. A pipeline found without it may be another's
+   * of the same id (ADR-0135).
+   */
+  readonly unread: string[] = [];
 
   constructor(
     private readonly searchPaths: string[],
@@ -209,7 +220,10 @@ export class FileSystemPipelineLoader implements PipelineLoader {
     try {
       const entries = await fs.readdir(dirPath, { withFileTypes: true });
       for (const entry of entries) {
-        if (entry.isFile() && (entry.name.endsWith(".yaml") || entry.name.endsWith(".yml"))) {
+        const named = entry.name.endsWith(".yaml") || entry.name.endsWith(".yml");
+        // A folder or a link by a manifest's name is none that is read.
+        if (named && !entry.isFile()) this.unread.push(path.join(dirPath, entry.name));
+        if (entry.isFile() && named) {
           const fullPath = path.join(dirPath, entry.name);
           if (seen.has(fullPath)) continue;
           seen.add(fullPath);
@@ -219,7 +233,8 @@ export class FileSystemPipelineLoader implements PipelineLoader {
         }
       }
     } catch {
-      // Directory doesn't exist — skip
+      // Directory doesn't exist — skip. One that is there and cannot be listed is said.
+      if (!await isAbsent(dirPath)) this.unread.push(dirPath);
     }
   }
 
@@ -229,7 +244,9 @@ export class FileSystemPipelineLoader implements PipelineLoader {
       const raw = loadYaml(content) as YamlPipeline;
 
       if (!raw?.pipeline?.id) {
-        // Not a pipeline file — skip (could be format.yaml, config, etc.)
+        // Not a pipeline file — skip (could be format.yaml, config, etc.),
+        // unless it is one that lost its id, or everything.
+        if (raw === null || typeof raw !== "object" || "pipeline" in raw) this.unread.push(fullPath);
         return;
       }
 
@@ -241,6 +258,7 @@ export class FileSystemPipelineLoader implements PipelineLoader {
             `\n    ${schemaErrors.join("\n    ")}`,
         );
         // Do not load invalid pipelines
+        this.unread.push(fullPath);
         return;
       }
 
@@ -248,6 +266,7 @@ export class FileSystemPipelineLoader implements PipelineLoader {
       this.definitions.set(def.name, def);
       this.log?.(`  ${def.name} @ ${def.version} from ${path.basename(fullPath)}`);
     } catch (err) {
+      this.unread.push(fullPath);
       this.log?.(`  WARNING: Failed to load ${fullPath}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }

@@ -46,7 +46,7 @@ import { decisionTime, isSpecSentBack, journalLines, personsRejection } from "@s
 import { attemptDecided, SPEC_STAGE, specHold, specUnderReview, type SpecHold } from "./spec-hold.js";
 import { stalenessOf } from "./staleness-report.js";
 import { wasEverRejected } from "./unasked-review.js";
-import { pipelineOf } from "../pipeline/declared.js";
+import { pipelineSurelyOf } from "../pipeline/declared.js";
 import { planRerun } from "../rerun/index.js";
 import type { RerunMode, RerunPlan } from "../rerun/index.js";
 import { propagate } from "../staleness/index.js";
@@ -56,6 +56,9 @@ import type {
   OutcomeStatus, SelectInput, EpisodeTakes, StageTakesReport, StageReasonCode, BudgetRefusal, ClaimKind, ClaimOptions,
   StageAcceptance, StageEvidenceVerdict, StageReviewReport,
 } from "./types.js";
+
+/** A pipeline as resolved, with what of its folders is there and could not be read as a manifest. */
+type Resolved = ResolvedPipeline & { unread: readonly string[] };
 
 /** Why a stage may not run: the sentence, and its code (#218). */
 interface Refusal {
@@ -338,13 +341,15 @@ export class ExecutionService {
     return { people: this.people(ref), episode: episodeSlug(ref) };
   }
 
-  /** What the review gate is told of the unit, and of the pipeline its stages are judged by (ADR-0135). */
-  private reviewContext(ref: EpisodeRef, pipeline: string): ReviewContext {
-    let own = false;
-    try {
-      own = pipelineOf(this.options.libraryRoot, ref) === pipeline;
-    } catch { /* a declaration that cannot be read names no pipeline: every review asked for holds */ }
-    return { episode: episodeSlug(ref), own };
+  /**
+   * What the review gate is told of the unit, and of the pipeline its stages
+   * are judged by (ADR-0135). It is the unit's own only when everything that
+   * says so was read: with a declaration or a manifest that is there and could
+   * not be, what was found may ask less than what the library says, and every
+   * review asked for holds.
+   */
+  private reviewContext(ref: EpisodeRef, pipeline: string, resolved: Resolved): ReviewContext {
+    return { episode: episodeSlug(ref), own: resolved.unread.length === 0 && pipelineSurelyOf(this.options.libraryRoot, ref) === pipeline };
   }
 
   private episodeDir(ref: EpisodeRef): string {
@@ -523,7 +528,7 @@ export class ExecutionService {
   }
 
   /** Resolve the pipeline, failing rather than guessing when it cannot be read. */
-  protected async resolve(pipeline: string, ref: EpisodeRef): Promise<Result<ResolvedPipeline, ExecutionError>> {
+  protected async resolve(pipeline: string, ref: EpisodeRef): Promise<Result<Resolved, ExecutionError>> {
     try {
       // A loader per call, reading only the folders where pipelines live for
       // this unit (#253): nothing is kept, so a pipeline edited in the
@@ -537,7 +542,7 @@ export class ExecutionService {
       if (!resolved || resolved.stages.length === 0) {
         return err({ code: "PIPELINE_UNRESOLVED", message: `Pipeline "${pipeline}" resolved to no stages` });
       }
-      return ok(resolved);
+      return ok({ ...resolved, unread: loader.unread });
     } catch (e) {
       return err({
         code: "PIPELINE_UNRESOLVED",
@@ -621,7 +626,7 @@ export class ExecutionService {
     // stage in the loop below. See `whyBlocked`.
     const verdicts = new Map<string, ReviewVerdict>();
     // Which episode a human receipt must be signed for (avg-qr4.3 final review).
-    const reviewCtx = this.reviewContext(ref, pipeline);
+    const reviewCtx = this.reviewContext(ref, pipeline, resolved.value);
 
     // Which take each stage stands on (avg-qr4.6). Polled, so its files are
     // compared by `quickDriftOf` (#232): stat-ed, and hashed only when
@@ -1338,7 +1343,7 @@ export class ExecutionService {
     // ── Gate ──────────────────────────────────────────────────────────────
     // Dependencies, attendance and review, answered by the same code `status`
     // uses, so the two cannot report different things about one stage.
-    const refusal = await this.whyBlocked(stage, stages, derived, stale, episodeDir, this.reviewContext(ref, pipeline),
+    const refusal = await this.whyBlocked(stage, stages, derived, stale, episodeDir, this.reviewContext(ref, pipeline, resolved.value),
       await this.holdOf(ref, stages, events.value), undefined, principal);
     if (refusal) return blocked(refusal.reason, refusal.code);
 
