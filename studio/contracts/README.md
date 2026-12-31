@@ -356,14 +356,14 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
-**0.61.0** (ADR-0136) has who says each value of a unit's control, and what a change of it was made on. A `UnitControl` has three more fields: `values`, each
+**0.61.0** (ADR-0136) has who says each value of a unit's control, and what a change of it was made on. `UnitControl` is the definition of what `GET` and `PUT …/control` answer, which had none, with three fields more than the engine gave: `values`, each
 value the level has as it is in force (`pipeline`, `from`, `file`, `state`, `problem`, `underWay`, `unjudged`), and `revision`, both always there; and
 `warnings`, which may be missing, as `unjudged` may in a value. `UnitControlChange` is the body of the PUT, which takes `expected`. A `FilmRefusal` may have
 `details.control`, and its `error` may be `inline`, `unreadable`, `value-in-use` (409), `no-pipeline` (422), or, of a control, `revision-conflict` (409) and `operator` (403).
-**What breaks for a client**, the schemas being closed, both ways:
+**What breaks for a client**:
 
-- a validator of an earlier version refuses every answer of `GET` and `PUT …/control`, and the `revision-conflict` of a control;
-- a validator of this version refuses the same answers of an earlier engine, which has neither `values` nor `revision`;
+- an earlier version has no definition of the control's answers, and cannot hold one to anything. Its `FilmRefusal` holds the refusals of a control, the new codes and `details.control` with them;
+- a validator of this version refuses the answers of `GET` and `PUT …/control` of an earlier engine, which has neither `values` nor `revision`. Without `warnings`, and `unjudged` in a value, an answer is held;
 - a client that reads `declared` alone takes for not declared what the file defines in its own text or cannot be read: `declared` is null for all three, and `values` tells them apart;
 - a person's change that an earlier engine made may be refused, by the codes above: a client shows them.
 
