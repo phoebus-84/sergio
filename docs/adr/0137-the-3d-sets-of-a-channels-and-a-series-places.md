@@ -35,7 +35,7 @@ request and the answer.
    is collected. A film's set may have a job for each step, as before.
 6. **The note is written before the request leaves**, with the request, the name it is sent under (`Idempotency-Key`) and the reservation. So whatever stops a
    call after, the same episode asks again and the same request goes again under the same name, on the same reservation. No second one is prepared or reserved.
-   A request that was never answered is sent again for 24 hours: how long the provider remembers a name is not in its documentation.
+   A request that was never answered is sent again for 24 hours. That is a choice made here, and no fact of the provider's: how long it remembers a name is not in its documentation.
 7. **The note is the engine's own record**: `.place-jobs/<place>/<set>.json` in the folder of the level (`place-jobs`), written by no route of files
    and no other tool. It is beside the places and not in the set, whose files are anyone's. It does not travel (ADR-0130): it is collected on the
    machine whose ledger has its reservation. Whose a job is is read from the ledgers, not from the note's word: the episode that has the reservation goes on with
@@ -55,6 +55,10 @@ request and the answer.
 - An episode does not say which sets it was staged in but in the provenance of each shot. A set is never written over, so one that was used stays as it was.
 - The set goes with its place: a series renamed takes its places, their sets and their jobs. A place deleted whole takes its sets, and no folder is kept.
 - A series that makes a place of its own of an id its channel has begins with no set. If an episode of it has a job under way for the channel's, that one is collected first.
+- **An episode that was deleted takes its ledger with it.** What it set aside or paid for a set is then on no ledger, and counts against no budget: the set and
+  its provenance say what each step was taken to cost, and who asked. A job of its that another episode collects for nothing is so too; that episode's ledger has no
+  line of it. Only what is asked again, for a request that was never answered, is on the ledger of who goes on.
+- One job for a set, whatever its step, means that views and a mesh of the same set are not made at once, as a film's may be.
 - A call held up for minutes holds the set for as long. Another set of the place is free meanwhile.
 - A channel shared before this has a `.gitignore` without `.place-jobs/`; its sets travel as the rest of the place does, and may be large.
 - Left open: the agent's tools take the episode that a call names, as every tool of theirs does, and are not held to one; what a step costs is still not told by
