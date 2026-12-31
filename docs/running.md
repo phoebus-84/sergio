@@ -1307,6 +1307,14 @@ Everything lands in `library/<film>/locations/<name>/sets/<set>/`, with a
 provenance record per operation and `licence.json`. Nothing there is
 committed to this repository.
 
+Its `set.json` says what the set holds and is the engine's own record
+([ADR-0138](adr/0138-a-sets-record-is-the-engines.md)): it is read as any file, and written by these tools alone. The files beside it
+are yours. One that you take away, or an undo does, is made again when its step is asked for again: a new job and a new payment, or, for the very same
+request, what Atlas made for it, at no charge. A set's folder is moved, renamed and deleted whole.
+
+A step whose call was cut off goes on when the tool is called again with the same arguments, and is paid once. One whose job ended with nothing made
+is a new job when it is asked for again. `cancel` stops a job, and with `giveUp` forgets one that can be neither collected nor stopped, at its full price.
+
 **A place of a channel or of a series** has sets by the same tools ([ADR-0137](adr/0137-the-3d-sets-of-a-channels-and-a-series-places.md)):
 give `channel`, `series` and `episode` in place of `film`. They name the episode that asks: it pays, on its own ledger and under its
 own budget, and the place is the one its series sees by that id. The set is the place's, in

@@ -5,7 +5,8 @@
 Proposed; accepted when the change that implements it is merged. Builds on
 [ADR-0057](0057-atlas-builds-location-sets-behind-world-capabilities.md) (a film's sets, and the tools that make them) and
 [ADR-0133](0133-a-channel-and-a-series-have-places-of-their-own.md) (the places of a channel and of a series), whose point 9
-said where these sets would live. A film's sets stay as they are.
+said where these sets would live. Amended by
+[ADR-0138](0138-a-sets-record-is-the-engines.md): `set.json` is the engine's own record, a film's sets go by the same road, and a job that was never sent waits for nobody. Points 4, 7 and 8 say what holds now.
 
 ## Context
 
@@ -29,8 +30,7 @@ request and the answer.
    named by their path in the place's folder, as its record names them.
 4. **A set says who asked.** Its `set.json` has `of`, the channel or the series, and `askedBy`, the episode that began it, in place of `film`; so
    has the provenance of each step, and each step in `set.json` its own `askedBy`. A film's records keep their shape, and nothing is migrated.
-   `set.json` is what a film's is: a file of the work, neither the engine's nor a person's record, which anyone may write. So who pays and what is
-   under way are not read from it.
+   `set.json` is the engine's record (`place-set`, ADR-0138). Who pays and what is under way are not in it: they are the ledger's and the note's to say.
 5. **A set has one job at a time**, whatever its step and whoever asks. While one call is at it, another is refused at once and told. A job
    that outlasts its call is noted, with the episode that began it. Another episode is told whose it is and starts nothing; what the job makes is there for it once it
    is collected. A film's set may have a job for each step, as before.
@@ -40,18 +40,18 @@ request and the answer.
    Just before the note is written, after what may take long, the call looks again whether the set is still its to work on, whether another job was noted and whether the step was made
    meanwhile. While the settings or the prices cannot be read nothing is sent, a noted request that was never answered among it.
 7. **The note is the engine's own record**: `.place-jobs/<place>/<set>.json` in the folder of the level (`place-jobs`), written by no route of files
-   and no other tool. It is beside the places and not in the set, whose files are anyone's. It does not travel (ADR-0130): it is collected on the
+   and no other tool. It is beside the places and not in the set, whose other files are anyone's. It does not travel (ADR-0130): it is collected on the
    machine whose ledger has its reservation. Whose a job is is read from the ledgers, not from the note's word: the episode that has the reservation goes on with
    it. When none has it, the episode was deleted, or its folder is elsewhere, and any may: a job the provider has is collected for nothing, and one that was never answered is
    set aside for again by who goes on, under the same name.
-   **It goes by its own mark alone**: written once the files are kept or the job has ended, and after its reservation is closed. Nothing the set's own files say ends it.
+   **It goes by its own mark alone**: written once the files are kept or the job has ended, and after its reservation is closed. Nothing the set's files say ends it.
    One that could not be closed is said, and closed by the next asking of anyone.
-   **Beside it is what this machine knows of the set's jobs** (`<set>.record.json`), which outlives each: on which reservations a job was noted, which names the provider
+   **Beside it is what this machine knows of the set's jobs** (`<set>.record.json`), which outlives each: on which reservations a request may have left, which names the provider
    answered with a job, how many jobs of a step ended with nothing made, and how many times it was made. **Money is given back by what is known, and never by what is missing**: a reservation is given back, by the next
-   asking of its episode, when it was made on this machine (a mark made up here is in it) and no job was ever noted on it. Any other that is open for the set stays open, counts, and is said:
+   asking of its episode, when it was made on this machine (a mark made up here is in it) and no request can have left on it, which is written down just before one does (ADR-0138). Any other that is open for the set stays open, counts, and is said:
    the ledger may have come from another machine, or a note may have been taken away by hand, and whether a job runs for it is then not known.
    **A call that finds it has lost the set once its job is noted is as one that ended there**: it sends nothing and leaves the note and the money, which another call of that episode may have taken up. The next
-   asking goes on with that job; or, if the step was made meanwhile without it, lets the note go, and gives its money back unless the provider ever answered that name with a job.
+   asking of that episode goes on with that job, and of any other lets it go, when its request never left, and gives the money back; or, if the step was made meanwhile without it, lets the note go, and gives its money back unless the provider ever answered that name with a job.
 8. **The episode that began a job stops it.** The note goes when the job has ended, and not when stopping was asked for; one that had finished stays to be
    collected. `giveUp` forgets one that can be neither collected nor stopped: its price stays on the ledger, and the step asked for again is a new payment.
    A job that ended with nothing made, stopped, failed or given up, is counted by the engine beside the note, and the count is in the name of the next: asked for again, the step is a new
@@ -76,7 +76,7 @@ request and the answer.
 - One job for a set, whatever its step, means that views and a mesh of the same set are not made at once, as a film's may be.
 - **An episode renamed while its job runs** goes on with it by its new name, as its ledger went with it. Should another episode ask first, that one collects the job for nothing, the
   reservation of the first stays open, and the set names the one that collected as who paid.
-- The name of a set's folder and what is in it are anyone's to change. A set whose folder is renamed or deleted, or whose `set.json` is edited, while a job runs may cost its next step a second time, on the ledger of who asks
+- The name of a set's folder is a person's to change, and so are the files beside its record. A set whose folder is renamed or deleted while a job runs may cost its next step a second time, on the ledger of who asks
   then.
 - A place that is deleted and made again under the same id has the job that was noted for the first: it refuses other steps until that one is collected or given up.
 - What stays open on a ledger because no job is known for it here is closed by no tool: it counts against that episode's budget for good.
