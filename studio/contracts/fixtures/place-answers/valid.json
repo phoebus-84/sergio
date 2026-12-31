@@ -1,0 +1,272 @@
+{
+  "LevelPlaces": [
+    {
+      "at": {
+        "level": "series",
+        "channel": "lessons",
+        "series": "physics"
+      },
+      "places": [
+        {
+          "id": "harbour",
+          "at": {
+            "level": "series",
+            "channel": "lessons",
+            "series": "physics"
+          },
+          "path": "locations/harbour",
+          "state": "usable",
+          "revision": "0123456789abcdef",
+          "name": "The harbour",
+          "text": "A small quay.",
+          "pictures": [
+            {
+              "file": {
+                "path": "locations/harbour/pictures/quay.png",
+                "there": true,
+                "bytes": 12,
+                "contentType": "image/png"
+              },
+              "note": "from the water"
+            }
+          ],
+          "tags": [
+            "outside"
+          ],
+          "createdAt": "2026-12-31T10:00:00.000Z",
+          "hides": {
+            "at": {
+              "level": "channel",
+              "channel": "lessons"
+            },
+            "path": "locations/harbour"
+          },
+          "instead": null,
+          "usedIn": [
+            {
+              "series": "physics",
+              "episode": "tides"
+            }
+          ],
+          "problems": []
+        },
+        {
+          "id": "pier",
+          "at": {
+            "level": "series",
+            "channel": "lessons",
+            "series": "physics"
+          },
+          "path": "locations/pier",
+          "state": "broken",
+          "revision": "0123456789abcdef",
+          "name": null,
+          "text": null,
+          "pictures": [],
+          "tags": [],
+          "createdAt": null,
+          "hides": null,
+          "instead": {
+            "at": {
+              "level": "channel",
+              "channel": "lessons"
+            },
+            "path": "locations/pier"
+          },
+          "usedIn": [],
+          "problems": [
+            {
+              "code": "invalid",
+              "at": {
+                "level": "series",
+                "channel": "lessons",
+                "series": "physics"
+              },
+              "path": "locations/pier/location.yaml",
+              "message": "it cannot be used"
+            }
+          ]
+        },
+        {
+          "id": "cave",
+          "at": {
+            "level": "series",
+            "channel": "lessons",
+            "series": "physics"
+          },
+          "path": "locations/cave",
+          "state": "not-read",
+          "revision": null,
+          "name": null,
+          "text": null,
+          "pictures": [],
+          "tags": [],
+          "createdAt": null,
+          "hides": null,
+          "instead": null,
+          "usedIn": [],
+          "problems": [
+            {
+              "code": "link",
+              "at": {
+                "level": "series",
+                "channel": "lessons",
+                "series": "physics"
+              },
+              "path": "locations/cave",
+              "message": "it is a symbolic link"
+            }
+          ]
+        }
+      ],
+      "problems": [],
+      "limits": [
+        {
+          "what": "places",
+          "most": 500,
+          "left": 2,
+          "at": {
+            "level": "channel",
+            "channel": "lessons"
+          },
+          "path": "locations/a"
+        }
+      ]
+    },
+    {
+      "at": {
+        "level": "channel",
+        "channel": "lessons"
+      },
+      "places": [],
+      "problems": [],
+      "limits": []
+    }
+  ],
+  "PlaceChanged": [
+    {
+      "place": {
+        "id": "harbour",
+        "at": {
+          "level": "series",
+          "channel": "lessons",
+          "series": "physics"
+        },
+        "path": "locations/harbour",
+        "state": "usable",
+        "revision": "0123456789abcdef",
+        "name": "The harbour",
+        "text": "A small quay.",
+        "pictures": [
+          {
+            "file": {
+              "path": "locations/harbour/pictures/quay.png",
+              "there": true,
+              "bytes": 12,
+              "contentType": "image/png"
+            },
+            "note": "from the water"
+          }
+        ],
+        "tags": [
+          "outside"
+        ],
+        "createdAt": "2026-12-31T10:00:00.000Z",
+        "hides": {
+          "at": {
+            "level": "channel",
+            "channel": "lessons"
+          },
+          "path": "locations/harbour"
+        },
+        "instead": null,
+        "usedIn": [
+          {
+            "series": "physics",
+            "episode": "tides"
+          }
+        ],
+        "problems": []
+      }
+    }
+  ],
+  "PlaceCreation": [
+    {
+      "id": "harbour",
+      "name": "The harbour"
+    },
+    {
+      "id": "harbour",
+      "name": "The harbour",
+      "text": "A quay.",
+      "pictures": [
+        {
+          "path": "pictures/quay.png"
+        }
+      ],
+      "tags": [
+        "outside"
+      ]
+    }
+  ],
+  "PlaceChange": [
+    {
+      "expectedRevision": "0123456789abcdef"
+    },
+    {
+      "name": "The quay",
+      "text": null,
+      "pictures": null,
+      "tags": null,
+      "expectedRevision": "0123456789abcdef"
+    }
+  ],
+  "PlaceRefusal": [
+    {
+      "error": "CONFLICT",
+      "message": "why",
+      "correlationId": "c-1",
+      "details": {
+        "path": "locations/harbour/location.yaml",
+        "expectedRevision": "0123456789abcdef",
+        "currentRevision": null
+      }
+    },
+    {
+      "error": "not-read",
+      "message": "why",
+      "correlationId": "c-1",
+      "details": {
+        "problem": {
+          "code": "link",
+          "at": {
+            "level": "series",
+            "channel": "lessons",
+            "series": "physics"
+          },
+          "path": "locations/cave",
+          "message": "it is a symbolic link"
+        }
+      }
+    },
+    {
+      "error": "invalid-place",
+      "message": "why",
+      "correlationId": "c-1",
+      "details": {
+        "problems": [
+          {
+            "code": "required",
+            "path": "$.name",
+            "message": "it is required"
+          }
+        ]
+      }
+    },
+    {
+      "error": "a-film",
+      "message": "why",
+      "correlationId": "c-1"
+    }
+  ]
+}

@@ -1,0 +1,117 @@
+[
+  {
+    "name": "a place that does not say what it hides",
+    "definition": "LevelPlaces",
+    "base": 0,
+    "code": "required",
+    "patch": [
+      {
+        "op": "remove",
+        "path": "/places/0/hides"
+      }
+    ]
+  },
+  {
+    "name": "sets, which these places do not have yet",
+    "definition": "LevelPlaces",
+    "base": 0,
+    "code": "additionalProperties",
+    "patch": [
+      {
+        "op": "add",
+        "path": "/places/0/sets",
+        "value": []
+      }
+    ]
+  },
+  {
+    "name": "a state there is not",
+    "definition": "LevelPlaces",
+    "base": 0,
+    "code": "enum",
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/places/0/state",
+        "value": "ready"
+      }
+    ]
+  },
+  {
+    "name": "a creation with a revision",
+    "definition": "PlaceCreation",
+    "base": 0,
+    "code": "additionalProperties",
+    "patch": [
+      {
+        "op": "add",
+        "path": "/expectedRevision",
+        "value": "0123456789abcdef"
+      }
+    ]
+  },
+  {
+    "name": "a creation of another owner's",
+    "definition": "PlaceCreation",
+    "base": 0,
+    "code": "pattern",
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/id",
+        "value": "lessons/harbour"
+      }
+    ]
+  },
+  {
+    "name": "a change with no revision",
+    "definition": "PlaceChange",
+    "base": 0,
+    "code": "required",
+    "patch": [
+      {
+        "op": "remove",
+        "path": "/expectedRevision"
+      }
+    ]
+  },
+  {
+    "name": "a change of the id",
+    "definition": "PlaceChange",
+    "base": 0,
+    "code": "additionalProperties",
+    "patch": [
+      {
+        "op": "add",
+        "path": "/id",
+        "value": "quay"
+      }
+    ]
+  },
+  {
+    "name": "a change made with no name",
+    "definition": "PlaceChange",
+    "base": 0,
+    "code": "minLength",
+    "patch": [
+      {
+        "op": "add",
+        "path": "/name",
+        "value": ""
+      }
+    ]
+  },
+  {
+    "name": "a refusal there is not",
+    "definition": "PlaceRefusal",
+    "base": 0,
+    "code": "enum",
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/error",
+        "value": "no-character"
+      }
+    ]
+  }
+]
