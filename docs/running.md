@@ -1310,10 +1310,14 @@ committed to this repository.
 Its `set.json` says what the set holds and is the engine's own record
 ([ADR-0138](adr/0138-a-sets-record-is-the-engines.md)): it is read as any file, and written by these tools alone. The files beside it
 are yours. One that you take away, or an undo does, is made again when its step is asked for again: a new job and a new payment, or, for the very same
-request, what Atlas made for it, at no charge. A set's folder is moved, renamed and deleted whole.
+request, what Atlas made for it, at no charge. Posing again sends the pictures again, so it is always a new payment; and so is a step that a version of Sergio
+before ADR-0138 made. A set's folder is moved, renamed and deleted whole, but not while a job of the set is under way: collect it, stop it or give it up first. On the disk
+nothing stops you, and by its new name the set has no job: the step would be paid again.
 
 A step whose call was cut off goes on when the tool is called again with the same arguments, and is paid once. One whose job ended with nothing made
-is a new job when it is asked for again. `cancel` stops a job, and with `giveUp` forgets one that can be neither collected nor stopped, at its full price.
+is a new job when it is asked for again. `cancel` stops a job, and with `giveUp` forgets one that can be neither collected nor stopped, at its full price; a job that was noted and never sent is let go for nothing.
+
+Collect a film's running jobs before you update Sergio from a version before ADR-0138: a request whose answer it never heard would be asked again as a new job.
 
 **A place of a channel or of a series** has sets by the same tools ([ADR-0137](adr/0137-the-3d-sets-of-a-channels-and-a-series-places.md)):
 give `channel`, `series` and `episode` in place of `film`. They name the episode that asks: it pays, on its own ledger and under its

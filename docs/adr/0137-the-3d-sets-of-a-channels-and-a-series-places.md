@@ -46,7 +46,7 @@ request and the answer.
    set aside for again by who goes on, under the same name.
    **It goes by its own mark alone**: written once the files are kept or the job has ended, and after its reservation is closed. Nothing the set's files say ends it.
    One that could not be closed is said, and closed by the next asking of anyone.
-   **Beside it is what this machine knows of the set's jobs** (`<set>.record.json`), which outlives each: on which reservations a request may have left, which names the provider
+   **Beside it is what this machine knows of the set's jobs** (`<set>.record.json`, and a file in `<set>.sent/` for each reservation a request may have left on), which outlives each: which names the provider
    answered with a job, how many jobs of a step ended with nothing made, and how many times it was made. **Money is given back by what is known, and never by what is missing**: a reservation is given back, by the next
    asking of its episode, when it was made on this machine (a mark made up here is in it) and no request can have left on it, which is written down just before one does (ADR-0138). Any other that is open for the set stays open, counts, and is said:
    the ledger may have come from another machine, or a note may have been taken away by hand, and whether a job runs for it is then not known.
@@ -76,8 +76,8 @@ request and the answer.
 - One job for a set, whatever its step, means that views and a mesh of the same set are not made at once, as a film's may be.
 - **An episode renamed while its job runs** goes on with it by its new name, as its ledger went with it. Should another episode ask first, that one collects the job for nothing, the
   reservation of the first stays open, and the set names the one that collected as who paid.
-- The name of a set's folder is a person's to change, and so are the files beside its record. A set whose folder is renamed or deleted while a job runs may cost its next step a second time, on the ledger of who asks
-  then.
+- The name of a set's folder is a person's to change, but not while a job is noted for it, which the engine refuses (ADR-0138); and so are the files beside its record. Renamed or deleted on the disk while a job runs, a set may cost
+  its next step a second time, on the ledger of who asks then.
 - A place that is deleted and made again under the same id has the job that was noted for the first: it refuses other steps until that one is collected or given up.
 - What stays open on a ledger because no job is known for it here is closed by no tool: it counts against that episode's budget for good.
 - A series' own place and its channel's of the same id share one hold: while a call is at a set of the one, a call at the set of that name of the other is refused, and may ask again.

@@ -20,20 +20,24 @@ their own for a job that failed, for two who ask at once and for a call cut off.
    it, for the agent or for a person, nor does any other tool. It is read as any file.
 2. **One that is not what the tools write is refused in words**, and never written over: nothing is asked for by a record that cannot be read.
    So is one that is kept through a link in a folder that is no set's.
-3. **A set's folder is still moved, renamed and deleted whole**, and so is its place's. What is not done is to make a set of a folder that was none.
+3. **A set's folder is still moved, renamed and deleted whole**, and so is its place's, **but not while a job is noted for the set**: the job is noted by those names, and by another the
+   set would have none and its step would be paid again. The routes of files refuse it for the set's folder, its place's and any round them below the level, and refuse a folder moved to where such a set is, to the agent and to a person
+   (`409 SET_JOB_UNDER_WAY`), saying which job and what frees it: it is collected, stopped or given up. The notes are not moved with the folder instead, since two things cannot be moved as one, and a note lost between them is a job lost.
+   A job is noted under the lock that a move holds, so that of the two one is first. A level moved whole takes its notes with it. Nor is a set made of a folder that was none.
 4. **The files beside the record are ordinary files**: pictures, splats, meshes, `posed.json`, a `views.json`. Of the two that a later step is asked for by,
-   the record keeps the hash, and a file that is another is refused before anything is asked for. A step whose file is not there may be made again, whatever the record says.
+   the record keeps the hash, and a file that is another is refused before anything is asked for. A step whose file is not there may be made again, whatever the record says: the posed frames too, for which the pictures are sent again and paid again.
 5. **The record is in no history of files, and no undo puts it back.** What an undo of a step puts back or takes away is its files. A line of before that says a
-   `set.json` is offered no undo; its step's other files are. What is lost is the way back to what the record said earlier: the id and the taken cost of a step that was made
+   `set.json` is offered no undo, and an undo of that whole step as one is refused, with nothing changed; each other file of it has its own. What is lost is the way back to what the record said earlier: the id and the taken cost of a step that was made
    again are then in its `provenance/` alone.
 6. **A film's steps go by the same road as a shared place's**: the same note before the request leaves, the same request sent again under the same name
    after a call that was cut off, the same rules for money, the same counts of what ended and what was made. A film's jobs are noted in
    `.place-jobs/<place>/<set>/<step>.json` of the film (`place-jobs`). Two things are a film's still: it pays for itself, and each of its steps has a job of its own, so two of them can be made at once.
    Two calls for one step are one job and one payment.
 7. **What was never sent is known, and does not wait for whoever noted it.** A job is noted, then its request is written, and last, just before the request leaves and only
-   while the note is there still, its reservation is written down as one that something may have been sent on. So a job noted on this machine whose reservation is not
+   while the note is there still, it is written down that something may have been sent on its reservation: in a file of its own, made once and never written again, so that no other writing loses it. So a job noted on this machine whose reservation is not
    written down was never sent. Whoever asks next lets it go and gives its money back; the one that noted it goes on with it on the same money, unless
-   its request is not there, something else is asked for or the step was made meanwhile. A process that wakes to find its note gone sends nothing.
+   its request is not there, something else is asked for or the step was made meanwhile. Stopping it, or giving it up, gives the money back too, and it does not wait for the day after which
+   a request is not sent again. A process that wakes to find its note gone, or the set no longer its own, sends nothing: it looks at both, and at the set once more after that writing.
 8. **That a job was made is one writing** with the name by which the provider had it, before its note is marked over. So nothing gives money back for a job that was made.
 9. **Stopping is the same for both.** A job that had finished stays to be collected. One that the provider refuses to stop is kept until it is collected or given up (`giveUp`), which a film
    now has too. One that ended with nothing made can be asked for again, as a new job.
@@ -45,7 +49,9 @@ their own for a job that failed, for two who ask at once and for a call cut off.
 
 - A film whose steps all come out has the ledger it had: the same lines, in the same order, for the same amounts. A reservation says besides which set it is for.
 - A film's request is what it was, under another name (`Idempotency-Key`): the name has the count of the jobs that ended, and the hash of the request. So a request that an earlier version sent, and whose
-  answer it never heard, is not known here: asked for again it is a new job, and what was set aside for the first stays counted.
+  answer it never heard, is not known here: asked for again it is a new job, and what was set aside for the first stays counted. A film's running jobs are collected before the engine is updated.
+- For the same reason a step that an earlier version made, and whose file was taken away, is made again as a new job and a new payment. One made since comes back for nothing when the very same request is sent.
+- A set renamed on the disk while its job runs is not refused by anybody: by its new name it has no job, and the step is paid again. Its old name put back, the job is collected.
 - A film's job that failed is paid once, or given back, by the rule of a shared place's; the step can be asked for again.
 - A person mends a `set.json` on the disk alone, and at their own risk: what is changed there and is still a whole record is believed.
 - A file of a set can be put back by a person, from the versions kept or from elsewhere, and the record then agrees with it again if it is the file it was.
