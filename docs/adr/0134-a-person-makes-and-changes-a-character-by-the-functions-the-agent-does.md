@@ -60,7 +60,7 @@ read at, nor whose likeness it is, so it could not send a change back safely.
 - **A copy takes the space of every release of the character again**, all versions of all forms, where the disk cannot share the
   blocks of a file with its copy (APFS, Btrfs and XFS can; ext4 and NTFS cannot). A rig is tens of megabytes, and a character with ten
   releases some hundreds. A shared channel carries both.
-- One of more than 2 GiB is not copied: that is what one reading compares.
+- One of more than 2 GiB, its releases and the files its record names together, is not copied: that is what one reading compares.
 - The files are read once more to be hashed, twice in all: the request lasts as long as that takes.
 
 ## Consequences

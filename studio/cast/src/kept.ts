@@ -57,8 +57,10 @@ export const makeCharacter = (root: string, owner: Owner, input: CreateCharacter
   inCharacter(root, owner, input.id, () => {
     const dir = characterDir(root, owner, input.id);
     const file = join(dir, CHARACTER_MANIFEST);
+    const taken = () => new CastError(`${ownerLabel(owner)} already has a character "${input.id}": it is left as it is. Change it, or give the new one another id`, "character-exists");
+    if (isThere(dir)?.isFile()) throw taken();
     for (const name of CHARACTER_FILES) refuseLinks(root, owner, join(dir, name));
-    if (isThere(file)) throw new CastError(`${ownerLabel(owner)} already has a character "${input.id}": it is left as it is. Change it, or give the new one another id`, "character-exists");
+    if (isThere(file)) throw taken();
     const made = createCharacter(root, owner, input);
     return { ...made, revision: stateNow(file)! };
   }, kept);

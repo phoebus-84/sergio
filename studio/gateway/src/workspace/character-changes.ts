@@ -18,14 +18,15 @@ import {
 } from "@studio/cast";
 import type { CharacterChange, CharacterChanged, CharacterCreation, ReadProblem } from "@studio/contracts/bindings/ts/character-answers.ts";
 import { CHARACTERS_DIR, CHARACTER_MANIFEST } from "@studio/contracts/src/character.mjs";
+import { revisionOfFile } from "@studio/contracts/src/file-revisions.mjs";
 import { withStaging } from "@studio/contracts/src/unit-outputs.mjs";
 import { describe, folderOf, hiddenBy, isThere, levelOf, ownersSeen, readOne, releasedFiles, shell, textApart, type CastingLevel, type Read, type ReadOptions } from "./characters.js";
 import { HeldReading, namesOf, type HeldLevel } from "./held-reading.js";
 
 /** The record of a character could not be read as it is to be written again. Nothing was written. */
 export class CharacterNotRead extends Error {
-  constructor(readonly problem: ReadProblem) {
-    super(`${problem.message}. The character was not changed`);
+  constructor(readonly problem: ReadProblem, whatOfIt = "The character was not changed") {
+    super(`${problem.message}. ${whatOfIt}`);
     this.name = "CharacterNotRead";
   }
 }
@@ -50,10 +51,17 @@ async function said(root: string, asked: CastingLevel, id: string, { manifest, r
   return { character, problems: reading.problems, limits: reading.limits };
 }
 
-/** Make a character of the level asked, for a person. Throws a CastError. */
+/** Refuse a file that is where the level has the folder of its characters. */
+async function refuseFileThere(level: HeldLevel, whatOfIt: string): Promise<void> {
+  if ((await level.look([CHARACTERS_DIR])).is !== "file") return;
+  throw new CharacterNotRead(level.problem("not-regular", CHARACTERS_DIR, `${CHARACTERS_DIR} is a file, where the folder of the characters goes`), whatOfIt);
+}
+
+/** Make a character of the level asked, for a person. Throws CharacterNotRead, and a CastError. */
 export async function makeAsked(root: string, asked: CastingLevel, { voice, ...input }: CharacterCreation, kept: KeptOptions, options: ReadOptions): Promise<CharacterChanged> {
-  const [owner] = ownersSeen(root, asked);
-  const made = await makeCharacter(root, owner!, { ...input as Omit<CreateCharacterInput, "voice">, ...(voice === undefined ? {} : { voice: { profile: voice } }) }, kept);
+  const { owner, level } = await levelsOf(root, asked, options);
+  await refuseFileThere(level, "Nothing was made");
+  const made = await makeCharacter(root, owner, { ...input as Omit<CreateCharacterInput, "voice">, ...(voice === undefined ? {} : { voice: { profile: voice } }) }, kept);
   return said(root, asked, input.id, made, options);
 }
 
@@ -102,18 +110,20 @@ export async function copyAsked(root: string, asked: CastingLevel, id: string, e
   const { owner, level, above } = await levelsOf(root, asked, options);
   const from = ownersSeen(root, asked)[1];
   if (!above || !from) return null;
+  const notRead = (problem: ReadProblem) => new CharacterNotRead(problem, "Nothing was copied");
   const folder = [CHARACTERS_DIR, id];
   const place = characterDir(root, owner, id);
+  await refuseFileThere(level, "Nothing was copied");
   const own = await level.look(folder);
-  if (own.is !== "missing" && own.is !== "folder" && own.is !== "file") throw new CharacterNotRead(level.problemOf(folder.join("/"), own));
+  if (own.is !== "missing" && own.is !== "folder" && own.is !== "file") throw notRead(level.problemOf(folder.join("/"), own));
   if (isPlaceTaken(place)) throw placeTaken(owner, id);
 
   const read = await readOne(above, id);
   if (!read) throw new CastError(`${ownerLabel(from)} has no character "${id}" to copy`, "no-character");
-  if (read.revision === null) throw new CharacterNotRead((read as Extract<Read, { state: "not-read" }>).problem);
+  if (read.revision === null) throw notRead((read as Extract<Read, { state: "not-read" }>).problem);
   if (read.revision !== expectedRevision) throw new CharacterMoved(read.revision);
   if (read.state === "broken") throw new CastError(`${read.problem.path} of ${ownerLabel(from)}: ${read.problem.message}. Nothing was copied`, "invalid-character", read.stored.problems);
-  if (read.state !== "usable") throw new CharacterNotRead(read.problem);
+  if (read.state !== "usable") throw notRead(read.problem);
   const { manifest } = read;
 
   await withStaging(ownerDir(root, owner), async (staging) => {
@@ -125,22 +135,27 @@ export async function copyAsked(root: string, asked: CastingLevel, id: string, e
       const to = join(made, ...names.slice(folder.length));
       if (copied.has(to)) return to;
       await mkdir(dirname(to), { recursive: true });
-      if (!(await above.copy(names, to))) throw new CharacterNotRead(above.problem("link", names.join("/"), `${names.join("/")} is behind a symbolic link: it is not followed`));
+      if (!(await above.copy(names, to))) throw notRead(above.problem("link", names.join("/"), `${names.join("/")} is behind a symbolic link: it is not followed`));
       copied.add(to);
       return to;
     };
-    await copy([...folder, CHARACTER_MANIFEST]);
+    // The record that was copied is the one that was read, whatever the other says by the time the copy has its place.
+    const copiedAt = await revisionOfFile(await copy([...folder, CHARACTER_MANIFEST]));
+    if (copiedAt !== expectedRevision) throw new CharacterMoved(copiedAt);
     for (const said of [...Object.values(manifest.documents ?? {}), manifest.voice?.motif, manifest.likeness?.evidence]) {
       const names = said === undefined ? null : namesOf(said);
       if (!names) continue;
+      const path = [...folder, ...names].join("/");
       const look = await above.look([...folder, ...names]);
-      if (look.is === "file") await copy([...folder, ...names]);
-      else if (look.is !== "missing" && look.is !== "folder") throw new CharacterNotRead(above.problemOf([...folder, ...names].join("/"), look));
+      if (look.is === "file") {
+        if (!above.reading.take("hashed-bytes", look.bytes)) throw notRead(above.problem("not-read", path, `${path} is more than one copy takes, with the rest of the character`));
+        await copy([...folder, ...names]);
+      } else if (look.is !== "missing" && look.is !== "folder") throw notRead(above.problemOf(path, look));
     }
     for (const form of manifest.forms ?? []) for (const release of form.releases ?? []) {
       const names = namesOf(release.path);
       const files = names ? await releasedFiles(above, [...folder, ...names]) : { unknown: `it is recorded at ${release.path}, which is not a folder that is read` };
-      if ("unknown" in files) throw new CharacterNotRead(above.problem("not-read", folder.join("/"), `the release "${release.id}" of "${form.id}" could not be read whole: ${files.unknown}`));
+      if ("unknown" in files) throw notRead(above.problem("not-read", folder.join("/"), `the release "${release.id}" of "${form.id}" could not be read whole: ${files.unknown}`));
       const hashed: { path: string; sha256: string; bytes: number }[] = [];
       for (const { names: file, bytes } of files) hashed.push({ path: file.slice(folder.length + names!.length).join("/"), sha256: await sha256Of(await copy(file), options.signal), bytes });
       if (hashed.length === 0 || stateOfTree(treeOf(hashed), release) !== "as-released") {

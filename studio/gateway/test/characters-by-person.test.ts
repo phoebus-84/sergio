@@ -3,7 +3,8 @@
 // what is replaced is kept, and put back by the routes every file has.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import fs, { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import fsp from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -176,6 +177,14 @@ describe("a character made", () => {
     put("lessons/characters/wren/character.md", "written before");
     await done("POST", `${CHANNEL}/characters`, { id: "wren", name: "Wren", identity: "another" });
     expect(text("lessons/characters/wren/character.md")).toBe("written before");
+  });
+
+  it("is refused where a file is in the way of its folder", async () => {
+    for (const [place, status, error] of [["tide/characters", 422, "not-read"], ["tide/characters/owl", 409, "character-exists"]] as const) {
+      put(place, "a file");
+      expect(await refused("POST", `${FILM}/characters`, { id: "owl", name: "Owl" }), place).toMatchObject({ status, error });
+      rmSync(at("tide/characters"), { recursive: true });
+    }
   });
 
   it("asked by two at once is made by one", async () => {
@@ -415,6 +424,87 @@ describe.each([["a series, of its channel's", SERIES, CHANNEL, { level: "channel
     expect((await change(level, "seal", { name: "The series' seal" })).name).toBe("The series' seal");
   });
 
+  /** Do `then` once, as soon as the file of the other that ends so is copied, or `first`, before it is. */
+  const during = async <T>(ending: string, { first, then }: { first?: () => void; then?: () => void }, work: () => Promise<T>): Promise<T> => {
+    const { copyFile } = fsp;
+    let times = 0;
+    fsp.copyFile = async (...args: Parameters<typeof copyFile>) => {
+      const isIt = String(args[0]).endsWith(ending) && (times += 1) === 1;
+      if (isIt) first?.();
+      await copyFile(...args);
+      if (isIt) then?.();
+    };
+    syncBuiltinESMExports();
+    try {
+      return await work();
+    } finally {
+      fsp.copyFile = copyFile;
+      syncBuiltinESMExports();
+      expect(times).toBe(1);
+    }
+  };
+  const nothingCopied = () => expect([".making", "characters/seal"].filter((name) => existsSync(at(dir, name)))).toEqual([]);
+  const record = `${from}/characters/seal/character.yaml`;
+
+  it("is refused, and leaves nothing, of one that is changed while it is copied, for good or only as its record is read", async () => {
+    const { revision } = await read(above, "seal");
+    const before = text(record);
+    const other = before.replace("name: Seal", "name: Another");
+    const change = () => put(record, other);
+    const back = () => put(record, before);
+    const asked = () => ask("person", "POST", `${level}/characters/seal/copy`, { expectedRevision: revision });
+    for (const [ending, on] of [["v1/rig.glb", { then: change }], ["character.yaml", { first: change, then: back }]] as const) {
+      const { status, body } = await during(ending, on, asked);
+      expect([status, body.error, body.details], `${ending} ${JSON.stringify(body)}`).toEqual([409, "CONFLICT", { path: "characters/seal/character.yaml", expectedRevision: revision, currentRevision: revisionOf(Buffer.from(other)) }]);
+      nothingCopied();
+      back();
+    }
+    await copy();
+  });
+
+  it("has the files its record names, its voice's sound and what permits its likeness among them; one that is a link is refused, and so is one there is no room to compare", async () => {
+    put(record, `${text(record).replace("voice:", "voice:\n  motif: sounds/motif.wav")}likeness:\n  of: A teacher who agreed\n  permission: Signed\n  evidence: papers/release.pdf\n`);
+    put(`${from}/characters/seal/sounds/motif.wav`, "a sound");
+    put(`${from}/characters/seal/papers/release.pdf`, "a paper");
+    const { revision } = await read(above, "seal");
+    for (const name of ["character.md", "sounds/motif.wav", "papers/release.pdf"]) {
+      const file = at(from, "characters/seal", name);
+      const was = readFileSync(file);
+      rmSync(file);
+      put("tide/kept.md", was);
+      symlinkSync(at("tide/kept.md"), file);
+      const { status, error, message } = await refusedCopy(revision);
+      expect([status, error, message], name).toEqual([422, "not-read", expect.stringMatching(/symbolic link.*Nothing was copied$/)]);
+      nothingCopied();
+      rmSync(file);
+      // As long as three gigabytes, and none of the disk's.
+      put(`${from}/characters/seal/${name}`, "");
+      truncateSync(file, 3 * 1024 ** 3);
+      const answer = await ask("person", "POST", `${level}/characters/seal/copy`, { expectedRevision: revision });
+      expect([answer.status, answer.body.error], name).toEqual([422, "not-read"]);
+      nothingCopied();
+      rmSync(file);
+      put(`${from}/characters/seal/${name}`, was);
+    }
+    await copy();
+    expect(files(`${dir}/characters/seal`)).toEqual(files(`${from}/characters/seal`));
+  });
+
+  it("is refused where a file, or a link, is in the way of its folder, or of the one it is made aside in", async () => {
+    const { revision } = await read(above, "seal");
+    put(`${dir}/characters`, "a file");
+    expect(await refusedCopy(revision)).toMatchObject({ status: 422, error: "not-read", details: { problem: { code: "not-regular", path: "characters" } } });
+    rmSync(at(dir, "characters"));
+    put(`${dir}/.making`, "a file");
+    expect(await refusedCopy(revision)).toMatchObject({ status: 409, error: "ENGINE_FOLDER" });
+    rmSync(at(dir, ".making"));
+    mkdirSync(join(box, "elsewhere"));
+    symlinkSync(join(box, "elsewhere"), at(dir, ".making"));
+    expect(await refusedCopy(revision)).toMatchObject({ status: 409, error: "ENGINE_FOLDER" });
+    rmSync(at(dir, ".making"));
+    await copy();
+  });
+
   it("goes through no link in the level it is made in", async () => {
     const { revision } = await read(above, "seal");
     mkdirSync(join(box, "elsewhere"));
@@ -422,6 +512,12 @@ describe.each([["a series, of its channel's", SERIES, CHANNEL, { level: "channel
     expect(await refusedCopy(revision)).toMatchObject({ status: 422, error: "not-read" });
     expect(readdirSync(join(box, "elsewhere"))).toEqual([]);
   });
+});
+
+it("a channel and a film have no level above them to copy a character from", async () => {
+  const { revision } = await read(CHANNEL, "fox");
+  createCharacter(root, ["tide"], { id: "fox", name: "Fox" });
+  for (const url of [`${CHANNEL}/series/_`, `${FILM}/series/_`]) expect(await refused("POST", `${url}/characters/fox/copy`, { expectedRevision: revision }), url).toMatchObject({ status: 400, error: "BAD_REQUEST" });
 });
 
 it("the agent's credential makes and changes no character here", async () => {

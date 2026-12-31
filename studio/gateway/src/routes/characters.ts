@@ -92,7 +92,7 @@ export function registerCharacterRoutes(app: FastifyInstance, { root, hashOf, ce
   };
 
   /** Make or change the character `id`, by `work`, and answer it as the level sees it, or why not. */
-  const changeOne = async (reply: FastifyReply, id: string, expected: string | null, work: () => Promise<CharacterChanged>): Promise<CharacterChanged | FastifyReply> => {
+  const changeOne = async (reply: FastifyReply, id: string, expected: string | null, work: () => Promise<CharacterChanged | FastifyReply>): Promise<CharacterChanged | FastifyReply> => {
     try {
       return await work();
     } catch (error) {
@@ -131,7 +131,8 @@ export function registerCharacterRoutes(app: FastifyInstance, { root, hashOf, ce
         if (found.length > 0) return refuse(reply, 400, ErrorCode.BAD_REQUEST, "The body is not one this route takes: expectedRevision, the revision of the character above as it was read.", problems(found));
         const { id, ...level } = request.params as CastingLevel & { id: string };
         const { expectedRevision } = body as CharacterCopy;
-        const answer = await changeOne(reply, id, expectedRevision, async () => (await copyAsked(root, level, id, expectedRevision, keptOf(request), options))!);
+        const answer = await changeOne(reply, id, expectedRevision, async () => await copyAsked(root, level, id, expectedRevision, keptOf(request), options)
+          ?? refuse(reply, 400, ErrorCode.BAD_REQUEST, "A film has no level above it to copy a character from: name one of its scenes."));
         return "character" in answer ? reply.status(201).send(answer) : answer;
       });
     read<CastRead>(`${prefix}/cast`, "Who plays what in a series, a film or a film's scene, whose roles are its own and those of the film that it does not cast itself, and whether what each role pins is still what was released: CastRead in character-answers.schema.json. 404 no-cast for a channel, which casts nobody.", "characters",
