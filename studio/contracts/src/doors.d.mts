@@ -58,6 +58,8 @@ export declare function askedFirst<T>(root: string, ask: () => void, work: () =>
 /** Why, of a refusal said about something that was made all the same: its message without that nothing was changed, and without to try again. */
 export declare function reasonOf(message: string): string;
 /** Move, take away or link what was asked for, at `file`, by `work`, at once, telling the library's other processes. */
-export declare function movedHere<T>(file: string, work: () => T): T;
+export declare function movedHere<T>(file: string, work: () => T, how?: { judged?: boolean }): T;
+/** Whether what is written at `real` may change who decides in the library that was looked at. */
+export declare function mayDecideHere(real: string): boolean;
 /** The library that what is being served has looked at; undefined where it has not. */
 export declare function lookedAt(): string | undefined;

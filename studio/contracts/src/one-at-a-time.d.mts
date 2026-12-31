@@ -7,11 +7,7 @@ import type { FilesBusyError } from "./file-locks.mjs";
 export interface MadeSoFar {
   alone: number;
   beside: number;
-  /** Of the files that say who decides. */
-  deciding: number;
 }
-/** Say that a file that says who decides was written, in the same go as it was. */
-export declare function madeDeciding(root: string): void;
 /** What was changed in the library at `root` until now. */
 export declare function madeSoFar(root: string): MadeSoFar;
 /** The places of the files and folders written in the library since `beside` of its writes were; null when they are not all told. */

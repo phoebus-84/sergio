@@ -55,9 +55,9 @@ import { askForBudget, askForCut, askWhoDecides, askedFirst, refuseWhereGone } f
 import { isReadForIt, mayDecide } from "./who-decides.mjs";
 import { guardedName } from "./engine-records.mjs";
 import { RecordNotKept, nameFresh, placeWithRecord } from "./guarded-write.mjs";
-import { movedAt, movesOf } from "./move-at-once.mjs";
-import { UNCOUNTED, isCounted, movedLater, movesRead, whichLibrary } from "./library-moves.mjs";
-import { madeDeciding, madeInTurn, madeSince, madeSoFar } from "./one-at-a-time.mjs";
+import { movedAt } from "./move-at-once.mjs";
+import { OVERTAKEN, UNCOUNTED, isCounted, movedLater, movesRead, whichLibrary } from "./library-moves.mjs";
+import { madeInTurn, madeSince, madeSoFar } from "./one-at-a-time.mjs";
 import { FilesBusyError, fileLockAsked, withLibraryLocks } from "./file-locks.mjs";
 import { damagedRevision, noLongerKept, recordCopy, recordRevision, removeHalfKept, revisionFile, revisionOfFile } from "./file-revisions.mjs";
 import { newStepId } from "./step-id.mjs";
@@ -570,11 +570,9 @@ async function judged(history, { alone = false, still = async () => true, looks 
    * it knows those files by their new place, not by the one written. Whoever
    * loosens those locks has such a write judge the change again.
    */
-  const isAsJudged = (decides) => {
+  const isAsJudged = () => {
     const now = madeSoFar(root);
     if (now.alone !== at.alone) return false;
-    // What says who decides is judged by the rest that does: one written since may be what makes this one ask less.
-    if (byAgent && (alone || decides) && now.deciding !== at.deciding) return false;
     if (!alone || now.beside === at.beside) return true;
     const places = madeSince(root, at.beside);
     return places !== null && taken.length === 2 && places.every((place) => taken.every((look) => isUntouchedBy(look, place)));
@@ -593,9 +591,9 @@ async function judged(history, { alone = false, still = async () => true, looks 
   const refusal = await ask();
   /**
    * `put`, for a file that says who decides: what gives it its name, at once,
-   * after `work`. It is asked again just before, and said just after, with
-   * nothing waited for between: two are never in the middle of it together. The
-   * library's other processes are told as of a move (library-moves.mjs).
+   * after `work`. What says who decides is judged by the rest that does, so it
+   * is told of as a move is (library-moves.mjs), and is made, as a move is, only
+   * while nothing else was told of since it was judged.
    */
   const make = async (work, { put, ...how } = {}) => {
     for (;;) {
@@ -603,17 +601,14 @@ async function judged(history, { alone = false, still = async () => true, looks 
       const isMade = await madeInTurn(root, { alone, ...how }, async () => {
         // In the turn, just before it is made: the one place where this is asked, whatever was waited for.
         refuseWhereGone(root, folder);
-        if (!isAsJudged(put !== undefined) || (byAgent && (await movesRead(root)) !== at.moves) || !(await still())) return false;
+        if (!isAsJudged() || (byAgent && (await movesRead(root)) !== at.moves) || !(await still())) return false;
         if (put === undefined) {
-          done = alone ? await movedLater(root, at.moves, work, (moves) => { at.moves = moves; }) : await work();
-          return true;
+          done = alone ? await movedLater(root, at.moves, work, (moves) => { at.moves = moves; }, { judged: byAgent }) : await work();
+        } else {
+          await work();
+          done = movedAt(root, at.moves, put, (moves) => { if (byAgent) at.moves = moves; }, { judged: byAgent });
         }
-        await work();
-        if (!isAsJudged(true) || (byAgent && movesOf(root) !== at.moves)) return false;
-        done = movedAt(root, at.moves, put, (moves) => { if (byAgent) at.moves = moves; });
-        madeDeciding(root);
-        at.deciding += 1;
-        return true;
+        return done !== OVERTAKEN;
       });
       if (isMade) {
         // Its own is no change of what it was judged by; and what is made is not to be judged as often again.

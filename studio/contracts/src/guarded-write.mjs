@@ -14,7 +14,7 @@
 
 import * as path from "node:path";
 import { chmodSync, constants, copyFileSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
-import { askNoUnit, askTheDoors, askWhereFrom, lookedAt, movedHere } from "./doors.mjs";
+import { askNoUnit, askTheDoors, askWhereFrom, mayDecideHere, movedHere } from "./doors.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
 import { reportWrite } from "./write-ledger.mjs";
 import { temporaryFor } from "./write-temporary.mjs";
@@ -22,7 +22,7 @@ import { realPathOfSync } from "./write-place.mjs";
 import { engineRecordAt, guardedName } from "./engine-records.mjs";
 import { isPersons } from "./guarded-names.mjs";
 import { saysSpend } from "./older-spend.mjs";
-import { isReadForIt, saysWhoDecides } from "./who-decides.mjs";
+import { isReadForIt } from "./who-decides.mjs";
 
 /** File systems with no hard links: a new file is then made by its own name, exclusively. */
 const NO_HARD_LINKS = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EMLINK", "EXDEV"]);
@@ -72,8 +72,8 @@ export function nameFresh(temporary, real) {
   }
 }
 
-/** Write `file`, whose real place is `real`, by `work`; where it says who decides, the library's other processes are told, as of a move: what they judged before it is judged again. */
-const told = (file, real, work) => (lookedAt() !== undefined && saysWhoDecides(path.relative(lookedAt(), real)) ? movedHere(file, work) : work());
+/** Write `file`, whose real place is `real`, by `work`; where it says who decides, the library's other processes are told, as of a move, and it is written only while none of them told of one since it was judged. */
+const told = (file, real, work) => (mayDecideHere(real) ? movedHere(file, work, { judged: true }) : work());
 
 /** Make `real` by `make(temporary)`; `fresh`, only where nothing is (EEXIST, as the disk says it). */
 function putAt(real, make, { fresh = false } = {}) {
