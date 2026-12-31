@@ -1,0 +1,280 @@
+// Who may change who decides (ADR-0136): the rule itself, as the judge that
+// every way of writing for the agent asks tells it. A person is never asked it.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { controlOf, isUnderWay, whoIsAskedLess, whyNotNamed, whyNotOfLevel } from "../../../src/pipeline/who-decides.js";
+
+const BUILTIN = fileURLToPath(new URL("../../../../pipelines/pipelines", import.meta.url));
+const roots: string[] = [];
+beforeEach(() => { vi.stubEnv("AVG_BUILTIN_PIPELINES", BUILTIN); });
+afterEach(() => {
+  vi.unstubAllEnvs();
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+const DONE = `${JSON.stringify({ type: "stage-leased", data: { stageId: "x" } })}\n`;
+const UNITS = { film: "a-film", scene: "a-film/scenes/010-one", other: "a-film/scenes/020-two", shot: "a-film/scenes/010-one/shots/010-a", next: "a-film/scenes/010-one/shots/020-b", far: "a-film/scenes/020-two/shots/010-a" } as const;
+type Name = keyof typeof UNITS;
+
+/** A film of two scenes and three shots; `says`, files by their place in the library; `underWay`, the units something was done in. */
+function library(says: Record<string, string> = {}, underWay: readonly Name[] = []) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "who-may-")));
+  roots.push(root);
+  const put = (file: string, text: string) => {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), text);
+  };
+  for (const [unit, dir] of Object.entries(UNITS)) put(`${dir}/${unit === "film" ? "film" : ["scene", "other"].includes(unit) ? "scene" : "shot"}.yaml`, "title: x\n");
+  for (const [file, text] of Object.entries(says)) put(file, text);
+  for (const unit of underWay) put(`${UNITS[unit]}/journal/events.jsonl`, DONE);
+  const judged = (change: { [file: string]: string | null | undefined }) =>
+    whoIsAskedLess(root, (file) => file, { writes: Object.entries(change).map(([file, content]) => ({ real: join(root, file), content })) });
+  const moved = (taken: string, to: string | null) => whoIsAskedLess(root, (file) => file, { op: { taken: join(root, taken), put: to === null ? null : join(root, to) } });
+  return { root, put, judged, moved };
+}
+
+const stage = (id: string, on: string, { review = "none", autopilot = true } = {}) =>
+  `    - { id: ${id}, name: ${id}, type: editorial, outputs: [{ contract: ${id}.md, version: "1.0.0" }], gates: { autopilot: ${autopilot}, review: ${review}, retry_on_failure: 0 }, depends_on: [${on}] }\n`;
+const manifest = (id: string, stages: string) => `pipeline:\n  id: ${id}\n  version: "1.0.0"\n  stages:\n${stages}`;
+const OWN = manifest("own", stage("words", "", { review: "human" }) + stage("picture", "words"));
+
+// Which value is changed, the file it is in, and what it is of.
+const SCOPES: { of: string; file: string; key: string; asks: string; less: string; within: Name; outside: Name }[] = [
+  { of: "the film's own value", file: "a-film/pipeline.yaml", key: "pipeline", asks: "film-project", less: "film-project-auto", within: "film", outside: "scene" },
+  { of: "the film's value for its scenes", file: "a-film/pipeline.yaml", key: "scenes", asks: "film-scene", less: "film-scene-auto", within: "other", outside: "film" },
+  { of: "the film's value for its shots", file: "a-film/pipeline.yaml", key: "shots", asks: "film-shot", less: "film-shot-auto", within: "far", outside: "other" },
+  { of: "a scene's own declaration", file: `${UNITS.scene}/pipeline.yaml`, key: "pipeline", asks: "film-scene", less: "film-scene-auto", within: "scene", outside: "other" },
+  { of: "a scene's value for its shots", file: `${UNITS.scene}/pipeline.yaml`, key: "shots", asks: "film-shot", less: "film-shot-auto", within: "next", outside: "far" },
+  { of: "a shot's own declaration", file: `${UNITS.shot}/pipeline.yaml`, key: "pipeline", asks: "film-shot-directed", less: "film-shot", within: "shot", outside: "next" },
+];
+
+describe.each(SCOPES)("$of", ({ file, key, asks, less, within, outside }) => {
+  const say = (name: string) => `${key}: ${name}\n`;
+  const refused = { unit: expect.stringMatching(/^a-film/), why: expect.any(String) };
+
+  it("is lowered where nothing of it is under way, whatever is elsewhere", () => {
+    const { judged } = library({ [file]: say(asks) }, [outside]);
+    expect(judged({ [file]: say(less) })).toBeNull();
+    expect(judged({ [file]: null })).toBeNull();
+  });
+
+  it("is not lowered where something of it is", () => {
+    const { judged } = library({ [file]: say(asks) }, [within]);
+    expect(judged({ [file]: say(less) })).toEqual(refused);
+  });
+
+  it("is raised, or said again, where something of it is", () => {
+    const { judged } = library({ [file]: say(less) }, [within]);
+    expect(judged({ [file]: say(asks) })).toBeNull();
+    expect(judged({ [file]: say(less) })).toBeNull();
+    // And not lowered again after.
+    expect(library({ [file]: say(asks) }, [within]).judged({ [file]: say(less) })).toEqual(refused);
+  });
+
+  it("is not changed to, or from, what cannot be told, where something of it is", () => {
+    const { judged } = library({ [file]: say(asks) }, [within]);
+    for (const text of [say("there-is-none"), `${key}: Not An Id\n`, `${key}: [`, `${key}: { id: ${asks} }\n`, undefined]) expect(judged({ [file]: text }), String(text)).toEqual(refused);
+    for (const text of [`${key}: { id: ${asks} }\n`, `${key}: [`]) expect(library({ [file]: text }, [within]).judged({ [file]: say(asks) }), text).toEqual(refused);
+    // Where nothing is, it is.
+    expect(library({ [file]: say(asks) }).judged({ [file]: `${key}: [` })).toBeNull();
+  });
+
+  it("leaves the rest of the file to be changed", () => {
+    const { judged } = library({ [file]: `${say(asks)}models: { still-from-prompt: "fal:a" }\n` }, [within]);
+    expect(judged({ [file]: `${say(asks)}models: { still-from-prompt: "fal:b" }\n` })).toBeNull();
+    expect(judged({ [file]: `# said again\n${say(asks)}` })).toBeNull();
+  });
+});
+
+describe("what a declaration gone, or a nearer one, comes to", () => {
+  it("a declaration taken away is judged as what is then in force: the level above, or the default", () => {
+    const file = `${UNITS.shot}/pipeline.yaml`;
+    const { judged } = library({ [file]: "pipeline: film-shot-directed\n" }, ["shot"]);
+    expect(judged({ [file]: null })).toMatchObject({ unit: "a-film/010-one/010-a", why: expect.stringContaining('it runs "film-shot-directed", and "film-shot"') });
+    expect(library({ [file]: "pipeline: film-shot-auto\n" }, ["shot"]).judged({ [file]: null })).toBeNull();
+    expect(library({ [file]: "pipeline: film-shot\n", "a-film/pipeline.yaml": "shots: film-shot-auto\n" }, ["shot"]).judged({ [file]: null })).not.toBeNull();
+    expect(library({ [file]: "pipeline: film-shot-auto\n", "a-film/pipeline.yaml": "shots: film-shot-directed\n" }, ["shot"]).judged({ [file]: null })).toBeNull();
+  });
+
+  it("a value holds nothing of a unit that says its own", () => {
+    const { judged } = library({ [`${UNITS.shot}/pipeline.yaml`]: "pipeline: film-shot\n" }, ["shot"]);
+    expect(judged({ "a-film/pipeline.yaml": "shots: film-shot-auto\n" })).toBeNull();
+    // And of one that a scene speaks for.
+    expect(library({ [`${UNITS.scene}/pipeline.yaml`]: "shots: film-shot\n" }, ["shot"]).judged({ "a-film/pipeline.yaml": "shots: film-shot-auto\n" })).toBeNull();
+  });
+
+  it("several files are judged by what they come to together", () => {
+    const { judged } = library({}, ["shot"]);
+    const change = { "a-film/pipeline.yaml": "shots: film-shot-auto\n" };
+    expect(judged(change)).not.toBeNull();
+    expect(judged({ ...change, [`${UNITS.shot}/pipeline.yaml`]: "pipeline: film-shot\n" })).toBeNull();
+  });
+});
+
+describe("a manifest of a film's own", () => {
+  const FILE = "a-film/pipelines/own.yaml";
+  const declared = { [`${UNITS.shot}/pipeline.yaml`]: "pipeline: own\n", [FILE]: OWN };
+
+  it("asks no less of the units under way that run it", () => {
+    const { judged } = library(declared, ["shot"]);
+    expect(judged({ [FILE]: OWN.replace("review: human", "review: none") })).toMatchObject({ why: 'the pipeline it runs, "own", then asks nobody to review "words"' });
+    expect(judged({ [FILE]: OWN.replace("review: human", "review: skill") })).toMatchObject({ why: expect.stringContaining('takes the agent\'s own review of "words"') });
+    expect(judged({ [FILE]: null })).toMatchObject({ why: expect.stringContaining('there is no pipeline "own"') });
+    expect(judged({ [FILE]: "pipeline: [" })).toMatchObject({ why: expect.stringContaining('"a-film/pipelines/own.yaml" is there and cannot be read') });
+    // What follows a stage a person is asked at waits for it still.
+    expect(judged({ [FILE]: OWN.replace("depends_on: [words]", "depends_on: []") })).toMatchObject({ why: expect.stringContaining('does not have "picture" wait for "words"') });
+    expect(judged({ [FILE]: manifest("own", stage("picture", "")) })).toMatchObject({ why: expect.stringContaining('has no stage "words"') });
+  });
+
+  it("may ask more, say something else, or be one that no unit under way runs", () => {
+    const { judged } = library(declared, ["shot"]);
+    expect(judged({ [FILE]: OWN.replace('depends_on: [words] }', "depends_on: [words] }").replace("autopilot: true, review: none", "autopilot: false, review: human") })).toBeNull();
+    expect(judged({ [FILE]: OWN.replace("name: words", "name: The words") })).toBeNull();
+    expect(judged({ "a-film/pipelines/another.yaml": manifest("another", stage("words", "")) })).toBeNull();
+    expect(library(declared, ["next"]).judged({ [FILE]: OWN.replace("review: human", "review: none") })).toBeNull();
+  });
+
+  it("does not keep a stage for a person no longer", () => {
+    const kept = OWN.replace("autopilot: true, review: human", "autopilot: false, review: human");
+    expect(library({ ...declared, [FILE]: kept }, ["shot"]).judged({ [FILE]: OWN })).toMatchObject({ why: expect.stringContaining('does not keep "words" for a person') });
+  });
+
+  it("is judged where it is read: one of an id the engine has, in a folder nearer to the unit", () => {
+    const auto = manifest("film-shot", ["plan", "media", "cut", "render"].map((id, i, all) => stage(id, all[i - 1] ?? "")).join(""));
+    const near = `${UNITS.scene}/pipelines/any-name.yaml`;
+    expect(library({}, ["shot"]).judged({ [near]: auto })).toMatchObject({ unit: "a-film/010-one/010-a" });
+    expect(library({}, ["far"]).judged({ [near]: auto })).toBeNull();
+    // The library's own is read by every film.
+    expect(library({}, ["far"]).judged({ "pipelines/any-name.yaml": auto })).toMatchObject({ unit: "a-film/020-two/010-a" });
+    // One whose name begins with a dot is read by none.
+    expect(library({}, ["shot"]).judged({ [`${UNITS.scene}/pipelines/.any-name.yaml`]: auto })).toBeNull();
+    // Two of one id in a folder: which is read is not known.
+    expect(library({ [near]: OWN }, ["shot"]).judged({ [`${UNITS.scene}/pipelines/a.yaml`]: OWN, [`${UNITS.shot}/pipeline.yaml`]: "pipeline: own\n" })).toMatchObject({ why: expect.stringContaining('two manifests of one folder say "own"') });
+  });
+});
+
+describe("a folder or a link moved, or taken away", () => {
+  const directed = { [`${UNITS.scene}/pipeline.yaml`]: "shots: film-shot-directed\n" };
+
+  it("a shot is asked as much where it goes", () => {
+    const { moved } = library(directed, ["shot"]);
+    expect(moved(UNITS.shot, "a-film/scenes/020-two/shots/090-z")).toMatchObject({ unit: "a-film/020-two/090-z" });
+    expect(moved(UNITS.shot, "a-film/scenes/010-one/shots/090-z")).toBeNull();
+    expect(moved(UNITS.next, "a-film/scenes/020-two/shots/090-z")).toBeNull();
+    expect(library(directed, ["far"]).moved(UNITS.far, "a-film/scenes/010-one/shots/090-z")).toBeNull();
+    expect(moved(UNITS.scene, "a-film/scenes/090-z")).toBeNull();
+    expect(moved(UNITS.shot, null)).toBeNull();
+  });
+
+  it("one set aside is a unit still, and one that comes from no unit's place is not known", () => {
+    const { root, judged, moved } = library(directed, ["shot"]);
+    const aside = "a-film/scenes/010-one/shots/_a";
+    expect(moved(UNITS.shot, aside)).toBeNull();
+    renameSync(join(root, UNITS.shot), join(root, aside));
+    expect(judged({ [`${UNITS.scene}/pipeline.yaml`]: null })).toMatchObject({ unit: "a-film/010-one/_a" });
+    expect(moved(aside, UNITS.shot)).toBeNull();
+    mkdirSync(join(root, "a-film/kept"));
+    renameSync(join(root, aside), join(root, "a-film/kept/a"));
+    expect(moved("a-film/kept/a", UNITS.shot)).toMatchObject({ why: expect.stringContaining("not known where it comes from") });
+  });
+
+  it("a folder of manifests, a declaration, or what a link leads to", () => {
+    const own = { [`${UNITS.shot}/pipeline.yaml`]: "pipeline: own\n", "a-film/pipelines/own.yaml": OWN };
+    expect(library(own, ["shot"]).moved("a-film/pipelines", "a-film/set-aside")).not.toBeNull();
+    expect(library(own, ["shot"]).moved("a-film/pipelines", "a-film/scenes/010-one/pipelines")).toBeNull();
+    expect(library(directed, ["shot"]).moved(`${UNITS.scene}/pipeline.yaml`, `${UNITS.scene}/was.yaml`)).not.toBeNull();
+    expect(library({ "a-film/loose.yaml": "shots: film-shot-auto\n" }, ["shot"]).moved("a-film/loose.yaml", "a-film/pipeline.yaml")).not.toBeNull();
+    const { root, judged, moved } = library({ "a-film/elsewhere/any.txt": "shots: film-shot-directed\n" }, ["shot"]);
+    symlinkSync("elsewhere/any.txt", join(root, "a-film", "pipeline.yaml"));
+    expect(judged({ "a-film/elsewhere/any.txt": "shots: film-shot-auto\n" })).not.toBeNull();
+    expect(moved("a-film/pipeline.yaml", null)).not.toBeNull();
+    expect(moved("a-film/elsewhere", "a-film/other")).not.toBeNull();
+  });
+});
+
+describe("what is under way", () => {
+  it.each([
+    ["a stage claimed", '{"type":"stage-leased"}', true], ["a claim given back", '{"type":"stage-released"}', true], ["a review asked for", '{"type":"approval-requested"}', true],
+    ["a take chosen", '{"type":"take-selected"}', true], ["a line that cannot be read", '{"type":"stage-', true], ["a line of no type", "{}", true],
+    ["a file changed, or a control", '{"type":"file-changed"}\n{"type":"manifest-changed"}\n', false], ["nothing", "\n", false],
+  ])("%s", (_what, line, is) => {
+    const { root, put } = library();
+    put(`${UNITS.shot}/journal/events.jsonl`, line);
+    expect(isUnderWay(join(root, UNITS.shot))).toBe(is);
+  });
+
+  it("no journal is none, and one that cannot be read may be any", () => {
+    const { root } = library();
+    expect(isUnderWay(join(root, UNITS.shot))).toBe(false);
+    mkdirSync(join(root, UNITS.shot, "journal", "events.jsonl"), { recursive: true });
+    expect(isUnderWay(join(root, UNITS.shot))).toBe(true);
+  });
+});
+
+const SHOT = { channel: "a-film", series: "010-one", episode: "010-a" };
+const SCENE = { ...SHOT, episode: "_" };
+const FILM = { channel: "a-film", series: "_", episode: "_" };
+
+describe("a pipeline named for one call", () => {
+  it("is one that asks as much as the unit's own", () => {
+    const { root } = library();
+    for (const same of ["film-shot", "film-shot-directed"]) expect(whyNotNamed(root, SHOT, same)).toBeNull();
+    expect(whyNotNamed(root, SHOT, "film-shot-auto")).toMatch(/^a-film\/010-one\/010-a runs "film-shot", and "film-shot-auto" is not shown to ask a person as much: it asks nobody to review "media" \(ADR-0136\)/);
+    expect(whyNotNamed(root, SHOT, "there-is-none")).toMatch(/there is no pipeline "there-is-none"/);
+    expect(whyNotNamed(root, SHOT, "film-scene")).toMatch(/has no stage "media"/);
+  });
+
+  it("is none, but its own, where the unit's own cannot be read", () => {
+    const { root } = library({ [`${UNITS.shot}/pipeline.yaml`]: "pipeline: [" });
+    expect(whyNotNamed(root, SHOT, "film-shot-directed")).toMatch(/what the library declares for it cannot be read/);
+  });
+});
+
+describe("what a control is", () => {
+  const value = (pipeline: string | null, from: string, file: string | null, more = {}) => ({ pipeline, from, file, state: "named", underWay: false, ...more });
+
+  it("each value, with the level that says it, and what is under way in it", () => {
+    const { root } = library({ "a-film/pipeline.yaml": "scenes: film-scene-auto\nshots: film-shot-directed\n", [`${UNITS.scene}/pipeline.yaml`]: "shots: film-shot-auto\n" }, ["shot"]);
+    expect(controlOf(root, FILM).values).toEqual({
+      pipeline: value("film-project", "default", null), scenes: value("film-scene-auto", "film", "a-film/pipeline.yaml"),
+      // The shot under way is told by its scene, and not by the film.
+      shots: value("film-shot-directed", "film", "a-film/pipeline.yaml"),
+    });
+    expect(controlOf(root, SCENE).values).toEqual({
+      pipeline: value("film-scene-auto", "film", "a-film/pipeline.yaml"), shots: value("film-shot-auto", "scene", `${UNITS.scene}/pipeline.yaml`, { underWay: true }),
+    });
+    expect(controlOf(root, SHOT).values).toEqual({ pipeline: value("film-shot-auto", "scene", `${UNITS.scene}/pipeline.yaml`, { underWay: true }) });
+  });
+
+  it("says a file that cannot be read, and a pipeline in the file's own text", () => {
+    const { root } = library({ "a-film/pipeline.yaml": "shots: [\n", [`${UNITS.scene}/pipeline.yaml`]: "pipeline: { id: mine, stages: [] }\n" });
+    expect(controlOf(root, FILM).values.shots).toEqual(value(null, "film", "a-film/pipeline.yaml", { state: "unreadable", problem: "a-film/pipeline.yaml does not parse" }));
+    expect(controlOf(root, SCENE).values.pipeline).toEqual(value("mine", "scene", `${UNITS.scene}/pipeline.yaml`, { state: "inline" }));
+  });
+
+  it("has a revision that moves with what it says, and not with the rest", () => {
+    const { root, put } = library();
+    const first = controlOf(root, SHOT).revision;
+    put(`${UNITS.shot}/pipeline.yaml`, "models: { still-from-prompt: 'fal:a' }\n");
+    put(`${UNITS.shot}/journal/events.jsonl`, DONE);
+    expect(controlOf(root, SHOT).revision).toBe(first);
+    put("a-film/pipeline.yaml", "shots: film-shot-auto\n");
+    expect(controlOf(root, SHOT).revision).not.toBe(first);
+  });
+});
+
+describe("a pipeline is of a level", () => {
+  it("by the engine's own that it extends", () => {
+    const { root } = library({ "a-film/pipelines/mine.yaml": manifest("mine", stage("notes", "")).replace("  stages:\n", '  extends: { pipeline: film-shot, version: "1.0.0" }\n  stages:\n'), "a-film/pipelines/own.yaml": OWN });
+    expect(whyNotOfLevel(root, FILM, "shots", "film-shot-auto")).toBeNull();
+    expect(whyNotOfLevel(root, FILM, "shots", "mine")).toBeNull();
+    expect(whyNotOfLevel(root, FILM, "pipeline", "own")).toBeNull();
+    expect(whyNotOfLevel(root, SHOT, "pipeline", "film-scene")).toBe('"film-scene" is a pipeline of a scene, not of a shot');
+    expect(whyNotOfLevel(root, FILM, "scenes", "mine")).toBe('"mine" is a pipeline of a shot, not of a scene');
+    expect(whyNotOfLevel(root, SCENE, "pipeline", "narrated-illustrated-video")).toBe('"narrated-illustrated-video" is a pipeline of an episode of a series, not of a scene');
+    expect(whyNotOfLevel(root, FILM, "shots", "there-is-none")).toMatch(/there is no pipeline "there-is-none"/);
+  });
+});

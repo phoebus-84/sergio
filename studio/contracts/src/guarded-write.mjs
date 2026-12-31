@@ -22,6 +22,7 @@ import { realPathOfSync } from "./write-place.mjs";
 import { engineRecordAt, guardedName } from "./engine-records.mjs";
 import { isPersons } from "./guarded-names.mjs";
 import { saysSpend } from "./older-spend.mjs";
+import { isReadForIt } from "./who-decides.mjs";
 
 /** File systems with no hard links: a new file is then made by its own name, exclusively. */
 const NO_HARD_LINKS = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EMLINK", "EXDEV"]);
@@ -58,8 +59,8 @@ const bringsSpendFrom = (made, file) => {
   }
 };
 
-/** What `file` will hold, given what is at `from`: read of settings alone, for the doors; not known of what is no file. */
-const heldFrom = (from, file) => (guardedName(path.basename(file)) === "settings.yaml" && lstatSync(from).isFile() ? readFileSync(from, "utf-8") : undefined);
+/** What `file` will hold, given what is at `from`: read of settings and of what says who decides, for the doors; not known of what is no file. */
+const heldFrom = (from, file) => ((guardedName(path.basename(file)) === "settings.yaml" || isReadForIt(file)) && lstatSync(from).isFile() ? readFileSync(from, "utf-8") : undefined);
 
 /** Give what is at `temporary` the name `real`, only where nothing is: EEXIST, as the disk says it. */
 function nameFresh(temporary, real) {
@@ -246,7 +247,7 @@ export function moveFolder(from, to, files) {
   askTheDoors(to, put);
   for (const each of filesIn(taken)) {
     askTheDoors(path.join(from, each), path.join(taken, each), { brings: false, content: null });
-    askTheDoors(path.join(to, each), path.join(put, each), { content: heldFrom(path.join(taken, each), each), file: isFile(path.join(taken, each)) });
+    askTheDoors(path.join(to, each), path.join(put, each), { content: heldFrom(path.join(taken, each), path.join(to, each)), file: isFile(path.join(taken, each)) });
   }
   mkdirSync(path.dirname(put), { recursive: true });
   movedHere(to, () => reportWrite(files.flatMap((each) => [path.join(taken, each), path.join(put, each)]), () => renameSync(taken, put)));

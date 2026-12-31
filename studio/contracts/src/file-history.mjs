@@ -51,7 +51,8 @@ import { appendLevelEvent, levelItself } from "./level-journal.mjs";
 import { entryLockIn, entryPathOf, inUnitJournal, ownerOf, placeIn, realLevelOf, realPathOf, recordTouched } from "./file-place.mjs";
 import { NotRegularFile } from "./disk.mjs";
 import { isSettings, isUntouchedBy } from "./guarded-names.mjs";
-import { askForBudget, askForCut, askedFirst, refuseWhereGone } from "./doors.mjs";
+import { askForBudget, askForCut, askWhoDecides, askedFirst, refuseWhereGone } from "./doors.mjs";
+import { isReadForIt } from "./who-decides.mjs";
 import { guardedName } from "./engine-records.mjs";
 import { RecordNotKept, placeWithRecord } from "./guarded-write.mjs";
 import { UNCOUNTED, isCounted, movedLater, movesRead, whichLibrary } from "./library-moves.mjs";
@@ -677,6 +678,8 @@ async function writeOnce(history, files, allow) {
         if (persons(history)) askForBudget(await looks.library, target, place.real, file.temporary === undefined ? file.content : guardedName(path.basename(place.real)) === "settings.yaml" ? await fs.readFile(file.temporary) : undefined);
         place.settings = isSettings(await looks.library, place.real);
       }
+      // All of them together: one of two says nothing by itself of what both come to.
+      if (persons(history)) askWhoDecides(await looks.library, asked[0]?.target ?? levelDir, { writes: await Promise.all(asked.map(async ({ file, place }) => ({ real: place.real, content: file.temporary === undefined ? file.content : isReadForIt(place.real) ? await fs.readFile(file.temporary) : undefined }))) });
       const refusal = allow ? await allow({ looks, files: asked.map(({ named, place }) => ({ named, real: place.real })) }) : null;
       return refusal ? { outcome: "refused", path: at, refusal } : null;
     });

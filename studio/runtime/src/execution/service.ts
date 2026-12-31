@@ -47,6 +47,8 @@ import { attemptDecided, SPEC_STAGE, specHold, specUnderReview, type SpecHold } 
 import { stalenessOf } from "./staleness-report.js";
 import { wasEverRejected } from "./unasked-review.js";
 import { pipelineSurelyOf } from "../pipeline/declared.js";
+// Loaded, it says the judge that what a stage writes for the agent is asked by (ADR-0136).
+import "../pipeline/who-decides.js";
 import { planRerun } from "../rerun/index.js";
 import type { RerunMode, RerunPlan } from "../rerun/index.js";
 import { propagate } from "../staleness/index.js";

@@ -48,6 +48,8 @@ export class PipelineDeclarationError extends Error {
 }
 
 const PIPELINE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+/** Whether a text can be a pipeline's id. */
+export const isPipelineId = (text: string): boolean => PIPELINE_ID.test(text);
 
 /** The pipeline an episode runs when nothing declares one. */
 export const DEFAULT_EPISODE_PIPELINE = "narrated-illustrated-video";

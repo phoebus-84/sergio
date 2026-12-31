@@ -26,6 +26,7 @@ import { budgetChange, settingsNow, textHeld } from "./budget-said.mjs";
 import { takesKeptCut } from "./cut-kept.mjs";
 import { UNCOUNTED, isCounted, movesRead, whichLibrary } from "./library-moves.mjs";
 import { movedAt, movesOf, movingIn, whichFolder } from "./move-at-once.mjs";
+import { isReadForIt, whoDecidesChange } from "./who-decides.mjs";
 import { madeAtOnce, madeSoFar } from "./one-at-a-time.mjs";
 import { carryTouched, hasLedger } from "./older-spend.mjs";
 import { guardedAt, guardedNames, isInCacheWay, isPersons, keptThroughLinks, madeAt, refuseWhileUnknown } from "./guarded-names.mjs";
@@ -304,6 +305,13 @@ export function askForBudget(look, asked, real, content) {
   if (why !== null) throw new DoorRefused("operator", why, { path: named });
 }
 
+/** Throw when the agent would have a person decide less in a film under way (who-decides.mjs, ADR-0136): `change`, the files it writes and what it takes away. */
+export function askWhoDecides(look, asked, change) {
+  const named = path.relative(look.root, path.resolve(asked)).split(path.sep).join("/");
+  const why = whoDecidesChange(look, named, change);
+  if (why !== null) throw new DoorRefused("operator", why, { path: named });
+}
+
 /** What `real` is by its own name in the library: a record, a person's file, or null. */
 function byName(look, real) {
   const { disk, root } = look;
@@ -502,6 +510,9 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false, onl
   }
   if (by === "agent") {
     askForBudget(look, asked, real, content);
+    // A folder that is made says nothing: what goes in it is asked for by itself.
+    if (gone) askWhoDecides(look, asked, { op: { taken: real, put: null } });
+    if (content === null ? !gone : content !== undefined || file || isReadForIt(real)) askWhoDecides(look, asked, { writes: [{ real, content }] });
     carryFirst(look, real, named, brings);
   }
   if (here.oneGo && !only) here.oneGo.begun = true;

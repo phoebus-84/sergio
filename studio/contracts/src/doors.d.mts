@@ -5,6 +5,7 @@ import type { EngineRecord } from "./engine-records.mjs";
 import type { FilesBusyError } from "./file-locks.mjs";
 import type { JournalActor } from "./journal.mjs";
 import type { Guarded, GuardedLibrary } from "./guarded-names.mjs";
+import type { WhoDecidesChange } from "./who-decides.mjs";
 
 /** A write refused by one of the doors: `operator` for a person's file, `ENGINE_RECORD` for the engine's. Nothing was written. */
 export declare class DoorRefused extends Error {
@@ -32,6 +33,8 @@ export declare function refusedToMake(look: GuardedLibrary, real: string): strin
 export declare function askForCut(asked: string, entry: string): void;
 /** Throw (DoorRefused) when the agent would have a settings.yaml of a project say another budget than it does; `content` undefined: not known. */
 export declare function askForBudget(look: GuardedLibrary, asked: string, real: string, content: string | Uint8Array | null | undefined): void;
+/** Throw (DoorRefused) when the agent would have a person decide less in a film under way (ADR-0136). */
+export declare function askWhoDecides(look: GuardedLibrary, asked: string, change: WhoDecidesChange): void;
 /** Throw (DoorRefused) when the agent would move or take away the folder at `entry`, and a unit is in it (ADR-0115). */
 export declare function askNoUnit(asked: string, entry: string): void;
 /** Something of the library was moved since it was looked at: looked at again, the same may pass. */

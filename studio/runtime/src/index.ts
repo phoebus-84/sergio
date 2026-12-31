@@ -137,6 +137,12 @@ export {
   DEFAULT_EPISODE_PIPELINE,
   DEFAULT_FILM_PIPELINES,
   PipelineDeclarationError,
+  CONTROL_KEYS,
+  controlOf,
+  isUnderWay,
+  whoIsAskedLess,
+  whyNotNamed,
+  whyNotOfLevel,
   createSnapshot,
   computeSnapshotHash,
   validateSnapshot,
@@ -145,6 +151,10 @@ export {
   InMemorySnapshotStore,
 } from "./pipeline/index.js";
 export type {
+  ControlKey,
+  ControlReading,
+  ControlValue,
+  FilmLevel,
   DeclaredPipeline,
   MisplacedPipeline,
   ResolveOptions,

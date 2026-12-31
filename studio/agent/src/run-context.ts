@@ -18,6 +18,8 @@ import { load as loadYaml } from "js-yaml";
 import type { RunAsset } from "@studio/contracts/bindings/ts/journal-event.ts";
 import type { JournalActor } from "@studio/contracts/src/journal.mjs";
 import { readsSettingsBy } from "@studio/contracts/src/budget-said.mjs";
+// Loaded, it says the judge of who may change who decides in a film (ADR-0136), which the doors ask.
+import "@studio/runtime/who-decides";
 import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
 import { newStepId, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 import { hearingRefusals, refusalSaid, refusedAs, withCode } from "./coded-refusal.js";
