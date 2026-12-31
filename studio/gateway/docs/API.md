@@ -1100,6 +1100,9 @@ unit then showed in the library (#200). Opening a review thread (`POST
 | `DELETE {level}/files?path=&recursive=&expectedRevision=` | Answered `{ path, deleted: true }`; with `expectedRevision`, refused with `409 CONFLICT` as a write is when the file moved on from it, is gone, or is a folder or a link now (one that is no revision: `400 BAD_REQUEST`); a folder not empty needs `recursive=true` (else `409`); `403 ENGINE_RECORD` for a record only the engine writes, or a folder that holds one without its owner (a unit deleted whole takes its journal with it). A link deleted is the link, never what it leads to |
 | `POST {level}/revisions/restore` | Put an earlier content back: `{ path, id, expectedRevision? }`, refused `403 ENGINE_RECORD` over a record only the engine writes, and with `409 CONFLICT` as the write is; `expectedRevision: null` asks that no file be at the path (the undo of a delete), refused with `409` and the file's revision when one is; `410 REVISION_NOT_KEPT` for one no longer kept |
 
+A path that no file can have is `400 BAD_REQUEST` on each of these but the listings, with why, and nothing is read or changed: one with a
+NUL in it, one longer than the disk takes, and one through a symbolic link that leads to itself (they were a 500).
+
 **What a change replaces is kept, whatever its size and type**
 ([ADR-0084](../../../docs/adr/0084-what-replaces-a-file-keeps-what-it-replaced.md)):
 by a write, an upload, a restore and a delete of a file, each made by the one
