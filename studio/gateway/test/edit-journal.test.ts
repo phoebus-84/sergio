@@ -141,12 +141,12 @@ describe("a change of a unit's manifest or control is journaled (#229)", () => {
     await app.inject({ method: "PUT", url: "/api/films/tide/units/010-shore/_/manifest", payload: { set: { title: "The long shore" } } });
     expect(await edits("scene")).toHaveLength(1);
 
-    const control = await app.inject({ method: "PUT", url: "/api/films/tide/units/_/_/control", payload: { shots: "film-shot-guided" } });
+    const control = await app.inject({ method: "PUT", url: "/api/films/tide/units/_/_/control", payload: { shots: "film-shot-directed" } });
     expect(control.statusCode, control.body).toBe(200);
     expect(await edits("film")).toEqual([
       expect.objectContaining({ type: "manifest-changed", actor: "gateway", data: { document: "control", keys: ["shots"], origin: "agent" } }),
     ]);
-    await app.inject({ method: "PUT", url: "/api/films/tide/units/_/_/control", payload: { shots: "film-shot-guided" } });
+    await app.inject({ method: "PUT", url: "/api/films/tide/units/_/_/control", payload: { shots: "film-shot-directed" } });
     expect(await edits("film")).toHaveLength(1);
   });
 });

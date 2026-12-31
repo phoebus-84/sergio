@@ -14,6 +14,10 @@ import { changeTogether, deleteFile, makeFolder, moveFile, restoreFile, revision
 import { revisionOfFile } from "../src/file-revisions.mjs";
 import { parseJournal } from "../src/journal.mjs";
 import { isWriteTemporary } from "../src/write-temporary.mjs";
+import { decidesBy } from "../src/who-decides.mjs";
+
+// Nothing here is of who decides (ADR-0136), whose judge is the runtime's.
+decidesBy(() => null);
 
 const UNIT = { channel: "lessons", series: "physics", episode: "tides" };
 

@@ -27,6 +27,7 @@ async function library() {
   roots.push(root);
   const episode = path.join(root, "dentro-i-versi", "series", "long", "episodes", "il-lampo");
   await mkdir(path.join(episode, "artifacts"), { recursive: true });
+  await writeFile(path.join(episode, "pipeline.yaml"), "pipeline: review-chain\n");
   const source = path.join(root, "dentro-i-versi", "sources", "il-lampo");
   await mkdir(source, { recursive: true });
   await writeFile(path.join(source, "takes.json"), "{}");

@@ -1,7 +1,7 @@
 // Type declarations for a film's units, made and described through the gateway (ADR-0063).
 // The answers' types are generated from the schema into bindings/ts/film-units.ts.
 
-export type FilmUnitDefinition = "FilmCreated" | "SceneCreated" | "ShotCreated" | "UnitManifestAnswer" | "UnitManifestChange" | "FilmRefusal";
+export type FilmUnitDefinition = "FilmCreated" | "SceneCreated" | "ShotCreated" | "UnitManifestAnswer" | "UnitControl" | "UnitManifestChange" | "UnitControlChange" | "FilmRefusal";
 
 /** Each route's answer, by the definition of film-units.schema.json that describes it. */
 export declare const FILM_UNIT_ROUTES: Readonly<{
@@ -10,11 +10,14 @@ export declare const FILM_UNIT_ROUTES: Readonly<{
   "POST /api/films/:film/scenes/:scene/shots": "ShotCreated";
   "GET /api/films/:film/units/:scene/:shot/manifest": "UnitManifestAnswer";
   "PUT /api/films/:film/units/:scene/:shot/manifest": "UnitManifestAnswer";
+  "GET /api/films/:film/units/:scene/:shot/control": "UnitControl";
+  "PUT /api/films/:film/units/:scene/:shot/control": "UnitControl";
 }>;
 
 /** The body a route takes, by its definition (#194). */
 export declare const FILM_UNIT_BODIES: Readonly<{
   "PUT /api/films/:film/units/:scene/:shot/manifest": "UnitManifestChange";
+  "PUT /api/films/:film/units/:scene/:shot/control": "UnitControlChange";
 }>;
 
 /** The definitions that are a route's whole answer. */

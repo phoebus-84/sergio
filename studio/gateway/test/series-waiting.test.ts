@@ -5,7 +5,7 @@
 // can clear it waits for a person; nothing else does.
 
 import { afterEach, describe, expect, it } from "vitest";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
@@ -65,7 +65,7 @@ async function studio(attended: boolean, options: { review?: string; paid?: bool
     await act(stage, "reject", { note: "again", reviewOf });
     await approved(stage);
   };
-  return { root, series, dir, ask, act, run, approved, redone };
+  return { root, series, dir, ask, act, run, shown, approved, redone };
 }
 type Studio = Awaited<ReturnType<typeof studio>>;
 
@@ -149,6 +149,21 @@ describe("what waits for a person", () => {
       appendFileSync(join(other.dir, JOURNAL_RELATIVE_PATH), `${JSON.stringify(buildJournalEvent({ type, actor: "gateway", episode: { channel: "harbour", series: "tides", episode: "one" }, data }))}\n`);
     }
     expect((await other.ask("GET", `${SERIES}/waiting`, "operator")).waiting).toMatchObject([{ kind: "attendance", since: expiresAt, stage: { stageId: "work", lease: { state: "expired" } } }]);
+  });
+
+  it("a stage after one that a rejection holds, where nobody is asked now, does not wait for a person, whoever asks", async () => {
+    const s = await studio(true);
+    await s.run("brief");
+    await s.act("brief", "reject", { note: "again", ...(await s.shown("brief")) });
+    const file = join(s.series, "pipelines", "by-hand.yaml");
+    writeFileSync(file, readFileSync(file, "utf-8").replace("review: human", "review: none"));
+    for (const by of ["operator", "agent"] as const) {
+      expect((await s.ask("GET", `${SERIES}/waiting`, by)).waiting).toEqual([]);
+    }
+    await s.run("brief");
+    for (const by of ["operator", "agent"] as const) {
+      expect((await s.ask("GET", `${SERIES}/waiting`, by)).waiting).toMatchObject([{ kind: "attendance", stage: { stageId: "work" } }]);
+    }
   });
 
   it("reads each episode's status once, whatever waits in it, and only those the page needs", async () => {

@@ -379,7 +379,7 @@ describe("what a person changes through the gateway's other routes, in a turn", 
     agent.hold(false);
     const unit = "/api/films/tide/units/_/_";
     for (const [method, path, body] of [
-      ["PUT", `${unit}/control`, { shots: "by-a-person" }],
+      ["PUT", `${unit}/control`, { shots: "film-shot-directed" }],
       ["PUT", `${unit}/manifest`, { set: { title: "High tide" } }],
       ["POST", "/api/films/tide/scenes", { slug: "020-cliff", title: "Cliff" }],
       ["POST", "/api/films/tide/scenes/020-cliff/shots", { slug: "010-wide", title: "Wide", source: "generated" }],

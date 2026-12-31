@@ -45,6 +45,10 @@ import { acceptanceOf, REVIEW_SATISFIED_BY } from "./journal-review-gate.js";
 import { decisionTime, isSpecSentBack, journalLines, personsRejection } from "@studio/contracts/src/spec-hold.mjs";
 import { attemptDecided, SPEC_STAGE, specHold, specUnderReview, type SpecHold } from "./spec-hold.js";
 import { stalenessOf } from "./staleness-report.js";
+import { wasEverRejected } from "./unasked-review.js";
+import { pipelineSurelyOf } from "../pipeline/declared.js";
+// Loaded, it says the judge that what a stage writes for the agent is asked by (ADR-0136).
+import "../pipeline/who-decides.js";
 import { planRerun } from "../rerun/index.js";
 import type { RerunMode, RerunPlan } from "../rerun/index.js";
 import { propagate } from "../staleness/index.js";
@@ -54,6 +58,9 @@ import type {
   OutcomeStatus, SelectInput, EpisodeTakes, StageTakesReport, StageReasonCode, BudgetRefusal, ClaimKind, ClaimOptions,
   StageAcceptance, StageEvidenceVerdict, StageReviewReport,
 } from "./types.js";
+
+/** A pipeline as resolved, with what of its folders is there and could not be read as a manifest. */
+type Resolved = ResolvedPipeline & { unread: readonly string[] };
 
 /** Why a stage may not run: the sentence, and its code (#218). */
 interface Refusal {
@@ -336,6 +343,27 @@ export class ExecutionService {
     return { people: this.people(ref), episode: episodeSlug(ref) };
   }
 
+  /**
+   * What the review gate is told of the unit, and of the pipeline its stages
+   * are judged by (ADR-0135). It is the unit's own only when everything that
+   * says so was read: with a declaration or a manifest that is there and could
+   * not be, what was found may ask less than what the library says, and every
+   * review asked for holds.
+   */
+  private reviewContext(ref: EpisodeRef, pipeline: string, resolved: Resolved): ReviewContext {
+    const root = path.resolve(this.options.libraryRoot);
+    const said = pipelineSurelyOf(root, ref);
+    // From the library's top, and never where the engine is on the machine.
+    const manifests = resolved.unread.map((file) => {
+      const inside = path.relative(root, file);
+      return inside.startsWith("..") || path.isAbsolute(inside) ? `${path.basename(file)} of the engine's own` : inside;
+    });
+    const unread = [...said.unread, ...manifests];
+    if (unread.length === 0) return { episode: episodeSlug(ref), own: said.name === pipeline };
+    // Of a pipeline that is another's whatever those files say, nothing they hold is the reason.
+    return { episode: episodeSlug(ref), own: false, ...(said.name === null || said.name === pipeline ? { unread } : {}) };
+  }
+
   private episodeDir(ref: EpisodeRef): string {
     return episodePath(this.options.libraryRoot, ref.channel, ref.series, ref.episode);
   }
@@ -512,7 +540,7 @@ export class ExecutionService {
   }
 
   /** Resolve the pipeline, failing rather than guessing when it cannot be read. */
-  protected async resolve(pipeline: string, ref: EpisodeRef): Promise<Result<ResolvedPipeline, ExecutionError>> {
+  protected async resolve(pipeline: string, ref: EpisodeRef): Promise<Result<Resolved, ExecutionError>> {
     try {
       // A loader per call, reading only the folders where pipelines live for
       // this unit (#253): nothing is kept, so a pipeline edited in the
@@ -526,7 +554,7 @@ export class ExecutionService {
       if (!resolved || resolved.stages.length === 0) {
         return err({ code: "PIPELINE_UNRESOLVED", message: `Pipeline "${pipeline}" resolved to no stages` });
       }
-      return ok(resolved);
+      return ok({ ...resolved, unread: loader.unread });
     } catch (e) {
       return err({
         code: "PIPELINE_UNRESOLVED",
@@ -610,7 +638,7 @@ export class ExecutionService {
     // stage in the loop below. See `whyBlocked`.
     const verdicts = new Map<string, ReviewVerdict>();
     // Which episode a human receipt must be signed for (avg-qr4.3 final review).
-    const reviewCtx: ReviewContext = { episode: episodeSlug(ref) };
+    const reviewCtx = this.reviewContext(ref, pipeline, resolved.value);
 
     // Which take each stage stands on (avg-qr4.6). Polled, so its files are
     // compared by `quickDriftOf` (#232): stat-ed, and hashed only when
@@ -700,11 +728,12 @@ export class ExecutionService {
         // say about it — the gate answers "did this get accepted", not
         // "does that acceptance still describe what it depends on".
         const staleness = stale.get(stage.definition.id);
+        const unasked = stage.definition.gates.review === "none" && !(hold && stage.definition.id === SPEC_STAGE);
         if (staleness) {
           state = "stale";
           stateReasonCode = "stale";
           stateReason = staleness.reason;
-        } else if (stage.definition.gates.review === "none" && !(hold && stage.definition.id === SPEC_STAGE)) {
+        } else if (unasked && !reviewCtx.unread && !(reviewCtx.own && wasEverRejected(events.value, stage.definition.id))) {
           state = "completed";
         } else {
           // avg-qr4.3 defined what an approval is, so status no longer has to
@@ -725,7 +754,9 @@ export class ExecutionService {
               stateReasonCode = "review";
             }
           }
-          state = verdict?.state === "approved" ? "completed" : "awaiting_review";
+          // A stage nobody is asked about waits for nobody (ADR-0135): one a
+          // rejection still holds is done, and says why nothing goes on from it.
+          state = unasked || verdict?.state === "approved" ? "completed" : "awaiting_review";
           if (verdict?.state === "outstanding" && verdict.reason) {
             stateReason = `"${stage.definition.id}" ${verdict.reason}`;
             stateReasonCode = "review";
@@ -1324,7 +1355,7 @@ export class ExecutionService {
     // ── Gate ──────────────────────────────────────────────────────────────
     // Dependencies, attendance and review, answered by the same code `status`
     // uses, so the two cannot report different things about one stage.
-    const refusal = await this.whyBlocked(stage, stages, derived, stale, episodeDir, { episode: episodeSlug(ref) },
+    const refusal = await this.whyBlocked(stage, stages, derived, stale, episodeDir, this.reviewContext(ref, pipeline, resolved.value),
       await this.holdOf(ref, stages, events.value), undefined, principal);
     if (refusal) return blocked(refusal.reason, refusal.code);
 

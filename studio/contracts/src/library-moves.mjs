@@ -90,11 +90,21 @@ export async function movesRead(root, named = root) {
   }
 }
 
-/** Whether `after` is `before` with one move told since, before it and after it. */
-function isOwn(before, after) {
+/** Whether `after` is `before` with nothing told since but `times`. */
+function isToldSince(before, after, times) {
   const [was, now] = [before, after].map((count) => count.split(" "));
-  return (before === NONE || (was[0] === now[0] && was[1] === now[1])) && Number(now[2]) === Number(was[2]) + 2;
+  return (before === NONE || (was[0] === now[0] && was[1] === now[1])) && Number(now[2]) === Number(was[2]) + times;
 }
+/** Whether `after` is `before` with one move told since, before it and after it. */
+const isOwn = (before, after) => isToldSince(before, after, 2);
+/**
+ * Asked of whoever goes by `before`, once it has told of its own move and before
+ * it makes it: whether nothing else was told since. Of two that tell and then
+ * ask, the second finds the first, in whatever process each is.
+ */
+export const isAlone = (before, after) => isToldSince(before, after, 1);
+/** What is answered in place of a move that was not made, as another was told of since it was judged. */
+export const OVERTAKEN = Symbol("overtaken");
 /** What whoever had read `before` goes on by after a move of its own, begun at `from`: the count as it is now, or `before` when another process moved something too. */
 export const goOn = (before, from, now) => (from === before && isOwn(before, now) ? now : before);
 
@@ -109,11 +119,13 @@ async function tell(root) {
 /**
  * Move, or take away, something of the library at `root` by `work`, and tell
  * of it. `moved` is handed the count to go on by, for whoever had read
- * `before`, whether or not `work` throws.
+ * `before`, whether or not `work` throws. `judged`: `work` is done only where
+ * nothing else was told of since `before`, else OVERTAKEN is answered.
  */
-export async function movedLater(root, before, work, moved) {
+export async function movedLater(root, before, work, moved, { judged = false } = {}) {
   const from = await movesRead(root);
   await tell(root);
+  if (judged && !isAlone(before, await movesRead(root))) return OVERTAKEN;
   try {
     return await work();
   } finally {

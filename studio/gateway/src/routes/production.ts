@@ -7,8 +7,8 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { runtimeRefusal, type RuntimeClient, type EpisodeRef } from "../runtime/client.js";
 import type { WorkspaceService, NotInLibrary } from "../workspace/service.js";
-import { ErrorCode, GatewayError, withoutPlaces, type ErrorCodeType } from "../errors/index.js";
-import { EPISODE_SKELETON, type ExecutionError, type Result, type StageOutcome } from "@studio/runtime";
+import { ErrorCode, GatewayError, refuse, withoutPlaces, type ErrorCodeType } from "../errors/index.js";
+import { EPISODE_SKELETON, whyNotNamed, type ExecutionError, type Result, type StageOutcome } from "@studio/runtime";
 import type { RerunMode } from "@studio/runtime";
 import { EVERY_STAGE, workBegins } from "../requests/keys.js";
 import { makeExecutionService, DEFAULT_PIPELINE } from "../runtime/service.js";
@@ -522,9 +522,12 @@ export function registerProductionRoutes(
         },
       },
     },
-  }, async (request, _reply) => {
+  }, async (request, reply) => {
     const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const { pipeline: requestedPipeline, dryRun } = request.body as { pipeline?: string; dryRun?: boolean };
+    // The agent has a unit run by another pipeline than its own only where that asks a person as much (ADR-0136).
+    const less = requestedPipeline && request.principal !== "operator" ? whyNotNamed(options.libraryRoot, ref, requestedPipeline) : null;
+    if (less !== null) return refuse(reply, 403, "operator", less);
     const pipeline = await inheritedPipeline(workspace, ref, requestedPipeline) ?? DEFAULT_PIPELINE;
 
     const service = serviceFor(request);
@@ -921,25 +924,18 @@ export function registerProductionRoutes(
           episode: { type: "string" },
         },
       },
-      body: {
-        type: "object",
-        properties: {
-          pipeline: { type: "string" },
-        },
-      },
     },
   }, async (request) => {
     const ref = parseEpisode(request.params as Record<string, string>);
     // An episode is made in a series that is there: init made the channel and
     // the series of any names it was asked (#200).
     refuseMissing(await workspace.missing({ channel: ref.channel, series: ref.series }));
-    const { pipeline } = request.body as { pipeline?: string };
     // Another process makes it: what it makes is asked for here, before (contracts doors.mjs).
     const dir = episodePath(options.libraryRoot, ref.channel, ref.series, ref.episode);
     if (!existsSync(dir)) await inOneGo(options.libraryRoot, () => EPISODE_SKELETON.forEach((file) => placeAsked(join(dir, file), file.startsWith("journal/") ? { own: "journal" } : {})));
     // Made file by file: what it refuses, or fails at, may be there in part (ADR-0125).
     await workBegins(request, { what: "unit", id: `${ref.channel}/${ref.series}/${ref.episode}` });
-    const result = await runtime.init(ref, pipeline);
+    const result = await runtime.init(ref);
     if (!result.ok) throw runtimeRefusal(result, options.libraryRoot);
     // Its place in the library, never where that is on the machine.
     return { ok: true, data: { ...(result.data as object), path: relative(options.libraryRoot, dir) } };

@@ -14,7 +14,7 @@
 
 import * as path from "node:path";
 import { chmodSync, constants, copyFileSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
-import { askNoUnit, askTheDoors, askWhereFrom, movedHere } from "./doors.mjs";
+import { askNoUnit, askTheDoors, askWhereFrom, mayDecideHere, movedHere } from "./doors.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
 import { reportWrite } from "./write-ledger.mjs";
 import { temporaryFor } from "./write-temporary.mjs";
@@ -22,6 +22,7 @@ import { realPathOfSync } from "./write-place.mjs";
 import { engineRecordAt, guardedName } from "./engine-records.mjs";
 import { isPersons } from "./guarded-names.mjs";
 import { saysSpend } from "./older-spend.mjs";
+import { isReadForIt } from "./who-decides.mjs";
 
 /** File systems with no hard links: a new file is then made by its own name, exclusively. */
 const NO_HARD_LINKS = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EMLINK", "EXDEV"]);
@@ -58,11 +59,11 @@ const bringsSpendFrom = (made, file) => {
   }
 };
 
-/** What `file` will hold, given what is at `from`: read of settings alone, for the doors; not known of what is no file. */
-const heldFrom = (from, file) => (guardedName(path.basename(file)) === "settings.yaml" && lstatSync(from).isFile() ? readFileSync(from, "utf-8") : undefined);
+/** What `file` will hold, given what is at `from`: read of settings and of what says who decides, for the doors; not known of what is no file. */
+const heldFrom = (from, file) => ((guardedName(path.basename(file)) === "settings.yaml" || isReadForIt(file)) && lstatSync(from).isFile() ? readFileSync(from, "utf-8") : undefined);
 
 /** Give what is at `temporary` the name `real`, only where nothing is: EEXIST, as the disk says it. */
-function nameFresh(temporary, real) {
+export function nameFresh(temporary, real) {
   try {
     linkSync(temporary, real);
   } catch (error) {
@@ -70,6 +71,9 @@ function nameFresh(temporary, real) {
     copyFileSync(temporary, real, constants.COPYFILE_EXCL);
   }
 }
+
+/** Write `file`, whose real place is `real`, by `work`; where it says who decides, the library's other processes are told, as of a move, and it is written only while none of them told of one since it was judged. */
+const told = (file, real, work) => (mayDecideHere(real) ? movedHere(file, work, { judged: true }) : work());
 
 /** Make `real` by `make(temporary)`; `fresh`, only where nothing is (EEXIST, as the disk says it). */
 function putAt(real, make, { fresh = false } = {}) {
@@ -94,7 +98,7 @@ export function putFile(file, content, { fresh, own } = {}) {
   const real = realPathOfSync(path.resolve(file));
   const quiet = makesQuiet(file, content, real);
   askTheDoors(file, real, { own: ownAt(real, own), quiet, tells: tellsAll(file, quiet), brings: bringsSpend(file, content), content, file: true });
-  putAt(real, (temporary) => writeFileSync(temporary, content, { flag: "wx" }), { fresh });
+  told(file, real, () => putAt(real, (temporary) => writeFileSync(temporary, content, { flag: "wx" }), { fresh }));
 }
 
 /**
@@ -141,7 +145,7 @@ export function putCopy(from, file, { own } = {}) {
   const real = realPathOfSync(path.resolve(file));
   askWhereFrom(from, realPathOfSync(path.resolve(from)));
   askTheDoors(file, real, { own: ownAt(real, own), tells: tellsAll(file, false), brings: bringsSpendFrom(from, file), content: heldFrom(from, file), file: true });
-  putAt(real, (temporary) => copyFileSync(from, temporary, constants.COPYFILE_FICLONE));
+  told(file, real, () => putAt(real, (temporary) => copyFileSync(from, temporary, constants.COPYFILE_FICLONE)));
 }
 
 /** What a folder holds, by the names below it, links not followed; nothing for a file. */
@@ -246,7 +250,7 @@ export function moveFolder(from, to, files) {
   askTheDoors(to, put);
   for (const each of filesIn(taken)) {
     askTheDoors(path.join(from, each), path.join(taken, each), { brings: false, content: null });
-    askTheDoors(path.join(to, each), path.join(put, each), { content: heldFrom(path.join(taken, each), each), file: isFile(path.join(taken, each)) });
+    askTheDoors(path.join(to, each), path.join(put, each), { content: heldFrom(path.join(taken, each), path.join(to, each)), file: isFile(path.join(taken, each)) });
   }
   mkdirSync(path.dirname(put), { recursive: true });
   movedHere(to, () => reportWrite(files.flatMap((each) => [path.join(taken, each), path.join(put, each)]), () => renameSync(taken, put)));
