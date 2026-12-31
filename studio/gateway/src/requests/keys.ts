@@ -76,6 +76,7 @@ export const LEFT_OUT: Readonly<Record<string, string>> = {
     ...["files", "upload", "move", "revisions/restore"].map((tail) => [`POST ${level}/${tail}`, FILE]),
     [`POST ${level}/music/check`, EVALUATES],
   ])),
+  ...Object.fromEntries([SERIES, CHANNEL].map((level) => [`POST ${level}/characters`, "makes a character's record and its texts at once and spends nothing: a second finds its id taken, and is refused"])),
   [`POST ${UNIT}/assets/select`]: DECISION,
   [`POST ${UNIT}/stages/:stage/select`]: DECISION,
   [`POST ${UNIT}/stages/:stage/approve`]: DECISION,

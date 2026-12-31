@@ -2139,13 +2139,15 @@ candidates are within it whatever the archives, and several hundred of most: ask
 | Route | Answer |
 |---|---|
 | `GET {level}/characters` | `200 CharacterList`: `{ at, characters, problems, limits }` |
+| `POST {level}/characters` | `201 CharacterChanged`: `{ character, problems, limits }`; the operator's key |
+| `PATCH {level}/characters/:id` | `200 CharacterChanged`; the operator's key |
 | `GET {level}/cast` | `200 CastRead`: `{ at, path, exists, revision, roles, problems, limits }` |
 | `PUT {level}/cast/:role` | `200 CastRoleChanged`: `{ at, path, revision, role }`; the operator's key |
 | `DELETE {level}/cast/:role?expectedRevision=…` | `200 CastRoleChanged`, its `role` null; the operator's key |
 | `GET /api/films/:film/places` | `200 PlaceList`: `{ at, places, problems, limits }` |
 
 `{level}` is `/api/channels/:channel` (a channel or a film) or that with `/series/:series` (a
-series, or a film's scene). Read by a person's credential and the agent's alike (ADR-0120), and changed by a person's (ADR-0129);
+series, or a film's scene). Read by a person's credential and the agent's alike (ADR-0120), and changed by a person's (ADR-0129, ADR-0133);
 in `character-answers.schema.json`, held with `validateCharacterAnswer`.
 
 **Characters**: the level's own, then those of the level above that none of its own hides: a series
@@ -2154,7 +2156,20 @@ the two are never merged. `state` is `usable`, `broken` (its record cannot be us
 passes it over) or `not-read`. Each has its `forms`, each form its `releases`, and each release what
 its folder holds: the `entry` to open, a `preview` picture, `clips`, `sheets`, `face`, and in
 `record` what its `form.json` says. Every path is relative to the `at` of its character:
-`GET {that level}/file/<path>` serves it.
+`GET {that level}/file/<path>` serves it. `revision` is the state its `character.yaml` was read at, null when it was
+not opened, and `likeness` the real person it is drawn from, with what permits it.
+
+**A character, made by a person** (`CharacterCreation`): `{ id, name, summary?, nature?, voice?, likeness?, tags?,
+identity?, backstory?, performance? }`. It is the level's own, a draft with no form, and the last three are its texts. An id
+that is taken is `409 character-exists`, whatever is there; an id of the level above's is not taken, and hides that one, as
+`hides` in the answer says. **And changed** (`CharacterChange`): `{ name?, summary?, nature?, status?, voice?, likeness?, tags?,
+defaultForm?, form?, expectedRevision }`. What is left out stays, and null takes away. `form` is `{ id, title?, description?,
+current? }`, of a form it has; `current` is the release that a new casting takes, and the roles that are cast keep theirs, as
+they do when it is `retired`. A `likeness` is sent whole. `expectedRevision` is the `revision` read, and the answer has the next one.
+Its texts are files, `{level}/file/characters/<id>/character.md`. A character of the level above is changed there: here it is `404
+no-character`, which says so. What is replaced is kept: `{level}/revisions?path=characters/<id>/character.yaml` lists it,
+`{level}/revisions/restore` puts it back, and the change is a line of the level's journal; a making is one step, undone whole. The agent
+has its tools, `pva_create_character` and `pva_update_character`, and its credential is refused here.
 
 **A cast**: each role with what it pins and its `state`: `ready`, `behind`, `on-paper`, `unpinned`
 or `broken` as `pva_cast` says them, with the released files read again and compared; or
@@ -2211,7 +2226,11 @@ written: `400 BAD_REQUEST`, `bad-slug` and `other-owner`; `403 OPERATOR_REQUIRED
 there; `409 CONFLICT` when the cast moved on, with `details.currentRevision`, and `FILE_BUSY`; `422
 no-character`, `no-form`, `form-needed` (several forms and no default) and `no-release`; `422 invalid-cast` for a
 `cast.yaml` that is not one; `422 too-large` for a cast that would be over 256 KB, or whose metadata cannot be written out; `422 not-read` for a `cast.yaml` or a character that is a link, or a record
-that could not be read, or a `cast.yaml` with a byte that is not UTF-8, with why in `details.problem`.
+that could not be read, or a `cast.yaml` with a byte that is not UTF-8, with why in `details.problem`. A character made or changed
+(`CharacterRefusal`), with nothing written: `400 BAD_REQUEST` and `bad-slug`; `403 OPERATOR_REQUIRED`; `404 no-character`; `409
+character-exists`, `CONFLICT` with `details.currentRevision`, and `FILE_BUSY`; `422 no-form`; `422 invalid-character` for a
+`character.yaml` that is not one, and for a change that would make it so, a release or a form it has not among them; `422 too-large`,
+`link` and `not-read`, as for a cast.
 
 ### What a level's research holds (authenticated)
 

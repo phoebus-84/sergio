@@ -60,6 +60,7 @@ const REPORTED: Record<string, string> = {
   "PUT /api/style/:project/:series/brief": "style apply.ts",
   "POST /api/style/:project/:series/renew": "runtime execution/pins.ts",
   "POST /api/styles": "style apply.ts",
+  ...Object.fromEntries([CHANNEL, SERIES].flatMap((level) => [`POST ${level}/characters`, `PATCH ${level}/characters/:id`].map((entry) => [entry, "cast kept.ts"]))),
   [`PUT ${UNIT}/manifest`]: "episode episode-manifest.ts",
   [`POST ${UNIT}/reviews`]: "routes/reviews.ts",
   [`POST ${UNIT}/reviews/:threadId/messages`]: "routes/reviews.ts",
@@ -151,10 +152,10 @@ const WRITES_NOTHING: Record<string, string> = {
  * their own: the look is taken for them before their work. The file routes
  * take theirs under the file's lock; those that make a channel, a series or an
  * episode, a film, a scene or a shot as they make it, and a style as it is
- * applied or kept (inOneGo); the rest of the lists writes through the
+ * applied or kept, and a character as it is made or changed (inOneGo); the rest of the lists writes through the
  * history, or no file of the library that a caller chooses.
  */
-const LOOKING_THEMSELVES = new Set(["POST /api/films/:film/scenes", "POST /api/films/:film/scenes/:scene/shots", "POST /api/styles", "POST /api/style/:project/:series"]);
+const LOOKING_THEMSELVES = new Set(["POST /api/films/:film/scenes", "POST /api/films/:film/scenes/:scene/shots", "POST /api/styles", "POST /api/style/:project/:series", ...[CHANNEL, SERIES].flatMap((level) => [`POST ${level}/characters`, `PATCH ${level}/characters/:id`])]);
 const LOOKED_FOR = new Set(Object.keys(REPORTED).filter((entry) => !LOOKING_THEMSELVES.has(entry)));
 
 /** The lists, for the test that holds them to the gateway's routes. */

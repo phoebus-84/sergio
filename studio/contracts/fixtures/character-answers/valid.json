@@ -16,11 +16,13 @@
      },
      "path": "characters/fox",
      "state": "usable",
+     "revision": "208b8be455f5cc43",
      "name": "Fox",
      "summary": null,
      "nature": null,
      "status": "draft",
      "voice": null,
+     "likeness": null,
      "tags": [],
      "documents": [
       {
@@ -203,11 +205,13 @@
      },
      "path": "characters/broken",
      "state": "broken",
+     "revision": "208b8be455f5cc43",
      "name": null,
      "summary": null,
      "nature": null,
      "status": null,
      "voice": null,
+     "likeness": null,
      "tags": [],
      "documents": [],
      "forms": [],
@@ -232,11 +236,13 @@
      },
      "path": "characters/owl",
      "state": "usable",
+     "revision": "208b8be455f5cc43",
      "name": "Owl",
      "summary": null,
      "nature": null,
      "status": "draft",
      "voice": null,
+     "likeness": null,
      "tags": [],
      "documents": [
       {
@@ -289,11 +295,13 @@
      },
      "path": "characters/broken",
      "state": "broken",
+     "revision": "208b8be455f5cc43",
      "name": null,
      "summary": null,
      "nature": null,
      "status": null,
      "voice": null,
+     "likeness": null,
      "tags": [],
      "documents": [],
      "forms": [],
@@ -617,6 +625,65 @@
    "role": null
   }
  ],
+ "CharacterChanged": [
+  {
+   "character": {
+    "id": "fox",
+    "at": {
+     "level": "series",
+     "channel": "lessons",
+     "series": "physics"
+    },
+    "path": "characters/fox",
+    "state": "usable",
+    "revision": "208b8be455f5cc43",
+    "name": "Fox",
+    "summary": null,
+    "nature": null,
+    "status": "draft",
+    "voice": null,
+    "likeness": {
+     "of": "A teacher who agreed",
+     "permission": "Signed release, 2026, for the lessons"
+    },
+    "tags": [],
+    "documents": [
+     {
+      "as": "identity",
+      "file": {
+       "path": "characters/fox/character.md",
+       "there": true,
+       "bytes": 93,
+       "contentType": "text/markdown"
+      }
+     },
+     {
+      "as": "backstory",
+      "file": {
+       "path": "characters/fox/backstory.md",
+       "there": true,
+       "bytes": 74,
+       "contentType": "text/markdown"
+      }
+     },
+     {
+      "as": "performance",
+      "file": {
+       "path": "characters/fox/performance.md",
+       "there": true,
+       "bytes": 76,
+       "contentType": "text/markdown"
+      }
+     }
+    ],
+    "forms": [],
+    "hides": null,
+    "problems": []
+   },
+   "problems": [],
+   "limits": []
+  }
+ ],
  "CastRoleChange": [
   {
    "character": "fox",
@@ -635,6 +702,46 @@
  ],
  "CastRoleRemoval": [
   {
+   "expectedRevision": "208b8be455f5cc43"
+  }
+ ],
+ "CharacterCreation": [
+  {
+   "id": "fox",
+   "name": "Fox"
+  },
+  {
+   "id": "teacher",
+   "name": "The teacher",
+   "summary": "Who explains.",
+   "nature": "a person",
+   "voice": "low",
+   "likeness": {
+    "of": "A teacher who agreed",
+    "permission": "Signed release, 2026, for the lessons"
+   },
+   "tags": [
+    "people"
+   ],
+   "identity": "Never raises the voice."
+  }
+ ],
+ "CharacterChange": [
+  {
+   "status": "retired",
+   "expectedRevision": "208b8be455f5cc43"
+  },
+  {
+   "summary": null,
+   "voice": null,
+   "likeness": null,
+   "defaultForm": "rig",
+   "form": {
+    "id": "rig",
+    "title": "In clay",
+    "description": null,
+    "current": "v1"
+   },
    "expectedRevision": "208b8be455f5cc43"
   }
  ],
@@ -664,6 +771,23 @@
      "path": "cast.yaml",
      "message": "cast.yaml is a symbolic link"
     }
+   }
+  }
+ ],
+ "CharacterRefusal": [
+  {
+   "error": "character-exists",
+   "message": "lessons already has a character \"fox\"",
+   "correlationId": "5f0c1f0e-0000-4000-8000-000000000001"
+  },
+  {
+   "error": "CONFLICT",
+   "message": "The character changed since it was read",
+   "correlationId": "5f0c1f0e-0000-4000-8000-000000000001",
+   "details": {
+    "path": "characters/fox/character.yaml",
+    "expectedRevision": "208b8be455f5cc43",
+    "currentRevision": null
    }
   }
  ]

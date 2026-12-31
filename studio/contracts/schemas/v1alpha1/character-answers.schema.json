@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.studio.video/v1alpha1/character-answers.schema.json",
   "title": "Characters, casts and places as a client reads them",
-  "description": "What the gateway answers to `GET {level}/characters`, `GET {level}/cast` and `GET /api/films/:film/places` (ADR-0120), and what `PUT` and `DELETE {level}/cast/:role` take, answer and refuse (ADR-0129). Like the gateway's other answers these carry no `apiVersion` or `kind`: they are versioned by the contracts version the gateway reports at `GET /`.",
+  "description": "What the gateway answers to `GET {level}/characters`, `GET {level}/cast` and `GET /api/films/:film/places` (ADR-0120), and what `PUT` and `DELETE {level}/cast/:role` take, answer and refuse (ADR-0129), and so `POST {level}/characters` and `PATCH {level}/characters/:id` (ADR-0133). Like the gateway's other answers these carry no `apiVersion` or `kind`: they are versioned by the contracts version the gateway reports at `GET /`.",
   "$defs": {
     "ReadProblem": {
       "type": "object",
@@ -646,11 +646,13 @@
         "at",
         "path",
         "state",
+        "revision",
         "name",
         "summary",
         "nature",
         "status",
         "voice",
+        "likeness",
         "tags",
         "documents",
         "forms",
@@ -678,6 +680,17 @@
             "not-read"
           ],
           "description": "`usable`: it can be cast. `broken`: its record is not one, and a casting passes it over for the one of the level above. `not-read`: it is a link, or past a ceiling: which of the two a casting takes is not known here."
+        },
+        "revision": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/CharacterRevision"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The state its character.yaml was read at: what a change of it names in `expectedRevision`. Null when it was not opened, which `problems` says."
         },
         "name": {
           "type": [
@@ -719,6 +732,17 @@
             "null"
           ],
           "description": "The voice it speaks with."
+        },
+        "likeness": {
+          "oneOf": [
+            {
+              "$ref": "character.schema.json#/$defs/Likeness"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The real person it is drawn from, and what permits it; null when none is said."
         },
         "tags": {
           "type": "array",
@@ -811,6 +835,318 @@
             "$ref": "#/$defs/ReadLimit"
           },
           "description": "The ceilings the reading reached: what is beyond them is not here. Empty when all was read."
+        }
+      }
+    },
+    "CharacterRevision": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$",
+      "description": "A state of a character.yaml: the first 16 hexadecimal digits of its SHA-256, as a file's is."
+    },
+    "CharacterCreation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name"
+      ],
+      "description": "The body of POST {level}/characters: a character of the level itself, a draft with no form. In a series, one with the id of a character of its channel hides that one there, as `hides` in the answer says.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "maxLength": 64,
+          "description": "What casts and scripts name it by. It is not changed after."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Its name."
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Who this is, in a sentence."
+        },
+        "nature": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "What kind of thing it is, in free words."
+        },
+        "voice": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "A voice of the level's registry, by its key."
+        },
+        "likeness": {
+          "$ref": "character.schema.json#/$defs/Likeness",
+          "description": "The real person it is drawn from, with what permits it."
+        },
+        "tags": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "uniqueItems": true,
+          "description": "Words to find it by."
+        },
+        "identity": {
+          "type": "string",
+          "maxLength": 100000,
+          "description": "character.md: who it is and what never changes about it."
+        },
+        "backstory": {
+          "type": "string",
+          "maxLength": 100000,
+          "description": "backstory.md: where it comes from, what it wants."
+        },
+        "performance": {
+          "type": "string",
+          "maxLength": 100000,
+          "description": "performance.md: how it moves, speaks and plays a scene."
+        }
+      }
+    },
+    "CharacterChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "expectedRevision"
+      ],
+      "description": "The body of PATCH {level}/characters/{id}, a character of the level itself: what is named is changed, what is left out stays, and null takes away. Its texts are files, changed by the file routes. What is released is never changed.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Its name."
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 400,
+          "description": "Who this is, in a sentence."
+        },
+        "nature": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 80,
+          "description": "What kind of thing it is, in free words."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "draft",
+            "ready",
+            "retired"
+          ],
+          "description": "`retired` leaves every role that it holds as it is."
+        },
+        "voice": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "A voice of the level's registry, by its key. What else its record says of its voice stays."
+        },
+        "likeness": {
+          "oneOf": [
+            {
+              "$ref": "character.schema.json#/$defs/Likeness"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The whole of it, as it is read: a permission goes with the person it is of."
+        },
+        "tags": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "uniqueItems": true,
+          "description": "All of them, in the place of those it has."
+        },
+        "defaultForm": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "maxLength": 64,
+          "description": "The form a role that names none wears: one it has."
+        },
+        "form": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id"
+          ],
+          "description": "A form it has, changed.",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+              "maxLength": 64,
+              "description": "Which."
+            },
+            "title": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 120,
+              "description": "Its title."
+            },
+            "description": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 1000,
+              "description": "What it is and when it is worn."
+            },
+            "current": {
+              "type": "string",
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+              "maxLength": 64,
+              "description": "The release a new casting takes, a later one or an earlier: one it has. The roles that are cast keep theirs."
+            }
+          }
+        },
+        "expectedRevision": {
+          "$ref": "#/$defs/CharacterRevision",
+          "description": "The `revision` of the character as it was read. In another state the change is refused 409 `CONFLICT`, with the revision there is in `details.currentRevision`, and nothing is written."
+        }
+      }
+    },
+    "CharacterChanged": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "character",
+        "problems",
+        "limits"
+      ],
+      "description": "A character after it was made or changed.",
+      "properties": {
+        "character": {
+          "$ref": "#/$defs/SeenCharacter",
+          "description": "As GET {level}/characters says it, with the `revision` for the next change."
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReadProblem"
+          },
+          "description": "What could not be read beside them."
+        },
+        "limits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReadLimit"
+          },
+          "description": "The ceilings the reading reached: what is beyond them is not here. Empty when all was read."
+        }
+      }
+    },
+    "CharacterRefusal": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "gateway-error.schema.json#/$defs/GatewayError"
+        }
+      ],
+      "description": "How a character is refused to be made or changed; nothing is written. 400 `BAD_REQUEST` for a body it does not take, and `bad-slug` for an id, or a level, whose name the engine does not take; 403 `OPERATOR_REQUIRED` for the agent's credential, and `ENGINE_RECORD` for a place that is also one the engine keeps; 404 for a level that is not there, and `no-character` for one the level has not of its own, also where it sees that of the level above, which the message says; 409 `character-exists` for an id that is taken, whatever is there, `CONFLICT` for a character that is not at `expectedRevision`, and `FILE_BUSY` (retryable) while another holds it; 422 `no-form` for a form it has not, `invalid-character` for a character.yaml that is not one, left as it is, and for a change that would make it so, as a current release or a default form it has not, `too-large` for one that would be longer than one that is read (256 KB), or cannot be written out, `link` for a symbolic link on the way to it, and `not-read` for one that could not be read whole (`details.problem`).",
+      "properties": {
+        "error": {
+          "enum": [
+            "BAD_REQUEST",
+            "bad-slug",
+            "UNAUTHORIZED",
+            "OPERATOR_REQUIRED",
+            "ENGINE_RECORD",
+            "CHANNEL_NOT_FOUND",
+            "SERIES_NOT_FOUND",
+            "SCENE_NOT_FOUND",
+            "no-character",
+            "character-exists",
+            "CONFLICT",
+            "FILE_BUSY",
+            "no-form",
+            "invalid-character",
+            "too-large",
+            "link",
+            "not-read"
+          ]
+        },
+        "details": {
+          "type": "object",
+          "properties": {
+            "currentRevision": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/CharacterRevision"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `CONFLICT`: the state it is in; null when it is not there, or cannot be read."
+            },
+            "expectedRevision": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/CharacterRevision"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `CONFLICT`: the one asked."
+            },
+            "problem": {
+              "$ref": "#/$defs/ReadProblem",
+              "description": "With `not-read`: what was not read, and why."
+            },
+            "problems": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "path",
+                  "message"
+                ],
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                }
+              },
+              "description": "With `BAD_REQUEST` and `invalid-character`: where what was given, or the character, does not hold."
+            }
+          }
         }
       }
     },

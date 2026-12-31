@@ -245,6 +245,8 @@ const ELSEWHERE: Record<string, string> = {
   "POST /api/channels/:channel/series/:series/episodes/:episode/stages/:stage/complete": "take-routes.test.ts",
   "POST /api/channels/:channel/series/:series/episodes/:episode/execute": "take-routes.test.ts",
   "POST /api/films/:film/units/:scene/:shot/cut/accept": "below",
+  // A person's alone: the agent's credential is refused.
+  ...Object.fromEntries(["/api/channels/:channel", "/api/channels/:channel/series/:series"].flatMap((level) => [`POST ${level}/characters`, `PATCH ${level}/characters/:id`]).map((route) => [route, "below"])),
   "POST /api/channels/:channel/series/:series/episodes/:episode/cut/accept": "below",
   "POST /api/channels/:channel/series/:series/episodes/:episode/cut/assemble": "episode-cut.test.ts: it writes nothing yet",
 };
@@ -285,6 +287,23 @@ describe("a route that writes a unit's files, asked while the agent's turn is op
     expect([changed, agents]).toEqual([["cast.yaml"], []]);
     const lines = readFileSync(join(s.film, "journal/events.jsonl"), "utf-8").trim().split("\n").map((line) => JSON.parse(line)).filter(({ data }) => data?.path === "cast.yaml");
     expect(lines.map(({ type, actor }) => [type, actor])).toEqual([["file-changed", "human"]]);
+  });
+
+  it("POST and PATCH …/characters: what a person makes in the film is not the agent's, which is told what it changed itself", async () => {
+    const s = await studio();
+    createCharacter(s.root, ["tide"], { id: "keeper", name: "Keeper" });
+    const url = "/api/channels/tide/characters";
+    const { changed, agents } = await during(s, FILM, async () => {
+      writeFileSync(join(s.film, "characters/keeper/performance.md"), "The agent's own words, written by itself.\n");
+      await s.ask("person", "POST", url, { id: "gull", name: "Gull" });
+      const { revision } = (await s.ask("person", "GET", url)).characters.find((one: { id: string }) => one.id === "keeper");
+      return s.ask("person", "PATCH", `${url}/keeper`, { name: "Old keeper", expectedRevision: revision });
+    });
+    const made = ["backstory.md", "character.md", "character.yaml", "performance.md"].map((name) => `characters/gull/${name}`);
+    expect(changed).toEqual([...made, "characters/keeper/character.yaml", "characters/keeper/performance.md"].sort());
+    expect(agents).toEqual(["characters/keeper/performance.md"]);
+    const lines = readFileSync(join(s.film, "journal/events.jsonl"), "utf-8").trim().split("\n").map((line) => JSON.parse(line)).filter(({ data }) => data?.path?.startsWith("characters/"));
+    expect(lines.filter(({ actor }) => actor === "human").map(({ data }) => data.path).sort()).toEqual([...made, "characters/keeper/character.yaml"]);
   });
 
   it("POST …/cut/accept: a person's record of the cut is not the agent's, whose change of the cut is", async () => {
