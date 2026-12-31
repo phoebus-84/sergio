@@ -507,7 +507,8 @@ async function changesOfTree(root: string, from: string, to: string | null): Pro
     const link = await fs.lstat(file).then((stat) => stat.isSymbolicLink(), () => false);
     changes.push({ absolute: file, after: null, ...(link ? { entry: true as const } : {}) });
     if (to !== null) {
-      const text = await fs.readFile(file).catch(() => null);
+      // A pipe has no text, and would keep who opens it waiting for one.
+      const text = await fs.stat(file).then((stat) => (stat.isFile() ? fs.readFile(file) : null)).catch(() => null);
       changes.push({ absolute: path.join(to, path.relative(from, file)), after: text });
     }
   };

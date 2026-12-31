@@ -226,6 +226,27 @@ export function refuseRecord(reply: FastifyReply, hit: RecordHit): FastifyReply 
   return reply.status(error.statusCode).send(error.toJSON());
 }
 
+/** The routes that read or change a file by the path a request gives: a level's, whatever the level. */
+const BY_PATH = /\/(?:files|file\/\*|upload|move|revisions\/restore)$/;
+
+/** Why nothing can be at a path of a level, by the name it was asked by; null where something may be. Asked of the disk, which says how long a name of its own can be. */
+async function whyNoPath(level: string, name: string): Promise<string | null> {
+  if (name.includes("\0")) return "a name has a character in it that none can have";
+  const at = path.resolve(level, name.replace(/^\/+/, ""));
+  const said = async (place: string): Promise<string | undefined> => fs.lstat(place).then(() => undefined, (error: NodeJS.ErrnoException) => error.code);
+  const whole = await said(at);
+  if (whole === "ELOOP") return "it goes through a symbolic link that leads to itself";
+  // In a folder that is not there, a name too long is told only by itself.
+  const names = whole === "ENOENT" ? path.relative(level, at).split(path.sep) : [];
+  for (const code of [whole, ...await Promise.all(names.map((each) => said(path.join(level, each))))]) if (code === "ENAMETOOLONG") return "it is longer than a name, or a path, can be";
+  return null;
+}
+
+/** A name as it is said in a refusal: one that is too long is not said whole. */
+const inShort = (name: string): string => (name.length > 200 ? `${name.slice(0, 200)}…` : name).replaceAll("\0", "\uFFFD");
+
+const refuseNoPath = (reply: FastifyReply, name: string, why: string): FastifyReply => fail(reply, 400, "BAD_REQUEST", `There can be no file at ${inShort(name)}: ${why}. Nothing was read or changed`);
+
 /**
  * Hold every path of a level that a request names, in its address, its query
  * or its body, out of the folders only the engine reads (ADR-0103): by where
@@ -247,6 +268,12 @@ export function registerUnreadGuard(app: FastifyInstance, root: string): void {
       level = workspacePath(root, film ? { channel: film, series: scene ?? SELF, episode: shot ?? SELF } : { channel, series, episode });
     } catch {
       return; // a unit the layout cannot place is its route's to refuse
+    }
+    if (BY_PATH.test(request.routeOptions.url ?? "") && (request.method !== "GET" || params["*"] !== undefined)) {
+      for (const name of inLevel) {
+        const why = typeof name === "string" ? await whyNoPath(level, name) : null;
+        if (why !== null) return refuseNoPath(reply, name as string, why);
+      }
     }
     const isPath = (name: unknown): name is string => typeof name === "string" && name !== "" && !name.includes("\0");
     const places = [...inLevel.filter(isPath).map((name) => ({ name, at: path.resolve(level, name.replace(/^\/+/, "")) })), ...onMachine.filter(isPath).map((name) => ({ name, at: path.resolve(name) }))];
@@ -582,6 +609,8 @@ export function registerWorkspaceFileRoutes(
       if (!abs) {
         return fail(reply, 403, "FORBIDDEN", `Path escapes the workspace: ${rel}`);
       }
+      const why = await whyNoPath(levelDir, rel);
+      if (why !== null) return refuseNoPath(reply, rel, why);
       files.push({ rel, abs, buffer: await part.toBuffer() });
     }
     if (!files.length) return fail(reply, 400, "BAD_REQUEST", "No files in the request");

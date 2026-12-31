@@ -1,9 +1,10 @@
 // A series or a scene kept elsewhere through a link, and the folder it is really
 // in moved: what the engine keeps in it, its journal, would be read by no door.
 // That is refused to either credential, whatever a person's records it has too.
-// And a move to a path that goes through a file, wherever that is kept.
+// And the paths that no file can have, or that go through what is no folder, which the file routes refuse in words.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -129,4 +130,44 @@ it.each(["agent", "person"] as const)("a folder is not made under a file, and th
     expect([answer.statusCode, answer.json().error], answer.body).toEqual([400, "BAD_REQUEST"]);
   }
   expect(readFileSync(at("lessons/notes.md"), "utf-8")).toBe("as it was");
+});
+
+describe.each(["agent", "person"] as const)("with the %s's credential", (who) => {
+  const long = "n".repeat(300);
+  const send = (method: "GET" | "POST" | "PUT" | "DELETE", url: string, payload?: object | string, headers = {}) =>
+    gateway.app.inject({ method, url: `/api/channels/lessons${url}`, headers: { authorization: `Bearer ${tokens[who]}`, ...headers }, ...(payload ? { payload } : {}) });
+  const upload = (dir: string, name: string) => send("POST", "/upload", ["--b", 'Content-Disposition: form-data; name="dir"', "", dir, "--b", `Content-Disposition: form-data; name="file"; filename="${name}"`, "Content-Type: text/plain", "", "x", "--b--", ""].join("\r\n"), { "content-type": "multipart/form-data; boundary=b" });
+  const names = () => (readdirSync(at("lessons"), { recursive: true }) as string[]).filter((name) => !/^\.(locks|cache)/.test(name)).sort();
+
+  it.each([
+    ["a character no name has", "a\0b"], ["one in a folder's name", "a\0b/c.md"], ["a name longer than one can be", long], ["a folder's", `${long}/c.md`], ["one in a folder that is not there", `newer/${long}`],
+    ["a path longer than one can be", Array(1100).fill("abcd").join("/")], ["a link that leads to itself on the way", "loop/c.md"],
+  ])("a path with %s is refused by every file route, in words, and nothing is changed", async (_what, path) => {
+    put("lessons/notes/a.md", "a note");
+    symlinkSync("loop", at("lessons/loop"));
+    const before = names();
+    const folder = dirname(path);
+    for (const [what, answer] of [
+      ["a folder", await send("POST", "/files", { path, kind: "directory" })], ["a file", await send("POST", "/files", { path, content: "x" })], ["a write", await send("PUT", "/files", { path, content: "x" })],
+      ["a move there", await send("POST", "/move", { from: "notes/a.md", to: path })], ["a move from there", await send("POST", "/move", { from: path, to: "notes/b.md" })],
+      ["a restore", await send("POST", "/revisions/restore", { path, id: "1" })], ["a delete", await send("DELETE", `/files?path=${encodeURIComponent(path)}`)], ["a read", await send("GET", `/file/${encodeURIComponent(path)}`)],
+      ["an upload", await upload(folder === "." ? "" : folder, path.split("/").at(-1)!)],
+    ] as const) {
+      expect([what, answer.statusCode, answer.json().error], answer.body).toEqual([what, 400, "BAD_REQUEST"]);
+      expect(answer.body).not.toContain(box);
+    }
+    expect(names()).toEqual(before);
+  });
+
+  it("a name as long as one can be is written, and a link that leads to itself is taken away", async () => {
+    for (const _again of [1, 2]) expect((await send("PUT", "/files", { path: `notes/${"n".repeat(255)}`, content: "x" })).statusCode).toBe(200);
+    symlinkSync("loop", at("lessons/loop"));
+    expect((await send("POST", "/move", { from: "loop", to: "notes/loop" })).statusCode).toBe(200);
+  });
+
+  it("a pipe is moved, alone or in its folder, and nobody is kept waiting for what it would say", async () => {
+    mkdirSync(at("lessons/notes"), { recursive: true });
+    execFileSync("mkfifo", [at("lessons/notes/pipe")]);
+    for (const [from, to] of [["notes/pipe", "notes/other"], ["notes", "aside"], ["aside/other", "pipe"]] as const) expect((await send("POST", "/move", { from, to })).statusCode, from).toBe(200);
+  });
 });
