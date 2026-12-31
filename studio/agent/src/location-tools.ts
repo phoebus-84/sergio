@@ -644,7 +644,11 @@ async function sharedStep(ctx: StepContext, step: Step, at: PlaceSetAt): Promise
     if (!job) return;
     const over = { ...job, over: { spent } };
     ctx.left = await notes.write(over).then(() => letGo(at, place.payer, over, ctx.chosen.binding), (error: Error) => `the note of the job ${job!.step} could not be closed: ${error.message}. The next asking of ${labelOf(place.payer)} goes on with it, at no new charge`);
-    if (ctx.left) ctx.say(ctx.left);
+  };
+  /** What an error says besides, when the job's money or its note is not closed. */
+  const alsoLeft = <E>(e: E): E => {
+    if (e instanceof Error && ctx.left) e.message += `. ⚠️ ${ctx.left}`;
+    return e;
   };
   const collected = () => end(true);
 
@@ -686,7 +690,7 @@ async function sharedStep(ctx: StepContext, step: Step, at: PlaceSetAt): Promise
       if (!over(e)) throw kept(saidOf(e, step, true));
       await countEnded(at, step.step);
       await end(!isFree(e));
-      throw e;
+      throw alsoLeft(e);
     }
   }
 
@@ -761,10 +765,10 @@ async function sharedStep(ctx: StepContext, step: Step, at: PlaceSetAt): Promise
     ));
     return { run, request, resumed: false, collected };
   } catch (e) {
-    if (e instanceof MadeBefore) return { run: e.run, request, resumed: true, isPaidBefore: true, collected };
+    if (e instanceof MadeBefore) return { run: e.run, request, resumed: true, isPaidBefore: true, collected: () => end(false) };
     if (spent !== null) await end(spent);
     const said = saidOf(e, step, accepted);
-    throw said === e && spent === null && await placeJob(at).catch(() => null) ? kept(e) : said;
+    throw said === e && spent === null && await placeJob(at).catch(() => null) ? kept(e) : alsoLeft(said);
   }
 }
 

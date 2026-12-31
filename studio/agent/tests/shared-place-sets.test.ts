@@ -730,6 +730,20 @@ describe("the money of a call that was cut off", () => {
   });
 });
 
+it("money that could not be closed is said by a call that ends in an error too", async () => {
+  await pose();
+  await run(LOCATION_SPLAT_TOOL, ONE);
+  atlas({ failing: { splats2Mesh: { reason: "NO_SURFACE", message: "no" } } });
+  const lock = join(episodeDir(TWO), ".locks");
+  between = { before: (path) => { if (/\/operations\//.test(path)) { rmSync(lock, { recursive: true, force: true }); writeFileSync(lock, "in the way"); } } };
+  expect((await failed(run(LOCATION_MESH_TOOL, TWO))).message).toMatch(/failed .*⚠️ what was set aside for this job is still open on the ledger of jokes\/sketches\/two/s);
+  expect(spent(TWO)).toEqual([["reserved", toMicros(1)]]);
+  between = {};
+  rmSync(lock);
+  await failed(run(LOCATION_MESH_TOOL, ONE));
+  expect(spent(TWO)).toEqual([["reserved", toMicros(1)], ["settled", toMicros(1)]]);
+});
+
 describe("a job that may be running", () => {
   const splatting = async (options: FakeAtlasOptions = { looksUntilDone: 8 }) => {
     await pose();
