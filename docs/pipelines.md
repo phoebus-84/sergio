@@ -134,7 +134,8 @@ that stage is run again and gives something else in place of what was rejected:
 leaving a bad file out is not an answer by itself. The status says so. Going
 back to a pipeline that asks, an approval counts again while the files it names
 are as they were: it is of those files, and says nothing of any other. What was
-done without asking otherwise waits for a yes.
+done without asking otherwise waits for a yes. A `pipeline.yaml` or a manifest
+that is there and cannot be read lets go of nothing: the status names the file
 ([ADR-0135](adr/0135-what-an-earlier-review-holds-where-nobody-is-asked-now.md)).
 
 ## The series-production family

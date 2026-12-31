@@ -114,3 +114,8 @@ export const whyRejectionHolds = ({ note, elsewhere, same, locked }: StandingRej
     : `${same ? ": the take it stands on was made since, and gives nothing else in place of what was rejected. It holds" : ""}` +
       " until it is run again (a rerun) and gives something else in place of what was rejected" +
       (locked ? ", and a person chooses that: a person chose the take it stands on, and only a person changes that" : ""));
+
+/** Why a review holds a stage nobody is asked about, when what the library asks could not be read, and what frees it. */
+export const whyUnreadHolds = ([first, ...more]: readonly string[]): string =>
+  `Nobody is asked to review it by the pipeline that was found, but "${first}"${more.length > 0 ? ` (and ${more.length} more)` : ""} is there and could not be read, ` +
+  "so what the library asks is not known: every review on record holds until that is mended or taken away";

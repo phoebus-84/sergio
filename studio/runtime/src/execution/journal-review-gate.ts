@@ -17,7 +17,7 @@ import { planHashOf } from "@studio/contracts/src/receipt.mjs";
 import { personsRejection, SPEC_STAGE } from "@studio/contracts/src/spec-hold.mjs";
 import type { ResolvedStage } from "../pipeline/types.js";
 import type { ReviewContext, ReviewGate, ReviewVerdict, StageAcceptance } from "./types.js";
-import { standingRejection, whyRejectionHolds } from "./unasked-review.js";
+import { standingRejection, whyRejectionHolds, whyUnreadHolds } from "./unasked-review.js";
 
 /**
  * Which origins satisfy a manifest's `gates.review`.
@@ -90,8 +90,9 @@ export class JournalReviewGate implements ReviewGate {
     // asked and approved under another holds nothing, and a rejection does. A
     // spec a person sent back is a person's to approve whatever the pipeline
     // asks (ADR-0107), so it is judged below, as one that is asked about.
-    const unasked = stage.definition.gates.review === "none" && ctx.own === true &&
+    const letGo = stage.definition.gates.review === "none" &&
       !(stageId === SPEC_STAGE && personsRejection(events, { unit: ctx.episode, people }));
+    const unasked = letGo && ctx.own === true;
     if (unasked) {
       const rejection = standingRejection(events, stageId, { people, episode: ctx.episode });
       return rejection ? { state: "outstanding", reason: whyRejectionHolds(rejection) } : { state: "no-record" };
@@ -102,6 +103,15 @@ export class JournalReviewGate implements ReviewGate {
       planHash: planHashOf(stage.definition),
       episode: ctx.episode,
     });
+    const verdict = this.verdictOf(state, stage);
+    // Nobody is asked about it, and it holds for a file that could not be read:
+    // what is said names the file, since nothing else frees it.
+    return letGo && ctx.unread?.length && verdict.state === "outstanding"
+      ? { ...verdict, reason: `${verdict.reason}. ${whyUnreadHolds(ctx.unread)}` }
+      : verdict;
+  }
+
+  private verdictOf(state: Awaited<ReturnType<typeof deriveGateState>>, stage: ResolvedStage): ReviewVerdict {
     switch (state.state) {
       case "none":
         // The journal is readable and holds no review for this stage. The gate

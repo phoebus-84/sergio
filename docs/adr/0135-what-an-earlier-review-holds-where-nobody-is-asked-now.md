@@ -53,10 +53,13 @@ that gives something else in place of what was rejected.**
 - **Only the unit's own pipeline has this reading**: the one the library declares for the unit, or its
   level's default. A stage judged by any other pipeline a caller names is held by every review on record,
   as before.
-- **And only when it was read.** That nothing is declared is known from there being no file. A
+- **And only when it was read.** That nothing is declared is known from there being no file, or from one
+  that is read and is empty, or has no such key: the level above is then asked, and last the default. A
   `pipeline.yaml` on the unit's path that is there and cannot be read, or says what is no pipeline, and a
   manifest in the unit's `pipelines/` folders that cannot be read or does not hold to the schema, leave it
-  unknown what the library asks: every review on record then holds, as before.
+  unknown what the library asks: every review on record then holds, as before, and the status names the
+  file, by its place in the library, and says that it is to be mended or taken away. A file whose name
+  begins with a dot, as a system or an editor leaves, is not counted.
 - **Nothing is written.** No receipt, journal line or request is changed, added or removed: the rule is
   in how they are read.
 - **One function**, `standingRejection` (`studio/runtime/src/execution/unasked-review.ts`), asked by the

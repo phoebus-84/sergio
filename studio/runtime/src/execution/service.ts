@@ -349,7 +349,17 @@ export class ExecutionService {
    * review asked for holds.
    */
   private reviewContext(ref: EpisodeRef, pipeline: string, resolved: Resolved): ReviewContext {
-    return { episode: episodeSlug(ref), own: resolved.unread.length === 0 && pipelineSurelyOf(this.options.libraryRoot, ref) === pipeline };
+    const root = path.resolve(this.options.libraryRoot);
+    const said = pipelineSurelyOf(root, ref);
+    // From the library's top, and never where the engine is on the machine.
+    const manifests = resolved.unread.map((file) => {
+      const inside = path.relative(root, file);
+      return inside.startsWith("..") || path.isAbsolute(inside) ? `${path.basename(file)} of the engine's own` : inside;
+    });
+    const unread = [...said.unread, ...manifests];
+    if (unread.length === 0) return { episode: episodeSlug(ref), own: said.name === pipeline };
+    // Of a pipeline that is another's whatever those files say, nothing they hold is the reason.
+    return { episode: episodeSlug(ref), own: false, ...(said.name === null || said.name === pipeline ? { unread } : {}) };
   }
 
   private episodeDir(ref: EpisodeRef): string {
@@ -721,7 +731,7 @@ export class ExecutionService {
           state = "stale";
           stateReasonCode = "stale";
           stateReason = staleness.reason;
-        } else if (unasked && !(reviewCtx.own && wasEverRejected(events.value, stage.definition.id))) {
+        } else if (unasked && !reviewCtx.unread && !(reviewCtx.own && wasEverRejected(events.value, stage.definition.id))) {
           state = "completed";
         } else {
           // avg-qr4.3 defined what an approval is, so status no longer has to

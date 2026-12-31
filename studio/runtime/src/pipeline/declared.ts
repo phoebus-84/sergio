@@ -127,18 +127,19 @@ export function pipelineDeclaredIn(raw: string, key: string, file: string): stri
 }
 
 /**
- * The pipeline a unit runs by a declaration read whole (ADR-0135), or null when
- * one that counts for it is there and cannot be read: `pipelineOf` goes past a
- * file it cannot open, to the level above and then the default, which says what
- * the unit runs and not that nobody declared anything else.
+ * The pipeline a unit runs by a declaration read whole (ADR-0135), or no name
+ * and the files, from the library's top, that count for it, are there and could
+ * not be read: `pipelineOf` goes past a file it cannot open, to the level above
+ * and then the default, which says what the unit runs and not that nobody
+ * declared anything else.
  */
-export function pipelineSurelyOf(libraryRoot: string, ref: Ref): string | null {
-  let unread = false;
+export function pipelineSurelyOf(libraryRoot: string, ref: Ref): { name: string | null; unread: string[] } {
+  const unread: string[] = [];
   try {
-    const name = declaredPipeline(libraryRoot, ref, () => { unread = true; })?.name ?? defaultPipeline(libraryRoot, ref);
-    return unread ? null : name;
-  } catch {
-    return null;
+    const name = declaredPipeline(libraryRoot, ref, (file) => { unread.push(file); })?.name ?? defaultPipeline(libraryRoot, ref);
+    return { name: unread.length > 0 ? null : name, unread };
+  } catch (error) {
+    return { name: null, unread: error instanceof PipelineDeclarationError ? [...unread, error.file] : unread };
   }
 }
 

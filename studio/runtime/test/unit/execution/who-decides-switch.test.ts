@@ -482,7 +482,12 @@ describe("two rejections, or an approval before one", () => {
 describe("a declaration that cannot be read lets go of no review", () => {
   /** A shot directed by a person, its plan waiting for them, asked by the pipeline a client falls back to. */
   const DIRECTED: Level = { ref: SHOT, guided: "film-shot-directed", auto: "film-shot", before: [], stage: "plan", file: "shot-plan.md", next: "media" };
-  const strict = async (u: Awaited<ReturnType<typeof unit>>, level: Level, pipeline: string) => {
+  const strict = async (u: Awaited<ReturnType<typeof unit>>, level: Level, pipeline: string, file: string) => {
+    // Said of the stage and of the next one: the file, from the library's top, and what frees it.
+    const says = expect.stringContaining(`"${file}" is there and could not be read, so what the library asks is not known: every review on record holds until that is mended or taken away`);
+    expect(await u.report(level.stage, "operator", pipeline)).toMatchObject({ state: "completed", stateReasonCode: "review", stateReason: says });
+    expect(await u.report(level.next, "operator", pipeline)).toMatchObject({ stateReason: says });
+    expect(JSON.stringify(await u.status("operator", pipeline))).not.toContain(u.root);
     for (const principal of ["agent", "operator"] as const) {
       expect((await u.report(level.next, principal, pipeline)).state).toBe("blocked");
       expect(await u.claim(level.next, { principal }, pipeline)).toMatchObject({ status: "blocked" });
@@ -504,14 +509,14 @@ describe("a declaration that cannot be read lets go of no review", () => {
   ])("the unit's pipeline.yaml %s", async (_how, broken) => {
     const u = await unit(DIRECTED);
     await broken(join(u.dir, "pipeline.yaml"));
-    await strict(u, DIRECTED, "film-shot");
+    await strict(u, DIRECTED, "film-shot", "a-film/scenes/010-one/shots/010-a/pipeline.yaml");
   });
 
   it("one of the level above, where the unit has none of its own", async () => {
     const u = await unit(DIRECTED);
     await rm(join(u.dir, "pipeline.yaml"));
     await mkdir(join(u.root, "a-film", "scenes", "010-one", "pipeline.yaml"));
-    await strict(u, DIRECTED, "film-shot");
+    await strict(u, DIRECTED, "film-shot", "a-film/scenes/010-one/pipeline.yaml");
   });
 
   it.each<[string, (file: string) => Promise<unknown>]>([
@@ -527,12 +532,46 @@ describe("a declaration that cannot be read lets go of no review", () => {
     const u = await unit(level, { manifests: { [join(own, "film-shot-auto.yaml")]: (await readFile(join(BUILTIN, "film-shot.yaml"), "utf-8")).replace("id: film-shot", "id: film-shot-auto") } });
     expect(await u.report("media")).toMatchObject({ state: "awaiting_review" });
     await broken(join(u.root, "a-film", own, "film-shot-auto.yaml"));
-    await strict(u, level, "film-shot-auto");
+    await strict(u, level, "film-shot-auto", "a-film/scenes/010-one/pipelines/film-shot-auto.yaml");
   });
 
-  it("a file beside the manifests that is no pipeline changes nothing", async () => {
+  it.each<[string, (folder: string) => Promise<unknown>]>([
+    ["is a file", (folder) => writeFile(folder, "not a folder")],
+    ["is a link to nothing", (folder) => symlink("gone", folder)],
+  ])("a pipelines folder that cannot be listed: it %s", async (_how, broken) => {
+    const u = await unit(SHOT_LEVEL);
+    await broken(join(u.root, "a-film", "pipelines"));
+    await u.set(SHOT_LEVEL.auto);
+    await strict(u, SHOT_LEVEL, SHOT_LEVEL.auto, "a-film/pipelines");
+  });
+
+  it("holds an approval and a rejection too, by whichever manifest, and says so until the file is taken away", async () => {
+    for (const left of ["approved", "rejected"] as const) {
+      const u = await unit(SHOT_LEVEL);
+      await u.decide(left);
+      await u.set(SHOT_LEVEL.auto);
+      const other = join(u.root, "pipelines", "another.yaml");
+      await writeFile(other, "pipeline: [");
+      const says = expect.stringMatching(/"pipelines\/another\.yaml" is there and could not be read/);
+      expect(await u.report("media")).toMatchObject({ state: "completed", stateReason: says });
+      expect(await u.claim("cut")).toMatchObject({ status: "blocked", reasonCode: "review", reason: says });
+      if (left === "rejected") await u.perform("media", SHOT_LEVEL.file, "the second", { rerun: true });
+      await rm(other);
+      await goesOn(u, SHOT_LEVEL);
+    }
+  });
+
+  it("says nothing of such a file where another pipeline than the unit's is named", async () => {
+    const u = await unit(SHOT_LEVEL);
+    await writeFile(join(u.root, "pipelines", "another.yaml"), "pipeline: [");
+    expect((await u.claim("cut", {}, SHOT_LEVEL.auto)).reason).toBe('"cut" cannot run: "media" is awaiting review');
+  });
+
+  it("a file beside the manifests that is no pipeline, or that a system or an editor left there, changes nothing", async () => {
     const u = await unit(SHOT_LEVEL);
     await writeFile(join(u.root, "pipelines", "notes.yaml"), "format: tiny\n");
+    await writeFile(join(u.root, "pipelines", "._own-asks.yaml"), Buffer.from([0, 5, 22, 7, 0, 2, 0, 0]));
+    await symlink("somebody@a-machine.4242", join(u.root, "pipelines", ".#own-asks.yaml"));
     await u.set(SHOT_LEVEL.auto);
     await goesOn(u, SHOT_LEVEL);
   });

@@ -1528,7 +1528,8 @@ sentence `stateReason`, a stage carries:
   review is outstanding, on a stage it depends on or on its own work, or the
   review gate could not be asked; on a `completed` stage, nobody is asked about
   it now and an earlier rejection still holds what follows, until it is run
-  again and gives something else, ADR-0135), `budget` (no budget guard, or the guard
+  again and gives something else in place of what was rejected, or a file that says what
+  is asked could not be read, and the sentence names it, ADR-0135), `budget` (no budget guard, or the guard
   refuses: `budgetRefusal` then has the ledger's own code, `BUDGET_EXHAUSTED`, or
   `BUDGET_UNREADABLE` with the `level` and the `file` a person has to mend), `stale` (what it was built on changed after it ran),
   `retry-limit` (a failed stage that may not be retried), `spec-sent-back` (it

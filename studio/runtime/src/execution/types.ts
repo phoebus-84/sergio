@@ -108,6 +108,12 @@ export interface ReviewContext {
    * the unit does not run changes nothing of who is asked. Absent, it is not.
    */
   own?: boolean;
+  /**
+   * With `own` false: the files that are there and could not be read, for which
+   * it is not known what the unit's pipeline asks, from the library's top. To
+   * be said where a review of a stage nobody is asked about holds.
+   */
+  unread?: readonly string[];
 }
 
 /**
@@ -381,7 +387,8 @@ export type StageState =
  * - `review`: a review is outstanding, on a stage it depends on or on its
  *   own work, or the review gate could not be asked. On a `completed` stage:
  *   nobody is asked about it now, and an earlier rejection still holds what
- *   follows until it is run again and gives something else (ADR-0135).
+ *   follows until it is run again and gives something else in its
+ *   place, or a file that says what is asked could not be read (ADR-0135).
  * - `budget`: no budget guard is configured, or the guard refuses.
  * - `stale`: what it was built on changed after it ran.
  * - `stale-upstream`: a stage it depends on is stale; the sentence names it.
