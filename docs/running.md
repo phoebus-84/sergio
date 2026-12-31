@@ -188,6 +188,9 @@ Any result that is still kept is put back in place with its record, by the agent
 - **Characters:** `pva_characters`, `pva_create_character`,
   `pva_update_character`, `pva_cast`, `pva_make_face`, `pva_face_timeline`. See
   [Characters and casts](#characters-and-casts).
+- **Places of a channel and of a series:** `pva_places`, `pva_create_place`,
+  `pva_update_place`, `pva_use_places`. See
+  [Places of a channel and of a series](#places-of-a-channel-and-of-a-series).
 - **Styles:** `pva_styles`, `pva_apply_style`, `pva_style`, `pva_set_style`,
   `pva_save_style`. See [Style templates](#style-templates).
 - **When Sergio fails:** `pva_report_issue` drafts a GitHub issue — redacted,
@@ -1261,6 +1264,21 @@ Node: a kit, drawn in a browser, cannot import `@av/face`, and a sealed
 series compiler cannot either, so nothing makes those frames for a timeline
 yet. Motion from a video is not built, nor mouths for sprites and cut-out
 puppets. The browser studio has no view of a cast.
+
+### Places of a channel and of a series
+
+A place that several episodes go back to is kept once, in the channel or in one of its series
+([ADR-0133](adr/0133-a-channel-and-a-series-have-places-of-their-own.md)): its name, its text, its pictures and its tags, in
+`locations/<id>/location.yaml`.
+
+- `pva_places` lists the places a channel or a series sees, or shows one in full. A series' own is seen in place of its channel's of
+  the same id, whole; one whose record is broken says so, and which is used instead.
+- `pva_create_place` makes one and never overwrites; `pva_update_place` changes one part by part. Its pictures are files of
+  the place's own folder.
+- `pva_use_places` says which places an episode uses, in the episode's `episode.json`.
+
+A person does the same from an application, and what a change replaces is kept. A film's places are its `locations/<name>.md` and
+their 3D sets (`pva_location_sets`).
 
 ### A location's 3D set
 

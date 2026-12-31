@@ -32,6 +32,7 @@ export const READ_ONLY_TOOLS = [
   "pva_episodes",
   "pva_episode_detail",
   "pva_approach",
+  "pva_places",
   "pva_episode_sections",
   "pva_journal",
   "pva_snapshot",

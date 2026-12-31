@@ -8,6 +8,7 @@ import type { Name, EpisodeSummary, UnitRef, MadeName, CreatedFiles, ApproachInF
 import type { Approach } from "./film.js";
 import type { StyleNotApplied } from "./film-units.js";
 import type { GatewayError } from "./gateway-error.js";
+import type { Slug } from "./place.js";
 import type { UnitKey } from "./agent-session.js";
 import type { StageStatusReport } from "./production-answers.js";
 import type { Cursor, Limit, UnitUnfinished, UnitLines, UnreadJournal, FilmJournalEntry } from "./journal-answers.js";
@@ -98,6 +99,8 @@ export interface EpisodeManifestChange {
     description?: string;
     /** How the episode is meant to be made, for the most part (film.schema.json's Approach): merged part by part, and inside `picture` and `sound` field by field. What is given replaces what it names (`sources` given replaces the sources), null removes it, what is not named stays; `approach: null` removes it all. One that would not hold is refused 422 `bad-manifest` with the problem located, as a film's is, and nothing is written. A part taken back is the series' again. */
     approach?: unknown;
+    /** The places the episode uses, by the ids its series sees them by (`GET {series}/places`, ADR-0133): all of them; null or empty for none. Kept as `places` of episode.json. A place that is not there may be named. */
+    places?: Slug[] | null;
   };
   /** The `hash` of the record as it was read. In another state, the change is refused 409 `revision-conflict` with `details: { expectedHash, hash }` and nothing is written. */
   expectedHash?: EpisodeManifestHash;

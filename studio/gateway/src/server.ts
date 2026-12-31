@@ -43,6 +43,7 @@ import { registerSpaceRoutes } from "./routes/space.js";
 import { LOCK_TTL_MS } from "@studio/contracts/src/lock-file.mjs";
 import { sayLeftFreeing } from "@studio/contracts/src/unit-space.mjs";
 import { registerCharacterRoutes } from "./routes/characters.js";
+import { registerPlaceRoutes } from "./routes/level-places.js";
 import { registerArchiveRoutes } from "./routes/archives.js";
 import { Previews, previewsDir } from "./previews/previews.js";
 import { registerModelRoutes } from "./routes/models.js";
@@ -633,6 +634,8 @@ export async function createGateway(
   registerGenerationRoutes(app, { root: libraryRoot, reader: journals, hashOf: (file) => measures.hashOf(file), live: (run) => toolRuns.assetsOf(run) });
   // The characters a level sees, a production's cast and a film's places (ADR-0120).
   registerCharacterRoutes(app, { root: libraryRoot, hashOf: (file, signal) => measures.hashOf(file, signal) });
+  // The places of a channel and of a series (ADR-0133).
+  registerPlaceRoutes(app, { root: libraryRoot });
   // What a unit takes on disk, and freeing it (ADR-0094).
   registerSectionRoutes(app, { root: libraryRoot });
   const space = registerSpaceRoutes(app, { root: libraryRoot });

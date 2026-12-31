@@ -1,0 +1,422 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.studio.video/v1alpha1/place-answers.schema.json",
+  "title": "The places of a series and of a channel, as a client reads and changes them",
+  "description": "What the gateway answers to `GET {level}/places`, and what `POST {level}/places` and `PATCH {level}/places/:place` take, answer and refuse (ADR-0133). A film's places are PlaceList, in character-answers.schema.json. These carry no `apiVersion` or `kind`: they are versioned by the contracts version the gateway reports at `GET /`.",
+  "$defs": {
+    "PlaceRevision": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$",
+      "description": "A state of location.yaml: the first 16 hexadecimal digits of its SHA-256, as a file's is."
+    },
+    "PlaceElsewhere": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "path"
+      ],
+      "description": "The place of the same id at the level above.",
+      "properties": {
+        "at": {
+          "$ref": "research.schema.json#/$defs/Level",
+          "description": "The level whose folder the paths here are relative to: `GET {that level}/file/<path>` serves each."
+        },
+        "path": {
+          "type": "string",
+          "description": "Its folder."
+        }
+      }
+    },
+    "PlacePictureSeen": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "note"
+      ],
+      "properties": {
+        "file": {
+          "$ref": "character-answers.schema.json#/$defs/HeldFile"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "PlaceUse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "series",
+        "episode"
+      ],
+      "description": "An episode whose episode.json names the place.",
+      "properties": {
+        "series": {
+          "type": "string"
+        },
+        "episode": {
+          "type": "string"
+        }
+      }
+    },
+    "SeenPlace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "at",
+        "path",
+        "state",
+        "revision",
+        "name",
+        "text",
+        "pictures",
+        "tags",
+        "createdAt",
+        "hides",
+        "instead",
+        "usedIn",
+        "problems"
+      ],
+      "description": "A place that a level sees.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "at": {
+          "$ref": "research.schema.json#/$defs/Level",
+          "description": "The level whose folder the paths here are relative to: `GET {that level}/file/<path>` serves each."
+        },
+        "path": {
+          "type": "string",
+          "description": "Its folder."
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "usable",
+            "broken",
+            "not-read"
+          ],
+          "description": "`usable`: it can be used. `broken`: its record is not one, and it is passed over for the one of the level above. `not-read`: it is a link, or past a ceiling: which of the two is used is not known here."
+        },
+        "revision": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/PlaceRevision"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The state location.yaml was read at: what a change of it names in `expectedRevision`. Null when it was not read."
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pictures": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlacePictureSeen"
+          }
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "createdAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hides": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/PlaceElsewhere"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The whole place of the same id that this one is seen in place of. They are never merged."
+        },
+        "instead": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/PlaceElsewhere"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Of one that is `broken`: the place of the same id that is used while it is. Null when there is none, or when that one was not read."
+        },
+        "usedIn": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlaceUse"
+          },
+          "description": "The episodes of the level asked that name it, as each one's series sees it: those that name a series' own place of this id are not here."
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "$ref": "character-answers.schema.json#/$defs/ReadProblem"
+          }
+        }
+      }
+    },
+    "LevelPlaces": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "places",
+        "missing",
+        "problems",
+        "limits"
+      ],
+      "description": "The places a channel or a series sees: its own by id, then its channel's that none of its own takes the place of. A series' own that is taken away is not here any more, and its channel's of the same id, where it has one, is seen again: `at` says whose each is.",
+      "properties": {
+        "at": {
+          "$ref": "research.schema.json#/$defs/Level",
+          "description": "The level asked."
+        },
+        "places": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SeenPlace"
+          }
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MissingPlace"
+          },
+          "description": "What the episodes of the level name and no place answers to: no error of theirs, and one made under the id is used from then on."
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "$ref": "character-answers.schema.json#/$defs/ReadProblem"
+          },
+          "description": "What could not be read beside them."
+        },
+        "limits": {
+          "type": "array",
+          "items": {
+            "$ref": "character-answers.schema.json#/$defs/ReadLimit"
+          },
+          "description": "The ceilings the reading reached: what is beyond them is not here. Empty when all was read."
+        }
+      }
+    },
+    "PlaceCreation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name"
+      ],
+      "description": "The body of POST {level}/places. Never written over a place that is there.",
+      "properties": {
+        "id": {
+          "$ref": "place.schema.json#/$defs/Slug",
+          "description": "The place's id, which does not change: episodes name it by it."
+        },
+        "name": {
+          "$ref": "place.schema.json#/$defs/PlaceName"
+        },
+        "text": {
+          "$ref": "place.schema.json#/$defs/PlaceText"
+        },
+        "pictures": {
+          "$ref": "place.schema.json#/$defs/PlacePictures"
+        },
+        "tags": {
+          "$ref": "place.schema.json#/$defs/PlaceTags"
+        }
+      }
+    },
+    "PlaceChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "expectedRevision"
+      ],
+      "description": "The body of PATCH {level}/places/{place}. What is not named stays; what is given takes the whole place of what was.",
+      "properties": {
+        "name": {
+          "$ref": "place.schema.json#/$defs/PlaceName"
+        },
+        "text": {
+          "oneOf": [
+            {
+              "$ref": "place.schema.json#/$defs/PlaceText"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null for none."
+        },
+        "pictures": {
+          "oneOf": [
+            {
+              "$ref": "place.schema.json#/$defs/PlacePictures"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "All of them, in their order; null for none. A picture taken out is a file of the place still."
+        },
+        "tags": {
+          "oneOf": [
+            {
+              "$ref": "place.schema.json#/$defs/PlaceTags"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "All of them; null for none."
+        },
+        "expectedRevision": {
+          "$ref": "#/$defs/PlaceRevision",
+          "description": "The `revision` that GET {level}/places answered. In another state the change is refused 409 `CONFLICT`, with the revision there is in `details.currentRevision`, and nothing is written."
+        }
+      }
+    },
+    "PlaceChanged": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "place",
+        "limits"
+      ],
+      "description": "A place after it was made or changed.",
+      "properties": {
+        "place": {
+          "$ref": "#/$defs/SeenPlace",
+          "description": "As GET {level}/places says it, with the `revision` for the next change."
+        },
+        "limits": {
+          "type": "array",
+          "items": {
+            "$ref": "character-answers.schema.json#/$defs/ReadLimit"
+          },
+          "description": "The ceilings that reading it back reached, as in LevelPlaces: with one, its `usedIn` or its pictures may not be all. The change was made whole."
+        }
+      }
+    },
+    "PlaceRefusal": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "gateway-error.schema.json#/$defs/GatewayError"
+        }
+      ],
+      "description": "How the places of a level are refused; nothing is written. 400 `BAD_REQUEST` for a body or an id it does not take; 403 `OPERATOR_REQUIRED` for the agent's credential, `ENGINE_RECORD` for a location.yaml that is also a record the engine keeps; 404 for a level that is not there, `a-film` for a film or its scene, whose places are GET /api/films/{film}/places, and `no-place` for one to change that the level has none of its own of, which the message says also of a series that sees its channel's; 409 `place-exists` for one to make where a record is, whatever it holds, `CONFLICT` for a place that is not at `expectedRevision`, and `FILE_BUSY` (retryable) while another holds it; 422 `invalid-place` for a location.yaml that is not one, left as it is, and `not-read` for one that is a link, is in one, or could not be read, and where a file is in the place of `locations/` or of the place's folder (`details.problem`).",
+      "properties": {
+        "error": {
+          "enum": [
+            "BAD_REQUEST",
+            "UNAUTHORIZED",
+            "OPERATOR_REQUIRED",
+            "ENGINE_RECORD",
+            "CHANNEL_NOT_FOUND",
+            "SERIES_NOT_FOUND",
+            "SCENE_NOT_FOUND",
+            "a-film",
+            "no-place",
+            "place-exists",
+            "CONFLICT",
+            "FILE_BUSY",
+            "invalid-place",
+            "not-read"
+          ]
+        },
+        "details": {
+          "type": "object",
+          "properties": {
+            "currentRevision": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/PlaceRevision"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `CONFLICT`: the state location.yaml is in; null when there is none."
+            },
+            "problem": {
+              "$ref": "character-answers.schema.json#/$defs/ReadProblem",
+              "description": "With `not-read`: what was not read, and why."
+            },
+            "problems": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "path",
+                  "message"
+                ],
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                }
+              },
+              "description": "With `BAD_REQUEST` and `invalid-place`: where what was given, or the record, does not hold."
+            }
+          }
+        }
+      }
+    },
+    "MissingPlace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "namedIn"
+      ],
+      "description": "An id that episodes name and no place that can be used has: none of their series' own, nor of the channel.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "namedIn": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlaceUse"
+          }
+        }
+      }
+    }
+  }
+}
