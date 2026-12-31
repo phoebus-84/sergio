@@ -869,6 +869,11 @@ it("a set.json that is not one is refused in words, for a shared set and for a f
     writeFileSync(at, text);
     await expect(run(LOCATION_SPLAT_TOOL, ONE), text).rejects.toThrow(/locations\/kitchen\/sets\/a\/set\.json is not the record of a set/);
   }
+  const film = join(root, "tide/locations/kitchen/sets/a");
+  mkdirSync(film, { recursive: true });
+  writeFileSync(join(root, "tide/film.yaml"), "title: Tide\n");
+  writeFileSync(join(film, "set.json"), JSON.stringify(without));
+  await expect(run(LOCATION_SPLAT_TOOL, { film: "tide" })).rejects.toThrow(/locations\/kitchen\/sets\/a\/set\.json is not the record of a set/);
 });
 
 describe("who may, and where", () => {
