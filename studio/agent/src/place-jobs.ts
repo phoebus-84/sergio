@@ -292,12 +292,12 @@ export const countMade = (at: PlaceSetAt, step: string, key: string): Promise<vo
 /**
  * Whether a noted job was passed by: the step was made here since the call that
  * noted it looked, and by another job, since this one's provider never said that it had it.
- * Such a call had lost the set, and left its note. `spent`: whether its money stays spent: unless the provider never
- * answered its name with a job, whether its request ever left is not known.
+ * Such a call had lost the set, and left its note. `spent`: whether its money stays spent: it does once its request
+ * may have left, whether or not the provider was heard to answer, since a job may run for it.
  */
 export function passedBy(at: PlaceSetAt, job: PlaceJob): { spent: boolean } | null {
   const known = knownNow(at);
-  return job.operationId === null && known && (known.made[job.step] ?? 0) > job.madeBefore ? { spent: known.answered.includes(job.key) } : null;
+  return job.operationId === null && known && (known.made[job.step] ?? 0) > job.madeBefore ? { spent: known.answered.includes(job.key) || maySent(at, job.reserveId) } : null;
 }
 
 /** One more job of a step ended with nothing made. */

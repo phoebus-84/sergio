@@ -21,6 +21,7 @@ import { withLibraryLocks } from "@studio/contracts/src/file-locks.mjs";
 import { moveFile } from "@studio/contracts/src/file-history.mjs";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AtlasClient, FAKE_API_ROOT, FakeAtlas, NoopSleeper, estimate, type FakeAtlasOptions } from "@av/worldlabs-atlas";
@@ -910,6 +911,65 @@ describe("the last look before a request leaves", () => {
       expect([fake.submitted("images2PosedRGBD").length, new Set(keys()).size, spent(TWO).map(([type]) => type)]).toEqual([1, 1, ["reserved", "settled"]]);
     }, 60_000);
 
+    it("in that writing, as it goes on with a job noted before, to one that let it go and made the step: it sends nothing", async () => {
+      await heldUp("after", async () => undefined, () => pose());
+      const { address, end } = await serve();
+      try {
+        expect((await stoppedInSending(async () => expect(JSON.parse((await process_(address, TWO)).stdout)).toMatchObject({ made: true }), () => pose())).message).toMatch(/the set was taken by another call/);
+      } finally { await end(); }
+      expect([keys().length, spent(ONE).map(([type]) => type), spent(TWO).map(([type]) => type)]).toEqual([1, ["reserved", "released"], ["reserved", "settled"]]);
+    }, 60_000);
+
+    it.each([["was given up", true], ["was collected, and its file taken away", false]])("while it waited for its job, which %s, and makes the step late: the job another asked for since stays counted, since its request may have left", async (_name, isGivenUp) => {
+      let isStopped = false;
+      let gone = new Promise<void>(() => undefined);
+      let reached: (() => void) | undefined;
+      const { address, end } = await serve(async (url) => { if (reached && isTask(url)) { reached(); await gone; } });
+      try {
+        between.before = async (path) => {
+          if (isStopped || !/\/operations\//.test(path)) return;
+          isStopped = true;
+          loseTheSet();
+          if (isGivenUp) expect(JSON.parse((await process_(address, ONE, LOCATION_SETS_TOOL, undefined, { cancel: { location: "kitchen", set: "a", step: "pose", giveUp: true } })).stdout).text).toContain("is given up");
+          else {
+            expect(JSON.parse((await process_(address, ONE)).stdout)).toMatchObject({ made: true });
+            rmSync(join(channelDir(), "locations/kitchen/sets/a/posed.json"));
+          }
+          loseTheSet();
+          // Another episode asks, and its process ends when its request is at Atlas's door, which has it.
+          const stop = new AbortController();
+          let letGo!: () => void;
+          gone = new Promise<void>((resolve) => { letGo = resolve; });
+          const atTheDoor = new Promise<void>((resolve) => { reached = resolve; });
+          const other = process_(address, TWO, LOCATION_SET_TOOL, stop.signal).catch(() => undefined);
+          await Promise.race([atTheDoor, other]);
+          stop.abort();
+          await other;
+          letGo();
+          await vi.waitFor(() => expect(fake.submitted("images2PosedRGBD")).toHaveLength(2));
+          loseTheSet();
+        };
+        await pose().catch(() => undefined);
+      } finally { await end(); }
+      await expect(pose(OTHER)).rejects.toThrow("already has its posed frames");
+      expect([spent(ONE).map(([type]) => type), spent(TWO).map(([type]) => type), fake.submitted("images2PosedRGBD").length]).toEqual([["reserved", "settled"], ["reserved", "settled"], 2]);
+    }, 60_000);
+
+    it("once its request left, by an engine that wrote so in what is known of the set, is not taken for one that never sent it", async () => {
+      const cut = endsAt(isTask, "after");
+      const lost = pose(ONE).catch(() => undefined);
+      const first = root;
+      open(await cut.left);
+      neverSent();
+      const { reserveId } = JSON.parse(readFileSync(note(), "utf-8"));
+      writeFileSync(kept(), JSON.stringify({ ...JSON.parse(readFileSync(kept(), "utf-8")), noted: [reserveId] }));
+      await expect(pose(TWO)).rejects.toThrow("that the episode jokes/sketches/one asked for");
+      expect([spent(ONE), spent(TWO)]).toEqual([[["reserved", POSE]], []]);
+      process.env.AVG_LIBRARY_ROOT = first;
+      cut.let();
+      await lost;
+    });
+
     it("and went on with it later, is cut off again once its request left: it is that episode's still, and no other lets it go", async () => {
       await heldUp("after", async () => undefined, () => pose());
       const cut = endsAt(isTask, "after");
@@ -940,8 +1000,8 @@ describe("the last look before a request leaves", () => {
       const { message } = await heldUp("before", () => new Promise<void>((held) => {
         moving = withLibraryLocks(root, [realpathSync(join(sets, "a"))], async () => {
           held();
-          // The call goes on meanwhile as far as it can: to the lock.
-          for (let turn = 0; turn < 200; turn += 1) await new Promise((next) => setImmediate(next));
+          // The call goes on meanwhile as far as it can, which is to the lock: were it to need none, its note would be there after a few of its own reads.
+          for (let turn = 0; turn < 2000 && !existsSync(note()); turn += 1) await stat(root);
           expect(existsSync(note())).toBe(false);
           renameSync(join(sets, "a"), join(sets, "b"));
         });

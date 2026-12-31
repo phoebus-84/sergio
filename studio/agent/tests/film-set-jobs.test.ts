@@ -13,7 +13,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFile, execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -151,12 +151,15 @@ async function beside(tool: string, params: Params, work: () => Promise<void> = 
   })().catch((error: unknown) => { response.statusCode = 500; response.end(String(error)); }));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const over = new AbortController();
+  let ended: Promise<unknown> | undefined;
   try {
     const other = promisify(execFile)(process.execPath, ["--import", "tsx", WORKER, root, `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, tool, JSON.stringify({ ...WHERE, ...params })], { signal: over.signal, killSignal: "SIGKILL", timeout: 45_000 });
+    ended = other.catch(() => undefined);
     await work();
     return JSON.parse((await other).stdout);
   } finally {
     over.abort();
+    await ended;
     await new Promise((resolve) => void server.close(resolve));
   }
 }
@@ -256,6 +259,43 @@ it("the note of a job that is over goes last of what is left of it: whatever sto
   };
   await run(LOCATION_SPLAT_TOOL).catch(() => undefined);
   expect([existsSync(request), existsSync(noted("splat-draft"))]).toEqual([true, true]);
+});
+
+describe("a step made late, by a call that was stopped while it waited for its job", () => {
+  const loseTheSet = () => { for (const one of readdirSync(join(root, ".locks"), { recursive: true })) { const lock = join(root, ".locks", String(one)); if (statSync(lock).isFile()) rmSync(lock); } };
+  /** Another process asks for the pose, and is ended when its request is at Atlas's door, which has it. */
+  const cutBeside = async () => {
+    const before = fake.submitted("images2PosedRGBD").length;
+    let reached!: () => void;
+    let gone!: () => void;
+    const atTheDoor = new Promise<void>((resolve) => { reached = resolve; });
+    const isGone = new Promise<void>((resolve) => { gone = resolve; });
+    await expect(beside(LOCATION_SET_TOOL, { pictures: PICTURES }, async () => { await atTheDoor; throw new Error("cut"); }, async (url) => { if (isTask(url)) { reached(); await isGone; } })).rejects.toThrow("cut");
+    gone();
+    await vi.waitFor(() => expect(fake.submitted("images2PosedRGBD")).toHaveLength(before + 1));
+  };
+  it.each([
+    ["was given up", async () => expect(await beside(LOCATION_SETS_TOOL, { cancel: { location: "car_park", set: "a", step: "pose", giveUp: true } })).toMatchObject({ text: expect.stringContaining("is given up") })],
+    ["was collected, and its file taken away", async () => {
+      expect(await beside(LOCATION_SET_TOOL, { pictures: PICTURES })).toMatchObject({ made: true });
+      rmSync(join(setDir(), "posed.json"));
+    }],
+  ])("which %s: the job asked for since stays counted, since its request may have left", async (_name, meanwhile) => {
+    let isStopped = false;
+    between.before = async (path) => {
+      if (isStopped || !/\/operations\//.test(path)) return;
+      isStopped = true;
+      loseTheSet();
+      await meanwhile();
+      loseTheSet();
+      await cutBeside();
+      loseTheSet();
+    };
+    await pose().catch(() => undefined);
+    await expect(pose()).rejects.toThrow("already has its posed frames");
+    const types = spent().map(([type]) => type).sort();
+    expect([fake.submitted("images2PosedRGBD").length, types]).toEqual([2, ["reserved", "reserved", "settled", "settled"]]);
+  }, 60_000);
 });
 
 describe("two who ask for a film's step at once", () => {
