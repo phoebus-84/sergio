@@ -3,7 +3,8 @@
 // ---------------------------------------------------------------------------
 // A place is `locations/<name>.md`, the folder `locations/<name>/`, or both;
 // its sets are `sets/<set>/`, each saying in set.json what it holds. Read
-// through a HeldReading, as the characters are. Only a film has places.
+// through a HeldReading, as the characters are. The sets of a channel's or a
+// series' place are read by the same (`setsOf`, ADR-0137).
 // ---------------------------------------------------------------------------
 
 import type { FilmPlace, HeldFile, PlaceList, PlaceSet, PlaceViews, ReadProblem } from "@studio/contracts/bindings/ts/character-answers.ts";
@@ -57,8 +58,11 @@ export async function placesOf(root: string, film: string, { ceilings, signal }:
   return answer;
 }
 
+/** What is said besides of a set several episodes share, by its record; and the steps it waits for, in place of the notes in its folder. */
+export type AboutSet = (set: PlaceSet, record: Said | null) => Promise<void>;
+
 /** The sets of a place, put in what the answer says of it. */
-async function setsOf(level: HeldLevel, place: readonly string[], { sets, problems }: FilmPlace): Promise<void> {
+export async function setsOf(level: HeldLevel, place: readonly string[], { sets, problems }: Pick<FilmPlace, "sets" | "problems">, about?: AboutSet): Promise<void> {
   const folder = [...place, "sets"];
   const look = await level.look(folder);
   if (look.is === "missing") return;
@@ -69,12 +73,12 @@ async function setsOf(level: HeldLevel, place: readonly string[], { sets, proble
     const path = [...folder, name].join("/");
     if (is === "not-regular") level.reading.note(problems, level.problemOf(path, { is, at: path }));
     else if (!SET_NAME.test(name)) level.note(problems, "name", path, `${JSON.stringify(name)} is not a name a set can have`);
-    else if (!await describeSet(level, [...folder, name], name, sets)) return;
+    else if (!await describeSet(level, [...folder, name], name, sets, about)) return;
   }
 }
 
 /** Put a set in the answer, with what it holds; false when the answer has no room for more. */
-async function describeSet(level: HeldLevel, folder: readonly string[], name: string, sets: PlaceSet[]): Promise<boolean> {
+async function describeSet(level: HeldLevel, folder: readonly string[], name: string, sets: PlaceSet[], about?: AboutSet): Promise<boolean> {
   const path = folder.join("/");
   const one: PlaceSet = {
     name, path, state: "not-read", provider: null, createdAt: null, size: null, prompt: null, pictures: [], posed: null, splats: [], meshes: [], views: [], licence: null, pending: [], problems: [],
@@ -88,8 +92,9 @@ async function describeSet(level: HeldLevel, folder: readonly string[], name: st
   one.state = "there";
   const licence = await record(level, [...folder, "licence.json"], one.problems);
   if (licence) one.licence = { plan: licence.text("plan"), commercialUse: licence.flag("commercialUse") };
-  one.pending = await jobsOf(level, [...folder, "jobs"], one.problems);
+  if (!about) one.pending = await jobsOf(level, [...folder, "jobs"], one.problems);
   const said = await record(level, [...folder, "set.json"], one.problems, true);
+  await about?.(one, said);
   if (!said) return put();
 
   const file = (at: unknown): Promise<HeldFile | null> => level.file(folder, at, one.problems);
@@ -136,7 +141,7 @@ async function describeSet(level: HeldLevel, folder: readonly string[], name: st
 }
 
 /** A record of a set; what is wrong with it, or that it is not there when it must be, goes to `problems`. */
-async function record(level: HeldLevel, names: readonly string[], problems: ReadProblem[], needed = false): Promise<Said | null> {
+export async function record(level: HeldLevel, names: readonly string[], problems: ReadProblem[], needed = false): Promise<Said | null> {
   const read = await level.json(names);
   if (read && "doc" in read) return new Said(level, names.join("/"), read.doc, problems);
   if (read) level.reading.note(problems, read.wrong);

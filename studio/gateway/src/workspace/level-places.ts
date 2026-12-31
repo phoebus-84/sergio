@@ -14,13 +14,14 @@ import {
   PlaceError, PlaceNotWritten, RECORD_WRITTEN_MOST, assertPlaceId, judgePlaces, newPlace, ownerDir, patchedPlace, placeOwners, placeRead, usablePlace, writePlace,
   type CastBy, type Owner, type Place, type PlaceInput, type PlacePatch,
 } from "@studio/cast";
-import type { ReadProblem } from "@studio/contracts/bindings/ts/character-answers.ts";
-import type { LevelPlaces, MissingPlace, PlaceChanged, PlaceUse, SeenPlace } from "@studio/contracts/bindings/ts/place-answers.ts";
-import { EPISODES_CONTAINER, LOCATIONS_DIR, PLACE_MANIFEST, SERIES_CONTAINER, episodePath, episodesContainerPath, isLevelName, seriesContainerPath } from "@studio/contracts/src/layout.mjs";
+import type { PlaceSet, ReadProblem } from "@studio/contracts/bindings/ts/character-answers.ts";
+import type { LevelPlaces, MissingPlace, PlaceChanged, PlaceUse, SeenPlace, SetAsker, SharedSet } from "@studio/contracts/bindings/ts/place-answers.ts";
+import { EPISODES_CONTAINER, LOCATIONS_DIR, PLACE_JOBS_DIR, PLACE_MANIFEST, SERIES_CONTAINER, episodePath, episodesContainerPath, isLevelName, seriesContainerPath } from "@studio/contracts/src/layout.mjs";
 import { isPlaceId, placesNamed } from "@studio/contracts/src/place.mjs";
 import type { Level } from "@studio/contracts/src/research.mjs";
 import type { CastingLevel, ReadOptions } from "./characters.js";
-import { HeldLevel, HeldReading } from "./held-reading.js";
+import { HeldLevel, HeldReading, type Said } from "./held-reading.js";
+import { record, setsOf } from "./places.js";
 
 type Read =
   | { state: "usable"; place: Place; revision: string }
@@ -50,6 +51,26 @@ async function readOne(level: HeldLevel, id: string): Promise<Read | null> {
   if (read.state === "not-read") return notRead(level.problem("unreadable", path, read.problem.message));
   const { revision, problems } = read;
   return { state: "broken", revision, problem: level.problem("invalid", path, `it cannot be used: ${problems.map((p) => `${p.path} ${p.message}`).slice(0, 3).join("; ")}`) };
+}
+
+/** The episode a record of a set names as who asked: of the channel the place is in. */
+function askerOf(said: Said | null, channel: string): SetAsker | null {
+  const [of, series, episode] = [said?.text("channel"), said?.text("series"), said?.text("episode")];
+  return of === channel && series && episode ? { series, episode } : null;
+}
+
+/** The 3D sets of a place, each with who asked for it and the job it has (ADR-0137): the engine's note, beside the places. */
+async function sharedSets(level: HeldLevel, id: string, problems: ReadProblem[]): Promise<SharedSet[]> {
+  const { channel } = level.at;
+  const about = new Map<PlaceSet, Omit<SharedSet, "set">>();
+  const sets: PlaceSet[] = [];
+  await setsOf(level, [LOCATIONS_DIR, id], { sets, problems }, async (set, said) => {
+    const note = await record(level, [PLACE_JOBS_DIR, id, `${set.name}.json`], set.problems);
+    const [step, startedAt, askedBy] = [note?.text("step"), note?.text("startedAt"), askerOf(note?.part("by") ?? null, channel)];
+    if (step) set.pending = [step];
+    about.set(set, { askedBy: askerOf(said?.part("askedBy") ?? null, channel), job: note && step && startedAt && askedBy ? { step, askedBy, startedAt, heard: note.text("operationId") !== null } : null });
+  });
+  return sets.map((set) => ({ set, ...(about.get(set) ?? { askedBy: null, job: null }) }));
 }
 
 /** One reading of the places a level sees: each record once, whoever asks for it. */
@@ -93,7 +114,7 @@ class Places {
       const level = await this.level(owner);
       const place: SeenPlace = {
         id, at: level.at, path: folderOf(id), state: read.state, revision: read.revision, name: null, text: null, pictures: [], tags: [], createdAt: null,
-        hides: elsewhere(hides), instead: elsewhere(instead), usedIn: [], problems: [],
+        hides: elsewhere(hides), instead: elsewhere(instead), sets: [], usedIn: [], problems: [],
       };
       if (read.state !== "usable") this.reading.note(place.problems, read.problem);
       else {
@@ -103,6 +124,7 @@ class Places {
           if (file) place.pictures.push({ file, note: note ?? null });
         }
       }
+      if (read.state !== "not-read") place.sets = await sharedSets(level, id, place.problems);
       seen.push({ owner, place });
     }
     return seen;
