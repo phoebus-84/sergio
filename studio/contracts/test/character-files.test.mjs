@@ -8,8 +8,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { askedThrough, inOneGo } from "../src/doors.mjs";
-import { isCharacterPlace } from "../src/engine-records.mjs";
-import { changedNames, guardedNames } from "../src/guarded-names.mjs";
+import { engineRecordAt, isCharacterPlace, personsRecordAt, personsRecordOn } from "../src/engine-records.mjs";
+import { changedNames, guardedNames, isUntouchedBy } from "../src/guarded-names.mjs";
 import { putFile, putMade, takeAway, takeFolder } from "../src/guarded-write.mjs";
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "contracts-characters-")));
@@ -61,6 +61,37 @@ test("one kept elsewhere through a link is the same, whichever of its folders th
     fs.unlinkSync(linked);
     fs.renameSync(kept, linked);
   }
+});
+
+test("a path through a record's name is held as the record is: at its own place, where a link leads, and through a record that is itself a link", async () => {
+  const refused = (place) => assert.rejects(as("agent", () => putFile(at(place), "x")), { code: "operator" }, place);
+  for (const level of LEVELS) {
+    for (const below of ["x.md", "a/b/x.md"]) await refused(`${record(level, "new")}/${below}`);
+    assert.equal(fs.existsSync(at(record(level, "new"))), false);
+    await as("human", () => putFile(at(record(level, "new"), "x.md"), "x"));
+    await refused(`${record(level, "new")}/x.md`);
+  }
+  for (const [i, level] of LEVELS.entries()) {
+    const later = `${level.split("/")[0]}/later-${i}.yaml`;
+    fs.rmSync(at(record(level)));
+    fs.symlinkSync(at(later), at(record(level)));
+    for (const below of ["", "/x.md", "/a/b/x.md"]) await refused(later + below);
+    assert.equal(fs.existsSync(at(later)), false);
+    await as("human", () => putFile(at(later), "x"));
+  }
+  fs.renameSync(at("harbour/series"), at("harbour/kept"));
+  fs.symlinkSync(at("harbour/kept"), at("harbour/series"));
+  for (const level of ["harbour/kept/boats", "harbour/kept/new"]) await refused(`${record(level, "newer")}/x.md`);
+  await as("agent", () => putFile(at("harbour/kept/boats/characters/newer/forms/x.md"), "x"));
+});
+
+test("a record's place says the level it is of, what is kept of earlier contents is another door's, and a file of its name set aside is not taken for nothing", async () => {
+  const levelOf = (find, place) => find(place.split("/"), place.startsWith("tide"));
+  assert.deepEqual(LEVELS.map((level) => levelOf(personsRecordAt, record(level))), [1, 3, 1, 3].map((level) => ({ record: "character", level })));
+  assert.deepEqual(LEVELS.map((level) => levelOf(personsRecordOn, `${record(level)}/a/b.md`)), [1, 3, 1, 3].map((level) => ({ record: "character", level })));
+  assert.equal(levelOf(personsRecordOn, "harbour/.revisions/characters/fox/character.yaml/1"), null);
+  assert.equal(engineRecordAt("harbour/.revisions/characters/fox/character.yaml/1".split("/")), "revisions");
+  assert.equal(isUntouchedBy(await guardedNames(root), at("harbour/aside/character.yaml")), false);
 });
 
 test("one of a level that is not made yet, where links lead, is held as one that is", async () => {

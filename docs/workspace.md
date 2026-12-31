@@ -10,6 +10,7 @@ library/
     ├── settings.yaml                   # `budget:` caps paid calls (avg-91o); nearest level wins. `agent: {mode}` (ADR-0073)
     ├── brand/                          # channel knowledge
     ├── characters/
+    ├── locations/                      # <id>/location.yaml: the channel's places (ADR-0133)
     ├── references/
     ├── skills/
     ├── sources/                        # shared material episodes pin (ADR-0035)
@@ -20,6 +21,7 @@ library/
             ├── series.md
             ├── settings.yaml
             ├── visual-bible/           # series knowledge
+            ├── locations/              # the series' own places
             ├── skills/
             ├── templates/              # <id>/<version>/ + <id>/references/ (ADR-0037)
             ├── sources/
@@ -135,6 +137,24 @@ series-slug/  (or film-slug/)
 A form made before this layout may stay where it is: its release records the
 folder it is in. A character's files are media, and follow the channel's Git
 and media store like any other ([Git and storage](#git-and-storage)).
+
+### Places of a channel and of a series
+
+A place that several episodes go back to is kept once, in the channel or in the series
+([ADR-0133](adr/0133-a-channel-and-a-series-have-places-of-their-own.md)):
+
+```text
+locations/
+└── place-id/
+    ├── location.yaml                   # its name, its text, its pictures by their path from here, its tags
+    └── pictures/                       # or wherever the record says, in this folder
+```
+
+A series sees its channel's places and its own. One of its own with the same id as
+its channel's is seen in its place, whole: nothing is taken from the channel's. An
+episode names the places it uses in its `episode.json` (`places: [id, …]`). A film's
+`locations/` has no such record: `<name>.md` and `<name>/sets/`, as above. The record is changed by the agent's tools
+and by a person's application, and what it was before is in the history.
 
 ### Styles
 

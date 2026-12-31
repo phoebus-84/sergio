@@ -103,5 +103,5 @@ a link, a pipe or 50 MB long, and there may be thousands.
 **Left open:**
 
 - Making, changing and casting by a person, and releasing a form.
-- A place at a series' or a channel's level.
+- A place at a series' or a channel's level: [ADR-0133](0133-a-channel-and-a-series-have-places-of-their-own.md).
 - A picture of a 3D file that was released with none.

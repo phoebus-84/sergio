@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// The records of characters and casts, read apart from who asks
+// The records of characters, casts and places, read apart from who asks
 // ---------------------------------------------------------------------------
 // A short YAML text can cost its parser seconds: some shapes of it are read in
 // time that grows with their square. A process that answers others meanwhile
@@ -26,16 +26,18 @@
 import { createHash } from "node:crypto";
 import { Worker } from "node:worker_threads";
 import type { CastManifest, CharacterManifest } from "@studio/contracts/src/character.mjs";
+import type { Place } from "@studio/contracts/src/place.mjs";
 import type { Problem } from "./characters.js";
 
-export interface RecordAsked { kind: "character" | "cast"; /** A character's folder: its id. */ id: string; text: string; /** Of one to be written again: its `metadata` is given back too, and counted in `written`. */ whole?: boolean }
+export interface RecordAsked { kind: "character" | "cast" | "place"; /** A character's folder, or a place's: its id. */ id: string; text: string; /** Of one to be written again: its `metadata` is given back too, and counted in `written`. */ whole?: boolean }
 /** What reading a record took of its asker, in milliseconds: its own reading, and the wait for a turn. `slow`: whether its asker's next are not for the quick line. */
 export interface RecordCost { took: number; waited: number; slow: boolean }
 export type RecordRead = RecordSaid & RecordCost;
 export type RecordSaid =
   /** `written`: how long the record is with every alias written out, `metadata` apart; over WRITTEN_MOST nothing else of it is said. Without `metadata`, but where the whole was asked; null when it has problems. */
   | { kind: "character"; manifest: CharacterManifest | null; problems: Problem[]; written: number }
-  | { kind: "cast"; cast: CastManifest | null; problems: Problem[]; written: number };
+  | { kind: "cast"; cast: CastManifest | null; problems: Problem[]; written: number }
+  | { kind: "place"; place: Place | null; problems: Problem[]; written: number };
 
 /** A record to be written out as text, by a thread too: a few thousand anchors take their writer seconds. `text` null: it is nested too deep. */
 export interface RecordToWrite { kind: "write"; record: CastManifest | CharacterManifest }
@@ -227,6 +229,9 @@ function recall(key: string): Known | undefined {
   return now;
 }
 
+/** Whether nothing of the record could be used: its problems are all there is to keep. */
+const isNothing = (said: RecordSaid): boolean => (said.kind === "cast" ? said.cast : said.kind === "place" ? said.place : said.manifest) === null;
+
 /** How many texts are remembered. */
 export const remembered = (): number => known.size;
 
@@ -254,7 +259,7 @@ export async function readRecord(asked: RecordAsked, { ms, waitMs, person = fals
       cost.took += took;
       if (took > TIMES.slow) {
         if (asked.text.length <= SMALL) cost.slow = true;
-        remember(key, { line: named, ...(said.written <= KEPT_MOST || (said.kind === "cast" ? said.cast : said.manifest) === null ? { said: structuredClone(said) } : {}) });
+        remember(key, { line: named, ...(said.written <= KEPT_MOST || isNothing(said) ? { said: structuredClone(said) } : {}) });
       }
       return { ...said, ...cost };
     } catch (error) {

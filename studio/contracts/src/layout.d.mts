@@ -70,6 +70,10 @@ export declare function historyPathAs(kind: ProjectKind, root: string, ref: { ch
 export declare function seriesTemplatePath(root: string, channel: string, series: string, id: string, version: string): string;
 export declare function seriesReferencePath(root: string, channel: string, series: string, templateId: string, referenceId: string): string;
 export declare function seriesReferenceWithdrawalPath(root: string, channel: string, series: string, templateId: string, referenceId: string): string;
+export declare const LOCATIONS_DIR: "locations";
+export declare const PLACE_MANIFEST: "location.yaml";
+/** The folder of a place of a channel (`series` left out) or of a series; a film's is refused (UnitNameError). */
+export declare function placePath(root: string, level: { channel: string; series?: string | undefined }, id: string): string;
 export declare function sourcePath(root: string, channel: string, name: string): string;
 export declare function workspacePath(
   root: string,

@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.studio.video/v1alpha1/place.schema.json",
+  "title": "Place",
+  "description": "A place of a channel or of a series, as a record: `locations/<id>/location.yaml` in its level's folder (ADR-0133). A film's places have none.",
+  "$defs": {
+    "Slug": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+      "maxLength": 64
+    },
+    "PlaceName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "description": "What it is called; not blank."
+    },
+    "PlaceText": {
+      "type": "string",
+      "maxLength": 20000,
+      "description": "What it is, what it looks like and what never changes about it."
+    },
+    "PlacePicture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ],
+      "description": "A picture of the place.",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400,
+          "pattern": "^(?![A-Za-z]:)(?![\\s\\S]*(?:^|/)(?:[./]|$))[^\\\\\\u0000]+$",
+          "description": "A file of the place's own folder, by its path from there; no name on the way begins with a dot."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "What it shows: from where, at what hour."
+        }
+      }
+    },
+    "PlacePictures": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "$ref": "#/$defs/PlacePicture"
+      },
+      "description": "In their order; none twice."
+    },
+    "PlaceTags": {
+      "type": "array",
+      "maxItems": 50,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 40
+      }
+    },
+    "Place": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "apiVersion",
+        "kind",
+        "id",
+        "name"
+      ],
+      "description": "The whole of location.yaml.",
+      "properties": {
+        "apiVersion": {
+          "const": "studio.video/v1alpha1"
+        },
+        "kind": {
+          "const": "Place"
+        },
+        "id": {
+          "$ref": "#/$defs/Slug",
+          "description": "The name of its folder."
+        },
+        "name": {
+          "$ref": "#/$defs/PlaceName"
+        },
+        "text": {
+          "$ref": "#/$defs/PlaceText"
+        },
+        "pictures": {
+          "$ref": "#/$defs/PlacePictures"
+        },
+        "tags": {
+          "$ref": "#/$defs/PlaceTags"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

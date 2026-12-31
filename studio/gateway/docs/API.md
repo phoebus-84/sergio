@@ -644,7 +644,7 @@ film's routes. A name that is no unit's is `400 BAD_REQUEST`, `UNIT_NAME`
 | Route | Answer |
 |---|---|
 | `POST …/episodes` | An episode, made once, as a channel and a series are: `EpisodeCreation`, `{ title, slug?, description?, request?, pipeline?, approach? }`. `slug` left out is made from the title; `request` is the words it is asked for with, written in `artifacts/episode-request.md`; `pipeline` is the text of its own `pipeline.yaml`, when it is not to run its series'; `approach`, its own parts of how it is made (below). `201 EpisodeCreated`: `{ kind, channel, series, episode, createdFiles, styleNotApplied? }`, `episode` as the listing gives it, `styleNotApplied` when which style it reads could not be noted, the library being busy. `400 bad-slug` or `bad-input` with `details.field` (a field that is none of these, a title no name can be made of, a pipeline that is not found); `404 CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND`; `409 name-taken` (`takenBy`: `episode` or `folder`); `403 outside-library`; `500 write-failed`, `500 made-unfinished` and `making-not-known` as a channel's. Takes an `Idempotency-Key`. Journaled in the episode as `unit-created`, said as `workspace` `unit-created` |
-| `GET` · `PUT …/episodes/:episode/manifest` | The episode's own record · `EpisodeManifestChange`, `{ set?: { title?, description?, approach? }, expectedHash? }`. Both answer `EpisodeManifestAnswer`: `{ unit, level, title, description, manifest, identity, approach, approachUnread, problems, problemsLeft, hash }`: what the listing calls it by, `episode.json` and `episode.yaml` whole, and in `problems` each file that is `missing`, `unreadable` or `differs` from `episode.json`. A change is written in every file that says the title or the description (`episode.json`, `episode.yaml`, `.workspace/metadata.json`), making those missing that have some of it to say; a title nobody gave stays missing; with `expectedHash`, only when none of the three moved since, else `409 revision-conflict` and nothing written. `422 bad-manifest` for an `episode.json` that does not parse. Journaled as `manifest-changed`, said as `pipeline` `unit.manifest-changed`, when what the episode is called or about changed; like a film's manifest, what was there is not kept, and its entry has no `undo` |
+| `GET` · `PUT …/episodes/:episode/manifest` | The episode's own record · `EpisodeManifestChange`, `{ set?: { title?, description?, approach?, places? }, expectedHash? }`; `places`, the ids of the places it uses, all of them, or null (ADR-0133). Both answer `EpisodeManifestAnswer`: `{ unit, level, title, description, manifest, identity, approach, approachUnread, problems, problemsLeft, hash }`: what the listing calls it by, `episode.json` and `episode.yaml` whole, and in `problems` each file that is `missing`, `unreadable` or `differs` from `episode.json`. A change is written in every file that says the title or the description (`episode.json`, `episode.yaml`, `.workspace/metadata.json`), making those missing that have some of it to say; a title nobody gave stays missing; with `expectedHash`, only when none of the three moved since, else `409 revision-conflict` and nothing written. `422 bad-manifest` for an `episode.json` that does not parse. Journaled as `manifest-changed`, said as `pipeline` `unit.manifest-changed`, when what the episode is called or about, or the places it uses, changed; like a film's manifest, what was there is not kept, and its entry has no `undo` |
 | `GET` · `PUT …/manifest` | The series' own record, `series.json`, with how its episodes are meant to be made · `SeriesManifestChange`, `{ set?: { approach }, expectedHash? }`, which changes that alone. Both answer `SeriesManifestAnswer`: `{ unit, level, title, description, manifest, approach, approachUnread, problems, problemsLeft, hash }`. With `expectedHash`, only when the file has not moved since, else `409 revision-conflict`; without, a change that finds it moved is made again on what is there. A change is a line of the series' own journal (`GET …/journal?own=true`), `file-changed` of `series.json`, with its `undo`, except the line that makes the file (`change` `created`), whose `undo` is null. `409 FILE_BUSY` (retryable); `422 bad-manifest` for a `series.json` that cannot be read, or an approach that would not hold |
 | `GET` · `PUT /api/channels/:channel/manifest` | `400 bad-unit`, always: a channel has no approach, each of its series says its own |
 | `GET …/waiting` | `SeriesWaiting`: `{ channel, series, waiting, next, episodesRead, unread }`: each stage of each episode that waits for a person, by the episodes' names, with `unit`, `ref`, `kind`, `source`, `since`, `stage` (as the status route gives it to the caller, `reviewOf` with it), `request` and `rejection`. `kind`, the same whoever asks: `review`; `attendance` (only a person may take it, stale or not, and no other stage comes first); `holder` (a person has claimed it); `retry-limit`; `budget`. A layout sheet to sign is a `review` with `source: "files"`; so is an episode's spec asked, sent back or changed since (`stage.review`), whose `since` is when it was asked or sent back, null otherwise. `limit` 1 to 200, 50 by default; `after`, what `next` named: a call reads at most 200 episodes, so a short page can have a `next`. `review.requested`, `review.answered`, `review.invalidated` and the stages' events say when to ask again |
@@ -1200,8 +1200,8 @@ nothing is written; where it could not be written after, what was there is back,
 record was not where it could not be put back. A `200` or a `201` says that both are written.
 
 The agent's credential is refused `403 operator` (`FileRefusal`) what is a person's: a film unit's
-`artifacts/cut-record.json`, a reference picture's record, a series' or a film's `cast.yaml`, a unit's review thread
-(`reviews/<id>.json`), a `settings.yaml` that would change `agent.mode`, by any path that leads there; `film.yaml` made or removed in a project that is there; a
+`artifacts/cut-record.json`, a reference picture's record, a series' or a film's `cast.yaml`, the `location.yaml` of a channel's or a series' place, a unit's review thread
+(`reviews/<id>.json`), a `settings.yaml` that would change `agent.mode`, by any path that leads there, or that would make a folder there; `film.yaml` made or removed in a project that is there; a
 unit that holds a cut's record, or something guarded kept through a link, moved to a place of
 another kind; and a folder moved to where a unit is read with one of these, or a record of the
 engine's, in it. The message says what to do instead.
@@ -2234,6 +2234,49 @@ character-exists`, `CONFLICT` with `details.currentRevision`, and `FILE_BUSY`; `
 `character.yaml` that is not one, and for a change that would make it so, a release or a form it has not among them; `422 too-large`,
 `link` and `not-read`, as for a cast.
 
+### Places of a channel and of a series (authenticated)
+
+| Route | Answer |
+|---|---|
+| `GET {level}/places` | `200 LevelPlaces`: `{ at, places, missing, problems, limits }` |
+| `POST {level}/places` | `201 PlaceChanged`: `{ place, limits }`; the operator's key |
+| `PATCH {level}/places/:place` | `200 PlaceChanged`: `{ place, limits }`; the operator's key |
+
+`{level}` is `/api/channels/:channel` or that with `/series/:series`, of a channel: a film's places are
+`GET /api/films/:film/places`, and here a film is `404 a-film`
+([ADR-0133](../../../docs/adr/0133-a-channel-and-a-series-have-places-of-their-own.md)). Read by either credential, changed by a
+person's; in `place-answers.schema.json`, held with `validatePlaceAnswer`.
+
+**A place** is `{ id, at, path, state, revision, name, text, pictures, tags, createdAt, hides, instead, usedIn, problems }`. A series sees its
+own places and then its channel's; one of its own takes the whole place of its channel's of the same id, which `hides` names, and
+the two are never merged. `state` is `usable`; `broken`, when its record is not one: it is passed over, and `instead` names the place that is
+used while it is; or `not-read`, for a link or a record past a ceiling: which of the two is used is then not known, and is to be shown so. `path` and each
+picture's `file.path` are relative to the place's `at`: `GET {that level}/file/<path>` serves them. A picture that is not there has `there: false`.
+`usedIn` are the episodes of the level asked, `{ series, episode }`, that name the place in their record (`places`, by `PUT …/episodes/:episode/manifest`), as each
+one's series sees the id. An id that episodes name and no place that can be used has is in `missing`, `{ id, namedIn }`: it fails nothing.
+
+**When a series' own place is taken away** (its folder or its `location.yaml`, by the file routes), the series sees its channel's of the same id
+again, and the answer says so by its `at`: nothing of the channel's was lost while it was hidden. A `location.yaml` deleted by itself is
+among the versions kept, and `{level}/revisions/restore` brings the series' own back; a folder deleted whole is not kept.
+
+**Made** (`PlaceCreation`): `{ id, name, text?, pictures?, tags? }`. Never over one that is there, whatever its record holds: `409 place-exists`.
+**Changed** (`PlaceChange`): `{ name?, text?, pictures?, tags?, expectedRevision }`; what is not named stays, `pictures` and `tags` are given
+whole, null takes a thing away. `expectedRevision` is the `revision` read; the answer has the next one. Only the level's own: at a series, its
+channel's is `404 no-place`, with that said. To have a series' own, make one of the same id there. A picture is a file of the place's folder,
+`{ path, note? }` with the path from `locations/{id}/`: put it there with `{level}/upload` or `{level}/files`.
+
+What is replaced is kept: `{level}/revisions?path=locations/{id}/location.yaml` lists it, `{level}/revisions/restore` puts it back, and each
+change is a line of the level's journal, with its undo. The agent has its tools (`pva_create_place`, `pva_update_place`): its credential is refused here and, for
+`location.yaml`, by the file routes, `403 operator`.
+
+What is not read is said, and the ceilings are those of [characters, casts and places](#characters-casts-and-places-authenticated): 500 places, and
+the files, bytes and problems of one answer. One that is reached is in `limits`, also when a place was made or changed: the change is whole, and its `usedIn` may not be; an episode's record over 512 KB, or that is a link, is not read, and is a problem beside the list.
+
+Refused (`PlaceRefusal`), with nothing written: `400 BAD_REQUEST` for a body or an id that does not hold; `403 OPERATOR_REQUIRED`; `404
+CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND`, `a-film`, `no-place`; `409 place-exists`, `CONFLICT` with `details.currentRevision` when the place moved on, `FILE_BUSY`;
+`422 invalid-place` for a `location.yaml` that is not one, left as it is, and `not-read` for one that is a link, is in one, or could not
+be read, or where a file is in the place of `locations/` or of the place's folder, with why in `details.problem`.
+
 ### What a level's research holds (authenticated)
 
 | Route | Answer |
@@ -2619,7 +2662,7 @@ Uploads are multipart and capped on their own.
 | `REQUEST_KEY_UNANSWERED` | 409 | An `Idempotency-Key` whose gateway is gone and whose answer is not known, with `details.takenAt`, `details.started` and `details.work`; nothing was started again |
 | `REQUEST_KEY_ANSWER_NOT_KEPT` | 409 | An `Idempotency-Key` whose work was done and whose answer is not kept, with `details.status` and `details.read` |
 | `REQUEST_KEY_LET_GO` | 409 | An `Idempotency-Key` whose request was refused before anything was started, with `details.status`: nothing starts with it; a new key is safe (ADR-0124) |
-| `operator` | 403 | The agent's credential asked, of any route that writes in the library, a change of what is a person's (a cut's record, a reference picture's, a `cast.yaml`, the settings that choose `agent.mode`, what makes a film, a unit that holds one of these), by whatever path or link leads there, with `details.path`; `message` says what to do; nothing changed. A film's routes answer it also for keeping a cut |
+| `operator` | 403 | The agent's credential asked, of any route that writes in the library, a change of what is a person's (a cut's record, a reference picture's, a `cast.yaml`, a `location.yaml` of a channel or a series, the settings that choose `agent.mode`, what makes a film, a unit that holds one of these), by whatever path or link leads there, with `details.path`; `message` says what to do; nothing changed. A film's routes answer it also for keeping a cut |
 | `ENGINE_RECORD` | 403 | Any route that writes in the library asked, by whatever path or link leads there, to change a record only the engine writes (a unit's journal, its session record, a signed review or reference, a reference's snapshot or the render it names, a `.revisions` store, a `.making`, a `.requests`, a `.cut/history`, a project's `.cache/media`), or to read or list a `.requests`, which no route does (ADR-0103), with `details.path` and `details.record`; nothing changed |
 | `FORBIDDEN` | 403 | A path the library mount will not serve (e.g. one with `..`); a library address whose signature does not open it, with `details.reason` (`SIGNATURE_INVALID`, `SIGNATURE_EXPIRED`, `SIGNATURE_TOO_LONG`); any request under a `Host` the gateway is not configured for, `details.reason: "UNKNOWN_HOST"` |
 | `PAYLOAD_TOO_LARGE` | 413 | A body over the route's limit, with that limit in bytes in `details.limit`; or an upload over the multipart caps, with the plugin's message and no `details.limit`; or a text read through `file/*` over the most it sends whole, with `details.size` and `details.limit` |

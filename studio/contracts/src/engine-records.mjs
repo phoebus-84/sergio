@@ -109,7 +109,7 @@
 
 import { basename } from "node:path";
 import { CAST_MANIFEST, CHARACTERS_DIR, CHARACTER_MANIFEST } from "./character.mjs";
-import { AGENT_SESSION_PATH, CONTAINERS } from "./layout.mjs";
+import { AGENT_SESSION_PATH, CONTAINERS, LOCATIONS_DIR, PLACE_MANIFEST } from "./layout.mjs";
 import { JOURNAL_RELATIVE_PATH } from "./journal.mjs";
 import { SHEET_REVIEW_PATH } from "./sheet-reviews.mjs";
 import { REFERENCE_SNAPSHOT_DIR } from "./series-references.mjs";
@@ -311,9 +311,52 @@ export const isCastName = (name) => guardedName(name) === CAST_MANIFEST;
 export const isCastPlace = (parts, isFilm) =>
   parts.length > 1 && isCastName(parts.at(-1)) && ((isFilm && parts.length === 2) || (parts.length === 4 && guardedName(parts[1]) === CONTAINERS[isFilm ? "film" : "channel"][0]));
 
+/** Whether a name is that of a place's record, as the widest of the disks takes it. */
+export const isPlaceName = (name) => guardedName(name) === PLACE_MANIFEST;
+/** Whether a path, by its names from the library's folder, is where the record of a place is read (ADR-0133): of a channel, or of a series. A film's places have none. */
+export const isPlaceRecord = (parts, isFilm) =>
+  !isFilm && (parts.length === 4 || (parts.length === 6 && guardedName(parts[1]) === CONTAINERS.channel[0])) && isPlaceName(parts.at(-1)) && guardedName(parts.at(-3)) === LOCATIONS_DIR;
+
 /** Whether a path, by its names from the library's folder, is where a character's record is read: in the `characters` of a channel, a film, a series or a scene (ADR-0134). */
 export const isCharacterPlace = (parts, isFilm) =>
   parts.length > 3 && guardedName(parts.at(-1)) === CHARACTER_MANIFEST && guardedName(parts.at(-3)) === CHARACTERS_DIR && (parts.length === 4 || (parts.length === 6 && guardedName(parts[1]) === CONTAINERS[isFilm ? "film" : "channel"][0]));
+
+/**
+ * The files of a level that are not the agent's to write as any file: each by
+ * its name, and `level`, how many of a path's first names are the folder of the
+ * level it is of, null where the path is no place of it. The one list: every door
+ * asks `personsRecordAt` and `personsRecordOn`, so a record added here is held by them all.
+ * The settings are judged by what they say, and are not here.
+ */
+const PERSONS_RECORDS = Object.entries({
+  "cut-record": { isName: (name) => guardedName(name) === "cut-record.json", level: (parts) => (parts.length > 2 && guardedName(parts.at(-2)) === "artifacts" ? parts.length - 2 : null) },
+  "reference-picture": { isName: (name) => guardedName(name).endsWith(REFERENCE_SUFFIX), level: (parts) => (parts.length > 2 && guardedName(parts.at(-2)) === REFERENCES_DIR ? parts.length - 2 : null) },
+  "review-thread": { isName: isThreadName, level: (parts, isFilm) => (isThreadPlace(parts, isFilm) ? parts.length - 2 : null) },
+  "cast": { isName: isCastName, level: (parts, isFilm) => (isCastPlace(parts, isFilm) ? parts.length - 1 : null) },
+  "location": { isName: isPlaceName, level: (parts, isFilm) => (isPlaceRecord(parts, isFilm) ? parts.length - 3 : null) },
+  "character": { isName: (name) => guardedName(name) === CHARACTER_MANIFEST, level: (parts, isFilm) => (isCharacterPlace(parts, isFilm) ? parts.length - 3 : null) },
+});
+/** Whether a file of this name may be one of them, wherever it is: asked before the disk is. */
+export const isPersonsName = (name) => PERSONS_RECORDS.some(([, { isName }]) => isName(name));
+/** Which of them a path is the place of, by its names from the library's folder, and the level it is of: `{ record, level }`, or null. */
+export function personsRecordAt(parts, isFilm) {
+  if (parts.length === 0) return null;
+  for (const [record, { isName, level }] of PERSONS_RECORDS) {
+    const of = isName(parts.at(-1)) ? level(parts, isFilm) : null;
+    if (of !== null) return { record, level: of };
+  }
+  return null;
+}
+/** The same of a path that is one's place, or goes through it: what is made there makes a folder where the record is read. What is kept of earlier contents has folders so named, and is another door's. */
+export function personsRecordOn(parts, isFilm) {
+  const itself = personsRecordAt(parts, isFilm);
+  if (itself || parts.some((part) => guardedName(part) === REVISIONS_DIR)) return itself;
+  for (let much = parts.length - 1; much > 0; much -= 1) {
+    const through = personsRecordAt(parts.slice(0, much), isFilm);
+    if (through) return through;
+  }
+  return null;
+}
 
 /** The records that are one file of a unit, by their place in it, forward-slashed. */
 export const RECORD_FILES = Object.freeze({ journal: JOURNAL_RELATIVE_PATH, "agent-session": AGENT_SESSION_PATH, "sheet-review": SHEET_REVIEW_PATH });
