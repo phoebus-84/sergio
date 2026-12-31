@@ -51,11 +51,15 @@ their own for a job that failed, for two who ask at once and for a call cut off.
 - A film's request is what it was, under another name (`Idempotency-Key`): the name has the count of the jobs that ended, and the hash of the request. So a request that an earlier version sent, and whose
   answer it never heard, is not known here: asked for again it is a new job, and what was set aside for the first stays counted. A film's running jobs are collected before the engine is updated.
 - For the same reason a step that an earlier version made, and whose file was taken away, is made again as a new job and a new payment. One made since comes back for nothing when the very same request is sent.
-- A set renamed on the disk while its job runs is not refused by anybody: by its new name it has no job, and the step is paid again. Its old name put back, the job is collected.
+- A set renamed on the disk while its job runs is not refused by anybody: by its new name it has no job, and the step is paid again. Its old name put back, the job is collected. So it is with a move that is stopped
+  between its last look and the renaming, which it still does when it wakes.
+- A job whose request may have left is paid when its step is made without it, whether or not the provider was heard to have it. A call cut off after that is written and before the request leaves is so counted for a job that never was: too much, and never too little.
+- A set that has a second name through a link in the same film is two sets here: a step under way by one name is paid again by the other.
+- A film, a series or a channel deleted whole while a job runs takes the job's note with it, and the provider may still charge for it.
 - A film's job that failed is paid once, or given back, by the rule of a shared place's; the step can be asked for again.
 - A person mends a `set.json` on the disk alone, and at their own risk: what is changed there and is still a whole record is believed.
 - A file of a set can be put back by a person, from the versions kept or from elsewhere, and the record then agrees with it again if it is the file it was.
 - A folder with a `set.json` that was put aside elsewhere in the library, or copied in by the file routes, is not made a set again by them. Within the `sets/` of a place it is moved freely.
 - `set.json` travels with a channel, as it did. A film's jobs do not, now: they are collected on the machine whose ledger has their money, as a shared place's are.
 - An earlier version of the engine sees no film's job that this one noted, and asks for its step again: a job under way is collected before going back.
-- Left open: a person's own way to stop or give up a job, and to close money that stays open; what a step costs in `pva_estimate_cost`; no tool deletes a set.
+- Left open: a person's own way to stop or give up a job (so a place or a set with one is freed for moving only by asking Sergio, and one whose note cannot be read only on the disk), and to close money that stays open; what a step costs in `pva_estimate_cost`; no tool deletes a set.

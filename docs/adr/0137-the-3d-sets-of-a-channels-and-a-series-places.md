@@ -51,7 +51,7 @@ request and the answer.
    asking of its episode, when it was made on this machine (a mark made up here is in it) and no request can have left on it, which is written down just before one does (ADR-0138). Any other that is open for the set stays open, counts, and is said:
    the ledger may have come from another machine, or a note may have been taken away by hand, and whether a job runs for it is then not known.
    **A call that finds it has lost the set once its job is noted is as one that ended there**: it sends nothing and leaves the note and the money, which another call of that episode may have taken up. The next
-   asking of that episode goes on with that job, and of any other lets it go, when its request never left, and gives the money back; or, if the step was made meanwhile without it, lets the note go, and gives its money back unless the provider ever answered that name with a job.
+   asking of that episode goes on with that job, and of any other lets it go, when its request never left, and gives the money back; or, if the step was made meanwhile without it, lets the note go, and gives its money back unless its request may have left.
 8. **The episode that began a job stops it.** The note goes when the job has ended, and not when stopping was asked for; one that had finished stays to be
    collected. `giveUp` forgets one that can be neither collected nor stopped: its price stays on the ledger, and the step asked for again is a new payment.
    A job that ended with nothing made, stopped, failed or given up, is counted by the engine beside the note, and the count is in the name of the next: asked for again, the step is a new
