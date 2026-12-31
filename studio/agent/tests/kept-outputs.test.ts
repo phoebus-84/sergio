@@ -387,35 +387,49 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
     }
   });
 
-  it("is, of what writes around the unit, in the history of the level it writes in: a release, on an episode and on a film's shot", async () => {
-    expect(Object.keys(WRITES_AROUND)).toEqual(["pva_release_model"]);
-    for (const on of EVERY) {
+  describe.each(EVERY)("a release, which writes around the unit, on a unit that is a(n) %s", (on) => {
+    const asked = async () => {
       const { ref, dir } = unitFor(on);
       rig(dir);
       expect((await run("pva_rig_sheet", { ...ref, rigPath: "assets/models/guide.glb" })).result.isError).toBe(false);
       const level = join(library, ref.channel);
-      const as = { root: library, unit: { channel: ref.channel, series: "_", episode: "_" }, levelDir: level, origin: "human" as const, asked: true };
       createCharacter(library, [ref.channel], { id: "guide", name: "The Guide" });
       const [unit, folder] = [tree(dir), join(level, "characters")];
       const before = tree(folder);
       const release = () => run("pva_release_model", { ...ref, modelPath: "assets/models/guide.glb", character: "guide" });
       // Run apart, as the gateway runs it.
-      const first = await release();
+      return { ref, dir, level, folder, unit, before, release, first: await release() };
+    };
+    /** Asked for once, for the tests that look at it, in their order. */
+    let made: ReturnType<typeof asked> | undefined;
+    const released = () => (made ??= asked());
+
+    it("is in the history of the level it writes in, and in no unit's", async () => {
+      expect(Object.keys(WRITES_AROUND)).toEqual(["pva_release_model"]);
+      const { dir, level, folder, unit, before, first } = await released();
       expect(first.result.isError, first.said).toBe(false);
       expect(changed(unit, tree(dir))).toEqual([]);
       const lines = madeBy(level, first.id);
       expect(lines.map(({ data }) => (data as { path: string }).path.replace("characters/", "")).sort()).toEqual(changed(before, tree(folder)));
       expect(lines.every(({ actor, data }) => actor === "human" && (data as { origin: string }).origin === "human")).toBe(true);
       expect(readdirSync(level)).not.toContain(".making");
-      // Pressed again, no second release is made of the same.
+    }, 60_000);
+
+    it("is not made again of the same", async () => {
+      const { ref, folder, release } = await released();
       const [now, again] = [tree(folder), await release()];
       expect([again.result.isError, again.said]).toEqual([false, expect.stringContaining("nothing was released again")]);
       expect(changed(now, tree(folder))).toEqual([]);
       expect(readCharacter(library, [ref.channel], "guide").manifest!.forms![0]!.releases).toHaveLength(1);
+    }, 60_000);
+
+    it("is undone there, whole", async () => {
+      const { ref, level, folder, before, first } = await released();
+      const as = { root: library, unit: { channel: ref.channel, series: "_", episode: "_" }, levelDir: level, origin: "human" as const, asked: true };
       expect((await undoStep(as, first.id)).outcome).toBe("undone");
       expect(changed(before, tree(folder))).toEqual([]);
-    }
-  }, 60_000);
+    }, 60_000);
+  });
 
   it.each([...PAID])("%s, called by the agent in its turn: its files are said once, by its own lines, and the turn's end adds nothing", async (name) => {
     const one = CASES[name]!;

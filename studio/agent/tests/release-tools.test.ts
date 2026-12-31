@@ -268,7 +268,7 @@ describe("pva_release_model", () => {
     }
   });
 
-  it.each(["making", "placing", "placed"])("killed as it is %s, a rig's or a face's: no release that a role can have, and the next is whole", { timeout: 60_000 }, async (when) => {
+  describe.each(["making", "placing", "placed"])("killed as it is %s: no release that a role can have, and the next is whole", (when) => {
     const killed = (params: object) => spawnSync(process.execPath, ["--import", "tsx", fileURLToPath(new URL("./release-killed.worker.ts", import.meta.url)), root, when, JSON.stringify({ ...REF, character: "guide", ...params })], { stdio: "inherit" }).signal;
     /** What a killed process held lapses by itself after 30 seconds: nothing here waits for a clock. */
     const lapse = () => {
@@ -280,24 +280,30 @@ describe("pva_release_model", () => {
     const said = () => readCharacter(root, [REF.channel], "guide").manifest!.forms ?? [];
     const errors = () => checkCharacter(root, [REF.channel], "guide").filter(({ severity }) => severity === "error");
     const ids = () => said()[0]!.releases!.map(({ id }) => id);
-    pose(RIG, ["walking"]);
 
-    expect(killed({ modelPath: "assets/models/guide.glb" })).toBe("SIGKILL");
-    expect([said(), errors()]).toEqual([[], []]);
-    lapse();
-    await release();
-    // The folder of one killed right after it had its place is on no record, and its number is passed over.
-    const first = when === "placed" ? "v2" : "v1";
-    expect([ids(), errors()]).toEqual([[first], []]);
+    it("a rig's", { timeout: 60_000 }, async () => {
+      pose(RIG, ["walking"]);
+      expect(killed({ modelPath: "assets/models/guide.glb" })).toBe("SIGKILL");
+      expect([said(), errors()]).toEqual([[], []]);
+      lapse();
+      await release();
+      // The folder of one killed right after it had its place is on no record, and its number is passed over.
+      expect([ids(), errors()]).toEqual([[when === "placed" ? "v2" : "v1"], []]);
+      expect(existsSync(join(root, REF.channel, ".making"))).toBe(false);
+    });
 
-    const face = faceOf(readFileSync(join(character(), "forms/rig", first, "rig.glb")));
-    const before = readFileSync(join(character(), "character.yaml"), "utf-8");
-    expect(killed({ face })).toBe("SIGKILL");
-    expect([readFileSync(join(character(), "character.yaml"), "utf-8"), errors()]).toEqual([before, []]);
-    lapse();
-    await tool.execute("call", { ...REF, character: "guide", face });
-    expect([ids(), errors()]).toEqual([[first, when === "placed" ? "v4" : "v2"], []]);
-    expect(existsSync(join(root, REF.channel, ".making"))).toBe(false);
+    it("a face's", { timeout: 60_000 }, async () => {
+      pose(RIG, ["walking"]);
+      await release();
+      const face = faceOf(readFileSync(join(character(), "forms/rig/v1/rig.glb")));
+      const before = readFileSync(join(character(), "character.yaml"), "utf-8");
+      expect(killed({ face })).toBe("SIGKILL");
+      expect([readFileSync(join(character(), "character.yaml"), "utf-8"), errors()]).toEqual([before, []]);
+      lapse();
+      await tool.execute("call", { ...REF, character: "guide", face });
+      expect([ids(), errors()]).toEqual([["v1", when === "placed" ? "v3" : "v2"], []]);
+      expect(existsSync(join(root, REF.channel, ".making"))).toBe(false);
+    });
   });
 
   it("stopped before it has its place, leaves neither the folder nor the record, nor what it was made in", async () => {

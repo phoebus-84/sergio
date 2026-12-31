@@ -361,36 +361,61 @@ describe.skipIf(!readsGraphs)("a sound a person edits", () => {
 });
 
 describe("a rig of an episode, published by a person as a form of a character", () => {
-  it("is refused another owner's character and a rig never posed, and is one release however often it is asked for", async () => {
+  const rig = rigGlb(BIPED);
+  /** A rig of the episode by this name, and a character of it in the channel and in the film; each test has its own. */
+  const given = (name: string, { posed }: { posed: boolean }) => {
     const models = join(episode, "assets/models");
     mkdirSync(models, { recursive: true });
-    const rig = rigGlb(BIPED);
-    writeFileSync(join(models, "guide.glb"), rig);
-    createCharacter(library, ["kitchen"], { id: "guide", name: "The Guide" });
-    createCharacter(library, ["tide"], { id: "guide", name: "The film's" });
-    const release = { modelPath: "assets/models/guide.glb", character: "guide" };
-    const publish = () => finished(EPISODE, "pva_release_model", release);
-    const record = (of: string) => readFileSync(join(library, of, "characters/guide/character.yaml"), "utf-8");
-    const before = [record("kitchen"), record("tide")];
+    writeFileSync(join(models, `${name}.glb`), rig);
+    if (posed) {
+      writeFileSync(join(models, `${name}.poses.png`), PNG);
+      writeFileSync(join(models, `${name}.sheet.json`), JSON.stringify({ version: 1, rigFile: `${name}.glb`, rigSha256: createHash("sha256").update(rig).digest("hex"), rig: { edges: 45000, skeleton: "biped" }, poses: { sheet: `${name}.poses.png`, list: [] }, clips: [] }));
+    }
+    for (const owner of ["kitchen", "tide"]) createCharacter(library, [owner], { id: name, name: `${name} of ${owner}` });
+    const records = () => ["kitchen", "tide"].map((of) => readFileSync(join(library, of, "characters", name, "character.yaml"), "utf-8"));
+    return { release: { modelPath: `assets/models/${name}.glb`, character: name }, records, before: records() };
+  };
+  const formsOf = async (name: string) => (await gateway.app.inject({ url: "/api/channels/kitchen/characters", headers: operator })).json().characters.find((one: { id: string }) => one.id === name).forms;
+  /** The one that is published, once for the tests that look at it. */
+  let made: { release: object; records: () => string[]; before: string[]; first: Promise<any> } | undefined;
+  const published = () => {
+    if (!made) {
+      const guide = given("guide", { posed: true });
+      made = { ...guide, first: finished(EPISODE, "pva_release_model", guide.release) };
+    }
+    return made;
+  };
 
-    for (const character of ["tide/guide", "kitchen/guide"]) {
+  it("is refused another owner's character", async () => {
+    const { release, records, before } = given("other", { posed: true });
+    for (const character of ["tide/other", "kitchen/other"]) {
       const { status, body } = await run(EPISODE, "pva_release_model", { ...release, character });
       expect([status, body.error, body.details.problems[0].path]).toEqual([400, "BAD_PARAMS", "$.character"]);
     }
-    const unposed = await publish();
-    expect([unposed.state, JSON.stringify(unposed)]).toEqual(["failed", expect.stringContaining("the rig was never posed")]);
-    expect([record("kitchen"), record("tide")]).toEqual(before);
+    expect(records()).toEqual(before);
+  });
 
-    writeFileSync(join(models, "guide.poses.png"), PNG);
-    writeFileSync(join(models, "guide.sheet.json"), JSON.stringify({ version: 1, rigFile: "guide.glb", rigSha256: createHash("sha256").update(rig).digest("hex"), rig: { edges: 45000, skeleton: "biped" }, poses: { sheet: "guide.poses.png", list: [] }, clips: [] }));
-    const first = await publish();
-    expect(first.state, JSON.stringify(first)).toBe("completed");
-    const again = await publish();
+  it("is refused where it was never posed, and that is said", async () => {
+    const { release, records, before } = given("unposed", { posed: false });
+    const unposed = await finished(EPISODE, "pva_release_model", release);
+    expect([unposed.state, JSON.stringify(unposed)]).toEqual(["failed", expect.stringContaining("the rig was never posed")]);
+    expect(records()).toEqual(before);
+  }, 60_000);
+
+  it("is a release of the channel's character, and of no other", async () => {
+    const { first, records, before } = published();
+    expect((await first).state, JSON.stringify(await first)).toBe("completed");
+    expect(await formsOf("guide")).toMatchObject([{ id: "rig", medium: "rig-3d", current: "v1", releases: [{ id: "v1", state: "there" }] }]);
+    expect(records()[1]).toBe(before[1]);
+  }, 60_000);
+
+  it("is one release however often it is asked for", async () => {
+    const { first, release } = published();
+    await first;
+    const again = await finished(EPISODE, "pva_release_model", release as Record<string, unknown>);
     expect([again.state, JSON.stringify(again)]).toEqual(["completed", expect.stringContaining("nothing was released again")]);
-    const { characters } = (await gateway.app.inject({ url: "/api/channels/kitchen/characters", headers: operator })).json();
-    expect(characters[0].forms).toMatchObject([{ id: "rig", medium: "rig-3d", current: "v1", releases: [{ id: "v1", state: "there" }] }]);
-    expect(record("tide")).toBe(before[1]);
-  }, 120_000);
+    expect((await formsOf("guide"))[0].releases).toHaveLength(1);
+  }, 60_000);
 });
 
 describe("what a call would cost, asked first", () => {
