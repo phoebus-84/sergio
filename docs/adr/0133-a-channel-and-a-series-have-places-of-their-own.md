@@ -55,6 +55,7 @@ Nothing said which episodes use a place.
 9. **Where a 3D set of such a place will live**: `sets/<set>/` in the place's folder, laid out as a film's (ADR-0057). A set of a
    series' own place is the series', and one of the channel's is the channel's. The path is to be made from `placePath` of
    `layout.mjs`, and by no tool. Nothing makes or reads one yet, and the answer has no `sets`.
+   Both came with [ADR-0137](0137-the-3d-sets-of-a-channels-and-a-series-places.md).
 
 ## Consequences
 
