@@ -447,7 +447,9 @@ async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
     await end(spent);
   };
 
-  if (found && (found.step !== step.step || found.asked !== asked) && wasNeverSent(at, found)) {
+  /** Too long ago for its request to be sent again under the same name. */
+  const isOld = found !== null && !(Date.now() - Date.parse(found.startedAt) <= SENT_AGAIN_FOR_MS);
+  if (found && (found.step !== step.step || found.asked !== asked || isOld) && wasNeverSent(at, found)) {
     // Noted by a call that ended before it sent anything: it is in nobody's way.
     const left = await letGo(at, place.payer, { ...found, over: { spent: false } }, ctx.chosen.binding);
     if (left) throw new Error(`${left}. Nothing was submitted`);
@@ -460,7 +462,7 @@ async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
     );
   }
   const whose = found && await whoseJob(ctx.libraryRoot, place.payer, found);
-  if (found && !found.operationId && !(Date.now() - Date.parse(found.startedAt) <= SENT_AGAIN_FOR_MS)) {
+  if (found && !found.operationId && isOld) {
     throw new Error(`whether Atlas has the job of ${nameOf(at)} (${found.step}, begun ${found.startedAt}) was never heard, and it is too long ago to ask again under the same name: look at the project's jobs at atlas.worldlabs.ai, and then give it up with ${LOCATION_SETS_TOOL} { cancel: { …, giveUp: true } }. Nothing was submitted now`);
   }
   // Nothing is asked of Atlas, a job that was noted and not heard of among it, while what it costs or what may be spent cannot be read.
@@ -483,7 +485,7 @@ async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
       ? `Taking up Atlas operation ${found.operationId} again (${step.step}, begun ${found.startedAt}): nothing is submitted, nothing more is reserved`
       : `Asking Atlas again, under the same name, for the job begun ${found.startedAt} (${step.step}), whose answer was not heard: it is one job, and nothing more is reserved`);
     try {
-      if (!found.operationId && !(await notes.sending(found, await ctx.stillHeld()))) throw new Error(`the set was taken by another call while this one was held up: ${nameOf(at)}. Nothing was submitted by this one`);
+      if (!found.operationId && !(await notes.sending(found, await ctx.stillHeld()) && await ctx.stillHeld())) throw new Error(`the set was taken by another call while this one was held up: ${nameOf(at)}. Nothing was submitted by this one`);
       const run = found.operationId
         ? await ctx.client().resume(found.task, found.operationId, wait)
         : await ctx.client().run(found.task, request, { ...wait, idempotencyKey: found.key, onSubmitted: ({ id }) => taken(id) });
@@ -527,7 +529,9 @@ async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
           // Uploads take a while, and a process may be stopped for longer: whether the set is this call's still, and has not what is asked for, is looked at again.
           if (!(await ctx.stillHeld())) throw new Error(`another call came to be at work on ${nameOf(at)} while this one was held up. Nothing was submitted: look at the set again`);
           job = await notes.begin(asking, request, found, () => {
-            if (!found && madeIn(place, readSetRecord(place), step.step)) throw new Error(`${nameOf(at)} was given what this step makes while this call was held up. Nothing was submitted`);
+            const record = readSetRecord(place);
+            if (!record && step.step !== "pose") throw new Error(`${place.shown} was moved or taken away while this call was held up. Nothing was submitted`);
+            if (!found && madeIn(place, record, step.step)) throw new Error(`${nameOf(at)} was given what this step makes while this call was held up. Nothing was submitted`);
           });
           // The last moment nothing has been sent. A process stopped as the note took its name may have lost the set meanwhile, and then another may have taken the note up,
           // and be waiting for its job: this one is as a call that ended there. It leaves the note and the money as they are, for the next asking.
@@ -537,7 +541,8 @@ async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
             throw new Error("interrupted before anything was sent to Atlas: nothing was submitted or spent");
           }
           // Said just before the request leaves, and only while the job is noted still: what is not said was never sent.
-          if (!(await notes.sending(job, isHeld))) {
+          // And looked at once more after: stopped in that writing, the call may have lost the set, and its job been let go as one that was never sent.
+          if (!(await notes.sending(job, isHeld) && await ctx.stillHeld())) {
             isLeft = true;
             spend.keepOpen();
             throw new Error(`the set was taken by another call while this one was held up: ${nameOf(at)}. Nothing was submitted by this one. If the job it noted is there still, the next asking of ${labelOf(place.payer)} goes on with it`);
@@ -660,6 +665,12 @@ async function stopJob(place: SetPlace, { step, giveUp }: { step: string; giveUp
     const held = new Error("held");
     return withNameHeld(at.libraryRoot, setHold(at.libraryRoot, { channel: place.payer.channel, location: at.location, set: at.set }, at.step ?? null), work, () => held).catch((error: unknown) => (error === held ? otherwise() : Promise.reject(error)));
   };
+  if (wasNeverSent(at, job)) {
+    return alone(async () => {
+      const left = await letGo(at, place.payer, { ...job, over: { spent: false } });
+      return `🛑 the job ${job.step} of ${nameOf(at)} was noted and never sent: it is let go, and what was set aside for it is given back to ${labelOf(place.payer)}${left ? `. ⚠️ ${left}` : ""}`;
+    }, () => Promise.reject(new Error(`a call is at the job ${job.step} of ${nameOf(at)} now: end that call first`)));
+  }
   if (giveUp) {
     return alone(async () => {
       const left = await forget();

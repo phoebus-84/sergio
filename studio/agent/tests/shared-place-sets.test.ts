@@ -17,7 +17,10 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { withLibraryLocks } from "@studio/contracts/src/file-locks.mjs";
+import { moveFile } from "@studio/contracts/src/file-history.mjs";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AtlasClient, FAKE_API_ROOT, FakeAtlas, NoopSleeper, estimate, type FakeAtlasOptions } from "@av/worldlabs-atlas";
@@ -153,6 +156,9 @@ const note = (dir = channelDir()) => join(dir, NOTE);
 const kept = (dir = channelDir()) => join(dir, ".place-jobs/kitchen/a.record.json");
 /** Where the request of the job noted is, beside its note. */
 const asked = (dir = channelDir()) => join(dir, ".place-jobs/kitchen", readdirSync(join(dir, ".place-jobs/kitchen")).find((name) => name.startsWith("a.request-"))!);
+/** As a process that ends once its job is noted, and before its request may leave, has it: nothing says that one may have. */
+const neverSent = (dir = channelDir()) => rmSync(join(dir, ".place-jobs/kitchen/a.sent"), { recursive: true });
+const keptOfSets = () => readdirSync(join(channelDir(), ".place-jobs/kitchen")).filter((name) => name !== "a.sent");
 const keys = () => fake.requests.filter(({ path }) => path.includes("/tasks:")).map(({ headers }) => headers["idempotency-key"]);
 const POSE = toMicros(estimate("images2PosedRGBD", {}, CREDITS).usd);
 const DRAFT = toMicros(estimate("posedImages2Splats", { refine: false }, CREDITS).usd);
@@ -200,6 +206,20 @@ describe("a set of a place that several episodes share", () => {
     const events = fake.requests.length;
     await expect(run(LOCATION_SPLAT_TOOL, ONE)).rejects.toThrow(/jokes\/sketches has a place "kitchen" of its own that cannot be used .*: mend it/s);
     expect([fake.requests.length, spent(ONE).length]).toEqual([events, 2]);
+  });
+
+  it("with a job under way keeps its name: neither it nor its place is moved, and the job is collected once", async () => {
+    await pose();
+    account({ plan: "paid", credits: CREDITS, maxWaitMinutes: 1 });
+    atlas({ looksUntilDone: 8 });
+    await failed(run(LOCATION_SPLAT_TOOL, ONE));
+    const history = { root, unit: { channel: "jokes", series: "_", episode: "_" }, origin: "human" as const };
+    for (const [from, to] of [["locations/kitchen/sets/a", "locations/kitchen/sets/b"], ["locations/kitchen", "locations/pantry"]]) {
+      expect(await moveFile({ ...history, levelDir: channelDir() }, { from: from!, to: to! })).toMatchObject({ outcome: "set-job", job: { set: "locations/kitchen/sets/a", step: "splat-draft", by: "jokes/sketches/one" } });
+    }
+    const set = existsSync(join(channelDir(), "locations/kitchen/sets/b")) ? "b" : "a";
+    await run(LOCATION_SPLAT_TOOL, ONE, { set });
+    expect([fake.submitted("posedImages2Splats").length, spent(ONE).slice(2)]).toEqual([1, [["reserved", DRAFT], ["settled", DRAFT]]]);
   });
 
   it("is one job and one payment when two episodes ask at once, and the second is told", async () => {
@@ -728,7 +748,7 @@ describe("the last look before a request leaves", () => {
         const writers = real(at);
         return { ...writers, begin: async (job, request, before, look) => {
           const during = async () => { spy.mockImplementation(real); lose(); await work(); };
-          if (when === "before") { look(); await during(); return writers.begin(job, request, before, () => undefined); }
+          if (when === "before") { look(); await during(); return writers.begin(job, request, before, lose === loseTheSet ? () => undefined : look); }
           const noted = await writers.begin(job, request, before, look);
           await during();
           return noted;
@@ -820,10 +840,10 @@ describe("the last look before a request leaves", () => {
       open(await cut.left);
       // As a process that ends between the two leaves them.
       rmSync(asked());
-      writeFileSync(kept(), JSON.stringify({ ...JSON.parse(readFileSync(kept(), "utf-8")), noted: [] }));
+      neverSent();
       await run(LOCATION_SPLAT_TOOL, ONE);
       expect([spent(ONE).slice(2).map(([type]) => type), fake.submitted("posedImages2Splats").length]).toEqual([["reserved", "released", "reserved", "settled"], 1]);
-      expect(readdirSync(join(channelDir(), ".place-jobs/kitchen"))).toEqual(["a.record.json"]);
+      expect(keptOfSets()).toEqual(["a.record.json"]);
       process.env.AVG_LIBRARY_ROOT = first;
       cut.let();
       await lost;
@@ -841,12 +861,99 @@ describe("the last look before a request leaves", () => {
         }, () => pose())).message).toMatch(LOST);
       } finally { await end(); }
       expect([keys().length, spent(ONE).map(([type]) => type), spent(TWO).map(([type]) => type)]).toEqual([1, ["reserved", "released"], ["reserved", "settled"]]);
-      expect(readdirSync(join(channelDir(), ".place-jobs/kitchen"))).toEqual(["a.record.json"]);
+      expect(keptOfSets()).toEqual(["a.record.json"]);
     }, 60_000);
+
+    /** Do `work` while a call is stopped in the writing that says its request may leave: it has found its note there, and goes on with that when it wakes. */
+    const stoppedInSending = async (work: () => Promise<unknown>, call: () => Promise<unknown>): Promise<Error> => {
+      const real = notes.notesOf;
+      const spy = vi.spyOn(notes, "notesOf").mockImplementation((at) => ({ ...real(at), sending: async (job) => {
+        spy.mockImplementation(real);
+        const was = readFileSync(kept(), "utf-8");
+        loseTheSet();
+        await work();
+        // What it writes as it wakes: that its request may leave, and what it had read of what is known, were it to write that.
+        const at = join(channelDir(), ".place-jobs/kitchen/a.sent", `${createHash("sha256").update(job.reserveId).digest("hex").slice(0, 32)}.json`);
+        mkdirSync(join(at, ".."), { recursive: true });
+        writeFileSync(at, "{}\n");
+        writeFileSync(kept(), was);
+        return true;
+      } }));
+      try { return await failed(call()); } finally { spy.mockRestore(); }
+    };
+
+    it("in the writing that says its request may leave, to one that let its job go and made the step: it sends nothing", async () => {
+      const { address, end } = await serve();
+      try {
+        expect((await stoppedInSending(async () => expect(JSON.parse((await process_(address, TWO)).stdout)).toMatchObject({ made: true }), () => pose())).message).toMatch(LOST);
+      } finally { await end(); }
+      expect([keys().length, spent(ONE).map(([type]) => type), spent(TWO).map(([type]) => type)]).toEqual([1, ["reserved", "released"], ["reserved", "settled"]]);
+    }, 60_000);
+
+    it("in that writing, to one that was cut off before it heard of its own job: what the first writes as it wakes does not make that job one never sent", async () => {
+      const stop = new AbortController();
+      let reached!: () => void;
+      const atTheDoor = new Promise<void>((resolve) => { reached = resolve; });
+      const { address, end } = await serve(async (url) => { if (isTask(url)) { reached(); await new Promise<void>((resolve) => stop.signal.addEventListener("abort", () => resolve(), { once: true })); } });
+      try {
+        await stoppedInSending(async () => {
+          const other = process_(address, TWO, LOCATION_SET_TOOL, stop.signal).catch(() => undefined);
+          await Promise.race([atTheDoor, other]);
+          stop.abort();
+          await other;
+        }, () => pose());
+      } finally { stop.abort(); await end(); }
+      loseTheSet();
+      await expect(pose(ONE)).rejects.toThrow("that the episode jokes/sketches/two asked for");
+      expect([spent(ONE).map(([type]) => type), spent(TWO).map(([type]) => type)]).toEqual([["reserved", "released"], ["reserved"]]);
+      await pose(TWO);
+      expect([fake.submitted("images2PosedRGBD").length, new Set(keys()).size, spent(TWO).map(([type]) => type)]).toEqual([1, 1, ["reserved", "settled"]]);
+    }, 60_000);
+
+    it("and went on with it later, is cut off again once its request left: it is that episode's still, and no other lets it go", async () => {
+      await heldUp("after", async () => undefined, () => pose());
+      const cut = endsAt(isTask, "after");
+      const lost = pose(ONE).catch(() => undefined);
+      const first = root;
+      open(await cut.left);
+      await expect(pose(TWO)).rejects.toThrow("that the episode jokes/sketches/one asked for");
+      expect(spent(ONE)).toEqual([["reserved", POSE]]);
+      await pose(ONE);
+      expect([fake.submitted("images2PosedRGBD").length, spent(ONE)]).toEqual([1, [["reserved", POSE], ["settled", POSE]]]);
+      process.env.AVG_LIBRARY_ROOT = first;
+      cut.let();
+      await lost;
+    });
+
+    it("whose folder is moved meanwhile, before its job is noted: nothing is noted or sent, and the money is given back", async () => {
+      await pose();
+      const sets = join(channelDir(), "locations/kitchen/sets");
+      const { message } = await heldUp("before", async () => renameSync(join(sets, "a"), join(sets, "b")), () => run(LOCATION_SPLAT_TOOL, ONE), () => undefined);
+      expect(message).toMatch(/was moved or taken away while this call was held up\. Nothing was submitted/);
+      expect([existsSync(note()), fake.submitted("posedImages2Splats").length, spent(ONE).slice(2).map(([type]) => type)]).toEqual([false, 0, ["reserved", "released"]]);
+    });
+
+    it("whose folder is being moved as its job is to be noted waits for that, and then notes nothing", async () => {
+      await pose();
+      const sets = join(channelDir(), "locations/kitchen/sets");
+      let moving: Promise<void> | undefined;
+      const { message } = await heldUp("before", () => new Promise<void>((held) => {
+        moving = withLibraryLocks(root, [realpathSync(join(sets, "a"))], async () => {
+          held();
+          // The call goes on meanwhile as far as it can: to the lock.
+          for (let turn = 0; turn < 200; turn += 1) await new Promise((next) => setImmediate(next));
+          expect(existsSync(note())).toBe(false);
+          renameSync(join(sets, "a"), join(sets, "b"));
+        });
+      }), () => run(LOCATION_SPLAT_TOOL, ONE), () => undefined);
+      await moving;
+      expect(message).toMatch(/was moved or taken away while this call was held up/);
+      expect([existsSync(note()), fake.submitted("posedImages2Splats").length]).toEqual([false, 0]);
+    });
 
     it("or has it still, and its note was taken away: nothing is sent for a job that is not noted, and the next asking gives the money back", async () => {
       expect((await heldUp("after", async () => rmSync(note()), () => pose(), () => undefined)).message).toMatch(/Nothing was submitted by this one/);
-      expect([keys(), spent(ONE), readdirSync(join(channelDir(), ".place-jobs/kitchen"))]).toEqual([[], [["reserved", POSE]], ["a.record.json"]]);
+      expect([keys(), spent(ONE), keptOfSets()]).toEqual([[], [["reserved", POSE]], ["a.record.json"]]);
       await pose();
       expect([keys().length, spent(ONE).map(([type]) => type)]).toEqual([1, ["reserved", "released", "reserved", "settled"]]);
     });
@@ -974,7 +1081,7 @@ describe("the money of a call that was cut off", () => {
     const lost = pose(ONE).catch(() => undefined);
     const first = root;
     open(await cut.left);
-    writeFileSync(kept(), JSON.stringify({ ...JSON.parse(readFileSync(kept(), "utf-8")), noted: [] }));
+    neverSent();
     // Without the note, nothing was sent: it is given back.
     rmSync(note());
     budget(ONE, POSE / 1e6);

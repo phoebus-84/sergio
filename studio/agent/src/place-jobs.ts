@@ -17,7 +17,7 @@
 // files say of the job is no reason.
 //
 // Beside it is what this machine knows of the set's jobs, which outlives each
-// (`SetKnown`): which reservations a request may have left on, which names the
+// (`SetKnown`, and a file for each reservation a request may have left on): which names the
 // provider answered with a job, how many jobs of a step ended with nothing made
 // and how many times it was made. Money is given back by what is written there
 // and by nothing that is missing: a ledger may come from another machine, and a
@@ -25,18 +25,20 @@
 // ---------------------------------------------------------------------------
 
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { ownerLabel, type Owner } from "@studio/cast";
 import type { AtlasEstimate, AtlasTask } from "@av/worldlabs-atlas";
 import { budgetLedgerDir, readBudget, reservationIn, toMicros } from "@studio/contracts/src/budget.mjs";
 import { atTheDoors, isRefusal } from "@studio/contracts/src/doors.mjs";
-import { FilesBusyError } from "@studio/contracts/src/file-locks.mjs";
+import { FilesBusyError, withLibraryLocks } from "@studio/contracts/src/file-locks.mjs";
+import { realPathOf } from "@studio/contracts/src/file-place.mjs";
 import { folderNow } from "@studio/contracts/src/folder-now.mjs";
 import { placeAsked, putFile, takeAway, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
 import { engineRecordAt } from "@studio/contracts/src/engine-records.mjs";
 import { SELF, episodePath, filmSetJobPath, placeJobPath } from "@studio/contracts/src/layout.mjs";
 import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
+import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 import { closeOver } from "./spend.js";
 import { readCheckedFile } from "./trust-guards.js";
 
@@ -106,12 +108,14 @@ export function heldBelow(levelDir: string, target: string): string {
 const levelOf = ([channel, series]: Owner) => ({ channel, ...(series === undefined ? {} : { series }) });
 const slotOf = (at: PlaceSetAt): string => (at.step === undefined ? placeJobPath(at.libraryRoot, levelOf(at.owner), at.location, at.set) : filmSetJobPath(at.libraryRoot, at.owner[0], at.location, at.set, at.step));
 const noteAt = (at: PlaceSetAt): string => heldBelow(at.levelDir, slotOf(at));
-/** What is kept beside a note, by a name that no set and no step has. */
-const besideAt = (at: PlaceSetAt, what: string): string => heldBelow(at.levelDir, slotOf(at).replace(/\.json$/, `.${what}.json`));
+/** What is kept beside a note, by a name that no set and no step has; in a folder of such a name, what there may be many of. */
+const besideAt = (at: PlaceSetAt, what: string): string => heldBelow(at.levelDir, slotOf(at).replace(/\.json$/, () => `.${what}.json`));
 /** The request of a job, which whoever lists the notes does not read: it may be long. By its reservation, so that no other job's is written over it. */
 const requestAt = (at: PlaceSetAt, { reserveId }: Pick<PlaceJob, "reserveId">): string => besideAt(at, `request-${sha256(reserveId).slice(0, 12)}`);
 /** What this machine knows of the jobs. */
 const knownAt = (at: PlaceSetAt): string => besideAt(at, "record");
+/** That a request may have left on a reservation: a file of its own, made once just before one does and never written again, so that no writing of anything else loses it. */
+const sentAt = (at: PlaceSetAt, reserveId: string): string => besideAt(at, `sent/${sha256(reserveId).slice(0, 32)}`);
 const readAt = async (at: PlaceSetAt, file: string, maxBytes: number): Promise<string> => (await readCheckedFile(realpathSync(at.levelDir), realpathSync(file), { maxBytes })).toString("utf-8");
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
@@ -156,7 +160,7 @@ export const idOf = (at: PlaceSetAt): string => `${relative(realpathSync(at.libr
 function noteNow(at: PlaceSetAt): Pick<PlaceJob, "key" | "reserveId"> | null {
   const file = noteAt(at);
   if (!lstatSync(file, { throwIfNoEntry: false })) return null;
-  const { key, reserveId } = JSON.parse(readFileSync(file, "utf-8")) as PlaceJob;
+  const { key, reserveId } = JSON.parse(readRegularFileSync(file, { maxBytes: LONGEST_NOTE }).toString("utf-8")) as PlaceJob;
   return { key, reserveId };
 }
 
@@ -180,20 +184,21 @@ export function notesOf(at: PlaceSetAt): {
     begin: async (job, request, before, look) => {
       const text = JSON.stringify(request);
       const noted: PlaceJob = { ...job, requestSha256: sha256(text) };
-      await put(() => {
+      // Whoever moves the set's folder looks for its job under the lock of that folder (set-jobs.mjs): of the two, one is first.
+      await withLibraryLocks(at.libraryRoot, [await realPathOf(join(at.levelDir, at.shown, "set.json"))], () => put(() => {
         const there = noteNow(at);
         if (before ? !there || !isSame(before, there) : there) throw new Error(`another job was noted for this set meanwhile (${nameOf(at)}). Nothing was submitted: ask again to be told whose it is`);
         look();
         // The note first, and then its request, by a name of its own: a process stopped between the two leaves one that never had a request, which is told by `sending`.
         putFile(noteAt(at), `${JSON.stringify(noted, null, 2)}\n`, { fresh: !before, ...OWN });
         putFile(requestAt(at, noted), text, OWN);
-      });
+      }));
       return noted;
     },
     sending: (job, isHeld) => put(() => {
       const there = noteNow(at);
       if (there && isSame(job, there)) {
-        if (isHeld) noteKnown(at, job.reserveId);
+        if (isHeld && !maySent(at, job.reserveId)) putFile(sentAt(at, job.reserveId), `${JSON.stringify({ version: 1, reserveId: job.reserveId })}\n`, OWN);
         return isHeld;
       }
       // Its note was let go meanwhile, by a call that knew that nothing had left: so is its request.
@@ -216,7 +221,8 @@ export async function dropPlaceJob(at: PlaceSetAt, job: PlaceJob): Promise<boole
       const file = noteAt(at);
       const there = noteNow(at);
       if (!there || !isSame(job, there)) return;
-      for (const one of [file, requestAt(at, job), besideAt(at, "request")]) if (lstatSync(one, { throwIfNoEntry: false })) takeAway(one, OWN);
+      // The note last: whatever stops this, what is left of the job is found by it.
+      for (const one of [requestAt(at, job), besideAt(at, "request"), file]) if (lstatSync(one, { throwIfNoEntry: false })) takeAway(one, OWN);
       for (let dir = dirname(file); dir !== at.levelDir; dir = dirname(dir)) {
         if (!lstatSync(dir, { throwIfNoEntry: false }) || readdirSync(dir).length > 0) return;
         takeFolder(dir, { empty: true, ...OWN });
@@ -234,7 +240,7 @@ interface SetKnown {
   version: 1;
   /** By which a reservation made here is told from one of another machine: made up when the first is, and of nothing. */
   mark: string;
-  /** The reservations a request may have left on: written just before it does. */
+  /** The reservations a job was noted on, as they were written here before each had a file of its own (`sentAt`). */
   noted: string[];
   /** The names the provider answered with a job. */
   answered: string[];
@@ -250,7 +256,7 @@ function knownNow(at: PlaceSetAt): SetKnown | null {
   if (!there) return null;
   let doc: SetKnown | null = null;
   try {
-    if (there.isFile() && there.size <= LONGEST_REQUEST) doc = JSON.parse(readFileSync(file, "utf-8")) as SetKnown;
+    if (there.isFile()) doc = JSON.parse(readRegularFileSync(file, { maxBytes: LONGEST_REQUEST }).toString("utf-8")) as SetKnown;
   } catch { /* said below */ }
   const areTexts = (list: unknown): boolean => Array.isArray(list) && list.every(isText);
   if (!isObject(doc) || doc.version !== 1 || !isText(doc.mark) || !areTexts(doc.noted) || !areTexts(doc.answered) || ![doc.ended, doc.made].every((counts) => isObject(counts) && Object.values(counts).every(Number.isSafeInteger))) {
@@ -267,13 +273,13 @@ function know(at: PlaceSetAt, change: (known: SetKnown) => void): SetKnown {
   return known;
 }
 
-function noteKnown(at: PlaceSetAt, reserveId: string): void {
-  if (!knownNow(at)?.noted.includes(reserveId)) know(at, ({ noted }) => void noted.push(reserveId));
-}
+/** Whether a request may have left on a reservation. */
+const maySent = (at: PlaceSetAt, reserveId: string): boolean => lstatSync(sentAt(at, reserveId), { throwIfNoEntry: false }) !== undefined || (knownNow(at)?.noted.includes(reserveId) ?? false);
+
 /** Whether nothing was ever sent for a noted job: it was noted on this machine, which writes down each reservation before a request leaves on it, and has not written this one. */
 export function wasNeverSent(at: PlaceSetAt, job: PlaceJob): boolean {
   const known = knownNow(at);
-  return job.operationId === null && known !== null && job.mark === known.mark && !known.noted.includes(job.reserveId);
+  return job.operationId === null && known !== null && job.mark === known.mark && !maySent(at, job.reserveId);
 }
 
 /** A step was made by the job of this name, and its files are kept: that the provider had the job is written with it, whatever was not before. */
@@ -320,7 +326,7 @@ export async function releaseUnsent(at: PlaceSetAt, asker: AskingEpisode, job: P
   let left = 0;
   for (const { reserveId, detail } of open) {
     if (detail?.["placeSet"] !== idOf(at) || reserveId === job?.reserveId) continue;
-    if (detail["mark"] !== known?.mark || known?.noted.includes(reserveId)) {
+    if (detail["mark"] !== known?.mark || maySent(at, reserveId)) {
       left += 1;
       continue;
     }

@@ -12,8 +12,8 @@
 // ---------------------------------------------------------------------------
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { execFile } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -23,6 +23,7 @@ import { promisify } from "node:util";
 import { AtlasClient, FAKE_API_ROOT, FakeAtlas, NoopSleeper, estimate, type FakeAtlasOptions } from "@av/worldlabs-atlas";
 import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { moveFile } from "@studio/contracts/src/file-history.mjs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
 import { ATLAS_SETTINGS_RELATIVE, LOCATION_MESH_TOOL, LOCATION_SETS_TOOL, LOCATION_SET_TOOL, LOCATION_SPLAT_TOOL, LOCATION_VIEWS_TOOL, registerLocationTools } from "../src/location-tools.js";
@@ -207,6 +208,56 @@ describe("a film's step whose job ended with nothing made", () => {
   });
 });
 
+describe("a film's step whose job was noted and never sent", () => {
+  /** Leave one, a day and more ago with `old`; go on from it. */
+  const left = (old: boolean, after: () => Promise<void>) => cutOff(pose, isTask, "before", async () => {
+    // As a process that ends before its request may leave has it: nothing says that one may have.
+    rmSync(join(filmDir(), ".place-jobs/car_park/a/pose.sent"), { recursive: true });
+    if (old) writeFileSync(noted("pose"), JSON.stringify({ ...JSON.parse(readFileSync(noted("pose"), "utf-8")), startedAt: new Date(Date.now() - 25 * 3_600_000).toISOString() }));
+    await after();
+  });
+
+  it("a day ago is let go by whoever asks for the step again, and its money is given back", () => left(true, async () => {
+    await pose();
+    expect([keys().length, spent().map(([type]) => type)]).toEqual([1, ["reserved", "released", "reserved", "settled"]]);
+  }));
+
+  it.each([["stopped", false, {}], ["given up", false, { giveUp: true }], ["given up a day later", true, { giveUp: true }]])("is let go at no price when it is %s", (_name, old, how) => left(old, async () => {
+    expect(await stop("pose", how)).toMatch(/was noted and never sent: it is let go, and what was set aside for it is given back to tide/);
+    expect([keys().length, spent().map(([type]) => type), existsSync(noted("pose"))]).toEqual([0, ["reserved", "released"], false]);
+  }));
+});
+
+it("a film's set with a job under way keeps its name: neither it nor its place is moved, and the job is collected once", async () => {
+  await pose();
+  short();
+  atlas({ looksUntilDone: 8 });
+  await failed(run(LOCATION_SPLAT_TOOL));
+  const history = { root, unit: { channel: "tide", series: "_", episode: "_" }, origin: "human" as const };
+  for (const [from, to] of [["locations/car_park/sets/a", "locations/car_park/sets/b"], ["locations/car_park", "locations/garage"]]) {
+    expect(await moveFile(history, { from: from!, to: to! })).toMatchObject({ outcome: "set-job", job: { set: "locations/car_park/sets/a", step: "splat-draft", by: null } });
+  }
+  const set = existsSync(join(filmDir(), "locations/car_park/sets/b")) ? "b" : "a";
+  await run(LOCATION_SPLAT_TOOL, { set });
+  expect([fake.submitted("posedImages2Splats").length, spent().slice(2)]).toEqual([1, [["reserved", DRAFT], ["settled", DRAFT]]]);
+  expect(await moveFile(history, { from: "locations/car_park/sets/a", to: "locations/car_park/sets/b" })).toMatchObject({ outcome: "moved" });
+});
+
+it("the note of a job that is over goes last of what is left of it: whatever stops that, the job is found", async () => {
+  await pose();
+  let request = "";
+  // Its request cannot be taken away: a folder is where it was.
+  between.after = (path) => {
+    if (request || !/\/operations\//.test(path)) return;
+    const dir = join(filmDir(), ".place-jobs/car_park/a");
+    request = join(dir, readdirSync(dir).find((name) => name.startsWith("splat-draft.request-"))!);
+    rmSync(request);
+    mkdirSync(join(request, "kept"), { recursive: true });
+  };
+  await run(LOCATION_SPLAT_TOOL).catch(() => undefined);
+  expect([existsSync(request), existsSync(noted("splat-draft"))]).toEqual([true, true]);
+});
+
 describe("two who ask for a film's step at once", () => {
   it("are one job and one payment, and the second is told", async () => {
     let reached!: () => void;
@@ -308,6 +359,15 @@ describe("a film's set made before its record was the engine's", () => {
     expect(spent().slice(2)).toEqual([["reserved", DRAFT]]);
   });
 
+  it("believes no note that is kept through a link where anyone writes", async () => {
+    await before();
+    const at = join(setDir(), "jobs/splat-draft.json");
+    renameSync(at, join(filmDir(), "stash.json"));
+    symlinkSync(join(filmDir(), "stash.json"), at);
+    await expect(run(LOCATION_SPLAT_TOOL)).rejects.toThrow(/jobs\/splat-draft\.json, a note of a job from before .*nothing was asked for/);
+    expect([keys().length, spent().slice(2)]).toEqual([1, [["reserved", DRAFT]]]);
+  });
+
   it("with a note that names no job, is asked nothing for that step, and the note is left", async () => {
     await before();
     const at = join(setDir(), "jobs/splat-draft.json");
@@ -368,6 +428,39 @@ describe("the record of a film's set", () => {
     rmSync(join(setDir(), "draft.spz"));
     expect((await run(LOCATION_SPLAT_TOOL)).content[0]!.text).toContain("nothing was paid for it now");
     expect([existsSync(join(setDir(), "draft.spz")), fake.submitted("posedImages2Splats").length, spent().at(-1)![0]]).toEqual([true, 1, "released"]);
+  });
+
+  it("says so of the posed frames too: posed again, the pictures are sent again, and it is a new job and a new payment", async () => {
+    await pose();
+    await expect(pose()).rejects.toThrow("already has its posed frames");
+    rmSync(join(setDir(), "posed.json"));
+    await pose();
+    expect([existsSync(join(setDir(), "posed.json")), fake.submitted("images2PosedRGBD").length, spent()]).toEqual([true, 2, [["reserved", POSE], ["settled", POSE], ["reserved", POSE], ["settled", POSE]]]);
+  });
+
+  it("holds the last making of a step made twice; how the first was made is in its provenance", async () => {
+    await pose();
+    await run(LOCATION_VIEWS_TOOL, VIEWS);
+    await run(LOCATION_SPLAT_TOOL);
+    const first = record().splats.draft.operationId;
+    rmSync(join(setDir(), "draft.spz"));
+    await run(LOCATION_SPLAT_TOOL, { withViews: ["around"] });
+    const { operationId } = record().splats.draft;
+    expect(operationId).not.toBe(first);
+    expect(readFileSync(join(setDir(), "set.json"), "utf-8")).not.toContain(first);
+    for (const id of [first, operationId]) expect(JSON.parse(readFileSync(join(setDir(), `provenance/${id}.json`), "utf-8"))).toMatchObject({ step: "splat-draft" });
+  });
+
+  it("that is a folder, or a pipe, is refused in words, and is not waited on", async () => {
+    await pose();
+    const at = join(setDir(), "set.json");
+    rmSync(at);
+    mkdirSync(at);
+    await expect(run(LOCATION_SPLAT_TOOL)).rejects.toThrow(/set\.json is not the record of a set/);
+    rmSync(at, { recursive: true });
+    execFileSync("mkfifo", [at]);
+    await expect(run(LOCATION_SPLAT_TOOL)).rejects.toThrow(/set\.json is not the record of a set/);
+    expect(keys()).toHaveLength(1);
   });
 
   it("kept through a link in a folder that is no set's is not gone by", async () => {

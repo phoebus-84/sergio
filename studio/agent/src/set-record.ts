@@ -13,12 +13,13 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { join, sep } from "node:path";
 import { atTheDoors } from "@studio/contracts/src/doors.mjs";
 import { engineRecordAt } from "@studio/contracts/src/engine-records.mjs";
 import { withLibraryLocks } from "@studio/contracts/src/file-locks.mjs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
+import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 import type { ATLAS_PROVIDER, PlaceMeasure, SplatQuality } from "./location-tools.js";
 import type { ModelSummary } from "./model-tools.js";
 import { heldBelow, type AskingEpisode } from "./place-jobs.js";
@@ -51,6 +52,9 @@ export interface LocationSetRecord {
   splats: Partial<Record<SplatQuality, StepRecord & FileRecord & { assetId: string | null; frames: number; splats: number | null; withViews: string[]; approvedBy?: string }>>;
   meshes: Record<string, StepRecord & FileRecord & { from: SplatQuality; assetId: string | null; holds: ModelSummary; place?: PlaceMeasure | null; texture?: string; targetFaces?: number }>;
 }
+
+/** The longest record, or file of frames, that is read: frames hold their cameras, and name their pictures. */
+const LONGEST = 64 * 1024 * 1024;
 
 /** Where a set is: its folder, that of its film, channel or series, and whether no link is followed below that. */
 export interface SetFolder { libraryRoot: string; levelDir: string; dir: string; shown: string; shared?: unknown }
@@ -85,9 +89,19 @@ function recordOf({ shown }: SetFolder, text: string): LocationSetRecord {
   return doc!;
 }
 
+/** The text of a file of the set; none, which is no record, for a folder, a pipe or one that is too long. */
+function textIn(file: string): string {
+  try {
+    return readRegularFileSync(file, { maxBytes: LONGEST }).toString("utf-8");
+  } catch (error) {
+    if (["NOT_A_REGULAR_FILE", "FILE_TOO_LARGE"].includes((error as { code?: string }).code ?? "")) return "";
+    throw error;
+  }
+}
+
 export function readSetRecord(set: SetFolder): LocationSetRecord | null {
   const file = setRecordPath(set);
-  return existsSync(file) ? recordOf(set, readFileSync(file, "utf-8")) : null;
+  return lstatSync(file, { throwIfNoEntry: false }) ? recordOf(set, textIn(file)) : null;
 }
 
 /**
@@ -120,7 +134,7 @@ export const framesHash = (text: string): FramesRecord => ({ framesSha256: sha25
 
 /** The frames a step returned, as they were kept: a later step is asked for by them, so a file that is another is refused. */
 export function framesIn<T>(set: SetFolder, kept: FramesRecord | undefined, file: string): T[] {
-  const text = readFileSync(inSet(set, join(set.dir, file)), "utf-8");
+  const text = textIn(inSet(set, join(set.dir, file)));
   if (kept?.framesSha256 !== undefined && kept.framesSha256 !== sha256(text)) {
     throw new Error(`${set.shown}/${file} is not as it was kept, and what is asked for next is made from it: nothing was asked for. Put back the version that was, which the history of the files has`);
   }
