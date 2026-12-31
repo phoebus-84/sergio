@@ -11,7 +11,7 @@ import path from "node:path";
 import { askedThrough, inOneGo } from "../src/doors.mjs";
 import { engineRecordAt, isPlaceRecord } from "../src/engine-records.mjs";
 import { writeFiles } from "../src/file-history.mjs";
-import { changedNames, guardedNames } from "../src/guarded-names.mjs";
+import { changedNames, guardedNames, isUntouchedBy } from "../src/guarded-names.mjs";
 import { putFile, putMade, takeAway } from "../src/guarded-write.mjs";
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "contracts-places-")));
@@ -79,6 +79,28 @@ test("one of a series that is not made yet, where links lead, is held as one tha
   fs.symlinkSync(at("harbour/kept"), at("harbour/series"));
   await refused("harbour/kept/new/locations/quay/location.yaml");
   await as("agent", () => putFile(at("harbour/kept/new/locations/quay/notes.md"), "a note"));
+});
+
+test("a path through a record's name is held as the record is, by its own place and where a link leads", async () => {
+  fs.mkdirSync(at("tide/artifacts"), { recursive: true });
+  for (const through of ["harbour/locations/new/location.yaml", "harbour/series/boats/locations/new/location.yaml", "harbour/series/boats/cast.yaml", "tide/cast.yaml", "tide/scenes/shore/cast.yaml", "tide/artifacts/cut-record.json", "harbour/references/a.reference.json"]) {
+    for (const below of ["x.md", "a/b/x.md"]) await refused(`${through}/${below}`);
+    assert.equal(fs.existsSync(at(through)), false);
+  }
+  fs.renameSync(at("harbour/series"), at("harbour/kept"));
+  fs.symlinkSync(at("harbour/kept"), at("harbour/series"));
+  for (const through of ["harbour/kept/boats/locations/new/location.yaml", "harbour/kept/boats/cast.yaml", "harbour/kept/new/cast.yaml", "harbour/kept/new/locations/quay/location.yaml"]) await refused(`${through}/x.md`);
+  await as("agent", () => putFile(at("harbour/kept/boats/locations/new/pictures/x.md"), "x"));
+});
+
+test("what is made by a record's name where a level's link leads to nothing yet, or in a folder set aside, is not taken for nothing", async () => {
+  const look = await guardedNames(root);
+  for (const place of ["harbour/aside/location.yaml", "harbour/aside/cast.yaml"]) assert.equal(isUntouchedBy(look, at(place)), false, place);
+  assert.equal(isUntouchedBy(look, at("harbour/aside/notes.md")), true);
+  // A series that is a link to a folder that is not there: a place's record made below it would be read as the series'.
+  fs.symlinkSync(at("harbour/later"), at("harbour/series/ghost"));
+  await refused("harbour/later/locations/quay/location.yaml");
+  await as("agent", () => putFile(at("harbour/later/notes.md"), "x"));
 });
 
 test("a film's locations/ is held by nothing, whatever a file there is called", async () => {

@@ -19,7 +19,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import * as path from "node:path";
 import { CONTAINERS, FILM_MANIFEST, SCENE_MANIFEST, SHOT_MANIFEST, WORKSPACE_DIR } from "./layout.mjs";
-import { PRICE_FILES, REFERENCES_DIR, REFERENCE_SUFFIX, RENDER_DIR, engineRecordAt, guardedName, isCastPlace, isPeoplePlace, isPlaceRecord, isThreadPlace } from "./engine-records.mjs";
+import { PRICE_FILES, RENDER_DIR, engineRecordAt, guardedName, isPeoplePlace, personsRecordOn } from "./engine-records.mjs";
 import { realPathOf, rendersNamedIn } from "./file-place.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
 import { budgetChange, settingsNow, textHeld } from "./budget-said.mjs";
@@ -314,17 +314,14 @@ function byName(look, real) {
   if (record) return record;
   const names = parts.map(guardedName);
   const film = look.levels.get(path.join(root, parts[0]))?.kind === "film";
-  if (parts.length > 2 && names.at(-1).endsWith(REFERENCE_SUFFIX) && names.at(-2) === REFERENCES_DIR) return "reference-picture";
+  // Of any folder of a project where a record says so, a unit's or not: one set aside is a unit again when a person brings it back (ADR-0116).
+  const persons = personsRecordOn(parts, film);
+  if (persons) return persons.record;
   // A level's, or the library's own: also a unit's, whose budget is a person's (ADR-0115).
   const [outer, inner] = CONTAINERS[film ? "film" : "channel"];
   if (names.at(-1) === "settings.yaml" && (parts.length === 2 || (parts[1] === outer && (parts.length === 4 || (parts.length === 6 && parts[3] === inner))))) return "settings";
   if (parts.length === 2 && names[0] === RENDER_DIR && PRICE_FILES.includes(names[1])) return "prices";
-  if (isThreadPlace(parts, film)) return "review-thread";
-  if (isCastPlace(parts, film)) return "cast";
-  if (isPlaceRecord(parts, film)) return "location";
   if (isPeoplePlace(parts)) return "people";
-  // Of any folder of a project, a unit's or not: one set aside is a unit again when a person brings it back (ADR-0116).
-  if (parts.length > 2 && names.at(-1) === "cut-record.json" && names.at(-2) === "artifacts") return "cut-record";
   return null;
 }
 

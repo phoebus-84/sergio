@@ -799,7 +799,7 @@ export const isPersons = (record) => A_PERSONS.has(record);
 /** Whether a level's settings are read from the file at `real`, by whatever name: a move is judged by what they say. */
 export const isSettings = (library, real) => [...library.names.values()].some((name) => name.record === "settings" && library.disk.key(name.real) === library.disk.key(real));
 
-/** The guarded names, kept through a link, that a file written at the real place `real` would be read by. */
+/** The guarded names, kept through a link, that a file written at the real place `real` would be read by. A path through a person's record makes a folder of it: that is one too. */
 export function guardedAt(library, real) {
   const { disk } = library;
   if (!library.byReal) {
@@ -821,11 +821,16 @@ export function guardedAt(library, real) {
   // The file itself, the folder it is in when some of its files are guarded, and any folder on the way that is guarded whole.
   for (let at = real, depth = 0; ; at = path.dirname(at), depth += 1) {
     for (const name of library.byReal.get(disk.key(at)) ?? []) {
-      if (name.holds ? depth === 1 && name.holds(path.basename(real)) : depth === 0 || name.folder) found.push(name);
+      const through = isPersons(name.record);
+      if (name.holds ? (through ? depth > 0 : depth === 1) && name.holds(path.relative(at, real).split(path.sep)[0]) : depth === 0 || name.folder || through) found.push(name);
     }
     for (const { place, level, at: is } of depth === 0 ? [] : library.patternsAt.get(disk.key(at)) ?? []) {
       const parts = path.relative(at, real).split(path.sep);
-      const record = is(parts);
+      let record = is(parts);
+      for (let much = parts.length - 1; !record && much > 0; much -= 1) {
+        const above = is(parts.slice(0, much));
+        if (above && isPersons(above)) record = above;
+      }
       if (record) found.push({ record, place: path.join(place, ...parts), level, real, linked: true, origin: null, hops: [] });
     }
     if (path.dirname(at) === at) return found;
