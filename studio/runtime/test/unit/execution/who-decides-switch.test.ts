@@ -207,7 +207,6 @@ const VARIANTS: [string, typeof FILM, string[]][] = [
 ];
 /** The engine's own pipelines, read from their folder alone: no library is asked. */
 const engines = new FileSystemPipelineLoader([BUILTIN]);
-await engines.list();
 const SHIPPED = new Map(await Promise.all(VARIANTS.flatMap(([, , all]) => all).map(async (id) =>
   [id, (await resolvePipeline(engines, id)).stages.map(({ definition }) => definition)] as const)));
 const asks = (pipeline: string, id: string) => SHIPPED.get(pipeline)!.find((stage) => stage.id === id)!.gates.review !== "none";

@@ -171,7 +171,8 @@ const isAbsent = (place: string): Promise<boolean> =>
 
 export class FileSystemPipelineLoader implements PipelineLoader {
   private definitions = new Map<string, PipelineDefinition>();
-  private loaded = false;
+  /** The one reading of the folders, which every question waits for the end of: answered before it, a pipeline is missed or is another's. */
+  private scanned: Promise<void> | undefined;
   /**
    * What the folders hold as a manifest and could not be taken as one: a file
    * that cannot be read, does not parse or does not hold to the schema, and a
@@ -194,21 +195,16 @@ export class FileSystemPipelineLoader implements PipelineLoader {
     name: string,
     _version?: string,
   ): Promise<PipelineDefinition | null> {
-    if (!this.loaded) {
-      await this.scan();
-    }
+    await (this.scanned ??= this.scan());
     return this.definitions.get(name) ?? null;
   }
 
   async list(): Promise<string[]> {
-    if (!this.loaded) {
-      await this.scan();
-    }
+    await (this.scanned ??= this.scan());
     return [...this.definitions.keys()];
   }
 
   private async scan(): Promise<void> {
-    this.loaded = true;
     const seen = new Set<string>();
 
     for (const searchPath of this.searchPaths) {
