@@ -136,6 +136,23 @@ describe.each([["a channel", CHANNEL], ["a series", SERIES], ["a film", FILM], [
       ["human", "human", file, false],
     ]);
     expect(said.map(({ correlationId }) => correlationId === step)).toEqual([true, true, true, true, false]);
+
+    // Undone at the address of what has the journal: a film's and a scene's is their unit's.
+    const address = level === FILM ? `${FILM}/series/_/episodes/_` : level === SCENE ? `${SCENE}/episodes/_` : level;
+    for (const { correlationId } of [said[4], said[0]]) {
+      const undone = await ask("person", "POST", `${address}/generations/undo`, { step: correlationId });
+      expect(undone.status, JSON.stringify(undone.body)).toBe(200);
+    }
+    expect(await read(level, "owl")).toBeUndefined();
+    expect((readdirSync(at(dir, "characters"), { recursive: true }) as string[]).filter((name) => name.startsWith("owl/"))).toEqual([]);
+  });
+
+  it("that would say the same leaves the file as a person wrote it", async () => {
+    await done("POST", `${level}/characters`, { id: "owl", name: "Owl" });
+    put(`${dir}/${file}`, `# written by hand\n${text(`${dir}/${file}`)}`);
+    const before = text(`${dir}/${file}`);
+    expect((await change(level, "owl", { name: "Owl", summary: null })).revision).toBe(revisionOf(Buffer.from(before)));
+    expect(text(`${dir}/${file}`)).toBe(before);
   });
 });
 
@@ -284,6 +301,50 @@ describe("character.yaml, by the routes of files", () => {
     for (const file of ["character.md", "forms/rig/v9/a.txt"]) expect((await ask("agent", "PUT", `${route}/files`, { path: `${folder}/${file}`, content: "y" })).status, file).toBe(200);
     for (const [method, url, body] of asks.slice(0, 4)) expect((await ask("person", method as Method, url, body)).status, url).toBeLessThan(300);
     expect((await ask("person", "POST", asks[5]![1], asks[5]![2])).status).toBe(200);
+  });
+
+  describe.each([["a channel", CHANNEL], ["a series", SERIES], ["a film", FILM], ["a film's scene", SCENE]])("kept elsewhere through a link, of %s", (_what, level) => {
+    const dir = DIRS[level]!, project = dir.split("/")[0]!, top = `/api/channels/${project}`;
+    it.each([["its record", "characters/owl/character.yaml"], ["its folder", "characters/owl"], ["the folder of them all", "characters"]])("the link at %s: not the agent's to write, make, upload onto, restore, move or delete, and a person's to do all", async (_where, below) => {
+      await done("POST", `${level}/characters`, { id: "owl", name: "Owl" });
+      await change(level, "owl", { name: "Old owl" });
+      const kept = `kept${below.endsWith(".yaml") ? "/character.yaml" : ""}`;
+      mkdirSync(at(project, "kept"), { recursive: true });
+      if (!below.endsWith(".yaml")) rmSync(at(project, "kept"), { recursive: true });
+      renameSync(at(dir, below), at(project, kept));
+      symlinkSync(at(project, kept), at(dir, below));
+      // The file by the path it has where it is kept: no name of a character's.
+      const path = `${kept}${"characters/owl/character.yaml".slice(below.length)}`;
+      const folder = below.endsWith(".yaml") ? path : path.replace(/\/character\.yaml$/, "");
+      const upload = async (who: Who) => {
+        const body = `--b\r\ncontent-disposition: form-data; name="dir"\r\n\r\n${dirname(path)}\r\n--b\r\ncontent-disposition: form-data; name="file"; filename="character.yaml"\r\ncontent-type: text/plain\r\n\r\nuploaded\r\n--b--\r\n`;
+        const answer = await gateway.app.inject({ method: "POST", url: `${top}/upload`, headers: { authorization: `Bearer ${tokens[who]}`, "content-type": "multipart/form-data; boundary=b" }, payload: body });
+        return { status: answer.statusCode, body: answer.json() };
+      };
+      expect((await ask("person", "PUT", `${top}/files`, { path, content: "one" })).status).toBe(200);
+      expect((await ask("person", "PUT", `${top}/files`, { path, content: "two" })).status).toBe(200);
+      const [{ id }] = (await ask("person", "GET", `${top}/revisions?path=${path}`)).body.revisions;
+      const asks: [string, (who: Who) => Promise<{ status: number; body: any }>][] = [
+        ["write", (who) => ask(who, "PUT", `${top}/files`, { path, content: "three" })],
+        ["restore", (who) => ask(who, "POST", `${top}/revisions/restore`, { path, id })],
+        ["upload", upload],
+        ["move", (who) => ask(who, "POST", `${top}/move`, { from: path, to: "aside.yaml" })],
+        ["move its folder", (who) => ask(who, "POST", `${top}/move`, { from: folder, to: "aside" })],
+        ["delete", (who) => ask(who, "DELETE" as Method, `${top}/files?path=${path}`)],
+      ];
+      const before = content();
+      for (const [what, act] of asks) {
+        const { status, body } = await act("agent");
+        expect([status, body.error], what).toEqual([403, "operator"]);
+      }
+      expect(content()).toEqual(before);
+      for (const [what, act] of asks.filter(([name]) => !name.startsWith("move"))) expect((await act("person")).status, what).toBeLessThan(300);
+      // Gone, it is not the agent's to make again where the link leads; and it is a person's.
+      const make = (who: Who) => ask(who, "POST", `${top}/files`, { path, content: "made" });
+      expect((await make("agent")).status).toBe(403);
+      expect((await make("person")).status).toBeLessThan(300);
+      expect((await asks.find(([name]) => name === "move")![1]("person")).status).toBe(200);
+    });
   });
 
   it("goes with a series that the agent renames or sets aside, and is brought back by a person", async () => {
