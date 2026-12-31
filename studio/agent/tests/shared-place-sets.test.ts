@@ -715,18 +715,97 @@ describe("the last look before a request leaves", () => {
     expect([keys(), spent(ONE).map(([type]) => type), existsSync(note())]).toEqual([[], ["reserved", "released"], false]);
   });
 
-  it("is taken once more when the job is noted: held up just then, a call sends nothing and leaves no note", async () => {
-    // The hold is lost as the note takes its name.
-    const lost = () => { for (const one of readdirSync(join(root, ".locks"), { recursive: true })) { const lock = join(root, ".locks", String(one)); if (statSync(lock).isFile()) rmSync(lock); } };
-    const real = notes.notesOf;
-    const spy = vi.spyOn(notes, "notesOf").mockImplementation((at) => {
-      const writers = real(at);
-      return { ...writers, begin: async (...asked) => { const job = await writers.begin(...asked); lost(); return job; } };
+  describe("held up once its job is noted, a call has lost the set", () => {
+    const loseTheSet = () => { for (const one of readdirSync(join(root, ".locks"), { recursive: true })) { const lock = join(root, ".locks", String(one)); if (statSync(lock).isFile()) rmSync(lock); } };
+    /** Another process of the machine that asks. */
+    const process_ = (address: string, unit: typeof ONE, tool = LOCATION_SET_TOOL, signal?: AbortSignal) => promisify(execFile)(process.execPath, ["--import", "tsx", WORKER, root, address, tool, JSON.stringify({ ...unit, ...WHERE, ...(tool === LOCATION_SET_TOOL ? { pictures: PICTURES } : {}) })], { killSignal: "SIGKILL", timeout: 45_000, ...(signal ? { signal } : {}) });
+    /** Do `work` while a call is held up, just before or just after its note is written; what is asked of the set at the last moment was asked before. */
+    const heldUp = async (when: "before" | "after", work: () => Promise<unknown>, call: () => Promise<unknown>): Promise<Error> => {
+      const real = notes.notesOf;
+      const spy = vi.spyOn(notes, "notesOf").mockImplementation((at) => {
+        const writers = real(at);
+        return { ...writers, begin: async (job, request, before, look) => {
+          const during = async () => { spy.mockImplementation(real); loseTheSet(); await work(); };
+          if (when === "before") { look(); await during(); return writers.begin(job, request, before, () => undefined); }
+          const noted = await writers.begin(job, request, before, look);
+          await during();
+          return noted;
+        } };
+      });
+      try { return await failed(call()); } finally { spy.mockRestore(); }
+    };
+    const LOST = /the set was taken by another call.*Nothing was submitted by this one/;
+
+    it("and leaves the note where it is, with its money: the next asking goes on with it, once", async () => {
+      expect((await heldUp("after", async () => undefined, () => pose())).message).toMatch(LOST);
+      expect([keys(), spent(ONE), existsSync(note())]).toEqual([[], [["reserved", POSE]], true]);
+      await pose(ONE);
+      expect([fake.submitted("images2PosedRGBD").length, spent(ONE), existsSync(note())]).toEqual([1, [["reserved", POSE], ["settled", POSE]], false]);
     });
-    try {
-      await expect(pose()).rejects.toThrow(/another call came to be at work on .* Nothing was submitted/);
-    } finally { spy.mockRestore(); }
-    expect([keys(), spent(ONE).map(([type]) => type), existsSync(note())]).toEqual([[], ["reserved", "released"], false]);
+
+    it("to another process that took its note up and made the set: one job, paid once", async () => {
+      const { address, end } = await serve();
+      try {
+        expect((await heldUp("after", async () => expect(JSON.parse((await process_(address, ONE)).stdout)).toMatchObject({ made: true }), () => pose())).message).toMatch(LOST);
+      } finally { await end(); }
+      expect([fake.submitted("images2PosedRGBD").length, spent(ONE), existsSync(note())]).toEqual([1, [["reserved", POSE], ["settled", POSE]], false]);
+    }, 60_000);
+
+    it("to another process that took its note up and was cut off while it waited: the note is there until its job is collected, once", async () => {
+      const stop = new AbortController();
+      let waits!: () => void;
+      const waiting = new Promise<void>((resolve) => { waits = resolve; });
+      const { address, end } = await serve(async (url) => { if (/\/operations\//.test(url)) { waits(); await new Promise<void>((resolve) => stop.signal.addEventListener("abort", () => resolve(), { once: true })); } });
+      try {
+        const { message } = await heldUp("after", async () => {
+          const other = process_(address, ONE, LOCATION_SET_TOOL, stop.signal).catch(() => undefined);
+          await Promise.race([waiting, other]);
+          stop.abort();
+          await other;
+        }, () => pose());
+        expect(message).toMatch(LOST);
+      } finally { stop.abort(); await end(); }
+      expect([existsSync(note()), spent(ONE)]).toEqual([true, [["reserved", POSE]]]);
+      loseTheSet();
+      await expect(pose(TWO)).rejects.toThrow("that the episode jokes/sketches/one asked for");
+      await pose(ONE);
+      expect([fake.submitted("images2PosedRGBD").length, new Set(keys()).size, spent(ONE), spent(TWO), existsSync(note())]).toEqual([1, 1, [["reserved", POSE], ["settled", POSE]], [], false]);
+    }, 60_000);
+
+    it.each([["the episode that asks next is another", TWO], ["it is the same", ONE]])("to one that made the step without it: its note is let go by the next asking, and money for a job that never was is given back; %s", async (_name, next) => {
+      const { address, end } = await serve();
+      try {
+        expect((await heldUp("before", async () => expect(JSON.parse((await process_(address, TWO)).stdout)).toMatchObject({ made: true }), () => pose())).message).toMatch(LOST);
+      } finally { await end(); }
+      expect([fake.submitted("images2PosedRGBD").length, spent(ONE), existsSync(note())]).toEqual([1, [["reserved", POSE]], true]);
+      await expect(pose(next)).rejects.toThrow("already has its posed frames");
+      expect([fake.submitted("images2PosedRGBD").length, spent(ONE).map(([type]) => type), existsSync(note()), record().askedBy]).toEqual([1, ["reserved", "released"], false, TWO]);
+    }, 60_000);
+
+    it("to one that made the same step under the same name: whether its request ever left is not known, and its money stays spent", async () => {
+      await pose();
+      const { address, end } = await serve();
+      try {
+        await heldUp("before", async () => expect(JSON.parse((await process_(address, TWO, LOCATION_SPLAT_TOOL)).stdout)).toMatchObject({ made: true }), () => run(LOCATION_SPLAT_TOOL, ONE));
+      } finally { await end(); }
+      await expect(run(LOCATION_SPLAT_TOOL, TWO)).rejects.toThrow("already exists");
+      expect([fake.submitted("posedImages2Splats").length, spent(ONE).slice(2), existsSync(note())]).toEqual([1, [["reserved", DRAFT], ["settled", DRAFT]], false]);
+    }, 60_000);
+  });
+
+  it("a step made before is not a reason to let go of the job that makes it again", async () => {
+    await pose();
+    rmSync(join(channelDir(), "locations/kitchen/sets"), { recursive: true });
+    const cut = endsAt(isTask, "after");
+    const lost = pose(ONE).catch(() => undefined);
+    const first = root;
+    open(await cut.left);
+    await expect(run(LOCATION_SPLAT_TOOL, TWO)).rejects.toThrow("that the episode jokes/sketches/one asked for");
+    await pose(ONE);
+    expect([fake.submitted("images2PosedRGBD").length, spent(ONE).map(([type]) => type)]).toEqual([2, ["reserved", "settled", "reserved", "settled"]]);
+    process.env.AVG_LIBRARY_ROOT = first;
+    cut.let();
+    await lost;
   });
 
   it("the note of a job is taken away for that job alone", async () => {
@@ -801,6 +880,56 @@ describe("the money of a call that was cut off", () => {
     expect(isOpen()).toEqual([["reserved", DRAFT]]);
     expect(made.content[0]!.text).toMatch(/⚠️ .*set aside for this set .* is open on the ledger of jokes\/sketches\/one, .*stays counted/);
     await done();
+  });
+
+  it("is closed by a call that finds its note gone when it wakes, for the job it made", async () => {
+    const done = await splatLeft();
+    let woke = false;
+    between = { after: (path) => { if (/\/operations\//.test(path) && !woke) { woke = true; rmSync(note()); } } };
+    const made = await run(LOCATION_SPLAT_TOOL, ONE);
+    expect(made.content[0]!.text).not.toMatch(/⚠️ (the note|what)/);
+    expect(spent(ONE).slice(2)).toEqual([["reserved", DRAFT], ["settled", DRAFT]]);
+    await done();
+  });
+
+  it("noted, and cut off before the engine wrote so beside it, is one job and one payment", async () => {
+    // As a process that ends between the two leaves them: the note, and a record that does not know it.
+    const cut = endsAt(isTask, "before");
+    const lost = pose(ONE).catch(() => undefined);
+    const first = root;
+    open(await cut.left);
+    writeFileSync(kept(), JSON.stringify({ ...JSON.parse(readFileSync(kept(), "utf-8")), noted: [] }));
+    const left = readFileSync(kept(), "utf-8");
+    // Without the note, nothing was sent: it is given back.
+    const aside = readFileSync(note(), "utf-8");
+    rmSync(note());
+    budget(ONE, POSE / 1e6);
+    await pose(ONE);
+    expect(spent(ONE).map(([type]) => type)).toEqual(["reserved", "released", "reserved", "settled"]);
+    expect([left.includes("noted"), aside.length > 0]).toEqual([true, true]);
+    process.env.AVG_LIBRARY_ROOT = first;
+    cut.let();
+    await lost;
+  });
+
+  it("whose note is found is known from then on to have been noted", async () => {
+    const done = await splatLeft();
+    writeFileSync(kept(), JSON.stringify({ ...JSON.parse(readFileSync(kept(), "utf-8")), noted: [] }));
+    await expect(run(LOCATION_VIEWS_TOOL, ONE, { viewsId: "v", path: "orbit", count: 2 })).rejects.toThrow("asked for something else");
+    rmSync(note());
+    await run(LOCATION_VIEWS_TOOL, ONE, { viewsId: "v", path: "orbit", count: 2 });
+    expect(isOpen()).toEqual([["reserved", DRAFT]]);
+    await done();
+  });
+
+  it("is not reckoned by a record that cannot be read: it is refused, and not written over", async () => {
+    await pose();
+    for (const text of ["{", "null", "[]", JSON.stringify({ version: 2 }), JSON.stringify({ ...JSON.parse(readFileSync(kept(), "utf-8")), noted: "x" })]) {
+      writeFileSync(kept(), text);
+      expect((await failed(run(LOCATION_SPLAT_TOOL, ONE))).message, text).toMatch(/what is known here of the jobs of .* cannot be read .*nothing was asked for/);
+      expect([readFileSync(kept(), "utf-8"), spent(ONE).length, fake.submitted("posedImages2Splats").length]).toEqual([text, 2, 0]);
+      writeFileSync(kept(), JSON.stringify({ version: 1, mark: "m", noted: [], answered: [], ended: {}, made: {} }));
+    }
   });
 
   it("whose note was taken away on the disk stays set aside, and that is said", async () => {

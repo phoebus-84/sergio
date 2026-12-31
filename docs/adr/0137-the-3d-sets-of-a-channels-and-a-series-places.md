@@ -47,9 +47,11 @@ request and the answer.
    **It goes by its own mark alone**: written once the files are kept or the job has ended, and after its reservation is closed. Nothing the set's own files say ends it.
    One that could not be closed is said, and closed by the next asking of anyone.
    **Beside it is what this machine knows of the set's jobs** (`<set>.record.json`), which outlives each: on which reservations a job was noted, which names the provider
-   answered with a job, and how many jobs of a step ended with nothing made. **Money is given back by what is known, and never by what is missing**: a reservation is given back, by the next
+   answered with a job, how many jobs of a step ended with nothing made, and how many times it was made. **Money is given back by what is known, and never by what is missing**: a reservation is given back, by the next
    asking of its episode, when it was made on this machine (a mark made up here is in it) and no job was ever noted on it. Any other that is open for the set stays open, counts, and is said:
    the ledger may have come from another machine, or a note may have been taken away by hand, and whether a job runs for it is then not known.
+   **A call that finds it has lost the set once its job is noted is as one that ended there**: it sends nothing and leaves the note and the money, which another call of that episode may have taken up. The next
+   asking goes on with that job; or, if the step was made meanwhile without it, lets the note go, and gives its money back unless the provider ever answered that name with a job.
 8. **The episode that began a job stops it.** The note goes when the job has ended, and not when stopping was asked for; one that had finished stays to be
    collected. `giveUp` forgets one that can be neither collected nor stopped: its price stays on the ledger, and the step asked for again is a new payment.
    A job that ended with nothing made, stopped, failed or given up, is counted by the engine beside the note, and the count is in the name of the next: asked for again, the step is a new
@@ -79,11 +81,11 @@ request and the answer.
 - A place that is deleted and made again under the same id has the job that was noted for the first: it refuses other steps until that one is collected or given up.
 - What stays open on a ledger because no job is known for it here is closed by no tool: it counts against that episode's budget for good.
 - A series' own place and its channel's of the same id share one hold: while a call is at a set of the one, a call at the set of that name of the other is refused, and may ask again.
-- A process stopped after its last look at the set, in the moment before its request leaves, sends it when it wakes. Its job is noted by then: another episode is refused meanwhile, and
-  the same request gets the same job by its name. Only when that job was given up while it slept does it begin one that nobody collects.
+- A process stopped after its last look at the set, in the moment before its request leaves, sends it when it wakes. Its job is noted by then, with its money: another episode is refused
+  meanwhile, and the same request gets the same job by its name. Only when that job was given up while it slept does it begin one that nobody collects.
 - **Two machines that share a channel do not see each other's jobs.** Asked on both, a step is two jobs, and two episodes pay.
 - A name that the provider forgets within the 24 hours is a new job there, and the ledger has one.
 - A call held up for minutes holds the set for as long. Another set of the place is free meanwhile.
 - A channel shared before this has a `.gitignore` without `.place-jobs/`; its sets travel as the rest of the place does, and may be large.
 - Left open: the agent's tools take the episode that a call names, as every tool of theirs does, and are not held to one; what a step costs is still not told by
-  `pva_estimate_cost`, for a film or an episode; a set is not deleted by any tool; and no view of the application shows one yet.
+  `pva_estimate_cost`, for a film or an episode; a set is not deleted by any tool; money that stays open for a job that is not known here has no way out yet, which is a person's to be given; and no view of the application shows one yet.

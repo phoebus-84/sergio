@@ -69,6 +69,8 @@ export interface PlaceJob {
   key: string;
   requestSha256: string;
   startedAt: string;
+  /** How many times the step had been made here when the call that noted it looked: made since, it was made without this job. */
+  madeBefore: number;
   /** Null until the provider said it has the job. */
   operationId: string | null;
   /** Written when nothing is waited for any more: its files are kept, or it ended without any. `spent`: whether its money stays spent. */
@@ -121,7 +123,7 @@ export async function placeJob(at: PlaceSetAt): Promise<PlaceJob | null> {
     throw new Error(`the note of the job of ${nameOf(at)} (${said}, in ${ownerLabel(at.owner)}) cannot be read, so whether a job is under way is not known: nothing was asked for. A person looks at the provider's own list of jobs first. Once the note is taken away, on the disk, what was set aside for the job stays counted on the ledger of the episode that asked for it, and its step may be paid a second time (${error instanceof Error ? error.message : String(error)})`);
   }
   const { by, price } = isObject(job) ? job : ({} as PlaceJob);
-  const whole = isObject(job) && job.version === 1 && [job.step, job.task, job.asked, job.reserveId, job.purpose, job.key, job.requestSha256, job.startedAt].every(isText) && isObject(price)
+  const whole = isObject(job) && job.version === 1 && [job.step, job.task, job.asked, job.reserveId, job.purpose, job.key, job.requestSha256, job.startedAt].every(isText) && isObject(price) && Number.isSafeInteger(job.madeBefore)
     && isObject(by) && [by.channel, by.series, by.episode].every(isText) && (job.operationId === null || isText(job.operationId))
     && (job.over === null || (isObject(job.over) && typeof job.over.spent === "boolean"));
   if (!whole) throw new Error(`the note of the job of ${nameOf(at)} (${said}, in ${ownerLabel(at.owner)}) is not one this version of Sergio reads: nothing was asked for`);
@@ -172,11 +174,12 @@ export function notesOf(at: PlaceSetAt): {
         const there = noteNow(at);
         if (before ? !there || !isSame(before, there) : there) throw new Error(`another job was noted for this set meanwhile (${nameOf(at)}). Nothing was submitted: ask again to be told whose it is`);
         look();
-        // First that a job was noted on this reservation: should the note go by another hand, its money is not taken for unused.
-        know(at, (known) => { if (!known.noted.includes(job.reserveId)) known.noted.push(job.reserveId); });
-        // Then the request: a note is of one that is there.
+        // The request first: a note is of one that is there.
         putFile(requestAt(at), text, OWN);
         putFile(noteAt(at), `${JSON.stringify(noted, null, 2)}\n`, { fresh: !before, ...OWN });
+        // Then that a job was noted on this reservation: should the note go by another hand, its money is not taken for unused. A call that finds a note says so too,
+        // before it asks for anything: a process that ended between the two sent nothing.
+        noteKnown(at, job.reserveId);
       });
       return noted;
     },
@@ -218,8 +221,9 @@ interface SetKnown {
   noted: string[];
   /** The names the provider answered with a job. */
   answered: string[];
-  /** How many jobs of each step ended with nothing made. */
+  /** How many jobs of each step ended with nothing made, and how many times each was made. */
   ended: Record<string, number>;
+  made: Record<string, number>;
 }
 
 /** It as it is now, read at once with what is then done; null when this machine knows nothing. Throws for one that is not read. */
@@ -232,7 +236,7 @@ function knownNow(at: PlaceSetAt): SetKnown | null {
     if (there.isFile() && there.size <= LONGEST_REQUEST) doc = JSON.parse(readFileSync(file, "utf-8")) as SetKnown;
   } catch { /* said below */ }
   const areTexts = (list: unknown): boolean => Array.isArray(list) && list.every(isText);
-  if (!isObject(doc) || doc.version !== 1 || !isText(doc.mark) || !areTexts(doc.noted) || !areTexts(doc.answered) || !isObject(doc.ended) || !Object.values(doc.ended).every(Number.isSafeInteger)) {
+  if (!isObject(doc) || doc.version !== 1 || !isText(doc.mark) || !areTexts(doc.noted) || !areTexts(doc.answered) || ![doc.ended, doc.made].every((counts) => isObject(counts) && Object.values(counts).every(Number.isSafeInteger))) {
     throw new Error(`what is known here of the jobs of ${nameOf(at)} cannot be read (${relative(at.levelDir, file).split(sep).join("/")}): nothing was asked for. Once that file is taken away, on the disk, what earlier calls set aside for the set stays counted, and a step whose job ended may be answered with that job, and be paid again`);
   }
   return doc;
@@ -240,10 +244,31 @@ function knownNow(at: PlaceSetAt): SetKnown | null {
 
 /** Change what is known, from the doors: made when nothing is. */
 function know(at: PlaceSetAt, change: (known: SetKnown) => void): SetKnown {
-  const known = knownNow(at) ?? { version: 1, mark: randomUUID(), noted: [], answered: [], ended: {} };
+  const known = knownNow(at) ?? { version: 1, mark: randomUUID(), noted: [], answered: [], ended: {}, made: {} };
   change(known);
   putFile(knownAt(at), `${JSON.stringify(known, null, 2)}\n`, OWN);
   return known;
+}
+
+function noteKnown(at: PlaceSetAt, reserveId: string): void {
+  if (!knownNow(at)?.noted.includes(reserveId)) know(at, ({ noted }) => void noted.push(reserveId));
+}
+/** What a call that finds a job noted says before it does anything: that it was. */
+export const knowNoted = (at: PlaceSetAt, job: PlaceJob): Promise<void> => atTheDoors(at.libraryRoot, () => noteKnown(at, job.reserveId));
+
+/** A step was made, and its files are kept. */
+export const countMade = (at: PlaceSetAt, step: string): Promise<void> =>
+  atTheDoors(at.libraryRoot, () => void know(at, ({ made }) => { made[step] = (made[step] ?? 0) + 1; }));
+
+/**
+ * Whether a noted job was passed by: the step was made here since the call that
+ * noted it looked, and by another job, since this one's provider never said that it had it.
+ * Such a call had lost the set, and left its note. `spent`: whether its money stays spent: unless the provider never
+ * answered its name with a job, whether its request ever left is not known.
+ */
+export function passedBy(at: PlaceSetAt, job: PlaceJob): { spent: boolean } | null {
+  const known = knownNow(at);
+  return job.operationId === null && known && (known.made[job.step] ?? 0) > job.madeBefore ? { spent: known.answered.includes(job.key) } : null;
 }
 
 /** One more job of a step ended with nothing made. */
@@ -255,9 +280,9 @@ export const knowAnswered = (at: PlaceSetAt, key: string): Promise<void> =>
   atTheDoors(at.libraryRoot, () => void know(at, ({ answered }) => { if (!answered.includes(key)) answered.push(key); }));
 
 /** What a new job of a set stands on: how many of its step ended, whether the provider had one by a name, and what its reservation is told by. */
-export async function knownOf(at: PlaceSetAt, step: string): Promise<{ ended: number; hadAnswered: (key: string) => boolean; detail: Record<string, unknown> }> {
+export async function knownOf(at: PlaceSetAt, step: string): Promise<{ ended: number; made: number; hadAnswered: (key: string) => boolean; detail: Record<string, unknown> }> {
   const known = await atTheDoors(at.libraryRoot, () => knownNow(at) ?? know(at, () => undefined));
-  return { ended: known.ended[step] ?? 0, hadAnswered: (key) => known.answered.includes(key), detail: { placeSet: idOf(at), mark: known.mark } };
+  return { ended: known.ended[step] ?? 0, made: known.made[step] ?? 0, hadAnswered: (key) => known.answered.includes(key), detail: { placeSet: idOf(at), mark: known.mark } };
 }
 
 /**

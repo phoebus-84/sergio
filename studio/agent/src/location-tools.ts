@@ -80,7 +80,7 @@ import { needsFfmpeg } from "./media-programs.js";
 import { budgetToBeRead, paidCall, settleLeftOpen } from "./spend.js";
 import { guardPath, readCheckedFile, writePlaceSync } from "./trust-guards.js";
 import { arrived, withStagingTaken } from "./paid-work.js";
-import { countEnded, dropPlaceJob, heldBelow, idOf, knowAnswered, knownOf, labelOf, letGo, nameOf, notesOf, placeJob, releaseUnsent, requestOf, whoseJob, type AskingEpisode, type PlaceJob, type PlaceSetAt } from "./place-jobs.js";
+import { countEnded, countMade, dropPlaceJob, heldBelow, idOf, knowAnswered, knowNoted, knownOf, labelOf, letGo, nameOf, notesOf, passedBy, placeJob, releaseUnsent, requestOf, whoseJob, type AskingEpisode, type PlaceJob, type PlaceSetAt } from "./place-jobs.js";
 import { runBy } from "./run-context.js";
 import { keptElsewhere, putInUnit, withStaging, type Output } from "./unit-writes.js";
 import { modelFor, type Chosen } from "./model-choice.js";
@@ -649,7 +649,11 @@ async function sharedStep(ctx: StepContext, step: Step, at: PlaceSetAt): Promise
     if (e instanceof Error && ctx.left) e.message += `. ⚠️ ${ctx.left}`;
     return e;
   };
-  const collected = () => end(true);
+  /** Its files are kept: that is written first, so that the note of a call which lost the set meanwhile is known for what it is. */
+  const collected = async (spent = true): Promise<void> => {
+    await countMade(at, step.step);
+    await end(spent);
+  };
 
   if (found && (found.step !== step.step || found.asked !== asked)) {
     throw new Error(
@@ -684,7 +688,7 @@ async function sharedStep(ctx: StepContext, step: Step, at: PlaceSetAt): Promise
       const run = found.operationId
         ? await ctx.client().resume(found.task, found.operationId, wait)
         : await ctx.client().run(found.task, request, { ...wait, idempotencyKey: found.key, onSubmitted: ({ id }) => taken(id) });
-      return { run, request, resumed: true, collected };
+      return { run, request, resumed: true, collected: () => collected() };
     } catch (e) {
       if (!over(e)) throw kept(saidOf(e, step, true));
       await countEnded(at, step.step);
@@ -699,6 +703,8 @@ async function sharedStep(ctx: StepContext, step: Step, at: PlaceSetAt): Promise
   let accepted = false;
   /** Set when the job is over with nothing made: whether its money stays spent. Its note goes once the ledger says so. */
   let spent: boolean | null = null;
+  /** Set when the call lost the set once its job was noted: nothing more is done with either. */
+  let isLeft = false;
   try {
     // What is made is put in the folder of the channel or the series: that something can be is proven before anything is paid, as it is of the episode.
     const run = await withStagingTaken([place.levelDir], () => paidCall<TaskRun>(
@@ -717,7 +723,7 @@ async function sharedStep(ctx: StepContext, step: Step, at: PlaceSetAt): Promise
           const asking = {
             version: 1 as const, step: step.step, task: step.task, asked, by: place.payer, reserveId: spend.reserveId, purpose: step.purpose, price: step.price,
             key: found?.key ?? `sergio-${sha256(`${idOf(at)}/${step.step}/${asked}/${known.ended}/${sha256(JSON.stringify(request))}`).slice(0, 40)}`,
-            startedAt: found?.startedAt ?? new Date().toISOString(), operationId: null, over: null,
+            startedAt: found?.startedAt ?? new Date().toISOString(), madeBefore: known.made, operationId: null, over: null,
           };
           // Uploads take a while, and a process may be stopped for longer: whether the set is this call's still, and has not what is asked for, is looked at again.
           if (!(await ctx.stillHeld())) throw new Error(`another call came to be at work on ${nameOf(at)} while this one was held up. Nothing was submitted: look at the set again`);
@@ -725,11 +731,16 @@ async function sharedStep(ctx: StepContext, step: Step, at: PlaceSetAt): Promise
             const record = found ? null : readRecord(place);
             if (record && step.isMade(record)) throw new Error(`${nameOf(at)} was given what this step makes while this call was held up. Nothing was submitted`);
           });
-          // The last moment nothing has been sent. A process stopped as the note took its name may have lost the set meanwhile: asked once more.
-          const isLost = !(await ctx.stillHeld());
-          if (isLost || ctx.signal?.aborted) {
+          // The last moment nothing has been sent. A process stopped as the note took its name may have lost the set meanwhile, and then another may have taken the note up,
+          // and be waiting for its job: this one is as a call that ended there. It leaves the note and the money as they are, for the next asking.
+          if (!(await ctx.stillHeld())) {
+            isLeft = true;
+            spend.keepOpen();
+            throw new Error(`the set was taken by another call while this one was held up: ${nameOf(at)}. Nothing was submitted by this one. If the job it noted is there still, the next asking of ${labelOf(place.payer)} goes on with it`);
+          }
+          if (ctx.signal?.aborted) {
             if (!found) await dropPlaceJob(at, job);
-            throw new Error(isLost ? `another call came to be at work on ${nameOf(at)} while this one was held up. Nothing was submitted: look at the set again` : "interrupted before anything was sent to Atlas: nothing was submitted or spent");
+            throw new Error("interrupted before anything was sent to Atlas: nothing was submitted or spent");
           }
           ctx.retried.is = false;
           isSent = true;
@@ -763,9 +774,10 @@ async function sharedStep(ctx: StepContext, step: Step, at: PlaceSetAt): Promise
         }
       },
     ));
-    return { run, request, resumed: false, collected };
+    return { run, request, resumed: false, collected: () => collected() };
   } catch (e) {
-    if (e instanceof MadeBefore) return { run: e.run, request, resumed: true, isPaidBefore: true, collected: () => end(false) };
+    if (e instanceof MadeBefore) return { run: e.run, request, resumed: true, isPaidBefore: true, collected: () => collected(false) };
+    if (isLeft) throw e;
     if (spent !== null) await end(spent);
     const said = saidOf(e, step, accepted);
     throw said === e && spent === null && await placeJob(at).catch(() => null) ? kept(e) : alsoLeft(said);
@@ -785,8 +797,11 @@ async function begin(place: SetPlace, say: (text: string) => void): Promise<Plac
   const open = await releaseUnsent(at, place.payer, job);
   if (open) say(`⚠️ ${open}`);
   if (!job) return null;
-  if (job.over) {
-    const left = await letGo(at, place.payer, { ...job, over: job.over });
+  await knowNoted(at, job);
+  const over = job.over ?? passedBy(at, job);
+  if (over) {
+    if (!job.over) say(`⚠️ the job ${job.step} that a call of ${labelOf(job.by)} noted was passed by, the step was made without it: what was set aside for it ${over.spent ? "stays counted as spent, since whether it was sent is not known" : "is given back"}`);
+    const left = await letGo(at, place.payer, { ...job, over });
     if (left) throw new Error(`the last job of ${nameOf(at)} (${job.step}) is over, and ${left}. Nothing was submitted or reserved`);
     return null;
   }
