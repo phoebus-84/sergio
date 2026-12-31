@@ -225,6 +225,16 @@ not an episode of a series — is a **film**, made with the film tools:
   `pva_cut_effects`, `pva_render_cut` — a unit's cut made, edited, checked, looked at
   and rendered; a render cascades to whatever under it is out of date.
 
+A **place** that episodes go back to — a kitchen, a harbour — belongs to a channel or a
+series, and a series' own is seen in place of its channel's of the same id, whole:
+
+- `pva_places` — the places a channel or a series sees, and one in full: its text and its
+  pictures. Read it before writing or drawing in the place.
+- `pva_create_place`, `pva_update_place` — made once, changed for every episode that uses it.
+- `pva_use_places` — which places an episode uses, all of them: say it once they are known.
+
+A film's places are its `locations/<name>.md` and `pva_location_sets`.
+
 A **character** — a host, a puppet, a pixel figure, a voice, a dot — belongs to a
 channel, a series or a film, not to an episode, and is the same next week:
 

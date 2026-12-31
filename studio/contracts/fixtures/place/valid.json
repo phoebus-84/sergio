@@ -1,0 +1,29 @@
+[
+  {
+    "apiVersion": "studio.video/v1alpha1",
+    "kind": "Place",
+    "id": "harbour",
+    "name": "The harbour"
+  },
+  {
+    "apiVersion": "studio.video/v1alpha1",
+    "kind": "Place",
+    "id": "harbour",
+    "name": "The harbour",
+    "text": "A small quay.\n\nThe lamp is always lit.",
+    "pictures": [
+      {
+        "path": "pictures/quay.png",
+        "note": "from the water"
+      },
+      {
+        "path": "pictures/è l'ora/a..b.jpg"
+      }
+    ],
+    "tags": [
+      "outside",
+      "night"
+    ],
+    "createdAt": "2026-12-31T10:00:00.000Z"
+  }
+]

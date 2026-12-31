@@ -184,7 +184,7 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
 
   app.put<{ Params: EpisodeParams }>(`${SERIES}/episodes/:episode/manifest`, {
     schema: {
-      description: "Change what an episode is called or what it is about, part by part and in every file that says so, or how it is meant to be made: EpisodeManifestChange in series-answers.schema.json, { set: { title?, description?, approach? }, expectedHash? }. `approach` is merged part by part, and inside its picture and sound field by field, as a film's scene's is: null takes a part back, and it is its series' again. With expectedHash, only when the record is still in the state read, else 409 revision-conflict and nothing written. Journaled as manifest-changed; as a film's manifest, its earlier content is not kept.",
+      description: "Change what an episode is called or what it is about, part by part and in every file that says so, or how it is meant to be made: EpisodeManifestChange in series-answers.schema.json, { set: { title?, description?, approach?, places? }, expectedHash? }. `approach` is merged part by part, and inside its picture and sound field by field, as a film's scene's is: null takes a part back, and it is its series' again. `places` are those the episode uses, all of them, by the ids its series sees them by; null for none. With expectedHash, only when the record is still in the state read, else 409 revision-conflict and nothing written. Journaled as manifest-changed; as a film's manifest, its earlier content is not kept.",
       tags: ["library"],
     } as never,
   }, async (request, reply) => {
@@ -198,7 +198,7 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
         return refuse(reply, 400, "bad-input", `the change's body is not one it takes: ${inWords(few.problems, few.left)}`, { problems: few.problems, ...(few.left > 0 ? { problemsLeft: few.left } : {}) });
       }
       const { set = {}, expectedHash } = body as EpisodeManifestChange;
-      const trimmed = Object.fromEntries(Object.entries(set).map(([key, value]) => [key, key === "approach" ? value : (value as string).trim()])) as typeof set;
+      const trimmed = Object.fromEntries(Object.entries(set).map(([key, value]) => [key, key === "approach" || key === "places" ? value : (value as string).trim()])) as typeof set;
       if (trimmed.title === "") return refuse(reply, 400, "bad-input", "The episode's title must not be empty", { field: "title" });
       const { answer, keys, written } = await changeEpisodeManifest(root, ref, trimmed, { expectedHash });
       if (keys.length > 0) {

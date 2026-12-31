@@ -600,6 +600,19 @@
       "set": {
         "approach": null
       }
+    },
+    {
+      "set": {
+        "places": [
+          "harbour",
+          "cellar"
+        ]
+      }
+    },
+    {
+      "set": {
+        "places": null
+      }
     }
   ],
   "SeriesManifestChange": [

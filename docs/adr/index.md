@@ -135,6 +135,7 @@ record describes code that has since changed.
 | [0130](./0130-what-of-a-channel-travels) | What of a channel travels, and what stays on each machine | Proposed; accepted when the change that implements it is merged. |
 | [0131](./0131-an-episodes-cut-is-laid-from-its-sections-and-its-sounds) | An episode's cut is laid from its sections and its sounds | Proposed; accepted when the change that implements it is merged. |
 | [0132](./0132-what-the-gateway-writes-and-answers-is-held-where-it-leaves) | What the gateway writes and answers is held where it leaves | Proposed; accepted when the change that implements it is merged. |
+| [0133](./0133-a-channel-and-a-series-have-places-of-their-own) | A channel and a series have places of their own | Proposed; accepted when the change that implements it is merged. |
 | [0135](./0135-what-an-earlier-review-holds-where-nobody-is-asked-now) | What an earlier review holds, where nobody is asked now | Proposed; accepted when the change that implements it is merged. |
 | [0136](./0136-who-may-change-who-decides) | Who may change who decides | Proposed; accepted when the change that implements it is merged. |
 

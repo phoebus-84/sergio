@@ -75,6 +75,18 @@ export declare const isThreadPlace: (parts: readonly string[], isFilm: boolean) 
 export declare const isCastName: (name: string) => boolean;
 /** Whether a path, by its names from the library's folder, is where a production's cast is read: of a series, of a film or of one of its scenes. */
 export declare const isCastPlace: (parts: readonly string[], isFilm: boolean) => boolean;
+/** Whether a name is that of a place's record, `location.yaml`, however it is spelled. */
+export declare const isPlaceName: (name: string) => boolean;
+/** Whether a path, by its names from the library's folder, is where the record of a place is read: of a channel or of a series. */
+export declare const isPlaceRecord: (parts: readonly string[], isFilm: boolean) => boolean;
+/** What of a level's files is not the agent's to write as any file. */
+export type PersonsRecord = "cut-record" | "reference-picture" | "review-thread" | "cast" | "location";
+/** Whether a file of this name may be one of them, wherever it is. */
+export declare const isPersonsName: (name: string) => boolean;
+/** Which of them a path is the place of, by its names from the library's folder; `level`, how many of these are the folder of the level it is of. */
+export declare function personsRecordAt(parts: readonly string[], isFilm: boolean): { record: PersonsRecord; level: number } | null;
+/** The same of a path that is one's place, or goes through it. */
+export declare function personsRecordOn(parts: readonly string[], isFilm: boolean): { record: PersonsRecord; level: number } | null;
 /** Those that are a folder of a level, with all it holds, by their place in it. */
 export declare const RECORD_FOLDERS: readonly (readonly [EngineRecord, string])[];
 /** The records that are one file of a unit, by their place in it. */

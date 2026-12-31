@@ -110,6 +110,8 @@ export type { ModelList, ModelProfile, ModelQuery } from "@studio/contracts/bind
 export type { ArchiveList, PreviewErrorCode, PreviewReason } from "@studio/contracts/bindings/ts/archives.ts";
 // The characters a level sees, a cast and a film's places (ADR-0120), generated from character-answers.schema.json.
 export type { CastRead, CastRoleChange, CastRoleChanged, CastRoleRemoval, CharacterList, PlaceList } from "@studio/contracts/bindings/ts/character-answers.ts";
+// The places of a channel and of a series (ADR-0133), generated from place-answers.schema.json.
+export type { LevelPlaces, PlaceChange, PlaceChanged, PlaceCreation } from "@studio/contracts/bindings/ts/place-answers.ts";
 // What a level's research holds (ADR-0095), generated from research.schema.json.
 export type { ResearchReferences, ResearchSources } from "@studio/contracts/bindings/ts/research.ts";
 export type { Origin } from "@studio/contracts/bindings/ts/journal-event.ts";
