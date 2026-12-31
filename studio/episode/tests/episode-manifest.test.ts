@@ -56,6 +56,26 @@ describe("an episode's record", () => {
     expect(keys).toEqual([]);
   });
 
+  it("says which places it uses, in episode.json alone, and stays as it was when they are no list of ids", async () => {
+    const { root, dir } = library();
+    const files = () => ["episode.json", "episode.yaml", join(".workspace", "metadata.json")].map((name) => readFileSync(join(dir, name), "utf-8"));
+    const [, ...others] = files();
+    const { answer, keys } = await changeEpisodeManifest(root, REF, { places: ["quay", "cellar"] });
+    expect([answer.manifest?.places, keys]).toEqual([["quay", "cellar"], ["places"]]);
+    expect(files().slice(1)).toEqual(others);
+    expect(await changeEpisodeManifest(root, REF, { places: ["quay", "cellar"] })).toMatchObject({ keys: [], written: false });
+    // Another change leaves them.
+    expect((await changeEpisodeManifest(root, REF, { title: "Neap" })).answer.manifest?.places).toEqual(["quay", "cellar"]);
+    expect((await changeEpisodeManifest(root, REF, { title: "Spring", places: ["quay"] })).keys).toEqual(["places", "title"]);
+    const before = files();
+    for (const places of [["Quay"], ["quay", "quay"], ["harbour/quay"]]) await expect(changeEpisodeManifest(root, REF, { places })).rejects.toMatchObject({ code: "bad-manifest" });
+    expect(files()).toEqual(before);
+    for (const none of [null, []]) {
+      await changeEpisodeManifest(root, REF, { places: ["quay"] });
+      expect((await changeEpisodeManifest(root, REF, { places: none })).answer.manifest).not.toHaveProperty("places");
+    }
+  });
+
   for (const nth of [1, 2, 3]) {
     it(`is left as it was when the rename of file ${nth} of 3 fails`, async () => {
       const { root, dir } = library();
