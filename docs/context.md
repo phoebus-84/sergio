@@ -176,6 +176,10 @@ _Avoid_: Tool name, provider, model endpoint
 A record of who someone or something in a production is, apart from how it appears: its identity, backstory and way of playing, its voice. Owned by a channel, a series or a film; valid with no form at all.
 _Avoid_: Avatar, model, rig, asset
 
+**Place**:
+Where something in a production happens, kept to be gone back to: a film's, a text and its 3D sets in the film's `locations/`; or a channel's or a series', a record with its name, text and pictures that its episodes name by id. A series' own is seen in place of its channel's of the same id.
+_Avoid_: Location set (what is built of one), scene, background
+
 **Form**:
 One way a character appears — a rig, a puppet, sprites, a drawing made by code, pictures, a photograph, a dot, a sound, a voice alone — with the list of what it can do. A character may have several.
 _Avoid_: Skin, variant, version
