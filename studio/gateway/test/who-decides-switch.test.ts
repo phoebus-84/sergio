@@ -107,12 +107,10 @@ describe("a shot changed to film-shot-auto through PUT …/control", () => {
     expect(await waiting()).toEqual([]);
   });
 
-  it("changes nothing for a shot that runs film-shot, whatever pipeline a run names", async () => {
+  it("changes nothing for a shot that runs film-shot, whatever pipeline a person's run names", async () => {
     const { ask, stage, waiting } = await shot();
-    for (const principal of ["agent", "operator"] as const) {
-      const { report } = await ask("POST", `${SHOT}/execute`, { pipeline: "film-shot-auto" }, principal);
-      expect(JSON.stringify(report)).toContain("is awaiting review");
-    }
+    const { report } = await ask("POST", `${SHOT}/execute`, { pipeline: "film-shot-auto" }, "operator");
+    expect(JSON.stringify(report)).toContain("is awaiting review");
     expect(await stage("cut")).toMatchObject({ state: "blocked", stateReasonCode: "review" });
     expect(await waiting()).toEqual(["media"]);
   });

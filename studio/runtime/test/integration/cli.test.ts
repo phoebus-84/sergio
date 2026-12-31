@@ -742,7 +742,8 @@ describe("vpr run / vpr complete", () => {
     });
 
     it("reports an unresolvable pipeline as a runtime failure", async () => {
-      const { root } = await episodeFixture();
+      const { root, dir } = await episodeFixture();
+      await writeFile(path.join(dir, "pipeline.yaml"), "pipeline: no-such-pipeline\n");
 
       const result = vpr([
         "run", "childrens/fairy-tales/ep", "--pipeline", "no-such-pipeline", "--library", root, "--json",
@@ -861,6 +862,7 @@ describe("vpr run / vpr complete", () => {
       // tell every script that a successful stage had failed.
       const { root, dir } = await episodeFixture();
       await writeReviewedPipeline(root);
+      await writeFile(path.join(dir, "pipeline.yaml"), "pipeline: reviewed-single\n");
       const claimed = vpr([
         "run", "childrens/fairy-tales/ep", "--pipeline", "reviewed-single", "--library", root, "--json",
       ]);
@@ -967,8 +969,9 @@ describe("vpr run / vpr complete", () => {
     });
 
     it("--dry-run predicts awaiting_review for a stage that declares one", async () => {
-      const { root } = await episodeFixture();
+      const { root, dir } = await episodeFixture();
       await writeReviewedPipeline(root);
+      await writeFile(path.join(dir, "pipeline.yaml"), "pipeline: reviewed-single\n");
       vpr(["run", "childrens/fairy-tales/ep", "--pipeline", "reviewed-single", "--library", root, "--json"]);
 
       const result = vpr([
@@ -1445,5 +1448,37 @@ describe("vpr budget (avg-91o)", () => {
 
     const again = vpr(["budget", EP, "release", reserveId, "--library", root, "--json"], operator);
     expect(again.json().error).toMatch(/already settled or released/);
+  });
+});
+
+// ── A pipeline named for one command (ADR-0136) ─────────────────────────────
+
+describe("vpr with --pipeline", () => {
+  const roots: string[] = [];
+  afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))); });
+
+  it("does nothing for the agent by one that asks a person less than the unit's own, reads by any, and is a person's to say", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "vpr-named-"));
+    roots.push(root);
+    await mkdir(path.join(root, "f", "scenes", "s", "shots", "a"), { recursive: true });
+    await writeFile(path.join(root, "f", "film.yaml"), "title: F\n");
+    const key = path.join(root, "operator-key");
+    await writeFile(key, `${"k".repeat(64)}\n`, { mode: 0o600 });
+    const vpr = (by: "agent" | "person", command: string, ...more: string[]) => {
+      const { stdout, stderr, status } = spawnSync("node", [cliPath, command, "f/s/a", ...more, "--library", root, "--json"], {
+        encoding: "utf-8", env: { ...process.env, AVG_OPERATOR_KEY_FILE: key, AVG_HEADLESS: by === "agent" ? "1" : "" },
+      });
+      return { status, said: `${stdout}${stderr}` };
+    };
+    for (const command of [["run"], ["complete", "plan", "--outputs", "x.md"], ["approve", "media"], ["select", "media", "1"], ["retry", "media", "--after-attempt", "1", "--note", "again"], ["rerun", "--mode", "full-rebuild"]]) {
+      const [name, ...rest] = command as [string, ...string[]];
+      const { status, said } = vpr("agent", name, ...rest, "--pipeline", "film-shot-auto");
+      expect(said, name).toMatch(/f\/s\/a runs \\?"film-shot\\?", and \\?"film-shot-auto\\?" is not shown to ask a person as much/);
+      expect(status, name).not.toBe(0);
+    }
+    expect(vpr("agent", "status", "--pipeline", "film-shot-auto").said).toContain("media");
+    expect(vpr("agent", "run", "--pipeline", "film-shot-directed").said).not.toMatch(/is not shown to ask/);
+    const person = vpr("person", "run", "plan", "--pipeline", "film-shot-auto");
+    expect(person.said).toMatch(/claimed/i);
   });
 });

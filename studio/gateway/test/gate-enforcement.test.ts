@@ -501,7 +501,8 @@ describe("the run summary", () => {
   });
 
   it("does not report completion when the pipeline never resolved", async () => {
-    const { root } = await episode();
+    const { root, dir } = await episode();
+    await writeFile(join(dir, "pipeline.yaml"), "pipeline: no-such-pipeline\n");
 
     // The service could not even select a stage — no pipeline, no stages, just
     // an error. Before `sawCompletion` this fell through the same empty-results
