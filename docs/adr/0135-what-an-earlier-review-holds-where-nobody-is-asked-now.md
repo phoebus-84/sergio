@@ -22,19 +22,24 @@ read `completed`, the next one was `blocked`, and only going back to the pipelin
 ## Decision
 
 **Where the pipeline a unit runs now declares no review of a stage, an approval given earlier and a
-request nobody answered hold nothing. A rejection holds until the stage stands on work completed after
-it.**
+request nobody answered hold nothing. A rejection holds until the stage stands on other work than what was
+rejected, completed after it.**
 
 - **The stage is `completed`, and what needs it goes on.** The status does not say it waits for a
   review. A decision on it is refused as before: it declares no review.
 - **Why a rejection holds.** Somebody looked at that work and said no. Changing who is asked from now on
   says nothing of that work, and must not turn a no into a yes. What answers it is other work: the stage
-  is run again and completed, and then nobody is asked.
+  is run again, gives something else, and then nobody is asked.
+- **A no is to the files it was made on.** A rejection records each by its path and its hash. A stage run
+  again that has all of them still, the same to the byte, is held as before, whatever was put beside them;
+  so is one that comes back to them later. Where a rejection names no files, or the take kept none to
+  compare, run again and completed after it is enough.
 - **What does not end a rejection**: a request for a review; a claim taken and given back, or that failed;
   an approval that is not proven to be a person's of this unit, where the rejection was a person's; an
   earlier approval written again. A person's approval signed after the rejection ends it, as it did.
 - **It is told by the take the stage stands on.** A new attempt kept beside a take that a person holds
-  does not end it until the new one is chosen, and choosing the rejected take again puts it back.
+  does not end it until the new one is chosen, by a person, and choosing the rejected take again puts it
+  back.
 - **The status says it.** The stage is `completed`, with `stateReasonCode: review` and a sentence that
   gives the note and what frees it; the stages after it are `blocked` with the same.
 - **Going back to a pipeline that asks is as it was.** An approval of the same output, under the same
@@ -42,8 +47,8 @@ it.**
 - **A stage that declares a review is judged as before**: a change of its definition, its gates
   included, still invalidates an approval.
 - **Only the unit's own pipeline has this reading**: the one the library declares for the unit, or its
-  level's default. A stage judged by any other pipeline a caller names, or while the declaration cannot
-  be read, is held by every review on record, as before.
+  level's default. A stage judged by any other pipeline a caller names is held by every review on record,
+  as before.
 - **Nothing is written.** No receipt, journal line or request is changed, added or removed: the rule is
   in how they are read.
 - **One function**, `standingRejection` (`studio/runtime/src/execution/unasked-review.ts`), asked by the
@@ -52,10 +57,17 @@ it.**
 
 ## Limits
 
+- A stage that always gives the same files stays held until what it is made from changes, or a person
+  decides on it under a pipeline that asks.
+- Going back to a pipeline that asks, an approval is of the files it names, as it always was. A stage run
+  again meanwhile, with those files unchanged and another beside them, reads as approved, and nobody is asked
+  about the other.
+- A person's own choice of an earlier take does not end the rejection of a later one, also when they had
+  approved the earlier one: the stage does not stand on work completed after the no.
 - A person who rejected a stage and changes their mind after the switch cannot approve it: it declares no
-  review. They have it run again, or go back to the pipeline that asks, approve, and switch again.
+  review. They have it done again, or go back to the pipeline that asks, approve, and switch again.
 - Where a person rejected a stage whose review the agent may give too, and the agent approved it after,
-  the change makes the rejection hold again until the stage is run again: only a person's approval
+  the change makes the rejection hold again until the stage gives something else: only a person's approval
   answers a person's rejection here.
 - A spec a person sent back is held by ADR-0107 whatever the pipeline asks, and running it again does not
   free it. Stages that follow an episode's files are completed by the files, and nothing here changes them.

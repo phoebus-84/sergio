@@ -2,11 +2,13 @@
 // what a guided pipeline left in the journal, read by the automatic one the
 // unit runs now, and by the guided one when it goes back.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
+import type { GateReview } from "@studio/contracts/src/gate-review.mjs";
+import { signReceipt } from "@studio/contracts/src/receipt.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
 import { ExecutionService } from "../../../src/execution/service.js";
 import { JournalReviewGate } from "../../../src/execution/journal-review-gate.js";
@@ -56,7 +58,7 @@ const OWN = (id: string, review: string) => `pipeline:
     - { id: picture, name: Picture, type: editorial, outputs: [{ contract: picture.md, version: "1.0.0" }], gates: { autopilot: true, review: none, retry_on_failure: 0 }, depends_on: [words] }
 `;
 
-async function unit(level: Level, { key = KEY as string | null } = {}) {
+async function unit(level: Level, { key = KEY as string | null, manifests = {} as Record<string, string> } = {}) {
   const root = await mkdtemp(join(tmpdir(), "who-decides-"));
   roots.push(root);
   const { ref } = level;
@@ -70,6 +72,11 @@ async function unit(level: Level, { key = KEY as string | null } = {}) {
   await writeFile(join(root, "pipelines", "spec-asks.yaml"), OWN("spec-asks", "human").replaceAll("words", "spec"));
   await writeFile(join(root, "pipelines", "spec-asks-nobody.yaml"), OWN("spec-asks-nobody", "none").replaceAll("words", "spec"));
   await writeFile(join(root, "pipelines", "own-asks-the-agent.yaml"), OWN("own-asks-the-agent", "skill"));
+
+  for (const [file, text] of Object.entries(manifests)) {
+    await mkdir(dirname(join(root, "a-film", file)), { recursive: true });
+    await writeFile(join(root, "a-film", file), text);
+  }
 
   const serviceWith = (operatorKey: string | null) => new ExecutionService({
     libraryRoot: root, builtinPipelines: BUILTIN, operatorKey, review: new JournalReviewGate(operatorKey),
@@ -128,7 +135,7 @@ async function goesOn(u: Awaited<ReturnType<typeof unit>>, level: Level) {
   expect(await u.claim(level.next, { dryRun: true })).toMatchObject({ status: "would-run" });
 }
 /** The stage after it is held by the rejection, and the status says why and what frees it. */
-async function isHeld(u: Awaited<ReturnType<typeof unit>>, level: Level, says: RegExp = /was rejected: too slow.*until it is run again/) {
+async function isHeld(u: Awaited<ReturnType<typeof unit>>, level: Level, says: RegExp = /was rejected: too slow.*until it is run again \(a rerun\) and gives something else/) {
   for (const principal of ["agent", "operator"] as const) {
     expect(await u.report(level.stage, principal)).toMatchObject({ state: "completed", stateReasonCode: "review", stateReason: expect.stringMatching(says) });
     expect(await u.report(level.next, principal)).toMatchObject({ state: "blocked", stateReasonCode: "review", stateReason: expect.stringMatching(says) });
@@ -274,9 +281,68 @@ describe("what a rejection is ended by, where nobody is asked", () => {
     await isHeld(u, SHOT_LEVEL);
     await u.append({ ...approval, data: { ...unsigned, origin: "agent" } });
     await isHeld(u, SHOT_LEVEL);
-    // Signed, and for another unit.
-    await u.append({ ...approval, data: { ...approval.data, episode: "a-film/010-one/020-b", at: "2099-01-01T00:00:00.000Z" } });
+  });
+
+  it("not by a person's genuine approval of another unit, later than it", async () => {
+    const u = await unit(SHOT_LEVEL);
+    await u.decide("rejected");
+    const rejection = (await u.lines()).find((line) => line.type === "approval-rejected")!.data as Record<string, unknown>;
+    const { note: _note, signature: _signature, ...rest } = rejection;
+    const approvalOf = (episode: string) => {
+      const data = signReceipt({ ...rest, decision: "approved", episode, at: "2026-01-11T10:00:00.000Z" } as unknown as GateReview, KEY);
+      return { type: "approval-granted", at: data.at, actor: "runtime", episode: SHOT, data };
+    };
+    await u.set(SHOT_LEVEL.auto);
+    await u.append(approvalOf("a-film/010-one/020-b"));
     await isHeld(u, SHOT_LEVEL);
+    // The same one of this unit ends it: it is the unit alone that did not count.
+    await u.append(approvalOf("a-film/010-one/010-a"));
+    await goesOn(u, SHOT_LEVEL);
+  });
+
+  it("not by its line being given another decision", async () => {
+    const u = await unit(SHOT_LEVEL);
+    await u.decide("rejected");
+    const lines = (await u.lines()).map((line) => JSON.stringify(line.type === "approval-rejected" ? { ...line, data: { ...line.data, decision: "approved" } } : line));
+    await writeFile(join(u.dir, JOURNAL_RELATIVE_PATH), `${lines.join("\n")}\n`);
+    await u.set(SHOT_LEVEL.auto);
+    await isHeld(u, SHOT_LEVEL);
+  });
+
+  it("not by running it again to the very same files, once or twice", async () => {
+    const u = await unit(SHOT_LEVEL);
+    await u.decide("rejected");
+    await u.set(SHOT_LEVEL.auto);
+    for (let i = 0; i < 2; i += 1) {
+      await u.perform(SHOT_LEVEL.stage, SHOT_LEVEL.file, "the first", { rerun: true });
+      await isHeld(u, SHOT_LEVEL, /was rejected: too slow.*run again since and gave the same files.*until it is run again \(a rerun\) and gives something else/);
+    }
+    await u.perform(SHOT_LEVEL.stage, SHOT_LEVEL.file, "the second", { rerun: true });
+    await goesOn(u, SHOT_LEVEL);
+    // Those files again, by a later attempt: they were said no to.
+    await u.perform(SHOT_LEVEL.stage, SHOT_LEVEL.file, "the first", { rerun: true });
+    await isHeld(u, SHOT_LEVEL, /was rejected: too slow.*until one completed since that gives something else is chosen/);
+  });
+
+  it("not by a file put beside the very same ones", async () => {
+    const u = await unit(SHOT_LEVEL);
+    await u.decide("rejected");
+    await u.set(SHOT_LEVEL.auto);
+    const again = await u.claim(SHOT_LEVEL.stage, { rerun: true });
+    await writeFile(join(u.dir, "artifacts", "notes.md"), "beside it");
+    await u.service.complete(SHOT, SHOT_LEVEL.auto, SHOT_LEVEL.stage, { leaseId: again.leaseId!, outputs: [`artifacts/${SHOT_LEVEL.file}`, "artifacts/notes.md"] });
+    await isHeld(u, SHOT_LEVEL);
+  });
+
+  it("by any completion after it, where it names no files to compare", async () => {
+    const u = await unit(SHOT_LEVEL);
+    await u.decide("rejected");
+    const lines = (await u.lines()).map((line) => JSON.stringify(line.type === "approval-rejected" ? { ...line, data: { ...line.data, binding: { planHash: "0".repeat(64) } } } : line));
+    await writeFile(join(u.dir, JOURNAL_RELATIVE_PATH), `${lines.join("\n")}\n`);
+    await u.set(SHOT_LEVEL.auto);
+    await isHeld(u, SHOT_LEVEL);
+    await u.perform(SHOT_LEVEL.stage, SHOT_LEVEL.file, "the first", { rerun: true });
+    await goesOn(u, SHOT_LEVEL);
   });
 
   it.each(["approval-granted", "approval-requested"])("not by its line being given the type %s", async (type) => {
@@ -303,7 +369,8 @@ describe("what a rejection is ended by, where nobody is asked", () => {
     await u.set(SHOT_LEVEL.auto);
     await u.perform(SHOT_LEVEL.stage, SHOT_LEVEL.file, "the second", { rerun: true });
     // The stage stands on what was rejected.
-    await isHeld(u, SHOT_LEVEL, /was rejected: too slow.*until one completed since is chosen/);
+    await isHeld(u, SHOT_LEVEL, /was rejected: too slow.*until a person chooses one completed since/);
+    expect(await u.select(2, "agent")).toMatchObject({ status: "blocked" });
     expect(await u.select(2, "operator")).toMatchObject({ status: "selected" });
     await goesOn(u, SHOT_LEVEL);
   });
@@ -315,7 +382,19 @@ describe("what a rejection is ended by, where nobody is asked", () => {
     await u.perform(SHOT_LEVEL.stage, SHOT_LEVEL.file, "the second", { rerun: true });
     await goesOn(u, SHOT_LEVEL);
     expect(await u.select(1, "agent")).toMatchObject({ status: "selected" });
-    await isHeld(u, SHOT_LEVEL, /was rejected: too slow.*until one completed since is chosen/);
+    await isHeld(u, SHOT_LEVEL, /was rejected: too slow.*until one completed since that gives something else is chosen/);
+  });
+});
+
+describe("a person's own choice of a take", () => {
+  it("of an earlier one, approved in its time, does not end the rejection of a later one", async () => {
+    const u = await unit(SHOT_LEVEL);
+    await u.decide("approved");
+    await u.perform(SHOT_LEVEL.stage, SHOT_LEVEL.file, "the second", { rerun: true });
+    await u.decide("rejected");
+    expect(await u.select(1, "operator")).toMatchObject({ status: "selected" });
+    await u.set(SHOT_LEVEL.auto);
+    await isHeld(u, SHOT_LEVEL, /was rejected: too slow.*gives something else, and a person chooses that: a person chose the take it stands on/);
   });
 });
 
@@ -334,6 +413,27 @@ describe("the agent's own decisions, where nobody is asked", () => {
     await u.set(level.guided);
     await u.decide("rejected");
     await u.decide("approved", "agent");
+    await u.set(level.auto);
+    await isHeld(u, level);
+  });
+});
+
+describe("two rejections, or an approval before one", () => {
+  const level = { ...OWN_LEVEL, guided: "own-asks-the-agent" };
+
+  it("a person's holds under a later one of the agent's that was answered", async () => {
+    const u = await unit(level);
+    await u.decide("rejected");
+    await u.decide("rejected", "agent", "not in focus");
+    await u.decide("approved", "agent");
+    await u.set(level.auto);
+    await isHeld(u, level);
+  });
+
+  it("the agent's approval given before its rejection does not answer it", async () => {
+    const u = await unit(level);
+    await u.decide("approved", "agent");
+    await u.decide("rejected", "agent");
     await u.set(level.auto);
     await isHeld(u, level);
   });

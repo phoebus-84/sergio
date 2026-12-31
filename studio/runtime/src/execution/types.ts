@@ -381,7 +381,7 @@ export type StageState =
  * - `review`: a review is outstanding, on a stage it depends on or on its
  *   own work, or the review gate could not be asked. On a `completed` stage:
  *   nobody is asked about it now, and an earlier rejection still holds what
- *   follows until it is run again (ADR-0135).
+ *   follows until it is run again and gives something else (ADR-0135).
  * - `budget`: no budget guard is configured, or the guard refuses.
  * - `stale`: what it was built on changed after it ran.
  * - `stale-upstream`: a stage it depends on is stale; the sentence names it.
