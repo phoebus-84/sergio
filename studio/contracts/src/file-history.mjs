@@ -42,7 +42,7 @@
 // ---------------------------------------------------------------------------
 
 import * as fs from "node:fs/promises";
-import { renameSync, statSync } from "node:fs";
+import { linkSync, lstatSync, readlinkSync, renameSync, statSync, symlinkSync } from "node:fs";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { JOURNAL_RELATIVE_PATH, appendJournalEvent, parseJournal } from "./journal.mjs";
@@ -308,6 +308,21 @@ async function nameIfFree(at, target) {
   }
 }
 
+/** The same at once, for what waits for nothing between the last look at the library and the name. */
+function nameNowIfFree(at, target) {
+  try {
+    if (lstatSync(at).isSymbolicLink()) symlinkSync(readlinkSync(at), target);
+    else linkSync(at, target);
+    return true;
+  } catch (error) {
+    if (error.code === "EEXIST") return false;
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") throw error;
+    if (lstatSync(target, { throwIfNoEntry: false })) return false;
+    renameSync(at, target);
+    return true;
+  }
+}
+
 /**
  * Put back what a delete that does not stand took away. Where something is at
  * its place again, a file's content is kept as that place's earlier one; a
@@ -354,13 +369,23 @@ async function putBack(history, levelDir, aside, target) {
  * name says that the delete stands, which fails when whoever took the lock
  * since has put it back (`clear`). When it does not stand it is put back
  * here, and the change is refused. Answers how to remove what was taken, once
- * the delete is said.
+ * the delete is said. In the three steps of a change made alone (`make`).
  */
-async function takeAway(history, levelDir, held, target) {
+function taking(history, levelDir, held, target) {
   const aside = removingFor(target);
+  return { work: () => held.check(), put: () => renameSync(target, aside), rest: () => tookAway(history, levelDir, held, target, aside) };
+}
+
+/** The same, one step after the other: of a file among several. */
+async function takeAway(history, levelDir, held, target) {
+  const { work, put, rest } = taking(history, levelDir, held, target);
+  await work();
+  put();
+  return rest();
+}
+
+async function tookAway(history, levelDir, held, target, aside) {
   const removed = removedFor(target);
-  await held.check();
-  await fs.rename(target, aside);
   try {
     await held.check();
     await fs.rename(aside, removed);
@@ -590,12 +615,14 @@ async function judged(history, { alone = false, still = async () => true, looks 
   };
   const refusal = await ask();
   /**
-   * `put`, for a file that says who decides: what gives it its name, at once,
-   * after `work`. What says who decides is judged by the rest that does, so it
-   * is told of as a move is (library-moves.mjs), and is made, as a move is, only
-   * while nothing else was told of since it was judged.
+   * A move, a removal, and a file that says who decides, are told of
+   * (library-moves.mjs) and made only while nothing else was told of since they
+   * were judged. What waits for the disk before is `work`; `put` gives or takes
+   * the name at once after that look, so that no other process judges and
+   * writes between the two; `rest` is what is done after, and where it puts
+   * back what was taken, that is told of too.
    */
-  const make = async (work, { put, ...how } = {}) => {
+  const make = async (work, { put, rest, ...how } = {}) => {
     for (;;) {
       let done;
       const isMade = await madeInTurn(root, { alone, ...how }, async () => {
@@ -606,7 +633,15 @@ async function judged(history, { alone = false, still = async () => true, looks 
           done = alone ? await movedLater(root, at.moves, work, (moves) => { at.moves = moves; }, { judged: byAgent }) : await work();
         } else {
           await work();
-          done = movedAt(root, at.moves, put, (moves) => { if (byAgent) at.moves = moves; }, { judged: byAgent });
+          const goOn = (moves) => { if (byAgent) at.moves = moves; };
+          done = movedAt(root, at.moves, put, goOn, { judged: byAgent });
+          if (done === OVERTAKEN || rest === undefined) return done !== OVERTAKEN;
+          try {
+            done = await rest(done);
+          } catch (error) {
+            movedAt(root, at.moves, () => undefined, goOn);
+            throw error;
+          }
         }
         return done !== OVERTAKEN;
       });
@@ -877,11 +912,15 @@ async function deleteOnce(history, { path: asked, named = asked, expected, recur
       if (!there && stale?.noFile) return { outcome: "missing", path: named };
       if (stale) return { outcome: "stale", path: named, stale: { message: stale.message, currentRevision: stale.currentRevision } };
     }
+    const taken = (at) => {
+      const { work, ...how } = taking(history, levelDir, held, at);
+      return make(work, how);
+    };
     // A path that is itself a link: the link is removed, never what it names.
     if ((await fs.lstat(target).catch(() => null))?.isSymbolicLink()) {
       await clear(history, levelDir, held, leftOf(place, target));
       const changed = await besideTurns(history, held, [await entryPathOf(target)]);
-      const remove = await takingFrom(history, [{ target, real: entry }], () => make(() => takeAway(history, levelDir, held, entry)));
+      const remove = await takingFrom(history, [{ target, real: entry }], () => taken(entry));
       await say(history, { change: "deleted", path: path.relative(path.resolve(levelDir), target).split(path.sep).join("/"), kind: "file", previous: null });
       await changed();
       await remove();
@@ -894,7 +933,7 @@ async function deleteOnce(history, { path: asked, named = asked, expected, recur
       const entries = (await fs.readdir(place.real)).length;
       if (entries > 0 && !recursive) return { outcome: "not-empty", path: named, entries };
       const changed = await besideTurns(history, held, [place.real], { tree: true });
-      const remove = await make(() => takeAway(history, levelDir, held, place.real));
+      const remove = await taken(place.real);
       await say(history, { change: "deleted", path: place.key, kind: "directory", previous: null });
       await changed();
       await remove();
@@ -902,7 +941,7 @@ async function deleteOnce(history, { path: asked, named = asked, expected, recur
     }
     const changed = await besideTurns(history, held, [place.real]);
     const previous = await recordRevision(place.store, place.real, "delete");
-    const remove = await takingFrom(history, [{ target, real: place.real }], () => make(() => takeAway(history, levelDir, held, place.real)));
+    const remove = await takingFrom(history, [{ target, real: place.real }], () => taken(place.real));
     await say(history, { change: "deleted", path: place.key, kind: "file", previous: previous?.id ?? null });
     await changed();
     await remove();
@@ -1420,14 +1459,15 @@ export async function putBackLeft(history, hidden) {
 /**
  * Remove a file (or a link) that has been given its new place from its old
  * one, `from`, if it is that one still (`isIt`): one written there since by
- * whoever took the lock stays.
+ * whoever took the lock stays. `taken`, where it was put beside itself already.
  */
-async function removeMoved(history, levelDir, from, isIt) {
+async function removeMoved(history, levelDir, from, isIt, taken = null) {
   for (;;) {
-    const aside = removingFor(from);
+    const aside = taken ?? removingFor(from);
     const removed = removedFor(from);
     try {
-      await fs.rename(from, aside);
+      if (taken === null) await fs.rename(from, aside);
+      taken = null;
       if (!(await isIt(aside))) {
         await putBack(history, levelDir, aside, from);
         return;
@@ -1462,17 +1502,25 @@ async function moveOne(history, levelDir, held, from, to, stat, make, { named, r
       await fs.chmod(temporary, own.mode & 0o7777);
       await fs.utimes(temporary, own.atime, own.mtime);
     }
-    await holding([record], () => make(async () => {
-      await held.check();
+    const put = () => {
       if (record) placeWithRecord(temporary, to, { named, fresh: true, keep: record.keep });
-      else if (!(await nameIfFree(temporary, to))) throw new FilesBusyError();
+      else if (!nameNowIfFree(temporary, to)) throw new FilesBusyError();
+      // Moved, whatever comes of this: one that cannot be taken from there now is asked again below.
+      const aside = removingFor(from);
+      try {
+        renameSync(from, aside);
+        return aside;
+      } catch {
+        return null;
+      }
+    };
+    await holding([record], () => make(() => held.check(), { put, rest: async (aside) => {
       await fs.rm(temporary, { force: true }).catch(() => undefined);
-      // Moved, whatever comes of this.
       await removeMoved(history, levelDir, from, async (at) => {
         const now = await fs.lstat(at);
         return link !== null ? now.isSymbolicLink() && (await fs.readlink(at)) === link : now.ino === own.ino && now.dev === own.dev;
-      }).catch((error) => history.warn?.(`the file moved to ${to} could not be removed from ${from}: ${error.message}`));
-    }));
+      }, aside).catch((error) => history.warn?.(`the file moved to ${to} could not be removed from ${from}: ${error.message}`));
+    } }));
   } catch (error) {
     await fs.rm(temporary, { force: true }).catch(() => undefined);
     if (error.code === "ENOENT") throw new FilesBusyError(); // it, or what was made ready, went
@@ -1554,10 +1602,11 @@ async function moveAsked(history, { from: source, to: destination, namedFrom = s
         await holding([record], () => make(async () => {
           await fs.mkdir(path.dirname(to), { recursive: true });
           await held.check();
+        }, { put: () => {
           const put = () => renameSync(from, to);
           if (record) record.keep(null, { named: namedTo, put, back: () => renameSync(to, from) });
           else put();
-        }));
+        } }));
       }
       const key = (at) => path.relative(base, at).split(path.sep).join("/");
       await say(history, { change: "moved", path: key(from), to: key(to), kind: directory ? "directory" : "file", previous: null });

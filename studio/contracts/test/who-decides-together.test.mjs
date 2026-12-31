@@ -4,6 +4,7 @@
 // it takes: each guard is held by itself.
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import fsp from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -17,9 +18,12 @@ import { decidesBy } from "../src/who-decides.mjs";
 
 const roots = [];
 const lstat = fsp.lstat;
+const waited = Object.fromEntries(Object.entries(fsp).filter(([, call]) => typeof call === "function"));
+const appendNow = fs.appendFileSync;
 afterEach(() => {
   decidesBy(undefined);
-  fsp.lstat = lstat;
+  Object.assign(fsp, waited);
+  fs.appendFileSync = appendNow;
   syncBuiltinESMExports();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
@@ -94,6 +98,56 @@ test("written in one go: what another process wrote after that, and before the n
   assert.equal(judge.asked, 2);
   assert.equal(readFileSync(file, "utf-8"), "pipeline: mine\n");
 });
+
+test("written by putFile: what another process wrote just as this one tells of its own has it judged again", async () => {
+  const { root, at, other, judge, agent } = film();
+  judge.meanwhile = () => {
+    let done = false;
+    fs.appendFileSync = (file, ...rest) => {
+      if (!done && file === movesFile(root)) {
+        done = true;
+        other();
+      }
+      return appendNow(file, ...rest);
+    };
+    syncBuiltinESMExports();
+  };
+  await assert.rejects(agent(() => putFile(at("pipeline.yaml"), "pipeline: another\n")), less);
+  assert.equal(judge.asked, 2);
+  assert.equal(readFileSync(at("pipeline.yaml"), "utf-8"), "pipeline: mine\n");
+});
+
+for (const [what, change, isMade] of [
+  ["a file written", (history) => writeFiles(history, [{ path: "pipeline.yaml", content: Buffer.from("pipeline: another\n") }]), (at) => readFileSync(at("pipeline.yaml"), "utf-8") === "pipeline: another\n"],
+  ["a file moved", (history) => moveFile(history, { from: "ready.yaml", to: "pipelines/ready.yaml" }), (at) => existsSync(at("pipelines/ready.yaml")) && !existsSync(at("ready.yaml"))],
+  ["a folder moved", (history) => moveFile(history, { from: "pipelines", to: "kept/pipelines" }), (at) => existsSync(at("kept/pipelines")) && !existsSync(at("pipelines"))],
+  ["a file deleted", (history) => deleteFile(history, { path: "pipeline.yaml" }), (at) => !existsSync(at("pipeline.yaml"))],
+  ["a folder deleted", (history) => deleteFile(history, { path: "pipelines", recursive: true }), (at) => !existsSync(at("pipelines"))],
+]) {
+  test(`${what} by the history: nothing is waited for between the telling and the name, so no other process writes there`, async () => {
+    const { root, at, history } = film();
+    writeFileSync(at("ready.yaml"), "x\n");
+    const told = () => statSync(movesFile(root), { throwIfNoEntry: false })?.size ?? 0;
+    // Each time the disk is waited for while this change has told once and not twice, whether its name is changed.
+    const seen = [];
+    for (const [name, call] of Object.entries(waited)) {
+      fsp[name] = (...args) => {
+        if (told() % 2 === 1) seen.push(`${name}: ${isMade(at)}`);
+        return call(...args);
+      };
+    }
+    // Another folder on the way is made by a turn of its own, and changes no name that is read.
+    mkdirSync(at("kept"));
+    syncBuiltinESMExports();
+    const { outcome } = await change(history);
+    Object.assign(fsp, waited);
+    syncBuiltinESMExports();
+    assert.match(outcome, /^(written|moved|deleted)$/);
+    assert.equal(isMade(at), true);
+    assert.equal(told(), 2);
+    assert.deepEqual(seen, []);
+  });
+}
 
 for (const [what, change] of [
   ["a file written", (history) => writeFiles(history, [{ path: "pipeline.yaml", content: Buffer.from("pipeline: another\n") }])],
