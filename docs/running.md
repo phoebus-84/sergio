@@ -1277,6 +1277,8 @@ A place that several episodes go back to is kept once, in the channel or in one 
   the place's own folder.
 - `pva_use_places` says which places an episode uses, in the episode's `episode.json`.
 
+Such a place can have 3D sets, made once for every episode that goes back to it ([below](#a-locations-3d-set)).
+
 A person does the same from an application, and what a change replaces is kept. A film's places are its `locations/<name>.md` and
 their 3D sets (`pva_location_sets`).
 
@@ -1295,7 +1297,7 @@ depth, a Gaussian splat, a GLB mesh, and views along a camera path.
 
 | | |
 |---|---|
-| `pva_location_set` | pictures of the film (1–64) → posed frames: a camera and a depth map each, on one `size` |
+| `pva_location_set` | pictures of the film, or of the place's folder (1–64) → posed frames: a camera and a depth map each, on one `size` |
 | `pva_location_views` | an orbit, a push or cameras given in full → stills, with their depth so they can join the splat; `plate` joins them into a clip instead |
 | `pva_location_splat` | the frames, and `withViews` → `draft.spz`; `refined.spz` only after a draft and with the operator's go-ahead |
 | `pva_location_mesh` | a splat → a GLB for `pva_stage_shot { locationSet }` |
@@ -1304,6 +1306,15 @@ depth, a Gaussian splat, a GLB mesh, and views along a camera path.
 Everything lands in `library/<film>/locations/<name>/sets/<set>/`, with a
 provenance record per operation and `licence.json`. Nothing there is
 committed to this repository.
+
+**A place of a channel or of a series** has sets by the same tools ([ADR-0137](adr/0137-the-3d-sets-of-a-channels-and-a-series-places.md)):
+give `channel`, `series` and `episode` in place of `film`. They name the episode that asks: it pays, on its own ledger and under its
+own budget, and the place is the one its series sees by that id. The set is the place's, in
+`locations/<id>/sets/<set>/` of the channel or the series, for every episode; its pictures are named from the place's own
+folder. Such a set has one job at a time: another episode that asks meanwhile is told whose it is, and pays nothing. A job that
+outlasts its call is collected by the episode that began it, with the same call. That episode alone stops it, and `cancel` with `giveUp` forgets
+one that can be neither collected nor stopped, at its full price. A step whose job ended with nothing made is a new job, and a new payment, when it is
+asked for again.
 
 - **The key** is `WLT_API_KEY`, in the environment or the untracked `.env`
   at the repository root, like the other providers' keys (the environment

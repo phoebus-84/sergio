@@ -34,6 +34,7 @@ import {
   type StageAct, type StageFraming, type StageLimb, type StagePart, type StagePlace, type StagePlayer, type StageShotReport, type StageShotRequest,
 } from "@av/blender/stage-shot";
 import { channelPath, episodePath, projectKind } from "@studio/contracts/src/layout.mjs";
+import { setMesh } from "./location-tools.js";
 import { CLIP_NAME, playedBy, resolveRig } from "./rig-source.js";
 import { THROUGH_MARK, throughText } from "./rig-sheet-tools.js";
 import { guardEpisodePath, guardPath } from "./trust-guards.js";
@@ -212,7 +213,7 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
       "A walk takes as long as its clip's own pace says — the pace is read from the foot that carries the body — unless `seconds` is given; a body moved faster or slower than that slides, and the tool says so. " +
       "A place is a mark of the set by name, or \"x, y\" in metres on the floor as seen from the front: x to the right, y away from the audience. " +
       "`set` is a .blend of the episode (pva_blender_create_scene), in metres, z up, its front towards -y: an object named mark.<name> is a place called <name>, turned the way its -y points; a place in metres stands on the set's floor there. " +
-      "In a film, `locationSet` names a location's 3D set in its place (pva_location_mesh): a .glb, as is a `set` ending in .glb. A .glb is only a mesh: the stage lights it, it has no marks, and its size and origin are its maker's — " +
+      "`locationSet` names in its place a location's 3D set (pva_location_mesh), of the film, or of a place that the episode's series sees (pva_places): a .glb, as is a `set` ending in .glb. A .glb is only a mesh: the stage lights it, it has no marks, and its size and origin are its maker's — " +
       "`setScale` (metres to one of its units), `setTurn` and `setMove` put it right, and the report says the box it then fills, to choose places in. " +
       "A .blend brings its light and its world; `setCamera: true` films with the set's own camera. Otherwise the camera is asked for in words — `view` front, three-quarter, side or back, seen from the audience; `framing` wide, full, medium or close; `on` the players it is about — and goes with them unless `follow` is false. " +
       "A two-legged character that plays no clip — before its first, between two, after its last — stands with its arms beside it, not in its rig's rest pose. " +
@@ -225,10 +226,10 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
       shotId: Type.String({ description: "Safe name (letters, digits, _ and -) for the clip of video" }),
       set: Type.Optional(Type.String({ description: "The set, episode-relative: a .blend made with pva_blender_create_scene, or a .glb of a place. Without it and locationSet, an empty stage of one colour with a floor" })),
       locationSet: Type.Optional(Type.Object({
-        location: Type.String({ description: "The location's slug" }),
+        location: Type.String({ description: "The location's slug, or the place's id" }),
         set: Type.String({ description: "The set's name: locations/<location>/sets/<set>/" }),
         mesh: Type.Optional(Type.String({ description: "Which mesh of the set. Default: refined when it has one, else draft" })),
-      }, { description: "In a film, in place of set: a location's 3D set (pva_location_mesh). channel is the film" })),
+      }, { description: "In place of set: a location's 3D set (pva_location_mesh), of the film that channel is, or of a place of the channel or of the series" })),
       setScale: Type.Optional(Type.Number({ minimum: STAGE_SHOT_LIMITS.setScale[0], maximum: STAGE_SHOT_LIMITS.setScale[1], description: "For a .glb set: metres to one of its units. Default 1" })),
       setTurn: Type.Optional(Type.Number({ minimum: -360, maximum: 360, description: "For a .glb set: degrees about the vertical. Default 0" })),
       setMove: Type.Optional(Type.String({ description: "For a .glb set: where its origin goes on the stage, \"x, y, z\" in metres (z up). Default 0, 0, 0" })),
@@ -291,6 +292,8 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
       let setFull: string | undefined;
       /** The set as it is shown and recorded: episode-relative, or film-relative for a location's. */
       let setShown: string | undefined;
+      /** The channel, or the series, whose place it is a set of. */
+      let setOf: string | undefined;
       if (params.set !== undefined && params.locationSet !== undefined) throw new Error("give set or locationSet, not both");
       if (params.set !== undefined) {
         const guard = await guardEpisodePath(LIBRARY_ROOT, params.channel, params.series, params.episode, params.set);
@@ -302,8 +305,14 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
       }
       if (params.locationSet !== undefined) {
         const { location, set } = params.locationSet;
-        if (projectKind(LIBRARY_ROOT, params.channel) !== "film") throw new Error(`a location's set belongs to a film, and ${params.channel} is not one: give the set as a file of the episode (set)`);
         if (![location, set, params.locationSet.mesh ?? "draft"].every((name) => SAFE_NAME.test(name))) throw new Error("locationSet: location, set and mesh are names in letters, digits, underscores and hyphens");
+      }
+      if (params.locationSet !== undefined && projectKind(LIBRARY_ROOT, params.channel) !== "film") {
+        // The place the episode sees by that id: its series' own, or its channel's (ADR-0137).
+        const { file, shown, of } = await setMesh(LIBRARY_ROOT, params, params.locationSet);
+        [setFull, setShown, setOf] = [file, shown, of];
+      } else if (params.locationSet !== undefined) {
+        const { location, set } = params.locationSet;
         const filmDir = channelPath(LIBRARY_ROOT, params.channel);
         const setDir = join("locations", location, "sets", set);
         const mesh = params.locationSet.mesh ?? (existsSync(join(filmDir, setDir, "refined.glb")) ? "refined" : "draft");
@@ -449,7 +458,7 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
           staged: kept,
           ...report,
           // The place, by its file; null for an empty stage.
-          set: setFull ? { file: setShown, sha256: fileSha(setFull), ...(params.locationSet ? { locationSet: params.locationSet } : {}), ...(setPlacement ? { placement: setPlacement } : {}) } : null,
+          set: setFull ? { file: setShown, sha256: fileSha(setFull), ...(params.locationSet ? { locationSet: params.locationSet } : {}), ...(setOf ? { of: setOf } : {}), ...(setPlacement ? { placement: setPlacement } : {}) } : null,
           // The machine Blender ran on, when not this one.
           ...(machine ? { machine } : {}),
           madeAt: new Date().toISOString(),

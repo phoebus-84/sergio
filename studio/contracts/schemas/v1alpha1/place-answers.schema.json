@@ -64,6 +64,87 @@
         }
       }
     },
+    "SetAsker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "series",
+        "episode"
+      ],
+      "description": "The episode, of the place's channel, that asked for something of a set, and paid it (ADR-0137).",
+      "properties": {
+        "series": {
+          "type": "string"
+        },
+        "episode": {
+          "type": "string"
+        }
+      }
+    },
+    "SetJob": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "step",
+        "askedBy",
+        "startedAt",
+        "heard"
+      ],
+      "description": "The job a set has under way at the provider: one at a time, collected by the episode that asked for it.",
+      "properties": {
+        "step": {
+          "type": "string",
+          "description": "As in `pending` of the set."
+        },
+        "askedBy": {
+          "$ref": "#/$defs/SetAsker"
+        },
+        "startedAt": {
+          "type": "string"
+        },
+        "heard": {
+          "type": "boolean",
+          "description": "Whether the provider said it has it. False: the step, asked for again by the same episode, goes on with it."
+        }
+      }
+    },
+    "SharedSet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "set",
+        "askedBy",
+        "job"
+      ],
+      "description": "A 3D set of a place of a channel or of a series, which its episodes share (ADR-0137).",
+      "properties": {
+        "set": {
+          "$ref": "character-answers.schema.json#/$defs/PlaceSet",
+          "description": "What it holds, as a film's set is said; its paths are from the folder of the place's level."
+        },
+        "askedBy": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/SetAsker"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The episode that began it. Null when its record does not say."
+        },
+        "job": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/SetJob"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
     "SeenPlace": {
       "type": "object",
       "additionalProperties": false,
@@ -80,6 +161,7 @@
         "createdAt",
         "hides",
         "instead",
+        "sets",
         "usedIn",
         "problems"
       ],
@@ -167,6 +249,13 @@
             }
           ],
           "description": "Of one that is `broken`: the place of the same id that is used while it is. Null when there is none, or when that one was not read."
+        },
+        "sets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SharedSet"
+          },
+          "description": "Its 3D sets. None of one that is `not-read`."
         },
         "usedIn": {
           "type": "array",

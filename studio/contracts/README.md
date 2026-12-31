@@ -356,6 +356,18 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
+**0.60.0** (ADR-0137) has the 3D sets of the places of a channel and of a series. A `SeenPlace` has one more field, always there: `sets`, each a
+`SharedSet`: `set`, a film's `PlaceSet`; `askedBy`, the episode that began it, or null; and `job`, the `SetJob` it has under way at the provider, or null.
+**What breaks for a client**, the schemas being closed, both ways:
+
+- a validator of an earlier version refuses the answer of `GET {level}/places` as soon as there is a place in it, and every answer of `POST {level}/places` and
+  `PATCH {level}/places/:place`;
+- a validator of this version refuses the same answers of an earlier engine, which has no `sets`. A list with no place is held by both;
+- an `EngineRecord` may be `place-jobs`, a level's `.place-jobs/`, where the jobs of those sets are noted: a validator of an earlier version refuses the refusal that names it.
+
+A film's places are as they were. In `src/`: `placeSetPath`, `placeJobPath` and `PLACE_JOBS_DIR` of `layout.mjs`; `reservationIn` of `budget.mjs`, what a ledger says of
+one reservation; and `withNameHeld` (`file-locks.mjs`) hands its work a function that says whether the name is held still.
+
 **0.59.0** (ADR-0134) has a series, or a film's scene, take a copy of its own of a character of the level above: `POST {level}/characters/:id/copy`, with
 `CharacterCopy`, answered by a `CharacterChanged`. A `CharacterRefusal` may say `release-changed` and `other-disk`, of that route alone. It may say `ENGINE_FOLDER` too,
 of any of its routes: they answered it before, and the schema did not list it.

@@ -24,6 +24,7 @@
 
 import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { LOCATIONS_DIR } from "@studio/contracts/src/layout.mjs";
 import { MODEL_ROLES } from "@studio/contracts/src/model-roles.mjs";
 import { referenceLook, researchLevel, type ReferenceLook } from "@studio/contracts/src/research.mjs";
 import { GUIDANCE_REFUSED, REFERENCE_AS_GUIDANCE } from "./reference-guidance.js";
@@ -112,7 +113,7 @@ function holds(): (folder: string, path: string) => boolean {
 function partsOfCall(value: unknown, around: Record<string, string> = {}): { objects: Record<string, string>[]; texts: string[] } {
   if (typeof value === "string") return { objects: [], texts: [value] };
   if (!value || typeof value !== "object") return { objects: [], texts: [] };
-  const own = Array.isArray(value) ? around : { ...around, ...Object.fromEntries(Object.entries(value).filter((one): one is [string, string] => typeof one[1] === "string" && (UNIT_NAMES.has(one[0]) || one[0] === "id"))) };
+  const own = Array.isArray(value) ? around : { ...around, ...Object.fromEntries(Object.entries(value).filter((one): one is [string, string] => typeof one[1] === "string" && (UNIT_NAMES.has(one[0]) || one[0] === "id" || one[0] === "location"))) };
   const inner = Object.values(value).map((one) => partsOfCall(one, own));
   return { objects: [...(Array.isArray(value) ? [] : [own]), ...inner.flatMap((one) => one.objects)], texts: inner.flatMap((one) => one.texts) };
 }
@@ -148,6 +149,8 @@ function foldersOf(root: string, params: Record<string, unknown>, has: ReturnTyp
     levels({ channel: project, series: named.series ?? named.scene, episode: named.episode ?? named.shot });
     // A character's files are named from its own folder.
     if (named.id !== undefined) for (const folder of [...folders, root]) if (!folder.includes(`${sep}characters${sep}`)) folders.add(join(folder, "characters", named.id));
+    // So are those of a place of a channel or of a series (ADR-0133).
+    if (named.location !== undefined) for (const folder of [...folders]) if (!folder.includes(`${sep}${LOCATIONS_DIR}${sep}`)) folders.add(join(folder, LOCATIONS_DIR, named.location));
   }
   const near = [...folders, root];
   for (const text of new Set(texts)) {
