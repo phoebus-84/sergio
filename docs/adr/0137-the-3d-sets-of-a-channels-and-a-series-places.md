@@ -44,13 +44,18 @@ request and the answer.
    machine whose ledger has its reservation. Whose a job is is read from the ledgers, not from the note's word: the episode that has the reservation goes on with
    it. When none has it, the episode was deleted, or its folder is elsewhere, and any may: a job the provider has is collected for nothing, and one that was never answered is
    set aside for again by who goes on, under the same name.
-   **It goes by its own mark alone**: written once the files are kept or the job has ended, and after its reservation is closed. Nothing the set's own files say ends it. So
-   a reservation of a set that is open with no note is of a call that sent nothing, and the next asking of that episode gives it back; one that could not be closed
-   is said, and closed by the next asking of anyone.
+   **It goes by its own mark alone**: written once the files are kept or the job has ended, and after its reservation is closed. Nothing the set's own files say ends it.
+   One that could not be closed is said, and closed by the next asking of anyone.
+   **Beside it is what this machine knows of the set's jobs** (`<set>.record.json`), which outlives each: on which reservations a job was noted, which names the provider
+   answered with a job, and how many jobs of a step ended with nothing made. **Money is given back by what is known, and never by what is missing**: a reservation is given back, by the next
+   asking of its episode, when it was made on this machine (a mark made up here is in it) and no job was ever noted on it. Any other that is open for the set stays open, counts, and is said:
+   the ledger may have come from another machine, or a note may have been taken away by hand, and whether a job runs for it is then not known.
 8. **The episode that began a job stops it.** The note goes when the job has ended, and not when stopping was asked for; one that had finished stays to be
    collected. `giveUp` forgets one that can be neither collected nor stopped: its price stays on the ledger, and the step asked for again is a new payment.
    A job that ended with nothing made, stopped, failed or given up, is counted by the engine beside the note, and the count is in the name of the next: asked for again, the step is a new
    job. Should the provider answer a new request with a job that had ended before, nothing is paid for it: the reservation is given back, and what that job made, if anything, is collected.
+   It is taken for an earlier one only when this machine knows that the provider had a job by that name, and it was asked for once now. The provider's clock says nothing here: what is not known to be
+   earlier is this asking's own, and is paid.
 9. **No link is followed below the level's folder**, to read a picture or a set, to write one or to note its job.
 10. **`pva_stage_shot` takes such a set by its place** (`locationSet`), as an episode sees it; there the rule of the places holds as it is, and a broken nearer one is passed over.
 11. **`GET {level}/places` says each place's sets**, as a film's answer does, with who began each and the job it has. The schema is closed: a
@@ -72,6 +77,10 @@ request and the answer.
 - The name of a set's folder and what is in it are anyone's to change. A set whose folder is renamed or deleted, or whose `set.json` is edited, while a job runs may cost its next step a second time, on the ledger of who asks
   then.
 - A place that is deleted and made again under the same id has the job that was noted for the first: it refuses other steps until that one is collected or given up.
+- What stays open on a ledger because no job is known for it here is closed by no tool: it counts against that episode's budget for good.
+- A series' own place and its channel's of the same id share one hold: while a call is at a set of the one, a call at the set of that name of the other is refused, and may ask again.
+- A process stopped after its last look at the set, in the moment before its request leaves, sends it when it wakes. Its job is noted by then: another episode is refused meanwhile, and
+  the same request gets the same job by its name. Only when that job was given up while it slept does it begin one that nobody collects.
 - **Two machines that share a channel do not see each other's jobs.** Asked on both, a step is two jobs, and two episodes pay.
 - A name that the provider forgets within the 24 hours is a new job there, and the ledger has one.
 - A call held up for minutes holds the set for as long. Another set of the place is free meanwhile.

@@ -373,7 +373,7 @@ describe("the 3D sets of a place", () => {
     await createPlace(root, OF, { id: "quay", name: "The quay" });
     note("lessons", "a", { step: "pose", operationId: null, over: null });
     put("lessons/.place-jobs/quay/a.request.json", "{}");
-    put("lessons/.place-jobs/quay/a.ended.json", JSON.stringify({ pose: 1 }));
+    put("lessons/.place-jobs/quay/a.record.json", JSON.stringify({ version: 1 }));
     expect((await own(CHANNEL)).sets.map(({ set: one, askedBy, job }) => [one.name, one.path, one.state, one.pending, askedBy, job])).toEqual([
       ["a", "locations/quay/sets/a", "not-read", ["pose"], null, { step: "pose", askedBy: { series: "physics", episode: "waves" }, startedAt: "2026-12-31T10:05:00.000Z", heard: false }],
     ]);

@@ -21,13 +21,13 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AtlasClient, FAKE_API_ROOT, FakeAtlas, NoopSleeper, estimate, type FakeAtlasOptions } from "@av/worldlabs-atlas";
-import { releaseSpend, toMicros } from "@studio/contracts/src/budget.mjs";
+import { readBudget, releaseSpend, reserveSpend, toMicros } from "@studio/contracts/src/budget.mjs";
 import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
 import { openOperatorTools, prepareParams } from "../mcp/operator-tools.js";
 import { ATLAS_SETTINGS_RELATIVE, LOCATION_MESH_TOOL, LOCATION_SETS_TOOL, LOCATION_SET_TOOL, LOCATION_SPLAT_TOOL, LOCATION_VIEWS_TOOL, registerLocationTools, setMesh } from "../src/location-tools.js";
-import { dropPlaceJob, placeJob, whoseJob } from "../src/place-jobs.js";
+import * as notes from "../src/place-jobs.js";
 
 type Params = Record<string, unknown>;
 interface Tool { name: string; execute: (...args: unknown[]) => Promise<{ content: Array<{ text: string }>; details: Record<string, unknown> }> }
@@ -149,6 +149,8 @@ const lines = (dir: string) => (existsSync(join(dir, JOURNAL_RELATIVE_PATH)) ? p
 const spent = (unit: typeof ONE) => lines(episodeDir(unit)).filter(({ type }) => type.startsWith("spend-")).map(({ type, data }) => [type.slice(6), (data as { cost?: { micros: number }; estimate?: { micros: number } }).cost?.micros ?? (data as { estimate?: { micros: number } }).estimate?.micros]);
 const record = (dir = channelDir()) => JSON.parse(readFileSync(join(dir, "locations/kitchen/sets/a/set.json"), "utf-8"));
 const note = (dir = channelDir()) => join(dir, NOTE);
+/** What the engine keeps of a set beside the note of its job. */
+const kept = (dir = channelDir()) => join(dir, ".place-jobs/kitchen/a.record.json");
 const keys = () => fake.requests.filter(({ path }) => path.includes("/tasks:")).map(({ headers }) => headers["idempotency-key"]);
 const POSE = toMicros(estimate("images2PosedRGBD", {}, CREDITS).usd);
 const DRAFT = toMicros(estimate("posedImages2Splats", { refine: false }, CREDITS).usd);
@@ -176,7 +178,7 @@ describe("a set of a place that several episodes share", () => {
     // The files are lines of the channel's history, and the spend is none of it.
     expect(lines(channelDir()).some(({ type }) => type.startsWith("spend-"))).toBe(false);
     expect(lines(channelDir()).length).toBeGreaterThan(0);
-    expect(existsSync(join(channelDir(), ".place-jobs"))).toBe(false);
+    expect(existsSync(note())).toBe(false);
     expect(await setMesh(root, TWO, WHERE)).toEqual({ file: join(channelDir(), "locations/kitchen/sets/a/draft.glb"), shown: "locations/kitchen/sets/a/draft.glb", of: "jokes" });
     const listed = await sets({ channel: "jokes", series: "news" });
     expect(listed).toContain("locations/kitchen/sets/a of jokes — 3 pictures at 1280×720; 3 posed frames");
@@ -350,7 +352,7 @@ describe("a call that is cut off", () => {
     const controller = new AbortController();
     const failure = await failed(run(LOCATION_SET_TOOL, ONE, { pictures: PICTURES }, controller.signal, (u) => { if ((u as { content: { text: string }[] }).content[0]!.text.startsWith("Submitting")) queueMicrotask(() => controller.abort()); }));
     expect(failure.message).toBe("interrupted before anything was sent to Atlas: nothing was submitted or spent");
-    expect([keys(), spent(ONE).map(([type]) => type), existsSync(join(channelDir(), ".place-jobs"))]).toEqual([[], ["reserved", "released"], false]);
+    expect([keys(), spent(ONE).map(([type]) => type), existsSync(note())]).toEqual([[], ["reserved", "released"], false]);
   });
 
   it("whose episode was taken away is anyone's to go on with: collected for nothing, or paid once by who goes on", async () => {
@@ -457,7 +459,7 @@ describe("the money of a shared set", () => {
     if (settings !== undefined) writeFileSync(join(root, ATLAS_SETTINGS_RELATIVE), settings);
     if (then instanceof RegExp) {
       expect((await failed(pose())).message).toMatch(then);
-      expect([fake.requests.length, spent(ONE), existsSync(join(channelDir(), ".place-jobs")), existsSync(join(channelDir(), "locations/kitchen/sets"))]).toEqual([0, [], false, false]);
+      expect([fake.requests.length, spent(ONE), existsSync(note()), existsSync(join(channelDir(), "locations/kitchen/sets"))]).toEqual([0, [], false, false]);
       return;
     }
     await pose();
@@ -534,6 +536,15 @@ describe("what a set's job is told by", () => {
     expect([spent(ONE), jobs("posedImages2Splats"), existsSync(note())]).toEqual([before, 1, false]);
   });
 
+  it("gone already when a call that was held up ends, is said to be nothing left to do", async () => {
+    await pose();
+    let woke = false;
+    between.after = (path) => { if (/\/operations\//.test(path) && !woke) { woke = true; rmSync(note()); } };
+    const made = await run(LOCATION_SPLAT_TOOL, ONE);
+    expect(made.content[0]!.text).not.toMatch(/⚠️ (the note|what was set aside)/);
+    expect(spent(ONE).slice(2)).toEqual([["reserved", DRAFT], ["settled", DRAFT]]);
+  });
+
   it("is let go by the job it is of, and never by another", async () => {
     await pose();
     // A call that has made its files finds another job noted there: that one's note stays.
@@ -570,6 +581,18 @@ describe("a job that ended with nothing made", () => {
     }
   });
 
+  it("failed while nobody waited, is counted by the call that hears of it, and the next asking is a new job", async () => {
+    await pose();
+    await run(LOCATION_SPLAT_TOOL, ONE);
+    account({ plan: "paid", credits: CREDITS, maxWaitMinutes: 1 });
+    atlas({ failing: { splats2Mesh: { reason: "NO_SURFACE", message: "no" } }, looksUntilDone: 8 });
+    expect((await failed(run(LOCATION_MESH_TOOL, ONE))).message).toContain("did not finish within");
+    expect((await failed(run(LOCATION_MESH_TOOL, ONE))).message).toContain("NO_SURFACE");
+    expect(existsSync(note())).toBe(false);
+    await failed(run(LOCATION_MESH_TOOL, ONE));
+    expect([fake.submitted("splats2Mesh").length, new Set(keys()).size]).toEqual([2, 2]);
+  });
+
   it("given up, is a new job and a new payment, as it is said to be", async () => {
     await pose();
     account({ plan: "paid", credits: CREDITS, maxWaitMinutes: 1 });
@@ -585,8 +608,8 @@ describe("a job that ended with nothing made", () => {
     atlas({ failing: { splats2Mesh: { reason: "NO_SURFACE", message: "no" } } });
     await run(LOCATION_SPLAT_TOOL, ONE);
     await failed(run(LOCATION_MESH_TOOL, ONE));
-    // The count of what ended is lost: the same request has the same name again.
-    rmSync(join(channelDir(), ".place-jobs"), { recursive: true });
+    // The count of what ended is lost, and that Atlas had a job by this name is not: the same request has the same name again.
+    writeFileSync(kept(), JSON.stringify({ ...JSON.parse(readFileSync(kept(), "utf-8")), ended: {} }));
     expect((await failed(run(LOCATION_MESH_TOOL, TWO))).message).toMatch(/had ended before it was asked for now: nothing was paid\. The step, asked for again, is a new job/);
     expect(spent(TWO).map(([type]) => type)).toEqual(["reserved", "released"]);
     expect(fake.submitted("splats2Mesh")).toHaveLength(1);
@@ -597,12 +620,65 @@ describe("a job that ended with nothing made", () => {
   it("but was made before, is collected for nothing by who asks for the same", async () => {
     await pose();
     await run(LOCATION_SPLAT_TOOL, ONE);
-    rmSync(join(channelDir(), ".place-jobs"), { recursive: true, force: true });
     const { splats: _gone, ...rest } = record();
     writeFileSync(join(channelDir(), "locations/kitchen/sets/a/set.json"), JSON.stringify({ ...rest, splats: {} }));
     const made = await run(LOCATION_SPLAT_TOOL, TWO);
     expect(made.content[0]!.text).toContain("nothing was paid for it now");
     expect([spent(TWO).map(([type]) => type), fake.submitted("posedImages2Splats").length, record().splats.draft.costUsd]).toEqual([["reserved", "released"], 1, 0]);
+  });
+});
+
+describe("a job that Atlas had ended in its very answer", () => {
+  /** An Atlas that ends a splat as it is asked for, and says of each job that it was made at `madeAt`. */
+  const atOnce = (madeAt: number | null) => {
+    const real = Object.getOwnPropertyDescriptor(FakeAtlas.prototype, "transport")!.get!.call(fake) as typeof fake.transport;
+    Object.defineProperty(fake, "transport", { configurable: true, get: () => ({ request: async (request: { url: string; method: string; headers: Record<string, string>; body?: string }, signal?: AbortSignal) => {
+      const said = await real.request(request as never, signal);
+      if (!isTask(request.url) || said.status >= 300) return said;
+      const { id } = JSON.parse(said.body);
+      const ended = await real.request({ method: "GET", url: `${FAKE_API_ROOT}/operations/${id}`, headers: request.headers } as never, signal);
+      return { ...said, body: JSON.stringify({ ...JSON.parse(ended.body), createdAtSecs: madeAt }) };
+    } }) });
+  };
+  const minute = 60, now = () => Math.floor(Date.now() / 1000);
+
+  it.each<[string, () => number | null]>([
+    ["the provider's clock is behind", () => now() - 65], ["far behind", () => now() - 86_400], ["ahead", () => now() + minute], ["the same", now], ["it says no time", () => null],
+  ])("is this asking's own and is paid, where this machine knows of no earlier one: %s", async (_name, madeAt) => {
+    await pose();
+    atlas({ looksUntilDone: 1 });
+    atOnce(madeAt());
+    await run(LOCATION_SPLAT_TOOL, ONE);
+    expect([spent(ONE).slice(2), record().splats.draft.costUsd]).toEqual([[["reserved", DRAFT], ["settled", DRAFT]], DRAFT / 1e6]);
+  });
+
+  it("is an earlier one, and is given back, by what this machine knows alone and whatever the provider's clock says", async () => {
+    await pose();
+    await run(LOCATION_SPLAT_TOOL, ONE);
+    for (const madeAt of [now() + minute, now(), null]) {
+      const { splats: _gone, ...rest } = record();
+      writeFileSync(join(channelDir(), "locations/kitchen/sets/a/set.json"), JSON.stringify({ ...rest, splats: {} }));
+      atOnce(madeAt);
+      await run(LOCATION_SPLAT_TOOL, TWO);
+      expect(spent(TWO).at(-1)![0]).toBe("released");
+    }
+  });
+
+  it("is this asking's own when it was asked for twice, or when the one before was turned away", async () => {
+    await pose();
+    atlas({ looksUntilDone: 1 });
+    fake.interruptions.push({ status: 402 });
+    await failed(run(LOCATION_SPLAT_TOOL, ONE));
+    atOnce(null);
+    await run(LOCATION_SPLAT_TOOL, ONE);
+    expect(spent(ONE).slice(-2)).toEqual([["reserved", DRAFT], ["settled", DRAFT]]);
+    // Known to this machine, and asked for twice by one call: what it answers may be of the first asking.
+    const { splats: _gone, ...rest } = record();
+    writeFileSync(join(channelDir(), "locations/kitchen/sets/a/set.json"), JSON.stringify({ ...rest, splats: {} }));
+    open(root, 1);
+    fake.interruptions.push({ status: 503 });
+    await run(LOCATION_SPLAT_TOOL, TWO);
+    expect(spent(TWO).at(-1)).toEqual(["settled", DRAFT]);
   });
 });
 
@@ -639,16 +715,30 @@ describe("the last look before a request leaves", () => {
     expect([keys(), spent(ONE).map(([type]) => type), existsSync(note())]).toEqual([[], ["reserved", "released"], false]);
   });
 
+  it("is taken once more when the job is noted: held up just then, a call sends nothing and leaves no note", async () => {
+    // The hold is lost as the note takes its name.
+    const lost = () => { for (const one of readdirSync(join(root, ".locks"), { recursive: true })) { const lock = join(root, ".locks", String(one)); if (statSync(lock).isFile()) rmSync(lock); } };
+    const real = notes.notesOf;
+    const spy = vi.spyOn(notes, "notesOf").mockImplementation((at) => {
+      const writers = real(at);
+      return { ...writers, begin: async (...asked) => { const job = await writers.begin(...asked); lost(); return job; } };
+    });
+    try {
+      await expect(pose()).rejects.toThrow(/another call came to be at work on .* Nothing was submitted/);
+    } finally { spy.mockRestore(); }
+    expect([keys(), spent(ONE).map(([type]) => type), existsSync(note())]).toEqual([[], ["reserved", "released"], false]);
+  });
+
   it("the note of a job is taken away for that job alone", async () => {
     await pose();
     account({ plan: "paid", credits: CREDITS, maxWaitMinutes: 1 });
     atlas({ looksUntilDone: 8 });
     await failed(run(LOCATION_SPLAT_TOOL, ONE));
     const at = { libraryRoot: root, owner: ["jokes"] as const, levelDir: channelDir(), location: "kitchen", set: "a", shown: "locations/kitchen/sets/a" };
-    const job = (await placeJob(at))!;
-    for (const other of [{ key: "sergio-another" }, { reserveId: "spend-another" }]) await dropPlaceJob(at, { ...job, ...other });
+    const job = (await notes.placeJob(at))!;
+    for (const other of [{ key: "sergio-another" }, { reserveId: "spend-another" }]) await notes.dropPlaceJob(at, { ...job, ...other });
     expect(existsSync(note())).toBe(true);
-    await dropPlaceJob(at, job);
+    await notes.dropPlaceJob(at, job);
     expect(existsSync(note())).toBe(false);
   });
 
@@ -688,6 +778,55 @@ describe("the money of a call that was cut off", () => {
     expect([spent(ONE), existsSync(note())]).toEqual([[["reserved", POSE]], false]);
     await pose(ONE);
     expect(spent(ONE)).toEqual([["reserved", POSE], ["released", undefined], ["reserved", POSE], ["settled", POSE]]);
+    process.env.AVG_LIBRARY_ROOT = first;
+    cut.let();
+    await lost;
+  });
+
+  /** A splat of ONE whose process ended while Atlas worked: its money set aside, and open. */
+  const splatLeft = async () => {
+    await pose();
+    const cut = endsAt((path) => /\/operations\//.test(path), "before");
+    const lost = run(LOCATION_SPLAT_TOOL, ONE).catch(() => undefined);
+    const first = root;
+    open(await cut.left);
+    return async () => { process.env.AVG_LIBRARY_ROOT = first; cut.let(); await lost; };
+  };
+  const isOpen = () => spent(ONE).slice(2, 3).concat(spent(ONE).filter(([type]) => type === "released"));
+
+  it("on another machine stays set aside, and that is said: the notes of jobs are not there", async () => {
+    const done = await splatLeft();
+    rmSync(join(channelDir(), ".place-jobs"), { recursive: true });
+    const made = await run(LOCATION_VIEWS_TOOL, ONE, { viewsId: "v", path: "orbit", count: 2 });
+    expect(isOpen()).toEqual([["reserved", DRAFT]]);
+    expect(made.content[0]!.text).toMatch(/⚠️ .*set aside for this set .* is open on the ledger of jokes\/sketches\/one, .*stays counted/);
+    await done();
+  });
+
+  it("whose note was taken away on the disk stays set aside, and that is said", async () => {
+    const done = await splatLeft();
+    rmSync(note());
+    const made = await run(LOCATION_VIEWS_TOOL, ONE, { viewsId: "v", path: "orbit", count: 2 });
+    expect(isOpen()).toEqual([["reserved", DRAFT]]);
+    expect(made.content[0]!.text).toMatch(/stays counted/);
+    await done();
+  });
+
+  it("is given back for this set alone: what the episode set aside for another set, or for other work, stays", async () => {
+    const cut = endsAt((path) => path.includes("asset"), "before");
+    const lost = pose(ONE).catch(() => undefined);
+    const first = root;
+    open(await cut.left);
+    const [mine] = (await readBudget(episodeDir(ONE), { root })).open;
+    const aside = async (purpose: string, detail?: Record<string, unknown>) => {
+      const kept = await reserveSpend(episodeDir(ONE), { root, episode: ONE, capability: "image.generate", provider: "fal", purpose, estimate: { currency: "USD", micros: 7 }, ...(detail ? { detail } : {}) });
+      if (!kept.ok) throw new Error(kept.reason);
+      return kept.reserveId;
+    };
+    const others = [await aside("another set", { ...mine!.detail, placeSet: "jokes/locations/kitchen/sets/b" }), await aside("another machine", { ...mine!.detail, mark: "another" }), await aside("an image")];
+    await pose(ONE);
+    const { open: left } = await readBudget(episodeDir(ONE), { root });
+    expect(left.map(({ reserveId }) => reserveId)).toEqual(others);
     process.env.AVG_LIBRARY_ROOT = first;
     cut.let();
     await lost;
@@ -826,12 +965,12 @@ describe("a job that may be running", () => {
     const noted = JSON.parse(readFileSync(note(), "utf-8"));
     const ref = { root, episode: ONE };
     // A reservation of that id for something else is not this job's.
-    expect(await whoseJob(root, ONE, noted)).toEqual({ is: "ours", paid: true });
-    expect(await whoseJob(root, ONE, { ...noted, purpose: "an image" })).toEqual({ is: "nobodys" });
-    expect(await whoseJob(root, TWO, noted)).toEqual({ is: "theirs" });
+    expect(await notes.whoseJob(root, ONE, noted)).toEqual({ is: "ours", paid: true });
+    expect(await notes.whoseJob(root, ONE, { ...noted, purpose: "an image" })).toEqual({ is: "nobodys" });
+    expect(await notes.whoseJob(root, TWO, noted)).toEqual({ is: "theirs" });
     await releaseSpend(episodeDir(ONE), { ...ref, reserveId: noted.reserveId, reason: "given back" });
-    expect(await whoseJob(root, TWO, noted)).toEqual({ is: "nobodys" });
-    expect(await whoseJob(root, TWO, { ...noted, operationId: "op_1" })).toEqual({ is: "theirs" });
+    expect(await notes.whoseJob(root, TWO, noted)).toEqual({ is: "nobodys" });
+    expect(await notes.whoseJob(root, TWO, { ...noted, operationId: "op_1" })).toEqual({ is: "theirs" });
     process.env.AVG_LIBRARY_ROOT = first;
     cut.let();
     await lost;
@@ -917,7 +1056,9 @@ describe("who may, and where", () => {
     mkdirSync(join(channelDir(), ".place-jobs/kitchen"), { recursive: true });
     for (const text of ["{", "{}", "null", JSON.stringify({ version: 2 })]) {
       writeFileSync(note(), text);
-      await expect(pose(), text).rejects.toThrow(/nothing was asked for/);
+      const { message } = await failed(pose());
+      expect(message, text).toMatch(/nothing was asked for/);
+      if (text === "{") expect(message).toMatch(/taken away, .*stays counted.*may be paid a second time/);
     }
     expect([fake.requests.length, spent(ONE)]).toEqual([0, []]);
   });

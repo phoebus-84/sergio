@@ -80,7 +80,7 @@ import { needsFfmpeg } from "./media-programs.js";
 import { budgetToBeRead, paidCall, settleLeftOpen } from "./spend.js";
 import { guardPath, readCheckedFile, writePlaceSync } from "./trust-guards.js";
 import { arrived, withStagingTaken } from "./paid-work.js";
-import { countEnded, endedOf, heldBelow, idOf, labelOf, letGo, nameOf, notesOf, placeJob, releaseUnsent, requestOf, reservedFor, whoseJob, type AskingEpisode, type PlaceJob, type PlaceSetAt } from "./place-jobs.js";
+import { countEnded, dropPlaceJob, heldBelow, idOf, knowAnswered, knownOf, labelOf, letGo, nameOf, notesOf, placeJob, releaseUnsent, requestOf, whoseJob, type AskingEpisode, type PlaceJob, type PlaceSetAt } from "./place-jobs.js";
 import { runBy } from "./run-context.js";
 import { keptElsewhere, putInUnit, withStaging, type Output } from "./unit-writes.js";
 import { modelFor, type Chosen } from "./model-choice.js";
@@ -431,6 +431,8 @@ interface StepContext {
   stillHeld: () => Promise<boolean>;
   /** What of the job's money or its note could not be closed: said with the result. */
   left: string | null;
+  /** What was found open for the set before, and stays: said with the result. */
+  notices: readonly string[];
   signal: AbortSignal | undefined;
   say: (text: string) => void;
 }
@@ -612,9 +614,6 @@ class MadeBefore extends Error {
     super("its answer was a job that had been made before, and was not paid for again");
   }
 }
-/** An operation that was there this long before it was asked for now is an earlier one: the two clocks are not one. */
-const EARLIER_MS = 60_000;
-
 /**
  * The same for a set of a channel's or a series' place, which any episode may
  * ask for (ADR-0137). It has one job at a time, whatever its step, and the note
@@ -643,7 +642,7 @@ async function sharedStep(ctx: StepContext, step: Step, at: PlaceSetAt): Promise
   const end = async (spent: boolean): Promise<void> => {
     if (!job) return;
     const over = { ...job, over: { spent } };
-    ctx.left = await notes.write(over).then(() => letGo(at, place.payer, over, ctx.chosen.binding), (error: Error) => `the note of the job ${job!.step} could not be closed: ${error.message}. The next asking of ${labelOf(place.payer)} goes on with it, at no new charge`);
+    ctx.left = await notes.write(over).then(/* also when the note is gone: its money is then closed, if it is open */ () => letGo(at, place.payer, over, ctx.chosen.binding), (error: Error) => `the note of the job ${job!.step} could not be closed: ${error.message}. The next asking of ${labelOf(place.payer)} goes on with it, at no new charge`);
   };
   /** What an error says besides, when the job's money or its note is not closed. */
   const alsoLeft = <E>(e: E): E => {
@@ -671,7 +670,7 @@ async function sharedStep(ctx: StepContext, step: Step, at: PlaceSetAt): Promise
   /** What is noted once Atlas has the job. Not written, the note still has the request: sent again under its name, Atlas answers with this job. */
   const taken = async (operationId: string) => {
     job = { ...job!, operationId };
-    await notes.write(job).catch((error: unknown) => ctx.say(`Atlas has the job (operation ${operationId}), but its note does not say so yet: ${error instanceof Error ? error.message : String(error)}`));
+    await Promise.all([notes.write(job), knowAnswered(at, job.key)]).catch((error: unknown) => ctx.say(`Atlas has the job (operation ${operationId}), but its note does not say so yet: ${error instanceof Error ? error.message : String(error)}`));
     await step.accepted?.();
   };
 
@@ -696,7 +695,7 @@ async function sharedStep(ctx: StepContext, step: Step, at: PlaceSetAt): Promise
 
   await notes.ask();
   let request: Record<string, unknown> = found ? await requestOf(at, found) : {};
-  const ended = await endedOf(at, step.step);
+  const known = await knownOf(at, step.step);
   let accepted = false;
   /** Set when the job is over with nothing made: whether its money stays spent. Its note goes once the ledger says so. */
   let spent: boolean | null = null;
@@ -705,7 +704,7 @@ async function sharedStep(ctx: StepContext, step: Step, at: PlaceSetAt): Promise
     const run = await withStagingTaken([place.levelDir], () => paidCall<TaskRun>(
       { libraryRoot: ctx.libraryRoot, ...place.payer },
       {
-        capability: step.capability, provider: ATLAS_PROVIDER, model: `${ATLAS_PROVIDER}/${step.price.key}`, purpose: step.purpose, binding: ctx.chosen.binding, detail: reservedFor(at),
+        capability: step.capability, provider: ATLAS_PROVIDER, model: `${ATLAS_PROVIDER}/${step.price.key}`, purpose: step.purpose, binding: ctx.chosen.binding, detail: known.detail,
         estimate: { estimate: { currency: "USD", micros: toMicros(step.price.usd) }, priced: step.price.priced, profile: `${ATLAS_PROVIDER}/${step.price.key}` },
       },
       async (spend) => {
@@ -715,11 +714,10 @@ async function sharedStep(ctx: StepContext, step: Step, at: PlaceSetAt): Promise
         try {
           if (!found) request = await step.prepare(ctx.client());
           ctx.say(`Submitting ${step.purpose} to Atlas (tasks:${step.task}, ${priceText(step.price)})…`);
-          const begunAt = Date.now();
           const asking = {
             version: 1 as const, step: step.step, task: step.task, asked, by: place.payer, reserveId: spend.reserveId, purpose: step.purpose, price: step.price,
-            key: found?.key ?? `sergio-${sha256(`${idOf(at)}/${step.step}/${asked}/${ended}/${sha256(JSON.stringify(request))}`).slice(0, 40)}`,
-            startedAt: found?.startedAt ?? new Date(begunAt).toISOString(), operationId: null, over: null,
+            key: found?.key ?? `sergio-${sha256(`${idOf(at)}/${step.step}/${asked}/${known.ended}/${sha256(JSON.stringify(request))}`).slice(0, 40)}`,
+            startedAt: found?.startedAt ?? new Date().toISOString(), operationId: null, over: null,
           };
           // Uploads take a while, and a process may be stopped for longer: whether the set is this call's still, and has not what is asked for, is looked at again.
           if (!(await ctx.stillHeld())) throw new Error(`another call came to be at work on ${nameOf(at)} while this one was held up. Nothing was submitted: look at the set again`);
@@ -727,10 +725,11 @@ async function sharedStep(ctx: StepContext, step: Step, at: PlaceSetAt): Promise
             const record = found ? null : readRecord(place);
             if (record && step.isMade(record)) throw new Error(`${nameOf(at)} was given what this step makes while this call was held up. Nothing was submitted`);
           });
-          // The last moment nothing has been sent.
-          if (ctx.signal?.aborted) {
-            if (!found) spent = false;
-            throw new Error("interrupted before anything was sent to Atlas: nothing was submitted or spent");
+          // The last moment nothing has been sent. A process stopped as the note took its name may have lost the set meanwhile: asked once more.
+          const isLost = !(await ctx.stillHeld());
+          if (isLost || ctx.signal?.aborted) {
+            if (!found) await dropPlaceJob(at, job);
+            throw new Error(isLost ? `another call came to be at work on ${nameOf(at)} while this one was held up. Nothing was submitted: look at the set again` : "interrupted before anything was sent to Atlas: nothing was submitted or spent");
           }
           ctx.retried.is = false;
           isSent = true;
@@ -739,8 +738,9 @@ async function sharedStep(ctx: StepContext, step: Step, at: PlaceSetAt): Promise
             ...wait, idempotencyKey: job.key,
             onSubmitted: async (operation) => {
               accepted = true;
-              // An answer that had ended already is of an earlier asking, whose note and count are gone; of this one, only when it was asked twice, or is that new.
-              isEarlier = operation.done && !found && !ctx.retried.is && !(operation.createdAtSecs !== null && operation.createdAtSecs * 1000 > begunAt - EARLIER_MS);
+              // An answer that had ended already is of an earlier asking when this machine knows that Atlas had a job by this name, and it was asked for once now. By nothing
+              // else, the provider's clock least: what is not known to be earlier is this asking's own, and is paid.
+              isEarlier = operation.done && !found && !ctx.retried.is && known.hadAnswered(asking.key);
               await taken(operation.id);
             },
           });
@@ -778,11 +778,12 @@ async function sharedStep(ctx: StepContext, step: Step, at: PlaceSetAt): Promise
  * back; a job that another episode began is that one's to collect, and the call
  * is told so. Answers the job this call goes on with.
  */
-async function begin(place: SetPlace): Promise<PlaceJob | null> {
+async function begin(place: SetPlace, say: (text: string) => void): Promise<PlaceJob | null> {
   if (!place.shared) return null;
   const at = place.shared;
   const job = await placeJob(at);
-  await releaseUnsent(at, place.payer, job);
+  const open = await releaseUnsent(at, place.payer, job);
+  if (open) say(`⚠️ ${open}`);
   if (!job) return null;
   if (job.over) {
     const left = await letGo(at, place.payer, { ...job, over: job.over });
@@ -990,9 +991,10 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
 
   async function context(params: AskedSet, signal: AbortSignal | undefined, onUpdate: Update, tool: string, call?: { from: string; model: string }): Promise<StepContext> {
     const place = await setAsked(LIBRARY_ROOT, params);
-    const going = await begin(place);
     const retried = { is: false };
     const say = (text: string) => onUpdate?.({ content: [{ type: "text" as const, text }], details: { set: place.shown } });
+    const notices: string[] = [];
+    const going = await begin(place, (text) => void (notices.push(text), say(text)));
     let lastBeat = 0;
     const onEvent = (event: AtlasEvent) => {
       if (event.kind === "retrying") {
@@ -1007,7 +1009,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
     const env = deps.client ? {} : await atlasClientEnv();
     const chosen = placeModel(LIBRARY_ROOT, tool, place.payer, call);
     return {
-      libraryRoot: LIBRARY_ROOT, chosen, retried, going, stillHeld: holds.get(params) ?? (async () => true), left: null, place, settings: readAtlasSettings(LIBRARY_ROOT), by: runBy(), signal, say,
+      libraryRoot: LIBRARY_ROOT, chosen, retried, going, stillHeld: holds.get(params) ?? (async () => true), left: null, notices, place, settings: readAtlasSettings(LIBRARY_ROOT), by: runBy(), signal, say,
       client: () => (client ??= deps.client ? deps.client({ onEvent }) : createAtlasClient({ onEvent, env })),
     };
   }
@@ -1023,7 +1025,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
 
   const readFrames = <T>(place: SetPlace, file: string): T[] => (JSON.parse(readFileSync(place.shared ? inLevel(place, join(place.dir, file)) : join(place.dir, file), "utf-8")) as { frames: T[] }).frames;
   const settingsLines = (settings: AtlasSettings) => settings.problems.map((problem) => `   ⚠️ ${ATLAS_SETTINGS_RELATIVE}: ${problem}`);
-  const tail = (ctx: StepContext, task: string, ...lines: (string | null)[]) => [...lines, ctx.place.shared ? `   it is of ${ownerLabel(ctx.place.shared.owner)}, there for every episode that goes back to the place; ${labelOf(ctx.place.payer)} asked for it and paid` : null, ctx.left ? `   ⚠️ ${ctx.left}` : null, `   ${licenceLine(ctx.settings)}`, unverifiedLine(task), ...settingsLines(ctx.settings)].filter((line): line is string => line !== null);
+  const tail = (ctx: StepContext, task: string, ...lines: (string | null)[]) => [...lines, ctx.place.shared ? `   it is of ${ownerLabel(ctx.place.shared.owner)}, there for every episode that goes back to the place; ${labelOf(ctx.place.payer)} asked for it and paid` : null, ctx.left ? `   ⚠️ ${ctx.left}` : null, ...ctx.notices.map((notice) => `   ${notice}`), `   ${licenceLine(ctx.settings)}`, unverifiedLine(task), ...settingsLines(ctx.settings)].filter((line): line is string => line !== null);
   const seconds = (run: TaskRun) => Math.round((run.finishedAtMs - run.startedAtMs) / 1000);
 
   /** Of a call at a shared set, by its parameters: whether the set is its still. */

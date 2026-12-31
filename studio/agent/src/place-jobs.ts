@@ -15,13 +15,16 @@
 //
 // A note goes by its own mark alone (`over`), written once the job's files are
 // kept or the job has ended, and after its reservation is closed; what the set's
-// files say of the job is no reason. So a reservation of a set that is open with
-// no note is of a call that sent nothing. How many jobs of a step ended with
-// nothing made is counted beside the note: the next asking is another piece of
-// work, by another name.
+// files say of the job is no reason.
+//
+// Beside it is what this machine knows of the set's jobs, which outlives each
+// (`SetKnown`): which reservations a job was noted on, which names the provider
+// answered with a job, how many jobs of a step ended with nothing made. Money is
+// given back by what is written there and by nothing that is missing: a ledger
+// may come from another machine, and a note may be taken away by hand.
 // ---------------------------------------------------------------------------
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { ownerLabel, type Owner } from "@studio/cast";
@@ -98,8 +101,8 @@ const levelOf = ([channel, series]: Owner) => ({ channel, ...(series === undefin
 const noteAt = (at: PlaceSetAt): string => heldBelow(at.levelDir, placeJobPath(at.libraryRoot, levelOf(at.owner), at.location, at.set));
 /** The request, beside the note, which whoever lists the sets reads: it may be long. No set is called so. */
 const requestAt = (at: PlaceSetAt): string => heldBelow(at.levelDir, placeJobPath(at.libraryRoot, levelOf(at.owner), at.location, at.set).replace(/\.json$/, ".request.json"));
-/** How many jobs of each step ended with nothing made. No set is called so either. */
-const endedAt = (at: PlaceSetAt): string => heldBelow(at.levelDir, placeJobPath(at.libraryRoot, levelOf(at.owner), at.location, at.set).replace(/\.json$/, ".ended.json"));
+/** What this machine knows of the set's jobs. No set is called so either. */
+const knownAt = (at: PlaceSetAt): string => heldBelow(at.levelDir, placeJobPath(at.libraryRoot, levelOf(at.owner), at.location, at.set).replace(/\.json$/, ".record.json"));
 const readAt = async (at: PlaceSetAt, file: string, maxBytes: number): Promise<string> => (await readCheckedFile(realpathSync(at.levelDir), realpathSync(file), { maxBytes })).toString("utf-8");
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
@@ -115,7 +118,7 @@ export async function placeJob(at: PlaceSetAt): Promise<PlaceJob | null> {
   try {
     job = JSON.parse(await readAt(at, file, LONGEST_NOTE)) as PlaceJob;
   } catch (error) {
-    throw new Error(`the note of the job of ${nameOf(at)} (${said}, in ${ownerLabel(at.owner)}) cannot be read, so whether a job is under way is not known: nothing was asked for. A person looks at the provider's own list of jobs, and then takes the note away on the disk (${error instanceof Error ? error.message : String(error)})`);
+    throw new Error(`the note of the job of ${nameOf(at)} (${said}, in ${ownerLabel(at.owner)}) cannot be read, so whether a job is under way is not known: nothing was asked for. A person looks at the provider's own list of jobs first. Once the note is taken away, on the disk, what was set aside for the job stays counted on the ledger of the episode that asked for it, and its step may be paid a second time (${error instanceof Error ? error.message : String(error)})`);
   }
   const { by, price } = isObject(job) ? job : ({} as PlaceJob);
   const whole = isObject(job) && job.version === 1 && [job.step, job.task, job.asked, job.reserveId, job.purpose, job.key, job.requestSha256, job.startedAt].every(isText) && isObject(price)
@@ -147,20 +150,19 @@ function noteNow(at: PlaceSetAt): Pick<PlaceJob, "key" | "reserveId"> | null {
   return { key, reserveId };
 }
 
-const ANOTHER = "another job was noted for this set meanwhile";
-
 /** The writers of a set's note, for work that takes a while: only while the level is the folder it was, and the note the one it is of. */
 export function notesOf(at: PlaceSetAt): {
   ask(): Promise<void>;
   /** Note a job before its request leaves; in place of `before`, the one it goes on with, and of no other. `look` is asked at the last moment, and throws for what is a reason not to. */
   begin(job: Omit<PlaceJob, "requestSha256">, request: Record<string, unknown>, before: PlaceJob | null, look: () => void): Promise<PlaceJob>;
-  write(job: PlaceJob): Promise<void>;
+  /** Write a job's own note over; false when it is not there any more: another call took it up, or away. */
+  write(job: PlaceJob): Promise<boolean>;
 } {
   const { isStill } = folderNow(at.levelDir, at.libraryRoot);
-  const put = (work: () => void): Promise<void> => atTheDoors(at.libraryRoot, () => {
+  const put = async <T>(work: () => T): Promise<T> => await atTheDoors(at.libraryRoot, () => {
     if (!isStill()) throw new FilesBusyError(`${ownerLabel(at.owner)} was renamed, moved or taken away meanwhile: the job's note was not written where it was`);
-    work();
-  });
+    return work();
+  }) as T;
   return {
     ask: () => atTheDoors(at.libraryRoot, () => void placeAsked(noteAt(at), OWN)),
     begin: async (job, request, before, look) => {
@@ -168,9 +170,11 @@ export function notesOf(at: PlaceSetAt): {
       const noted: PlaceJob = { ...job, requestSha256: sha256(text) };
       await put(() => {
         const there = noteNow(at);
-        if (before ? !there || !isSame(before, there) : there) throw new Error(`${ANOTHER} (${nameOf(at)}). Nothing was submitted: ask again to be told whose it is`);
+        if (before ? !there || !isSame(before, there) : there) throw new Error(`another job was noted for this set meanwhile (${nameOf(at)}). Nothing was submitted: ask again to be told whose it is`);
         look();
-        // The request first: a note is of one that is there.
+        // First that a job was noted on this reservation: should the note go by another hand, its money is not taken for unused.
+        know(at, (known) => { if (!known.noted.includes(job.reserveId)) known.noted.push(job.reserveId); });
+        // Then the request: a note is of one that is there.
         putFile(requestAt(at), text, OWN);
         putFile(noteAt(at), `${JSON.stringify(noted, null, 2)}\n`, { fresh: !before, ...OWN });
       });
@@ -178,8 +182,9 @@ export function notesOf(at: PlaceSetAt): {
     },
     write: (job) => put(() => {
       const there = noteNow(at);
-      if (!there || !isSame(job, there)) throw new Error(ANOTHER);
+      if (!there || !isSame(job, there)) return false;
       putFile(noteAt(at), `${JSON.stringify(job, null, 2)}\n`, OWN);
+      return true;
     }),
   };
 }
@@ -204,38 +209,78 @@ export async function dropPlaceJob(at: PlaceSetAt, job: PlaceJob): Promise<boole
   }
 }
 
-/** How many jobs of a step ended with nothing made, by the engine's count; throws when that cannot be read. */
-export async function endedOf(at: PlaceSetAt, step: string): Promise<number> {
-  return (await readEnded(at))[step] ?? 0;
-}
-async function readEnded(at: PlaceSetAt): Promise<Record<string, number>> {
-  const file = endedAt(at);
-  if (!lstatSync(file, { throwIfNoEntry: false })) return {};
-  const doc = await readAt(at, file, LONGEST_NOTE).then((text) => JSON.parse(text) as unknown, () => null);
-  if (!isObject(doc) || !Object.values(doc).every(Number.isSafeInteger)) throw new Error(`how many jobs of ${nameOf(at)} ended cannot be read (${relative(at.levelDir, file).split(sep).join("/")}), so what to ask for is not known: nothing was asked for. A person takes that file away on the disk`);
-  return doc as Record<string, number>;
-}
-/** One more job of a step ended with nothing made. */
-export async function countEnded(at: PlaceSetAt, step: string): Promise<void> {
-  const ended = await readEnded(at);
-  await atTheDoors(at.libraryRoot, () => putFile(endedAt(at), `${JSON.stringify({ ...ended, [step]: (ended[step] ?? 0) + 1 }, null, 2)}\n`, OWN));
+/** What this machine knows of the jobs of a set. */
+interface SetKnown {
+  version: 1;
+  /** By which a reservation made here is told from one of another machine: made up when the first is, and of nothing. */
+  mark: string;
+  /** The reservations a job was noted on. */
+  noted: string[];
+  /** The names the provider answered with a job. */
+  answered: string[];
+  /** How many jobs of each step ended with nothing made. */
+  ended: Record<string, number>;
 }
 
-/** What a reservation of a set is told by on a ledger. */
-export const reservedFor = (at: PlaceSetAt): Record<string, unknown> => ({ placeSet: idOf(at) });
+/** It as it is now, read at once with what is then done; null when this machine knows nothing. Throws for one that is not read. */
+function knownNow(at: PlaceSetAt): SetKnown | null {
+  const file = knownAt(at);
+  const there = lstatSync(file, { throwIfNoEntry: false });
+  if (!there) return null;
+  let doc: SetKnown | null = null;
+  try {
+    if (there.isFile() && there.size <= LONGEST_REQUEST) doc = JSON.parse(readFileSync(file, "utf-8")) as SetKnown;
+  } catch { /* said below */ }
+  const areTexts = (list: unknown): boolean => Array.isArray(list) && list.every(isText);
+  if (!isObject(doc) || doc.version !== 1 || !isText(doc.mark) || !areTexts(doc.noted) || !areTexts(doc.answered) || !isObject(doc.ended) || !Object.values(doc.ended).every(Number.isSafeInteger)) {
+    throw new Error(`what is known here of the jobs of ${nameOf(at)} cannot be read (${relative(at.levelDir, file).split(sep).join("/")}): nothing was asked for. Once that file is taken away, on the disk, what earlier calls set aside for the set stays counted, and a step whose job ended may be answered with that job, and be paid again`);
+  }
+  return doc;
+}
+
+/** Change what is known, from the doors: made when nothing is. */
+function know(at: PlaceSetAt, change: (known: SetKnown) => void): SetKnown {
+  const known = knownNow(at) ?? { version: 1, mark: randomUUID(), noted: [], answered: [], ended: {} };
+  change(known);
+  putFile(knownAt(at), `${JSON.stringify(known, null, 2)}\n`, OWN);
+  return known;
+}
+
+/** One more job of a step ended with nothing made. */
+export const countEnded = (at: PlaceSetAt, step: string): Promise<void> =>
+  atTheDoors(at.libraryRoot, () => void know(at, ({ ended }) => { ended[step] = (ended[step] ?? 0) + 1; }));
+
+/** The provider answered this name with a job. */
+export const knowAnswered = (at: PlaceSetAt, key: string): Promise<void> =>
+  atTheDoors(at.libraryRoot, () => void know(at, ({ answered }) => { if (!answered.includes(key)) answered.push(key); }));
+
+/** What a new job of a set stands on: how many of its step ended, whether the provider had one by a name, and what its reservation is told by. */
+export async function knownOf(at: PlaceSetAt, step: string): Promise<{ ended: number; hadAnswered: (key: string) => boolean; detail: Record<string, unknown> }> {
+  const known = await atTheDoors(at.libraryRoot, () => knownNow(at) ?? know(at, () => undefined));
+  return { ended: known.ended[step] ?? 0, hadAnswered: (key) => known.answered.includes(key), detail: { placeSet: idOf(at), mark: known.mark } };
+}
 
 /**
- * Give back what calls of this episode set aside for the set and never came to
- * use: open on its ledger, and of no job noted. A job is noted before its request leaves, and
- * its note goes after its reservation is closed, so nothing was sent for them. While the set is held.
+ * Give back what calls of this episode set aside for the set, on this machine,
+ * and never came to use: open on its ledger, by this machine's mark, and with no
+ * job ever noted on it. A job is noted before its request leaves, so nothing was
+ * sent for them. While the set is held. Answers what else is open for the set,
+ * which stays so: whether something was sent for it is not known here.
  */
-export async function releaseUnsent(at: PlaceSetAt, asker: AskingEpisode, job: PlaceJob | null): Promise<void> {
+export async function releaseUnsent(at: PlaceSetAt, asker: AskingEpisode, job: PlaceJob | null): Promise<string | null> {
+  const known = knownNow(at);
   const { open } = await readBudget(budgetLedgerDir(at.libraryRoot, asker), { root: at.libraryRoot });
+  let left = 0;
   for (const { reserveId, detail } of open) {
     if (detail?.["placeSet"] !== idOf(at) || reserveId === job?.reserveId) continue;
+    if (detail["mark"] !== known?.mark || known?.noted.includes(reserveId)) {
+      left += 1;
+      continue;
+    }
     const why = await closeOver({ libraryRoot: at.libraryRoot, ...asker }, reserveId, null, "the call that set it aside ended before anything was sent");
     if (why) throw new Error(`what an earlier call set aside for ${nameOf(at)} is still open on the ledger of ${labelOf(asker)}, and could not be given back: ${why}`);
   }
+  return left === 0 ? null : `what ${left === 1 ? "an earlier call" : `${left} earlier calls`} set aside for this set (on another machine, or the note of the job was taken away) is open on the ledger of ${labelOf(asker)}, and stays counted: whether a job runs for it is not known here`;
 }
 
 /**
