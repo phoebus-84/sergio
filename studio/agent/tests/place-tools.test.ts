@@ -2,10 +2,11 @@
 // by the functions a person's application goes by.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { registerPlaceTools } from "../src/place-tools.js";
+import { stepPerCall, withRunContext } from "../src/run-context.js";
 
 let root: string;
 const previous = process.env.AVG_LIBRARY_ROOT;
@@ -24,7 +25,8 @@ afterAll(() => {
 });
 
 const registered = new Map<string, any>();
-registerPlaceTools({ registerTool: (tool: { name: string }) => registered.set(tool.name, tool) } as never);
+// As the extension registers them.
+registerPlaceTools(stepPerCall({ registerTool: (tool: { name: string }) => registered.set(tool.name, tool) }, () => root) as never);
 const run = async (name: string, params: Record<string, unknown>): Promise<string> => (await registered.get(name)!.execute("call", params)).content[0].text;
 const SERIES = { channel: "jokes", series: "sketches" };
 const EPISODE = { ...SERIES, episode: "one" };
@@ -54,6 +56,34 @@ describe("place tools", () => {
     await expect(run("pva_use_places", { ...EPISODE, episode: "two", places: [] })).rejects.toThrow(/no episode jokes\/sketches\/two/);
     await run("pva_use_places", { ...EPISODE, places: [] });
     expect(manifest()).toEqual({ title: "One", mine: 1 });
+  });
+
+  it("leave a line of each change with who asked, the agent or a person", async () => {
+    const lines = (dir: string) => readFileSync(join(root, dir, "journal/events.jsonl"), "utf-8").trim().split("\n").map((line) => JSON.parse(line)).map(({ type, actor, correlationId, data }) => [type, actor, data.origin, data.path ?? data.keys.join(), correlationId === "run_1"]);
+    const asPerson = <T>(work: () => Promise<T>) => withRunContext({ origin: "human", actor: "human", correlationId: "run_1" }, work);
+    mkdirSync(join(root, "garden/series/beds/episodes/one"), { recursive: true });
+    const AT = { channel: "garden", series: "beds" }, FILE = "locations/shed/location.yaml";
+    await run("pva_create_place", { ...AT, id: "shed", name: "The shed" });
+    await asPerson(() => run("pva_update_place", { ...AT, id: "shed", text: "Green." }));
+    expect(lines("garden/series/beds")).toEqual([["file-changed", "pi", "agent", FILE, false], ["file-changed", "human", "human", FILE, true]]);
+    await run("pva_use_places", { ...AT, episode: "one", places: ["shed"] });
+    await asPerson(() => run("pva_use_places", { ...AT, episode: "one", places: [] }));
+    expect(lines("garden/series/beds/episodes/one")).toEqual([["manifest-changed", "pi", "agent", "places", false], ["manifest-changed", "human", "human", "places", true]]);
+  });
+
+  it("say what is in the way of a place, and never where the library is on the machine", async () => {
+    mkdirSync(join(root, "attic/locations"), { recursive: true });
+    writeFileSync(join(root, "attic/locations/box"), "a file");
+    mkdirSync(join(root, "cave"));
+    writeFileSync(join(root, "cave/locations"), "a file");
+    mkdirSync(join(root, "loft"));
+    symlinkSync(join(root, "attic/locations"), join(root, "loft/locations"));
+    for (const [channel, said] of [["attic", "attic/locations/box is a file"], ["cave", "cave/locations is not a folder"], ["loft", "loft/locations is a symbolic link"]] as const) {
+      expect(await run("pva_places", { channel })).toContain(`? ${said}`);
+      const error = await run("pva_create_place", { channel, id: "box", name: "x" }).catch((thrown) => thrown);
+      expect(error).toMatchObject({ code: "not-read" });
+      expect(error.message).not.toContain(root);
+    }
   });
 
   it("are none of a film's, and take no name for a level that is none", async () => {

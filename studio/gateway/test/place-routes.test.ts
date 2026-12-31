@@ -18,7 +18,7 @@ import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
 import { registerPlaceRoutes } from "../src/routes/level-places.js";
 import { READ_CEILINGS, type Ceilings } from "../src/workspace/held-reading.js";
-import { levelPlaces } from "../src/workspace/level-places.js";
+import { changePlace, levelPlaces } from "../src/workspace/level-places.js";
 
 type Who = "agent" | "person";
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -53,6 +53,7 @@ const write = async (method: "POST" | "PATCH", level: string, change: { id?: str
   const { status, body } = await ask("person", method, `${level}/places${method === "PATCH" ? `/${id}` : ""}`, change);
   expect(status, JSON.stringify(body)).toBe(method === "POST" ? 201 : 200);
   held("PlaceChanged", body);
+  expect(body.limits).toEqual([]);
   expect(body.place).toEqual(await own(level, change.id ?? id));
   return body.place;
 };
@@ -213,6 +214,15 @@ describe.each([["a channel", CHANNEL], ["a series", SERIES]])("a place of %s", (
     expect((await own(level)).name).toBe("The mole");
   });
 
+  it("is refused where a file is in the way of its folder, and the read says so", async () => {
+    for (const place of ["locations", "locations/quay"]) {
+      put(`${HERE[level]}/${place}`, "a file");
+      expect(await refused("POST", `${level}/places`, { id: "quay", name: "x" }), place).toMatchObject({ status: 422, error: "not-read", details: { problem: { code: "not-regular", path: place } } });
+      expect((await read(level)).problems.map(({ code, path }) => [code, path])).toEqual([["not-regular", place]]);
+      rmSync(at(HERE[level]!, "locations"), { recursive: true });
+    }
+  });
+
   it("refuses what is no place: a body it does not take, a path for an id, a picture outside its folder", async () => {
     const { revision: expectedRevision } = await write("POST", level, { id: "quay", name: "The quay" });
     for (const body of [undefined, {}, { id: "../quay", name: "x" }, { id: "tide/quay", name: "x" }, { id: "pier" }, { id: "pier", name: "  " }, { id: "pier", name: "x", sets: [] }, { id: "pier", name: "x", pictures: [{ path: "../quay/a.png" }] }, { id: "pier", name: "x", pictures: [{ path: "a.png" }, { path: "a.png", note: "again" }] }]) {
@@ -222,6 +232,60 @@ describe.each([["a channel", CHANNEL], ["a series", SERIES]])("a place of %s", (
       expect(await refused("PATCH", `${level}/places/${id}`, body), id).toMatchObject({ status: 400, error: "BAD_REQUEST" });
     }
     expect(await refused("PATCH", `${level}/places/pier`, { name: "x", expectedRevision })).toMatchObject({ status: 404, error: "no-place" });
+  });
+});
+
+describe("a record's name", () => {
+  // A folder there leaves its level's record not read, and nobody the file.
+  const RECORDS = [["a place's", `${SERIES}`, FILE], ["a channel's place's", CHANNEL, FILE], ["a series' cast", SERIES, "cast.yaml"], ["a film's cast", FILM, "cast.yaml"]] as const;
+  it.each(RECORDS)("%s is not made a folder with the agent's credential, by any way the file routes have", async (_what, level, file) => {
+    const dir = { ...HERE, [FILM]: "tide" }[level]!;
+    put(`${dir}/notes/kept/x.md`, "x");
+    put(`${dir}/notes/holds/${file.split("/").at(-1)}/x.md`, "x");
+    const upload = (into: string) => [`--b`, `Content-Disposition: form-data; name="dir"`, "", into, `--b`, `Content-Disposition: form-data; name="file"; filename="x.md"`, "Content-Type: text/plain", "", "x", "--b--", ""].join("\r\n");
+    const before = readdirSync(at(dir), { recursive: true }).sort();
+    const holder = dirname(file);
+    for (const [method, url, body] of [
+      ["PUT", "/files", { path: `${file}/x.md`, content: "x" }], ["POST", "/files", { path: `${file}/x.md`, kind: "file", content: "x" }], ["PUT", `/file/${file}/a/b.md`, { content: "x" }],
+      ["POST", "/files", { path: file, kind: "directory" }], ["POST", "/files", { path: `${file}/a`, kind: "directory" }],
+      ["POST", "/move", { from: "notes/kept", to: file }], ["POST", "/move", { from: "notes/kept/x.md", to: `${file}/x.md` }], ["POST", "/move", { from: "notes/kept", to: file.toUpperCase().replace(/^LOCATIONS\/QUAY/, "locations/quay") }],
+      ...(holder === "." ? [] : [["POST", "/move", { from: "notes/holds", to: holder }] as const]),
+    ] as const) {
+      const answer = await ask("agent", method, level + url, body);
+      expect([answer.status, answer.body.error], `${method} ${url} ${JSON.stringify(body)}`).toEqual([403, "operator"]);
+    }
+    for (const path of [file, `${file}/deeper`]) {
+      const sent = await gateway.app.inject({ method: "POST", url: `${level}/upload`, headers: { authorization: `Bearer ${tokens.agent}`, "content-type": "multipart/form-data; boundary=b" }, payload: upload(path) });
+      expect(sent.statusCode, sent.body).toBe(403);
+    }
+    expect(readdirSync(at(dir), { recursive: true }).sort()).toEqual(before);
+    // It is a person's to do, and to take away.
+    expect((await ask("person", "PUT", `${level}/files`, { path: `${file}/x.md`, content: "x" })).status).toBe(200);
+    for (const url of [`/files?path=${file}&recursive=true`, `/files?path=${file}/x.md`]) expect((await ask("agent", "DELETE", level + url)).status, url).toBe(403);
+  });
+
+  it("is held where a link leads to the series, for a write, a folder and a move", async () => {
+    await createPlace(root, OF_SERIES, { id: "quay", name: "The quay" });
+    renameSync(at("lessons/series"), at("lessons/kept"));
+    symlinkSync(at("lessons/kept"), at("lessons/series"));
+    const kept = `kept/physics/${FILE}`;
+    put("lessons/notes/a/x.md", "x");
+    for (const [method, url, body] of [
+      ["PUT", "/files", { path: kept, content: "x" }], ["PUT", "/files", { path: "kept/physics/locations/new/location.yaml/x.md", content: "x" }], ["PUT", "/files", { path: "kept/other/cast.yaml/x.md", content: "x" }],
+      ["POST", "/move", { from: "kept/physics/locations/quay", to: "notes/quay" }], ["POST", "/move", { from: kept, to: "notes/quay.yaml" }], ["POST", "/move", { from: "notes/a", to: "kept/physics/locations/new/location.yaml" }],
+    ] as const) {
+      const { status, body: answer } = await ask("agent", method, CHANNEL + url, body);
+      expect([status, answer.error], JSON.stringify(body)).toEqual([403, "operator"]);
+    }
+    expect((await own()).name).toBe("The quay");
+  });
+
+  it("in a series that the agent renames goes with it", async () => {
+    await createPlace(root, OF_SERIES, { id: "quay", name: "The quay" });
+    put("lessons/series/physics/cast.yaml", "x");
+    const { status, body } = await ask("agent", "POST", `${CHANNEL}/move`, { from: "series/physics", to: "series/optics" });
+    expect(status, JSON.stringify(body)).toBe(200);
+    expect((await own(`${CHANNEL}/series/optics`)).name).toBe("The quay");
   });
 });
 
@@ -248,6 +312,9 @@ describe("the places a series sees", () => {
     rmSync(at("lessons/series/physics/locations"), { recursive: true });
     mkdirSync(at("lessons/series/physics/locations"));
     symlinkSync(at("lessons/locations/quay"), at("lessons/series/physics/locations/quay"));
+    // One whose place is not known is used in none that is known, and is not said to be missing.
+    put("lessons/series/physics/episodes/tides/episode.json", JSON.stringify({ places: ["quay"] }));
+    expect([(await read()).missing, (await read()).places.map(({ usedIn }) => usedIn)]).toEqual([[], [[], []]]);
     expect(seen(await read())).toEqual([["quay", "series", "not-read", null, null], ["quay", "channel", "usable", null, null]]);
   });
 
@@ -386,6 +453,20 @@ describe("the reading of places", () => {
     const read = await small({ bytes: 2500 }, CHANNEL);
     expect(read.places.map(({ state }) => state).sort()).toEqual(["not-read", "not-read", "usable"]);
     expect(read.limits.map(({ what }) => what)).toEqual(["bytes"]);
+  });
+
+  it("keeps what names a place, and what names none, under the ceiling of the answer, and says it: of a change too", async () => {
+    await createPlace(root, OF, { id: "quay", name: "The quay" });
+    for (let i = 0; i < 40; i += 1) put(`lessons/series/physics/episodes/e${i}/episode.json`, JSON.stringify({ places: ["quay", "nowhere"] }));
+    const whole = await small({}, CHANNEL);
+    expect([whole.places[0]!.usedIn.length, whole.missing[0]!.namedIn.length, whole.limits]).toEqual([40, 40, []]);
+    const some = await small({ answer: 1500 }, CHANNEL);
+    expect(some.places[0]!.usedIn.length).toBeLessThan(40);
+    expect(some.missing[0]!.namedIn.length).toBeLessThan(40);
+    expect(some.limits.map(({ what }) => what)).toEqual(["answer"]);
+    const changed = await changePlace(root, OF, "quay", { text: "Of stone." }, some.places[0]!.revision!, {}, { ceilings: { ...READ_CEILINGS, answer: 300 } });
+    held("PlaceChanged", changed);
+    expect([changed.place.usedIn.length < 40, changed.limits.map(({ what }) => what)]).toEqual([true, ["answer"]]);
   });
 
   it("waits on no pipe, reads no record past its length, and writes nothing", async () => {
