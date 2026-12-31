@@ -227,6 +227,32 @@ describe("GET and PUT …/control", () => {
     else expect(existsSync(t.at(`${UNIT}/pipeline.yaml`))).toBe(false);
   });
 
+  // Each key a level has, with a pipeline defined under it in several lines and a comment, and other keys beside it.
+  it.each([
+    ["_/_", "pipeline.yaml", "pipeline", "film-project"], ["_/_", "pipeline.yaml", "scenes", "film-scene"], ["_/_", "pipeline.yaml", "shots", "film-shot"],
+    ["020-cove/_", "scenes/020-cove/pipeline.yaml", "pipeline", "film-scene"], ["020-cove/_", "scenes/020-cove/pipeline.yaml", "shots", "film-shot"],
+    ["010-shore/010-sky", `${UNIT}/pipeline.yaml`, "pipeline", "film-shot"],
+  ])("at %s, a pipeline defined in the text of %s under %s is said, and neither replaced nor taken away by anyone", async (unit, file, key, id) => {
+    const text = `# the film's own\n${key}:\n  id: mine\n  # kept by hand\n  stages: []\nmodels: { still-from-prompt: "fal:a" }\n`;
+    const t = await tide({ [file]: text });
+    const { declared, values } = await t.control(unit);
+    expect(declared).toMatchObject({ [key]: null });
+    expect(values).toMatchObject({ [key]: { pipeline: "mine", state: "inline", file: `tide/${file}` } });
+    for (const by of ["operator", "agent"] as const) {
+      for (const value of [id, null]) {
+        const res = await t.ask(by, "PUT", `/api/films/tide/units/${unit}/control`, { [key]: value });
+        expect(res.statusCode, res.body).toBe(409);
+        expect(res.json()).toMatchObject({ error: "inline", message: expect.stringMatching(new RegExp(`"${key}" is a pipeline defined in the text of tide/${file}.*Move it to a file in pipelines/`)) });
+        expect(readFileSync(t.at(file), "utf-8")).toBe(text);
+      }
+    }
+    // Another key of the file is set beside it, and its lines stay.
+    if (unit === "_/_" && key !== "shots") {
+      expect((await t.ask("operator", "PUT", `/api/films/tide/units/${unit}/control`, { shots: "film-shot-directed" })).statusCode).toBe(200);
+      expect(readFileSync(t.at(file), "utf-8")).toBe(`${text}shots: film-shot-directed\n`);
+    }
+  });
+
   it("says a file that cannot be read, and one with a pipeline in its own text, and answers", async () => {
     const t = await tide({ [`${UNIT}/pipeline.yaml`]: "pipeline: [\n", "pipeline.yaml": "pipeline: { id: mine, stages: [] }\n" });
     expect((await t.control()).values.pipeline).toMatchObject({ pipeline: null, state: "unreadable", problem: `tide/${UNIT}/pipeline.yaml does not parse` });

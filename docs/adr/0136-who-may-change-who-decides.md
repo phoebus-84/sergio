@@ -79,6 +79,13 @@ be held, in a step of its own. A pipeline named for one call is judged for an ep
 - A unit under way that the agent brings back from where no unit is read is refused to it: what it was asked
   there is not known. A person brings it back.
 
+## Who has to act
+
+- A client that offers a change of who decides reads `values` first: `declared` is null for a value the file
+  defines in its own text or that cannot be read, as it is for one that is not declared, and only `state`
+  tells them apart. It offers no change where `state` is not `named`, and for the agent none to ask less where
+  `underWay` is true.
+
 ## Limits
 
 - What an agent with a shell can write is not held by this step, as ADR-0073 says of the studio's files.
