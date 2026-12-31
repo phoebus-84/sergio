@@ -83,7 +83,7 @@ export function registerToolRunRoutes(app: FastifyInstance, { root, runs }: Tool
   }, async (_request, reply) => {
     const tools = await toolsFor(reply);
     if (!tools) return reply;
-    const answer: RunnableTools = { tools: tools.list().map(({ episodeOnly, opaque: _opaque, asksOfAnother: _asksOfAnother, ...tool }) => ({ ...tool, units: unitsOf({ episodeOnly, parameters: tool.parameters }), several: severalOf(tool.name) })) };
+    const answer: RunnableTools = { tools: tools.list().map(({ episodeOnly, opaque: _opaque, idsAlone: _idsAlone, asksOfAnother: _asksOfAnother, ...tool }) => ({ ...tool, units: unitsOf({ episodeOnly, parameters: tool.parameters }), several: severalOf(tool.name) })) };
     return answer;
   });
 

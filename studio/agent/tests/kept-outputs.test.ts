@@ -21,6 +21,8 @@ import { syncBuiltinESMExports } from "node:module";
 import { FAKE_API_ROOT } from "@av/worldlabs-atlas";
 import { editSpec, specEpisode } from "@studio/episode/testing";
 import { createFilm, createScene, createShot, editCut, unitOf } from "@studio/film";
+import { createCharacter, readCharacter } from "@studio/cast";
+import { undoStep } from "@studio/contracts/src/generation-results.mjs";
 import { deleteFile, restoreFile } from "@studio/contracts/src/file-history.mjs";
 import { UNIT_SPACE_TOOLS, validateUnitSpace } from "@studio/contracts/src/unit-space-answers.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal, type JournalEvent } from "@studio/contracts/src/journal.mjs";
@@ -29,7 +31,7 @@ import { reconcileTurn, takeBaseline } from "@studio/contracts/src/turn-files.mj
 import { promptPathOf } from "@studio/contracts/src/generation-assets.mjs";
 import { assetsAsked } from "../mcp/made-assets.mjs";
 import { filesOfTexts } from "../mcp/run-texts.mjs";
-import { OPERATOR_TOOLS, WRITES_UNJOURNALED, openOperatorTools, type OperatorTools } from "../mcp/operator-tools.js";
+import { OPERATOR_TOOLS, WRITES_AROUND, WRITES_UNJOURNALED, openOperatorTools, type OperatorTools } from "../mcp/operator-tools.js";
 import { COMFY, VOICES, fakeNetwork, motion, writePrograms, type FakeNetwork } from "./fixtures/fake-studio.js";
 import { writeFace, writeTake } from "./fixtures/face-episode.js";
 import { walkerGlb } from "./fixtures/walker.js";
@@ -371,7 +373,7 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
 
   it("is held here for every tool of a person's list that writes, or written down with why it is not", () => {
     const writing = Object.entries(OPERATOR_TOOLS).filter(([, tool]) => !tool.readOnly).map(([name]) => name).sort();
-    expect([...Object.keys(CASES), ...Object.keys(WRITES_UNJOURNALED)].sort()).toEqual(writing);
+    expect([...Object.keys(CASES), ...Object.keys(WRITES_UNJOURNALED), ...Object.keys(WRITES_AROUND)].sort()).toEqual(writing);
     for (const [name, why] of Object.entries(WRITES_UNJOURNALED)) {
       expect(why.length, name).toBeGreaterThan(20);
       // Only the tools that bring material in, or index it: what makes or transforms a file is never let off.
@@ -384,6 +386,36 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
       expect([on.includes("episode"), on.includes("shot")], kind).toEqual([true, true]);
     }
   });
+
+  it("is, of what writes around the unit, in the history of the level it writes in: a release, on an episode and on a film's shot", async () => {
+    expect(Object.keys(WRITES_AROUND)).toEqual(["pva_release_model"]);
+    for (const on of EVERY) {
+      const { ref, dir } = unitFor(on);
+      rig(dir);
+      expect((await run("pva_rig_sheet", { ...ref, rigPath: "assets/models/guide.glb" })).result.isError).toBe(false);
+      const level = join(library, ref.channel);
+      const as = { root: library, unit: { channel: ref.channel, series: "_", episode: "_" }, levelDir: level, origin: "human" as const, asked: true };
+      createCharacter(library, [ref.channel], { id: "guide", name: "The Guide" });
+      const [unit, folder] = [tree(dir), join(level, "characters")];
+      const before = tree(folder);
+      const release = () => run("pva_release_model", { ...ref, modelPath: "assets/models/guide.glb", character: "guide" });
+      // Run apart, as the gateway runs it.
+      const first = await release();
+      expect(first.result.isError, first.said).toBe(false);
+      expect(changed(unit, tree(dir))).toEqual([]);
+      const lines = madeBy(level, first.id);
+      expect(lines.map(({ data }) => (data as { path: string }).path.replace("characters/", "")).sort()).toEqual(changed(before, tree(folder)));
+      expect(lines.every(({ actor, data }) => actor === "human" && (data as { origin: string }).origin === "human")).toBe(true);
+      expect(readdirSync(level)).not.toContain(".making");
+      // Pressed again, no second release is made of the same.
+      const [now, again] = [tree(folder), await release()];
+      expect([again.result.isError, again.said]).toEqual([false, expect.stringContaining("nothing was released again")]);
+      expect(changed(now, tree(folder))).toEqual([]);
+      expect(readCharacter(library, [ref.channel], "guide").manifest!.forms![0]!.releases).toHaveLength(1);
+      expect((await undoStep(as, first.id)).outcome).toBe("undone");
+      expect(changed(before, tree(folder))).toEqual([]);
+    }
+  }, 60_000);
 
   it.each([...PAID])("%s, called by the agent in its turn: its files are said once, by its own lines, and the turn's end adds nothing", async (name) => {
     const one = CASES[name]!;
