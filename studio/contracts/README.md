@@ -356,6 +356,19 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
+**0.61.0** (ADR-0136) has who says each value of a unit's control, and what a change of it was made on. A `UnitControl` has three more fields: `values`, each
+value the level has as it is in force (`pipeline`, `from`, `file`, `state`, `problem`, `underWay`, `unjudged`), and `revision`, both always there; and
+`warnings`, which may be missing, as `unjudged` may in a value. `UnitControlChange` is the body of the PUT, which takes `expected`. A `FilmRefusal` may have
+`details.control`, and its `error` may be `inline`, `unreadable`, `value-in-use` (409), `no-pipeline` (422), or, of a control, `revision-conflict` (409) and `operator` (403).
+**What breaks for a client**, the schemas being closed, both ways:
+
+- a validator of an earlier version refuses every answer of `GET` and `PUT …/control`, and the `revision-conflict` of a control;
+- a validator of this version refuses the same answers of an earlier engine, which has neither `values` nor `revision`;
+- a client that reads `declared` alone takes for not declared what the file defines in its own text or cannot be read: `declared` is null for all three, and `values` tells them apart;
+- a person's change that an earlier engine made may be refused, by the codes above: a client shows them.
+
+In `src/`: `who-decides.mjs`, the door to who decides, whose judge each process that writes for the agent gives (`decidesBy`).
+
 **0.60.0** (ADR-0137) has the 3D sets of the places of a channel and of a series. A `SeenPlace` has one more field, always there: `sets`, each a
 `SharedSet`: `set`, a film's `PlaceSet`; `askedBy`, the episode that began it, or null; and `job`, the `SetJob` it has under way at the provider, or null.
 **What breaks for a client**, the schemas being closed, both ways:
