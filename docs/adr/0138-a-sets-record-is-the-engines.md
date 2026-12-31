@@ -44,6 +44,8 @@ their own for a job that failed, for two who ask at once and for a call cut off.
 ## Consequences
 
 - A film whose steps all come out has the ledger it had: the same lines, in the same order, for the same amounts. A reservation says besides which set it is for.
+- A film's request is what it was, under another name (`Idempotency-Key`): the name has the count of the jobs that ended, and the hash of the request. So a request that an earlier version sent, and whose
+  answer it never heard, is not known here: asked for again it is a new job, and what was set aside for the first stays counted.
 - A film's job that failed is paid once, or given back, by the rule of a shared place's; the step can be asked for again.
 - A person mends a `set.json` on the disk alone, and at their own risk: what is changed there and is still a whole record is believed.
 - A file of a set can be put back by a person, from the versions kept or from elsewhere, and the record then agrees with it again if it is the file it was.
