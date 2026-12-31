@@ -356,6 +356,17 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
+**0.58.0** (ADR-0134) has a person make and change a character: `POST {level}/characters` and `PATCH {level}/characters/:id`, with
+`CharacterCreation`, `CharacterChange`, `CharacterChanged` and `CharacterRefusal` in `character-answers.schema.json`. A `SeenCharacter` has two
+more fields, always there: `revision`, the state its record was read at, which a change sends back, and `likeness`. **What breaks for a client**,
+the schemas being closed, both ways:
+
+- a validator of an earlier version refuses the answer of `GET {level}/characters` as soon as there is a character in it;
+- a validator of this version refuses the same answer of an earlier engine, which has neither field. A list with no character is held by both.
+
+In `src/`: the guarded name `character`, a character's record of a channel, a series, a film or a scene, which the agent changes by a writer that says
+`own: "character"` alone; `isCharacterPlace` of `engine-records.mjs`.
+
 **0.57.0** (ADR-0133) has the places of a channel and of a series: `place.schema.json` and `place-answers.schema.json`, of `GET` and `POST
 {level}/places` and `PATCH {level}/places/:place`, with `src/place.mjs` and `src/place-answers.mjs`. `EpisodeManifestChange` takes `places`, the ids of the
 places an episode uses. In `src/`: `placePath`, `LOCATIONS_DIR` and `PLACE_MANIFEST` of `layout.mjs`; the guarded name `location`, the record of such a
