@@ -208,6 +208,20 @@ export type FileRefusal = GatewayError & {
 
 export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions" | "locks" | "steps" | "staging" | "turns" | "pairings" | "rentals" | "requests" | "place-set" | "place-jobs" | "media-copies" | "cut-history" | "cut-work" | "sections" | "render-cache";
 
+export type SetJobRefusal = GatewayError & {
+  error?: "SET_JOB_UNDER_WAY";
+  details: {
+    /** The path refused, as the request named it. */
+    path: string;
+    /** The set's folder, as a path of its level. */
+    set: string;
+    /** The step the job makes; null when its note cannot be read, and whether one is under way is not known. */
+    step: string | null;
+    /** The episode that asked, `<channel>/<series>/<episode>`, which collects it; null for a film's, and when the note cannot be read. */
+    askedBy: string | null;
+  };
+};
+
 export type EngineRecordRefusal = GatewayError & {
   error?: "ENGINE_RECORD";
   details: {

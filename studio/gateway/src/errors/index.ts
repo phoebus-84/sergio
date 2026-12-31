@@ -47,6 +47,9 @@ export const ErrorCode = {
   /** One of the engine's own folders in a unit (`.making`, `.revisions`, `.cut`, `.cache/…`) is a link: nothing is written or removed through it (ADR-0088). */
   ENGINE_FOLDER: "ENGINE_FOLDER",
 
+  /** A folder that is, or holds, a 3D set with a job under way at its provider: not moved, renamed or deleted (ADR-0138). */
+  SET_JOB_UNDER_WAY: "SET_JOB_UNDER_WAY",
+
   /** A change, through a route of a level's files, of a record only the engine writes (#264). */
   ENGINE_RECORD: "ENGINE_RECORD",
 
@@ -282,6 +285,7 @@ function statusForCode(code: ErrorCodeType): number {
     case ErrorCode.FILE_BUSY:
     case ErrorCode.REVISION_DAMAGED:
     case ErrorCode.ENGINE_FOLDER:
+    case ErrorCode.SET_JOB_UNDER_WAY:
       return 409;
     case ErrorCode.REVISION_NOT_KEPT:
       return 410;

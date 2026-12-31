@@ -38,6 +38,7 @@ import { listRevisions, noLongerKept, revisionFile } from "@studio/contracts/src
 import {
   deleteFile, makeFolder, moveFile, putBackLeft, restoreFile, revisionOf, writeFiles, type FileHistory, type FileRefusal, type FilesWritten, type Stale, type StepStopped, type WrittenFile,
 } from "@studio/contracts/src/file-history.mjs";
+import type { SetJobNoted } from "@studio/contracts/src/set-jobs.mjs";
 import type {
   FileCreated, FileDeleted, FileEntry, FileMoved, FilesUploaded, FileWritten, LevelListing, RevisionList, RevisionRestored,
 } from "@studio/contracts/bindings/ts/level-files.ts";
@@ -329,6 +330,13 @@ export function refuseChange(reply: FastifyReply, refusal: FileRefusal, expected
     case "no-unit": return refuse(reply, 404, ErrorCode.UNIT_NOT_FOUND, "The unit is not in the library");
   }
 }
+
+/** A folder with the 3D set of a job that is noted by the folder's name (ADR-0138): said with what frees it. */
+const refuseSetJob = (reply: FastifyReply, relative: string, { set, step, by }: SetJobNoted) =>
+  refuse(reply, 409, ErrorCode.SET_JOB_UNDER_WAY, step === null
+    ? `Whether the 3D set ${set} has a job under way is not known, since the note of it cannot be read: ${relative} is not moved or deleted. A person looks at the provider's own list of jobs, and then takes the note away on the disk (.place-jobs). Nothing was changed`
+    : `The 3D set ${set} has a job under way (${step}${by ? `, asked for by ${by}` : ""}), noted by its name: ${relative} is not moved or deleted, or that step would be paid again. Collect it by asking for the step again, or stop it, or give it up (pva_location_sets { cancel }), and then ask for this again. Nothing was changed`,
+  { path: relative, set, step, askedBy: by });
 
 /** An earlier content that was kept and is not any more (ADR-0094): said with when, for a history to show it. */
 const refuseNotKept = (reply: FastifyReply, relative: string, id: string, droppedAt: string | null) =>
@@ -636,6 +644,7 @@ export function registerWorkspaceFileRoutes(
     if (result.outcome === "missing") return fail(reply, 404, "NOT_FOUND", `No such path: ${body.from}`);
     if (result.outcome === "exists") return fail(reply, 409, "CONFLICT", `Already exists: ${body.to}`);
     if (result.outcome === "refused") return refuseToAgent(reply, result.refusal);
+    if (result.outcome === "set-job") return refuseSetJob(reply, result.path, result.job);
     if (result.outcome !== "moved") return refuseChange(reply, result);
     const answer: FileMoved = { from: body.from, to: body.to };
     return reply.send(answer);
@@ -804,6 +813,7 @@ export function registerWorkspaceFileRoutes(
     switch (result.outcome) {
       case "deleted": return reply.send({ path: relative, deleted: true } satisfies FileDeleted);
       case "refused": return refuseToAgent(reply, result.refusal);
+      case "set-job": return refuseSetJob(reply, result.path, result.job);
       case "root": return fail(reply, 403, "FORBIDDEN", "Refusing to delete the workspace root");
       case "missing": return fail(reply, 404, "NOT_FOUND", `No such path: ${relative}`);
       case "not-empty":

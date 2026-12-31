@@ -3,10 +3,11 @@
 // set's folder is still moved, and deleted, whole.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { appendJournalEvent } from "@studio/contracts/src/journal.mjs";
+import { validateLevelFiles } from "@studio/contracts/src/level-files.mjs";
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
@@ -100,6 +101,59 @@ describe.each(Object.entries(LEVELS))("the record of a 3D set of %s", (_name, [u
     expect(gone.status, JSON.stringify(gone.body)).toBeLessThan(300);
     expect(existsSync(join(root, dir, SET))).toBe(false);
   });
+});
+
+describe.each(Object.entries(LEVELS))("a 3D set of %s with a job under way", (name, [url, dir]) => {
+  const isFilm = name === "a film";
+  const note = (set: string, step: string, over: object | null = null) =>
+    put(isFilm ? `${dir}/.place-jobs/quay/${set}/${step}.json` : `${dir}/.place-jobs/quay/${set}.json`, JSON.stringify({ version: 1, step, by: isFilm ? { channel: "tide", series: "_", episode: "_" } : { channel: "lessons", series: "physics", episode: "tides" }, over }));
+  const details = (path: string, more: object = {}) => ({ path, set: SET, step: "splat-draft", askedBy: isFilm ? null : "lessons/physics/tides", ...more });
+
+  it.each(["agent", "person"] as const)("is not moved, renamed or deleted, nor is a folder it is in, by the %s; what is in it is, and so are its neighbours", async (who) => {
+    put(`${dir}/locations/quay/sets/b/set.json`, RECORD);
+    note("a", "splat-draft");
+    for (const from of [SET, "locations/quay/sets", "locations/quay", "locations"]) {
+      const moved = await ask(who, "POST", `${url}/move`, { from, to: "elsewhere" });
+      expect([moved.status, moved.body.error, moved.body.details], from).toEqual([409, "SET_JOB_UNDER_WAY", details(from)]);
+      expect(validateLevelFiles("SetJobRefusal", moved.body)).toEqual([]);
+      expect(moved.body.message).toMatch(/has a job under way \(splat-draft.*Collect it.*stop it, or give it up/);
+      const deleted = await ask(who, "DELETE", `${url}/files?path=${from}&recursive=true`);
+      expect([deleted.status, deleted.body.error, deleted.body.details], from).toEqual([409, "SET_JOB_UNDER_WAY", details(from)]);
+    }
+    expect(text(`${dir}/${SET}/set.json`)).toBe(RECORD);
+    expect((await ask(who, "POST", `${url}/move`, { from: `${SET}/posed.json`, to: `${SET}/kept.json` })).status).toBe(200);
+    expect((await ask(who, "POST", `${url}/move`, { from: "locations/quay/sets/b", to: "locations/quay/sets/c" })).status).toBe(200);
+  });
+
+  it("is moved once its job is over; and no other takes the place of one that has no folder yet", async () => {
+    note("a", "splat-draft", { spent: true });
+    note("new", "pose");
+    const taken = await ask("person", "POST", `${url}/move`, { from: SET, to: "locations/quay/sets/new" });
+    expect([taken.status, taken.body.details]).toEqual([409, details(SET, { set: "locations/quay/sets/new", step: "pose" })]);
+    expect((await ask("person", "POST", `${url}/move`, { from: SET, to: "locations/quay/sets/other" })).status).toBe(200);
+  });
+
+  it("whose note cannot be read stays where it is: whether a job is under way is not known", async () => {
+    put(isFilm ? `${dir}/.place-jobs/quay/a/pose.json` : `${dir}/.place-jobs/quay/a.json`, "{");
+    const { status, body } = await ask("person", "POST", `${url}/move`, { from: SET, to: "locations/quay/sets/b" });
+    expect([status, body.details, body.message]).toEqual([409, details(SET, { step: null, askedBy: null }), expect.stringContaining("is not known")]);
+  });
+
+  it("is kept where it is by whichever of its folders' names is asked for, a link's too", async () => {
+    note("a", "splat-draft");
+    mkdirSync(join(root, dir, "stash"));
+    renameSync(join(root, dir, "locations/quay"), join(root, dir, "stash/quay"));
+    symlinkSync("../stash/quay", join(root, dir, "locations/quay"));
+    for (const from of ["stash/quay", "stash", "locations/quay"]) expect((await ask("person", "POST", `${url}/move`, { from, to: "elsewhere" })).status, from).toBe(409);
+  });
+});
+
+it("a series' set with a job is kept where it is by the routes of its channel too; the series is renamed whole", async () => {
+  put("lessons/series/physics/.place-jobs/quay/a.json", JSON.stringify({ version: 1, step: "pose", by: { channel: "lessons", series: "physics", episode: "tides" }, over: null }));
+  const { status, body } = await ask("person", "POST", "/api/channels/lessons/move", { from: "series/physics/locations/quay", to: "series/physics/locations/pier" });
+  expect([status, body.error]).toEqual([409, "SET_JOB_UNDER_WAY"]);
+  expect((await ask("person", "POST", "/api/channels/lessons/move", { from: "series/physics", to: "series/tides" })).status).toBe(200);
+  expect(existsSync(join(root, "lessons/series/tides/.place-jobs/quay/a.json"))).toBe(true);
 });
 
 it("a line of before that says a set's record is offered no undo, and the step's other files are", async () => {
