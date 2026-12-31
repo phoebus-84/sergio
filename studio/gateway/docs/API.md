@@ -683,7 +683,7 @@ works on a film's unit.
 | `GET /api/films/:film/reviews/waiting` | What waits for a person's review in the film, with the request and the last rejection of each stage (#209); kept current by `review.requested`, `review.answered` and the stages' events |
 | `GET` · `POST /api/films/:film/footage` · `PATCH /api/films/:film/footage/:clip` | The footage log · bring files on this machine in · change a clip's entry (`footage-answers.schema.json`; an episode's is [below](#an-episodes-footage-authenticated)) |
 | `GET` · `PUT …/units/:scene/:shot/manifest` | A unit's manifest · `{ set?, order?, expectedHash? }`, `UnitManifestChange` (#194): the fields and the order written together, only when the result holds; with `expectedHash`, only when the file is still in that state, else `409 revision-conflict` and nothing written (below). Both answer `UnitManifestAnswer` (#193): `{ unit, level, manifest, problems, hash }`, the manifest as its file holds it (open; null when the file is missing or does not parse, with the problem `missing` or `yaml`) and `hash`, the state it is in. A scene or a shot that is not there is `404 no-unit` on both (the read answered it 200 with the problem `missing`), and a film that is not there too |
-| `GET` · `PUT …/control` | The pipeline a unit runs and the ones it declares for the levels under it · `{ pipeline?, scenes?, shots? }` |
+| `GET` · `PUT …/control` | Who decides in a unit and in the levels under it, as the pipelines they run: `UnitControl`, with, of each value, the level and the file that say it and whether anything of it is `underWay` · `{ pipeline?, scenes?, shots?, expected? }`, `UnitControlChange`, null taking a declaration away: [below](#who-decides-in-a-film) |
 | `GET` · `PUT …/cut` | The cut with its problems and status · `{ cut \| ops, expectedRevision }`: refused with `409 revision-conflict` when the cut moved on since it was read. `ops` are edited as the credential's: with the operator key a person's; with the gateway token the agent's, refused `400 bad-edit` to change, move, remove or ripple a clip a person locked, to touch a locked track, to lock or unlock, to add a track holding a locked clip (#229), or to change the place of a locked track, or of one with a locked clip, among the others (ADR-0113). A whole `cut` sent with the gateway token is held to the locks the same |
 | `POST …/cut/undo` · `POST …/cut/redo` | Take back the last step of the cut · do again the step last taken back ([ADR-0112](../../../docs/adr/0112-a-cuts-history-is-its-own.md)): `{ expectedRevision }`, `CutStepBack` in `film-cut.schema.json`. The cut the step leads to is written as a new revision, one more than the cut's. With the operator's key, whoever made the step; with the gateway's token, the agent's, only its own (its edits, and the assemblies it asked for), and to do again only one it took back itself: `403 operator` for any other, and `400 bad-edit` when the step would change what a person locked. `409 nothing-to-undo` / `nothing-to-redo`, `409 revision-conflict`, `409 history-damaged` when the cut the step leads to is not kept any more as it was, `409 outside-change` for a cut held, `422 invalid-cut` when the cut it leads to no longer holds. Answers `CutAnswer` |
 | `GET …/cut/check` | What a render would refuse or warn about, files and effects included; `?quality=final\|preview`, left out it is final, anything else is `400 bad-input` |
@@ -1170,6 +1170,21 @@ changed by others each time this change was judged, three times, or something wa
 request was served; and, to the agent's credential, a project of the library is on
 a disk that does not answer. Then the agent changes nothing in the library until the disk answers,
 or the project's link is taken out of it; a person's changes elsewhere are made.
+
+<a id="who-decides-in-a-film"></a>
+**Who decides in a film is a person's to lower** ([ADR-0136](../../../docs/adr/0136-who-may-change-who-decides.md)).
+The agent's credential is refused `403 operator` a change that would have a person asked less on work under
+way, or that is not shown not to: of `PUT …/control`, of the keys `pipeline`, `scenes` and `shots` of a film's
+`pipeline.yaml` files, and of the manifests in its `pipelines/` folders, by any route that writes, uploads,
+moves, restores or deletes a file. The rest of those files stays its own. `POST {unit}/execute` with a
+`pipeline` that is not the unit's own is refused to it the same way. With the operator's key none of it is
+refused. Before asking, `GET …/control` says it: where a value's `underWay` is true, the agent changes it only
+to what asks as much.
+
+`PUT …/control` answers, to anyone: `409 revision-conflict` when `expected`, the `revision` last read, is not
+what is there, with `details.control` as it is now; `422 no-pipeline` for an id that names no pipeline of that
+level; `409 inline` for a value the file defines in its own text, and `409 unreadable` for a file that cannot
+be read. Nothing is then written.
 
 **What may be spent is a person's to say** (ADR-0115). The agent's credential is refused `403 operator` a
 change of a `settings.yaml`, of any level or in any other folder of a project, that would make, change or remove its `budget`, or leave the file
@@ -2601,7 +2616,7 @@ Uploads are multipart and capped on their own.
 | `REQUEST_KEY_UNANSWERED` | 409 | An `Idempotency-Key` whose gateway is gone and whose answer is not known, with `details.takenAt`, `details.started` and `details.work`; nothing was started again |
 | `REQUEST_KEY_ANSWER_NOT_KEPT` | 409 | An `Idempotency-Key` whose work was done and whose answer is not kept, with `details.status` and `details.read` |
 | `REQUEST_KEY_LET_GO` | 409 | An `Idempotency-Key` whose request was refused before anything was started, with `details.status`: nothing starts with it; a new key is safe (ADR-0124) |
-| `operator` | 403 | The agent's credential asked, of any route that writes in the library, a change of what is a person's (a cut's record, a reference picture's, a `cast.yaml`, the settings that choose `agent.mode`, what makes a film, a unit that holds one of these), by whatever path or link leads there, with `details.path`; `message` says what to do; nothing changed. A film's routes answer it also for keeping a cut |
+| `operator` | 403 | The agent's credential asked, of any route that writes in the library, a change of what is a person's (a cut's record, a reference picture's, a `cast.yaml`, the settings that choose `agent.mode`, who decides in a film under way (ADR-0136), what makes a film, a unit that holds one of these), by whatever path or link leads there, with `details.path`; `message` says what to do; nothing changed. A film's routes answer it also for keeping a cut |
 | `ENGINE_RECORD` | 403 | Any route that writes in the library asked, by whatever path or link leads there, to change a record only the engine writes (a unit's journal, its session record, a signed review or reference, a reference's snapshot or the render it names, a `.revisions` store, a `.making`, a `.requests`, a `.cut/history`, a project's `.cache/media`), or to read or list a `.requests`, which no route does (ADR-0103), with `details.path` and `details.record`; nothing changed |
 | `FORBIDDEN` | 403 | A path the library mount will not serve (e.g. one with `..`); a library address whose signature does not open it, with `details.reason` (`SIGNATURE_INVALID`, `SIGNATURE_EXPIRED`, `SIGNATURE_TOO_LONG`); any request under a `Host` the gateway is not configured for, `details.reason: "UNKNOWN_HOST"` |
 | `PAYLOAD_TOO_LARGE` | 413 | A body over the route's limit, with that limit in bytes in `details.limit`; or an upload over the multipart caps, with the plugin's message and no `details.limit`; or a text read through `file/*` over the most it sends whole, with `details.size` and `details.limit` |

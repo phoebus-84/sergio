@@ -128,6 +128,11 @@ shots: film-shot-directed
 The browser studio sets these from each level's **Who decides** panel. A clip
 or a track a person locked in a cut stays theirs whatever the pipeline.
 
+A person changes them at any time. The agent does where nothing is under way, or
+where a person is asked as much as before; to ask less on work under way is a
+person's to choose
+([ADR-0136](adr/0136-who-may-change-who-decides.md)).
+
 It can be changed while a film is under way. Where the unit's pipeline now asks
 nobody about a stage, an approval given before and a request nobody answered
 hold nothing, and the stages after it go on. A rejection still holds them until
