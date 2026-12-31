@@ -88,6 +88,8 @@ export interface PlaceChange {
 export interface PlaceChanged {
   /** As GET {level}/places says it, with the `revision` for the next change. */
   place: SeenPlace;
+  /** The ceilings that reading it back reached, as in LevelPlaces: with one, its `usedIn` or its pictures may not be all. The change was made whole. */
+  limits: ReadLimit[];
 }
 
 export type PlaceRefusal = GatewayError & {

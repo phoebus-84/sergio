@@ -1200,8 +1200,8 @@ nothing is written; where it could not be written after, what was there is back,
 record was not where it could not be put back. A `200` or a `201` says that both are written.
 
 The agent's credential is refused `403 operator` (`FileRefusal`) what is a person's: a film unit's
-`artifacts/cut-record.json`, a reference picture's record, a series' or a film's `cast.yaml`, a unit's review thread
-(`reviews/<id>.json`), a `settings.yaml` that would change `agent.mode`, by any path that leads there; `film.yaml` made or removed in a project that is there; a
+`artifacts/cut-record.json`, a reference picture's record, a series' or a film's `cast.yaml`, the `location.yaml` of a channel's or a series' place, a unit's review thread
+(`reviews/<id>.json`), a `settings.yaml` that would change `agent.mode`, by any path that leads there, or that would make a folder there; `film.yaml` made or removed in a project that is there; a
 unit that holds a cut's record, or something guarded kept through a link, moved to a place of
 another kind; and a folder moved to where a unit is read with one of these, or a record of the
 engine's, in it. The message says what to do instead.
@@ -2218,8 +2218,8 @@ that could not be read, or a `cast.yaml` with a byte that is not UTF-8, with why
 | Route | Answer |
 |---|---|
 | `GET {level}/places` | `200 LevelPlaces`: `{ at, places, missing, problems, limits }` |
-| `POST {level}/places` | `201 PlaceChanged`: `{ place }`; the operator's key |
-| `PATCH {level}/places/:place` | `200 PlaceChanged`: `{ place }`; the operator's key |
+| `POST {level}/places` | `201 PlaceChanged`: `{ place, limits }`; the operator's key |
+| `PATCH {level}/places/:place` | `200 PlaceChanged`: `{ place, limits }`; the operator's key |
 
 `{level}` is `/api/channels/:channel` or that with `/series/:series`, of a channel: a film's places are
 `GET /api/films/:film/places`, and here a film is `404 a-film`
@@ -2249,12 +2249,12 @@ change is a line of the level's journal, with its undo. The agent has its tools 
 `location.yaml`, by the file routes, `403 operator`.
 
 What is not read is said, and the ceilings are those of [characters, casts and places](#characters-casts-and-places-authenticated): 500 places, and
-the files, bytes and problems of one answer; an episode's record over 512 KB, or that is a link, is not read, and is a problem beside the list.
+the files, bytes and problems of one answer. One that is reached is in `limits`, also when a place was made or changed: the change is whole, and its `usedIn` may not be; an episode's record over 512 KB, or that is a link, is not read, and is a problem beside the list.
 
 Refused (`PlaceRefusal`), with nothing written: `400 BAD_REQUEST` for a body or an id that does not hold; `403 OPERATOR_REQUIRED`; `404
 CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND`, `a-film`, `no-place`; `409 place-exists`, `CONFLICT` with `details.currentRevision` when the place moved on, `FILE_BUSY`;
 `422 invalid-place` for a `location.yaml` that is not one, left as it is, and `not-read` for one that is a link, is in one, or could not
-be read, with why in `details.problem`.
+be read, or where a file is in the place of `locations/` or of the place's folder, with why in `details.problem`.
 
 ### What a level's research holds (authenticated)
 
@@ -2641,7 +2641,7 @@ Uploads are multipart and capped on their own.
 | `REQUEST_KEY_UNANSWERED` | 409 | An `Idempotency-Key` whose gateway is gone and whose answer is not known, with `details.takenAt`, `details.started` and `details.work`; nothing was started again |
 | `REQUEST_KEY_ANSWER_NOT_KEPT` | 409 | An `Idempotency-Key` whose work was done and whose answer is not kept, with `details.status` and `details.read` |
 | `REQUEST_KEY_LET_GO` | 409 | An `Idempotency-Key` whose request was refused before anything was started, with `details.status`: nothing starts with it; a new key is safe (ADR-0124) |
-| `operator` | 403 | The agent's credential asked, of any route that writes in the library, a change of what is a person's (a cut's record, a reference picture's, a `cast.yaml`, the settings that choose `agent.mode`, what makes a film, a unit that holds one of these), by whatever path or link leads there, with `details.path`; `message` says what to do; nothing changed. A film's routes answer it also for keeping a cut |
+| `operator` | 403 | The agent's credential asked, of any route that writes in the library, a change of what is a person's (a cut's record, a reference picture's, a `cast.yaml`, a `location.yaml` of a channel or a series, the settings that choose `agent.mode`, what makes a film, a unit that holds one of these), by whatever path or link leads there, with `details.path`; `message` says what to do; nothing changed. A film's routes answer it also for keeping a cut |
 | `ENGINE_RECORD` | 403 | Any route that writes in the library asked, by whatever path or link leads there, to change a record only the engine writes (a unit's journal, its session record, a signed review or reference, a reference's snapshot or the render it names, a `.revisions` store, a `.making`, a `.requests`, a `.cut/history`, a project's `.cache/media`), or to read or list a `.requests`, which no route does (ADR-0103), with `details.path` and `details.record`; nothing changed |
 | `FORBIDDEN` | 403 | A path the library mount will not serve (e.g. one with `..`); a library address whose signature does not open it, with `details.reason` (`SIGNATURE_INVALID`, `SIGNATURE_EXPIRED`, `SIGNATURE_TOO_LONG`); any request under a `Host` the gateway is not configured for, `details.reason: "UNKNOWN_HOST"` |
 | `PAYLOAD_TOO_LARGE` | 413 | A body over the route's limit, with that limit in bytes in `details.limit`; or an upload over the multipart caps, with the plugin's message and no `details.limit`; or a text read through `file/*` over the most it sends whole, with `details.size` and `details.limit` |

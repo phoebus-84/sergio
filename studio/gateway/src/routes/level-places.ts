@@ -78,8 +78,7 @@ export function registerPlaceRoutes(app: FastifyInstance, { root, ceilings }: Pl
         const body = request.body ?? null;
         const found = validatePlaceAnswer("PlaceCreation", body);
         if (found.length > 0) return refuse(reply, 400, ErrorCode.BAD_REQUEST, "The body is not one this route takes: an id and a name, and what else the place is.", problems(found));
-        const place = await makePlace(root, level, body as PlaceCreation, by(request), options);
-        return reply.status(201).send({ place } satisfies PlaceChanged);
+        return reply.status(201).send(await makePlace(root, level, body as PlaceCreation, by(request), options));
       });
     route<PlaceChanged>("PATCH", `${prefix}/places/:place`, "Change a place of the level's own: PlaceChange in place-answers.schema.json, { name?, text?, pictures?, tags?, expectedRevision }, and PlaceChanged. What is not named stays. A person's alone. What it replaces is kept: `{level}/revisions?path=locations/{id}/location.yaml` lists it and `{level}/revisions/restore` puts it back. Refused as PlaceRefusal says, 409 with the revision there is when the place moved on.",
       async (request, reply, level, options) => {
@@ -87,7 +86,7 @@ export function registerPlaceRoutes(app: FastifyInstance, { root, ceilings }: Pl
         const found = validatePlaceAnswer("PlaceChange", body);
         if (found.length > 0) return refuse(reply, 400, ErrorCode.BAD_REQUEST, "The body is not one this route takes: what to change, and the revision of the place as it was read.", problems(found));
         const { expectedRevision, ...patch } = body as PlaceChange;
-        return { place: await changePlace(root, level, (request.params as { place: string }).place, patch, expectedRevision, by(request), options) };
+        return changePlace(root, level, (request.params as { place: string }).place, patch, expectedRevision, by(request), options);
       });
   }
 }

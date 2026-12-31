@@ -15,7 +15,7 @@ import {
   type CastBy, type Owner, type Place, type PlaceInput, type PlacePatch,
 } from "@studio/cast";
 import type { ReadProblem } from "@studio/contracts/bindings/ts/character-answers.ts";
-import type { LevelPlaces, MissingPlace, PlaceUse, SeenPlace } from "@studio/contracts/bindings/ts/place-answers.ts";
+import type { LevelPlaces, MissingPlace, PlaceChanged, PlaceUse, SeenPlace } from "@studio/contracts/bindings/ts/place-answers.ts";
 import { EPISODES_CONTAINER, LOCATIONS_DIR, PLACE_MANIFEST, SERIES_CONTAINER, episodePath, episodesContainerPath, isLevelName, seriesContainerPath } from "@studio/contracts/src/layout.mjs";
 import { isPlaceId, placesNamed } from "@studio/contracts/src/place.mjs";
 import type { Level } from "@studio/contracts/src/research.mjs";
@@ -180,7 +180,12 @@ class Places {
     }
     const ids: string[] = [];
     for (const { name, is } of (await level.names([LOCATIONS_DIR])).found) {
-      if (name.startsWith(".") || is === "file") continue;
+      if (name.startsWith(".")) continue;
+      if (is === "file") {
+        // One by a place's name is in the place's way; another is a text of the folder.
+        if (isPlaceId(name)) this.reading.beside(level.problem("not-regular", folderOf(name), `${folderOf(name)} is a file, where a folder should be`));
+        continue;
+      }
       if (isPlaceId(name) && is !== "not-regular") ids.push(name);
       else if (is === "folder" && (await level.look([LOCATIONS_DIR, name, PLACE_MANIFEST])).is !== "missing") {
         this.reading.beside(level.problem("name", `${LOCATIONS_DIR}/${name}`, `${JSON.stringify(name)} is not a name a place can have: lowercase letters, digits and single hyphens, at most 64`));
@@ -237,7 +242,7 @@ export class PlaceNotRead extends Error {
 }
 
 /** Write a place, and answer it as the level then sees it. */
-async function written(root: string, places: Places, before: { place: Place; revision: string } | null, place: Place, by: CastBy): Promise<SeenPlace> {
+async function written(root: string, places: Places, before: { place: Place; revision: string } | null, place: Place, by: CastBy): Promise<PlaceChanged> {
   const owner = places.owners[0]!;
   let revision: string;
   try {
@@ -245,6 +250,9 @@ async function written(root: string, places: Places, before: { place: Place; rev
   } catch (error) {
     if (!(error instanceof PlaceNotWritten)) throw error;
     if (error.refusal.outcome === "stale") throw new PlaceMoved(error.refusal.stale.currentRevision);
+    if (error.refusal.outcome === "not-a-folder") {
+      throw new PlaceNotRead({ code: "not-regular", at: atOf(owner), path: error.refusal.path, message: `${error.refusal.path} is a file, where a folder should be` });
+    }
     if (error.refusal.outcome === "link" || error.refusal.outcome === "outside") {
       const at = error.refusal.path;
       throw new PlaceNotRead({ code: "link", at: atOf(owner), path: at, message: `${at} is, or is reached through, a symbolic link: no place is written through one` });
@@ -254,16 +262,16 @@ async function written(root: string, places: Places, before: { place: Place; rev
   places.wrote(owner, place, revision);
   const seen = await places.seen(place.id);
   await places.sayUses(seen);
-  return seen[0]!.place;
+  return { place: seen[0]!.place, limits: places.reading.limits };
 }
 
 /** Make a place of a level, for a person. Throws a PlaceError (`place-exists`) where a record is, whatever it holds. */
-export async function makePlace(root: string, asked: CastingLevel, input: PlaceInput, by: CastBy, options: ReadOptions): Promise<SeenPlace> {
+export async function makePlace(root: string, asked: CastingLevel, input: PlaceInput, by: CastBy, options: ReadOptions): Promise<PlaceChanged> {
   return written(root, new Places(root, asked, options), null, newPlace(input), by);
 }
 
 /** Change a place of a level itself, for a person, on the state it was read at. */
-export async function changePlace(root: string, asked: CastingLevel, id: string, patch: PlacePatch, expectedRevision: string, by: CastBy, options: ReadOptions): Promise<SeenPlace> {
+export async function changePlace(root: string, asked: CastingLevel, id: string, patch: PlacePatch, expectedRevision: string, by: CastBy, options: ReadOptions): Promise<PlaceChanged> {
   assertPlaceId(id);
   const places = new Places(root, asked, options);
   const [own, ...above] = places.owners as [Owner, ...Owner[]];

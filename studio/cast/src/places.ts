@@ -181,6 +181,7 @@ export async function listPlaces(root: string, level: PlaceLevel): Promise<{ pla
       return [];
     }
     const names = await readdir(dir, { withFileTypes: true }).catch(() => (unread.push(`${said} could not be listed`), []));
+    for (const name of names) if (name.isFile() && isPlaceId(name.name)) unread.push(`${said}/${name.name} is a file, where a place's folder would be`);
     return names.filter((name) => isPlaceId(name.name) && !name.isFile()).map(({ name }) => name).sort();
   };
   const ids = await Promise.all(owners.map(idsOf));
@@ -240,7 +241,7 @@ export function usablePlace(owner: Owner, id: string, read: PlaceRead | null, ab
 
 // ── A place, written ────────────────────────────────────────────────────────
 
-type NotWritten = FileRefusal | { outcome: "exists" | "link"; path: string };
+type NotWritten = FileRefusal | { outcome: "exists" | "link" | "not-a-folder"; path: string };
 
 /** A place was not written, and is as it was. */
 export class PlaceNotWritten extends PlaceError {
@@ -249,13 +250,14 @@ export class PlaceNotWritten extends PlaceError {
     this.name = "PlaceNotWritten";
   }
 }
-const CODES: Partial<Record<NotWritten["outcome"], string>> = { record: "ENGINE_RECORD", busy: "FILE_BUSY", stale: "stale", outside: "not-read", link: "not-read", exists: "place-exists" };
+const CODES: Partial<Record<NotWritten["outcome"], string>> = { record: "ENGINE_RECORD", busy: "FILE_BUSY", stale: "stale", outside: "not-read", link: "not-read", "not-a-folder": "not-read", exists: "place-exists" };
 function whyNot(refusal: NotWritten): string {
   switch (refusal.outcome) {
     case "stale": return refusal.stale.message;
     case "exists": return "there is one already, and it is not written over: change it, or give the new one another id";
     case "outside": return "a symbolic link leads out of its level";
     case "link": return `${refusal.path} is a symbolic link: no place is written through one`;
+    case "not-a-folder": return `${refusal.path} is a file, where a folder should be`;
     case "record": return `it is, or leads to, a record only the engine writes (${refusal.hit.record})`;
     case "busy": return refusal.why ?? "another request or process is changing it: try again";
     default: return `no file can be at ${refusal.path}`;
@@ -276,20 +278,27 @@ export async function writePlace(root: string, owner: Owner, read: { place: Plac
   if (content.length > LONGEST) throw new PlaceError(`the place was not written: it would be ${content.length} bytes, over the ${LONGEST} a record is read to`, "bad-input");
   const path = [LOCATIONS_DIR, place.id, PLACE_MANIFEST].join("/");
   const asker = whoAsks();
+  /** What is in the way of the record: a link, or a file where a folder should be. */
+  const inTheWay = async (): Promise<{ outcome: "link" | "not-a-folder"; path: string } | null> => {
+    for (const [at, named] of [[join(dir, ".."), LOCATIONS_DIR], [dir, `${LOCATIONS_DIR}/${place.id}`], [join(dir, PLACE_MANIFEST), path]] as const) {
+      const entry = await lstat(at).catch(() => null);
+      if (!entry) return null;
+      if (entry.isSymbolicLink()) return { outcome: "link", path: named };
+      if (named !== path && !entry.isDirectory()) return { outcome: "not-a-folder", path: named };
+    }
+    return null;
+  };
+  const way = await inTheWay();
+  if (way) throw new PlaceNotWritten(owner, place.id, way);
   const written = await writeFiles({
     root, unit: null, levelDir: ownerDir(root, owner),
     origin: by.origin ?? asker.origin, writer: by.writer ?? asker.writer ?? "pi", correlationId: by.correlationId ?? asker.step ?? newStepId(), warn: by.warn ?? ((message) => console.warn(message)),
   }, [{ path, content, own: "location", expected: read?.revision ?? null }], {
     // Looked at again as it is written, whatever was read before.
-    allow: async () => {
-      for (const [at, named] of [[join(dir, ".."), LOCATIONS_DIR], [dir, `${LOCATIONS_DIR}/${place.id}`], [join(dir, PLACE_MANIFEST), path]] as const) {
-        if (await lstat(at).then((entry) => entry.isSymbolicLink(), () => false)) return named;
-      }
-      return null;
-    },
+    allow: inTheWay,
   });
   if (written.outcome === "written") return written.files[0]!.revision;
-  if (written.outcome === "refused") throw new PlaceNotWritten(owner, place.id, { outcome: "link", path: written.refusal });
+  if (written.outcome === "refused") throw new PlaceNotWritten(owner, place.id, written.refusal);
   if (written.outcome === "too-large" || written.outcome === "exists") throw new Error(`a place was refused for ${written.outcome}, which was not asked`);
   // Written as a change of nothing, so that its line has an undo, which takes it away again.
   if (written.outcome === "stale" && read === null) throw new PlaceNotWritten(owner, place.id, { outcome: "exists", path });

@@ -309,13 +309,21 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "place"
+        "place",
+        "limits"
       ],
       "description": "A place after it was made or changed.",
       "properties": {
         "place": {
           "$ref": "#/$defs/SeenPlace",
           "description": "As GET {level}/places says it, with the `revision` for the next change."
+        },
+        "limits": {
+          "type": "array",
+          "items": {
+            "$ref": "character-answers.schema.json#/$defs/ReadLimit"
+          },
+          "description": "The ceilings that reading it back reached, as in LevelPlaces: with one, its `usedIn` or its pictures may not be all. The change was made whole."
         }
       }
     },
@@ -326,7 +334,7 @@
           "$ref": "gateway-error.schema.json#/$defs/GatewayError"
         }
       ],
-      "description": "How the places of a level are refused; nothing is written. 400 `BAD_REQUEST` for a body or an id it does not take; 403 `OPERATOR_REQUIRED` for the agent's credential, `ENGINE_RECORD` for a location.yaml that is also a record the engine keeps; 404 for a level that is not there, `a-film` for a film or its scene, whose places are GET /api/films/{film}/places, and `no-place` for one to change that the level has none of its own of, which the message says also of a series that sees its channel's; 409 `place-exists` for one to make where a record is, whatever it holds, `CONFLICT` for a place that is not at `expectedRevision`, and `FILE_BUSY` (retryable) while another holds it; 422 `invalid-place` for a location.yaml that is not one, left as it is, and `not-read` for one that is a link, is in one, or could not be read (`details.problem`).",
+      "description": "How the places of a level are refused; nothing is written. 400 `BAD_REQUEST` for a body or an id it does not take; 403 `OPERATOR_REQUIRED` for the agent's credential, `ENGINE_RECORD` for a location.yaml that is also a record the engine keeps; 404 for a level that is not there, `a-film` for a film or its scene, whose places are GET /api/films/{film}/places, and `no-place` for one to change that the level has none of its own of, which the message says also of a series that sees its channel's; 409 `place-exists` for one to make where a record is, whatever it holds, `CONFLICT` for a place that is not at `expectedRevision`, and `FILE_BUSY` (retryable) while another holds it; 422 `invalid-place` for a location.yaml that is not one, left as it is, and `not-read` for one that is a link, is in one, or could not be read, and where a file is in the place of `locations/` or of the place's folder (`details.problem`).",
       "properties": {
         "error": {
           "enum": [
