@@ -348,6 +348,8 @@ export interface MisplacedPipeline {
   id: string;
   /** The `pipelines/` folder, relative to the library, nearest to where it lies: where to move it. */
   moveTo: string;
+  /** Its name begins with a dot: it is read nowhere until it is renamed. */
+  hidden?: true;
 }
 
 /**
@@ -388,8 +390,8 @@ function existsDir(dir: string): boolean {
  *
  * Walks the whole library once, as the loader used to at every reading: for
  * the gateway's start and `vpr validate`, never for a status reading.
- * Skips `node_modules`, and files and folders whose name starts with a dot, as
- * the loader does.
+ * Skips `node_modules`, and folders whose name starts with a dot, as the
+ * loader does. A manifest whose own name starts with one is said, wherever it is.
  */
 export async function misplacedPipelines(libraryRoot: string): Promise<MisplacedPipeline[]> {
   const root = path.resolve(libraryRoot);
@@ -402,7 +404,8 @@ export async function misplacedPipelines(libraryRoot: string): Promise<Misplaced
       return;
     }
     for (const entry of entries) {
-      if (entry.name.startsWith(".")) continue;
+      const hidden = entry.name.startsWith(".");
+      if (hidden && !entry.isFile()) continue;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         if (entry.name !== "node_modules") await walk(full);
@@ -411,7 +414,7 @@ export async function misplacedPipelines(libraryRoot: string): Promise<Misplaced
       if (!entry.isFile() || !/\.ya?ml$/.test(entry.name)) continue;
       const relative = path.relative(root, full);
       const moveTo = nearestPipelinesFolder(root, relative);
-      if (relative.startsWith(moveTo + path.sep)) continue;
+      if (!hidden && relative.startsWith(moveTo + path.sep)) continue;
       let raw: YamlPipeline | undefined;
       try {
         raw = loadYaml(await fs.readFile(full, "utf-8")) as YamlPipeline;
@@ -419,7 +422,7 @@ export async function misplacedPipelines(libraryRoot: string): Promise<Misplaced
         continue;
       }
       if (!raw?.pipeline?.id || validateYamlPipeline(raw)) continue;
-      found.push({ file: relative, id: raw.pipeline.id, moveTo });
+      found.push({ file: relative, id: raw.pipeline.id, moveTo, ...(hidden ? { hidden } : {}) });
     }
   };
   await walk(root);
@@ -428,6 +431,7 @@ export async function misplacedPipelines(libraryRoot: string): Promise<Misplaced
 
 /** A warning for each misplaced manifest: what it is and where to move it. */
 export function misplacedPipelineWarnings(misplaced: readonly MisplacedPipeline[]): string[] {
-  return misplaced.map(({ file, id, moveTo }) =>
-    `pipeline "${id}" in ${file} is not read: a library's pipelines are read from pipelines/ folders only (ADR-0066); move it to ${moveTo}/`);
+  return misplaced.map(({ file, id, moveTo, hidden }) => hidden
+    ? `pipeline "${id}" in ${file} is not read: its name begins with a dot, and such a file is passed over; rename it${file.startsWith(moveTo + path.sep) ? "" : `, in ${moveTo}/`}`
+    : `pipeline "${id}" in ${file} is not read: a library's pipelines are read from pipelines/ folders only (ADR-0066); move it to ${moveTo}/`);
 }
