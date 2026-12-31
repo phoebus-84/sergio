@@ -356,7 +356,7 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
-**With ADR-0133** a channel and a series have places: `place.schema.json` and `place-answers.schema.json`, of `GET` and `POST
+**0.57.0** (ADR-0133) has the places of a channel and of a series: `place.schema.json` and `place-answers.schema.json`, of `GET` and `POST
 {level}/places` and `PATCH {level}/places/:place`, with `src/place.mjs` and `src/place-answers.mjs`. `EpisodeManifestChange` takes `places`, the ids of the
 places an episode uses. In `src/`: `placePath`, `LOCATIONS_DIR` and `PLACE_MANIFEST` of `layout.mjs`; the guarded name `location`, the record of such a
 place, which the agent changes by a writer that says `own: "location"` alone. It only adds for a client: a film's places, and every
