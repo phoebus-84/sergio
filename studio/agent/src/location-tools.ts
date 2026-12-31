@@ -799,17 +799,17 @@ async function begin(place: SetPlace): Promise<PlaceJob | null> {
 /** Do a call's work at a set while no other call is at it. For a film's, whose steps may be asked for at once, nothing is held. */
 async function onlyOneAtTheSet<T>(libraryRoot: string, asked: AskedSet, work: (held: () => Promise<boolean>) => Promise<T>): Promise<T> {
   if (asked.film !== undefined) return work(async () => true);
-  // Held by the names of a call: whichever of the two places of one id is meant, the two wait for each other.
+  // Held by the names of a call: whichever of the two places of one id is meant, the two are refused beside each other. Which is meant may change until the set is held, and a job of the channel's place is collected by a call that means the series'.
   const held = new Error("held");
   try {
     return await withNameHeld(libraryRoot, setHold(libraryRoot, asked), work, () => held);
   } catch (error) {
     if (error !== held) throw error;
   }
-  // Whose it is, once that call has noted its job; what is wrong with this one is said as it would be with the set free.
+  // Whose job is noted, once one is: who began it, which need not be who is at it. What is wrong with this one is said as it would be with the set free.
   const { shared } = await setAsked(libraryRoot, asked);
   const job = shared && await placeJob(shared).catch(() => null);
-  throw new Error(`another call is at work on the set ${asked.set} of ${asked.location} now${job && !job.over ? `, for the episode ${labelOf(job.by)}, which pays (${job.step}, begun ${job.startedAt})` : ""}: a set has one job at a time, whoever asks. Wait for it, and look again (${LOCATION_SETS_TOOL}): what it makes is there for every episode. Nothing was submitted or reserved`);
+  throw new Error(`another call is at work on the set ${asked.set} of ${asked.location} now${job && !job.over ? ` (a job is noted there for the episode ${labelOf(job.by)}: ${job.step}, begun ${job.startedAt})` : ""}: a set has one job at a time, whoever asks. Wait for it, and look again (${LOCATION_SETS_TOOL}): what it makes is there for every episode. Nothing was submitted or reserved`);
 }
 /**
  * Stop the job of a shared set, for the episode that asked for it. The note goes

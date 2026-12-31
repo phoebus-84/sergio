@@ -204,7 +204,7 @@ describe("a set of a place that several episodes share", () => {
     between.before = async (path) => { if (isTask(path) && !second) { second = failed(pose(TWO)); await second; } };
     const [first] = await Promise.all([pose(ONE)]);
     expect(first.content[0]!.text).toContain("✅");
-    expect((await second!).message).toMatch(/another call is at work on the set a of kitchen now, for the episode jokes\/sketches\/one, which pays .*Nothing was submitted or reserved/);
+    expect((await second!).message).toMatch(/another call is at work on the set a of kitchen now \(a job is noted there for the episode jokes\/sketches\/one: pose, begun .*Nothing was submitted or reserved/);
     expect([keys().length, spent(ONE), spent(TWO)]).toEqual([1, [["reserved", POSE], ["settled", POSE]], []]);
     // Asked again once it is there: there is nothing to pay for.
     await expect(pose(TWO)).rejects.toThrow("already has its posed frames");
@@ -218,7 +218,8 @@ describe("a set of a place that several episodes share", () => {
     const atTheDoor = new Promise<void>((resolve) => { reached = resolve; });
     const otherEnded = new Promise<void>((resolve) => { letGo = resolve; });
     const { address, end } = await serve(async (url) => { if (isTask(url)) { reached(); await otherEnded; } });
-    const asks = (unit: typeof ONE) => promisify(execFile)(process.execPath, ["--import", "tsx", WORKER, root, address, LOCATION_SET_TOOL, JSON.stringify({ ...unit, ...WHERE, pictures: PICTURES })])
+    const over = new AbortController();
+    const asks = (unit: typeof ONE) => promisify(execFile)(process.execPath, ["--import", "tsx", WORKER, root, address, LOCATION_SET_TOOL, JSON.stringify({ ...unit, ...WHERE, pictures: PICTURES })], { signal: over.signal, killSignal: "SIGKILL", timeout: 45_000 })
       .then(({ stdout }) => ({ unit, ...JSON.parse(stdout) as { made: boolean; text: string } }));
     try {
       const first = asks(ONE);
@@ -230,14 +231,31 @@ describe("a set of a place that several episodes share", () => {
       const made = (await Promise.all(both)).find(({ unit }) => unit !== refused.unit)!;
       expect([refused.made, made.made], `${refused.text}\n${made.text}`).toEqual([false, true]);
       expect(refused.text).toMatch(/another call is at work on the set a of kitchen now.*Nothing was submitted or reserved/);
-      if (after) expect([refused.unit, refused.text]).toEqual([TWO, expect.stringContaining("for the episode jokes/sketches/one, which pays (pose, begun ")]);
+      if (after) expect([refused.unit, refused.text]).toEqual([TWO, expect.stringContaining("(a job is noted there for the episode jokes/sketches/one: pose, begun ")]);
       expect([keys().length, fake.submitted("images2PosedRGBD").length, spent(made.unit), spent(refused.unit)]).toEqual([1, 1, [["reserved", POSE], ["settled", POSE]], []]);
       expect([record().askedBy, existsSync(note())]).toEqual([made.unit, false]);
     } finally {
+      // Neither process outlives the test, however it ends.
+      over.abort();
       letGo();
       await end();
     }
   }, 60_000);
+
+  it("is refused beside a call at work though what is noted cannot be read", async () => {
+    let second: Promise<Error> | undefined;
+    between.before = async (path) => {
+      if (!isTask(path) || second) return;
+      const noted = readFileSync(note(), "utf-8");
+      writeFileSync(note(), "{");
+      second = failed(pose(TWO));
+      await second;
+      writeFileSync(note(), noted);
+    };
+    await pose(ONE);
+    expect((await second!).message).toMatch(/^another call is at work on the set a of kitchen now: a set has one job at a time.*Nothing was submitted or reserved$/);
+    expect(keys()).toHaveLength(1);
+  });
 
   it("keeps a job that is under way for the episode that began it: another is told whose it is, and no other step begins", async () => {
     await pose();
@@ -608,7 +626,7 @@ describe("the last look before a request leaves", () => {
     expect(record().askedBy).toEqual(TWO);
 
     /** Another process of the machine, asked for the same. */
-    function other(unit: typeof ONE) { return promisify(execFile)(process.execPath, ["--import", "tsx", WORKER, root, stop.address, LOCATION_SET_TOOL, JSON.stringify({ ...unit, ...WHERE, pictures: PICTURES })]); }
+    function other(unit: typeof ONE) { return promisify(execFile)(process.execPath, ["--import", "tsx", WORKER, root, stop.address, LOCATION_SET_TOOL, JSON.stringify({ ...unit, ...WHERE, pictures: PICTURES })], { killSignal: "SIGKILL", timeout: 45_000 }); }
   }, 60_000);
 
   it.each([
