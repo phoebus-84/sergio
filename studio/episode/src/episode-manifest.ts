@@ -17,6 +17,9 @@
 // episode.json also says how the episode is meant to be made (`approach`,
 // ADR-0082), as far as it corrects its series': what it does not say is read
 // from the series' series.json, which is no file of this record.
+//
+// And it says which places the episode uses (`places`, ADR-0133), by the ids its
+// series sees them by: what a place is used in is read from there.
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
@@ -24,6 +27,7 @@ import { join } from "node:path";
 import { isMap, parseDocument } from "yaml";
 import { episodeApproachInForce, type EpisodeApproachInForce, type ManifestProblem } from "@studio/contracts/src/film.mjs";
 import { WORKSPACE_DIR, episodePath } from "@studio/contracts/src/layout.mjs";
+import { placesNamed } from "@studio/contracts/src/place.mjs";
 import { unitTitle } from "@studio/contracts/src/unit-title.mjs";
 import { putFiles } from "@studio/contracts/src/guarded-write.mjs";
 import { approachFlaws, doesNotHold, jsonText, leftOf, mapping, readFile, said, saidOf, type Mapping, type ReadFile } from "./manifest-file.js";
@@ -75,6 +79,8 @@ export interface EpisodeManifestSet {
   description?: string;
   /** How it is meant to be made: merged part by part, null taking back what the episode says of it. */
   approach?: unknown;
+  /** The places it uses, all of them, by their ids; null or none for no place. */
+  places?: readonly string[] | null;
 }
 
 type Files = Record<RecordFile, ReadFile>;
@@ -173,7 +179,7 @@ function yamlTitled(source: string, title: string): string | null {
  * that is as it should be, or that cannot be brought in step, is not among them.
  */
 function nextFiles(ref: EpisodeRef, files: Files, asked: EpisodeManifestSet): Map<RecordFile, string> {
-  const { approach, ...set } = asked;
+  const { approach, places, ...set } = asked;
   const now = new Date().toISOString();
   const next = new Map<RecordFile, string>();
   const differs = (value: Mapping) => Object.entries(set).some(([key, each]) => value[key] !== each);
@@ -181,10 +187,17 @@ function nextFiles(ref: EpisodeRef, files: Files, asked: EpisodeManifestSet): Ma
   const manifest = files["episode.json"].value;
   const made = "approach" in asked ? withApproach(manifest, approach) : { next: { ...manifest }, changed: false };
   if ("problems" in made) throw new EpisodeManifestError(doesNotHold(`${ref.channel}/${ref.series}/${ref.episode}`, made), "bad-manifest", leftOf(made), made.problems);
-  if (made.changed || (manifest ? differs(manifest) : Object.keys(set).length > 0)) {
+  const isPlaced = places !== undefined && JSON.stringify(made.next.places ?? null) !== JSON.stringify(places?.length ? places : null);
+  if (isPlaced) {
+    if (places?.length) made.next.places = [...places];
+    else delete made.next.places;
+    const { problem } = placesNamed(made.next);
+    if (problem) throw new EpisodeManifestError(`${ref.channel}/${ref.series}/${ref.episode} was not changed: ${problem}`, "bad-manifest");
+  }
+  if (made.changed || isPlaced || (manifest ? differs(manifest) : Object.keys(set).length > 0)) {
     next.set("episode.json", jsonText({ ...(manifest ? {} : { version: 1, channel: ref.channel, series: ref.series, slug: ref.episode }), ...made.next, ...set }));
   }
-  // The approach is episode.json's alone: the other files say what the episode is called, and are not made for it.
+  // The approach and the places are episode.json's alone: the other files say what the episode is called, and are not made for it.
   if (Object.keys(set).length === 0) return next;
 
   const metadata = files[".workspace/metadata.json"];
@@ -207,7 +220,7 @@ const writeAll = (dir: string, next: Map<RecordFile, string>): void => putFiles(
 
 /**
  * Change what an episode is called or what it is about, in every file that
- * says so; or how it is meant to be made, in episode.json. With `expectedHash`, only when the record is in that state still,
+ * says so; or how it is meant to be made or which places it uses, in episode.json. With `expectedHash`, only when the record is in that state still,
  * else `revision-conflict` and nothing written. A file of it that is missing
  * is made when it has some of what was asked to say; an episode.json that does not parse is left as it is and refused
  * (`bad-manifest`), and an episode.yaml or a metadata.json that does not is
@@ -239,5 +252,7 @@ export async function changeEpisodeManifest(
   const answer = answerOf(ref, readFiles(dir), series);
   const keys: string[] = (["description", "title"] as const).filter((key) => before[key] !== answer[key]);
   if (JSON.stringify(before.manifest?.approach) !== JSON.stringify(answer.manifest?.approach)) keys.unshift("approach");
+  if (JSON.stringify(before.manifest?.places) !== JSON.stringify(answer.manifest?.places)) keys.push("places");
+  keys.sort();
   return { answer, keys, written: next.size > 0 };
 }

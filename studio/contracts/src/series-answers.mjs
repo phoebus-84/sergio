@@ -11,6 +11,7 @@
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import peopleSchema from "../schemas/v1alpha1/people.schema.json" with { type: "json" };
+import placeSchema from "../schemas/v1alpha1/place.schema.json" with { type: "json" };
 import schema from "../schemas/v1alpha1/series-answers.schema.json" with { type: "json" };
 import agentSession from "../schemas/v1alpha1/agent-session.schema.json" with { type: "json" };
 import filmSchema from "../schemas/v1alpha1/film.schema.json" with { type: "json" };
@@ -74,6 +75,7 @@ export const SERIES_WAITING_LIMITS = Object.freeze({
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true, allowUnionTypes: true });
 addFormats(ajv);
 ajv.addSchema(peopleSchema);
+ajv.addSchema(placeSchema);
 for (const each of [gatewayError, journalEvent, agentSession, filmSchema, styleSchema, filmUnits, libraryAnswers, productionAnswers, journalAnswers, schema]) ajv.addSchema(each);
 
 /** `/waiting/0/kind` as `$.waiting[0].kind`. */
