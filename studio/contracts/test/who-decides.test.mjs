@@ -30,7 +30,7 @@ const asked = (look, change) => {
 test("a declaration, a manifest, a folder and a link are judged; any other file is not", async () => {
   const { root, look } = await film((at) => symlinkSync("notes.md", join(at, "tide", "a-link")));
   const write = (file, content = "x") => ({ writes: [{ real: join(root, file), content }] });
-  for (const file of ["tide/pipeline.yaml", "tide/PIPELINE.YAML", "tide/pipelines/a.yaml", "pipelines/deep/a.yml", "tide/scenes/a/shots/b/pipeline.yaml"]) assert.equal(asked(look, write(file)).length, 1, file);
+  for (const file of ["tide/pipeline.yaml", "tide/PIPELINE.YAML", "tide/pipelines/a.yaml", "pipelines/deep/a.yml", "tide/scenes/a/shots/b/pipeline.yaml", "tide/pipeline.yaml/notes.md"]) assert.equal(asked(look, write(file)).length, 1, file);
   for (const file of ["tide/notes.md", "tide/scenes/a/artifacts/cut.json", "tide/pipelines.yaml"]) assert.equal(asked(look, write(file)).length, 0, file);
   const op = (taken, put = null) => ({ op: { taken: join(root, taken), put: put && join(root, put) } });
   for (const change of [op("tide/assets"), op("tide/a-link"), op("tide/notes.md", "tide/pipeline.yaml")]) assert.equal(asked(look, change).length, 1);

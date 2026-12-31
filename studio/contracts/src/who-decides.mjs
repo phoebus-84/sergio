@@ -26,10 +26,10 @@ const shared = (globalThis[Symbol.for("@studio/contracts/who-decides")] ??= { ju
 /** Say the judge that the process has. With none said, no file that says who decides is the agent's to change in a library that has a film. */
 export const decidesBy = (judge) => void (shared.judge = judge);
 
-/** Whether a file so named is one whose text says who decides, by its own names: a level's declaration, or what is in a folder of manifests. */
+/** Whether a file so named is one whose text says who decides, by its own names: a level's declaration, or what is in a folder of manifests; or goes through a declaration's name, and would make a folder where it is read. */
 export const saysWhoDecides = (file) => {
   const names = file.split(path.sep).map(guardedName);
-  return names.at(-1) === DECLARES || names.includes(MANIFESTS);
+  return names.includes(DECLARES) || names.includes(MANIFESTS);
 };
 
 /** Whether what a file so named would hold is to be known before it is written there: only a YAML file of those is read. */
