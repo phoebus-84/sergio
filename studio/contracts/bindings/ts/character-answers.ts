@@ -238,7 +238,7 @@ export interface CharacterChanged {
 }
 
 export type CharacterRefusal = GatewayError & {
-  error?: "BAD_REQUEST" | "bad-slug" | "UNAUTHORIZED" | "OPERATOR_REQUIRED" | "ENGINE_RECORD" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND" | "SCENE_NOT_FOUND" | "no-character" | "character-exists" | "CONFLICT" | "FILE_BUSY" | "no-form" | "invalid-character" | "too-large" | "link" | "not-read";
+  error?: "BAD_REQUEST" | "PAYLOAD_TOO_LARGE" | "bad-slug" | "UNAUTHORIZED" | "OPERATOR_REQUIRED" | "ENGINE_RECORD" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND" | "SCENE_NOT_FOUND" | "no-character" | "character-exists" | "CONFLICT" | "FILE_BUSY" | "no-form" | "invalid-character" | "too-large" | "link" | "not-read";
   details?: {
     /** With `CONFLICT`: the state it is in; null when it is not there, or cannot be read. */
     currentRevision?: CharacterRevision | null;

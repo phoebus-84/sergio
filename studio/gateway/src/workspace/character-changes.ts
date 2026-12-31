@@ -74,6 +74,6 @@ export async function changeAsked(root: string, asked: CastingLevel, id: string,
   const next = changedCharacter(manifest, { ...change as CharacterPatch, ...(voice === undefined ? {} : { voiceProfile: voice }) });
   if (isSame(next, manifest)) return said(root, asked, id, { manifest, revision: read.revision }, options);
   const text = await textApart("character", next, { length: read.written, waitMs: reading.ceilings.waiting, signal: options.signal });
-  const revision = await writeCharacter(root, owner, id, read.revision, heldText("character", text, "its texts or its metadata"), kept);
+  const revision = await writeCharacter(root, owner, id, read.revision, heldText("character", text, "the descriptions of its forms, the notes of its releases or its metadata: its three texts are files of their own"), kept);
   return said(root, asked, id, { manifest: next, revision }, options);
 }

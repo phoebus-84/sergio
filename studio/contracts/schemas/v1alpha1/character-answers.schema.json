@@ -1072,11 +1072,12 @@
           "$ref": "gateway-error.schema.json#/$defs/GatewayError"
         }
       ],
-      "description": "How a character is refused to be made or changed; nothing is written. 400 `BAD_REQUEST` for a body it does not take, and `bad-slug` for an id, or a level, whose name the engine does not take; 403 `OPERATOR_REQUIRED` for the agent's credential, and `ENGINE_RECORD` for a place that is also one the engine keeps; 404 for a level that is not there, and `no-character` for one the level has not of its own, also where it sees that of the level above, which the message says; 409 `character-exists` for an id that is taken, whatever is there, `CONFLICT` for a character that is not at `expectedRevision`, and `FILE_BUSY` (retryable) while another holds it; 422 `no-form` for a form it has not, `invalid-character` for a character.yaml that is not one, left as it is, and for a change that would make it so, as a current release or a default form it has not, `too-large` for one that would be longer than one that is read (256 KB), or cannot be written out, `link` for a symbolic link on the way to it, and `not-read` for one that could not be read whole (`details.problem`).",
+      "description": "How a character is refused to be made or changed; nothing is written. 400 `BAD_REQUEST` for a body it does not take, and `bad-slug` for an id, or a level, whose name the engine does not take; 413 `PAYLOAD_TOO_LARGE` for a body longer than the gateway takes; 403 `OPERATOR_REQUIRED` for the agent's credential, and `ENGINE_RECORD` for a place that is also one the engine keeps; 404 for a level that is not there, and `no-character` for one the level has not of its own, also where it sees that of the level above, which the message says; 409 `character-exists` for an id that is taken, whatever is there, `CONFLICT` for a character that is not at `expectedRevision`, and `FILE_BUSY` (retryable) while another holds it; 422 `no-form` for a form it has not, `invalid-character` for a character.yaml that is not one, left as it is, and for a change that would make it so, as a current release or a default form it has not, `too-large` for one that would be longer than one that is read (256 KB), or cannot be written out, `link` for a symbolic link on the way to it, and `not-read` for one that could not be read whole (`details.problem`).",
       "properties": {
         "error": {
           "enum": [
             "BAD_REQUEST",
+            "PAYLOAD_TOO_LARGE",
             "bad-slug",
             "UNAUTHORIZED",
             "OPERATOR_REQUIRED",

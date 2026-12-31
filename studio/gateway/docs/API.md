@@ -2168,7 +2168,8 @@ current? }`, of a form it has; `current` is the release that a new casting takes
 they do when it is `retired`. A `likeness` is sent whole. `expectedRevision` is the `revision` read, and the answer has the next one.
 Its texts are files, `{level}/file/characters/<id>/character.md`. A character of the level above is changed there: here it is `404
 no-character`, which says so. What is replaced is kept: `{level}/revisions?path=characters/<id>/character.yaml` lists it,
-`{level}/revisions/restore` puts it back, and the change is a line of the level's journal; a making is one step, undone whole. The agent
+`{level}/revisions/restore` puts it back, and the change is a line of the level's journal; a making is one step, undone whole at the
+address of what has the journal: `{level}/generations/undo` of a channel or a series, `{unit}/generations/undo` of a film (`…/series/_/episodes/_`) or a scene (`…/series/:scene/episodes/_`). The agent
 has its tools, `pva_create_character` and `pva_update_character`, and its credential is refused here and, for `character.yaml`, by the file routes, which also keep it from moving or deleting the
 folder of a character.
 
@@ -2228,7 +2229,7 @@ there; `409 CONFLICT` when the cast moved on, with `details.currentRevision`, an
 no-character`, `no-form`, `form-needed` (several forms and no default) and `no-release`; `422 invalid-cast` for a
 `cast.yaml` that is not one; `422 too-large` for a cast that would be over 256 KB, or whose metadata cannot be written out; `422 not-read` for a `cast.yaml` or a character that is a link, or a record
 that could not be read, or a `cast.yaml` with a byte that is not UTF-8, with why in `details.problem`. A character made or changed
-(`CharacterRefusal`), with nothing written: `400 BAD_REQUEST` and `bad-slug`; `403 OPERATOR_REQUIRED`; `404 no-character`; `409
+(`CharacterRefusal`), with nothing written: `400 BAD_REQUEST` and `bad-slug`; `403 OPERATOR_REQUIRED`; `404 no-character`; `413 PAYLOAD_TOO_LARGE`; `409
 character-exists`, `CONFLICT` with `details.currentRevision`, and `FILE_BUSY`; `422 no-form`; `422 invalid-character` for a
 `character.yaml` that is not one, and for a change that would make it so, a release or a form it has not among them; `422 too-large`,
 `link` and `not-read`, as for a cast.

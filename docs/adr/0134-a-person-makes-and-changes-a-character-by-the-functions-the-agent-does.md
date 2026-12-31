@@ -51,7 +51,7 @@ read at, nor whose likeness it is, so it could not send a change back safely.
 
 - `SeenCharacter` has two more required fields, `revision` and `likeness`. The schema is closed: **a client pinned to
   an earlier version of the contracts refuses `GET {level}/characters`** when there is a character in it, and moves
-  with the engine.
+  with the engine. And the other way about: a validator of this version refuses the list of an earlier engine, which lacks them.
 - A character made in a series with the id of one of its channel's hides that one there, as `hides` says; the roles
   that name it by that id are then the series' own.
 - A retired character stays cast where it was: the status says it to people, and nothing reads it as a refusal.
@@ -65,6 +65,6 @@ read at, nor whose likeness it is, so it could not send a change back safely.
 - A client that writes `character.yaml` with the gateway's token is refused, 403 `operator`; so is one that moves or
   deletes the folder of a character, or the folder of them all, or makes a character of a folder that has a record. A person does it.
 - Each look the doors take at a library lists the folder of each character too. What did not change since is not listed again.
-- A character is not deleted by a route of its own.
+- A character is not deleted by a route of its own. A making undone leaves its folder, empty, which is no character.
 
 **Left open:** a series' own copy of its channel's character, and releasing a form by a person.
