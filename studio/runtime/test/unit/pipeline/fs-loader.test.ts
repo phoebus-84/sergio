@@ -200,6 +200,18 @@ describe("one loader asked more than once at a time", () => {
 });
 
 describe("a file whose name begins with a dot", () => {
+  it("does not stand in for the engine's pipeline of its id", async () => {
+    const engines = writeTempYaml(VALID_CAPABILITY);
+    const own = writeTempYaml(VALID_CAPABILITY.replace('version: "1.0.0"', 'version: "2.0.0"'), ".test-pipeline.yaml");
+    try {
+      const loader = new FileSystemPipelineLoader([engines, own]);
+      expect((await loader.load("test-pipeline"))?.version).toBe("1.0.0");
+      expect(loader.unread).toEqual([]);
+    } finally {
+      for (const dir of [engines, own]) rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it.each([["valid", VALID_CAPABILITY], ["one that does not parse", "pipeline: ["], ["empty", ""]])("is no pipeline, and nothing that could not be read: %s", async (_how, text) => {
     const dir = writeTempYaml(text, ".hidden.yaml");
     writeFileSync(resolve(dir, "seen.yaml"), VALID_CAPABILITY.replace("id: test-pipeline", "id: seen"));

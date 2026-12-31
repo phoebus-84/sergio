@@ -167,6 +167,26 @@ export function pipelineIn(raw: unknown): PipelineDefinition | null {
 const isAbsent = (place: string): Promise<boolean> =>
   fs.lstat(place).then(() => false, (error: NodeJS.ErrnoException) => error.code === "ENOENT");
 
+/**
+ * What a file of a `pipelines/` folder is, by its text: a pipeline; `unread`,
+ * with what is wrong with it, one that cannot be taken as one; or null, a YAML
+ * file that is something else (format.yaml, a config).
+ */
+export function manifestIn(content: string): { definition: PipelineDefinition } | { unread: string[]; schema?: true } | null {
+  let raw: unknown;
+  try {
+    raw = loadYaml(content);
+  } catch (error) {
+    return { unread: [error instanceof Error ? error.message : String(error)] };
+  }
+  if (!(raw as YamlPipeline | null)?.pipeline?.id) {
+    // One that lost its id, or everything, was one.
+    return raw === null || typeof raw !== "object" || "pipeline" in raw ? { unread: ["it says no pipeline's id"] } : null;
+  }
+  const problems = validateYamlPipeline(raw);
+  return problems ? { unread: problems, schema: true } : { definition: toPipelineDef("", raw as YamlPipeline) };
+}
+
 // ── Loader implementation ───────────────────────────────────────────────────
 
 export class FileSystemPipelineLoader implements PipelineLoader {
@@ -238,36 +258,23 @@ export class FileSystemPipelineLoader implements PipelineLoader {
   }
 
   private async loadFile(fullPath: string): Promise<void> {
+    let read: ReturnType<typeof manifestIn>;
     try {
-      const content = await fs.readFile(fullPath, "utf-8");
-      const raw = loadYaml(content) as YamlPipeline;
-
-      if (!raw?.pipeline?.id) {
-        // Not a pipeline file — skip (could be format.yaml, config, etc.),
-        // unless it is one that lost its id, or everything.
-        if (raw === null || typeof raw !== "object" || "pipeline" in raw) this.unread.push(fullPath);
-        return;
-      }
-
-      // Validate against canonical schema
-      const schemaErrors = validateYamlPipeline(raw);
-      if (schemaErrors) {
-        this.log?.(
-          `  WARNING: ${path.basename(fullPath)} failed schema validation:` +
-            `\n    ${schemaErrors.join("\n    ")}`,
-        );
-        // Do not load invalid pipelines
-        this.unread.push(fullPath);
-        return;
-      }
-
-      const def = toPipelineDef(fullPath, raw);
-      this.definitions.set(def.name, def);
-      this.log?.(`  ${def.name} @ ${def.version} from ${path.basename(fullPath)}`);
+      read = manifestIn(await fs.readFile(fullPath, "utf-8"));
     } catch (err) {
-      this.unread.push(fullPath);
-      this.log?.(`  WARNING: Failed to load ${fullPath}: ${err instanceof Error ? err.message : String(err)}`);
+      read = { unread: [err instanceof Error ? err.message : String(err)] };
     }
+    if (read === null) return;
+    if ("unread" in read) {
+      this.unread.push(fullPath);
+      this.log?.(read.schema
+        ? `  WARNING: ${path.basename(fullPath)} failed schema validation:\n    ${read.unread.join("\n    ")}`
+        : `  WARNING: Failed to load ${fullPath}: ${read.unread.join("; ")}`);
+      return;
+    }
+    const def = read.definition;
+    this.definitions.set(def.name, def);
+    this.log?.(`  ${def.name} @ ${def.version} from ${path.basename(fullPath)}`);
   }
 }
 
