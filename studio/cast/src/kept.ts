@@ -97,5 +97,10 @@ export const placeCopy = (root: string, owner: Owner, from: Owner, id: string, r
     const current = stateNow(join(characterDir(root, from, id), CHARACTER_MANIFEST));
     if (current !== revision) throw new CharacterMoved(current);
     takeFolder(folder);
-    putMade(made, folder, { own: "character" });
+    try {
+      putMade(made, folder, { own: "character" });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
+      throw new CastError(`${ownerLabel(owner)}/${CHARACTERS_DIR} is on another disk than the rest of its level, and a copy is given its place whole, on one: nothing was copied`, "other-disk");
+    }
   }, { ...kept, copiedFrom: { channel: ownerLabel(from), path: `${CHARACTERS_DIR}/${id}/${CHARACTER_MANIFEST}`, revision } });

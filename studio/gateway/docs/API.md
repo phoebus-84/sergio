@@ -2238,7 +2238,7 @@ no-character`, `no-form`, `form-needed` (several forms and no default) and `no-r
 that could not be read, or a `cast.yaml` with a byte that is not UTF-8, with why in `details.problem`. A character made or changed
 (`CharacterRefusal`), with nothing written: `400 BAD_REQUEST` and `bad-slug`; `403 OPERATOR_REQUIRED`; `404 no-character`; `413 PAYLOAD_TOO_LARGE`; `409
 character-exists`, `CONFLICT` with `details.currentRevision`, and `FILE_BUSY`; `422 no-form`; `422 invalid-character` for a
-`character.yaml` that is not one, and for a change that would make it so, a release or a form it has not among them; `422 release-changed` for a copy with a release whose files are not what was released, or not there; `422 too-large`,
+`character.yaml` that is not one, and for a change that would make it so, a release or a form it has not among them; `422 release-changed` for a copy with a release whose files are not what was released, or not there; `422 other-disk` for a copy where `characters` is on another disk than its level; `422 too-large`,
 `link` and `not-read`, as for a cast.
 
 ### What a level's research holds (authenticated)

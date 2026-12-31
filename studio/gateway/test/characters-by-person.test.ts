@@ -3,8 +3,9 @@
 // what is replaced is kept, and put back by the routes every file has.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -367,6 +368,24 @@ describe.each([["a series, of its channel's", SERIES, CHANNEL, { level: "channel
     rmSync(at(`${from}/characters/seal/forms/rig/v2`), { recursive: true });
     expect(await refusedCopy(revision)).toMatchObject({ status: 422, error: "release-changed" });
     expect(readdirSync(at(dir)).filter((name) => name === ".making")).toEqual([]);
+  });
+
+  it("is refused, with why, where the level's characters are on another disk than the level", async () => {
+    const { revision } = await read(above, "seal");
+    mkdirSync(at(dir, "characters"), { recursive: true });
+    const { renameSync: rename } = fs;
+    fs.renameSync = (source, to) => {
+      if (String(to).endsWith(join("characters", "seal"))) throw Object.assign(new Error("EXDEV: cross-device link not permitted"), { code: "EXDEV" });
+      rename(source, to);
+    };
+    syncBuiltinESMExports();
+    try {
+      expect(await refusedCopy(revision)).toMatchObject({ status: 422, error: "other-disk" });
+    } finally {
+      fs.renameSync = rename;
+      syncBuiltinESMExports();
+    }
+    await copy();
   });
 
   it.each(["copying", "placing"])("whose process is killed as it is %s is not there at all, and what was made aside goes with the next", { timeout: 60_000 }, async (when) => {
