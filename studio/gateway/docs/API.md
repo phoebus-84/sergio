@@ -644,7 +644,7 @@ film's routes. A name that is no unit's is `400 BAD_REQUEST`, `UNIT_NAME`
 | Route | Answer |
 |---|---|
 | `POST …/episodes` | An episode, made once, as a channel and a series are: `EpisodeCreation`, `{ title, slug?, description?, request?, pipeline?, approach? }`. `slug` left out is made from the title; `request` is the words it is asked for with, written in `artifacts/episode-request.md`; `pipeline` is the text of its own `pipeline.yaml`, when it is not to run its series'; `approach`, its own parts of how it is made (below). `201 EpisodeCreated`: `{ kind, channel, series, episode, createdFiles, styleNotApplied? }`, `episode` as the listing gives it, `styleNotApplied` when which style it reads could not be noted, the library being busy. `400 bad-slug` or `bad-input` with `details.field` (a field that is none of these, a title no name can be made of, a pipeline that is not found); `404 CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND`; `409 name-taken` (`takenBy`: `episode` or `folder`); `403 outside-library`; `500 write-failed`, `500 made-unfinished` and `making-not-known` as a channel's. Takes an `Idempotency-Key`. Journaled in the episode as `unit-created`, said as `workspace` `unit-created` |
-| `GET` · `PUT …/episodes/:episode/manifest` | The episode's own record · `EpisodeManifestChange`, `{ set?: { title?, description?, approach? }, expectedHash? }`. Both answer `EpisodeManifestAnswer`: `{ unit, level, title, description, manifest, identity, approach, approachUnread, problems, problemsLeft, hash }`: what the listing calls it by, `episode.json` and `episode.yaml` whole, and in `problems` each file that is `missing`, `unreadable` or `differs` from `episode.json`. A change is written in every file that says the title or the description (`episode.json`, `episode.yaml`, `.workspace/metadata.json`), making those missing that have some of it to say; a title nobody gave stays missing; with `expectedHash`, only when none of the three moved since, else `409 revision-conflict` and nothing written. `422 bad-manifest` for an `episode.json` that does not parse. Journaled as `manifest-changed`, said as `pipeline` `unit.manifest-changed`, when what the episode is called or about changed; like a film's manifest, what was there is not kept, and its entry has no `undo` |
+| `GET` · `PUT …/episodes/:episode/manifest` | The episode's own record · `EpisodeManifestChange`, `{ set?: { title?, description?, approach?, places? }, expectedHash? }`; `places`, the ids of the places it uses, all of them, or null (ADR-0133). Both answer `EpisodeManifestAnswer`: `{ unit, level, title, description, manifest, identity, approach, approachUnread, problems, problemsLeft, hash }`: what the listing calls it by, `episode.json` and `episode.yaml` whole, and in `problems` each file that is `missing`, `unreadable` or `differs` from `episode.json`. A change is written in every file that says the title or the description (`episode.json`, `episode.yaml`, `.workspace/metadata.json`), making those missing that have some of it to say; a title nobody gave stays missing; with `expectedHash`, only when none of the three moved since, else `409 revision-conflict` and nothing written. `422 bad-manifest` for an `episode.json` that does not parse. Journaled as `manifest-changed`, said as `pipeline` `unit.manifest-changed`, when what the episode is called or about, or the places it uses, changed; like a film's manifest, what was there is not kept, and its entry has no `undo` |
 | `GET` · `PUT …/manifest` | The series' own record, `series.json`, with how its episodes are meant to be made · `SeriesManifestChange`, `{ set?: { approach }, expectedHash? }`, which changes that alone. Both answer `SeriesManifestAnswer`: `{ unit, level, title, description, manifest, approach, approachUnread, problems, problemsLeft, hash }`. With `expectedHash`, only when the file has not moved since, else `409 revision-conflict`; without, a change that finds it moved is made again on what is there. A change is a line of the series' own journal (`GET …/journal?own=true`), `file-changed` of `series.json`, with its `undo`, except the line that makes the file (`change` `created`), whose `undo` is null. `409 FILE_BUSY` (retryable); `422 bad-manifest` for a `series.json` that cannot be read, or an approach that would not hold |
 | `GET` · `PUT /api/channels/:channel/manifest` | `400 bad-unit`, always: a channel has no approach, each of its series says its own |
 | `GET …/waiting` | `SeriesWaiting`: `{ channel, series, waiting, next, episodesRead, unread }`: each stage of each episode that waits for a person, by the episodes' names, with `unit`, `ref`, `kind`, `source`, `since`, `stage` (as the status route gives it to the caller, `reviewOf` with it), `request` and `rejection`. `kind`, the same whoever asks: `review`; `attendance` (only a person may take it, stale or not, and no other stage comes first); `holder` (a person has claimed it); `retry-limit`; `budget`. A layout sheet to sign is a `review` with `source: "files"`; so is an episode's spec asked, sent back or changed since (`stage.review`), whose `since` is when it was asked or sent back, null otherwise. `limit` 1 to 200, 50 by default; `after`, what `next` named: a call reads at most 200 episodes, so a short page can have a `next`. `review.requested`, `review.answered`, `review.invalidated` and the stages' events say when to ask again |
@@ -2212,6 +2212,45 @@ there; `409 CONFLICT` when the cast moved on, with `details.currentRevision`, an
 no-character`, `no-form`, `form-needed` (several forms and no default) and `no-release`; `422 invalid-cast` for a
 `cast.yaml` that is not one; `422 too-large` for a cast that would be over 256 KB, or whose metadata cannot be written out; `422 not-read` for a `cast.yaml` or a character that is a link, or a record
 that could not be read, or a `cast.yaml` with a byte that is not UTF-8, with why in `details.problem`.
+
+### Places of a channel and of a series (authenticated)
+
+| Route | Answer |
+|---|---|
+| `GET {level}/places` | `200 LevelPlaces`: `{ at, places, problems, limits }` |
+| `POST {level}/places` | `201 PlaceChanged`: `{ place }`; the operator's key |
+| `PATCH {level}/places/:place` | `200 PlaceChanged`: `{ place }`; the operator's key |
+
+`{level}` is `/api/channels/:channel` or that with `/series/:series`, of a channel: a film's places are
+`GET /api/films/:film/places`, and here a film is `404 a-film`
+([ADR-0133](../../../docs/adr/0133-a-channel-and-a-series-have-places-of-their-own.md)). Read by either credential, changed by a
+person's; in `place-answers.schema.json`, held with `validatePlaceAnswer`.
+
+**A place** is `{ id, at, path, state, revision, name, text, pictures, tags, createdAt, hides, instead, usedIn, problems }`. A series sees its
+own places and then its channel's; one of its own takes the whole place of its channel's of the same id, which `hides` names, and
+the two are never merged. `state` is `usable`; `broken`, when its record is not one: it is passed over, and `instead` names the place that is
+used while it is; or `not-read`, for a link or a record past a ceiling: which of the two is used is then not known, and is to be shown so. `path` and each
+picture's `file.path` are relative to the place's `at`: `GET {that level}/file/<path>` serves them. A picture that is not there has `there: false`.
+`usedIn` are the episodes of the level asked, `{ series, episode }`, that name the place in their record (`places`, by `PUT …/episodes/:episode/manifest`), as each
+one's series sees the id.
+
+**Made** (`PlaceCreation`): `{ id, name, text?, pictures?, tags? }`. Never over one that is there, whatever its record holds: `409 place-exists`.
+**Changed** (`PlaceChange`): `{ name?, text?, pictures?, tags?, expectedRevision }`; what is not named stays, `pictures` and `tags` are given
+whole, null takes a thing away. `expectedRevision` is the `revision` read; the answer has the next one. Only the level's own: at a series, its
+channel's is `404 no-place`, with that said. To have a series' own, make one of the same id there. A picture is a file of the place's folder,
+`{ path, note? }` with the path from `locations/{id}/`: put it there with `{level}/upload` or `{level}/files`.
+
+What is replaced is kept: `{level}/revisions?path=locations/{id}/location.yaml` lists it, `{level}/revisions/restore` puts it back, and each
+change is a line of the level's journal, with its undo. The agent has its tools (`pva_create_place`, `pva_update_place`): its credential is refused here and, for
+`location.yaml`, by the file routes, `403 operator`.
+
+What is not read is said, and the ceilings are those of [characters, casts and places](#characters-casts-and-places-authenticated): 500 places, and
+the files, bytes and problems of one answer; an episode's record over 512 KB, or that is a link, is not read, and is a problem beside the list.
+
+Refused (`PlaceRefusal`), with nothing written: `400 BAD_REQUEST` for a body or an id that does not hold; `403 OPERATOR_REQUIRED`; `404
+CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND`, `a-film`, `no-place`; `409 place-exists`, `CONFLICT` with `details.currentRevision` when the place moved on, `FILE_BUSY`;
+`422 invalid-place` for a `location.yaml` that is not one, left as it is, and `not-read` for one that is a link, is in one, or could not
+be read, with why in `details.problem`.
 
 ### What a level's research holds (authenticated)
 
