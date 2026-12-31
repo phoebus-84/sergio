@@ -24,13 +24,12 @@ import {
 } from "@studio/contracts/src/character.mjs";
 import { whoAsks } from "@studio/contracts/src/doors.mjs";
 import { revisionOf, writeFiles, type FileHistory, type FileRefusal } from "@studio/contracts/src/file-history.mjs";
-import { SELF, projectKind } from "@studio/contracts/src/layout.mjs";
 import { newStepId } from "@studio/contracts/src/step-id.mjs";
 import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
-import { readCharacter, serializeYaml, type Problem, type StoredCharacter } from "./characters.js";
+import { damaged, heldText, readCharacter, recordText, type Problem, type StoredCharacter } from "./characters.js";
 import { verifyRelease, type ReleaseState } from "./forms.js";
 import { LONGEST } from "./record-reader.js";
-import { CastError, assertSlug, castingOwners, castsAsked, ownerLabel, productionDir, productionLabel, type Owner, type Production } from "./owners.js";
+import { CastError, assertSlug, castingOwners, castsAsked, ownerLabel, productionDir, productionLabel, productionOwner, unitOf, type Owner, type Production } from "./owners.js";
 
 export const castPath = (root: string, production: Production): string => join(productionDir(root, production), CAST_MANIFEST);
 
@@ -48,7 +47,7 @@ export interface CastAsRead extends StoredCast {
 }
 
 /** What is said of a cast with a byte that is no text's. */
-export const DAMAGED = `${CAST_MANIFEST} has a byte that is not UTF-8, which would be lost if it were written again: mend it by hand`;
+export const DAMAGED = damaged(CAST_MANIFEST);
 
 /**
  * A production's cast as it is on disk. A production with no cast.yaml has an
@@ -251,30 +250,6 @@ function whyNot(refusal: CastNotWritten["refusal"]): string {
   }
 }
 
-/** The unit whose journal says a change of a production's cast: a film's or a scene's own; none for a series, whose history is its level's (ADR-0118). */
-function unitOf(root: string, production: Production): FileHistory["unit"] {
-  if ("film" in production) return { channel: production.film, series: SELF, episode: SELF };
-  return projectKind(root, production.channel) === "film" ? { ...production, episode: SELF } : null;
-}
-
-/** The text of a cast; null when it, its metadata that is, is nested too deep to be written out. */
-export function castText(cast: CastManifest): string | null {
-  try {
-    return serializeYaml(cast);
-  } catch (error) {
-    if (error instanceof RangeError) return null;
-    throw error;
-  }
-}
-
-/** The text of a cast that can be read again: refused when it cannot be. */
-function heldText(text: string | null): Buffer {
-  if (text === null) throw new CastError("the cast was not written: its metadata is nested too deep to be written out. Make it plainer by hand", "too-large");
-  const content = Buffer.from(text);
-  if (content.length <= LONGEST) return content;
-  throw new CastError(`the cast was not written: it would be ${content.length} bytes, over the ${LONGEST} a cast is read to. Shorten the notes of its roles, or take out those that are not used, or its metadata`, "too-large");
-}
-
 const isLink = (path: string): Promise<boolean> => lstat(path).then((stat) => stat.isSymbolicLink(), () => false);
 
 /**
@@ -282,17 +257,17 @@ const isLink = (path: string): Promise<boolean> => lstat(path).then((stat) => st
  * as `read` says: what it replaces is kept and the change is said in the
  * history, a film's as a series'. A cast that says the same is left as it is.
  * `throughLinks` false: refused where cast.yaml is a link, looked at again as it is
- * written. `textOf`: who writes the text out, `castText` by default. One that would be longer
+ * written. `textOf`: who writes the text out, `recordText` by default. One that would be longer
  * than a cast that is read is refused. Answers the state the file is in; throws CastNotWritten, and a CastError.
  */
-export async function writeCast(root: string, production: Production, read: CastAsRead, cast: CastManifest, by: CastBy = {}, { throughLinks = true, textOf = castText }: { throughLinks?: boolean; textOf?: (cast: CastManifest) => string | null | Promise<string | null> } = {}): Promise<string> {
+export async function writeCast(root: string, production: Production, read: CastAsRead, cast: CastManifest, by: CastBy = {}, { throughLinks = true, textOf = recordText }: { throughLinks?: boolean; textOf?: (cast: CastManifest) => string | null | Promise<string | null> } = {}): Promise<string> {
   // The metadata is nobody's to change here, and with its aliases it may be long to compare.
   if (read.revision !== null && isDeepStrictEqual({ ...read.cast, metadata: null }, { ...cast, metadata: null })) return read.revision;
-  const content = heldText(await textOf(cast));
+  const content = heldText("cast", await textOf(cast), "the notes of its roles, or take out those that are not used, or its metadata");
   const asker = whoAsks();
   const file = castPath(root, production);
   const written = await writeFiles({
-    root, unit: unitOf(root, production), levelDir: dirname(file),
+    root, unit: unitOf(root, productionOwner(production)), levelDir: dirname(file),
     origin: by.origin ?? asker.origin, writer: by.writer ?? asker.writer ?? "pi", correlationId: by.correlationId ?? asker.step ?? newStepId(), warn: by.warn ?? ((message) => console.warn(message)),
   }, [{ path: CAST_MANIFEST, content, expected: read.revision, own: "cast" }], {
     allow: throughLinks ? undefined : async () => ((await isLink(file)) ? CAST_MANIFEST : null),

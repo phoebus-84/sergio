@@ -5,7 +5,7 @@
  */
 
 import type { Level } from "./research.js";
-import type { Can, Maker, Licence, Tree } from "./character.js";
+import type { Likeness, Can, Maker, Licence, Tree } from "./character.js";
 import type { GatewayError } from "./gateway-error.js";
 
 export interface ReadProblem {
@@ -140,12 +140,16 @@ export interface SeenCharacter {
   path: string;
   /** `usable`: it can be cast. `broken`: its record is not one, and a casting passes it over for the one of the level above. `not-read`: it is a link, or past a ceiling: which of the two a casting takes is not known here. */
   state: "usable" | "broken" | "not-read";
+  /** The state its character.yaml was read at: what a change of it names in `expectedRevision`. Null when it was not opened, which `problems` says. */
+  revision: CharacterRevision | null;
   name: string | null;
   summary: string | null;
   nature: string | null;
   status: "draft" | "ready" | "retired" | null;
   /** The voice it speaks with. */
   voice: string | null;
+  /** The real person it is drawn from, and what permits it; null when none is said. */
+  likeness: Likeness | null;
   tags: string[];
   documents: ({
     /** What it says. */
@@ -166,6 +170,90 @@ export interface CharacterList {
   /** The ceilings the reading reached: what is beyond them is not here. Empty when all was read. */
   limits: ReadLimit[];
 }
+
+export type CharacterRevision = string;
+
+export interface CharacterCreation {
+  /** What casts and scripts name it by. It is not changed after. */
+  id: string;
+  /** Its name. */
+  name: string;
+  /** Who this is, in a sentence. */
+  summary?: string;
+  /** What kind of thing it is, in free words. */
+  nature?: string;
+  /** A voice of the level's registry, by its key. */
+  voice?: string;
+  /** The real person it is drawn from, with what permits it. */
+  likeness?: Likeness;
+  /** Words to find it by. */
+  tags?: string[];
+  /** character.md: who it is and what never changes about it. */
+  identity?: string;
+  /** backstory.md: where it comes from, what it wants. */
+  backstory?: string;
+  /** performance.md: how it moves, speaks and plays a scene. */
+  performance?: string;
+}
+
+export interface CharacterChange {
+  /** Its name. */
+  name?: string;
+  /** Who this is, in a sentence. */
+  summary?: string | null;
+  /** What kind of thing it is, in free words. */
+  nature?: string | null;
+  /** `retired` leaves every role that it holds as it is. */
+  status?: "draft" | "ready" | "retired";
+  /** A voice of the level's registry, by its key. What else its record says of its voice stays. */
+  voice?: string | null;
+  /** The whole of it, as it is read: a permission goes with the person it is of. */
+  likeness?: Likeness | null;
+  /** All of them, in the place of those it has. */
+  tags?: string[];
+  /** The form a role that names none wears: one it has. */
+  defaultForm?: string | null;
+  /** A form it has, changed. */
+  form?: {
+    /** Which. */
+    id: string;
+    /** Its title. */
+    title?: string | null;
+    /** What it is and when it is worn. */
+    description?: string | null;
+    /** The release a new casting takes, a later one or an earlier: one it has. The roles that are cast keep theirs. */
+    current?: string;
+  };
+  /** The `revision` of the character as it was read. In another state the change is refused 409 `CONFLICT`, with the revision there is in `details.currentRevision`, and nothing is written. */
+  expectedRevision: CharacterRevision;
+}
+
+export interface CharacterChanged {
+  /** As GET {level}/characters says it, with the `revision` for the next change. */
+  character: SeenCharacter;
+  /** What could not be read beside them. */
+  problems: ReadProblem[];
+  /** The ceilings the reading reached: what is beyond them is not here. Empty when all was read. */
+  limits: ReadLimit[];
+}
+
+export type CharacterRefusal = GatewayError & {
+  error?: "BAD_REQUEST" | "PAYLOAD_TOO_LARGE" | "bad-slug" | "UNAUTHORIZED" | "OPERATOR_REQUIRED" | "ENGINE_RECORD" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND" | "SCENE_NOT_FOUND" | "no-character" | "character-exists" | "CONFLICT" | "FILE_BUSY" | "no-form" | "invalid-character" | "too-large" | "link" | "not-read";
+  details?: {
+    /** With `CONFLICT`: the state it is in; null when it is not there, or cannot be read. */
+    currentRevision?: CharacterRevision | null;
+    /** With `CONFLICT`: the one asked. */
+    expectedRevision?: CharacterRevision | null;
+    /** With `not-read`: what was not read, and why. */
+    problem?: ReadProblem;
+    /** With `BAD_REQUEST` and `invalid-character`: where what was given, or the character, does not hold. */
+    problems?: {
+    code?: string;
+    path: string;
+    message: string;
+  }[];
+  };
+};
 
 export type RoleState = "ready" | "behind" | "on-paper" | "unpinned" | "broken" | "not-checked";
 

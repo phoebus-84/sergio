@@ -14,19 +14,23 @@
 // never posed; a clip becomes an action only when it was played on a sheet.
 // What is released says what it was made from, file by file and hash by
 // hash, in form.json beside the entry.
+//
+// A release is made in the staging of the level whose the character is, which no
+// history reads and the next run sweeps, and is put in its place with its record.
 // ---------------------------------------------------------------------------
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative } from "node:path";
 import { FORMS_DIR, type FormLicence, type FormMaker } from "@studio/contracts/src/character.mjs";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { putMade, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
-import { CastError, findCharacter, inCharacter, ownerLabel, releaseForm, updateCharacter, type Owner } from "@studio/cast";
+import { openStaging } from "@studio/contracts/src/unit-outputs.mjs";
+import { CastError, findCharacter, inCharacter, ownerDir, ownerLabel, releaseForm, updateCharacter, type Owner } from "@studio/cast";
 import { FACINGS, readGlb, type Facing } from "./glb.js";
 import { examineRig } from "./rig-exam.js";
 import { RIG_STRAIN_MARKS } from "./rig-sheet-tools.js";
@@ -181,10 +185,8 @@ async function releaseFace(
   const folder = join(formDir, releaseId);
   if (form.releases?.some((entry) => entry.id === releaseId) || existsSync(folder)) throw new Error(`the release "${releaseId}" of ${id}'s form "${formId}" is already there: a release is never edited`);
 
-  const work = join(formDir, `.${releaseId}.making-${process.pid}`);
-  // Not reachable through a link (#280): the work folder is removed (a link itself, not its target) and made fresh through writePlace; keep writes only inside it.
-  rmSync(work, { recursive: true, force: true });
-  mkdirSync(await writePlace(libraryRoot, found.dir, work), { recursive: true });
+  const { staging, close } = await openStaging(ownerDir(libraryRoot, found.owner));
+  const work = join(staging, releaseId);
   const files: ReleasedForm["files"] = [];
   const keep = (file: string, to: string) => {
     mkdirSync(dirname(join(work, to)), { recursive: true });
@@ -192,6 +194,7 @@ async function releaseFace(
     files.push({ file: to, from: relative(libraryRoot, file), sha256: sha256(readFileSync(file)) });
   };
   try {
+    mkdirSync(work);
     const walk = (under: string): string[] => readdirSync(join(from, under), { withFileTypes: true })
       .flatMap((item) => (item.isDirectory() ? walk(join(under, item.name)) : [join(under, item.name)]));
     for (const file of walk("").sort()) if (file !== RELEASED_FORM_FILE && !file.startsWith(`face${"/"}`) && file !== "sheets/face.png" && file !== "sheets/face.json") keep(join(from, file), file);
@@ -220,7 +223,7 @@ async function releaseFace(
       details: { folder, character: recorded.manifest, release: recorded.release, form: record } as unknown as Record<string, unknown>,
     };
   } finally {
-    rmSync(work, { recursive: true, force: true });
+    await close();
   }
 }
 
@@ -376,11 +379,9 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
       const rigRecord = readJson<{ modelPath?: string; engine?: string; skinning?: string; provider?: string; model?: string; clips?: { name: string }[] }>(join(home, `${base}.provenance.json`));
       const cameWithRig = new Set((rigRecord?.clips ?? []).map((clip) => clip.name));
 
-      // ── Assemble the release beside where it will stand, then put it there ──
-      const work = join(formDir, `.${releaseId}.making-${process.pid}`);
-      // Not reachable through a link (#280): the work folder is removed (a link itself, not its target) and made fresh through writePlace; keep writes only inside it.
-      rmSync(work, { recursive: true, force: true });
-      mkdirSync(await writePlace(LIBRARY_ROOT, found.dir, work), { recursive: true });
+      // ── Assemble the release aside, then put it where it will stand ──────
+      const { staging, close } = await openStaging(ownerDir(LIBRARY_ROOT, owner));
+      const work = join(staging, releaseId);
       const files: ReleasedForm["files"] = [];
       const makers: FormMaker[] = [];
       const keep = (from: string, to: string, content?: Uint8Array): void => {
@@ -390,6 +391,7 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
         files.push({ file: to, from: shown(from), sha256: sha256(readFileSync(from)) });
       };
       try {
+        mkdirSync(work);
         const entry = rigged ? "rig.glb" : "model.glb";
         keep(modelFull, entry, stood.bytes);
 
@@ -518,7 +520,7 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
           details: { folder, entry: join(folder, entry), character: recorded.manifest, release: recorded.release, form: record } as unknown as Record<string, unknown>,
         };
       } finally {
-        rmSync(work, { recursive: true, force: true });
+        await close();
         // Folders made for a release that did not happen are not left behind empty.
         for (const made of [formDir, dirname(formDir)]) {
           try {

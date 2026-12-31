@@ -19,5 +19,13 @@
   {"name": "a tree given by hand", "definition": "CastRoleChange", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/treeSha256", "value": "0000000000000000000000000000000000000000000000000000000000000000"}]},
   {"name": "a role taken out of no cast", "definition": "CastRoleRemoval", "base": 0, "code": "type", "patch": [{"op": "replace", "path": "/expectedRevision", "value": null}]},
   {"name": "a change answered with no state", "definition": "CastRoleChanged", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/revision"}]},
-  {"name": "a refusal of another route's", "definition": "CastRefusal", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/error", "value": "bad-manifest"}]}
+  {"name": "a refusal of another route's", "definition": "CastRefusal", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/error", "value": "bad-manifest"}]},
+  {"name": "a character that does not say its revision", "definition": "CharacterList", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/characters/0/revision"}]},
+  {"name": "a character made with a release", "definition": "CharacterCreation", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/forms", "value": []}]},
+  {"name": "a character made for another level", "definition": "CharacterCreation", "base": 0, "code": "pattern", "patch": [{"op": "replace", "path": "/id", "value": "tide/fox"}]},
+  {"name": "a likeness with no permission", "definition": "CharacterCreation", "base": 0, "code": "required", "patch": [{"op": "add", "path": "/likeness", "value": {"of": "Somebody"}}]},
+  {"name": "a character changed on no state", "definition": "CharacterChange", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/expectedRevision"}]},
+  {"name": "a release's record given by hand", "definition": "CharacterChange", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/form", "value": {"id": "rig", "releases": []}}]},
+  {"name": "a character with its name taken away", "definition": "CharacterChange", "base": 0, "code": "type", "patch": [{"op": "add", "path": "/name", "value": null}]},
+  {"name": "a refusal of a cast's", "definition": "CharacterRefusal", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/error", "value": "no-role"}]}
 ]

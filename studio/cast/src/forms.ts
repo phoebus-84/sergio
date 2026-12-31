@@ -13,7 +13,7 @@ import {
   CHARACTER_MANIFEST, FORMS_DIR, currentReleaseOf, validateCharacter,
   type CharacterForm, type CharacterManifest, type FormLicence, type FormMaker, type FormRelease, type ReleaseTree,
 } from "@studio/contracts/src/character.mjs";
-import { existingCharacter, readCharacter, serializeYaml, writeAtomically, type Problem } from "./characters.js";
+import { existingCharacter, readCharacter, serializeYaml, writeRecord, type Problem } from "./characters.js";
 import { CastError, assertSlug, castWritePlace, ownerLabel, type Owner } from "./owners.js";
 
 /** Files a desktop leaves behind: not part of what was released. */
@@ -122,7 +122,7 @@ export function releaseForm(root: string, owner: Owner, id: string, input: Relea
 
   const problems = validateCharacter(next);
   if (problems.length > 0) throw new CastError(`the release was not recorded: ${problems.map((p) => `${p.path} ${p.message}`).slice(0, 5).join("; ")}`, "invalid-character", problems);
-  writeAtomically(castWritePlace(root, owner, join(dir, CHARACTER_MANIFEST)), serializeYaml(next));
+  writeRecord(castWritePlace(root, owner, join(dir, CHARACTER_MANIFEST)), serializeYaml(next));
   return { manifest: next, release };
 }
 

@@ -1,0 +1,79 @@
+// ---------------------------------------------------------------------------
+// A character made and changed by a person (ADR-0134)
+// ---------------------------------------------------------------------------
+// What a change makes of a character is @studio/cast's to say, by the
+// functions the agent's tools call, and so is how it is written: in the history
+// of the channel, the series or the film whose it is. What is here is how it is
+// read before: through a HeldReading, as the characters a level sees are.
+// ---------------------------------------------------------------------------
+
+import {
+  CastError, CharacterMoved, assertSlug, changedCharacter, characterDir, damaged, heldText, isSame, makeCharacter, ownerLabel, writeCharacter,
+  type CharacterPatch, type CreateCharacterInput, type KeptOptions, type Owner,
+} from "@studio/cast";
+import type { CharacterChange, CharacterChanged, CharacterCreation, ReadProblem } from "@studio/contracts/bindings/ts/character-answers.ts";
+import { CHARACTERS_DIR, CHARACTER_MANIFEST } from "@studio/contracts/src/character.mjs";
+import { describe, folderOf, hiddenBy, isThere, levelOf, ownersSeen, readOne, shell, textApart, type CastingLevel, type Read, type ReadOptions } from "./characters.js";
+import { HeldReading, type HeldLevel } from "./held-reading.js";
+
+/** The record of a character could not be read as it is to be written again. Nothing was written. */
+export class CharacterNotRead extends Error {
+  constructor(readonly problem: ReadProblem) {
+    super(`${problem.message}. The character was not changed`);
+    this.name = "CharacterNotRead";
+  }
+}
+
+/** The path of a character's record in its level's folder. */
+export const recordPath = (id: string): string => `${CHARACTERS_DIR}/${id}/${CHARACTER_MANIFEST}`;
+
+/** The level asked, and the one above it when there is one, looked at anew. */
+async function levelsOf(root: string, asked: CastingLevel, { ceilings, signal, person }: ReadOptions): Promise<{ reading: HeldReading; owner: Owner; level: HeldLevel; above: HeldLevel | undefined }> {
+  const reading = new HeldReading(ceilings, signal, person);
+  const owners = ownersSeen(root, asked);
+  const [level, above] = await Promise.all(owners.map((owner) => reading.level(levelOf(root, owner), folderOf(root, owner))));
+  return { reading, owner: owners[0]!, level: level!, above };
+}
+
+/** A character as `GET {level}/characters` says it, of what was just written: its folder is looked at after. */
+async function said(root: string, asked: CastingLevel, id: string, { manifest, revision }: { manifest: Extract<Read, { state: "usable" }>["manifest"]; revision: string }, options: ReadOptions): Promise<CharacterChanged> {
+  const { reading, level, above } = await levelsOf(root, asked, options);
+  const character = shell(level, id, { state: "usable", stored: { manifest, exists: true, dir: "", problems: [] }, manifest, revision, written: 0, isDamaged: false });
+  character.hides = await hiddenBy(above, id);
+  await describe(level, character, manifest);
+  return { character, problems: reading.problems, limits: reading.limits };
+}
+
+/** Make a character of the level asked, for a person. Throws a CastError. */
+export async function makeAsked(root: string, asked: CastingLevel, { voice, ...input }: CharacterCreation, kept: KeptOptions, options: ReadOptions): Promise<CharacterChanged> {
+  const [owner] = ownersSeen(root, asked);
+  const made = await makeCharacter(root, owner!, { ...input as Omit<CreateCharacterInput, "voice">, ...(voice === undefined ? {} : { voice: { profile: voice } }) }, kept);
+  return said(root, asked, input.id, made, options);
+}
+
+/** Change a character of the level asked, for a person, on the state they read. Throws CharacterNotRead, CharacterMoved (@studio/cast), and a CastError. */
+export async function changeAsked(root: string, asked: CastingLevel, id: string, { expectedRevision, voice, ...change }: CharacterChange, kept: KeptOptions, options: ReadOptions): Promise<CharacterChanged> {
+  assertSlug("the character's id", id);
+  const { reading, owner, level, above } = await levelsOf(root, asked, options);
+  characterDir(root, owner, id); // an owner whose name the engine takes
+  const read = await readOne(level, id, true);
+  if (!read) {
+    const more = above && await isThere(above, id) ? `. The one it sees is of the level above, and is changed there` : "";
+    throw new CastError(`${ownerLabel(owner)} has no character "${id}" of its own${more}`, "no-character");
+  }
+  if (read.revision === null) throw new CharacterNotRead((read as Extract<Read, { state: "not-read" }>).problem);
+  if (read.revision !== expectedRevision) throw new CharacterMoved(read.revision);
+  if (read.state === "broken") throw new CastError(`${read.problem.path}: ${read.problem.message}. It was left as it is`, "invalid-character", read.stored.problems);
+  if (read.state !== "usable") throw new CharacterNotRead(read.problem);
+  if (read.isDamaged) throw new CharacterNotRead(level.problem("unreadable", recordPath(id), damaged(recordPath(id))));
+
+  const { manifest } = read;
+  if (change.form && !manifest.forms?.some((form) => form.id === change.form!.id)) {
+    throw new CastError(`${manifest.name} has no form "${change.form.id}" (it has: ${(manifest.forms ?? []).map((form) => form.id).join(", ") || "none"})`, "no-form");
+  }
+  const next = changedCharacter(manifest, { ...change as CharacterPatch, ...(voice === undefined ? {} : { voiceProfile: voice }) });
+  if (isSame(next, manifest)) return said(root, asked, id, { manifest, revision: read.revision }, options);
+  const text = await textApart("character", next, { length: read.written, waitMs: reading.ceilings.waiting, signal: options.signal });
+  const revision = await writeCharacter(root, owner, id, read.revision, heldText("character", text, "the descriptions of its forms, the notes of its releases or its metadata: its three texts are files of their own"), kept);
+  return said(root, asked, id, { manifest: next, revision }, options);
+}

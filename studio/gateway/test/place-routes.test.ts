@@ -8,7 +8,7 @@ import Fastify from "fastify";
 import { execFileSync } from "node:child_process";
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { createPlace, listPlaces, ownerLabel } from "@studio/cast";
 import { revisionOf } from "@studio/contracts/src/file-history.mjs";
 import { validatePlaceAnswer, type PlaceAnswer } from "@studio/contracts/src/place-answers.mjs";
@@ -25,7 +25,8 @@ type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 const savedRoot = process.env.AVG_LIBRARY_ROOT;
 const CHANNEL = "/api/channels/lessons", SERIES = `${CHANNEL}/series/physics`, FILM = "/api/channels/tide";
 const OF = { channel: "lessons" }, OF_SERIES = { channel: "lessons", series: "physics" };
-const FILE = "locations/quay/location.yaml";
+const SCENE = `${FILM}/series/shore`;
+const FILE = "locations/quay/location.yaml", OWL = "characters/owl/character.yaml";
 const HERE = { [CHANNEL]: "lessons", [SERIES]: "lessons/series/physics" } as Record<string, string>;
 let gateway: GatewayInstance;
 let box: string;
@@ -237,20 +238,22 @@ describe.each([["a channel", CHANNEL], ["a series", SERIES]])("a place of %s", (
 
 describe("a record's name", () => {
   // What is at a record's place is the record, and a file.
-  const RECORDS = [["a place's", `${SERIES}`, FILE], ["a channel's place's", CHANNEL, FILE], ["a series' cast", SERIES, "cast.yaml"], ["a film's cast", FILM, "cast.yaml"]] as const;
+  const RECORDS = [["a place's", `${SERIES}`, FILE], ["a channel's place's", CHANNEL, FILE], ["a series' cast", SERIES, "cast.yaml"], ["a film's cast", FILM, "cast.yaml"],
+    ["a series' character's", SERIES, OWL], ["a channel's character's", CHANNEL, OWL], ["a film's character's", FILM, OWL], ["a scene's character's", SCENE, OWL]] as const;
   it.each(RECORDS)("%s is not made a folder with the agent's credential, by any way the file routes have", async (_what, level, file) => {
-    const dir = { ...HERE, [FILM]: "tide" }[level]!;
-    put(`${dir}/notes/kept/x.md`, "x");
-    put(`${dir}/notes/holds/${file.split("/").at(-1)}/x.md`, "x");
+    const dir = { ...HERE, [FILM]: "tide", [SCENE]: "tide/scenes/shore" }[level]!;
+    const kept = () => { for (const name of ["kept", `holds/${basename(file)}`]) put(`${dir}/notes/${name}/x.md`, "x"); };
+    kept();
     const upload = (into: string) => [`--b`, `Content-Disposition: form-data; name="dir"`, "", into, `--b`, `Content-Disposition: form-data; name="file"; filename="x.md"`, "Content-Type: text/plain", "", "x", "--b--", ""].join("\r\n");
     const before = readdirSync(at(dir), { recursive: true }).sort();
     const holder = dirname(file);
-    for (const [method, url, body] of [
+    const asks: readonly (readonly [Method, string, object])[] = [
       ["PUT", "/files", { path: `${file}/x.md`, content: "x" }], ["POST", "/files", { path: `${file}/x.md`, kind: "file", content: "x" }], ["PUT", `/file/${file}/a/b.md`, { content: "x" }],
       ["POST", "/files", { path: file, kind: "directory" }], ["POST", "/files", { path: `${file}/a`, kind: "directory" }],
-      ["POST", "/move", { from: "notes/kept", to: file }], ["POST", "/move", { from: "notes/kept/x.md", to: `${file}/x.md` }], ["POST", "/move", { from: "notes/kept", to: file.toUpperCase().replace(/^LOCATIONS\/QUAY/, "locations/quay") }],
+      ["POST", "/move", { from: "notes/kept", to: file }], ["POST", "/move", { from: "notes/kept/x.md", to: `${file}/x.md` }], ["POST", "/move", { from: "notes/kept", to: join(holder, basename(file).toUpperCase()) }],
       ...(holder === "." ? [] : [["POST", "/move", { from: "notes/holds", to: holder }] as const]),
-    ] as const) {
+    ];
+    for (const [method, url, body] of asks) {
       const answer = await ask("agent", method, level + url, body);
       expect([answer.status, answer.body.error], `${method} ${url} ${JSON.stringify(body)}`).toEqual([403, "operator"]);
     }
@@ -259,7 +262,15 @@ describe("a record's name", () => {
       expect(sent.statusCode, sent.body).toBe(403);
     }
     expect(readdirSync(at(dir), { recursive: true }).sort()).toEqual(before);
-    // It is a person's to do, and to take away.
+    // Each is a person's to do, and to take away.
+    for (const [method, url, body] of asks) {
+      const answer = await ask("person", method, level + url, body);
+      expect(answer.status, `${method} ${url} ${JSON.stringify(body)} ${JSON.stringify(answer.body)}`).toBeLessThan(300);
+      rmSync(at(dir, "notes"), { recursive: true, force: true });
+      rmSync(at(dir, file.split("/")[0]!), { recursive: true, force: true });
+      rmSync(at(dir, "CAST.YAML"), { recursive: true, force: true });
+      kept();
+    }
     expect((await ask("person", "PUT", `${level}/files`, { path: `${file}/x.md`, content: "x" })).status).toBe(200);
     for (const url of [`/files?path=${file}&recursive=true`, `/files?path=${file}/x.md`]) expect((await ask("agent", "DELETE", level + url)).status, url).toBe(403);
   });
@@ -270,9 +281,12 @@ describe("a record's name", () => {
     symlinkSync(at("lessons/kept"), at("lessons/series"));
     const kept = `kept/physics/${FILE}`;
     put("lessons/notes/a/x.md", "x");
+    put(`lessons/kept/physics/${OWL}`, "x");
     for (const [method, url, body] of [
       ["PUT", "/files", { path: kept, content: "x" }], ["PUT", "/files", { path: "kept/physics/locations/new/location.yaml/x.md", content: "x" }], ["PUT", "/files", { path: "kept/other/cast.yaml/x.md", content: "x" }],
       ["POST", "/move", { from: "kept/physics/locations/quay", to: "notes/quay" }], ["POST", "/move", { from: kept, to: "notes/quay.yaml" }], ["POST", "/move", { from: "notes/a", to: "kept/physics/locations/new/location.yaml" }],
+      ["PUT", "/files", { path: `kept/physics/${OWL}`, content: "x" }], ["PUT", "/files", { path: "kept/physics/characters/new/character.yaml/x.md", content: "x" }], ["PUT", "/files", { path: `kept/other/${OWL}/x.md`, content: "x" }],
+      ["POST", "/move", { from: "kept/physics/characters/owl", to: "notes/owl" }], ["POST", "/move", { from: `kept/physics/${OWL}`, to: "notes/owl.yaml" }], ["POST", "/move", { from: "notes/a", to: "kept/physics/characters/new/character.yaml" }],
     ] as const) {
       const { status, body: answer } = await ask("agent", method, CHANNEL + url, body);
       expect([status, answer.error], JSON.stringify(body)).toEqual([403, "operator"]);

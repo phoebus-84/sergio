@@ -108,7 +108,7 @@
 // ---------------------------------------------------------------------------
 
 import { basename } from "node:path";
-import { CAST_MANIFEST } from "./character.mjs";
+import { CAST_MANIFEST, CHARACTERS_DIR, CHARACTER_MANIFEST } from "./character.mjs";
 import { AGENT_SESSION_PATH, CONTAINERS, LOCATIONS_DIR, PLACE_MANIFEST } from "./layout.mjs";
 import { JOURNAL_RELATIVE_PATH } from "./journal.mjs";
 import { SHEET_REVIEW_PATH } from "./sheet-reviews.mjs";
@@ -317,6 +317,10 @@ export const isPlaceName = (name) => guardedName(name) === PLACE_MANIFEST;
 export const isPlaceRecord = (parts, isFilm) =>
   !isFilm && (parts.length === 4 || (parts.length === 6 && guardedName(parts[1]) === CONTAINERS.channel[0])) && isPlaceName(parts.at(-1)) && guardedName(parts.at(-3)) === LOCATIONS_DIR;
 
+/** Whether a path, by its names from the library's folder, is where a character's record is read: in the `characters` of a channel, a film, a series or a scene (ADR-0134). */
+export const isCharacterPlace = (parts, isFilm) =>
+  parts.length > 3 && guardedName(parts.at(-1)) === CHARACTER_MANIFEST && guardedName(parts.at(-3)) === CHARACTERS_DIR && (parts.length === 4 || (parts.length === 6 && guardedName(parts[1]) === CONTAINERS[isFilm ? "film" : "channel"][0]));
+
 /**
  * The files of a level that are not the agent's to write as any file: each by
  * its name, and `level`, how many of a path's first names are the folder of the
@@ -330,6 +334,7 @@ const PERSONS_RECORDS = Object.entries({
   "review-thread": { isName: isThreadName, level: (parts, isFilm) => (isThreadPlace(parts, isFilm) ? parts.length - 2 : null) },
   "cast": { isName: isCastName, level: (parts, isFilm) => (isCastPlace(parts, isFilm) ? parts.length - 1 : null) },
   "location": { isName: isPlaceName, level: (parts, isFilm) => (isPlaceRecord(parts, isFilm) ? parts.length - 3 : null) },
+  "character": { isName: (name) => guardedName(name) === CHARACTER_MANIFEST, level: (parts, isFilm) => (isCharacterPlace(parts, isFilm) ? parts.length - 3 : null) },
 });
 /** Whether a file of this name may be one of them, wherever it is: asked before the disk is. */
 export const isPersonsName = (name) => PERSONS_RECORDS.some(([, { isName }]) => isName(name));

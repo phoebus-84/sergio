@@ -8,7 +8,7 @@
 // unit: by a person, and none of what it wrote is said to be the agent's; with
 // the agent's credential, and all of it is.
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import fsp from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
@@ -20,6 +20,10 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { musicReadiness } from "@studio/episode";
 import { createCharacter } from "@studio/cast";
+import { registerCharacterTools } from "../../agent/src/character-tools.js";
+import { registerReleaseTools } from "../../agent/src/release-tools.js";
+import { stepPerCall, withRunContext } from "../../agent/src/run-context.js";
+import { BIPED, rigGlb } from "../../agent/tests/fixtures/rig-glb.js";
 import { createFilm, createScene, createShot, editCut, filmUnit, readFootage, shotUnit, undoCut } from "@studio/film";
 import { applyStyle, listStyles } from "@studio/style";
 import { reserveSpend } from "@studio/contracts/src/budget.mjs";
@@ -245,6 +249,8 @@ const ELSEWHERE: Record<string, string> = {
   "POST /api/channels/:channel/series/:series/episodes/:episode/stages/:stage/complete": "take-routes.test.ts",
   "POST /api/channels/:channel/series/:series/episodes/:episode/execute": "take-routes.test.ts",
   "POST /api/films/:film/units/:scene/:shot/cut/accept": "below",
+  // A person's alone: the agent's credential is refused.
+  ...Object.fromEntries(["/api/channels/:channel", "/api/channels/:channel/series/:series"].flatMap((level) => [`POST ${level}/characters`, `PATCH ${level}/characters/:id`]).map((route) => [route, "below"])),
   "POST /api/channels/:channel/series/:series/episodes/:episode/cut/accept": "below",
   "POST /api/channels/:channel/series/:series/episodes/:episode/cut/assemble": "episode-cut.test.ts: it writes nothing yet",
 };
@@ -285,6 +291,78 @@ describe("a route that writes a unit's files, asked while the agent's turn is op
     expect([changed, agents]).toEqual([["cast.yaml"], []]);
     const lines = readFileSync(join(s.film, "journal/events.jsonl"), "utf-8").trim().split("\n").map((line) => JSON.parse(line)).filter(({ data }) => data?.path === "cast.yaml");
     expect(lines.map(({ type, actor }) => [type, actor])).toEqual([["file-changed", "human"]]);
+  });
+
+  it("POST and PATCH …/characters: what a person makes in the film is not the agent's, which is told what it changed itself", async () => {
+    const s = await studio();
+    createCharacter(s.root, ["tide"], { id: "keeper", name: "Keeper" });
+    const url = "/api/channels/tide/characters";
+    const { changed, agents } = await during(s, FILM, async () => {
+      writeFileSync(join(s.film, "characters/keeper/performance.md"), "The agent's own words, written by itself.\n");
+      await s.ask("person", "POST", url, { id: "gull", name: "Gull" });
+      const { revision } = (await s.ask("person", "GET", url)).characters.find((one: { id: string }) => one.id === "keeper");
+      return s.ask("person", "PATCH", `${url}/keeper`, { name: "Old keeper", expectedRevision: revision });
+    });
+    const made = ["backstory.md", "character.md", "character.yaml", "performance.md"].map((name) => `characters/gull/${name}`);
+    expect(changed).toEqual([...made, "characters/keeper/character.yaml", "characters/keeper/performance.md"].sort());
+    expect(agents).toEqual(["characters/keeper/performance.md"]);
+    const lines = readFileSync(join(s.film, "journal/events.jsonl"), "utf-8").trim().split("\n").map((line) => JSON.parse(line)).filter(({ data }) => data?.path?.startsWith("characters/"));
+    expect(lines.filter(({ actor }) => actor === "human").map(({ data }) => data.path).sort()).toEqual([...made, "characters/keeper/character.yaml"]);
+  });
+
+  // A release is made aside and put in place with its record: what it is made in is nobody's work, and what stays is the tool's own step.
+  it.each(["agent", "person"] as const)("pva_release_model in the film, by the %s: said once, as one step of who asked, and nothing of what it was made in", { timeout: 120_000 }, async (who) => {
+    const s = await studio();
+    createCharacter(s.root, ["tide"], { id: "guide", name: "Guide" });
+    const models = join(s.film, "assets/models");
+    mkdirSync(models, { recursive: true });
+    const rig = rigGlb(BIPED);
+    writeFileSync(join(models, "guide.glb"), rig);
+    writeFileSync(join(models, "guide.poses.png"), "poses");
+    writeFileSync(join(models, "guide.sheet.json"), JSON.stringify({ version: 1, rigSha256: createHash("sha256").update(rig).digest("hex"), rig: { edges: 9, skeleton: "biped" }, poses: { sheet: "guide.poses.png", list: [] }, clips: [] }));
+    vi.stubEnv("AVG_LIBRARY_ROOT", s.root);
+    const tools = new Map<string, { execute: (...args: unknown[]) => Promise<unknown> }>();
+    registerReleaseTools(stepPerCall({ registerTool: (tool: { name: string }) => tools.set(tool.name, tool as never) }, () => s.root) as never);
+    registerCharacterTools(stepPerCall({ registerTool: (tool: { name: string }) => tools.set(tool.name, tool as never) }, () => s.root) as never);
+    const step = "run_01KCAW2Q0000000000000000G1";
+    const context = who === "agent" ? { origin: "agent", actor: "pi", correlationId: step } as const : { origin: "human", actor: "human", correlationId: step } as const;
+    try {
+      const { changed } = await during(s, FILM, () => withRunContext(context, async () => {
+        await tools.get("pva_release_model")!.execute("1", { ...FILM, modelPath: "assets/models/guide.glb", character: "guide" }, undefined);
+        await tools.get("pva_update_character")!.execute("2", { owner: "tide", id: "guide", summary: "Who shows the way" }, undefined);
+      }));
+      const lines = readFileSync(join(s.film, "journal/events.jsonl"), "utf-8").trim().split("\n").map((line) => JSON.parse(line)).filter(({ type, data }) => type === "file-changed" && data.path.startsWith("characters/"));
+      expect(new Set(lines.map(({ correlationId, actor, data }) => `${correlationId} ${actor} ${data.origin}`))).toEqual(new Set([`${step} ${context.actor} ${context.origin}`]));
+      // The record is written by each of the two; every other file is said once.
+      expect(lines.map(({ data }) => data.path).sort()).toEqual([...changed, "characters/guide/character.yaml"].sort());
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("a character's record that the agent wrote by itself and then changed with its tool, in the film: each change is said once, the first the turn's", async () => {
+    const s = await studio();
+    createCharacter(s.root, ["tide"], { id: "guide", name: "Guide" });
+    vi.stubEnv("AVG_LIBRARY_ROOT", s.root);
+    const tools = new Map<string, { execute: (...args: unknown[]) => Promise<unknown> }>();
+    registerCharacterTools(stepPerCall({ registerTool: (tool: { name: string }) => tools.set(tool.name, tool as never) }, () => s.root) as never);
+    const file = join(s.film, "characters/guide/character.yaml");
+    const revisionNow = () => createHash("sha256").update(readFileSync(file)).digest("hex").slice(0, 16);
+    const states: string[] = [];
+    try {
+      await during(s, FILM, async () => {
+        writeFileSync(file, `${readFileSync(file, "utf-8")}# by the agent itself\n`);
+        states.push(revisionNow());
+        for (const summary of ["Who shows the way", "Who knows the way"]) {
+          await tools.get("pva_update_character")!.execute("1", { owner: "tide", id: "guide", summary }, undefined);
+          states.push(revisionNow());
+        }
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const lines = readFileSync(join(s.film, "journal/events.jsonl"), "utf-8").trim().split("\n").map((line) => JSON.parse(line)).filter(({ type, data }) => type === "file-changed" && data.path === "characters/guide/character.yaml");
+    expect(lines.map(({ actor, data, correlationId }) => [actor, data.revision, correlationId === "turn_1"])).toEqual([["gateway", states[0], true], ["pi", states[1], false], ["pi", states[2], false]]);
   });
 
   it("POST …/cut/accept: a person's record of the cut is not the agent's, whose change of the cut is", async () => {

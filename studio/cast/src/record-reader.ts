@@ -29,7 +29,7 @@ import type { CastManifest, CharacterManifest } from "@studio/contracts/src/char
 import type { Place } from "@studio/contracts/src/place.mjs";
 import type { Problem } from "./characters.js";
 
-export interface RecordAsked { kind: "character" | "cast" | "place"; /** A character's folder, or a place's: its id. */ id: string; text: string; /** Of a cast to be written again: its `metadata` is given back too, and counted in `written`. */ whole?: boolean }
+export interface RecordAsked { kind: "character" | "cast" | "place"; /** A character's folder, or a place's: its id. */ id: string; text: string; /** Of one to be written again: its `metadata` is given back too, and counted in `written`. */ whole?: boolean }
 /** What reading a record took of its asker, in milliseconds: its own reading, and the wait for a turn. `slow`: whether its asker's next are not for the quick line. */
 export interface RecordCost { took: number; waited: number; slow: boolean }
 export type RecordRead = RecordSaid & RecordCost;
@@ -39,9 +39,9 @@ export type RecordSaid =
   | { kind: "cast"; cast: CastManifest | null; problems: Problem[]; written: number }
   | { kind: "place"; place: Place | null; problems: Problem[]; written: number };
 
-/** A cast to be written out as text, by a thread too: a few thousand anchors take their writer seconds. `text` null: it is nested too deep. */
-export interface CastToWrite { kind: "write"; cast: CastManifest }
-export interface CastWritten { text: string | null }
+/** A record to be written out as text, by a thread too: a few thousand anchors take their writer seconds. `text` null: it is nested too deep. */
+export interface RecordToWrite { kind: "write"; record: CastManifest | CharacterManifest }
+export interface RecordWritten { text: string | null }
 
 export interface RecordOptions {
   /** The longest it may take to read. */
@@ -167,12 +167,12 @@ class Line {
     return this.work(asked, ms, signal, () => asked.text.length);
   }
 
-  /** The text of a cast, written out in a turn that was given. */
-  async write(cast: CastManifest, ms: number, signal: AbortSignal | undefined): Promise<CastWritten> {
-    return (await this.work<CastWritten>({ kind: "write", cast }, ms, signal, ({ text }) => text?.length ?? Infinity)).said;
+  /** The text of a record, written out in a turn that was given. */
+  async write(record: RecordToWrite["record"], ms: number, signal: AbortSignal | undefined): Promise<RecordWritten> {
+    return (await this.work<RecordWritten>({ kind: "write", record }, ms, signal, ({ text }) => text?.length ?? Infinity)).said;
   }
 
-  private async work<Said>(asked: RecordAsked | CastToWrite, ms: number, signal: AbortSignal | undefined, lengthOf: (said: Said) => number): Promise<{ said: Said; took: number }> {
+  private async work<Said>(asked: RecordAsked | RecordToWrite, ms: number, signal: AbortSignal | undefined, lengthOf: (said: Said) => number): Promise<{ said: Said; took: number }> {
     let worker: Worker | null = null;
     let kept = false;
     try {
@@ -304,12 +304,12 @@ export async function readRecord(asked: RecordAsked, { ms, waitMs, person = fals
   }
 }
 
-/** Write a cast out as text for a person, apart from the process's other work; null when it is nested too deep. `length`: about how long it is. Throws RecordNotRead, or the signal's reason. */
-export async function writeOut(cast: CastManifest, { length, waitMs, signal }: { length: number; waitMs: number; signal?: AbortSignal | undefined }): Promise<string | null> {
+/** Write a record out as text for a person, apart from the process's other work; null when it is nested too deep. `length`: about how long it is. Throws RecordNotRead, or the signal's reason. */
+export async function writeOut(record: RecordToWrite["record"], { length, waitMs, signal }: { length: number; waitMs: number; signal?: AbortSignal | undefined }): Promise<string | null> {
   const line = length <= SMALL ? quick.person : middle;
   await line.enter("person", waitMs, signal);
   try {
-    return (await line.write(cast, RECORD_MS, signal)).text;
+    return (await line.write(record, RECORD_MS, signal)).text;
   } finally {
     line.leave();
   }
@@ -318,7 +318,7 @@ export async function writeOut(cast: CastManifest, { length, waitMs, signal }: {
 /** The threads that have said they are ready. */
 const begun = new WeakSet<Worker>();
 
-function ask<Said>(worker: Worker, asked: RecordAsked | CastToWrite, ms: number, signal: AbortSignal | undefined): Promise<{ said: Said; took: number }> {
+function ask<Said>(worker: Worker, asked: RecordAsked | RecordToWrite, ms: number, signal: AbortSignal | undefined): Promise<{ said: Said; took: number }> {
   return new Promise((resolve, reject) => {
     let timer: NodeJS.Timeout | undefined;
     const done = (then: () => void) => {
