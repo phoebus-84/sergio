@@ -1,4 +1,4 @@
-// The door to who decides in a film (ADR-0136), as contracts has it: which files
+// The door to who decides (ADR-0136), as contracts has it: which files
 // are judged, and what is answered where the process was given no judge.
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
@@ -34,10 +34,10 @@ test("a declaration, a manifest, a folder and a link are judged; any other file 
   for (const file of ["tide/notes.md", "tide/scenes/a/artifacts/cut.json", "tide/pipelines.yaml"]) assert.equal(asked(look, write(file)).length, 0, file);
   const op = (taken, put = null) => ({ op: { taken: join(root, taken), put: put && join(root, put) } });
   for (const change of [op("tide/assets"), op("tide/a-link"), op("tide/notes.md", "tide/pipeline.yaml")]) assert.equal(asked(look, change).length, 1);
-  // In a channel no film is read, but one that is kept there through a link.
+  // In a channel as in a film, whatever is kept there through a link.
   const channel = await film((at) => { mkdirSync(join(at, "harbour", "kept", "pier"), { recursive: true }); writeFileSync(join(at, "harbour", "channel.md"), "x"); });
   const within = (at, taken) => ({ op: { taken: join(at.root, taken), put: null } });
-  assert.equal(asked(channel.look, within(channel, "harbour/kept")).length, 0);
+  assert.equal(asked(channel.look, within(channel, "harbour/kept")).length, 1);
   const linked = await film((at) => {
     mkdirSync(join(at, "harbour", "kept", "pier"), { recursive: true });
     writeFileSync(join(at, "harbour", "kept", "pier", "film.yaml"), "title: Pier\n");
@@ -62,6 +62,6 @@ test("what the judge answers is said with who may do it; with no judge, none of 
   decidesBy(undefined);
   assert.match(whoDecidesChange(look, "tide/pipeline.yaml", change), /could not be told.*a fault of the engine's/);
   const none = await guardedNames(join(root, "tide", "assets"));
-  assert.equal(whoDecidesChange(none, "pipelines/a.yaml", { writes: [{ real: join(none.root, "pipelines", "a.yaml"), content: "x" }] }), null, "a library with no film");
+  assert.equal(whoDecidesChange(none, "pipelines/a.yaml", { writes: [{ real: join(none.root, "pipelines", "a.yaml"), content: "x" }] }), null, "a library with no unit");
   assert.equal(whoDecidesChange(look, "tide/notes.md", { writes: [{ real: join(root, "tide/notes.md"), content: "y" }] }), null);
 });

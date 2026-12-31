@@ -14,6 +14,10 @@ import { writeFiles } from "../src/file-history.mjs";
 import { saysSpend } from "../src/older-spend.mjs";
 import { askedThrough, atTheDoors } from "../src/doors.mjs";
 import { makeFolder, moveFolder, placeAsked, putCopy, putFile, putFiles, putMade, takeAway, takeFolder } from "../src/guarded-write.mjs";
+import { decidesBy } from "../src/who-decides.mjs";
+
+// Nothing here is of who decides (ADR-0136), whose judge is the runtime's.
+decidesBy(() => null);
 
 // As every process that writes for the agent does.
 readsSettingsBy((text) => parse(text));

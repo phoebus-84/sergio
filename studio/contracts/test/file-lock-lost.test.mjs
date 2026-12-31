@@ -13,6 +13,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { deleteFile, makeFolder, moveFile, revisionOf, writeFiles } from "../src/file-history.mjs";
 import { parseJournal } from "../src/journal.mjs";
+import { decidesBy } from "../src/who-decides.mjs";
+
+// Nothing here is of who decides (ADR-0136), whose judge is the runtime's.
+decidesBy(() => null);
 
 const UNIT = { channel: "lessons", series: "physics", episode: "tides" };
 const HISTORY = new URL("../src/file-history.mjs", import.meta.url).href;
@@ -56,6 +60,7 @@ function other(t, { root }, change, { wrap = "", clock = `{ ttlMs: ${TTL} }` } =
     import fsp from "node:fs/promises";
     import { syncBuiltinESMExports } from "node:module";
     const { writeFiles, deleteFile, restoreFile, moveFile, makeFolder } = await import(${JSON.stringify(HISTORY)});
+    (await import(${JSON.stringify(new URL("../src/who-decides.mjs", import.meta.url).href)})).decidesBy(() => null);
     const ms = (n) => new Promise((resolve) => setTimeout(resolve, n));
     const freeze = () => { process.stdout.write("frozen\\n"); process.kill(process.pid, "SIGSTOP"); };
     const real = { ...fsp };

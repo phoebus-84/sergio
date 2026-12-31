@@ -1,21 +1,21 @@
 // ---------------------------------------------------------------------------
 // Who may change who decides (ADR-0136)
 // ---------------------------------------------------------------------------
-// How much of a film a person decides is the pipeline each of its units runs:
+// How much of a film, or of a series' episode, a person decides is the pipeline each unit runs:
 // what its `pipeline.yaml`, or one above it, declares, and what the manifests in
 // the `pipelines/` folders it reads say of that pipeline. A person changes any
 // of it at any time. The agent changes it where nothing is under way, or where
 // the unit is asked of as much as before (asks.ts).
 //
 // One judge, `whoIsAskedLess`: the library is read as it is and as it would be,
-// and each unit of a film that is under way is compared with itself. Whatever
+// and each unit that is under way is compared with itself. Whatever
 // writes for the agent asks it, through contracts who-decides.mjs: a route of
 // the gateway, a tool. What the control's route answers is read here too, by
 // the same reading.
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync, readdirSync, realpathSync } from "node:fs";
 import * as path from "node:path";
 import { load as loadYaml } from "js-yaml";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
@@ -25,7 +25,7 @@ import { canonicalJson } from "@studio/contracts/src/receipt.mjs";
 import { decidesBy } from "@studio/contracts/src/who-decides.mjs";
 import { asksLess } from "./asks.js";
 import { enginesPipelines } from "./builtin.js";
-import { DEFAULT_FILM_PIPELINES, isPipelineId, pipelineSurelyOf } from "./declared.js";
+import { DEFAULT_EPISODE_PIPELINE, DEFAULT_FILM_PIPELINES, isPipelineId, pipelineSurelyOf } from "./declared.js";
 import { LIBRARY_PIPELINES_FOLDER, manifestIn } from "./fs-loader.js";
 import { LibraryView, type LibraryChange } from "./library-view.js";
 import { resolveFrom, PipelineResolutionError } from "./resolver.js";
@@ -33,6 +33,7 @@ import type { PipelineDefinition, StageDefinition } from "./types.js";
 
 const DECLARES = "pipeline.yaml";
 const [SCENES, SHOTS] = CONTAINERS.film as [string, string];
+const [SERIES, EPISODES] = CONTAINERS.channel as [string, string];
 
 export type FilmLevel = "film" | "scene" | "shot";
 export type ControlKey = "pipeline" | "scenes" | "shots";
@@ -43,17 +44,22 @@ export const CONTROL_KEYS: Readonly<Record<FilmLevel, readonly ControlKey[]>> = 
 /** Which level each key of a pipeline.yaml is of, where a level declares it. */
 const governs = (level: FilmLevel, key: ControlKey): FilmLevel => (key === "pipeline" ? level : key === "scenes" ? "scene" : "shot");
 
-interface Unit { level: FilmLevel; /** Its folder, and those of the levels it is in, nearest first. */ chain: string[]; name: string }
+/** A unit's level: each has a journal, and runs a pipeline. */
+type Level = FilmLevel | "episode";
+/** A level whose pipeline.yaml says something of a unit. */
+type Declares = Level | "series" | "channel";
+
+interface Unit { level: Level; /** Its folder, and those of the levels it is in, nearest first. */ chain: string[]; name: string }
 
 /** What a level's file says under a key. */
 type Said =
   | { is: "nothing" }
   | { is: "named"; name: string }
   | { is: "inline"; id: string | null; value: unknown }
-  | { is: "unread"; why: string; text?: string };
+  | { is: "unread"; why: string; text?: string; /** The file is read, and the value is no pipeline's id: another in its place, or none, mends it. */ mends?: true };
 
 /** What a unit's pipeline is, wherever it is declared. */
-export type Declared = Exclude<Said, { is: "nothing" }> & { /** The level whose file says it; null, the default. */ from: FilmLevel | null; file: string | null };
+export type Declared = Exclude<Said, { is: "nothing" }> & { /** The level whose file says it; null, the default. */ from: Declares | null; file: string | null };
 
 interface Folder { manifests: Map<string, PipelineDefinition | null>; unread: string[]; texts: [string, string][] }
 
@@ -65,15 +71,20 @@ class Reading {
 
   constructor(private readonly root: string, private readonly view: LibraryView) {}
 
-  /** Every unit of every film, those set aside with them: one is a unit again once its folder has its name back. */
+  /** Every unit of the library, those set aside with them (a name that begins with `_` or a dot): one is a unit again once its folder has its name back. */
   units(): Map<string, Unit[]> {
     const found = new Map<string, Unit[]>();
-    const add = (level: FilmLevel, chain: string[]): void => {
+    const add = (level: Level, chain: string[]): void => {
       const at = this.view.folder(chain[0]!);
       if (at !== null) found.set(at, [...(found.get(at) ?? []), { level, chain, name: this.nameOf(chain[0]!) }]);
     };
     for (const film of this.within(this.root)) {
-      if (this.view.read(path.join(film, FILM_MANIFEST)) === "absent") continue;
+      if (this.view.read(path.join(film, FILM_MANIFEST)) === "absent") {
+        for (const series of this.within(path.join(film, SERIES))) {
+          for (const episode of this.within(path.join(series, EPISODES))) add("episode", [episode, series, film]);
+        }
+        continue;
+      }
       add("film", [film]);
       for (const scene of this.within(path.join(film, SCENES))) {
         add("scene", [scene, film]);
@@ -83,11 +94,16 @@ class Reading {
     return found;
   }
 
+  /** Where a level's folder really is, links followed; null where none is. */
+  isAt(folder: string): string | null {
+    return this.view.folder(folder);
+  }
+
   /** The folders in one, links to a folder with them. */
   private within(folder: string): string[] {
     const listed = this.view.list(folder);
     if (typeof listed === "string") return [];
-    return [...listed].filter(([name, kind]) => !name.startsWith(".") && (kind === "folder" || kind === "link")).map(([name]) => path.join(folder, name));
+    return [...listed].filter(([, kind]) => kind === "folder" || kind === "link").map(([name]) => path.join(folder, name));
   }
 
   /** A unit as a person names it: by its folders in the library, without the containers. */
@@ -109,13 +125,13 @@ class Reading {
   }
 
   /** What declares a unit's pipeline: its own file, else the nearest above it. */
-  declared(level: FilmLevel, chain: readonly string[]): Declared {
-    const keys: [ControlKey, FilmLevel][] = level === "film" ? [["pipeline", "film"]] : level === "scene" ? [["pipeline", "scene"], ["scenes", "film"]] : [["pipeline", "shot"], ["shots", "scene"], ["shots", "film"]];
+  declared(level: Level, chain: readonly string[]): Declared {
+    const keys: [ControlKey, Declares][] = level === "episode" ? [["pipeline", "episode"], ["pipeline", "series"], ["pipeline", "channel"]] : level === "film" ? [["pipeline", "film"]] : level === "scene" ? [["pipeline", "scene"], ["scenes", "film"]] : [["pipeline", "shot"], ["shots", "scene"], ["shots", "film"]];
     for (const [i, [key, from]] of keys.entries()) {
       const said = this.said(chain[i]!, key);
       if (said.is !== "nothing") return { ...said, from, file: this.inLibrary(path.join(chain[i]!, DECLARES)) };
     }
-    return { is: "named", name: DEFAULT_FILM_PIPELINES[level], from: null, file: null };
+    return { is: "named", name: level === "episode" ? DEFAULT_EPISODE_PIPELINE : DEFAULT_FILM_PIPELINES[level], from: null, file: null };
   }
 
   /** The manifests of a `pipelines/` folder, as the loader reads them (fs-loader.ts). */
@@ -148,17 +164,22 @@ class Reading {
     return found;
   }
 
-  /** The `pipelines/` folders a unit reads, from the library's to its scene's. */
+  /** The `pipelines/` folders a unit reads, from the library's to its scene's, or its series'. */
   private foldersOf({ level, chain }: Pick<Unit, "level" | "chain">): Folder[] {
-    const above = level === "shot" ? [chain[2]!, chain[1]!] : level === "scene" ? [chain[1]!, chain[0]!] : [chain[0]!];
+    const above = level === "shot" || level === "episode" ? [chain[2]!, chain[1]!] : level === "scene" ? [chain[1]!, chain[0]!] : [chain[0]!];
     return [this.root, ...above].map((at) => this.manifestsIn(path.join(at, LIBRARY_PIPELINES_FOLDER)));
   }
 
-  /** The stages of a pipeline as a unit reads it, or why they are not known. */
-  stagesOf(unit: Pick<Unit, "level" | "chain">, name: string): { stages: StageDefinition[]; chain: string[] } | { why: string } {
+  /** The manifests a unit would read, and that cannot be read. */
+  unreadOf(unit: Pick<Unit, "level" | "chain">): string[] {
+    return this.foldersOf(unit).flatMap((folder) => folder.unread).map((file) => `"${this.inLibrary(file)}" is there and cannot be read as a pipeline`);
+  }
+
+  /** The stages of a pipeline as a unit reads it, or why they are not known. `past`: by the manifests that can be read, as a run goes past the rest. `own`: the first it extends is the library's. */
+  stagesOf(unit: Pick<Unit, "level" | "chain">, name: string, { past = false } = {}): { stages: StageDefinition[]; chain: string[]; own: boolean } | { why: string; twice?: true } {
     const folders = this.foldersOf(unit);
-    const unread = folders.flatMap((folder) => folder.unread)[0];
-    if (unread !== undefined) return { why: `"${this.inLibrary(unread)}" is there and cannot be read as a pipeline` };
+    const [unread] = past ? [] : this.unreadOf(unit);
+    if (unread !== undefined) return { why: unread };
     const engine = enginesManifests();
     let twice: string | undefined;
     try {
@@ -170,11 +191,17 @@ class Reading {
         }
         return engine.get(id) ?? null;
       }, name);
-      return { stages: stages.map(({ definition }) => definition), chain: inheritanceChain };
+      return { stages: stages.map(({ definition }) => definition), chain: inheritanceChain, own: folders.some(({ manifests }) => manifests.has(inheritanceChain[0]!)) };
     } catch (error) {
       if (!(error instanceof PipelineResolutionError)) throw error;
-      return { why: twice !== undefined ? `two manifests of one folder say "${twice}"` : `there is no pipeline ${called(name)} that this unit can run` };
+      return twice !== undefined ? { why: `two manifests of one folder say "${twice}"`, twice: true } : { why: `there is no pipeline ${called(name)} that this unit can run` };
     }
+  }
+
+  /** What is said in a folder that is no level's, for a unit kept in it: its declaration and its manifests, as one text. */
+  signAt(folder: string): string {
+    const { texts, unread } = this.manifestsIn(path.join(folder, LIBRARY_PIPELINES_FOLDER));
+    return canonicalJson({ says: CONTROL_KEYS.film.map((key) => this.said(folder, key)), texts, unread });
   }
 
   /**
@@ -217,7 +244,7 @@ function saidUnder(text: string, key: ControlKey): Said {
     const { id } = value as { id?: unknown };
     return { is: "inline", id: typeof id === "string" && isPipelineId(id) ? id : null, value };
   }
-  return typeof value === "string" && isPipelineId(value) ? { is: "named", name: value } : { is: "unread", why: `declares under "${key}" what is not a pipeline's id`, text: canonicalJson(value) };
+  return typeof value === "string" && isPipelineId(value) ? { is: "named", name: value } : { is: "unread", why: `declares under "${key}" what is not a pipeline's id`, text: canonicalJson(value), mends: true };
 }
 
 const engines = new Map<string, Map<string, PipelineDefinition>>();
@@ -263,6 +290,41 @@ export function isUnderWay(unitDir: string): boolean {
   });
 }
 
+/** How many folders are looked in for work under way, where a folder is no level's. */
+const MOST_LOOKED = 5_000;
+/** Whether anything is under way in a folder, or in one under it; more than are looked in may be. */
+function holdsUnderWay(dir: string): boolean {
+  const left = [dir];
+  for (let looked = 0; left.length > 0; looked += 1) {
+    if (looked >= MOST_LOOKED) return true;
+    const at = left.pop()!;
+    if (isUnderWay(at)) return true;
+    try {
+      for (const entry of readdirSync(at, { withFileTypes: true })) if (entry.isDirectory()) left.push(path.join(at, entry.name));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return true;
+    }
+  }
+  return false;
+}
+
+/** Whether the journal of the unit set aside at `dir` says it was the one now at `place`. */
+function wasAt(root: string, dir: string, place: string): boolean {
+  const [channel, , series = SELF, , episode = SELF] = path.relative(root, place).split(path.sep);
+  try {
+    return readFileSync(path.join(dir, JOURNAL_RELATIVE_PATH), "utf-8").split("\n").some((line) => {
+      try {
+        const of = (JSON.parse(line) as { episodeRef?: Partial<Ref> } | null)?.episodeRef;
+        return of?.channel === channel && of?.series === series && of?.episode === episode;
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+
 /** Why what a unit runs, or would run, is not known; null when it is a pipeline's name. */
 const unknownIn = (declared: Declared): string | null =>
   (declared.is === "named" ? null : declared.is === "inline" ? `${declared.file} defines a pipeline in its own text` : `${declared.file} ${declared.why}`);
@@ -281,8 +343,16 @@ function lessOf(now: { reading: Reading; unit: Unit }, then: { reading: Reading;
   return isNamed.name === wouldNamed.name ? `the pipeline it runs, "${wouldNamed.name}", then ${less}` : `it runs "${isNamed.name}", and "${wouldNamed.name}" ${less}`;
 }
 
+/** The folder that a file which says who decides is of: a level's, or any other a unit may be kept in; null for a file that says nothing of it. */
+function saidFor(file: string): string | null {
+  if (path.basename(file) === DECLARES) return path.dirname(file);
+  const names = file.split(path.sep);
+  const at = names.lastIndexOf(LIBRARY_PIPELINES_FOLDER);
+  return at < 0 ? null : names.slice(0, at).join(path.sep);
+}
+
 /**
- * The first unit of a film that is under way and that `change` would have a
+ * The first unit that is under way and that `change` would have a
  * person asked less of, or not be shown to have asked as much of, with why; null
  * when there is none. `root`, the library where it really is; `key`, a path as
  * its disk compares it.
@@ -291,20 +361,40 @@ export function whoIsAskedLess(root: string, key: (file: string) => string, chan
   const now = new Reading(root, new LibraryView(key));
   const then = new Reading(root, new LibraryView(key, change));
   const [before, after] = [now.units(), then.units()];
+  // One set aside, under way, whose name another unit has now: that one is held to what it was asked.
+  const setAside = ({ chain }: Unit): Unit | undefined => {
+    const beside = (at: string): boolean => path.dirname(at) === path.dirname(chain[0]!) && at !== chain[0] && /^[._]/.test(path.basename(at));
+    for (const [folder, places] of before) {
+      const one = places.find((each) => beside(each.chain[0]!));
+      if (one && isUnderWay(folder) && wasAt(root, folder, chain[0]!)) return one;
+    }
+    return undefined;
+  };
   for (const [folder, places] of after) {
     const were = before.get(folder);
     for (const unit of places) {
       if (!were) {
         // It comes from where no unit is: what it was asked there is not known.
         if (isUnderWay(folder)) return { unit: unit.name, why: "it is under way, and what it was asked is not known where it comes from" };
+        const aside = setAside(unit);
+        const less = aside === undefined ? null : lessOf({ reading: now, unit: aside }, { reading: then, unit });
+        if (less !== null) return { unit: unit.name, why: less };
         continue;
       }
       // Where it has more names than one, by the one it keeps.
       const was = were.find(({ chain }) => chain[0] === unit.chain[0]) ?? were[0]!;
       if (was.level === unit.level && now.signOf(was) === then.signOf(unit)) continue;
       const why = was.level !== unit.level ? `it was a ${was.level}, and would be a ${unit.level}` : lessOf({ reading: now, unit: was }, { reading: then, unit });
-      if (why !== null && isUnderWay(folder)) return { unit: unit.name, why };
+      if (why !== null && (isUnderWay(folder) || setAside(unit) !== undefined)) return { unit: unit.name, why };
     }
+  }
+  // What is said in a folder that is no level's, where a unit under way is kept: it would say it when it is brought back.
+  const chains = new Set([...after.values()].flatMap((places) => places.flatMap(({ chain }) => chain)));
+  const levels = new Set([...chains].flatMap((at) => [at, then.isAt(at)].flatMap((one) => (one === null ? [] : key(one)))));
+  const places = [...(change.writes ?? []).map(({ real }) => real), ...(change.op ? [change.op.taken, change.op.put] : [])];
+  for (const folder of new Set(places.flatMap((place) => (place === null ? [] : saidFor(place) ?? [])))) {
+    if (path.relative(root, folder).split(path.sep).length < 2 || levels.has(key(folder)) || now.signAt(folder) === then.signAt(folder)) continue;
+    if (holdsUnderWay(folder)) return { unit: now.inLibrary(folder), why: "it is kept there and is no unit now, and what it is asked when it is one again cannot be told" };
   }
   return null;
 }
@@ -349,14 +439,14 @@ const realRoot = (libraryRoot: string): string => {
 
 /** A unit by its names, as the readings take one. */
 function unitAt(root: string, ref: Ref): Unit {
-  const level = unitLevel(root, ref);
+  const level = unitLevel(root, ref) as Level;
   const project = path.join(root, ref.channel);
   const [outer, inner] = CONTAINERS[level === "episode" ? "channel" : "film"] as [string, string];
   const series = path.join(project, outer, ref.series);
   const name = unitName(ref);
   if (level === "film") return { level, chain: [project], name };
   if (level === "scene") return { level, chain: [series, project], name };
-  return { level: "shot", chain: [path.join(series, inner, ref.episode), series, project], name };
+  return { level, chain: [path.join(series, inner, ref.episode), series, project], name };
 }
 
 // ── What the control's route answers ────────────────────────────────────────
@@ -389,6 +479,8 @@ export interface ControlReading {
   own: Partial<Record<ControlKey, Said>>;
   /** What was read, as one value to send back with a change made on it. */
   revision: string;
+  /** The manifests that the unit, or one under it, would read and that cannot be read, each a sentence: what they define is not found. */
+  warnings: string[];
 }
 
 /** What a unit's control is: the pipeline in force for it and for the levels under it, and who says each. */
@@ -414,7 +506,8 @@ export function controlOf(libraryRoot: string, ref: Ref): ControlReading {
     };
   }
   const read = Object.fromEntries(Object.entries(values).map(([key, { underWay: _underWay, unjudged: _unjudged, ...value }]) => [key, { ...value, said: own[key as ControlKey] }]));
-  return { level, values, own, revision: createHash("sha256").update(canonicalJson(read)).digest("hex") };
+  const warnings = [...new Set([{ level, chain }, ...under.map(({ unit }) => unit)].flatMap((unit) => reading.unreadOf(unit)))].map((what) => `${what}: what it defines is not found, and the rest is read without it`);
+  return { level, values, own, revision: createHash("sha256").update(canonicalJson(read)).digest("hex"), warnings };
 }
 
 /** What a level says, or one above it, of the levels under it by `key`. */
@@ -428,27 +521,40 @@ function belowBy(reading: Reading, level: FilmLevel, chain: readonly string[], k
 
 function valueOf(declared: Declared): Omit<ControlValue, "underWay" | "unjudged"> {
   const { from, file } = declared;
-  const by = { from: from ?? "default" as const, file };
+  const by = { from: (from ?? "default") as FilmLevel | "default", file };
   if (declared.is === "named") return { pipeline: declared.name, ...by, state: "named" };
   if (declared.is === "inline") return { pipeline: declared.id, ...by, state: "inline" };
   return { pipeline: null, ...by, state: "unreadable", problem: `${file} ${declared.why}` };
 }
 
 /**
- * Why a level cannot be told to run the pipeline `name`: there is none that it
- * can, or it is of another level. Null when it can. Which level a pipeline is of
- * is told by the engine's own that it extends; one of the library's that extends
- * none says nothing of it, and is taken at its word.
+ * Why a level cannot be told to run the pipeline `name`: there is none that
+ * what the value is of can run, or it is of another level. Null when it can.
+ * One kept for a scene is there for that scene's shots. A manifest that cannot
+ * be read is gone past, as a run does; `controlOf` says it. Which level a
+ * pipeline is of is told by the engine's own that it extends; one of the
+ * library's that extends none, whatever its id, says nothing of it, and is taken
+ * at its word.
  */
 export function whyNotOfLevel(libraryRoot: string, ref: Ref, key: ControlKey, name: string): string | null {
   const root = realRoot(libraryRoot);
   const reading = new Reading(root, new LibraryView((file) => file));
   const { level, chain } = unitAt(root, ref) as { level: FilmLevel; chain: string[] };
-  const found = reading.stagesOf({ level, chain }, name);
-  if ("why" in found) return found.why;
+  const under = key === "pipeline" ? [] : [...reading.units().values()].flat().filter((unit) => unit.level === "scene" && unit.chain.includes(chain[0]!));
   const of = governs(level, key);
-  const first = found.chain[0]!;
-  const is = (Object.entries(DEFAULT_FILM_PIPELINES) as [FilmLevel, string][]).find(([, id]) => id === first)?.[0];
-  if (is === of || (is === undefined && !enginesManifests().has(first))) return null;
-  return `"${name}" is a pipeline of ${is === undefined ? "an episode of a series" : `a ${is}`}, not of a ${of}`;
+  let none: string | null = null;
+  let another: string | null = null;
+  for (const unit of [{ level, chain }, ...under]) {
+    const found = reading.stagesOf(unit, name, { past: true });
+    if ("why" in found) {
+      if (found.twice) return null;
+      none ??= found.why;
+      continue;
+    }
+    const first = found.chain[0]!;
+    const is = (Object.entries(DEFAULT_FILM_PIPELINES) as [FilmLevel, string][]).find(([, id]) => id === first)?.[0];
+    if (found.own || is === of) return null;
+    another ??= `"${name}" is a pipeline of ${is === undefined ? "an episode of a series" : `a ${is}`}, not of a ${of}`;
+  }
+  return another ?? none;
 }

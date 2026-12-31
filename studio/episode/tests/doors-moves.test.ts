@@ -5,6 +5,10 @@ import { describe, expect, it, vi } from "vitest";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { refusedBeside } from "../../contracts/scripts/lib/moves-beside.mjs";
 import { WRITERS } from "./writers.js";
+import { decidesBy } from "@studio/contracts/src/who-decides.mjs";
+
+// Nothing here is of who decides (ADR-0136), whose judge is the runtime's.
+decidesBy(() => null);
 
 vi.mock("@av/remotion-composer", async (importOriginal) => (await import("./fake-sheet.js")).withFakeSheet(importOriginal));
 

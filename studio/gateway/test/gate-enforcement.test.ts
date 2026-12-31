@@ -477,6 +477,7 @@ describe("output validation", () => {
 describe("the run summary", () => {
   it("counts blocked and awaiting stages so a halt cannot read as a finish", async () => {
     const blockedRun = await episode();
+    await writeFile(join(blockedRun.dir, "pipeline.yaml"), "pipeline: fairy-tale-adaptation\n");
     // Nothing seeded: `brief` is the first selectable stage, the gateway has no
     // handler for it, and the run halts there.
     {
@@ -542,7 +543,8 @@ describe("the run summary", () => {
   });
 
   it("does not claim truncation when the run stopped for its own reasons", async () => {
-    const { root } = await episode();
+    const { root, dir } = await episode();
+    await writeFile(join(dir, "pipeline.yaml"), "pipeline: fairy-tale-adaptation\n");
 
     const { app, post } = await executeRoute(root, { maxStagesPerExecute: 1 });
     const body = await post("fairy-tale-adaptation");

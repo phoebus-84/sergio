@@ -52,11 +52,12 @@ import { entryLockIn, entryPathOf, inUnitJournal, ownerOf, placeIn, realLevelOf,
 import { NotRegularFile } from "./disk.mjs";
 import { isSettings, isUntouchedBy } from "./guarded-names.mjs";
 import { askForBudget, askForCut, askWhoDecides, askedFirst, refuseWhereGone } from "./doors.mjs";
-import { isReadForIt } from "./who-decides.mjs";
+import { isReadForIt, mayDecide } from "./who-decides.mjs";
 import { guardedName } from "./engine-records.mjs";
-import { RecordNotKept, placeWithRecord } from "./guarded-write.mjs";
+import { RecordNotKept, nameFresh, placeWithRecord } from "./guarded-write.mjs";
+import { movedAt, movesOf } from "./move-at-once.mjs";
 import { UNCOUNTED, isCounted, movedLater, movesRead, whichLibrary } from "./library-moves.mjs";
-import { madeInTurn, madeSince, madeSoFar } from "./one-at-a-time.mjs";
+import { madeDeciding, madeInTurn, madeSince, madeSoFar } from "./one-at-a-time.mjs";
 import { FilesBusyError, fileLockAsked, withLibraryLocks } from "./file-locks.mjs";
 import { damagedRevision, noLongerKept, recordCopy, recordRevision, removeHalfKept, revisionFile, revisionOfFile } from "./file-revisions.mjs";
 import { newStepId } from "./step-id.mjs";
@@ -391,7 +392,7 @@ async function takeAway(history, levelDir, held, target) {
  * since is replaced. Answers what the file is once in place; refused, by a
  * throw, when the lock is not held at the last moment.
  */
-async function putAt(target, { content, temporary: given, kept, fresh, settings = false, named = target, record = null }, held, make, warn) {
+async function putAt(target, { content, temporary: given, kept, fresh, settings = false, decides = false, named = target, record = null }, held, make, warn) {
   const temporary = temporaryFor(target);
   let lent;
   try {
@@ -407,7 +408,16 @@ async function putAt(target, { content, temporary: given, kept, fresh, settings 
     }
     if (mode !== null) await fs.chmod(temporary, mode);
     const stat = await fs.stat(temporary);
-    await holding([record], () => make(async () => {
+    const giveName = () => {
+      try {
+        if (fresh) nameFresh(temporary, target);
+        else renameSync(temporary, target);
+      } catch (error) {
+        throw fresh && error.code === "EEXIST" ? new FilesBusyError() : error;
+      }
+    };
+    if (decides && !record) await make(() => held.check(), { places: [target], put: giveName });
+    else await holding([record], () => make(async () => {
       await held.check();
       if (record) placeWithRecord(temporary, target, { named, fresh, keep: record.keep });
       else if (!fresh) await fs.rename(temporary, target);
@@ -560,9 +570,11 @@ async function judged(history, { alone = false, still = async () => true, looks 
    * it knows those files by their new place, not by the one written. Whoever
    * loosens those locks has such a write judge the change again.
    */
-  const isAsJudged = () => {
+  const isAsJudged = (decides) => {
     const now = madeSoFar(root);
     if (now.alone !== at.alone) return false;
+    // What says who decides is judged by the rest that does: one written since may be what makes this one ask less.
+    if (byAgent && (alone || decides) && now.deciding !== at.deciding) return false;
     if (!alone || now.beside === at.beside) return true;
     const places = madeSince(root, at.beside);
     return places !== null && taken.length === 2 && places.every((place) => taken.every((look) => isUntouchedBy(look, place)));
@@ -579,14 +591,28 @@ async function judged(history, { alone = false, still = async () => true, looks 
     return no;
   };
   const refusal = await ask();
-  const make = async (work, how = {}) => {
+  /**
+   * `put`, for a file that says who decides: what gives it its name, at once,
+   * after `work`. It is asked again just before, and said just after, with
+   * nothing waited for between: two are never in the middle of it together. The
+   * library's other processes are told as of a move (library-moves.mjs).
+   */
+  const make = async (work, { put, ...how } = {}) => {
     for (;;) {
       let done;
       const isMade = await madeInTurn(root, { alone, ...how }, async () => {
         // In the turn, just before it is made: the one place where this is asked, whatever was waited for.
         refuseWhereGone(root, folder);
-        if (!isAsJudged() || (byAgent && (await movesRead(root)) !== at.moves) || !(await still())) return false;
-        done = alone ? await movedLater(root, at.moves, work, (moves) => { at.moves = moves; }) : await work();
+        if (!isAsJudged(put !== undefined) || (byAgent && (await movesRead(root)) !== at.moves) || !(await still())) return false;
+        if (put === undefined) {
+          done = alone ? await movedLater(root, at.moves, work, (moves) => { at.moves = moves; }) : await work();
+          return true;
+        }
+        await work();
+        if (!isAsJudged(true) || (byAgent && movesOf(root) !== at.moves)) return false;
+        done = movedAt(root, at.moves, put, (moves) => { if (byAgent) at.moves = moves; });
+        madeDeciding(root);
+        at.deciding += 1;
         return true;
       });
       if (isMade) {
@@ -677,6 +703,7 @@ async function writeOnce(history, files, allow) {
         if (hit) return { outcome: "record", path: named, hit };
         if (persons(history)) askForBudget(await looks.library, target, place.real, file.temporary === undefined ? file.content : guardedName(path.basename(place.real)) === "settings.yaml" ? await fs.readFile(file.temporary) : undefined);
         place.settings = isSettings(await looks.library, place.real);
+        place.decides = mayDecide(await looks.library, place.real);
       }
       // All of them together: one of two says nothing by itself of what both come to.
       if (persons(history)) askWhoDecides(await looks.library, asked[0]?.target ?? levelDir, { writes: await Promise.all(asked.map(async ({ file, place }) => ({ real: place.real, content: file.temporary === undefined ? file.content : isReadForIt(place.real) ? await fs.readFile(file.temporary) : undefined }))) });
@@ -702,7 +729,7 @@ async function writeOnce(history, files, allow) {
           previous = await recordRevision(place.store, place.real, "edit");
           // Written again since it was hashed: the line says what is put there.
           revision = hashed === null || hashed === await stampOf(file.temporary) ? first : await revisionOfFile(file.temporary);
-          stat = await putAt(place.real, { ...file, fresh: previous === null, settings: place.settings, named, record: records[i] }, { check: () => held.check(place.lock) }, make, history.warn);
+          stat = await putAt(place.real, { ...file, fresh: previous === null, settings: place.settings, decides: place.decides, named, record: records[i] }, { check: () => held.check(place.lock) }, make, history.warn);
         } catch (error) {
           const why = await stoppedBy(error, held);
           throw why === error ? Object.assign(error, { step: { path: named, written } }) : why;
@@ -771,6 +798,7 @@ async function restoreOnce(history, { path: asked, named = asked, id, expected, 
     let kept = null;
     let looks;
     const allowed = async () => {
+      if (kept && persons(history)) askWhoDecides(await looks.library, target, { writes: [{ real: place.real, content: isReadForIt(place.real) ? await fs.readFile(kept.file) : undefined }] });
       const refusal = allow && kept ? await allow({ kept: kept.file, real: place.real, looks }) : null;
       return refusal ? { outcome: "refused", path: named, refusal } : null;
     };
@@ -797,7 +825,7 @@ async function restoreOnce(history, { path: asked, named = asked, id, expected, 
       const revision = await revisionOfFile(kept.file);
       const changed = await besideTurns(history, held, [place.real]);
       const previous = await recordRevision(place.store, place.real, "restore");
-      if (!(await putAt(place.real, { kept: kept.file, fresh: previous === null, settings: isSettings(await looks.library, place.real), named, record }, held, make))) return { outcome: "not-a-file", path: named };
+      if (!(await putAt(place.real, { kept: kept.file, fresh: previous === null, settings: isSettings(await looks.library, place.real), decides: mayDecide(await looks.library, place.real), named, record }, held, make))) return { outcome: "not-a-file", path: named };
       await say(history, { change: "restored", path: place.key, kind: "file", revision, ...replaced(previous), restored: id });
       await changed();
       return { outcome: "restored", path: named, key: place.key, previous };
@@ -842,6 +870,7 @@ async function deleteOnce(history, { path: asked, named = asked, expected, recur
       const refusal = allow ? await allow({ real: place.real, looks }) : null;
       if (refusal) return { outcome: "refused", path: named, refusal };
       await askTaken(history, named, target);
+      if (persons(history)) askWhoDecides(await looks.library, target, { op: { taken: entry, put: null } });
       return null;
     });
     if (no) return no;
@@ -1503,6 +1532,7 @@ async function moveAsked(history, { from: source, to: destination, namedFrom = s
       const refusal = allow ? await allow({ looks }) : null;
       if (refusal) return { outcome: "refused", path: namedFrom, refusal };
       await askTaken(history, namedFrom, from);
+      if (persons(history)) askWhoDecides(await looks.library, from, { op: { taken: entries[0], put: entries[1] } });
       return null;
     });
     if (no) return no;

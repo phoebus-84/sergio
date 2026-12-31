@@ -26,8 +26,8 @@ import { budgetChange, settingsNow, textHeld } from "./budget-said.mjs";
 import { takesKeptCut } from "./cut-kept.mjs";
 import { UNCOUNTED, isCounted, movesRead, whichLibrary } from "./library-moves.mjs";
 import { movedAt, movesOf, movingIn, whichFolder } from "./move-at-once.mjs";
-import { isReadForIt, whoDecidesChange } from "./who-decides.mjs";
-import { madeAtOnce, madeSoFar } from "./one-at-a-time.mjs";
+import { isReadForIt, mayDecide, whoDecidesChange } from "./who-decides.mjs";
+import { madeAtOnce, madeDeciding, madeSoFar } from "./one-at-a-time.mjs";
 import { carryTouched, hasLedger } from "./older-spend.mjs";
 import { guardedAt, guardedNames, isInCacheWay, isPersons, keptThroughLinks, madeAt, refuseWhileUnknown } from "./guarded-names.mjs";
 
@@ -517,6 +517,7 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false, onl
   if (here.oneGo && !only) here.oneGo.begun = true;
   // It is made at once, next: whoever was judged before it is told, and what this request makes after it is not stopped by it.
   if (!(only && tells)) madeAtOnce(look.root, { alone, places: tells ? [quiet ? { quiet: real } : real] : null });
+  if (!quiet && mayDecide(look, real)) madeDeciding(look.root);
   const [was, now] = [here.seen, madeSoFar(look.root).alone];
   // So is what it is part of, which had seen as much.
   for (let each = here; each !== undefined; each = each.outer) if (each.seen === was) each.seen = now;

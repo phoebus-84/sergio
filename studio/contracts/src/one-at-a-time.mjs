@@ -9,7 +9,7 @@
 // So what is judged stands only while nothing it was judged by has changed. A
 // move or a delete, which changes what paths lead to, is made alone; the
 // writes of files go side by side, since none changes what another is judged
-// by. Each says it was made; and one that was judged before another that counts
+// by, but those of the files that say who decides (`madeDeciding`). Each says it was made; and one that was judged before another that counts
 // for it was made is judged again, at its place in the line, before it is made.
 //
 // It is taken last, after the locks of the files, and held for as little as the
@@ -42,8 +42,17 @@ const { libraries, inside } = (globalThis[Symbol.for("@studio/contracts/one-at-a
 
 /** What was changed in the library at `root` until now, for a judgement to say what it was made by. */
 export function madeSoFar(root) {
-  const { alone, beside } = libraries.get(root) ?? { alone: 0, beside: 0 };
-  return { alone, beside };
+  const { alone, beside, deciding } = libraries.get(root) ?? { alone: 0, beside: 0, deciding: 0 };
+  return { alone, beside, deciding };
+}
+
+/**
+ * Say that a file that says who decides was written in the library at `root`
+ * (who-decides.mjs), in the same go as it was: another such change, judged
+ * before, is judged again. Two of them may ask as much each, and not together.
+ */
+export function madeDeciding(root) {
+  of(root).deciding += 1;
 }
 
 /** How many of the last writes are told by their places: more than are made while a large library is looked at. */
@@ -71,7 +80,7 @@ export function madeAtOnce(root, { alone = false, places = null } = {}) {
 }
 
 function of(root) {
-  if (!libraries.has(root)) libraries.set(root, { alone: 0, beside: 0, made: [], at: 0, line: [] });
+  if (!libraries.has(root)) libraries.set(root, { alone: 0, beside: 0, deciding: 0, made: [], at: 0, line: [] });
   return libraries.get(root);
 }
 

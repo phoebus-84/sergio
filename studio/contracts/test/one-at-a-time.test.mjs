@@ -9,6 +9,10 @@ import { join } from "node:path";
 import test from "node:test";
 import { judgements, moveFile, restoreFile, writeFiles } from "../src/file-history.mjs";
 import { TurnBusy, madeAtOnce, madeInTurn, madeSoFar, waits } from "../src/one-at-a-time.mjs";
+import { decidesBy } from "../src/who-decides.mjs";
+
+// Nothing here is of who decides (ADR-0136), whose judge is the runtime's.
+decidesBy(() => null);
 
 /** Works that end when told to, and what is under way. */
 function works(root) {
@@ -45,18 +49,18 @@ test("writes go side by side, and a move alone, in the order they were asked", a
   await b.done;
   await turn();
   assert.deepEqual(under, ["move"]);
-  assert.deepEqual(madeSoFar(root), { alone: 0, beside: 2 });
+  assert.deepEqual(madeSoFar(root), { alone: 0, beside: 2, deciding: 0 });
   move.end(new Error("stopped"));
   await assert.rejects(move.done, /stopped/);
   await turn();
   assert.deepEqual(under, ["c"], "one that fails lets the next in");
-  assert.deepEqual(madeSoFar(root), { alone: 1, beside: 2 }, "and counts: some of it may be made");
+  assert.deepEqual(madeSoFar(root), { alone: 1, beside: 2, deciding: 0 }, "and counts: some of it may be made");
   c.end();
   last.end();
   assert.equal(await last.done, "last");
   madeAtOnce(root);
   madeAtOnce(root, { alone: true });
-  assert.deepEqual(madeSoFar(root), { alone: 3, beside: 4 });
+  assert.deepEqual(madeSoFar(root), { alone: 3, beside: 4, deciding: 0 });
 });
 
 test("libraries do not wait for one another", async () => {
@@ -96,7 +100,7 @@ test("a turn is waited for so long and no longer: a change that never ends stops
   const last = begin("last", true);
   last.end();
   assert.equal(await last.done, "last", "when it ends, all is as before");
-  assert.deepEqual(madeSoFar(root), { alone: 2, beside: 2 }, "what gave up was not made");
+  assert.deepEqual(madeSoFar(root), { alone: 2, beside: 2, deciding: 0 }, "what gave up was not made");
 });
 
 test("a turn asked inside a turn of the same library is a fault, said at once and not waited for", async () => {
