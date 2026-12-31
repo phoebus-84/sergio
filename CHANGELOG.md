@@ -5,6 +5,31 @@ cut and what its number promises: [contributing](docs/contributing.md#releases).
 From 0.3.1 on, each line is the title of the pull request that made the
 change, and a release is the merge of the release pull request.
 
+## [0.13.0](https://github.com/phoebus-84/sergio/compare/v0.12.0...v0.13.0) (2026-12-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* **gateway:** the log, a file's type and an answer's places say no more than they must ([#487](https://github.com/phoebus-84/sergio/issues/487))
+* **channel:** a shared channel carries the work, and each machine keeps its own undo, locks and conversations ([#485](https://github.com/phoebus-84/sergio/issues/485))
+* **gateway:** making a film, a series or an episode can be asked again safely, and makes it once ([#483](https://github.com/phoebus-84/sergio/issues/483))
+* **gateway:** a person can cast a role, and move it to another version of a character and back ([#482](https://github.com/phoebus-84/sergio/issues/482))
+* **cast:** a role cast for a whole film is found from its scenes and shots ([#476](https://github.com/phoebus-84/sergio/issues/476))
+
+### Added
+
+* **channel:** a shared channel carries the work, and each machine keeps its own undo, locks and conversations ([#485](https://github.com/phoebus-84/sergio/issues/485)) ([6b1e433](https://github.com/phoebus-84/sergio/commit/6b1e4330b1cbc8ae817e4150f502a0ccb590092e))
+* **episode:** an episode's cut is laid with its sections, its voice and its music ([#486](https://github.com/phoebus-84/sergio/issues/486)) ([583513f](https://github.com/phoebus-84/sergio/commit/583513f75719623e1ed3052b380026017198994a))
+* **gateway:** a person can cast a role, and move it to another version of a character and back ([#482](https://github.com/phoebus-84/sergio/issues/482)) ([6c9f1d1](https://github.com/phoebus-84/sergio/commit/6c9f1d1e13f6e96f5f830b06e2d3f83ddf9c6bc8))
+* **gateway:** making a film, a series or an episode can be asked again safely, and makes it once ([#483](https://github.com/phoebus-84/sergio/issues/483)) ([4da0762](https://github.com/phoebus-84/sergio/commit/4da0762235d9d5f21d8fcd63d2c90f607f8beddb))
+* **runtime:** replacing the operator key keeps what a person decided, and each decision has one judge ([#479](https://github.com/phoebus-84/sergio/issues/479)) ([b220203](https://github.com/phoebus-84/sergio/commit/b220203571ee1779cf741e34b25bb856431fd7fa))
+
+
+### Fixed
+
+* **cast:** a role cast for a whole film is found from its scenes and shots ([#476](https://github.com/phoebus-84/sergio/issues/476)) ([bbadc06](https://github.com/phoebus-84/sergio/commit/bbadc06aa67e0cd458d316824db6f31d991b5c32))
+* **gateway:** the log, a file's type and an answer's places say no more than they must ([#487](https://github.com/phoebus-84/sergio/issues/487)) ([d35a438](https://github.com/phoebus-84/sergio/commit/d35a438598504f585743db472976e3c548f24159))
+
 ## [0.12.0](https://github.com/phoebus-84/sergio/compare/v0.11.0...v0.12.0) (2026-12-28)
 
 
