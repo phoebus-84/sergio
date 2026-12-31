@@ -109,7 +109,7 @@
 
 import { basename } from "node:path";
 import { CAST_MANIFEST } from "./character.mjs";
-import { AGENT_SESSION_PATH, CONTAINERS } from "./layout.mjs";
+import { AGENT_SESSION_PATH, CONTAINERS, LOCATIONS_DIR, PLACE_MANIFEST } from "./layout.mjs";
 import { JOURNAL_RELATIVE_PATH } from "./journal.mjs";
 import { SHEET_REVIEW_PATH } from "./sheet-reviews.mjs";
 import { REFERENCE_SNAPSHOT_DIR } from "./series-references.mjs";
@@ -310,6 +310,12 @@ export const isCastName = (name) => guardedName(name) === CAST_MANIFEST;
 /** Whether a path, by its names from the library's folder, is where a production's cast is read: of a series, of a film or of one of its scenes. */
 export const isCastPlace = (parts, isFilm) =>
   parts.length > 1 && isCastName(parts.at(-1)) && ((isFilm && parts.length === 2) || (parts.length === 4 && guardedName(parts[1]) === CONTAINERS[isFilm ? "film" : "channel"][0]));
+
+/** Whether a name is that of a place's record, as the widest of the disks takes it. */
+export const isPlaceName = (name) => guardedName(name) === PLACE_MANIFEST;
+/** Whether a path, by its names from the library's folder, is where the record of a place is read (ADR-0133): of a channel, or of a series. A film's places have none. */
+export const isPlaceRecord = (parts, isFilm) =>
+  !isFilm && (parts.length === 4 || (parts.length === 6 && guardedName(parts[1]) === CONTAINERS.channel[0])) && isPlaceName(parts.at(-1)) && guardedName(parts.at(-3)) === LOCATIONS_DIR;
 
 /** The records that are one file of a unit, by their place in it, forward-slashed. */
 export const RECORD_FILES = Object.freeze({ journal: JOURNAL_RELATIVE_PATH, "agent-session": AGENT_SESSION_PATH, "sheet-review": SHEET_REVIEW_PATH });

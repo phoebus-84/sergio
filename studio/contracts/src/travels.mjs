@@ -11,6 +11,7 @@
 
 import { CUT_LOCK_PATH, LOCAL_FOLDERS, PEOPLE_DIR, RECORD_FILES, RECORD_FOLDERS, RECORD_TRAVELS, REVISIONS_DIR, REVISIONS_THAT_TRAVEL, engineRecordAt } from "./engine-records.mjs";
 import { CAST_MANIFEST } from "./character.mjs";
+import { LOCATIONS_DIR, PLACE_MANIFEST } from "./layout.mjs";
 
 const namesOf = (place) => place.split("/");
 const inLocalFolder = (place) => LOCAL_FOLDERS.includes(namesOf(place)[0]);
@@ -72,12 +73,12 @@ export function localPlaceOf(path) {
 }
 
 /** What says what a level is and how it is made, by its name. */
-const MANIFESTS = new Set(["channel.md", "series.md", "episode.yaml", "episode-spec.json", "film.yaml", "scene.yaml", "shot.yaml", "settings.yaml", CAST_MANIFEST]);
+const MANIFESTS = new Set(["channel.md", "series.md", "episode.yaml", "episode-spec.json", "film.yaml", "scene.yaml", "shot.yaml", "settings.yaml", CAST_MANIFEST, PLACE_MANIFEST]);
 /** The work a channel is shared for, one path of each sort, for whoever asks whether rules let it. */
 export const WORK_EXAMPLES = Object.freeze([
   ...Object.entries(RECORD_FILES).filter(([kind]) => RECORD_TRAVELS[kind]).map(([, place]) => place),
   ...RECORD_FOLDERS.filter(([kind, place]) => RECORD_TRAVELS[kind] && !inLocalFolder(place)).map(([, place]) => `${place}/a.json`),
-  "artifacts/cut.json", "artifacts/cut-record.json", "reviews/a.json", "settings.yaml", "episode.yaml", CAST_MANIFEST,
+  "artifacts/cut.json", "artifacts/cut-record.json", "reviews/a.json", "settings.yaml", "episode.yaml", CAST_MANIFEST, `${LOCATIONS_DIR}/a/${PLACE_MANIFEST}`,
 ]);
 /** Whether a file is of that work, by its names: a record that travels, what a level is, who decides in the channel, or what its stages and its reviews wrote. */
 export function isWork(path) {
