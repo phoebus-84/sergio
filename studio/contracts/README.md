@@ -356,6 +356,12 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
+**0.59.0** (ADR-0134) has a series, or a film's scene, take a copy of its own of a character of the level above: `POST {level}/characters/:id/copy`, with
+`CharacterCopy`, answered by a `CharacterChanged`. A `CharacterRefusal` may say `release-changed` and `other-disk`, of that route alone. It may say `ENGINE_FOLDER` too,
+of any of its routes: they answered it before, and the schema did not list it.
+**What breaks for a client**, the schemas being closed: the `file-changed` event of a character so copied has `copiedFrom`, where it was and the
+revision it was copied at, and a validator of an earlier version refuses that event. Every other answer is as it was.
+
 **0.58.0** (ADR-0134) has a person make and change a character: `POST {level}/characters` and `PATCH {level}/characters/:id`, with
 `CharacterCreation`, `CharacterChange`, `CharacterChanged` and `CharacterRefusal` in `character-answers.schema.json`. A `SeenCharacter` has two
 more fields, always there: `revision`, the state its record was read at, which a change sends back, and `likeness`. **What breaks for a client**,
