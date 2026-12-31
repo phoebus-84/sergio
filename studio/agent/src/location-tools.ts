@@ -615,7 +615,7 @@ async function sharedStep(ctx: StepContext, step: Step, at: PlaceSetAt): Promise
     );
   }
   const whose = found && await whoseJob(ctx.libraryRoot, place.payer, found);
-  if (found && !found.operationId && Date.now() - Date.parse(found.startedAt) > SENT_AGAIN_FOR_MS) {
+  if (found && !found.operationId && !(Date.now() - Date.parse(found.startedAt) <= SENT_AGAIN_FOR_MS)) {
     throw new Error(`whether Atlas has the job of ${nameOf(at)} (${found.step}, begun ${found.startedAt}) was never heard, and it is too long ago to ask again under the same name: look at the project's jobs at atlas.worldlabs.ai, and then give it up with ${LOCATION_SETS_TOOL} { cancel: { …, giveUp: true } }. Nothing was submitted now`);
   }
 
@@ -663,12 +663,16 @@ async function sharedStep(ctx: StepContext, step: Step, at: PlaceSetAt): Promise
         try {
           if (!found) request = await step.prepare(ctx.client());
           ctx.say(`Submitting ${step.purpose} to Atlas (tasks:${step.task}, ${priceText(step.price)})…`);
-          if (ctx.signal?.aborted) throw new Error("interrupted before anything was sent to Atlas: nothing was submitted or spent");
           const job = await notes.begin({
             version: 1, step: step.step, task: step.task, asked, by: place.payer, reserveId: spend.reserveId, purpose: step.purpose, price: step.price,
             key: found?.key ?? `sergio-${sha256(`${ownerLabel(at.owner)}/${at.shown}/${step.step}/${asked}/${sha256(JSON.stringify(request))}`).slice(0, 40)}`,
             startedAt: found?.startedAt ?? new Date().toISOString(), operationId: null,
           }, request, !found);
+          // The last moment nothing has been sent.
+          if (ctx.signal?.aborted) {
+            if (!found) await dropPlaceJob(at);
+            throw new Error("interrupted before anything was sent to Atlas: nothing was submitted or spent");
+          }
           ctx.retried.is = false;
           sent = true;
           spend.sending();

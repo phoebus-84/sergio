@@ -292,6 +292,13 @@ describe("a call that is cut off", () => {
     expect([keys().length, spent(ONE).length]).toEqual([1, 2]);
   });
 
+  it("before anything was sent costs nothing, and leaves no note", async () => {
+    const controller = new AbortController();
+    const failure = await failed(run(LOCATION_SET_TOOL, ONE, { pictures: PICTURES }, controller.signal, (u) => { if ((u as { content: { text: string }[] }).content[0]!.text.startsWith("Submitting")) queueMicrotask(() => controller.abort()); }));
+    expect(failure.message).toBe("interrupted before anything was sent to Atlas: nothing was submitted or spent");
+    expect([keys(), spent(ONE).map(([type]) => type), existsSync(join(channelDir(), ".place-jobs"))]).toEqual([[], ["reserved", "released"], false]);
+  });
+
   it("whose episode was taken away is anyone's to go on with: collected for nothing, or paid once by who goes on", async () => {
     for (const [when, moment, pays] of [[(path: string) => /\/operations\//.test(path), "before", false], [isTask, "after", true]] as const) {
       const first = root;
