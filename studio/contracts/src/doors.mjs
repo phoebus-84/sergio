@@ -19,7 +19,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import * as path from "node:path";
 import { CONTAINERS, FILM_MANIFEST, SCENE_MANIFEST, SHOT_MANIFEST, WORKSPACE_DIR } from "./layout.mjs";
-import { PRICE_FILES, REFERENCES_DIR, REFERENCE_SUFFIX, RENDER_DIR, engineRecordAt, guardedName, isCastPlace, isPeoplePlace, isThreadPlace } from "./engine-records.mjs";
+import { PRICE_FILES, REFERENCES_DIR, REFERENCE_SUFFIX, RENDER_DIR, engineRecordAt, guardedName, isCastPlace, isCharacterPlace, isPeoplePlace, isThreadPlace } from "./engine-records.mjs";
 import { realPathOf, rendersNamedIn } from "./file-place.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
 import { budgetChange, settingsNow, textHeld } from "./budget-said.mjs";
@@ -240,6 +240,7 @@ const PERSONS = {
   prices: "where a person says what is paid",
   "review-thread": "a review thread, with what a person said in it (ADR-0080): read it, and answer them in the conversation",
   cast: "where a series or a film says who plays what (ADR-0052), which the agent changes with pva_cast alone",
+  character: "the record of a character (ADR-0052), which the agent makes and changes with pva_create_character and pva_update_character alone",
   people: "where a person says whose decisions count (ADR-0127)",
 };
 
@@ -320,6 +321,7 @@ function byName(look, real) {
   if (parts.length === 2 && names[0] === RENDER_DIR && PRICE_FILES.includes(names[1])) return "prices";
   if (isThreadPlace(parts, film)) return "review-thread";
   if (isCastPlace(parts, film)) return "cast";
+  if (isCharacterPlace(parts, film)) return "character";
   if (isPeoplePlace(parts)) return "people";
   // Of any folder of a project, a unit's or not: one set aside is a unit again when a person brings it back (ADR-0116).
   if (parts.length > 2 && names.at(-1) === "cut-record.json" && names.at(-2) === "artifacts") return "cut-record";

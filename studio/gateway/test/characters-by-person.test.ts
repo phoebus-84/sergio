@@ -1,4 +1,4 @@
-// POST {level}/characters and PATCH {level}/characters/:id (ADR-0133): a person
+// POST {level}/characters and PATCH {level}/characters/:id (ADR-0134): a person
 // makes a character and changes it by the functions the agent's tools call;
 // what is replaced is kept, and put back by the routes every file has.
 
@@ -258,4 +258,41 @@ it("the agent's credential makes and changes no character here", async () => {
     expect(await refused("POST", `${level}/characters`, { id: "owl", name: "Owl" }, "agent"), level).toMatchObject({ status: 403, error: "OPERATOR_REQUIRED" });
     expect(await refused("PATCH", `${level}/characters/fox`, { name: "x", expectedRevision }, "agent"), level).toMatchObject({ status: 403, error: "OPERATOR_REQUIRED" });
   }
+});
+
+describe("character.yaml, by the routes of files", () => {
+  const content = () => Object.fromEntries((readdirSync(root, { recursive: true }) as string[]).filter((path) => !/(^|\/)(\.\w+|journal)(\/|$)/.test(path) && lstatSync(at(path)).isFile()).map((path) => [path, text(path)]));
+
+  it.each([["a channel's", CHANNEL, "", CHANNEL], ["a series'", SERIES, "", SERIES], ["a series', by its channel's", CHANNEL, "series/physics/", SERIES], ["a film's", FILM, "", FILM], ["a scene's, by its film's", FILM, "scenes/shore/", SCENE]])("%s route: not the agent's to write, make, move, delete or restore; a person's to do all", async (_what, route, inside, level) => {
+    await done("POST", `${level}/characters`, { id: "owl", name: "Owl" });
+    await change(level, "owl", { name: "Old owl" });
+    const folder = `${inside}characters/owl`, path = `${folder}/character.yaml`;
+    put(`${DIRS[level]}/drafts/owl/character.yaml`, "x");
+    const [{ id }] = (await ask("person", "GET", `${route}/revisions?path=${path}`)).body.revisions;
+    const asks: [Method | "DELETE", string, object?][] = [
+      ["PUT", `${route}/files`, { path, content: "x" }], ["POST", `${route}/revisions/restore`, { path, id }], ["POST", `${route}/files`, { path: `${inside}characters/new/character.yaml`, content: "x" }],
+      ["POST", `${route}/move`, { from: `${inside}drafts/owl`, to: `${inside}characters/wren` }], ["POST", `${route}/move`, { from: path, to: `${inside}aside.yaml` }], ["POST", `${route}/move`, { from: folder, to: `${inside}aside` }],
+      ["POST", `${route}/move`, { from: `${inside}characters`, to: `${inside}people` }], ["DELETE", `${route}/files?path=${path}`], ["DELETE", `${route}/files?path=${folder}&recursive=true`],
+    ];
+    const before = content();
+    for (const [method, url, body] of asks) {
+      const { status, body: said } = await ask("agent", method as Method, url, body);
+      expect([status, said.error], `${method} ${url} ${JSON.stringify(body)}`).toEqual([403, "operator"]);
+    }
+    expect(content()).toEqual(before);
+    // Its texts, and a form's files before they are released, are the agent's to write.
+    for (const file of ["character.md", "forms/rig/v9/a.txt"]) expect((await ask("agent", "PUT", `${route}/files`, { path: `${folder}/${file}`, content: "y" })).status, file).toBe(200);
+    for (const [method, url, body] of asks.slice(0, 4)) expect((await ask("person", method as Method, url, body)).status, url).toBeLessThan(300);
+    expect((await ask("person", "POST", asks[5]![1], asks[5]![2])).status).toBe(200);
+  });
+
+  it("goes with a series that the agent renames or sets aside, and is brought back by a person", async () => {
+    await done("POST", `${SERIES}/characters`, { id: "owl", name: "Owl" });
+    const move = async (who: Who, from: string, to: string) => (await ask(who, "POST", `${CHANNEL}/move`, { from, to })).status;
+    expect(await move("agent", "series/physics", "series/optics")).toBe(200);
+    expect(await move("agent", "series/optics", "aside")).toBe(200);
+    expect(await move("agent", "aside", "series/physics")).toBe(403);
+    expect(await move("person", "aside", "series/physics")).toBe(200);
+    expect((await read(SERIES, "owl")).name).toBe("Owl");
+  });
 });

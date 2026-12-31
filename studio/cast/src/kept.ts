@@ -4,16 +4,15 @@
 //
 // The agent's tools do any of characters.ts and forms.ts in it (`inCharacter`).
 // A person's change is made on what was read before, by one that follows no link,
-// and is written only while the file is as it was read (ADR-0133).
+// and is written only while the file is as it was read (ADR-0134).
 
 import { lstatSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { CHARACTERS_DIR, CHARACTER_MANIFEST } from "@studio/contracts/src/character.mjs";
 import { revisionOf } from "@studio/contracts/src/file-history.mjs";
-import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { keptInOneGo } from "@studio/contracts/src/kept-in-one-go.mjs";
 import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
-import { CHARACTER_FILES, createCharacter, type CreateCharacterInput, type CreateResult } from "./characters.js";
+import { CHARACTER_FILES, createCharacter, writeRecord, type CreateCharacterInput, type CreateResult } from "./characters.js";
 import { CastError, characterDir, ownerDir, ownerLabel, unitOf, type Owner } from "./owners.js";
 import { LONGEST } from "./record-reader.js";
 
@@ -70,6 +69,6 @@ export const writeCharacter = (root: string, owner: Owner, id: string, revision:
     refuseLinks(root, owner, file);
     const current = stateNow(file);
     if (current !== revision) throw new CharacterMoved(current);
-    putFile(file, content);
+    writeRecord(file, content);
     return revisionOf(content);
   }, kept);

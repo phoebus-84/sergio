@@ -108,7 +108,7 @@
 // ---------------------------------------------------------------------------
 
 import { basename } from "node:path";
-import { CAST_MANIFEST } from "./character.mjs";
+import { CAST_MANIFEST, CHARACTERS_DIR, CHARACTER_MANIFEST } from "./character.mjs";
 import { AGENT_SESSION_PATH, CONTAINERS } from "./layout.mjs";
 import { JOURNAL_RELATIVE_PATH } from "./journal.mjs";
 import { SHEET_REVIEW_PATH } from "./sheet-reviews.mjs";
@@ -310,6 +310,10 @@ export const isCastName = (name) => guardedName(name) === CAST_MANIFEST;
 /** Whether a path, by its names from the library's folder, is where a production's cast is read: of a series, of a film or of one of its scenes. */
 export const isCastPlace = (parts, isFilm) =>
   parts.length > 1 && isCastName(parts.at(-1)) && ((isFilm && parts.length === 2) || (parts.length === 4 && guardedName(parts[1]) === CONTAINERS[isFilm ? "film" : "channel"][0]));
+
+/** Whether a path, by its names from the library's folder, is where a character's record is read: in the `characters` of a channel, a film, a series or a scene (ADR-0134). */
+export const isCharacterPlace = (parts, isFilm) =>
+  parts.length > 3 && guardedName(parts.at(-1)) === CHARACTER_MANIFEST && guardedName(parts.at(-3)) === CHARACTERS_DIR && (parts.length === 4 || (parts.length === 6 && guardedName(parts[1]) === CONTAINERS[isFilm ? "film" : "channel"][0]));
 
 /** The records that are one file of a unit, by their place in it, forward-slashed. */
 export const RECORD_FILES = Object.freeze({ journal: JOURNAL_RELATIVE_PATH, "agent-session": AGENT_SESSION_PATH, "sheet-review": SHEET_REVIEW_PATH });

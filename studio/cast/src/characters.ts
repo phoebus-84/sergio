@@ -21,8 +21,8 @@ import { CastError, castWritePlace, characterDir, charactersDir, ownerLabel, ass
 
 export type Problem = ManifestProblem & { severity?: "error" | "warning" };
 
-/** Write a document whole: no reader ever sees half of it. */
-export const writeAtomically = (target: string, content: string): void => putFile(target, content);
+/** Write a character's record whole: no reader ever sees half of it. It says that it is one, or the agent's would be refused (contracts doors.mjs). */
+export const writeRecord = (target: string, content: string | Uint8Array): void => putFile(target, content, { own: "character" });
 
 export const serializeYaml = (doc: unknown): string => stringify(doc, { lineWidth: 0 });
 
@@ -164,7 +164,7 @@ export function createCharacter(root: string, owner: Owner, input: CreateCharact
 
   const write = (name: string, content: string): void => {
     try {
-      putFile(join(dir, name), content, { fresh: true });
+      putFile(join(dir, name), content, { fresh: true, own: "character" });
       result.createdFiles.push(name);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
@@ -191,7 +191,7 @@ export function createCharacter(root: string, owner: Owner, input: CreateCharact
   if (problems.length > 0) throw new CastError(`the character was not made: ${problems.map((p) => `${p.path} ${p.message}`).slice(0, 5).join("; ")}`, "bad-input", problems);
 
   // Every one is asked for before the first is written, and its folder is made with it.
-  for (const name of CHARACTER_FILES) if (!existsSync(join(dir, name))) placeAsked(join(dir, name));
+  for (const name of CHARACTER_FILES) if (!existsSync(join(dir, name))) placeAsked(join(dir, name), { own: "character" });
   write(CHARACTER_MANIFEST, serializeYaml(manifest));
   for (const [key, name, prompt] of DOCUMENTS) {
     const text = input[key]?.trim();
@@ -259,6 +259,6 @@ export const isSame = (a: CharacterManifest, b: CharacterManifest): boolean => i
 export function updateCharacter(root: string, owner: Owner, id: string, patch: CharacterPatch): CharacterManifest {
   const { manifest, dir } = existingCharacter(root, owner, id);
   const next = changedCharacter(manifest, patch);
-  if (!isSame(next, manifest)) writeAtomically(castWritePlace(root, owner, join(dir, CHARACTER_MANIFEST)), serializeYaml(next));
+  if (!isSame(next, manifest)) writeRecord(castWritePlace(root, owner, join(dir, CHARACTER_MANIFEST)), serializeYaml(next));
   return next;
 }

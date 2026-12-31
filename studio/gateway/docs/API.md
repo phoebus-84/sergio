@@ -2147,7 +2147,7 @@ candidates are within it whatever the archives, and several hundred of most: ask
 | `GET /api/films/:film/places` | `200 PlaceList`: `{ at, places, problems, limits }` |
 
 `{level}` is `/api/channels/:channel` (a channel or a film) or that with `/series/:series` (a
-series, or a film's scene). Read by a person's credential and the agent's alike (ADR-0120), and changed by a person's (ADR-0129, ADR-0133);
+series, or a film's scene). Read by a person's credential and the agent's alike (ADR-0120), and changed by a person's (ADR-0129, ADR-0134);
 in `character-answers.schema.json`, held with `validateCharacterAnswer`.
 
 **Characters**: the level's own, then those of the level above that none of its own hides: a series
@@ -2169,7 +2169,8 @@ they do when it is `retired`. A `likeness` is sent whole. `expectedRevision` is 
 Its texts are files, `{level}/file/characters/<id>/character.md`. A character of the level above is changed there: here it is `404
 no-character`, which says so. What is replaced is kept: `{level}/revisions?path=characters/<id>/character.yaml` lists it,
 `{level}/revisions/restore` puts it back, and the change is a line of the level's journal; a making is one step, undone whole. The agent
-has its tools, `pva_create_character` and `pva_update_character`, and its credential is refused here.
+has its tools, `pva_create_character` and `pva_update_character`, and its credential is refused here and, for `character.yaml`, by the file routes, which also keep it from moving or deleting the
+folder of a character.
 
 **A cast**: each role with what it pins and its `state`: `ready`, `behind`, `on-paper`, `unpinned`
 or `broken` as `pva_cast` says them, with the released files read again and compared; or

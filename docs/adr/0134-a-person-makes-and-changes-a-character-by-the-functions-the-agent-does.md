@@ -1,4 +1,4 @@
-# ADR-0133: A person makes and changes a character by the functions the agent does
+# ADR-0134: A person makes and changes a character by the functions the agent does
 
 ## Status
 
@@ -38,12 +38,11 @@ read at, nor whose likeness it is, so it could not send a change back safely.
    says of the voice stays, for the agent's tool too. A release's own record is in no request.
 6. **What is not a character is left as it is.** Nothing is written over a `character.yaml` that cannot be read as
    one, or with a byte that is not UTF-8, nor through a link. One that would be longer than one that is read (256 KB) is refused.
-7. **`character.yaml` is a file like another for the file routes**, and either credential may write it there, as before.
-   It is not held as `cast.yaml` is. The agent may do by its tools all that it could do by the file, recording any
-   folder as a release included, so nothing in it is a person's alone. What must not be changed unseen is what a role
-   was cast with, and that is in `cast.yaml`: the role pins the hash of the release's files, so a release whose files
-   or whose record were changed is `broken` for every role that has it. Holding it by its place would have every change
-   of the agent's, anywhere in the library, list the characters of every level first. A file changed there is kept, and put back, as any is.
+7. **`character.yaml` is changed for the agent by its tools alone**, as `cast.yaml` is (ADR-0129). It says what was
+   released, by a hash of its files, which is what "a release is never edited" stands on. The doors know it by its
+   place, whatever name or link leads there: the file routes refuse the agent's credential, and so does any tool that writes there without
+   saying that it keeps a character. A person's credential writes it as any file. It goes with a series or a scene that the agent
+   renames, sets aside or deletes. Its texts, and the files of a form that is being made, stay the agent's to write.
 8. **A release's folder is held by its hash**, and by no door: it may be any folder of the character, and the agent puts
    its files there before it records them. No tool writes in one that is on record. A file of it changed by the file
    routes is kept as any is, and until it is put back the release is not what was released: every role that has it reads `broken`.
@@ -63,6 +62,9 @@ read at, nor whose likeness it is, so it could not send a change back safely.
   what is filmed stays as it is, and a role keeps the release it pinned.
 - `voiceProfile: null` of `pva_update_character` takes the voice's key away, and no more its sound or its note.
 - A person adds no form, nor what a form can do: that comes with a release.
+- A client that writes `character.yaml` with the gateway's token is refused, 403 `operator`; so is one that moves or
+  deletes the folder of a character, or the folder of them all, or makes a character of a folder that has a record. A person does it.
+- Each look the doors take at a library lists the folder of each character too. What did not change since is not listed again.
 - A character is not deleted by a route of its own.
 
 **Left open:** a series' own copy of its channel's character, and releasing a form by a person.

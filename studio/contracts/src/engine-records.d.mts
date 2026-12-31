@@ -75,6 +75,8 @@ export declare const isThreadPlace: (parts: readonly string[], isFilm: boolean) 
 export declare const isCastName: (name: string) => boolean;
 /** Whether a path, by its names from the library's folder, is where a production's cast is read: of a series, of a film or of one of its scenes. */
 export declare const isCastPlace: (parts: readonly string[], isFilm: boolean) => boolean;
+/** Whether a path, by its names from the library's folder, is where a character's record is read: of a channel, a film, a series or a scene. */
+export declare const isCharacterPlace: (parts: readonly string[], isFilm: boolean) => boolean;
 /** Those that are a folder of a level, with all it holds, by their place in it. */
 export declare const RECORD_FOLDERS: readonly (readonly [EngineRecord, string])[];
 /** The records that are one file of a unit, by their place in it. */
