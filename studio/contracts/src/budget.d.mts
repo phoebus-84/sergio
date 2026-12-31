@@ -153,6 +153,9 @@ export declare function readBudget(episodeDir: string, opts?: { envelope?: Budge
 /** A spend's ModelBinding: the model chosen for the call, and why it (ADR-0096). */
 type Bound = ModelBinding | Readonly<Record<string, unknown>>;
 
+/** What a ledger says of one reservation, and what it was for; null when it is not on it. Throws BudgetUnreadable. */
+export declare function reservationIn(episodeDir: string, reserveId: string, opts?: { root?: string }): Promise<{ state: "open" | "settled" | "released"; purpose: string | null } | null>;
+
 export interface ReserveInput {
   episode: EpisodeRef;
   /** The library the ledger is of: what a refusal names a file of it by. Without it a ledger that cannot be read is refused all the same, with no `details`. */

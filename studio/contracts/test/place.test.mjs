@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { placePath } from "../src/layout.mjs";
+import { engineRecordAt } from "../src/engine-records.mjs";
+import { placeJobPath, placePath, placeSetPath } from "../src/layout.mjs";
 import { isPlaceId, placesNamed, validatePlace } from "../src/place.mjs";
 import { PLACE_ANSWERS, PLACE_REFUSALS, PLACE_REQUESTS, PLACE_ROUTES, validatePlaceAnswer } from "../src/place-answers.mjs";
 import { isWork, localPlaceOf } from "../src/travels.mjs";
@@ -52,6 +53,26 @@ test("where a place is: of a channel or a series, by an id that is a name, and n
     assert.throws(() => placePath(root, { channel: "lessons" }, id), { code: "UNIT_NAME" }, id);
   }
   for (const level of [{ channel: ".." }, { channel: "lessons", series: ".." }, { channel: "lessons", series: "_" }]) assert.throws(() => placePath(root, level, "harbour"), { code: "UNIT_NAME" });
+});
+
+test("where a 3D set of a place is, and the note of its job: by names, in the level's own folder, and of no film", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "contracts-place-set-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "tide"));
+  writeFileSync(join(root, "tide/film.yaml"), "title: Tide\n");
+  const [channel, series] = [{ channel: "lessons" }, { channel: "lessons", series: "physics" }];
+  assert.equal(placeSetPath(root, channel, "harbour", "a_1"), join(root, "lessons/locations/harbour/sets/a_1"));
+  assert.equal(placeSetPath(root, series, "harbour", "a"), join(root, "lessons/series/physics/locations/harbour/sets/a"));
+  assert.equal(placeJobPath(root, channel, "harbour", "a"), join(root, "lessons/.place-jobs/harbour/a.json"));
+  assert.equal(placeJobPath(root, series, "harbour", "a"), join(root, "lessons/series/physics/.place-jobs/harbour/a.json"));
+  for (const of of [placeSetPath, placeJobPath]) {
+    for (const set of ["", "..", "a/b", "A", "a.request", undefined]) assert.throws(() => of(root, channel, "harbour", set), { code: "UNIT_NAME" }, set);
+    assert.throws(() => of(root, channel, "..", "a"), { code: "UNIT_NAME" });
+    assert.throws(() => of(root, { channel: "tide" }, "harbour", "a"), { code: "PLACE_OF_FILM" });
+  }
+  // The note stays on the machine and is the engine's; the set is the work.
+  assert.deepEqual([engineRecordAt("series/physics/.place-jobs/harbour/a.json".split("/")), localPlaceOf(".place-jobs/harbour/a.json")], ["place-jobs", ".place-jobs/"]);
+  assert.deepEqual([engineRecordAt("locations/harbour/sets/a/set.json".split("/")), localPlaceOf("locations/harbour/sets/a/set.json")], [null, null]);
 });
 
 test("a place's record travels with its channel, and what it was before stays on the machine", () => {
