@@ -10,11 +10,13 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { placeAsked, putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { parse, stringify } from "yaml";
 import {
   CHARACTER_API_VERSION, CHARACTER_MANIFEST, validateCharacter,
   type CharacterForm, type CharacterLikeness, type CharacterManifest, type CharacterStatus, type CharacterVoice, type FormCan, type FormMedium, type ManifestProblem,
 } from "@studio/contracts/src/character.mjs";
+import { LONGEST } from "./record-reader.js";
 import { CastError, castWritePlace, characterDir, charactersDir, ownerLabel, assertSlug, type Owner } from "./owners.js";
 
 export type Problem = ManifestProblem & { severity?: "error" | "warning" };
@@ -23,6 +25,27 @@ export type Problem = ManifestProblem & { severity?: "error" | "warning" };
 export const writeAtomically = (target: string, content: string): void => putFile(target, content);
 
 export const serializeYaml = (doc: unknown): string => stringify(doc, { lineWidth: 0 });
+
+/** The text of a record; null when it, its metadata that is, is nested too deep to be written out. */
+export function recordText(record: object): string | null {
+  try {
+    return serializeYaml(record);
+  } catch (error) {
+    if (error instanceof RangeError) return null;
+    throw error;
+  }
+}
+
+/** The bytes of a record that can be read again: refused when it cannot be. `shorten`: what of it may be made shorter. */
+export function heldText(what: "cast" | "character", text: string | null, shorten: string): Buffer {
+  if (text === null) throw new CastError(`the ${what} was not written: its metadata is nested too deep to be written out. Make it plainer by hand`, "too-large");
+  const content = Buffer.from(text);
+  if (content.length <= LONGEST) return content;
+  throw new CastError(`the ${what} was not written: it would be ${content.length} bytes, over the ${LONGEST} a ${what} is read to. Shorten ${shorten}`, "too-large");
+}
+
+/** What is said of a record with a byte that is no text's. */
+export const damaged = (name: string): string => `${name} has a byte that is not UTF-8, which would be lost if it were written again: mend it by hand`;
 
 export interface StoredCharacter {
   /** The manifest, when the file is there and is a mapping. */
@@ -129,6 +152,9 @@ const DOCUMENTS = [
   ["performance", "performance.md", "How it moves, speaks and plays a scene. What it never does."],
 ] as const;
 
+/** The files a character is made with, in its folder. */
+export const CHARACTER_FILES: readonly string[] = [CHARACTER_MANIFEST, ...DOCUMENTS.map(([, name]) => name)];
+
 /** Make a character: its manifest and its three documents. What is already there is left as it is. */
 export function createCharacter(root: string, owner: Owner, input: CreateCharacterInput): CreateResult {
   assertSlug("the character's id", input.id);
@@ -165,7 +191,7 @@ export function createCharacter(root: string, owner: Owner, input: CreateCharact
   if (problems.length > 0) throw new CastError(`the character was not made: ${problems.map((p) => `${p.path} ${p.message}`).slice(0, 5).join("; ")}`, "bad-input", problems);
 
   // Every one is asked for before the first is written, and its folder is made with it.
-  for (const name of [CHARACTER_MANIFEST, ...DOCUMENTS.map(([, name]) => name)]) if (!existsSync(join(dir, name))) placeAsked(join(dir, name));
+  for (const name of CHARACTER_FILES) if (!existsSync(join(dir, name))) placeAsked(join(dir, name));
   write(CHARACTER_MANIFEST, serializeYaml(manifest));
   for (const [key, name, prompt] of DOCUMENTS) {
     const text = input[key]?.trim();
@@ -178,20 +204,28 @@ export function createCharacter(root: string, owner: Owner, input: CreateCharact
 type Patch<T> = { [K in keyof T]?: T[K] | null };
 
 export interface CharacterPatch extends Patch<Pick<CharacterManifest, "name" | "summary" | "nature" | "status" | "voice" | "likeness" | "defaultForm" | "relations" | "tags">> {
+  /** The voice it speaks with, by its key; null for none. What else its voice says, a motif or a note, stays. */
+  voiceProfile?: string | null;
   /** A form to add, or to change by its id. Its releases are not set here: see releaseForm. */
   form?: { id: string; medium?: FormMedium; mediumNote?: string | null; title?: string | null; description?: string | null; can?: FormCan | null; current?: string | null };
   /** A form to take away. Refused while it has a release: what was released stays on record. */
   removeForm?: string;
 }
 
-/** Change a character's manifest. The result is held to the contract, or nothing is written. */
-export function updateCharacter(root: string, owner: Owner, id: string, patch: CharacterPatch): CharacterManifest {
-  const { manifest, dir } = existingCharacter(root, owner, id);
+/** What a change makes of a character's manifest, held to the contract. Reads nothing, and writes nothing. */
+export function changedCharacter(manifest: CharacterManifest, patch: CharacterPatch): CharacterManifest {
+  const { id } = manifest;
   const next = structuredClone(manifest) as CharacterManifest & Record<string, unknown>;
-  const { form, removeForm, ...fields } = patch;
+  const { form, removeForm, voiceProfile, ...fields } = patch;
   for (const [key, value] of Object.entries(fields)) {
     if (value === null) delete next[key];
     else if (value !== undefined) next[key] = value;
+  }
+  if (voiceProfile !== undefined) {
+    const { profile: _profile, ...rest } = next.voice ?? {};
+    const voice = voiceProfile === null ? rest : { profile: voiceProfile, ...rest };
+    if (Object.keys(voice).length > 0) next.voice = voice;
+    else delete next.voice;
   }
   const forms = (next.forms ??= []);
   if (form) {
@@ -215,6 +249,16 @@ export function updateCharacter(root: string, owner: Owner, id: string, patch: C
   }
   const problems = validateCharacter(next);
   if (problems.length > 0) throw new CastError(`${id} was not changed: ${problems.map((p) => `${p.path} ${p.message}`).slice(0, 5).join("; ")}`, "invalid-character", problems);
-  writeAtomically(castWritePlace(root, owner, join(dir, CHARACTER_MANIFEST)), serializeYaml(next));
+  return next;
+}
+
+/** Whether two manifests of a character say the same. The metadata is nobody's to change here, and with its aliases it may be long to compare. */
+export const isSame = (a: CharacterManifest, b: CharacterManifest): boolean => isDeepStrictEqual({ ...a, metadata: null }, { ...b, metadata: null });
+
+/** Change a character's manifest (`changedCharacter`), or nothing is written. One that says the same is left as it is. */
+export function updateCharacter(root: string, owner: Owner, id: string, patch: CharacterPatch): CharacterManifest {
+  const { manifest, dir } = existingCharacter(root, owner, id);
+  const next = changedCharacter(manifest, patch);
+  if (!isSame(next, manifest)) writeAtomically(castWritePlace(root, owner, join(dir, CHARACTER_MANIFEST)), serializeYaml(next));
   return next;
 }
