@@ -38,18 +38,24 @@
 // - a set is never written over: a quality's splat is made once, a views id
 //   is used once, a retake is another set.
 //
+// A place of a channel or of a series (ADR-0133) has sets by the same tools
+// (ADR-0137): `channel`, `series` and `episode` then name the episode that asks,
+// which sees the place and pays on its own ledger, and the set is the place's,
+// for every episode that goes back to it. What differs is the job: one at a
+// time for a set, whoever asks, noted before it is sent (place-jobs.ts).
+//
 // Written from Atlas's documentation, and run against the service once, on
 // 2026-11-29: posing, a draft splat and a mesh. What the tools say about
 // that comes from the package's own marks (`WIRE.ranLive`,
 // `WIRE.verifiedLive`): a step that has not run says so.
 // ---------------------------------------------------------------------------
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
-import { Type } from "typebox";
+import { Type, type TSchema } from "typebox";
 import { ffmpegOf } from "@av/media-input/programs";
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import {
@@ -60,20 +66,23 @@ import {
   type AtlasCamera, type AtlasClient, type AtlasClientOptions, type AtlasEstimate, type AtlasEvent, type AtlasTask, type GeneratedFrame, type MeshCameras,
   type MeshTexture, type PosedFrame, type PosedResult, type PriceKey, type TaskAsset, type TaskRun,
 } from "@av/worldlabs-atlas";
+import { findPlace, listPlaces, ownerDir, ownerLabel, readPlace, type Owner } from "@studio/cast";
+import { withNameHeld } from "@studio/contracts/src/file-locks.mjs";
 import { atTheDoors, isRefusal } from "@studio/contracts/src/doors.mjs";
 import { placeAsked, putFile, takeAway, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
 import { toMicros } from "@studio/contracts/src/budget.mjs";
-import { SELF, channelPath, projectKind } from "@studio/contracts/src/layout.mjs";
+import { LOCATIONS_DIR, PLACE_JOBS_DIR, SELF, channelPath, episodePath, isLevelName, placeSetPath, projectKind } from "@studio/contracts/src/layout.mjs";
 import { ATLAS_SETTINGS_RELATIVE, readAtlasSettings, type AtlasSettings } from "./atlas-settings.js";
 import { environmentAddress, readEnv } from "./config.js";
 import { accessorReader, readGlb, transformPoint, worldMatrices } from "./glb.js";
 import { describeModel, pictureExtension, summarizeModel, type ModelSummary } from "./model-tools.js";
 import { needsFfmpeg } from "./media-programs.js";
-import { paidCall, settleLeftOpen } from "./spend.js";
+import { budgetToBeRead, paidCall, settleLeftOpen } from "./spend.js";
 import { guardPath, readCheckedFile, writePlaceSync } from "./trust-guards.js";
-import { arrived } from "./paid-work.js";
+import { arrived, withStagingTaken } from "./paid-work.js";
+import { countEnded, countMade, dropPlaceJob, heldBelow, idOf, knowAnswered, knowNoted, knownOf, labelOf, letGo, nameOf, notesOf, passedBy, placeJob, releaseUnsent, requestOf, whoseJob, type AskingEpisode, type PlaceJob, type PlaceSetAt } from "./place-jobs.js";
 import { runBy } from "./run-context.js";
-import { putInUnit, withStaging, type Output } from "./unit-writes.js";
+import { keptElsewhere, putInUnit, withStaging, type Output } from "./unit-writes.js";
 import { modelFor, type Chosen } from "./model-choice.js";
 import { runsOnly, type Runs } from "./model-runs.js";
 import type { ToolRoles } from "./tool-roles.js";
@@ -99,14 +108,18 @@ function goAhead(model: Parameters<Runs>[0]): string | null {
   return model.id === PLACE_MODELS.refined ? "the set has a draft and the call says who approved the refining (approvedBy)" : null;
 }
 
-/** The model for a step of a film's set: what is chosen there, or what the call names. */
-export const placeModelOf = (libraryRoot: string, tool: string, { film, quality }: { film: string; quality?: string | undefined }): Chosen =>
-  placeModel(libraryRoot, tool, film, quality === undefined ? undefined : { from: "quality", model: PLACE_MODELS[quality as SplatQuality] });
+/** The unit that asks for a step, and whose ledger pays it: a film, or the episode a call names. */
+const payerOf = ({ film, channel, series, episode }: { film?: string | undefined; channel?: string | undefined; series?: string | undefined; episode?: string | undefined }): AskingEpisode =>
+  film === undefined ? { channel: channel!, series: series!, episode: episode! } : { channel: film, series: SELF, episode: SELF };
 
-function placeModel(libraryRoot: string, tool: string, film: string, call?: { from: string; model: string }): Chosen {
+/** The model for a step of a set: what is chosen for the film, or for the episode that asks, or what the call names. */
+export const placeModelOf = (libraryRoot: string, tool: string, { quality, ...asked }: { film?: string | undefined; channel?: string | undefined; series?: string | undefined; episode?: string | undefined; quality?: string | undefined }): Chosen =>
+  placeModel(libraryRoot, tool, payerOf(asked), quality === undefined ? undefined : { from: "quality", model: PLACE_MODELS[quality as SplatQuality] });
+
+function placeModel(libraryRoot: string, tool: string, unit: AskingEpisode, call?: { from: string; model: string }): Chosen {
   const { asks, picks } = LOCATION_ROLES[tool]!;
   const [ask] = Object.values(asks);
-  return modelFor(libraryRoot, { role: ask!.role, unit: { channel: film, series: SELF, episode: SELF }, ...(call ? { call } : {}), ...(picks?.how === "choice" ? { runs: picks.runs } : {}) });
+  return modelFor(libraryRoot, { role: ask!.role, unit, ...(call ? { call } : {}), ...(picks?.how === "choice" ? { runs: picks.runs } : {}) });
 }
 
 export const ATLAS_PROVIDER = "worldlabs-atlas";
@@ -172,18 +185,21 @@ const licenceLine = (settings: AtlasSettings) => settings.plan === "paid"
 
 interface FileRecord { file: string; sha256: string; bytes: number }
 /** What a step is taken to have cost: its price when it was asked for. Atlas does not say what an operation was charged; the account's Usage page does. */
-interface StepRecord { operationId: string; at: string; costUsd: number | null; costBasis: string }
+interface StepRecord { operationId: string; at: string; costUsd: number | null; costBasis: string; /** Of a place of a channel or a series: the episode that asked for the step, and paid it. */ askedBy?: AskingEpisode }
 
 export interface LocationSetRecord {
   version: 1;
-  film: string;
+  /** The film; or `of`, the channel or the series whose place it is, and `askedBy`, the episode that began the set. */
+  film?: string;
+  of?: { channel: string; series?: string };
+  askedBy?: AskingEpisode;
   location: string;
   set: string;
   provider: typeof ATLAS_PROVIDER;
   createdAt: string;
   /** The grid its pictures, depth and cameras are on: width x height. Views that join its splat are on it too. */
   size: string;
-  /** The pictures it was made from, by their path in the film. */
+  /** The pictures it was made from, by their path in the film, or in the folder of the channel or the series. */
   pictures: (FileRecord & { width?: number; height?: number })[];
   /** The scene in Atlas's own words, from its first render: given back to later steps so they need not caption the pictures again. */
   prompt?: string;
@@ -208,11 +224,18 @@ interface PendingJob {
 
 interface SetPlace {
   libraryRoot: string;
-  filmDir: string;
+  /** The folder of the film; or of the channel or the series whose place it is. */
+  levelDir: string;
   /** Absolute. */
   dir: string;
-  /** Film-relative, as it is shown. */
+  /** Relative to that folder, as it is shown. */
   shown: string;
+  /** Whose ledger pays. */
+  payer: AskingEpisode;
+  /** What `payer` is called by in a call. */
+  names: string;
+  /** Of a place of a channel or of a series, and of no film's: its set, as far as its job goes. */
+  shared?: PlaceSetAt;
 }
 
 function setPlace(libraryRoot: string, film: string, location: string, set: string): SetPlace {
@@ -222,22 +245,108 @@ function setPlace(libraryRoot: string, film: string, location: string, set: stri
   if (projectKind(libraryRoot, film) !== "film") throw new Error(`${film} is not a film: a location's set belongs to a film (library/${film}/film.yaml). Create one with pva_create_film`);
   const filmDir = channelPath(libraryRoot, film);
   const shown = `locations/${location}/sets/${set}`;
-  return { libraryRoot, filmDir, dir: join(filmDir, shown), shown };
+  return { libraryRoot, levelDir: filmDir, dir: join(filmDir, shown), shown, payer: payerOf({ film }), names: "film" };
 }
 
-/** A file of the set's film, its links resolved: refused when it leaves the film or the library. */
-const inFilm = (place: SetPlace, target: string) => writePlaceSync(place.libraryRoot, place.filmDir, target);
+/** What a call names a place's set by: a film's, or the episode that asks for one of a place it sees. */
+interface AskedSet { film?: string | undefined; channel?: string | undefined; series?: string | undefined; episode?: string | undefined; location: string; set: string }
 
-const recordPath = (place: SetPlace) => inFilm(place, join(place.dir, "set.json"));
+/** The set of `location` in the channel or the series `owner`. */
+const sharedSet = (libraryRoot: string, owner: Owner, location: string, set: string): PlaceSetAt => ({
+  libraryRoot, owner, levelDir: ownerDir(libraryRoot, owner), location, set, shown: `${LOCATIONS_DIR}/${location}/sets/${set}`,
+});
+
+const sharedPlace = (at: PlaceSetAt, payer: AskingEpisode): SetPlace => ({
+  libraryRoot: at.libraryRoot, levelDir: at.levelDir, dir: placeSetPath(at.libraryRoot, { channel: at.owner[0], ...(at.owner.length === 2 ? { series: at.owner[1] } : {}) }, at.location, at.set), shown: at.shown,
+  payer, names: "channel, series, episode", shared: at,
+});
+
+/** The episode a call names: there, whole, and no film's. */
+function askingEpisode(libraryRoot: string, { film, channel, series, episode }: Omit<AskedSet, "location" | "set">): AskingEpisode {
+  if (film !== undefined) throw new Error("name the film, or the episode that asks (channel, series and episode), and not both");
+  if (channel === undefined || series === undefined || episode === undefined) {
+    throw new Error("whose place is it? Give `film` for a film's; for one of a channel or of a series, give `channel`, `series` and `episode`: the episode that asks for it, which pays on its own ledger");
+  }
+  if (![channel, series, episode].every(isLevelName)) throw new Error("channel, series and episode are the names of an episode, each one folder's");
+  if (projectKind(libraryRoot, channel) === "film") throw new Error(`${channel} is a film: name it by \`film\``);
+  if (!lstatSync(episodePath(libraryRoot, channel, series, episode), { throwIfNoEntry: false })) throw new Error(`there is no episode ${channel}/${series}/${episode}: the one that asks for a set pays it, so it has to be there`);
+  return { channel, series, episode };
+}
+
+/** The set a call is for: of the film's place; or of the place that the episode's series means by that id, its own before its channel's (ADR-0133). */
+async function setAsked(libraryRoot: string, asked: AskedSet): Promise<SetPlace> {
+  const { film, location, set } = asked;
+  if (film !== undefined && asked.channel === undefined && asked.series === undefined && asked.episode === undefined) return setPlace(libraryRoot, film, location, set);
+  const payer = askingEpisode(libraryRoot, asked);
+  const { channel, series } = payer;
+  const own = await readPlace(libraryRoot, [channel, series], location);
+  // What is made goes in one place's folder, and is paid: not in the channel's while the series has one that a person is about to mend.
+  if (own?.state === "broken") throw new Error(`${channel}/${series} has a place "${location}" of its own that cannot be used (${own.problems.map((p) => `${p.path} ${p.message}`).slice(0, 3).join("; ").replace(/\s+/g, " ")}): mend it, or take it away, before a set is made`);
+  const found = await findPlace(libraryRoot, { channel, series }, location);
+  if ("missing" in found) throw new Error(found.missing);
+  if (found.owner.length === 2) {
+    // The series was given a place of its own while a job of this episode was under way for the channel's: that one is collected first.
+    const above = sharedSet(libraryRoot, [channel], location, set);
+    const job = await placeJob(above);
+    if (job && !job.over && (await whoseJob(libraryRoot, payer, job)).is === "ours") return sharedPlace(above, payer);
+  }
+  return sharedPlace(sharedSet(libraryRoot, found.owner, location, set), payer);
+}
+
+/** The mesh of a set, for whoever stages in it (pva_stage_shot): of the place an episode sees, or of a film's. */
+export async function setMesh(libraryRoot: string, unit: AskingEpisode, { location, set, mesh }: { location: string; set: string; mesh?: string | undefined }): Promise<{ file: string; shown: string; of: string }> {
+  const { channel, series } = unit;
+  const found = await findPlace(libraryRoot, { channel, series }, location);
+  if ("missing" in found) throw new Error(found.missing);
+  const at = sharedSet(libraryRoot, found.owner, location, set);
+  const { dir } = sharedPlace(at, unit);
+  const named = mesh ?? (lstatSync(join(dir, "refined.glb"), { throwIfNoEntry: false }) ? "refined" : "draft");
+  if (!NAME.test(named)) throw new Error("locationSet: mesh is lower-case letters, digits, underscores and hyphens (max 64)");
+  const file = heldBelow(at.levelDir, join(dir, `${named}.glb`));
+  if (!existsSync(file) || !statSync(file).isFile()) {
+    throw new Error(`the place ${location} of ${ownerLabel(at.owner)} has no ${at.shown}/${named}.glb: make the set's mesh with pva_location_mesh { channel: "${channel}", series: "${series}", episode: "${unit.episode}", location: "${location}", set: "${set}" }`);
+  }
+  return { file, shown: `${at.shown}/${named}.glb`, of: ownerLabel(at.owner) };
+}
+
+/** A file of the set, its links resolved: refused when it leaves the film or the library; of a place of a channel or a series, when there is a link at all. */
+const inLevel = (place: SetPlace, target: string) => writePlaceSync(place.libraryRoot, place.levelDir, place.shared ? heldBelow(place.levelDir, target) : target);
+
+/** Put files in the set, or none: each by its own place, looked at as it is now. */
+async function putInSet(place: SetPlace, files: readonly Output[], options: { by: ChangeBy; rescue?: boolean }): Promise<void> {
+  let error: unknown;
+  try {
+    if (place.shared) for (const file of files) heldBelow(place.levelDir, file.path);
+  } catch (caught) {
+    error = caught;
+  }
+  if (error !== undefined) throw options.rescue === false ? error : await keptElsewhere(place.levelDir, files, options.by, error);
+  await putInUnit(place.libraryRoot, place.levelDir, files, options);
+}
+
+const recordPath = (place: SetPlace) => inLevel(place, join(place.dir, "set.json"));
+
+/** What the text of a set.json says; refused in words when it is not the record of a set: it is a file that others may write. */
+function recordOf(place: SetPlace, text: string): LocationSetRecord {
+  const isMapping = (value: unknown): boolean => typeof value === "object" && value !== null && !Array.isArray(value);
+  let doc: LocationSetRecord | null = null;
+  try {
+    doc = JSON.parse(text) as LocationSetRecord;
+  } catch { /* said below */ }
+  if (doc === null || !isMapping(doc) || ![doc.views, doc.splats, doc.meshes].every(isMapping) || !Array.isArray(doc.pictures) || typeof doc.size !== "string") {
+    throw new Error(`${place.shown}/set.json is not the record of a set, as these tools write it: put an earlier version of it back, or start another set. Nothing was asked for`);
+  }
+  return doc;
+}
 
 function readRecord(place: SetPlace): LocationSetRecord | null {
   if (!existsSync(recordPath(place))) return null;
-  return JSON.parse(readFileSync(recordPath(place), "utf-8")) as LocationSetRecord;
+  return recordOf(place, readFileSync(recordPath(place), "utf-8"));
 }
 
 function requireRecord(place: SetPlace): LocationSetRecord {
   const record = readRecord(place);
-  if (!record?.posed) throw new Error(`${place.shown} has no posed frames yet: start it with ${LOCATION_SET_TOOL} { film, location, set, pictures }`);
+  if (!record?.posed) throw new Error(`${place.shown} has no posed frames yet: start it with ${LOCATION_SET_TOOL} { ${place.names}, location, set, pictures }`);
   return record;
 }
 
@@ -249,20 +358,20 @@ function requireRecord(place: SetPlace): LocationSetRecord {
  */
 async function keepStep(ctx: StepContext, files: readonly Output[], started: LocationSetRecord, change: (record: LocationSetRecord) => void): Promise<void> {
   const { place, by } = ctx;
-  await putInUnit(place.libraryRoot, place.filmDir, files, { by });
+  await putInSet(place, files, { by });
   for (let tries = 0; ; tries++) {
     const there = existsSync(recordPath(place)) ? readFileSync(recordPath(place)) : null;
-    const record = there ? JSON.parse(there.toString("utf-8")) as LocationSetRecord : structuredClone(started);
+    const record = there ? recordOf(place, there.toString("utf-8")) : structuredClone(started);
     change(record);
     try {
-      await putInUnit(place.libraryRoot, place.filmDir, [{ path: recordPath(place), content: json(record), expected: there ? sha256(there).slice(0, 16) : null }], { by, rescue: false });
+      await putInSet(place, [{ path: recordPath(place), content: json(record), expected: there ? sha256(there).slice(0, 16) : null }], { by, rescue: false });
       return;
     } catch (error) {
       if (!(error instanceof OutputRefused) || error.refusal.outcome !== "stale" || tries === 9) throw error;
     }
   }
 }
-const jobPath = (place: SetPlace, step: string) => inFilm(place, join(place.dir, "jobs", `${step}.json`));
+const jobPath = (place: SetPlace, step: string) => inLevel(place, join(place.dir, "jobs", `${step}.json`));
 
 /** A job that is over, one way or another: its note goes, and the folder with the last of them. False when it cannot go now, and stays: taken up again, the job costs nothing more. */
 async function forgetJob(place: SetPlace, step: string): Promise<boolean> {
@@ -310,12 +419,20 @@ interface StepContext {
   libraryRoot: string;
   /** The model this step asks, and why it. */
   chosen: Chosen;
-  film: string;
   place: SetPlace;
   settings: AtlasSettings;
   /** The run: everything a call keeps, whenever it does, is one step in the history. */
   by: ChangeBy;
   client: () => AtlasClient;
+  /** Whether the client asked for something again, since this was last put back: the answer before was no answer. */
+  retried: { is: boolean };
+  /** Of a shared set: the job it has, which this call goes on with; and whether the set is this call's still. */
+  going: PlaceJob | null;
+  stillHeld: () => Promise<boolean>;
+  /** What of the job's money or its note could not be closed: said with the result. */
+  left: string | null;
+  /** What was found open for the set before, and stays: said with the result. */
+  notices: readonly string[];
   signal: AbortSignal | undefined;
   say: (text: string) => void;
 }
@@ -331,6 +448,8 @@ interface Step {
   asked: unknown;
   /** The request's body. What it needs uploaded is uploaded here: free, and before anything is sent. */
   prepare: (client: AtlasClient) => Promise<Record<string, unknown>>;
+  /** Whether the set's record has what this step makes. */
+  isMade: (record: LocationSetRecord) => boolean;
   /** Done once Atlas has the job, before its note is written. */
   accepted?: () => Promise<void>;
 }
@@ -343,8 +462,34 @@ interface StepDone {
   run: TaskRun;
   request: Record<string, unknown>;
   resumed: boolean;
+  /** Atlas had made it before it was asked for now, and nothing was paid for it. */
+  isPaidBefore?: boolean;
   /** Call when what the job made is on disk and in the set's record: only then is its note dropped. */
   collected: () => Promise<void>;
+}
+
+/** A job that ended there, or that Atlas was asked to stop, is not one to take up again. */
+const over = (e: unknown): boolean => e instanceof AtlasOperationError || (e instanceof AtlasCancelledError && e.cancelledThere);
+
+/** What an error of a step says besides: where a price goes, what the account lacks. */
+function saidOf(e: unknown, step: Step, accepted: boolean): unknown {
+  if ((e as { code?: string }).code === "BUDGET_UNPRICED") {
+    return new Error(
+      `${(e as Error).message}. Atlas publishes no price for ${step.price.key}: read it on the account's rate card (atlas.worldlabs.ai, Settings → Developer Platform) and write it, in credits, ` +
+        `in library/${ATLAS_SETTINGS_RELATIVE} as { "credits": { "${step.price.key}": <credits> } } (1,000 credits to the dollar)`,
+    );
+  }
+  if (e instanceof AtlasHttpError && e.unpaid) e.message += `. The account is out of credits or at a spend limit (${e.providerCode ?? "402"}): add credits or raise the limit at atlas.worldlabs.ai, then call this tool again unchanged`;
+  if (e instanceof AtlasHttpError && e.status === 403 && !accepted) e.message += `. A key needs ${KEY_SCOPES.join(", ")} for this`;
+  return e;
+}
+
+/** Close the reservation of a job whose call never returned, once the job is over. A run that failed costs nothing where Atlas says so (a splat); elsewhere it is not said, and the estimate stands. Closed already: nothing changes. */
+async function closeLeftOpen({ libraryRoot, payer }: SetPlace, job: { reserveId?: string; task: AtlasTask; price: AtlasEstimate; operationId: string | null }, failed: boolean, binding?: Chosen["binding"]): Promise<void> {
+  if (!job.reserveId) return;
+  const free = failed && FAILED_RUNS_FREE.includes(job.task);
+  const cost = { currency: "USD", micros: free ? 0 : toMicros(job.price.usd) };
+  await settleLeftOpen({ libraryRoot, ...payer }, job.reserveId, cost, free ? "provider" : "estimate", job.operationId ?? undefined, binding).catch(() => false);
 }
 
 /**
@@ -365,19 +510,17 @@ interface StepDone {
  * asked for by name (pva_location_sets { cancel }).
  */
 async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
+  if (ctx.place.shared) return sharedStep(ctx, step, ctx.place.shared);
   // Where the job's note, how it was made and the record go is known now: a link out of the film is refused before anything is reserved.
   const pending = jobPath(ctx.place, step.step);
-  const here = folderNow(ctx.place.filmDir, ctx.libraryRoot);
-  inFilm(ctx.place, join(ctx.place.dir, "provenance"));
+  const here = folderNow(ctx.place.levelDir, ctx.libraryRoot);
+  inLevel(ctx.place, join(ctx.place.dir, "provenance"));
   recordPath(ctx.place);
-  const target = { libraryRoot: ctx.libraryRoot, channel: ctx.film, series: SELF, episode: SELF };
+  const target = { libraryRoot: ctx.libraryRoot, ...ctx.place.payer };
   const collected = async () => void await forgetJob(ctx.place, step.step);
   const wait = { maxWaitMs: ctx.settings.maxWaitMinutes * 60_000, ...(ctx.signal ? { signal: ctx.signal } : {}) };
   const estimated = { currency: "USD", micros: toMicros(step.price.usd) };
-  /** A run that failed costs nothing where Atlas says so (a splat); elsewhere it is not said, and the estimate stands. */
   const freeWhenFailed = FAILED_RUNS_FREE.includes(step.task);
-  /** A job that ended there, or that Atlas was asked to stop, is not one to take up again. */
-  const over = (e: unknown) => e instanceof AtlasOperationError || (e instanceof AtlasCancelledError && e.cancelledThere);
 
   const asked = sha256(JSON.stringify(step.asked));
   if (existsSync(pending)) {
@@ -389,13 +532,8 @@ async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
       );
     }
     ctx.say(`Taking up Atlas operation ${job.operationId} again (${step.step}, submitted ${job.submittedAt}): nothing is submitted, nothing more is reserved`);
-    // The call that made the job closed its reservation when its wait ended. One that never returned
-    // (its session ended) left it open: it is closed here. Closed already: nothing changes.
-    const close = async (failed: boolean) => {
-      if (!job.reserveId) return;
-      const cost = failed && freeWhenFailed ? { currency: "USD", micros: 0 } : { currency: "USD", micros: toMicros(job.price.usd) };
-      await settleLeftOpen(target, job.reserveId, cost, failed && freeWhenFailed ? "provider" : "estimate", job.operationId, ctx.chosen.binding).catch(() => false);
-    };
+    // The call that made the job closed its reservation when its wait ended. One that never returned (its session ended) left it open: it is closed here.
+    const close = (failed: boolean) => closeLeftOpen(ctx.place, { ...job, task: step.task }, failed, ctx.chosen.binding);
     try {
       const run = await ctx.client().resume(job.task, job.operationId, wait);
       await close(false);
@@ -429,7 +567,7 @@ async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
           spend.sending();
           const done = await ctx.client().run(step.task, request, {
             ...wait,
-            idempotencyKey: `sergio-${sha256(`${ctx.film}/${ctx.place.shown}/${step.step}/${asked}`).slice(0, 40)}`,
+            idempotencyKey: `sergio-${sha256(`${ctx.place.payer.channel}/${ctx.place.shown}/${step.step}/${asked}`).slice(0, 40)}`,
             onSubmitted: async (operation) => {
               accepted = true;
               await step.accepted?.();
@@ -461,31 +599,308 @@ async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
     );
     return { run, request, resumed: false, collected };
   } catch (e) {
-    if ((e as { code?: string }).code === "BUDGET_UNPRICED") {
-      throw new Error(
-        `${(e as Error).message}. Atlas publishes no price for ${step.price.key}: read it on the account's rate card (atlas.worldlabs.ai, Settings → Developer Platform) and write it, in credits, ` +
-          `in library/${ATLAS_SETTINGS_RELATIVE} as { "credits": { "${step.price.key}": <credits> } } (1,000 credits to the dollar)`,
-      );
-    }
-    if (e instanceof AtlasHttpError && e.unpaid) e.message += `. The account is out of credits or at a spend limit (${e.providerCode ?? "402"}): add credits or raise the limit at atlas.worldlabs.ai, then call this tool again unchanged`;
-    if (e instanceof AtlasHttpError && e.status === 403 && !accepted) e.message += `. A key needs ${KEY_SCOPES.join(", ")} for this`;
-    if (e instanceof Error && existsSync(pending)) e.message += `. The job is written in ${ctx.place.shown}/jobs/${step.step}.json: call this tool again with the same arguments to wait for it without paying twice, or stop it with ${LOCATION_SETS_TOOL} { cancel }`;
-    throw e;
+    const said = saidOf(e, step, accepted);
+    if (said instanceof Error && said === e && existsSync(pending)) said.message += `. The job is written in ${ctx.place.shown}/jobs/${step.step}.json: call this tool again with the same arguments to wait for it without paying twice, or stop it with ${LOCATION_SETS_TOOL} { cancel }`;
+    throw said;
   }
 }
 
+/** How long a request that may have been lost on its way is sent again under its name. How long Atlas remembers a name is not in its documentation: past this, a repeat could begin a second job. */
+const SENT_AGAIN_FOR_MS = 24 * 60 * 60_000;
+
+/** What Atlas answered a new request with had been made before: it is collected, and not paid for. */
+class MadeBefore extends Error {
+  constructor(readonly run: TaskRun) {
+    super("its answer was a job that had been made before, and was not paid for again");
+  }
+}
+/**
+ * The same for a set of a channel's or a series' place, which any episode may
+ * ask for (ADR-0137). It has one job at a time, whatever its step, and the note
+ * of it is written before the request leaves, with the request beside it. So a call
+ * that finds a note never prepares another request: it waits for the job, or
+ * sends that same request again under its name, on the reservation it has.
+ *
+ * It is called while the set's name is held (`onlyOneAtTheSet`), and another
+ * episode's job was refused before (`begin`).
+ */
+async function sharedStep(ctx: StepContext, step: Step, at: PlaceSetAt): Promise<StepDone> {
+  const { place, going: found } = ctx;
+  for (const name of ["set.json", "licence.json", "provenance", "posed", "views"]) inLevel(place, join(place.dir, name));
+  const notes = notesOf(at);
+  const asked = sha256(JSON.stringify(step.asked));
+  const wait = { maxWaitMs: ctx.settings.maxWaitMinutes * 60_000, ...(ctx.signal ? { signal: ctx.signal } : {}) };
+  const isFree = (e: unknown): boolean => e instanceof AtlasOperationError && e.state === "failed" && FAILED_RUNS_FREE.includes(step.task);
+  const again = `call this tool again with the same arguments, for ${labelOf(place.payer)}, to go on with it without paying twice, or stop it with ${LOCATION_SETS_TOOL} { cancel }`;
+  const kept = (e: unknown): unknown => {
+    if (e instanceof Error) e.message += `. The job of ${nameOf(at)} is noted: ${again}`;
+    return e;
+  };
+  /** The job as it is noted, once it is. */
+  let job = found;
+  /** Mark a job over, and let it go: what is left of it is said. */
+  const end = async (spent: boolean): Promise<void> => {
+    if (!job) return;
+    const over = { ...job, over: { spent } };
+    ctx.left = await notes.write(over).then(/* also when the note is gone: its money is then closed, if it is open */ () => letGo(at, place.payer, over, ctx.chosen.binding), (error: Error) => `the note of the job ${job!.step} could not be closed: ${error.message}. The next asking of ${labelOf(place.payer)} goes on with it, at no new charge`);
+  };
+  /** What an error says besides, when the job's money or its note is not closed. */
+  const alsoLeft = <E>(e: E): E => {
+    if (e instanceof Error && ctx.left) e.message += `. ⚠️ ${ctx.left}`;
+    return e;
+  };
+  /** Its files are kept: that is written first, so that the note of a call which lost the set meanwhile is known for what it is. */
+  const collected = async (spent = true): Promise<void> => {
+    await countMade(at, step.step);
+    await end(spent);
+  };
+
+  if (found && (found.step !== step.step || found.asked !== asked)) {
+    throw new Error(
+      `${nameOf(at)} has a job under way (${found.step}, begun ${found.startedAt}), and it was asked for something else: a set has one at a time. ` +
+        `Call the tool of that step with the arguments it was started with to collect it, or stop it with ${LOCATION_SETS_TOOL} { cancel }: nothing was submitted now`,
+    );
+  }
+  const whose = found && await whoseJob(ctx.libraryRoot, place.payer, found);
+  if (found && !found.operationId && !(Date.now() - Date.parse(found.startedAt) <= SENT_AGAIN_FOR_MS)) {
+    throw new Error(`whether Atlas has the job of ${nameOf(at)} (${found.step}, begun ${found.startedAt}) was never heard, and it is too long ago to ask again under the same name: look at the project's jobs at atlas.worldlabs.ai, and then give it up with ${LOCATION_SETS_TOOL} { cancel: { …, giveUp: true } }. Nothing was submitted now`);
+  }
+  // Nothing is asked of Atlas, a job that was noted and not heard of among it, while what it costs or what may be spent cannot be read.
+  if (!found?.operationId) {
+    if (ctx.settings.unusable) throw new Error(`${ctx.settings.unusable}. What a step costs is not known until the operator mends it: nothing was submitted or reserved`);
+    await budgetToBeRead({ libraryRoot: ctx.libraryRoot, ...place.payer });
+  }
+
+  /** What is noted once Atlas has the job. Not written, the note still has the request: sent again under its name, Atlas answers with this job. */
+  const taken = async (operationId: string) => {
+    job = { ...job!, operationId };
+    await Promise.all([notes.write(job), knowAnswered(at, job.key)]).catch((error: unknown) => ctx.say(`Atlas has the job (operation ${operationId}), but its note does not say so yet: ${error instanceof Error ? error.message : String(error)}`));
+    await step.accepted?.();
+  };
+
+  if (found && (found.operationId || (whose?.is === "ours" && whose.paid))) {
+    // Of a job that Atlas has, it is only told how it was made.
+    const request = await requestOf(at, found).catch((error: unknown) => { if (found.operationId) return {}; throw error; });
+    ctx.say(found.operationId
+      ? `Taking up Atlas operation ${found.operationId} again (${step.step}, begun ${found.startedAt}): nothing is submitted, nothing more is reserved`
+      : `Asking Atlas again, under the same name, for the job begun ${found.startedAt} (${step.step}), whose answer was not heard: it is one job, and nothing more is reserved`);
+    try {
+      const run = found.operationId
+        ? await ctx.client().resume(found.task, found.operationId, wait)
+        : await ctx.client().run(found.task, request, { ...wait, idempotencyKey: found.key, onSubmitted: ({ id }) => taken(id) });
+      return { run, request, resumed: true, collected: () => collected() };
+    } catch (e) {
+      if (!over(e)) throw kept(saidOf(e, step, true));
+      await countEnded(at, step.step);
+      await end(!isFree(e));
+      throw alsoLeft(e);
+    }
+  }
+
+  await notes.ask();
+  let request: Record<string, unknown> = found ? await requestOf(at, found) : {};
+  const known = await knownOf(at, step.step);
+  let accepted = false;
+  /** Set when the job is over with nothing made: whether its money stays spent. Its note goes once the ledger says so. */
+  let spent: boolean | null = null;
+  /** Set when the call lost the set once its job was noted: nothing more is done with either. */
+  let isLeft = false;
+  try {
+    // What is made is put in the folder of the channel or the series: that something can be is proven before anything is paid, as it is of the episode.
+    const run = await withStagingTaken([place.levelDir], () => paidCall<TaskRun>(
+      { libraryRoot: ctx.libraryRoot, ...place.payer },
+      {
+        capability: step.capability, provider: ATLAS_PROVIDER, model: `${ATLAS_PROVIDER}/${step.price.key}`, purpose: step.purpose, binding: ctx.chosen.binding, detail: known.detail,
+        estimate: { estimate: { currency: "USD", micros: toMicros(step.price.usd) }, priced: step.price.priced, profile: `${ATLAS_PROVIDER}/${step.price.key}` },
+      },
+      async (spend) => {
+        let isSent = false;
+        /** Whether what Atlas answered with had ended before it was asked for now. */
+        let isEarlier = false;
+        try {
+          if (!found) request = await step.prepare(ctx.client());
+          ctx.say(`Submitting ${step.purpose} to Atlas (tasks:${step.task}, ${priceText(step.price)})…`);
+          const asking = {
+            version: 1 as const, step: step.step, task: step.task, asked, by: place.payer, reserveId: spend.reserveId, purpose: step.purpose, price: step.price,
+            key: found?.key ?? `sergio-${sha256(`${idOf(at)}/${step.step}/${asked}/${known.ended}/${sha256(JSON.stringify(request))}`).slice(0, 40)}`,
+            startedAt: found?.startedAt ?? new Date().toISOString(), madeBefore: known.made, operationId: null, over: null,
+          };
+          // Uploads take a while, and a process may be stopped for longer: whether the set is this call's still, and has not what is asked for, is looked at again.
+          if (!(await ctx.stillHeld())) throw new Error(`another call came to be at work on ${nameOf(at)} while this one was held up. Nothing was submitted: look at the set again`);
+          job = await notes.begin(asking, request, found, () => {
+            const record = found ? null : readRecord(place);
+            if (record && step.isMade(record)) throw new Error(`${nameOf(at)} was given what this step makes while this call was held up. Nothing was submitted`);
+          });
+          // The last moment nothing has been sent. A process stopped as the note took its name may have lost the set meanwhile, and then another may have taken the note up,
+          // and be waiting for its job: this one is as a call that ended there. It leaves the note and the money as they are, for the next asking.
+          if (!(await ctx.stillHeld())) {
+            isLeft = true;
+            spend.keepOpen();
+            throw new Error(`the set was taken by another call while this one was held up: ${nameOf(at)}. Nothing was submitted by this one. If the job it noted is there still, the next asking of ${labelOf(place.payer)} goes on with it`);
+          }
+          if (ctx.signal?.aborted) {
+            if (!found) await dropPlaceJob(at, job);
+            throw new Error("interrupted before anything was sent to Atlas: nothing was submitted or spent");
+          }
+          ctx.retried.is = false;
+          isSent = true;
+          spend.sending();
+          const done = await ctx.client().run(step.task, request, {
+            ...wait, idempotencyKey: job.key,
+            onSubmitted: async (operation) => {
+              accepted = true;
+              // An answer that had ended already is of an earlier asking when this machine knows that Atlas had a job by this name, and it was asked for once now. By nothing
+              // else, the provider's clock least: what is not known to be earlier is this asking's own, and is paid.
+              isEarlier = operation.done && !found && !ctx.retried.is && known.hadAnswered(asking.key);
+              await taken(operation.id);
+            },
+          });
+          if (isEarlier) {
+            spend.refused();
+            throw new MadeBefore(done);
+          }
+          return { value: done, made: done.operation.response, sent: request, cost: null, providerRequestId: done.operation.id };
+        } catch (e) {
+          if (e instanceof MadeBefore) throw e;
+          // Turned away at its first asking: nothing runs. Asked before (by a job taken over, or again after an answer that was lost), it may be running, and its note and its money stay.
+          if (isSent && !accepted && !found && !ctx.retried.is && (e instanceof AtlasValidationError || (e instanceof AtlasHttpError && e.notAccepted))) spent = false;
+          if (over(e)) {
+            spent = !(isEarlier || isFree(e));
+            if (isEarlier && e instanceof Error) e.message += `. That job had ended before it was asked for now: nothing was paid. The step, asked for again, is a new job`;
+            await countEnded(at, step.step);
+          }
+          if (spent === false) spend.refused();
+          throw e;
+        }
+      },
+    ));
+    return { run, request, resumed: false, collected: () => collected() };
+  } catch (e) {
+    if (e instanceof MadeBefore) return { run: e.run, request, resumed: true, isPaidBefore: true, collected: () => collected(false) };
+    if (isLeft) throw e;
+    if (spent !== null) await end(spent);
+    const said = saidOf(e, step, accepted);
+    throw said === e && spent === null && await placeJob(at).catch(() => null) ? kept(e) : alsoLeft(said);
+  }
+}
+
+/**
+ * What a call finds at a shared set before it does anything: a job that is
+ * over is let go, and money that a call of this episode set aside and never used is given
+ * back; a job that another episode began is that one's to collect, and the call
+ * is told so. Answers the job this call goes on with.
+ */
+async function begin(place: SetPlace, say: (text: string) => void): Promise<PlaceJob | null> {
+  if (!place.shared) return null;
+  const at = place.shared;
+  const job = await placeJob(at);
+  const open = await releaseUnsent(at, place.payer, job);
+  if (open) say(`⚠️ ${open}`);
+  if (!job) return null;
+  await knowNoted(at, job);
+  const over = job.over ?? passedBy(at, job);
+  if (over) {
+    if (!job.over) say(`⚠️ the job ${job.step} that a call of ${labelOf(job.by)} noted was passed by, the step was made without it: what was set aside for it ${over.spent ? "stays counted as spent, since whether it was sent is not known" : "is given back"}`);
+    const left = await letGo(at, place.payer, { ...job, over });
+    if (left) throw new Error(`the last job of ${nameOf(at)} (${job.step}) is over, and ${left}. Nothing was submitted or reserved`);
+    return null;
+  }
+  if ((await whoseJob(place.libraryRoot, place.payer, job)).is !== "theirs") return job;
+  throw new Error(
+    `${nameOf(at)} has a job under way (${job.step}, begun ${job.startedAt}) that the episode ${labelOf(job.by)} asked for, and pays: a set has one at a time, whoever asks. ` +
+      `${labelOf(job.by)} collects it, and then what it made is there for every episode. Nothing was submitted or reserved for ${labelOf(place.payer)}`,
+  );
+}
+
+/** Do a call's work at a set while no other call is at it. For a film's, whose steps may be asked for at once, nothing is held. */
+async function onlyOneAtTheSet<T>(libraryRoot: string, asked: AskedSet, work: (held: () => Promise<boolean>) => Promise<T>): Promise<T> {
+  if (asked.film !== undefined) return work(async () => true);
+  // Held by the names of a call: whichever of the two places of one id is meant, the two are refused beside each other. Which is meant may change until the set is held, and a job of the channel's place is collected by a call that means the series'.
+  const held = new Error("held");
+  try {
+    return await withNameHeld(libraryRoot, setHold(libraryRoot, asked), work, () => held);
+  } catch (error) {
+    if (error !== held) throw error;
+  }
+  // Whose job is noted, once one is: who began it, which need not be who is at it. What is wrong with this one is said as it would be with the set free.
+  const { shared } = await setAsked(libraryRoot, asked);
+  const job = shared && await placeJob(shared).catch(() => null);
+  throw new Error(`another call is at work on the set ${asked.set} of ${asked.location} now${job && !job.over ? ` (a job is noted there for the episode ${labelOf(job.by)}: ${job.step}, begun ${job.startedAt})` : ""}: a set has one job at a time, whoever asks. Wait for it, and look again (${LOCATION_SETS_TOOL}): what it makes is there for every episode. Nothing was submitted or reserved`);
+}
+/**
+ * Stop the job of a shared set, for the episode that asked for it. The note goes
+ * only once the job is over: while it runs, another would be a second one.
+ */
+async function stopShared(place: SetPlace, { step, giveUp }: { step: string; giveUp?: boolean | undefined }, atlas: () => AtlasClient, signal: AbortSignal | undefined): Promise<string> {
+  const at = place.shared!;
+  const job = await placeJob(at);
+  if (!job || job.over || job.step !== step) throw new Error(`${nameOf(at)} has no job named ${step}: ${job && !job.over ? `its job is ${job.step}` : "it has none"}`);
+  if ((await whoseJob(at.libraryRoot, place.payer, job)).is === "theirs") throw new Error(`the job ${job.step} of ${nameOf(at)} was asked for by ${labelOf(job.by)}, which pays it: that episode stops it, and ${labelOf(place.payer)} does not. Nothing was asked of Atlas`);
+  /** The money of a job stopped by its asker stays counted at its price: what Atlas charged is not said, but of a run that failed and is free. Counted as ended, the step asked for again is a new job. */
+  const forget = async (spent = true) => {
+    const ended = { ...job, over: { spent } };
+    await countEnded(at, job.step);
+    await notesOf(at).write(ended);
+    const left = await letGo(at, place.payer, ended);
+    return left ? `. ⚠️ ${left}` : "";
+  };
+  // While a call waits for the job, its note is that call's.
+  const alone = <T>(work: () => Promise<T>, otherwise: () => Promise<T>): Promise<T> => {
+    const held = new Error("held");
+    return withNameHeld(at.libraryRoot, setHold(at.libraryRoot, { channel: place.payer.channel, location: at.location, set: at.set }), work, () => held).catch((error: unknown) => (error === held ? otherwise() : Promise.reject(error)));
+  };
+  if (giveUp) {
+    return alone(async () => {
+      const left = await forget();
+      return `🛑 the job ${job.step} of ${nameOf(at)}${job.operationId ? ` (Atlas operation ${job.operationId})` : ""} is given up, and Atlas was not asked. Its price stays on the ledger of ${labelOf(place.payer)} (${priceText(job.price)}); the step, asked for again, is a new job and a new payment${left}`;
+    }, () => Promise.reject(new Error(`a call is waiting for the job ${job.step} of ${nameOf(at)} now: end that call first`)));
+  }
+  const { operationId } = job;
+  if (!operationId) throw new Error(`whether Atlas has the job ${job.step} of ${nameOf(at)} was not heard, so there is nothing to stop yet: call the step's tool again with the same arguments, which asks under the same name and pays nothing more; or forget it with { cancel: { …, giveUp: true } }`);
+  let after;
+  try {
+    after = await atlas().cancelOperation(operationId, { reason: "stopped from the studio" }, signal);
+  } catch (e) {
+    if (!(e instanceof AtlasHttpError && e.refused)) throw e;
+    return `⚠️ Atlas would not stop ${operationId} (${nameOf(at)}, ${job.step}; HTTP ${e.status}${e.status === 403 ? ": the key lacks operations.cancel" : ""}): it may be running, so the set keeps it. Call the step's tool again to collect it, or forget it with { cancel: { …, giveUp: true } }`;
+  }
+  if (after.state === "succeeded") return `ℹ️ ${operationId} (${nameOf(at)}, ${job.step}) had already finished: call the step's tool again with the same arguments to collect it, at no new charge`;
+  if (!after.done) return `🛑 asked Atlas to stop ${operationId} (${nameOf(at)}, ${job.step}): it is ${after.state} still. The set takes no other job until it has ended: ask again, or call the step's tool, which sees it end`;
+  return alone(async () => {
+    const left = await forget(!(after.state === "failed" && FAILED_RUNS_FREE.includes(job.task)));
+    return `🛑 Atlas stopped ${operationId} (${nameOf(at)}, ${job.step}). It stays on the ledger of ${labelOf(place.payer)} at ${priceText(job.price)}; what Atlas charged for it, if anything, is on the account's Usage page${left}`;
+  }, async () => `🛑 Atlas stopped ${operationId} (${nameOf(at)}, ${job.step}): the call that waits for it ends`);
+}
+
+/** By where the channel's folder really is: it may have two names. */
+function setHold(libraryRoot: string, { channel, location, set }: Pick<AskedSet, "channel" | "location" | "set">): string {
+  let of = String(channel);
+  try {
+    if (isLevelName(of)) of = realpathSync(channelPath(libraryRoot, of));
+  } catch { /* it is not there: the call says so */ }
+  return `the set ${set} of the place ${location} in ${of}`;
+}
+
+/** Whose place a set is of, as its records say it. */
+const whoseOf = ({ shared, payer }: SetPlace): Pick<LocationSetRecord, "film" | "of" | "askedBy"> =>
+  shared ? { of: { channel: shared.owner[0], ...(shared.owner.length === 2 ? { series: shared.owner[1] } : {}) }, askedBy: payer } : { film: payer.channel };
+
+/** The place in the line a step has on the ledger. */
+const purposeOf = ({ shared }: SetPlace, { location, set }: { location: string; set: string }): string => `location ${location}${shared ? ` of ${ownerLabel(shared.owner)}` : ""}, set ${set}`;
+
 /** How a step was made, to be kept beside what it made. */
 function provenanceFile(ctx: StepContext, step: Step, done: StepDone, tool: string): { record: StepRecord; file: Output } {
-  const file = { path: inFilm(ctx.place, join(ctx.place.dir, "provenance", `${done.run.operation.id}.json`)), content: json({
-    tool, film: ctx.film, set: ctx.place.shown, step: step.step, capability: step.capability, binding: ctx.chosen.binding,
+  const file = { path: inLevel(ctx.place, join(ctx.place.dir, "provenance", `${done.run.operation.id}.json`)), content: json({
+    tool, ...whoseOf(ctx.place), set: ctx.place.shown, step: step.step, capability: step.capability, binding: ctx.chosen.binding,
     ...provenanceOf(done.run, done.request, step.price),
     ...(done.resumed ? { resumed: true } : {}),
     licence: licenceOf(ctx.settings),
   }) };
   return { file, record: {
     operationId: done.run.operation.id, at: new Date().toISOString(),
-    costUsd: step.price.priced ? step.price.usd : null,
-    costBasis: step.price.priced ? `estimate (${step.price.basis})` : "unknown",
+    costUsd: done.isPaidBefore ? 0 : step.price.priced ? step.price.usd : null,
+    costBasis: done.isPaidBefore ? "made before: nothing was paid for it now" : step.price.priced ? `estimate (${step.price.basis})` : "unknown",
+    ...(ctx.place.shared ? { askedBy: ctx.place.payer } : {}),
   } };
 }
 
@@ -579,28 +994,37 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
   const LIBRARY_ROOT = process.env.AVG_LIBRARY_ROOT || join(process.cwd(), "library");
 
   const SET_PARAMS = {
-    film: Type.String({ description: "The film's slug" }),
-    location: Type.String({ description: "The location's slug, as in locations/<location>.md" }),
+    film: Type.Optional(Type.String({ description: "The film's slug, for a place of a film. For a place of a channel or of a series, leave it out and give channel, series and episode" })),
+    channel: Type.Optional(Type.String({ description: "For a place of a channel or of a series: the channel of the episode that asks" })),
+    series: Type.Optional(Type.String({ description: "…its series, which sees its own places and its channel's (pva_places)" })),
+    episode: Type.Optional(Type.String({ description: "…and the episode itself: it pays, on its own ledger, and the set is the place's, for every episode" })),
+    location: Type.String({ description: "The location's slug, as in locations/<location>.md; of a channel or a series, the place's id" }),
     set: Type.String({ description: "The set's name (lower-case letters, digits, _ and -): locations/<location>/sets/<set>/" }),
   };
 
   type Update = ((update: { content: { type: "text"; text: string }[]; details: Record<string, unknown> }) => void) | undefined;
 
-  async function context(params: { film: string; location: string; set: string }, signal: AbortSignal | undefined, onUpdate: Update, tool: string, call?: { from: string; model: string }): Promise<StepContext> {
-    const place = setPlace(LIBRARY_ROOT, params.film, params.location, params.set);
+  async function context(params: AskedSet, signal: AbortSignal | undefined, onUpdate: Update, tool: string, call?: { from: string; model: string }): Promise<StepContext> {
+    const place = await setAsked(LIBRARY_ROOT, params);
+    const retried = { is: false };
     const say = (text: string) => onUpdate?.({ content: [{ type: "text" as const, text }], details: { set: place.shown } });
+    const notices: string[] = [];
+    const going = await begin(place, (text) => void (notices.push(text), say(text)));
     let lastBeat = 0;
     const onEvent = (event: AtlasEvent) => {
-      if (event.kind === "retrying") say(`Atlas: ${event.note}`);
+      if (event.kind === "retrying") {
+        retried.is = true;
+        say(`Atlas: ${event.note}`);
+      }
       if (event.kind !== "waiting" || Date.now() - lastBeat < HEARTBEAT_MS) return;
       lastBeat = Date.now();
       say(`Atlas operation ${event.operationId}: ${event.state}${event.progress !== null && event.progress !== undefined ? ` ${Math.round(event.progress * 100)}%` : ""}, ${Math.round((event.waitedMs ?? 0) / 1000)}s`);
     };
     let client: AtlasClient | undefined;
     const env = deps.client ? {} : await atlasClientEnv();
-    const chosen = placeModel(LIBRARY_ROOT, tool, params.film, call);
+    const chosen = placeModel(LIBRARY_ROOT, tool, place.payer, call);
     return {
-      libraryRoot: LIBRARY_ROOT, chosen, film: params.film, place, settings: readAtlasSettings(LIBRARY_ROOT), by: runBy(), signal, say,
+      libraryRoot: LIBRARY_ROOT, chosen, retried, going, stillHeld: holds.get(params) ?? (async () => true), left: null, notices, place, settings: readAtlasSettings(LIBRARY_ROOT), by: runBy(), signal, say,
       client: () => (client ??= deps.client ? deps.client({ onEvent }) : createAtlasClient({ onEvent, env })),
     };
   }
@@ -614,54 +1038,66 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
     return { file: `${stem}${named}`, sha256: sha256(bytes), bytes: bytes.byteLength };
   }
 
-  const readFrames = <T>(place: SetPlace, file: string): T[] => (JSON.parse(readFileSync(join(place.dir, file), "utf-8")) as { frames: T[] }).frames;
+  const readFrames = <T>(place: SetPlace, file: string): T[] => (JSON.parse(readFileSync(place.shared ? inLevel(place, join(place.dir, file)) : join(place.dir, file), "utf-8")) as { frames: T[] }).frames;
   const settingsLines = (settings: AtlasSettings) => settings.problems.map((problem) => `   ⚠️ ${ATLAS_SETTINGS_RELATIVE}: ${problem}`);
-  const tail = (ctx: StepContext, task: string, ...lines: (string | null)[]) => [...lines, `   ${licenceLine(ctx.settings)}`, unverifiedLine(task), ...settingsLines(ctx.settings)].filter((line): line is string => line !== null);
+  const tail = (ctx: StepContext, task: string, ...lines: (string | null)[]) => [...lines, ctx.place.shared ? `   it is of ${ownerLabel(ctx.place.shared.owner)}, there for every episode that goes back to the place; ${labelOf(ctx.place.payer)} asked for it and paid` : null, ctx.left ? `   ⚠️ ${ctx.left}` : null, ...ctx.notices.map((notice) => `   ${notice}`), `   ${licenceLine(ctx.settings)}`, unverifiedLine(task), ...settingsLines(ctx.settings)].filter((line): line is string => line !== null);
   const seconds = (run: TaskRun) => Math.round((run.finishedAtMs - run.startedAtMs) / 1000);
+
+  /** Of a call at a shared set, by its parameters: whether the set is its still. */
+  const holds = new WeakMap<object, () => Promise<boolean>>();
+  /** Register a tool that makes a step of a set: one call at a time at a set that several episodes share. */
+  const registerMaking = <P extends TSchema, D>(tool: ToolDefinition<P, D>): void =>
+    pi.registerTool({ ...tool, execute: (...call) => onlyOneAtTheSet(LIBRARY_ROOT, call[1] as unknown as AskedSet, (held) => {
+      holds.set(call[1] as object, held);
+      return tool.execute(...call);
+    }) });
 
   // --- pva_location_set: pictures → posed frames ----------------------------
 
-  pi.registerTool({
+  registerMaking({
     name: LOCATION_SET_TOOL,
     label: "Start a Location's 3D Set",
     description:
-      "Start a 3D set of a film's location from pictures of it: World Labs Atlas estimates each picture's camera and depth (images2PosedRGBD), which is what every later step is made from. Seconds, not minutes. " +
-      "Paid, on the film's spend ledger (capability world.reconstruct); Atlas publishes no price for this step, so under a budget the operator gives it in library/.render/worldlabs-atlas.json. Check pva_budget_status first. " +
+      "Start a 3D set of a film's location, or of a place of a channel or of a series (pva_places), from pictures of it: World Labs Atlas estimates each picture's camera and depth (images2PosedRGBD), which is what every later step is made from. Seconds, not minutes. " +
+      "Paid, on the film's spend ledger, or for a place of a channel or of a series on that of the episode that asks (channel, series and episode in place of film: the set is then the place's, for every episode, and has one job at a time) (capability world.reconstruct); Atlas publishes no price for this step, so under a budget the operator gives it in library/.render/worldlabs-atlas.json. Check pva_budget_status first. " +
       "Pictures of ONE real place, given together, so their cameras share one world: sharp, wide or medium, overlapping by about half, taken from positions that differ and not only turned on the spot, " +
       "with steady light and nothing that moves (people, cars, water). One picture is enough to start — Atlas then invents what it does not show; 8–16 make a room; 64 at most. " +
       `Everything is put on one grid, \`size\` (${VIEW_SIZES.join(", ")}): choose the one nearest the film's frame, since views and the splat use it too; a picture of another shape is cropped to it. ` +
       "`refinePoses` adjusts the cameras against each other: for two or more pictures that will go on to a refined splat. " +
-      "They are files of the film (locations/<location>/…, references/…, footage stills), uploaded to World Labs and kept in the project there: do not send a picture of a real person or a private place without the right to. " +
+      "They are files of the film (locations/<location>/…, references/…, footage stills), or, for a place of a channel or of a series, of the place's own folder, by their path from there; uploaded to World Labs and kept in the project there: do not send a picture of a real person or a private place without the right to. " +
       `Saves locations/<location>/sets/<set>/ (set.json, posed.json, the depth maps, provenance/, licence.json). Next: ${LOCATION_VIEWS_TOOL} to see the place from other sides, then ${LOCATION_SPLAT_TOOL}. ` +
       "A set is made once: other pictures are another set. If the wait runs out, call again with the same arguments: it waits for the same job and pays nothing more.",
     parameters: Type.Object({
       ...SET_PARAMS,
-      pictures: Type.Array(Type.String(), { minItems: 1, maxItems: LOCATION_LIMITS.pictures, description: "The pictures, film-relative (png, jpg or webp), in a stable order round the place" }),
+      pictures: Type.Array(Type.String(), { minItems: 1, maxItems: LOCATION_LIMITS.pictures, description: "The pictures (png, jpg or webp), film-relative, or relative to the folder of a channel's or a series' place, in a stable order round the place" }),
       size: Type.Optional(StringEnum(VIEW_SIZES, { default: DEFAULT_SIZE, description: "The grid everything is put on, width x height" })),
       refinePoses: Type.Optional(Type.Boolean({ default: false, description: "Bundle-adjust the estimated cameras (two or more pictures). A refinement that does not hold is discarded, never an error" })),
     }),
     async execute(_toolCallId, params, signal, onUpdate) {
       const ctx = await context(params, signal, onUpdate, LOCATION_SET_TOOL);
       const existing = readRecord(ctx.place);
-      if (existing?.posed) throw new Error(`${ctx.place.shown} already has its posed frames: go on with ${LOCATION_VIEWS_TOOL} or ${LOCATION_SPLAT_TOOL}. Other pictures are another set`);
+      if (existing?.posed && ctx.going?.step !== "pose") throw new Error(`${ctx.place.shown} already has its posed frames: go on with ${LOCATION_VIEWS_TOOL} or ${LOCATION_SPLAT_TOOL}. Other pictures are another set`);
       if (new Set(params.pictures).size !== params.pictures.length) throw new Error("a picture is named twice");
       const size = params.size ?? existing?.size ?? DEFAULT_SIZE;
       if (!VIEW_SIZES.includes(size)) throw new Error(`size is one of ${VIEW_SIZES.join(", ")}`);
       if (params.refinePoses && params.pictures.length < 2) throw new Error("refinePoses adjusts cameras against each other: it needs two or more pictures");
       const [width, height] = gridOf(size);
 
+      // A place of a channel or a series is whole in its folder, and names its pictures from there (ADR-0133).
+      const from = ctx.place.shared ? join(ctx.place.dir, "..", "..") : ctx.place.levelDir;
       const pictures: (LocationSetRecord["pictures"][number] & { full: string; type: string; data: Buffer })[] = [];
       for (const relative of params.pictures) {
-        const guard = await guardPath(ctx.place.filmDir, relative);
+        const guard = await guardPath(from, relative);
         if (!guard.allowed) throw new Error(guard.reason ?? `Picture path rejected: ${relative}`);
+        if (ctx.place.shared) heldBelow(ctx.place.levelDir, join(from, relative));
         const full = guard.resolved!;
-        if (!existsSync(full) || !statSync(full).isFile()) throw new Error(`Picture not found in the film: ${relative}`);
+        if (!existsSync(full) || !statSync(full).isFile()) throw new Error(`Picture not found in ${ctx.place.shared ? `the place's folder (${LOCATIONS_DIR}/${params.location} of ${ownerLabel(ctx.place.shared.owner)})` : "the film"}: ${relative}`);
         const type = PICTURE_TYPES[extname(full).toLowerCase()];
         if (!type) throw new Error(`Unsupported picture type: ${relative} (png, jpg or webp)`);
         // Sent to the provider, and hashed: read once, as checked (#280).
-        const bytes = await readCheckedFile(ctx.place.filmDir, full);
+        const bytes = await readCheckedFile(from, full);
         const measured = pictureSize(bytes);
-        pictures.push({ file: relative, sha256: sha256(bytes), bytes: bytes.length, ...(measured ?? {}), full, type, data: bytes });
+        pictures.push({ file: ctx.place.shared ? `${LOCATIONS_DIR}/${params.location}/${relative}` : relative, sha256: sha256(bytes), bytes: bytes.length, ...(measured ?? {}), full, type, data: bytes });
       }
       if (existing && (existing.size !== size || JSON.stringify(existing.pictures.map((p) => p.sha256)) !== JSON.stringify(pictures.map((p) => p.sha256)))) {
         throw new Error(`${ctx.place.shown} was started at ${existing.size} with other pictures (${existing.pictures.map((p) => p.file).join(", ")}): give those again to go on, or start another set`);
@@ -670,17 +1106,17 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       const cropped = pictures.filter((p) => p.width && p.height && Math.abs(p.width / p.height / (width / height) - 1) > 0.02).map((p) => p.file);
 
       const record: LocationSetRecord = existing ?? {
-        version: 1, film: params.film, location: params.location, set: params.set, provider: ATLAS_PROVIDER, createdAt: new Date().toISOString(), size,
+        version: 1, ...whoseOf(ctx.place), location: params.location, set: params.set, provider: ATLAS_PROVIDER, createdAt: new Date().toISOString(), size,
         pictures: pictures.map(({ full: _full, type: _type, data: _data, ...kept }) => kept), views: {}, splats: {}, meshes: {},
       };
 
       const step: Step = {
-        step: "pose", task: "images2PosedRGBD", capability: "world.reconstruct", purpose: `location ${params.location}, set ${params.set}: pose ${pictures.length} picture${pictures.length === 1 ? "" : "s"}`,
+        step: "pose", isMade: ({ posed }) => posed !== undefined, task: "images2PosedRGBD", capability: "world.reconstruct", purpose: `${purposeOf(ctx.place, params)}: pose ${pictures.length} picture${pictures.length === 1 ? "" : "s"}`,
         price: estimate("images2PosedRGBD", {}, ctx.settings.credits),
         asked: { pictures: pictures.map((picture) => picture.sha256), size, refinePoses: params.refinePoses ?? false },
         // The set begins once Atlas has its job, so a job taken up later finds what it was for, and a call that sent nothing leaves nothing.
         accepted: async () => {
-          await putInUnit(ctx.libraryRoot, ctx.place.filmDir, [
+          await putInSet(ctx.place, [
             { path: recordPath(ctx.place), content: json(record) }, { path: join(ctx.place.dir, "licence.json"), content: json(licenceOf(ctx.settings)) },
           ], { by: ctx.by });
         },
@@ -723,8 +1159,8 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
             cropped.length ? `   ⚠️ not ${width}×${height} in shape, so cropped to it: ${cropped.join(", ")}. What was cut off is not in the set` : null,
             accepted === false ? "   the refined cameras were not kept (they moved further than Atlas allows): the set has the unrefined ones, which is not an error" : null,
             frames.length === 1 ? "   one picture: about half its field of view to either side, or a third of its depth forward, still shows what it showed. Beyond that Atlas invents" : null,
-            `   next: ${LOCATION_VIEWS_TOOL} { film, location, set, viewsId, path: "orbit" } for 6–12 views round the place, to look at before paying for a splat; ` +
-              `then ${LOCATION_SPLAT_TOOL} { film, location, set, withViews } for a draft`,
+            `   next: ${LOCATION_VIEWS_TOOL} { ${ctx.place.names}, location, set, viewsId, path: "orbit" } for 6–12 views round the place, to look at before paying for a splat; ` +
+              `then ${LOCATION_SPLAT_TOOL} { ${ctx.place.names}, location, set, withViews } for a draft`,
           ).join("\n"),
         }],
         details: { setPath: ctx.place.dir, frames: frames.length, size, operationId: done.run.operation.id, estimate: step.price },
@@ -734,7 +1170,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
 
   // --- pva_location_views: a path of cameras → stills and a plate ------------
 
-  pi.registerTool({
+  registerMaking({
     name: LOCATION_VIEWS_TOOL,
     label: "Render Views of a Location's Set",
     description:
@@ -771,7 +1207,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       const ctx = await context(params, signal, onUpdate, LOCATION_VIEWS_TOOL);
       if (!NAME.test(params.viewsId)) throw new Error("viewsId is lower-case letters, digits, underscores and hyphens (max 64)");
       const record = requireRecord(ctx.place);
-      if (record.views[params.viewsId]) throw new Error(`${ctx.place.shown}/views/${params.viewsId} already exists: views are made once, pick another viewsId`);
+      if (record.views[params.viewsId] && ctx.going?.step !== `views-${params.viewsId}`) throw new Error(`${ctx.place.shown}/views/${params.viewsId} already exists: views are made once, pick another viewsId`);
       const posed = readFrames<PosedResult>(ctx.place, "posed.json");
       const size = params.size ?? record.size;
       const [width, height] = gridOf(size);
@@ -830,8 +1266,8 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       const prompt = params.prompt ?? record.prompt;
 
       const step: Step = {
-        step: `views-${params.viewsId}`, task: "atlasGenerate", capability: "world.render",
-        purpose: `location ${params.location}, set ${params.set}: views ${params.viewsId} (${targets.length})`,
+        step: `views-${params.viewsId}`, isMade: ({ views }) => views[params.viewsId] !== undefined, task: "atlasGenerate", capability: "world.render",
+        purpose: `${purposeOf(ctx.place, params)}: views ${params.viewsId} (${targets.length})`,
         price: estimate("atlasGenerate", { views: targets.length }, ctx.settings.credits),
         asked: { cameras: targets, returnDepth, context: params.contextViews ?? [], prompt: params.prompt ?? null },
         prepare: async () => atlasGenerateBody({
@@ -860,7 +1296,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       const made = provenanceFile(ctx, step, done, LOCATION_VIEWS_TOOL);
       const kept = made.record;
       let plate: string | undefined;
-      await withStaging(ctx.place.filmDir, async (staging) => {
+      await withStaging(ctx.place.levelDir, async (staging) => {
         const extension = extname(stills[0]!.file);
         if (params.plate) {
           if (stills.some((still) => extname(still.file) !== extension)) notes.push("the stills are not all of one kind of file: no plate was joined");
@@ -900,7 +1336,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
 
   // --- pva_location_splat: frames → a Gaussian splat -------------------------
 
-  pi.registerTool({
+  registerMaking({
     name: LOCATION_SPLAT_TOOL,
     label: "Make a Location Set's Splat",
     description:
@@ -923,7 +1359,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       // Each quality is a model of the list; a refined one still waits for the operator, whoever chose it.
       const quality = SPLAT_QUALITIES.find((one) => PLACE_MODELS[one] === ctx.chosen.binding.model)!;
       const record = requireRecord(ctx.place);
-      if (record.splats[quality]) throw new Error(`${ctx.place.shown}/${record.splats[quality]!.file} already exists: a ${quality} splat is made once. For other pictures, start another set`);
+      if (record.splats[quality] && ctx.going?.step !== `splat-${quality}`) throw new Error(`${ctx.place.shown}/${record.splats[quality]!.file} already exists: a ${quality} splat is made once. For other pictures, start another set`);
       if (quality === "refined") {
         if (!record.splats.draft) throw new Error(`a refined splat is made after a draft of the same set, and ${ctx.place.shown} has none: make the draft first (${usd(estimate("posedImages2Splats", { refine: false }, ctx.settings.credits).usd)}), look at it, and ask the operator`);
         if (!params.approvedBy || params.approvedBy.trim().length < 3) throw new Error("a refined splat needs the operator's go-ahead: ask them, and pass who approved it in `approvedBy`. Do not approve it yourself");
@@ -942,8 +1378,8 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       if (frames.length > most) throw new Error(`a ${quality} splat takes at most ${most} frames, and this would be ${frames.length}: name fewer views`);
 
       const step: Step = {
-        step: `splat-${quality}`, task: "posedImages2Splats", capability: "world.reconstruct",
-        purpose: `location ${params.location}, set ${params.set}: ${quality} splat from ${frames.length} frames`,
+        step: `splat-${quality}`, isMade: ({ splats }) => splats[quality] !== undefined, task: "posedImages2Splats", capability: "world.reconstruct",
+        purpose: `${purposeOf(ctx.place, params)}: ${quality} splat from ${frames.length} frames`,
         price: estimate("posedImages2Splats", { refine: quality === "refined" }, ctx.settings.credits),
         asked: { quality, withViews },
         // With the scene already described, the pictures are not captioned again.
@@ -968,7 +1404,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
             `✅ ${ctx.place.shown}/${file.file} — a ${quality} splat from ${frames.length} frames${splat.splats ? `, ${splat.splats.toLocaleString("en-US")} splats` : ""}, ${megabytes(file.bytes)}, ${costText(kept)}, ${took >= 120 ? `${Math.round(took / 60)} min` : `${took}s`}${done.resumed ? " (a job taken up again)" : ""}`,
             quality === "refined" ? `   approved by: ${params.approvedBy!.trim()}` : null,
             frames.length < 8 ? `   ${frames.length} frames is few for a room (8–16 is a good range): what none of them shows is blurred or invented` : null,
-            `   next: ${LOCATION_MESH_TOOL} { film, location, set } turns it into a GLB for pva_stage_shot. An .spz itself opens in a splat viewer (Blender 5.3 imports one), not in this studio: judge it from the mesh, or from views`,
+            `   next: ${LOCATION_MESH_TOOL} { ${ctx.place.names}, location, set } turns it into a GLB for pva_stage_shot. An .spz itself opens in a splat viewer (Blender 5.3 imports one), not in this studio: judge it from the mesh, or from views`,
             quality === "draft"
               ? `   a draft is for judging geometry and coverage, not for showing. If it holds together and the film needs more, ask the operator before ${LOCATION_SPLAT_TOOL} { quality: "refined", approvedBy } (${priceText(estimate("posedImages2Splats", { refine: true }, ctx.settings.credits))}, 15–21 minutes)`
               : null,
@@ -981,7 +1417,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
 
   // --- pva_location_mesh: a splat → a GLB ------------------------------------
 
-  pi.registerTool({
+  registerMaking({
     name: LOCATION_MESH_TOOL,
     label: "Make a Location Set's Mesh",
     description:
@@ -1010,11 +1446,11 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       if (!splat.assetId) throw new Error(`${ctx.place.shown}/${splat.file} has no asset id on record, so Atlas cannot be told which splat to mesh: read ${ctx.place.shown}/provenance/${splat.operationId}.json`);
       const meshId = params.meshId ?? from;
       if (!NAME.test(meshId)) throw new Error("meshId is lower-case letters, digits, underscores and hyphens (max 64)");
-      if (record.meshes[meshId]) throw new Error(`${ctx.place.shown}/${meshId}.glb already exists: a mesh is made once, pick another meshId`);
+      if (record.meshes[meshId] && ctx.going?.step !== `mesh-${meshId}`) throw new Error(`${ctx.place.shown}/${meshId}.glb already exists: a mesh is made once, pick another meshId`);
 
       const step: Step = {
-        step: `mesh-${meshId}`, task: "splats2Mesh", capability: "world.mesh",
-        purpose: `location ${params.location}, set ${params.set}: mesh ${meshId} from the ${from} splat`,
+        step: `mesh-${meshId}`, isMade: ({ meshes }) => meshes[meshId] !== undefined, task: "splats2Mesh", capability: "world.mesh",
+        purpose: `${purposeOf(ctx.place, params)}: mesh ${meshId} from the ${from} splat`,
         price: estimate("splats2Mesh", {}, ctx.settings.credits),
         asked: { from, texture: params.texture ?? null, textureSize: params.textureSize ?? null, targetFaces: params.targetFaces ?? null, cameras: params.cameras ?? null },
         prepare: async () => splats2MeshBody({
@@ -1050,7 +1486,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
             `   ${describeModel(holds)}`,
             ...(place ? describePlace(place).map((line) => `   ${line}`) : []),
             "   its size is Atlas's estimate of metres: check it in a first shot against something whose size you know (a door is about 2 m high, a table about 75 cm), and give setScale only if that is off",
-            `   to stage in it: pva_stage_shot { channel: "${params.film}", series: <scene>, episode: <shot>, locationSet: { location: "${params.location}", set: "${params.set}", mesh: "${meshId}" }, players: [{ …, at: "x, y" }] }`,
+            `   to stage in it: pva_stage_shot { ${ctx.place.shared ? `channel: "${ctx.place.payer.channel}", series: "${ctx.place.payer.series}", episode: "${ctx.place.payer.episode}"` : `channel: "${ctx.place.payer.channel}", series: <scene>, episode: <shot>`}, locationSet: { location: "${params.location}", set: "${params.set}", mesh: "${meshId}" }, players: [{ …, at: "x, y" }] }`,
             "   it has no marks and no light of its own: places are given in metres, and the stage lights it. Geometry no camera saw is not in it. Look at the first shot before staging more",
           ).join("\n"),
         }],
@@ -1065,18 +1501,29 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
     name: LOCATION_SETS_TOOL,
     label: "Location Sets",
     description:
-      "List a film's location sets: what each holds (posed frames, views, splats, meshes), what it is taken to have cost, the licence it was made under, and any Atlas job still running for it. Free. " +
-      "With `cancel` (a location, a set and the step's name as listed), asks Atlas to stop that job: a request, and best-effort — a job that had already finished keeps its result. The key needs `operations.cancel` for it. " +
+      "List the 3D sets of a film's locations, or of the places a channel's series sees (channel and series in place of film): what each holds (posed frames, views, splats, meshes), what it is taken to have cost, the licence it was made under, and any Atlas job still running for it, and of a shared place which episode asked for it. Free. " +
+      "With `cancel` (a location, a set and the step's name as listed), asks Atlas to stop that job: a request, and best-effort — a job that had already finished keeps its result. The key needs `operations.cancel` for it. Of a place of a channel or of a series, only the episode that asked for a job stops it (give `episode`), and one that had finished stays to be collected; `giveUp` forgets a job that cannot be collected or was never heard of: its price stays on the episode's ledger. " +
       "Also says what each step is priced at, and what the operator has still to state in library/.render/worldlabs-atlas.json. What was really charged is on the account's Usage page.",
     parameters: Type.Object({
-      film: Type.String({ description: "The film's slug" }),
+      film: Type.Optional(Type.String({ description: "The film's slug" })),
+      channel: Type.Optional(Type.String({ description: "In place of film: the channel whose places these are" })),
+      series: Type.Optional(Type.String({ description: "…and a series of it, which sees its own places and its channel's" })),
+      episode: Type.Optional(Type.String({ description: "…and, to stop a job, the episode that asked for it" })),
       location: Type.Optional(Type.String({ description: "Only this location's sets" })),
       cancel: Type.Optional(Type.Object({
         location: Type.String(), set: Type.String(), step: Type.String({ description: "The job's step, as listed: pose, splat-draft, mesh-draft, views-<id>" }),
+        giveUp: Type.Optional(Type.Boolean({ description: "Of a shared place's set: forget the job, without asking Atlas, and leave its price on the ledger. Only when it can be neither collected nor stopped: asked for again, the step is a new job and is paid again" })),
       }, { description: "Ask Atlas to stop a job" })),
     }),
     async execute(_toolCallId, params, signal) {
-      if (!NAME.test(params.film) || projectKind(LIBRARY_ROOT, params.film) !== "film") throw new Error(`${params.film} is not a film`);
+      const { film } = params;
+      if (film === undefined) {
+        if (params.channel === undefined) throw new Error("whose sets? Give `film`, or `channel`, with `series` for the places it sees");
+        if (![params.channel, params.series ?? "a", params.episode ?? "a"].every(isLevelName)) throw new Error("channel, series and episode are names, each one folder's");
+      } else {
+        if (params.channel !== undefined || params.series !== undefined || params.episode !== undefined) throw new Error("name the film, or the channel (with series and episode), and not both");
+        if (!NAME.test(film) || projectKind(LIBRARY_ROOT, film) !== "film") throw new Error(`${film} is not a film`);
+      }
       const settings = readAtlasSettings(LIBRARY_ROOT);
       const env = deps.client ? {} : await atlasClientEnv();
       const keyed = Boolean(env[API_KEY_ENV]) || Boolean(deps.client);
@@ -1084,8 +1531,11 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       const atlas = () => (client ??= deps.client ? deps.client({}) : createAtlasClient({ env }));
       const lines: string[] = [];
 
-      if (params.cancel) {
-        const place = setPlace(LIBRARY_ROOT, params.film, params.cancel.location, params.cancel.set);
+      if (params.cancel && film === undefined) {
+        lines.push(await stopShared(await setAsked(LIBRARY_ROOT, { ...params, ...params.cancel }), params.cancel, atlas, signal));
+      } else if (params.cancel && film !== undefined) {
+        if (params.cancel.giveUp) throw new Error("giveUp is for a set that several episodes share: a film's job is forgotten once Atlas was asked to stop it");
+        const place = setPlace(LIBRARY_ROOT, film, params.cancel.location, params.cancel.set);
         const file = jobPath(place, params.cancel.step);
         if (!/^[a-z0-9][a-z0-9_-]{0,80}$/.test(params.cancel.step) || !existsSync(file)) throw new Error(`${place.shown} has no job named ${params.cancel.step}: its jobs are ${pendingJobs(place).map((job) => job.step).join(", ") || "none"}`);
         const job = JSON.parse(readFileSync(file, "utf-8")) as PendingJob;
@@ -1102,18 +1552,48 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
         if (!(await forgetJob(place, params.cancel.step))) lines.push(`⚠️ the note itself could not be taken away now: call { cancel } again before you ask for the step`);
       }
 
-      const locationsDir = join(channelPath(LIBRARY_ROOT, params.film), "locations");
-      const locations = existsSync(locationsDir)
-        ? readdirSync(locationsDir).filter((name) => NAME.test(name) && (!params.location || name === params.location) && existsSync(join(locationsDir, name, "sets")))
-        : [];
+      /** Each set there is: its place, and what it is a set of. */
+      const sets: { location: string; set: string; place: SetPlace }[] = [];
+      if (film !== undefined) {
+        const locationsDir = join(channelPath(LIBRARY_ROOT, film), "locations");
+        const locations = existsSync(locationsDir)
+          ? readdirSync(locationsDir).filter((name) => NAME.test(name) && (!params.location || name === params.location) && existsSync(join(locationsDir, name, "sets")))
+          : [];
+        for (const location of locations.sort()) {
+          for (const set of readdirSync(join(locationsDir, location, "sets")).filter((name) => NAME.test(name)).sort()) sets.push({ location, set, place: setPlace(LIBRARY_ROOT, film, location, set) });
+        }
+      } else {
+        const { places } = await listPlaces(LIBRARY_ROOT, { channel: params.channel!, ...(params.series === undefined ? {} : { series: params.series }) });
+        for (const { id, owner, read } of places) {
+          if (params.location && id !== params.location) continue;
+          if (read.state !== "usable") {
+            lines.push(`${ownerLabel(owner)}: the place ${id} cannot be used as it is, and its sets are not listed`);
+            continue;
+          }
+          const levelDir = ownerDir(LIBRARY_ROOT, owner);
+          const folders = [heldBelow(levelDir, join(levelDir, LOCATIONS_DIR, id, "sets")), heldBelow(levelDir, join(levelDir, PLACE_JOBS_DIR, id))];
+          const names = folders.flatMap((dir) => (existsSync(dir) ? readdirSync(dir) : [])).map((name) => name.replace(/\.json$/, "")).filter((name) => NAME.test(name));
+          // Nobody asks here: whose ledger would pay is not used.
+          for (const set of [...new Set(names)].sort()) sets.push({ location: id, set, place: sharedPlace(sharedSet(LIBRARY_ROOT, owner, id, set), { channel: params.channel!, series: params.series ?? SELF, episode: params.episode ?? SELF }) });
+        }
+      }
       const listed: Record<string, unknown>[] = [];
-      for (const location of locations.sort()) {
-        for (const set of readdirSync(join(locationsDir, location, "sets")).filter((name) => NAME.test(name)).sort()) {
-          const place = setPlace(LIBRARY_ROOT, params.film, location, set);
-          const record = readRecord(place);
-          if (!record) continue;
+      for (const { location, set, place } of sets) {
+        const named = place.shared ? nameOf(place.shared) : place.shown;
+        let jobs: (PendingJob | PlaceJob)[];
+        let record: LocationSetRecord | null;
+        try {
+          jobs = place.shared ? [await placeJob(place.shared)].filter((job) => job !== null && job.over === null) as PlaceJob[] : pendingJobs(place);
+          record = readRecord(place);
+        } catch (error) {
+          // One set of many that several works share: what is wrong with it is said, and the others are listed.
+          if (!place.shared) throw error;
+          lines.push(`${named} cannot be read: ${error instanceof Error ? error.message : String(error)}`);
+          continue;
+        }
+        if (record) {
           const spent = [record.posed, ...Object.values(record.views), ...Object.values(record.splats), ...Object.values(record.meshes)].reduce((sum, step) => sum + (step?.costUsd ?? 0), 0);
-          lines.push(`${place.shown} — ${record.pictures.length} pictures at ${record.size.replace("x", "×")}; ${record.posed ? `${record.posed.frames} posed frames` : "not posed yet"}; about ${usd(spent)} at the prices known`);
+          lines.push(`${named} — ${record.pictures.length} pictures at ${record.size.replace("x", "×")}; ${record.posed ? `${record.posed.frames} posed frames` : "not posed yet"}; about ${usd(spent)} at the prices known${record.askedBy ? `; begun for ${labelOf(record.askedBy)}` : ""}`);
           for (const [id, views] of Object.entries(record.views)) lines.push(`   views/${id}/: ${views.frames} stills at ${views.width}×${views.height}${views.depth ? ", with depth" : ""} (${views.path})${views.plate ? ", plate.mp4" : ""}`);
           for (const quality of SPLAT_QUALITIES) {
             const splat = record.splats[quality];
@@ -1123,25 +1603,29 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
             lines.push(`   ${mesh.file}: mesh ${id} from the ${mesh.from} splat, ${describeModel(mesh.holds)}`);
             if (mesh.place) lines.push(...describePlace(mesh.place).map((line) => `     ${line}`));
           }
-          const jobs = pendingJobs(place);
-          for (const job of jobs) {
-            let state = keyed ? "" : ` (${API_KEY_ENV} is not set: its state cannot be asked)`;
-            if (keyed) {
-              try {
-                const operation = await atlas().getOperation(job.operationId, signal);
-                state = `: ${operation.state} at Atlas${operation.done ? " — call the step's tool again to collect it" : ""}`;
-              } catch (e) {
-                state = ` (its state could not be asked: ${e instanceof Error ? e.message.slice(0, 120) : String(e)})`;
-              }
+        } else if (jobs.length === 0) continue;
+        else lines.push(`${named} — nothing in it yet`);
+        for (const job of jobs) {
+          let state = keyed ? "" : ` (${API_KEY_ENV} is not set: its state cannot be asked)`;
+          if (!job.operationId) state = " — whether Atlas has it was not heard: call the step's tool again, which asks under the same name";
+          else if (keyed) {
+            try {
+              const operation = await atlas().getOperation(job.operationId, signal);
+              state = `: ${operation.state} at Atlas${operation.done ? " — call the step's tool again to collect it" : ""}`;
+            } catch (e) {
+              state = ` (its state could not be asked: ${e instanceof Error ? e.message.slice(0, 120) : String(e)})`;
             }
-            lines.push(`   ⏳ job ${job.step}: Atlas operation ${job.operationId}, submitted ${job.submittedAt}, reserved at ${priceText(job.price)}${state}`);
           }
-          const licence = existsSync(join(place.dir, "licence.json")) ? JSON.parse(readFileSync(join(place.dir, "licence.json"), "utf-8")) as { plan?: string; commercialUse?: boolean } : null;
-          lines.push(`   licence: plan ${licence?.plan ?? "unstated"}, ${licence?.commercialUse ? "yours to use, commercially too" : "personal, non-commercial use only"}`);
-          listed.push({ location, set, record, jobs });
+          lines.push(`   ⏳ job ${job.step}: ${job.operationId ? `Atlas operation ${job.operationId}, ` : ""}submitted ${"startedAt" in job ? `${job.startedAt} for ${labelOf(job.by)}` : job.submittedAt}, reserved at ${priceText(job.price)}${state}`);
         }
+        if (record) {
+          const terms = place.shared ? heldBelow(place.levelDir, join(place.dir, "licence.json")) : join(place.dir, "licence.json");
+          const licence = existsSync(terms) ? JSON.parse(readFileSync(terms, "utf-8")) as { plan?: string; commercialUse?: boolean } : null;
+          lines.push(`   licence: plan ${licence?.plan ?? "unstated"}, ${licence?.commercialUse ? "yours to use, commercially too" : "personal, non-commercial use only"}`);
+        }
+        listed.push({ location, set, ...(place.shared ? { of: ownerLabel(place.shared.owner) } : {}), record, jobs });
       }
-      if (listed.length === 0) lines.push(`${params.film} has no location sets${params.location ? ` for ${params.location}` : ""}: start one with ${LOCATION_SET_TOOL}`);
+      if (listed.length === 0) lines.push(`${film ?? [params.channel, params.series].filter(Boolean).join("/")} has no location sets${params.location ? ` for ${params.location}` : ""}: start one with ${LOCATION_SET_TOOL}`);
       lines.push(
         "", "prices, in credits (1,000 to the dollar; the rate card at atlas.worldlabs.ai is what counts):", ...describePrices(settings.credits).map((line) => `   ${line}`),
         `   ${licenceLine(settings)}`, ...settingsLines(settings),

@@ -31,7 +31,7 @@ contents of files. The `.gitignore` of a channel said nothing of them.
    | The rest of `.revisions/` | no | undo is of the machine a change was made on |
    | `.cut/`: the cut's history, a section's record, pieces, a render's lease | no | undo, and what this machine drew |
    | `.cache/`, whole: copies, render caches, an open turn | no | it is made again |
-   | `.locks/`, `journal/steps/`, `.making/`, `.requests/` | no | they are of processes of one machine |
+   | `.locks/`, `journal/steps/`, `.making/`, `.requests/`, `.place-jobs/` ([ADR-0137](0137-the-3d-sets-of-a-channels-and-a-series-places.md)) | no | they are of processes of one machine |
    | `journal/agent-session.jsonl` | no | what a person and Sergio said: to share it is a choice of its own |
    | A file half written or half taken away, the lock of a cut being written | no | they live an instant |
    | Pairings and rented machines | no | they are the library's, outside any channel |

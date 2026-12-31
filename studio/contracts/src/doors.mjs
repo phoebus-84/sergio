@@ -241,6 +241,7 @@ const PERSONS = {
   prices: "where a person says what is paid",
   "review-thread": "a review thread, with what a person said in it (ADR-0080): read it, and answer them in the conversation",
   cast: "where a series or a film says who plays what (ADR-0052), which the agent changes with pva_cast alone",
+  character: "the record of a character (ADR-0052), which the agent makes and changes with pva_create_character and pva_update_character alone",
   location: "the record of a place (ADR-0133), which the agent makes and changes with pva_create_place and pva_update_place alone",
   people: "where a person says whose decisions count (ADR-0127)",
 };

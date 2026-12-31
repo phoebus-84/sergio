@@ -410,6 +410,22 @@ export async function readBudget(episodeDir, { envelope = null, root } = {}) {
   return deriveBudget(events, { envelope, legacy: olderIn(events) === undefined ? await readLegacySpend(episodeDir, { root }) : null });
 }
 
+/**
+ * What a ledger says of one reservation: null when it is not on it. For work
+ * that outlives whoever asked for it (ADR-0137): on whose ledger it was put
+ * aside, what for, and whether that still stands. Throws as `readBudget` does.
+ */
+export async function reservationIn(episodeDir, reserveId, { root } = {}) {
+  let found = null;
+  for (const event of await readEvents(episodeDir, root)) {
+    if (event?.data?.reserveId !== reserveId) continue;
+    if (event.type === "spend-reserved") found ??= { state: "open", purpose: typeof event.data.purpose === "string" ? event.data.purpose : null };
+    else if (found?.state === "open" && event.type === "spend-settled") found.state = "settled";
+    else if (found?.state === "open" && event.type === "spend-released") found.state = "released";
+  }
+  return found;
+}
+
 async function readEvents(episodeDir, root) {
   let text;
   try {

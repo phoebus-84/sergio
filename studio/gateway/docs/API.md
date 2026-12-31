@@ -1248,7 +1248,8 @@ withdrawn names (`reference-source`), anything in a `.revisions`
 stages and of its spend ledger, and the mark that what is kept of an episode's
 renders is the engine's, without which none of it is used and no section's record
 is believed, ADR-0117; the library's own hold the mark of each open
-turn too), anything in a `.making` (`staging`: what its tools at work are
+turn too), anything in a `.place-jobs` (`place-jobs`: the job a 3D set of a
+channel's or a series' place has at a provider, ADR-0137), anything in a `.making` (`staging`: what its tools at work are
 making, which no listing shows), anything in a unit's `.cache/turns`
 (`turns`: there while the agent's turn is, ADR-0090; so `.cache` itself is not
 removed then) or `journal/turns` (`turns` too), anything in a unit's
@@ -2170,13 +2171,16 @@ candidates are within it whatever the archives, and several hundred of most: ask
 | Route | Answer |
 |---|---|
 | `GET {level}/characters` | `200 CharacterList`: `{ at, characters, problems, limits }` |
+| `POST {level}/characters` | `201 CharacterChanged`: `{ character, problems, limits }`; the operator's key |
+| `PATCH {level}/characters/:id` | `200 CharacterChanged`; the operator's key |
+| `POST {level}/characters/:id/copy` | `201 CharacterChanged`, of a series or a scene; the operator's key |
 | `GET {level}/cast` | `200 CastRead`: `{ at, path, exists, revision, roles, problems, limits }` |
 | `PUT {level}/cast/:role` | `200 CastRoleChanged`: `{ at, path, revision, role }`; the operator's key |
 | `DELETE {level}/cast/:role?expectedRevision=…` | `200 CastRoleChanged`, its `role` null; the operator's key |
 | `GET /api/films/:film/places` | `200 PlaceList`: `{ at, places, problems, limits }` |
 
 `{level}` is `/api/channels/:channel` (a channel or a film) or that with `/series/:series` (a
-series, or a film's scene). Read by a person's credential and the agent's alike (ADR-0120), and changed by a person's (ADR-0129);
+series, or a film's scene). Read by a person's credential and the agent's alike (ADR-0120), and changed by a person's (ADR-0129, ADR-0134);
 in `character-answers.schema.json`, held with `validateCharacterAnswer`.
 
 **Characters**: the level's own, then those of the level above that none of its own hides: a series
@@ -2185,7 +2189,29 @@ the two are never merged. `state` is `usable`, `broken` (its record cannot be us
 passes it over) or `not-read`. Each has its `forms`, each form its `releases`, and each release what
 its folder holds: the `entry` to open, a `preview` picture, `clips`, `sheets`, `face`, and in
 `record` what its `form.json` says. Every path is relative to the `at` of its character:
-`GET {that level}/file/<path>` serves it.
+`GET {that level}/file/<path>` serves it. `revision` is the state its `character.yaml` was read at, null when it was
+not opened, and `likeness` the real person it is drawn from, with what permits it.
+
+**A character, made by a person** (`CharacterCreation`): `{ id, name, summary?, nature?, voice?, likeness?, tags?,
+identity?, backstory?, performance? }`. It is the level's own, a draft with no form, and the last three are its texts. An id
+that is taken is `409 character-exists`, whatever is there; an id of the level above's is not taken, and hides that one, as
+`hides` in the answer says. **And changed** (`CharacterChange`): `{ name?, summary?, nature?, status?, voice?, likeness?, tags?,
+defaultForm?, form?, expectedRevision }`. What is left out stays, and null takes away. `form` is `{ id, title?, description?,
+current? }`, of a form it has; `current` is the release that a new casting takes, and the roles that are cast keep theirs, as
+they do when it is `retired`. A `likeness` is sent whole. `expectedRevision` is the `revision` read, and the answer has the next one.
+Its texts are files, `{level}/file/characters/<id>/character.md`. A character of the level above is changed there: here it is `404
+no-character`, which says so. What is replaced is kept: `{level}/revisions?path=characters/<id>/character.yaml` lists it,
+`{level}/revisions/restore` puts it back, and the change is a line of the level's journal; a making is one step, undone whole at the
+address of what has the journal: `{level}/generations/undo` of a channel or a series, `{unit}/generations/undo` of a film (`…/series/_/episodes/_`) or a scene (`…/series/:scene/episodes/_`). The agent
+has its tools, `pva_create_character` and `pva_update_character`, and its credential is refused here and, for `character.yaml`, by the file routes, which also keep it from moving or deleting the
+folder of a character.
+
+**A series' own copy of its channel's character** (`CharacterCopy`), or a scene's of its film's: `{ expectedRevision }`, the
+`revision` of the one above as it was read. The record, the files it names and its releases are copied whole, and the answer is the copy, with the
+other in `hides`. The level sees the copy from then on, and later changes of the other do not arrive. A role that holds it by its id keeps the
+release it pinned. Never over anything: `409 character-exists`. It is one step of the level's journal, whose line of `character.yaml` has
+`copiedFrom`. It takes the space of the releases again where the disk cannot share it, and one of over 2 GiB, texts and releases together, is refused.
+A channel and a film have no level above them: `400 BAD_REQUEST`.
 
 **A cast**: each role with what it pins and its `state`: `ready`, `behind`, `on-paper`, `unpinned`
 or `broken` as `pva_cast` says them, with the released files read again and compared; or
@@ -2242,7 +2268,11 @@ written: `400 BAD_REQUEST`, `bad-slug` and `other-owner`; `403 OPERATOR_REQUIRED
 there; `409 CONFLICT` when the cast moved on, with `details.currentRevision`, and `FILE_BUSY`; `422
 no-character`, `no-form`, `form-needed` (several forms and no default) and `no-release`; `422 invalid-cast` for a
 `cast.yaml` that is not one; `422 too-large` for a cast that would be over 256 KB, or whose metadata cannot be written out; `422 not-read` for a `cast.yaml` or a character that is a link, or a record
-that could not be read, or a `cast.yaml` with a byte that is not UTF-8, with why in `details.problem`.
+that could not be read, or a `cast.yaml` with a byte that is not UTF-8, with why in `details.problem`. A character made or changed
+(`CharacterRefusal`), with nothing written: `400 BAD_REQUEST` and `bad-slug`; `403 OPERATOR_REQUIRED`; `404 no-character`; `413 PAYLOAD_TOO_LARGE`; `409
+character-exists`, `CONFLICT` with `details.currentRevision`, and `FILE_BUSY`; `422 no-form`; `422 invalid-character` for a
+`character.yaml` that is not one, and for a change that would make it so, a release or a form it has not among them; `422 release-changed` for a copy with a release whose files are not what was released, or not there; `422 other-disk` for a copy where `characters` is on another disk than its level; `409 ENGINE_FOLDER` where a folder the engine keeps its work in is a link or a file; `422 too-large`,
+`link` and `not-read`, as for a cast.
 
 ### Places of a channel and of a series (authenticated)
 
@@ -2257,13 +2287,20 @@ that could not be read, or a `cast.yaml` with a byte that is not UTF-8, with why
 ([ADR-0133](../../../docs/adr/0133-a-channel-and-a-series-have-places-of-their-own.md)). Read by either credential, changed by a
 person's; in `place-answers.schema.json`, held with `validatePlaceAnswer`.
 
-**A place** is `{ id, at, path, state, revision, name, text, pictures, tags, createdAt, hides, instead, usedIn, problems }`. A series sees its
+**A place** is `{ id, at, path, state, revision, name, text, pictures, tags, createdAt, hides, instead, sets, usedIn, problems }`. A series sees its
 own places and then its channel's; one of its own takes the whole place of its channel's of the same id, which `hides` names, and
 the two are never merged. `state` is `usable`; `broken`, when its record is not one: it is passed over, and `instead` names the place that is
 used while it is; or `not-read`, for a link or a record past a ceiling: which of the two is used is then not known, and is to be shown so. `path` and each
 picture's `file.path` are relative to the place's `at`: `GET {that level}/file/<path>` serves them. A picture that is not there has `there: false`.
 `usedIn` are the episodes of the level asked, `{ series, episode }`, that name the place in their record (`places`, by `PUT …/episodes/:episode/manifest`), as each
 one's series sees the id. An id that episodes name and no place that can be used has is in `missing`, `{ id, namedIn }`: it fails nothing.
+
+**Its 3D sets** (`sets`, [ADR-0137](../../../docs/adr/0137-the-3d-sets-of-a-channels-and-a-series-places.md)) are each `{ set, askedBy, job }`. `set` is a
+`PlaceSet`, as a film's place has them, with its paths from the folder of the place's `at`. `askedBy` is the episode that began it,
+`{ series, episode }`, or null when its record does not say. `job` is what it has under way at the provider, or null: `{ step, askedBy, startedAt, heard }`. A set has
+one job at a time, and the episode in `askedBy` collects it, by asking for the step again; `heard: false` when the provider's answer
+was not. A set whose first job is under way has no folder yet: it is said with its `set` `not-read` and that step in `pending`. A set is made by the agent's tools, or by a person with `POST {episode}/tool-runs` (`pva_location_set` and the three after it): the episode of the address
+pays. The sets of a place that is `not-read` are not said.
 
 **When a series' own place is taken away** (its folder or its `location.yaml`, by the file routes), the series sees its channel's of the same id
 again, and the answer says so by its `at`: nothing of the channel's was lost while it was hidden. A `location.yaml` deleted by itself is
@@ -2430,7 +2467,8 @@ film's unit as `<film>/<scene>/<shot>` with `_` for a level itself.
   `series`, `episode`; `film`, `scene`, `shot`; `project`) are filled from it:
   a form leaves them out, and `source` with them. Sent, they must name the
   same unit. A film's tool is run on a film's unit, and one that works on the
-  film itself (a location's set) at `<film>/_/_`; one made for a series'
+  film itself (a location's set) at `<film>/_/_`, or at an episode, for a set of a
+  place its series sees: that episode asks for it, and pays (ADR-0137); one made for a series'
   episode (`pva_compose_video`, `pva_layout_sheet`,
   `pva_compose_multitrack_video`, `pva_extend_episode`) is refused on a film's
   unit. The rest is held to the tool's schema, and a parameter it does not

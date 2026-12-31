@@ -90,6 +90,11 @@
 //                   that started paid or long work, each with its answer (the
 //                   gateway's requests/keys.ts, ADR-0103): one removed lets the
 //                   same request do its work again, one written answers for it.
+//   place-jobs      `<level>/.place-jobs/<place>/<set>.json`: the job a 3D set of a
+//                   channel's or a series' place has at a provider, which episode
+//                   asked for it and on which reservation (agent place-jobs.ts,
+//                   ADR-0137): one written by another would have work asked for that
+//                   nobody reserved, one removed the same work paid for again.
 //   reference-snapshot
 //                   `<episode>/reviews/references/<id>/…`: a proposed
 //                   reference's frozen spec, timeline and proposal, made once
@@ -108,8 +113,8 @@
 // ---------------------------------------------------------------------------
 
 import { basename } from "node:path";
-import { CAST_MANIFEST } from "./character.mjs";
-import { AGENT_SESSION_PATH, CONTAINERS, LOCATIONS_DIR, PLACE_MANIFEST } from "./layout.mjs";
+import { CAST_MANIFEST, CHARACTERS_DIR, CHARACTER_MANIFEST } from "./character.mjs";
+import { AGENT_SESSION_PATH, CONTAINERS, LOCATIONS_DIR, PLACE_JOBS_DIR, PLACE_MANIFEST } from "./layout.mjs";
 import { JOURNAL_RELATIVE_PATH } from "./journal.mjs";
 import { SHEET_REVIEW_PATH } from "./sheet-reviews.mjs";
 import { REFERENCE_SNAPSHOT_DIR } from "./series-references.mjs";
@@ -277,6 +282,8 @@ export function engineRecordIn(parts, folds = false) {
   if (render >= 0) return { record: "rentals", owner: render };
   const requests = at.indexOf(REQUESTS_DIR);
   if (requests >= 0) return { record: "requests", owner: requests };
+  const placeJobs = at.indexOf(PLACE_JOBS_DIR);
+  if (placeJobs >= 0) return { record: "place-jobs", owner: placeJobs };
   for (let i = 0; i + SNAPSHOT.length < at.length; i++) {
     if (SNAPSHOT.every((name, j) => at[i + j] === name)) return { record: "reference-snapshot", owner: i };
   }
@@ -317,6 +324,10 @@ export const isPlaceName = (name) => guardedName(name) === PLACE_MANIFEST;
 export const isPlaceRecord = (parts, isFilm) =>
   !isFilm && (parts.length === 4 || (parts.length === 6 && guardedName(parts[1]) === CONTAINERS.channel[0])) && isPlaceName(parts.at(-1)) && guardedName(parts.at(-3)) === LOCATIONS_DIR;
 
+/** Whether a path, by its names from the library's folder, is where a character's record is read: in the `characters` of a channel, a film, a series or a scene (ADR-0134). */
+export const isCharacterPlace = (parts, isFilm) =>
+  parts.length > 3 && guardedName(parts.at(-1)) === CHARACTER_MANIFEST && guardedName(parts.at(-3)) === CHARACTERS_DIR && (parts.length === 4 || (parts.length === 6 && guardedName(parts[1]) === CONTAINERS[isFilm ? "film" : "channel"][0]));
+
 /**
  * The files of a level that are not the agent's to write as any file: each by
  * its name, and `level`, how many of a path's first names are the folder of the
@@ -330,6 +341,7 @@ const PERSONS_RECORDS = Object.entries({
   "review-thread": { isName: isThreadName, level: (parts, isFilm) => (isThreadPlace(parts, isFilm) ? parts.length - 2 : null) },
   "cast": { isName: isCastName, level: (parts, isFilm) => (isCastPlace(parts, isFilm) ? parts.length - 1 : null) },
   "location": { isName: isPlaceName, level: (parts, isFilm) => (isPlaceRecord(parts, isFilm) ? parts.length - 3 : null) },
+  "character": { isName: (name) => guardedName(name) === CHARACTER_MANIFEST, level: (parts, isFilm) => (isCharacterPlace(parts, isFilm) ? parts.length - 3 : null) },
 });
 /** Whether a file of this name may be one of them, wherever it is: asked before the disk is. */
 export const isPersonsName = (name) => PERSONS_RECORDS.some(([, { isName }]) => isName(name));
@@ -359,7 +371,7 @@ export const RECORD_FILES = Object.freeze({ journal: JOURNAL_RELATIVE_PATH, "age
 /** Those that are a folder of a level, with all it holds, by their place in it. */
 export const RECORD_FOLDERS = Object.freeze([
   ["turns", TURNS_DIR], ["turns", "journal/turns"], ["steps", STEPS_DIR], ["media-copies", MEDIA_COPIES_DIR], ["cut-history", CUT_HISTORY_DIR], ["cut-work", CUT_JOURNAL_DIR], ["cut-work", CUT_LOCK_PATH], ["cut-work", RENDER_LEASE_PATH], ["cut-work", CUT_SCRATCH_DIR], ["render-cache", CUT_PIECES_DIR], ["render-cache", EARLIER_PIECES_DIR], ["sections", SECTION_RECORDS_DIR], ...RENDER_CACHE_DIRS.map((dir) => ["render-cache", dir]), ["revisions", REVISIONS_DIR], ["locks", LOCKS_DIR],
-  ["staging", STAGING_DIR], ["requests", REQUESTS_DIR], ["reference-snapshot", SNAPSHOT.join("/")],
+  ["staging", STAGING_DIR], ["requests", REQUESTS_DIR], ["place-jobs", PLACE_JOBS_DIR], ["reference-snapshot", SNAPSHOT.join("/")],
 ]);
 
 /**
@@ -384,6 +396,7 @@ export const RECORD_TRAVELS = Object.freeze({
   steps: false, // finished by who began them
   staging: false,
   requests: false,
+  "place-jobs": false, // collected on the ledger of an episode of this machine, by whoever began it
   "media-copies": false, // made again
   "render-cache": false,
   pairings: false, // of the library, as the machines it rents

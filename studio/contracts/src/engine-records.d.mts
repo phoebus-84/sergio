@@ -2,7 +2,7 @@
 // Kept alongside engine-records.mjs so TypeScript consumers get the same contract.
 
 /** Which record a path is. */
-export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions" | "locks" | "steps" | "staging" | "turns" | "pairings" | "rentals" | "requests" | "media-copies" | "cut-history" | "cut-work" | "sections" | "render-cache";
+export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions" | "locks" | "steps" | "staging" | "turns" | "pairings" | "rentals" | "requests" | "place-jobs" | "media-copies" | "cut-history" | "cut-work" | "sections" | "render-cache";
 /** The folder of a level's earlier contents (file-revisions.mjs). */
 export declare const REVISIONS_DIR = ".revisions";
 /** The folder of a unit's lock files, and of the library's (file-locks.mjs). */
@@ -75,12 +75,14 @@ export declare const isThreadPlace: (parts: readonly string[], isFilm: boolean) 
 export declare const isCastName: (name: string) => boolean;
 /** Whether a path, by its names from the library's folder, is where a production's cast is read: of a series, of a film or of one of its scenes. */
 export declare const isCastPlace: (parts: readonly string[], isFilm: boolean) => boolean;
+/** Whether a path, by its names from the library's folder, is where a character's record is read: of a channel, a film, a series or a scene. */
+export declare const isCharacterPlace: (parts: readonly string[], isFilm: boolean) => boolean;
 /** Whether a name is that of a place's record, `location.yaml`, however it is spelled. */
 export declare const isPlaceName: (name: string) => boolean;
 /** Whether a path, by its names from the library's folder, is where the record of a place is read: of a channel or of a series. */
 export declare const isPlaceRecord: (parts: readonly string[], isFilm: boolean) => boolean;
 /** What of a level's files is not the agent's to write as any file. */
-export type PersonsRecord = "cut-record" | "reference-picture" | "review-thread" | "cast" | "location";
+export type PersonsRecord = "cut-record" | "reference-picture" | "review-thread" | "cast" | "location" | "character";
 /** Whether a file of this name may be one of them, wherever it is. */
 export declare const isPersonsName: (name: string) => boolean;
 /** Which of them a path is the place of, by its names from the library's folder; `level`, how many of these are the folder of the level it is of. */

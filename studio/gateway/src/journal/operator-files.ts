@@ -40,6 +40,9 @@
 // So is the record of a place of a channel or a series, `locations/<id>/location.yaml`
 // (ADR-0133), and as a cast's: the agent's tools make and change one, and a level
 // takes its own with it. A folder of places moved by itself does not.
+// So is a character's record, `character.yaml` (ADR-0134), for the same reason: it says
+// what a release was, by its hash. It goes with its level as a cast does; its own
+// folder, or the folder of them all, is a person's to move or to take away.
 // So are the prices a person writes in the library's `.render`, where a link
 // has a level's route reach them.
 // Which file a change is of is told by where it is, not by how it is named: the
@@ -261,6 +264,7 @@ const refusals = {
   people: (named: string) => `${named} is where a person says whose decisions count (ADR-0127): it is a person's to change, not the agent's. Nothing was changed`,
   cast: (named: string) => `${named} is where a series or a film says who plays what (ADR-0052): the agent changes it with pva_cast, not by its file. Nothing was changed`,
   location: (named: string) => `${named} is the record of a place (ADR-0133): the agent makes one with pva_create_place and changes it with pva_update_place, not by its file. Nothing was changed`,
+  character: (named: string) => `${named} is the record of a character (ADR-0052): the agent makes and changes it with pva_create_character and pva_update_character, not by its file. Nothing was changed`,
   place: (named: string) => `${named} is where the operator's settings are read (ADR-0073): no folder is made there by the agent. Nothing was changed`,
   prices: (named: string) => `${named} is where a person says what is paid (ADR-0115): it is a person's to change, not the agent's. Nothing was changed`,
   settings: (named: string, before: string, after: string) => `${named} would change the operator's agent.mode from ${before} to ${after} (ADR-0073): that is a person's to choose, not the agent's. Nothing was changed`,
@@ -303,7 +307,7 @@ function refusedByLink(names: GuardedLibrary, change: FileChange, named: string)
   const real = realPathOfSync(path.resolve(change.absolute));
   const settings: string[] = [];
   for (const { record, place } of guardedAt(names, real)) {
-    if (record === "cut-record" || record === "reference-picture" || record === "prices" || record === "review-thread" || record === "people" || record === "cast" || record === "location") return refusals[record](named);
+    if (record === "cut-record" || record === "reference-picture" || record === "prices" || record === "review-thread" || record === "people" || record === "cast" || record === "location" || record === "character") return refusals[record](named);
     if (record === "settings") settings.push(place);
   }
   for (const place of settings) {
@@ -384,7 +388,7 @@ export async function refusedMove(
       return { path: named(from), message: `${named(from)} would leave ${inLibrary(change.left)} where it is not read as what it is, with a person's file in it that the agent may not change (ADR-0073). Ask the person to set it aside; the agent may rename it, or move it to another place of the same kind. Nothing was changed` };
     }
     const as = change.before || to === null ? named(from) : named(to);
-    if (record === "cut-record" || record === "reference-picture" || record === "prices" || record === "review-thread" || record === "people" || record === "cast" || record === "location") return { path: as, message: refusals[record](as) };
+    if (record === "cut-record" || record === "reference-picture" || record === "prices" || record === "review-thread" || record === "people" || record === "cast" || record === "location" || record === "character") return { path: as, message: refusals[record](as) };
   }
   // A level that comes or goes has a mode too: that of what it is in, where it has no settings.
   for (const [place, { record }] of [...before.names, ...after.names]) if (record === "settings") settings.add(place);
@@ -505,6 +509,9 @@ export function refuseToAgent(reply: FastifyReply, refusal: OperatorRefusal): Fa
  *
  * A cast in a folder goes with it, and is no change here: a folder that comes to
  * be a level with one in it is told by the whole library too.
+ *
+ * A character's record is one unless the level it is of goes with it: that is
+ * told by the whole library, as a cast is.
  *
  * A review thread is one unless the unit it is of is renamed, to a unit's place
  * of the same kind, or deleted, whole: set aside with its folder, or brought from

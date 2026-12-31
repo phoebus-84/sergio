@@ -8,7 +8,7 @@ import Fastify from "fastify";
 import { execFileSync } from "node:child_process";
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { createPlace, listPlaces, ownerLabel } from "@studio/cast";
 import { revisionOf } from "@studio/contracts/src/file-history.mjs";
 import { validatePlaceAnswer, type PlaceAnswer } from "@studio/contracts/src/place-answers.mjs";
@@ -25,7 +25,8 @@ type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 const savedRoot = process.env.AVG_LIBRARY_ROOT;
 const CHANNEL = "/api/channels/lessons", SERIES = `${CHANNEL}/series/physics`, FILM = "/api/channels/tide";
 const OF = { channel: "lessons" }, OF_SERIES = { channel: "lessons", series: "physics" };
-const FILE = "locations/quay/location.yaml";
+const SCENE = `${FILM}/series/shore`;
+const FILE = "locations/quay/location.yaml", OWL = "characters/owl/character.yaml";
 const HERE = { [CHANNEL]: "lessons", [SERIES]: "lessons/series/physics" } as Record<string, string>;
 let gateway: GatewayInstance;
 let box: string;
@@ -237,20 +238,22 @@ describe.each([["a channel", CHANNEL], ["a series", SERIES]])("a place of %s", (
 
 describe("a record's name", () => {
   // What is at a record's place is the record, and a file.
-  const RECORDS = [["a place's", `${SERIES}`, FILE], ["a channel's place's", CHANNEL, FILE], ["a series' cast", SERIES, "cast.yaml"], ["a film's cast", FILM, "cast.yaml"]] as const;
+  const RECORDS = [["a place's", `${SERIES}`, FILE], ["a channel's place's", CHANNEL, FILE], ["a series' cast", SERIES, "cast.yaml"], ["a film's cast", FILM, "cast.yaml"],
+    ["a series' character's", SERIES, OWL], ["a channel's character's", CHANNEL, OWL], ["a film's character's", FILM, OWL], ["a scene's character's", SCENE, OWL]] as const;
   it.each(RECORDS)("%s is not made a folder with the agent's credential, by any way the file routes have", async (_what, level, file) => {
-    const dir = { ...HERE, [FILM]: "tide" }[level]!;
-    put(`${dir}/notes/kept/x.md`, "x");
-    put(`${dir}/notes/holds/${file.split("/").at(-1)}/x.md`, "x");
+    const dir = { ...HERE, [FILM]: "tide", [SCENE]: "tide/scenes/shore" }[level]!;
+    const kept = () => { for (const name of ["kept", `holds/${basename(file)}`]) put(`${dir}/notes/${name}/x.md`, "x"); };
+    kept();
     const upload = (into: string) => [`--b`, `Content-Disposition: form-data; name="dir"`, "", into, `--b`, `Content-Disposition: form-data; name="file"; filename="x.md"`, "Content-Type: text/plain", "", "x", "--b--", ""].join("\r\n");
     const before = readdirSync(at(dir), { recursive: true }).sort();
     const holder = dirname(file);
-    for (const [method, url, body] of [
+    const asks: readonly (readonly [Method, string, object])[] = [
       ["PUT", "/files", { path: `${file}/x.md`, content: "x" }], ["POST", "/files", { path: `${file}/x.md`, kind: "file", content: "x" }], ["PUT", `/file/${file}/a/b.md`, { content: "x" }],
       ["POST", "/files", { path: file, kind: "directory" }], ["POST", "/files", { path: `${file}/a`, kind: "directory" }],
-      ["POST", "/move", { from: "notes/kept", to: file }], ["POST", "/move", { from: "notes/kept/x.md", to: `${file}/x.md` }], ["POST", "/move", { from: "notes/kept", to: file.toUpperCase().replace(/^LOCATIONS\/QUAY/, "locations/quay") }],
+      ["POST", "/move", { from: "notes/kept", to: file }], ["POST", "/move", { from: "notes/kept/x.md", to: `${file}/x.md` }], ["POST", "/move", { from: "notes/kept", to: join(holder, basename(file).toUpperCase()) }],
       ...(holder === "." ? [] : [["POST", "/move", { from: "notes/holds", to: holder }] as const]),
-    ] as const) {
+    ];
+    for (const [method, url, body] of asks) {
       const answer = await ask("agent", method, level + url, body);
       expect([answer.status, answer.body.error], `${method} ${url} ${JSON.stringify(body)}`).toEqual([403, "operator"]);
     }
@@ -259,7 +262,15 @@ describe("a record's name", () => {
       expect(sent.statusCode, sent.body).toBe(403);
     }
     expect(readdirSync(at(dir), { recursive: true }).sort()).toEqual(before);
-    // It is a person's to do, and to take away.
+    // Each is a person's to do, and to take away.
+    for (const [method, url, body] of asks) {
+      const answer = await ask("person", method, level + url, body);
+      expect(answer.status, `${method} ${url} ${JSON.stringify(body)} ${JSON.stringify(answer.body)}`).toBeLessThan(300);
+      rmSync(at(dir, "notes"), { recursive: true, force: true });
+      rmSync(at(dir, file.split("/")[0]!), { recursive: true, force: true });
+      rmSync(at(dir, "CAST.YAML"), { recursive: true, force: true });
+      kept();
+    }
     expect((await ask("person", "PUT", `${level}/files`, { path: `${file}/x.md`, content: "x" })).status).toBe(200);
     for (const url of [`/files?path=${file}&recursive=true`, `/files?path=${file}/x.md`]) expect((await ask("agent", "DELETE", level + url)).status, url).toBe(403);
   });
@@ -270,9 +281,12 @@ describe("a record's name", () => {
     symlinkSync(at("lessons/kept"), at("lessons/series"));
     const kept = `kept/physics/${FILE}`;
     put("lessons/notes/a/x.md", "x");
+    put(`lessons/kept/physics/${OWL}`, "x");
     for (const [method, url, body] of [
       ["PUT", "/files", { path: kept, content: "x" }], ["PUT", "/files", { path: "kept/physics/locations/new/location.yaml/x.md", content: "x" }], ["PUT", "/files", { path: "kept/other/cast.yaml/x.md", content: "x" }],
       ["POST", "/move", { from: "kept/physics/locations/quay", to: "notes/quay" }], ["POST", "/move", { from: kept, to: "notes/quay.yaml" }], ["POST", "/move", { from: "notes/a", to: "kept/physics/locations/new/location.yaml" }],
+      ["PUT", "/files", { path: `kept/physics/${OWL}`, content: "x" }], ["PUT", "/files", { path: "kept/physics/characters/new/character.yaml/x.md", content: "x" }], ["PUT", "/files", { path: `kept/other/${OWL}/x.md`, content: "x" }],
+      ["POST", "/move", { from: "kept/physics/characters/owl", to: "notes/owl" }], ["POST", "/move", { from: `kept/physics/${OWL}`, to: "notes/owl.yaml" }], ["POST", "/move", { from: "notes/a", to: "kept/physics/characters/new/character.yaml" }],
     ] as const) {
       const { status, body: answer } = await ask("agent", method, CHANNEL + url, body);
       expect([status, answer.error], JSON.stringify(body)).toEqual([403, "operator"]);
@@ -335,6 +349,78 @@ describe("the places a series sees", () => {
       expect((await listPlaces(root, level)).places.map(({ id, owner, read: one, hides, instead }) => [id, label(owner), one.state, label(hides), label(instead)])).toEqual(seen(await read(url)));
     }
     expect(ownerLabel(["lessons", "physics"])).toBe("lessons/physics");
+  });
+});
+
+describe("the 3D sets of a place", () => {
+  /** A set as the agent's tools keep one, in the place at `dir`. */
+  const set = (dir: string, name: string, doc: object = {}) => {
+    put(`${dir}/locations/quay/sets/${name}/set.json`, JSON.stringify({ version: 1, location: "quay", set: name, provider: "worldlabs-atlas", createdAt: "2026-12-31T10:00:00.000Z", size: "1280x720", pictures: [{ file: "locations/quay/a.png" }], views: {}, splats: {}, meshes: { draft: { file: "draft.glb", from: "draft", at: "2026-12-31T10:01:00.000Z" } }, askedBy: { channel: "lessons", series: "physics", episode: "tides" }, ...doc }));
+    put(`${dir}/locations/quay/sets/${name}/draft.glb`, "a mesh");
+  };
+  const note = (dir: string, name: string, doc: object = {}) => put(`${dir}/.place-jobs/quay/${name}.json`, JSON.stringify({ version: 1, step: "splat-draft", by: { channel: "lessons", series: "physics", episode: "waves" }, startedAt: "2026-12-31T10:05:00.000Z", operationId: "op_1", ...doc }));
+
+  it("are said with it: what each holds, who began it, and the job it has, whose own place each is", async () => {
+    await createPlace(root, OF, { id: "quay", name: "The quay" });
+    await createPlace(root, OF_SERIES, { id: "quay", name: "Its own" });
+    put("lessons/locations/quay/a.png", "a picture");
+    set("lessons", "a");
+    set("lessons", "b", { askedBy: undefined });
+    note("lessons", "a");
+    const [place] = (await read(CHANNEL)).places;
+    const by = { series: "physics", episode: "tides" };
+    expect(place!.sets.map(({ set: { name, path, state, pictures, meshes, pending }, askedBy, job }) => [name, path, state, pictures[0]?.there ?? null, meshes[0]!.file.bytes, pending, askedBy, job])).toEqual([
+      ["a", "locations/quay/sets/a", "there", true, 6, ["splat-draft"], by, { step: "splat-draft", askedBy: { series: "physics", episode: "waves" }, startedAt: "2026-12-31T10:05:00.000Z", heard: true }],
+      ["b", "locations/quay/sets/b", "there", true, 6, [], null, null],
+    ]);
+    expect(place!.problems).toEqual([]);
+    // The series sees its own place whole, which has none yet.
+    expect((await own(SERIES)).sets).toEqual([]);
+    set("lessons/series/physics", "c");
+    note("lessons/series/physics", "c", { operationId: null });
+    expect((await own(SERIES)).sets.map(({ set: one, job }) => [one.name, job?.heard])).toEqual([["c", false]]);
+    // As the answer to a change says it too.
+    expect((await write("PATCH", CHANNEL, { text: "Old.", expectedRevision: place!.revision! })).sets).toHaveLength(2);
+  });
+
+  it("are said from when the first job is noted, before there is a folder; and a job that is over is none", async () => {
+    await createPlace(root, OF, { id: "quay", name: "The quay" });
+    note("lessons", "a", { step: "pose", operationId: null, over: null });
+    put("lessons/.place-jobs/quay/a.request.json", "{}");
+    put("lessons/.place-jobs/quay/a.record.json", JSON.stringify({ version: 1 }));
+    expect((await own(CHANNEL)).sets.map(({ set: one, askedBy, job }) => [one.name, one.path, one.state, one.pending, askedBy, job])).toEqual([
+      ["a", "locations/quay/sets/a", "not-read", ["pose"], null, { step: "pose", askedBy: { series: "physics", episode: "waves" }, startedAt: "2026-12-31T10:05:00.000Z", heard: false }],
+    ]);
+    note("lessons", "a", { over: { spent: true } });
+    expect((await own(CHANNEL)).sets).toEqual([]);
+    set("lessons", "a");
+    expect((await own(CHANNEL)).sets.map(({ set: one, job }) => [one.state, one.pending, job])).toEqual([["there", [], null]]);
+  });
+
+  it("say what cannot be read of one, follow no link, and name no episode of another channel", async () => {
+    await createPlace(root, OF, { id: "quay", name: "The quay" });
+    set("lessons", "a", { askedBy: { channel: "elsewhere", series: "x", episode: "y" } });
+    put("lessons/.place-jobs/quay/a.json", "{");
+    put("away/set.json", JSON.stringify({ provider: "secret" }));
+    symlinkSync(at("away"), at("lessons/locations/quay/sets/b"));
+    put("lessons/locations/quay/sets/c/set.json", "[]");
+    const { sets } = await own(CHANNEL);
+    expect(sets.map(({ set: { name, state, provider, problems }, askedBy, job }) => [name, state, provider, askedBy, job, problems.map(({ code, path }) => [code, path])])).toEqual([
+      ["a", "there", "worldlabs-atlas", null, null, [["unreadable", ".place-jobs/quay/a.json"], ["missing", "locations/quay/a.png"]]],
+      ["b", "not-read", null, null, null, [["link", "locations/quay/sets/b"]]],
+      ["c", "there", null, null, null, [["invalid", "locations/quay/sets/c/set.json"]]],
+    ]);
+  });
+
+  it("have the notes of their jobs written by no route of files, and move with their level", async () => {
+    await createPlace(root, OF_SERIES, { id: "quay", name: "Its own" });
+    note("lessons/series/physics", "a");
+    for (const who of ["agent", "person"] as const) {
+      for (const [method, url, body] of [["PUT", `${SERIES}/files`, { path: ".place-jobs/quay/a.json", content: "{}" }], ["PUT", `${SERIES}/files`, { path: ".place-jobs/quay/new.json", content: "{}" }], ["DELETE", `${SERIES}/files?path=.place-jobs/quay/a.json`, undefined]] as const) {
+        const answer = await ask(who, method, url, body);
+        expect([answer.status, answer.body.error, answer.body.details.record], `${who} ${method} ${url}`).toEqual([403, "ENGINE_RECORD", "place-jobs"]);
+      }
+    }
   });
 });
 

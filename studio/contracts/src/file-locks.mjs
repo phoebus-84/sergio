@@ -394,6 +394,10 @@ const heldNames = new Set();
  * two runs not to make the same thing at once, and says nothing of what is at
  * the name when the work is put there.
  *
+ * `work` is handed what holds the name for longer and says whether it is held
+ * still: a process that was stopped for a while may have lost it, and asks
+ * before what is not to be done twice.
+ *
  * One whose process ended without letting go is held until its lease runs out.
  * With `freedWhenGone` it is free as soon as that process is surely gone: never
  * for a name something paid for is made under, where a second holder that was
@@ -413,7 +417,7 @@ export async function withNameHeld(root, name, work, taken, { freedWhenGone = fa
     const renewing = setInterval(() => void renewLock(lock).catch(() => undefined), LOCK_TTL_MS / 3);
     renewing.unref();
     try {
-      return await work();
+      return await work(() => renewLock(lock));
     } finally {
       clearInterval(renewing);
       await releaseLock(lock);

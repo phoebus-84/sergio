@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   deriveBudget, envelopeFromSettings, resolveBudgetEnvelope, readLegacySpend, readBudget,
-  reserveSpend, settleSpend, releaseSpend, withSpend, SpendRefused, toMicros, formatMoney, newReserveId,
+  reserveSpend, reservationIn, settleSpend, releaseSpend, withSpend, SpendRefused, toMicros, formatMoney, newReserveId,
   RENTED_MACHINE_CAPABILITY, LIBRARY_LEDGER_REF, libraryLedgerDir, resolveLibraryBudget,
 } from "../src/budget.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal } from "../src/journal.mjs";
@@ -153,6 +153,17 @@ describe("on disk", () => {
     assert.equal(event.type, "spend-reserved");
     assert.equal(event.data.reserveId, result.reserveId);
     assert.equal(event.data.purpose, "image s1");
+  });
+
+  it("says of a reservation whether it stands and what for, and nothing of one that is not on it", async () => {
+    const [open, settled, released] = [await reserve(1, { purpose: "a set" }), await reserve(1, { purpose: "b" }), await reserve(1)];
+    await settleSpend(dir, { episode: REF, reserveId: settled.reserveId, cost: USD(1), basis: "estimate" });
+    await releaseSpend(dir, { episode: REF, reserveId: released.reserveId, reason: "refused" });
+    assert.deepEqual(await Promise.all([open, settled, released].map(({ reserveId }) => reservationIn(dir, reserveId))), [{ state: "open", purpose: "a set" }, { state: "settled", purpose: "b" }, { state: "released", purpose: null }]);
+    assert.equal(await reservationIn(dir, "spend-none"), null);
+    assert.equal(await reservationIn(path.join(root, "nowhere"), open.reserveId), null);
+    await writeFile(path.join(dir, JOURNAL_RELATIVE_PATH), "{ not a line\n");
+    await assert.rejects(reservationIn(dir, open.reserveId, { root }), { code: "BUDGET_UNREADABLE" });
   });
 
   it("refuses a call that would pass the limit, naming the figures", async () => {

@@ -277,7 +277,7 @@ export function registerCharacterTools(pi: ExtensionAPI): void {
         if (changed) {
           manifest = await inCharacter(library, owner, id, () => updateCharacter(library, owner, id, {
             ...(patch as Parameters<typeof updateCharacter>[3]),
-            ...(voiceProfile !== undefined ? { voice: voiceProfile === null ? null : { profile: voiceProfile } } : {}),
+            ...(voiceProfile !== undefined ? { voiceProfile } : {}),
           }));
           done.push(patch.form ? `form "${patch.form.id}" set` : patch.removeForm ? `form "${patch.removeForm}" removed` : "record changed");
         }
