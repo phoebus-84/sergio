@@ -23,11 +23,14 @@ export const FILM_UNIT_ROUTES = Object.freeze({
   "POST /api/films/:film/scenes/:scene/shots": "ShotCreated",
   "GET /api/films/:film/units/:scene/:shot/manifest": "UnitManifestAnswer",
   "PUT /api/films/:film/units/:scene/:shot/manifest": "UnitManifestAnswer",
+  "GET /api/films/:film/units/:scene/:shot/control": "UnitControl",
+  "PUT /api/films/:film/units/:scene/:shot/control": "UnitControl",
 });
 
 /** The body a route takes, by its definition: a change of a manifest, with the state it was made on (#194). */
 export const FILM_UNIT_BODIES = Object.freeze({
   "PUT /api/films/:film/units/:scene/:shot/manifest": "UnitManifestChange",
+  "PUT /api/films/:film/units/:scene/:shot/control": "UnitControlChange",
 });
 
 /** The definitions that are a route's whole answer. */

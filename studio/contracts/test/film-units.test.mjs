@@ -9,15 +9,20 @@ const valid = read("../fixtures/film-units/valid.json");
 const invalid = read("../fixtures/film-units/invalid.json");
 const schema = read("../schemas/v1alpha1/film-units.schema.json");
 
-test("making a film, a scene and a shot, and a unit's manifest, each name the answer they give (#196, #193)", () => {
+test("making a film, a scene and a shot, a unit's manifest and its control, each name the answer they give (#196, #193)", () => {
   assert.deepEqual(FILM_UNIT_ROUTES, {
     "POST /api/films": "FilmCreated",
     "POST /api/films/:film/scenes": "SceneCreated",
     "POST /api/films/:film/scenes/:scene/shots": "ShotCreated",
     "GET /api/films/:film/units/:scene/:shot/manifest": "UnitManifestAnswer",
     "PUT /api/films/:film/units/:scene/:shot/manifest": "UnitManifestAnswer",
+    "GET /api/films/:film/units/:scene/:shot/control": "UnitControl",
+    "PUT /api/films/:film/units/:scene/:shot/control": "UnitControl",
   });
-  assert.deepEqual(FILM_UNIT_BODIES, { "PUT /api/films/:film/units/:scene/:shot/manifest": "UnitManifestChange" });
+  assert.deepEqual(FILM_UNIT_BODIES, {
+    "PUT /api/films/:film/units/:scene/:shot/manifest": "UnitManifestChange",
+    "PUT /api/films/:film/units/:scene/:shot/control": "UnitControlChange",
+  });
   for (const name of [...FILM_UNIT_ANSWERS, ...Object.values(FILM_UNIT_BODIES)]) assert.ok(FILM_UNIT_DEFINITIONS.includes(name));
   for (const name of FILM_UNIT_DEFINITIONS) assert.ok(schema.$defs[name], `${name} is a definition of the schema`);
 });

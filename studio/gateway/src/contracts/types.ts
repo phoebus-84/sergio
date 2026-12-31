@@ -49,6 +49,8 @@ export type {
   FilmCreated,
   SceneCreated,
   ShotCreated,
+  UnitControl,
+  UnitControlChange,
   UnitManifestAnswer,
   UnitManifestChange,
   FilmRefusal,

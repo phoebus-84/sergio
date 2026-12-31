@@ -17,7 +17,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { Document, parseDocument } from "yaml";
-import { DEFAULT_FILM_PIPELINES, defaultPipeline, pipelineOf } from "@studio/runtime";
+import { CONTROL_KEYS, DEFAULT_FILM_PIPELINES, controlOf, defaultPipeline, whyNotOfLevel, type ControlKey } from "@studio/runtime";
 import { libraryUrlPath } from "@studio/contracts/src/library-url.mjs";
 import { FILM_FORMATS, approachInForce, validateFilmFormat } from "@studio/contracts/src/film.mjs";
 import {
@@ -27,7 +27,7 @@ import {
   type CreateFilmInput, type CreateSceneInput, type CreateShotInput, type FilmTree, type SceneNode, type ShotNode, type UnitNode, type UnitRef,
 } from "@studio/film";
 import { EventBus, createEvent } from "../events/bus.js";
-import type { FilmCreated, FilmSummary, FilmTree as FilmTreeAnswer, SceneCreated, ShotCreated, UnitManifest, UnitManifestAnswer, UnitManifestChange } from "../contracts/types.js";
+import type { FilmCreated, FilmSummary, FilmTree as FilmTreeAnswer, SceneCreated, ShotCreated, UnitControl, UnitControlChange, UnitManifest, UnitManifestAnswer, UnitManifestChange } from "../contracts/types.js";
 import { validateFilmUnits } from "@studio/contracts/src/film-units.mjs";
 import { findStyle } from "@studio/style";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
@@ -265,37 +265,22 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
 
   // ── Who decides: the pipeline of a unit and of the levels under it ──────
 
-  /** The keys of a unit's pipeline.yaml that say how much a person is asked, by the level they govern. */
-  const CONTROL_KEYS = { film: ["pipeline", "scenes", "shots"], scene: ["pipeline", "shots"], shot: ["pipeline"] } as const;
-
-  const controlView = (ref: UnitRef) => {
-    const level = levelOf(ref);
-    const file = path.join(existingUnitDir(root, ref), "pipeline.yaml");
-    let declared: Record<string, unknown> = {};
-    try {
-      const doc = parseDocument(readFileSync(file, "utf-8")).toJS();
-      if (doc && typeof doc === "object" && !Array.isArray(doc)) declared = doc as Record<string, unknown>;
-    } catch { /* no declaration here */ }
-    let pipeline: string;
-    try {
-      pipeline = pipelineOf(root, ref);
-    } catch {
-      pipeline = defaultPipeline(root, ref);
-    }
+  const controlView = (ref: UnitRef): UnitControl => {
+    existingUnitDir(root, ref);
+    const { level, values, own, revision } = controlOf(root, ref);
     return {
-      unit: ref,
+      unit: { channel: ref.channel, series: ref.series, episode: ref.episode },
       level,
-      /** The pipeline this unit runs, wherever it is declared. */
-      pipeline,
-      /** What this unit's own pipeline.yaml says, for itself and for the levels under it. */
-      declared: Object.fromEntries(CONTROL_KEYS[level].map((key) => [key, typeof declared[key] === "string" ? declared[key] : null])),
-      /** What each level runs when nothing declares otherwise. */
-      defaults: DEFAULT_FILM_PIPELINES,
+      pipeline: values.pipeline!.pipeline ?? defaultPipeline(root, ref),
+      declared: Object.fromEntries(Object.entries(own).map(([key, said]) => [key, said.is === "named" ? said.name : null])) as UnitControl["declared"],
+      defaults: { ...DEFAULT_FILM_PIPELINES },
+      values: values as UnitControl["values"],
+      revision,
     };
   };
 
   app.get(`${UNIT}/control`, {
-    schema: { description: "The pipeline a unit runs and the ones it declares for the levels under it: how much of the film waits for a person.", tags: ["films"] } as any,
+    schema: { description: "Who decides in a unit and in the levels under it, as the pipelines they run: each value with the level that says it, and whether anything of it is under way. UnitControl in film-units.schema.json.", tags: ["films"] } as any,
   }, async (request, reply) => {
     try {
       return controlView(unitFrom(request));
@@ -305,37 +290,60 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
   });
 
   app.put(`${UNIT}/control`, {
-    schema: { description: "Declare the unit's pipeline and that of the levels under it: { pipeline?, scenes?, shots? }, null removing a declaration.", tags: ["films"] } as any,
+    schema: { description: "Declare the unit's pipeline and that of the levels under it: UnitControlChange in film-units.schema.json, { pipeline?, scenes?, shots?, expected? }, null removing a declaration. With `expected`, the `revision` last read, only when nothing moved since, else 409 revision-conflict with `details.control`. The agent's credential changes what is under way only to what asks a person as much, else 403 operator (ADR-0136). Answers UnitControl.", tags: ["films"] } as any,
   }, async (request, reply) => {
     try {
       const ref = unitFrom(request);
-      const level = levelOf(ref);
-      const body = (request.body ?? {}) as Record<string, unknown>;
       const file = path.join(existingUnitDir(root, ref), "pipeline.yaml");
-      let source = "";
-      try {
-        source = readFileSync(file, "utf-8");
-      } catch { /* written new */ }
-      // An empty or absent file has no mapping to set a key in: start one.
-      const document = source.trim() ? parseDocument(source) : new Document({});
-      const before = mappingOf(document.toJS());
-      for (const [key, value] of Object.entries(body)) {
-        if (!(CONTROL_KEYS[level] as readonly string[]).includes(key)) {
+      const level = levelOf(ref);
+      const body = request.body ?? {};
+      for (const key of Object.keys(mappingOf(body))) {
+        if (key !== "expected" && !(CONTROL_KEYS[level] as readonly string[]).includes(key)) {
           return refuse(reply, 400, "bad-input", `a ${level} declares ${CONTROL_KEYS[level].join(", ")}; not "${key}"`);
         }
-        if (value === null) document.delete(key);
-        else if (typeof value === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)) document.set(key, value);
-        else return refuse(reply, 400, "bad-input", `"${String(value)}" is not a pipeline id`);
       }
+      const problems = validateFilmUnits("UnitControlChange", body);
+      if (problems.length > 0) {
+        return refuse(reply, 400, "bad-input", `the change's body is not one it takes: ${problems.map((p) => `${p.path} ${p.message}`).join("; ")}`, { problems });
+      }
+      const { expected, ...values } = body as UnitControlChange;
+      const asked = Object.entries(values) as [ControlKey, string | null][];
       try {
         writePlaceSync(path.dirname(file), path.dirname(file), file);
       } catch (error) {
         if (!(error instanceof PathRefused)) throw error;
         return refuse(reply, 409, "outside", "pipeline.yaml is a symbolic link that leads out of the unit: it is not written through");
       }
-      await inOneGo(root, () => putFile(file, document.toString()));
-      const keys = changedKeys(before, mappingOf(document.toJS()));
-      if (keys.length > 0) await journalEdit(root, ref, { type: "manifest-changed", data: { document: "control", keys, origin: originOf(request) } }, request.log);
+      // Read, compared and written at once: what the change is made on is what is there.
+      const done = await inOneGo(root, (): { refused: [number, string, string, Record<string, unknown>?] } | { keys: string[] } => {
+        const now = controlView(ref);
+        const { own } = controlOf(root, ref);
+        if (expected !== undefined && expected !== now.revision) return { refused: [409, "revision-conflict", "who decides here changed since it was read: look at it again, and repeat the change on it. Nothing was written", { control: now }] };
+        for (const [key, value] of asked) {
+          const said = own[key]!;
+          if (said.is === "unread") return { refused: [409, "unreadable", `${path.relative(root, file).split(path.sep).join("/")} ${said.why}: it is not written over. Mend it, or take it away, first. Nothing was written`] };
+          if (said.is === "inline") return { refused: [409, "inline", `"${key}" is a pipeline defined in the text of ${path.relative(root, file).split(path.sep).join("/")}: it is not replaced here. Move it to a file in pipelines/ and name it by its id, or change the file. Nothing was written`] };
+          // What it says already is not judged again: it is there, whatever it is.
+          const why = value === null || (said.is === "named" && said.name === value) ? null : whyNotOfLevel(root, ref, key, value);
+          if (why !== null) return { refused: [422, "no-pipeline", `${why}. Nothing was written`] };
+        }
+        let source = "";
+        try {
+          source = readFileSync(file, "utf-8");
+        } catch { /* written new */ }
+        // An empty or absent file has no mapping to set a key in: start one.
+        const document = source.trim() ? parseDocument(source) : new Document({});
+        const before = mappingOf(document.toJS());
+        for (const [key, value] of asked) {
+          if (value === null) document.delete(key);
+          else document.set(key, value);
+        }
+        const keys = changedKeys(before, mappingOf(document.toJS()));
+        if (keys.length > 0) putFile(file, document.toString());
+        return { keys };
+      });
+      if ("refused" in done) return refuse(reply, ...done.refused);
+      if (done.keys.length > 0) await journalEdit(root, ref, { type: "manifest-changed", data: { document: "control", keys: done.keys, origin: originOf(request) } }, request.log);
       publish("unit.control-changed", ref, {});
       return controlView(ref);
     } catch (error) {
