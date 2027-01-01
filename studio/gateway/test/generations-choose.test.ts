@@ -6,7 +6,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -219,6 +219,37 @@ describe.each(BOTH)("of %s", (_what, ref) => {
     expect((await agents.call("pva_choose_generation", ref, { asset: ASSET, run: first.id, result: 2 })).isError).toBe(true);
     expect((await agents.call("pva_choose_generation", ref, { asset: ASSET, run: first.id, expectedRevision: "0123456789abcdef" })).isError).toBe(true);
     expect(state(ref)).toEqual(is);
+  });
+
+  it("what the agent chooses changes the asset and its record, and nothing that says who decides or what the unit is; a person's choice is the step whole", async () => {
+    const own = ref === SHOT ? "shot.yaml" : "episode.yaml";
+    const said = ref === SHOT ? readFileSync(at(ref, own), "utf-8") : "title: One\n";
+    const PAPERS = [own, "pipeline.yaml"];
+    const put = async (who: Record<string, string>, step: string, files: Record<string, string>) => {
+      for (const [path, content] of Object.entries(files)) {
+        const res = await gateway.app.inject({ method: "PUT", url: `${unit(ref)}/files`, headers: { ...who, "x-correlation-id": step }, payload: { path, content } });
+        expect(res.statusCode, res.body).toBe(200);
+      }
+    };
+    const [MINE, THEIRS] = ["run_01KCAW2Q0000000000000001G1", "run_01KCAW2Q0000000000000002G1"];
+    try {
+      await put(token, MINE, { [PICTURE]: "one", [own]: `${said}# one\n`, "pipeline.yaml": "# one\n" });
+      writeFileSync(at(ref, JOURNAL_RELATIVE_PATH), `${JSON.stringify({ type: "stage-claimed", stage: "words", data: {} })}\n`, { flag: "a" });
+      await put(operator, THEIRS, { [PICTURE]: "two", [own]: `${said}# two\n`, "pipeline.yaml": ref === SHOT ? "pipeline: film-shot-directed\n" : "pipeline: animated-explainer\n" });
+      writeFileSync(at(ref, `${ASSET}.png`), "another");
+      const papers = state(ref, PAPERS);
+      const answer = await agents.call("pva_choose_generation", ref, { asset: ASSET, run: MINE });
+      expect(answer.isError, answer.content[0]!.text).toBe(false);
+      expect(state(ref, [PICTURE, `${ASSET}.png`])).toEqual([revisionOf("one"), null]);
+      expect(state(ref, PAPERS)).toEqual(papers);
+      // A person's puts back all that the step wrote.
+      await put(operator, "run_01KCAW2Q0000000000000003G1", { [PICTURE]: "three" });
+      expect((await choose(ref, { asset: ASSET, run: MINE, expectedRevision: revisionOf("three") })).status).toBe(200);
+      expect(state(ref, [PICTURE, ...PAPERS])).toEqual(["one", `${said}# one\n`, "# one\n"].map((text) => revisionOf(text)));
+    } finally {
+      for (const name of PAPERS) rmSync(at(ref, name), { force: true });
+      if (ref === SHOT) writeFileSync(at(ref, own), said);
+    }
   });
 
   it("a run is undone as one step, whoever ran it: the picture, its record and its prompt", async () => {
@@ -673,6 +704,43 @@ describe.each(BOTH)("of %s", (_what, ref) => {
     expect([part.statusCode, part.headers["content-range"], part.rawPayload]).toEqual([206, `bytes ${bytes.length - 5}-${bytes.length - 1}/${bytes.length}`, bytes.subarray(-5)]);
     expect([(await ask(url, { ...operator, range: `bytes=${bytes.length}-` })).statusCode, (await ask(url, operator)).rawPayload]).toEqual([416, bytes]);
   });
+});
+
+it("an asset that is named as a file of a unit below, or as a pipeline's, takes none of them away when it is chosen", async () => {
+  const [SCENE, FILM] = [{ channel: "tide", series: "010-shore", episode: "_" }, { channel: "tide", series: "_", episode: "_" }];
+  const film = (path: string) => join(library, "tide", path);
+  const scene = "scenes/010-shore";
+  const was = new Map([`${scene}/shots/010-sky/shot.yaml`, `${scene}/scene.yaml`].map((file) => [file, readFileSync(film(file), "utf-8")]));
+  const mine = "pipeline:\n  id: mine\n  version: \"1.0.0\"\n  stages:\n    - { id: words, name: Words, type: editorial, outputs: [{ contract: words.md, version: \"1.0.0\" }], gates: { autopilot: true, review: human, retry_on_failure: 0 }, depends_on: [] }\n";
+  mkdirSync(film(`${scene}/shots/010-sky/journal`), { recursive: true });
+  writeFileSync(film(`${scene}/shots/010-sky/journal/events.jsonl`), `${JSON.stringify({ type: "stage-claimed", stage: "media", data: {} })}\n`);
+  for (const at of ["shots/_sky", "drafts/sky"]) cpSync(film(`${scene}/shots/010-sky`), film(`${scene}/${at}`), { recursive: true });
+  mkdirSync(film("pipelines"), { recursive: true });
+  writeFileSync(film("pipelines/mine.yaml"), mine);
+  writeFileSync(film(`${scene}/shots/010-sky/pipeline.yaml`), "pipeline: mine\n");
+  try {
+    const CHOSEN: [Ref, string, string, string][] = [
+      ...["shots/010-sky", "shots/_sky", "drafts/sky"].map((at): [Ref, string, string, string] => [SCENE, scene, `${at}/shot`, `${at}/shot.yaml`]),
+      [SCENE, scene, "shots/010-sky/pipeline", "shots/010-sky/pipeline.yaml"], [FILM, "", `${scene}/scene`, `${scene}/scene.yaml`], [FILM, "", "pipelines/mine", "pipelines/mine.yaml"],
+    ];
+    for (const [i, [ref, base, asset, file]] of CHOSEN.entries()) {
+      const run = `run_01KCAW2Q00000000000000${10 + i}G1`;
+      const said = readFileSync(film(join(base, file)), "utf-8");
+      const url = base === "" ? "/api/channels/tide/files" : "/api/channels/tide/series/010-shore/files";
+      const made = async (content: string, step: string) => gateway.app.inject({ method: "PUT", url, headers: { ...token, "x-correlation-id": step }, payload: { path: `${asset}.bin`, content } });
+      expect((await made("one", run)).statusCode).toBe(200);
+      expect((await made("two", `run_01KCAW2Q00000000000000${30 + i}G1`)).statusCode).toBe(200);
+      // What was made is chosen all the same.
+      const answer = await agents.call("pva_choose_generation", ref, { asset, run });
+      expect(answer.isError, `${asset}: ${answer.content[0]!.text}`).toBe(false);
+      expect(readFileSync(film(join(base, `${asset}.bin`)), "utf-8")).toBe("one");
+      expect.soft(existsSync(film(join(base, file))) && readFileSync(film(join(base, file)), "utf-8"), file).toBe(said);
+      rmSync(film(join(base, `${asset}.bin`)));
+    }
+  } finally {
+    for (const [file, text] of was) writeFileSync(film(file), text);
+    for (const gone of ["pipelines", "journal", `${scene}/journal`, `${scene}/shots/_sky`, `${scene}/drafts`, `${scene}/shots/010-sky/pipeline.yaml`, `${scene}/shots/010-sky/journal`]) rmSync(film(gone), { recursive: true, force: true });
+  }
 });
 
 describe("what is asked", () => {

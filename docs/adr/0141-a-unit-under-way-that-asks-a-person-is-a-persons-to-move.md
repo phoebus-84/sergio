@@ -34,6 +34,12 @@ one. A person does.** Anything of the kind is refused to it, `403 operator`, wit
 - **One question** for the file routes, the history and the agent's tools, in
   `studio/contracts/src/who-decides.mjs`, answered by the judge of ADR-0136.
 
+- **A step that changes several files together asks for all of them at once**, for a tool as for a route: what each would hold, and
+  each that goes, by this rule and by those of who decides and of a layout sheet.
+- **A result that is chosen for an asset** changes the asset's files and its record. It never takes away a file that says who
+  decides, what a unit is or what holds it, whatever that file is called; and the agent's choice writes none of them, also where the
+  step that made the result did.
+
 What is in such a unit is the agent's as before: its files and folders are written, moved and deleted. Nothing is kept of an
 address: where a person moved a unit, or took it away, what is made there next is the agent's to make, and the unit is held where it is.
 

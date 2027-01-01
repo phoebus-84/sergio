@@ -11,10 +11,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import Fastify from "fastify";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
-import { deleteFile, moveFile } from "@studio/contracts/src/file-history.mjs";
+import { changeTogether, deleteFile, moveFile } from "@studio/contracts/src/file-history.mjs";
 import { moveFolder, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
+import { changeOutputs } from "@studio/contracts/src/unit-outputs.mjs";
 import { validateLevelFiles } from "@studio/contracts/src/level-files.mjs";
 import { JournalReader } from "../src/journal/reader.js";
 import { registerErrorHandler } from "../src/errors/middleware.js";
@@ -261,6 +262,29 @@ describe.each(PROJECTS)("in $project", (its) => {
       await refused(what, body);
       expect((await route("operator", what, body)).statusCode, what).toBe(404);
     }
+  });
+
+  it("a step that changes several files together asks for all of them at once, and none is changed", async () => {
+    const LAX = manifest("nobody", "autopilot: true, review: none");
+    const DECLARES = `${ONE}/pipeline.yaml`;
+    const t = await library(its, { files: { [`${ONE}/a.png`]: "x", [DECLARES]: "pipeline: asks\n", "../pipelines/nobody.yaml": LAX } });
+    const history = { root: t.root, levelDir: t.at(""), unit: null, writer: "pi", origin: "agent" as const };
+    const read = (path: string) => (existsSync(t.at(path)) ? readFileSync(t.at(path), "utf-8") : null);
+    const other = { path: `${ONE}/a.png`, put: { content: Buffer.from("y") } };
+    const STEPS: [string, { path: string; put: { content: Buffer } | null }[], RegExp][] = [
+      ["who decides", [other, { path: DECLARES, put: { content: Buffer.from("pipeline: nobody\n") } }], /would change who decides/],
+      ["its record", [other, { path: `${ONE}/${record}`, put: null }], /is the record of/],
+    ];
+    for (const [what, changes, says] of STEPS) {
+      const was = changes.map(({ path }) => read(path));
+      await expect(changeTogether(history, changes), what).rejects.toMatchObject({ code: "operator", message: expect.stringMatching(says) });
+      await expect(changeOutputs(t.at(ONE), changes.map(({ path, put }) => ({ path: relative(ONE, path), put })), { root: t.root, origin: "agent", writer: "pi" }, "result"), `${what}, as outputs`).rejects.toThrow(says);
+      expect(changes.map(({ path }) => read(path)), what).toEqual(was);
+      expect((await changeTogether({ ...history, origin: "human" }, changes)).outcome, `${what}, by a person`).toBe("changed");
+      for (const [i, { path }] of changes.entries()) t.put(path, was[i]!);
+    }
+    // What asks as much goes through, with the rest.
+    expect((await changeTogether(history, [other, { path: DECLARES, put: { content: Buffer.from("pipeline: asks\nmodels: {}\n") } }])).outcome).toBe("changed");
   });
 
   it("the history and the agent's tools say the same", async () => {
