@@ -104,7 +104,7 @@ it.each(EACH)("%s whose journal is %s is held as one under way, by whichever cha
 it.each(UNITS.flatMap(([unit, folder, url]) => ([
   ...KINDS, ["a folder", (file) => mkdirSync(file)], ["longer than is read, with no answer", (file) => { writeFileSync(file, '{"type":"file-changed"}\n'); truncateSync(file, 65 * 1024 * 1024); }],
   ["of the same unit", (file) => writeFileSync(file, readFileSync(join(dirname(file), "../../_one/journal/events.jsonl")))],
-] as [string, (file: string) => void][]).map(([kind, make]) => [unit, kind, folder, url, make] as const)))("%s is held to each unit set aside beside it, also where the journal of one is %s", async (_unit, _kind, folder, url, make) => {
+] as [string, (file: string) => void][]).map(([kind, make]) => [unit, kind, folder, url, make] as const)))("%s is held to each unit set aside beside it, also where the journal of one is %s", async (_unit, kind, folder, url, make) => {
   const beside = dirname(folder);
   const [project, , series, , episode] = folder.split("/");
   library();
@@ -116,9 +116,20 @@ it.each(UNITS.flatMap(([unit, folder, url]) => ([
     writeFileSync(at(unit, "pipeline.yaml"), "pipeline: less\n");
   }
   instead(make, `${beside}/_a/journal/events.jsonl`);
-  const move = (who: Who) => answered(who, "POST", `${url.split("/series/")[0]}/move`, { from: "drafts/one", to: folder.slice(project!.length + 1) });
-  expect(await move("agent")).toMatchObject({ status: 403, alive: true, body: { error: "operator", message: expect.stringMatching(/where work is under way/) } });
-  expect(existsSync(at(folder))).toBe(false);
+  // Brought there, and given its name beside it: in the words that say which unit holds the name.
+  const beside2 = `${beside}/two`.slice(project!.length + 1);
+  mkdirSync(at(project!, beside2), { recursive: true });
+  writeFileSync(at(project!, beside2, "pipeline.yaml"), "pipeline: less\n");
+  for (const from of ["drafts/one", beside2]) {
+    const refused = await answered("agent", "POST", `${url.split("/series/")[0]}/move`, { from, to: folder.slice(project!.length + 1) });
+    expect(refused).toMatchObject({ status: 403, alive: true, body: { error: "operator", message: expect.stringContaining(`would change who decides in ${project}/${series}/one, the name that ${project}/${series}/_one, set aside, had, where work is under way: it runs "asks", and "less" asks nobody to review "words"`) } });
+    expect(existsSync(at(folder))).toBe(false);
+  }
+  // Where only the other is stricter, it is that one that is named.
+  writeFileSync(at(beside, "_one/pipeline.yaml"), "pipeline: less\n");
+  writeFileSync(at(beside, "_a/pipeline.yaml"), "pipeline: asks\n");
+  const { body } = await answered("agent", "POST", `${url.split("/series/")[0]}/move`, { from: "drafts/one", to: folder.slice(project!.length + 1) });
+  expect(body.message).toContain(`${project}/${series}/one, the name that ${project}/${series}/_a, set aside, ${kind === "of the same unit" ? "had, where" : "may have had, since its journal cannot be read; "}`);
 }, 60_000);
 
 it.each(KINDS)("the control is read by both where the shot's journal is %s, and says that work may be under way", async (_kind, make) => {

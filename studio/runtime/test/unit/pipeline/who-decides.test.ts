@@ -5,7 +5,7 @@ import { closeSync, mkdirSync, mkdtempSync, openSync, realpathSync, renameSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { controlOf, isUnderWay, whoIsAskedLess, whyNotNamed, whyNotOfLevel } from "../../../src/pipeline/who-decides.js";
+import { controlOf, isUnderWay, sheetApprovalIn, whoIsAskedLess, whyNotNamed, whyNotOfLevel } from "../../../src/pipeline/who-decides.js";
 
 const BUILTIN = fileURLToPath(new URL("../../../../pipelines/pipelines", import.meta.url));
 const roots: string[] = [];
@@ -301,6 +301,38 @@ describe("a folder or a link moved, or taken away", () => {
     expect(judged({ "a-film/elsewhere/any.txt": "shots: film-shot-auto\n" })).not.toBeNull();
     expect(moved("a-film/pipeline.yaml", null)).not.toBeNull();
     expect(moved("a-film/elsewhere", "a-film/other")).not.toBeNull();
+  });
+});
+
+describe("who reviews an episode's layout sheet", () => {
+  const EPISODE = "a-channel/series/one/episodes/010-a";
+  const [AUTO, REVIEW] = ["sheet: { approval: auto }\n", "sheet: { approval: review }\n"];
+  const channel = (says: Record<string, string>) => library({ [`${EPISODE}/journal/events.jsonl`]: DONE, ...says });
+  const less = { unit: "a-channel/one/010-a", why: expect.stringContaining("a person reviews its layout sheet") };
+
+  it("what its settings would say, and is not known, is the least a person is asked", () => {
+    for (const file of ["a-channel/settings.yaml", "a-channel/series/one/settings.yaml"]) {
+      expect(channel({}).judged({ [file]: undefined }), file).toMatchObject(less);
+      expect(channel({ [file]: AUTO }).judged({ [file]: undefined }), file).toBeNull();
+    }
+    // One nearer speaks for it.
+    expect(channel({ "a-channel/series/one/settings.yaml": REVIEW }).judged({ "a-channel/settings.yaml": undefined })).toBeNull();
+  });
+
+  it.each([["all.yaml/", "all.yaml"], ["all.yaml/.", "all.yaml"], ["f/../all.yaml", "f"], ["all.yaml/x", "all.yaml"], ["f/./../all.yaml", "f"]])("settings through a file as if it were a folder cannot be read, and are not none: %s", (to, through) => {
+    const { root, moved, judged } = channel({ "a-channel/settings.yaml": AUTO, "a-channel/kept/all.yaml": AUTO, "a-channel/kept/f": "x" });
+    symlinkSync(`../../kept/${to}`, join(root, "a-channel/series/one/settings.yaml"));
+    expect(sheetApprovalIn(root, { channel: "a-channel", series: "one" })).toMatchObject({ approval: "review", state: "unreadable" });
+    expect(moved(`a-channel/kept/${through}`, null)).toMatchObject(less);
+    expect(judged({ "a-channel/kept/all.yaml": AUTO })).toBeNull();
+  });
+
+  it("a link to nothing, by whatever way, is none", () => {
+    for (const to of ["none.yaml", "none/", "none/../f/x", "none/../all.yaml"]) {
+      const { root } = channel({ "a-channel/settings.yaml": AUTO, "a-channel/kept/all.yaml": REVIEW, "a-channel/kept/f": "x" });
+      symlinkSync(`../../kept/${to}`, join(root, "a-channel/series/one/settings.yaml"));
+      expect(sheetApprovalIn(root, { channel: "a-channel", series: "one" }), to).toMatchObject({ approval: "auto", from: "channel" });
+    }
   });
 });
 

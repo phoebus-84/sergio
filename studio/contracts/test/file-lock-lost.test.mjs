@@ -216,16 +216,17 @@ test("of several files, a lock lost between two says which were written", async 
   assert.deepEqual((await at.lines()).map((line) => line.path).sort(), ["a.md", "b.md"]);
 });
 
-test("a writer whose renewals stall stops when its lease runs out by its own clock, whoever has the lock", async (t) => {
+// A file that says who decides is given its name in the turn in which the library is told of it: the lock is asked before that too.
+for (const name of ["a.md", "pipeline.yaml"]) test(`a writer whose renewals stall stops when its lease runs out by its own clock, whoever has the lock: ${name}`, async (t) => {
   const at = await library(t);
-  await writeFile(path.join(at.dir, "a.md"), "first");
+  await writeFile(path.join(at.dir, name), "first");
   // The lock is opened to be renewed, and that never comes back in time; the
   // copy takes two leases. Nobody else wants the file.
-  const stalled = other(t, at, WRITE, { clock: "{ ttlMs: 400 }", wrap: `
+  const stalled = other(t, at, WRITE.replace("a.md", name), { clock: "{ ttlMs: 400 }", wrap: `
     fsp.open = async (...args) => { await ms(1_600); return real.open(...args); };
     ${onceKept("await ms(800);")}` });
-  assert.deepEqual(await stalled.result(), { outcome: "busy", path: "a.md" });
-  assert.equal(await at.text("a.md"), "first");
+  assert.deepEqual(await stalled.result(), { outcome: "busy", path: name });
+  assert.equal(await at.text(name), "first");
   assert.deepEqual(await at.lines(), []);
 });
 

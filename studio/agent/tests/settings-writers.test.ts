@@ -30,6 +30,7 @@ const NAMES: Record<string, string> = {
   "studio/contracts/src/guarded-names.mjs": "says whose it is",
   "studio/contracts/src/guarded-write.mjs": "tells one that says nothing",
   "studio/contracts/src/sheet-reviews.mjs": "reads who approves a sheet",
+  "studio/contracts/src/who-decides.mjs": "says whether a change is of who decides",
   "studio/episode/src/render-provenance.ts": "tells of agent.mode, in a refusal",
   "studio/episode/src/sheet-review.ts": "tells of sheet.approval, in a refusal",
   "studio/film/src/authoring.ts": "makes a film's, of comments alone (below)",

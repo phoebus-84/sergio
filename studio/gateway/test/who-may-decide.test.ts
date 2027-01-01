@@ -10,7 +10,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import Fastify from "fastify";
 import multipart from "@fastify/multipart";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createFilm, createScene, createShot } from "@studio/film";
@@ -182,6 +182,19 @@ describe("a unit under way taken where none is read", () => {
     expect((await t.ask("agent", "PUT", `${FILM}/files`, { path: "kept/a/pipeline.yaml", content: AUTO })).statusCode).toBe(403);
     expect((await move("agent", "kept/a", UNIT)).statusCode).toBe(403);
     expect((await move("operator", "kept/a", UNIT)).statusCode).toBe(200);
+  });
+});
+
+describe("a shot under way that is set aside, and declares its pipeline through a link", () => {
+  it.each([["before the gateway looks", 0], ["once it has looked for a while", 6]])("is held by what reads the file, the link made %s", async (_when, writes) => {
+    const t = await tide({ "kept/one.txt": "pipeline: film-shot-directed\n" });
+    renameSync(t.at(UNIT), t.at("scenes/010-shore/shots/_sky"));
+    for (let i = 0; i < writes; i += 1) expect((await t.ask("agent", "PUT", `${FILM}/files`, { path: "notes/a.md", content: `${i}` })).statusCode).toBe(200);
+    symlinkSync("../../../../kept/one.txt", t.at("scenes/010-shore/shots/_sky/pipeline.yaml"));
+    const put = (by: By) => t.ask(by, "PUT", `${FILM}/files`, { path: "kept/one.txt", content: AUTO });
+    const refused = await put("agent");
+    expect(refused.statusCode, refused.body).toBe(403);
+    expect((await put("operator")).statusCode).toBe(200);
   });
 });
 

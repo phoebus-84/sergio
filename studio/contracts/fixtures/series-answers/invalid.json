@@ -305,5 +305,43 @@
         "value": "cellar"
       }
     ]
+  },
+  {
+    "name": "who reviews a sheet is a person or the agent's reading, and nothing else",
+    "definition": "SheetApprovalChange",
+    "base": 0,
+    "code": "enum",
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/approval",
+        "value": "none"
+      }
+    ]
+  },
+  {
+    "name": "a change of who reviews a sheet says what it changes it to",
+    "definition": "SheetApprovalChange",
+    "base": 1,
+    "code": "required",
+    "patch": [
+      {
+        "op": "remove",
+        "path": "/approval"
+      }
+    ]
+  },
+  {
+    "name": "how much is under way is not said",
+    "definition": "SheetApproval",
+    "base": 0,
+    "code": "additionalProperties",
+    "patch": [
+      {
+        "op": "add",
+        "path": "/underWay",
+        "value": 2
+      }
+    ]
   }
 ]

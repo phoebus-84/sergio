@@ -72,7 +72,7 @@ const TARGETS = [
 ];
 /** Of those, what is nobody's but the agent's in every library: a rule that refuses all holds nothing. */
 const FREELY = ["f/kept/shot/notes.md", "f/loose/other.json", "f/scenes/a/shots/new/notes.md", "c/series/s/film.yaml", "c/kept/episodes/new/notes.md", "c/mine/other.yaml", "c/loose/notes.md", "c/end/other.jsonl", "c/series/new/notes.md", "c/series/s/episodes/empty/notes.md",
-  "c/tpl/new/references/notes.md", "c/tpl/new/notes.md", "c/tpl/r.json", "c/all/new/notes.md", "c/all/settings.yaml", "g/takes/x/notes.md", "d/every/x/notes.md", "c/renders/two.mp4",
+  "c/tpl/new/references/notes.md", "c/tpl/new/notes.md", "c/tpl/r.json", "c/all/new/notes.md", "g/takes/x/notes.md", "d/every/x/notes.md", "c/renders/two.mp4",
   "c/eps/e/output/two.mp4", "c/eps/f/output/one.mp4", "d/alone/output/two.mp4", "c/kept/episodes/new/reviews/notes.md", "d/alone/reviews/a/t.json"];
 
 const at = (root, name) => join(root, ...name.split("/"));

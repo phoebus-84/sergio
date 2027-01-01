@@ -85,8 +85,8 @@ name, always; this rule turns on what the file would say and on whether work is 
 
 It is held as a film's shot is, by the same judge and at the same ways in: its own `pipeline.yaml`, its series'
 and its channel's, and the manifests they lead to. It has no control's route: its status says who accepts each
-stage (`acceptance`, ADR-0126), and a person changes the file. Who decides on its layout sheet is the settings' `sheet`, and that is where it will
-be held, in a step of its own.
+stage (`acceptance`, ADR-0126), and a person changes the file. Who decides on its layout sheet is the settings' `sheet`, held by
+[ADR-0140](0140-who-may-change-who-reviews-a-layout-sheet.md).
 
 ## Costs, and who loses something
 

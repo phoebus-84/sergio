@@ -12,7 +12,7 @@ export { InMemoryPipelineLoader } from "./fixture-loader.js";
 export { FileSystemPipelineLoader, createDefaultLoader, misplacedPipelines, misplacedPipelineWarnings, type MisplacedPipeline } from "./fs-loader.js";
 export { declaredPipeline, defaultPipeline, pipelineDeclaredIn, pipelineOf, PipelineDeclarationError, DEFAULT_EPISODE_PIPELINE, DEFAULT_FILM_PIPELINES } from "./declared.js";
 export type { DeclaredPipeline } from "./declared.js";
-export { CONTROL_KEYS, controlOf, isUnderWay, whoIsAskedLess, whyNotNamed, whyNotOfLevel } from "./who-decides.js";
+export { CONTROL_KEYS, controlOf, isUnderWay, agentMayReadSheet, sheetApprovalIn, SHEET_IS_A_PERSONS, whoIsAskedLess, whyNotNamed, whyNotOfLevel } from "./who-decides.js";
 export type { ControlKey, ControlReading, ControlValue, FilmLevel } from "./who-decides.js";
 export { askingStages, modelsDeclaredIn, modelsPassedOver, modelsSaidFor, unitFolders } from "./models.js";
 export type { AskingStage, ModelUnit } from "./models.js";
