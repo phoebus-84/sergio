@@ -126,10 +126,10 @@ for (const [shape, read] of Object.entries(WHOLE)) {
     else assert.equal(bytes, "first ten\n");
   });
 
-  test(`${shape}: a file that says it holds nothing, and goes on without end, is read as holding nothing`, { skip: process.platform !== "linux" }, async (t) => {
+  test(`${shape}: a file is read no further than it was when it was opened, whatever its length says`, { skip: process.platform !== "linux" }, async (t) => {
     const file = path.join(box(t), "a");
     symlinkSync("/proc/self/pagemap", file);
-    // In a process of its own, with an end: what reads on without one is stopped, and the test fails.
+    // In a process of its own, which is ended.
     const code = `import * as r from ${JSON.stringify(new URL("../src/regular-file.mjs", import.meta.url).href)};
       const at = ${JSON.stringify(file)}, by = { "at once": () => r.readRegularFileSync(at, { maxBytes: 64 }).length, "waited for": async () => (await r.readRegularFile(at, { maxBytes: 64 })).length,
         "a line at a time": () => Number(r.someLineSync(at, () => false, { maxBytes: 64 })), "by a copy": () => { r.copyRegularFileSync(at, at + "-copy"); return (await0(at + "-copy")); } };

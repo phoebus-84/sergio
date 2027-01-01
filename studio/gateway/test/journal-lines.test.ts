@@ -1,10 +1,10 @@
 // What one request may add to a unit's journal: a text that is asked for a line
 // is refused when it is longer than a journal keeps, by the name of its field, and
 // whatever a request holds, its lines stay short. A journal at its end says so, and
-// a person sets it aside.
+// stays where it is, with what was decided in it.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, readFileSync, readdirSync, statSync, truncateSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { GatewayApart, LEVELS, type Answer, type Who } from "./support/gateway-apart.js";
 
 const gateway = new GatewayApart();
@@ -71,29 +71,71 @@ it.each(Object.entries(REST))("%s, as long as a request takes one, adds no long 
   }
 });
 
-const FULL = 60 * 2 ** 20 + 1;
-it("a journal at its end: the unit says so and takes no claim, the agent does not move it, and a person sets it aside and goes on", async () => {
-  const line = `${JSON.stringify({ type: "file-changed", data: { pad: "x".repeat(1_000_000) } })}\n`;
+/** Lines that say nothing of the unit's stages, until its journal is over `bytes` long. */
+const grow = (bytes: number): void => {
   const at = gateway.at(SHOT.at, "journal/events.jsonl");
-  writeFileSync(at, line.repeat(Math.ceil(FULL / line.length)));
-  const claim = () => gateway.answered("a claim", gateway.ask("agent", post(`${SHOT.unit}/stages/plan/claim`, {})));
-  const refused = await claim();
-  expect(JSON.stringify(refused.body)).toMatch(/journal is as long as one may be \(64 MiB\): a person sets it aside/);
-  const move = post(`${SHOT.files}/move`, { from: "journal/events.jsonl", to: "journal/events-1.jsonl" });
-  expect((await gateway.answered("the agent's move", gateway.ask("agent", move))).status).toBe(403);
-  expect((await gateway.answered("a person's move", gateway.ask("person", move))).status).toBe(200);
-  expect(existsSync(gateway.at(SHOT.at, "journal/events-1.jsonl"))).toBe(true);
-  expect((await claim()).body).toMatchObject({ ok: true, outcome: { status: "claimed" } });
-  expect(readFileSync(at, "utf-8")).toContain("stage-leased");
+  const line = `${JSON.stringify({ type: "file-changed", data: { pad: "x".repeat(1_000_000) } })}\n`;
+  appendFileSync(at, line.repeat(Math.ceil((bytes - statSync(at).size) / line.length)));
+};
+const FULL = 60 * 2 ** 20 + 1, OVER = 64 * 2 ** 20 + 1;
+const AT = "journal/events.jsonl", PARENT = SHOT.parent!;
+/** Each way a route would move a journal, take it away, or write over it: by its unit, and by the level that holds it. */
+const DOORS: Record<string, (who: Who) => Promise<Answer>> = {
+  "moved": sent(`${SHOT.files}/move`, { from: AT, to: "old.jsonl" }),
+  "given another name": sent(`${SHOT.files}/move`, { from: AT, to: "journal/events-1.jsonl" }),
+  "moved by its film": sent(`${PARENT.url}/move`, { from: `${PARENT.path}/${AT}`, to: "old.jsonl" }),
+  "moved with its folder": sent(`${SHOT.files}/move`, { from: "journal", to: "old" }),
+  "deleted": (who) => gateway.ask(who, { method: "DELETE", url: `${SHOT.files}/files?path=${AT}` }),
+  "deleted by its film": (who) => gateway.ask(who, { method: "DELETE", url: `${PARENT.url}/files?path=${PARENT.path}/${AT}` }),
+  "deleted with its folder": (who) => gateway.ask(who, { method: "DELETE", url: `${SHOT.files}/files?path=journal&recursive=true` }),
+  "written": sent(`${SHOT.files}/files`, { path: AT, content: "" }, "PUT"),
+  "written by its address": sent(`${SHOT.files}/file/${AT}`, { content: "" }, "PUT"),
+  "made": sent(`${SHOT.files}/files`, { path: AT, content: "" }),
+  "uploaded": (who) => gateway.upload(who, `${SHOT.files}/upload`, "journal", "events.jsonl", ""),
+  "written over by a move": sent(`${SHOT.files}/move`, { from: "notes.md", to: AT }),
+  "put back from a version": sent(`${SHOT.files}/revisions/restore`, { path: AT, id: "2027-01-01T00-00-00-000Z__0000000000000000" }),
+};
+const staysAtEachDoor = async (): Promise<void> => {
+  const at = gateway.at(SHOT.at, AT), { ino, size } = statSync(at);
+  for (const [what, ask] of Object.entries(DOORS)) {
+    for (const who of ["agent", "person"] as const) {
+      const answer = await gateway.answered(what, ask(who));
+      expect([what, who, answer.status >= 400 && answer.status < 500], JSON.stringify(answer.body)).toEqual([what, who, true]);
+      const now = statSync(at);
+      expect([now.ino, now.size], `${what}, by the ${who}`).toEqual([ino, size]);
+    }
+  }
+};
+
+it.each([["full", FULL], ["longer than is read", OVER]])("a journal that is %s stays where it is at every door, and says so to who would claim", async (_long, bytes) => {
+  grow(bytes);
+  await staysAtEachDoor();
+  const { body } = await gateway.answered("a claim", gateway.ask("person", post(`${SHOT.unit}/stages/plan/claim`, {})));
+  expect(JSON.stringify(body)).toMatch(bytes === FULL ? /its journal is full: it is read up to 64 MiB.*The engine cannot set it aside yet/ : /could not be read: it is \d+ bytes, over the 67108864 that are read/);
 });
 
-it("a journal longer than is read is set aside by a person, and by a person alone", async () => {
-  const at = gateway.at(SHOT.at, "journal/events.jsonl");
-  writeFileSync(at, "{}\n");
-  truncateSync(at, 65 * 2 ** 20);
-  const move = post(`${SHOT.files}/move`, { from: "journal/events.jsonl", to: "old.jsonl" });
-  for (const [who, status] of [["agent", 403], ["person", 200]] as const) expect((await gateway.answered(who, gateway.ask(who, move))).status).toBe(status);
-  expect((await gateway.answered("its status", gateway.ask("person", { method: "GET", url: `${SHOT.unit}/status` }))).body.ok).toBe(true);
+/** A film's shots asked of a person at every stage, and what their plan stands at. */
+const ASKS = readFileSync(new URL("../../pipelines/pipelines/film-shot.yaml", import.meta.url), "utf-8").replace("id: film-shot", "id: film-shot-own").replaceAll("review: none", "review: human").replace("autopilot: false", "autopilot: true");
+it.each(["approved", "rejected", "waiting", "claimed"])("what was decided in a unit stays in its journal once that is full, and is work under way: a plan that is %s", async (stands) => {
+  gateway.put("tide/pipelines/own.yaml", ASKS);
+  gateway.put("tide/pipeline.yaml", "shots: film-shot-own\n");
+  const stages = async () => (await gateway.answered("the status", gateway.ask("agent", { method: "GET", url: `${SHOT.unit}/status` }))).body.data.stages as { stageId: string; state: string; reviewOf?: string }[];
+  const leaseId = await lease("agent");
+  if (stands !== "claimed") {
+    gateway.put(`${SHOT.at}/artifacts/shot-plan.md`, "# Plan\n");
+    await gateway.answered("a completion", gateway.ask("agent", post(`${SHOT.unit}/stages/plan/complete`, { leaseId, outputs: ["artifacts/shot-plan.md"] })));
+  }
+  if (stands === "approved" || stands === "rejected") {
+    const { reviewOf } = (await stages()).find(({ stageId }) => stageId === "plan")!;
+    const { body } = await gateway.answered("a decision", gateway.ask("person", post(`${SHOT.unit}/stages/plan/${stands === "approved" ? "approve" : "reject"}`, { note: "said", reviewOf })));
+    expect(body.outcome.status).toBe(stands);
+  }
+  const said = readFileSync(gateway.at(SHOT.at, AT), "utf-8");
+  grow(FULL);
+  await staysAtEachDoor();
+  expect(readFileSync(gateway.at(SHOT.at, AT), "utf-8").startsWith(said)).toBe(true);
+  const less = await gateway.answered("a change of who decides", gateway.ask("agent", post(`${LEVELS["a film"]!.files}/files`, { path: "pipeline.yaml", content: "shots: film-shot-auto\n" }, "PUT")));
+  expect([less.status, less.body.error]).toEqual([403, "operator"]);
 });
 
 it("a stage done with more files than a line holds is not recorded, says so, and its claim stays open", async () => {

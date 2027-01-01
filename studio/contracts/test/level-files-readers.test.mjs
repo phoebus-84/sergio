@@ -24,7 +24,6 @@ const APART = {
   "contracts/src/regular-file.mjs": ["the reader", "copyFileSync openSync"],
   "contracts/src/read-checked.mjs": ["the reader, of a path held to its level", "open openSync"],
   "contracts/src/disk.mjs": ["the gate: what it opens, it opens as the reader does", "createReadStream×2 open×2"],
-  "contracts/src/journal-aside.mjs": ["a journal that a person sets aside, by the gate, a line at a time and as long as it was", "createReadStream"],
   // What opens without waiting and looks at what it opened, with a rule of its own besides.
   "contracts/src/people.mjs": ["who decides: through no link", "openSync"],
   "runtime/src/channel-files.ts": ["a file of a channel that travels: through no link, and the folder it is in", "openSync×2 readFileSync"],

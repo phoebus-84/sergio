@@ -1,13 +1,13 @@
 // How long a line of a journal may be, what is kept free at the end of one, and
-// what of its money a unit goes on with once a person sets one aside (ADR-0139).
+// that one stays where it is, whoever asks and however long it is (ADR-0139).
 
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { readBudget, releaseSpend, reserveSpend, settleSpend } from "../src/budget.mjs";
-import { moveFile, deleteFile } from "../src/file-history.mjs";
+import { deleteFile, moveFile, writeFiles } from "../src/file-history.mjs";
 import { mostOf } from "../src/held-files.mjs";
 import { carryOlder } from "../src/older-spend.mjs";
 import { JOURNAL_ROOM, MOST_LINE, MOST_TEXT, appendJournalEvent, buildJournalEvent, journalFull, parseJournal, textTooLong } from "../src/journal.mjs";
@@ -70,8 +70,8 @@ test("a journal at its end takes the lines that close a reservation, and no othe
   const refused = await reserve(dir, episode, 10);
   assert.equal(refused.code, "BUDGET_UNRECORDED");
   fill(dir, episode, MOST - JOURNAL_ROOM + 500);
-  assert.match((await reserve(dir, episode, 10)).reason, /journal is as long as one may be \(64 MiB\).*a person sets it aside.*The call was not made/);
-  assert.match(await journalFull(dir), /a person sets it aside/);
+  assert.match((await reserve(dir, episode, 10)).reason, /its journal is full: it is read up to 64 MiB.*The engine cannot set it aside yet\. The call was not made/);
+  assert.match(await journalFull(dir), /is full/);
   assert.equal(await appendJournalEvent(dir, { type: "stage-failed", actor: "runtime", episode, data: { stageId: "a", leaseId: "l", attemptNumber: 1, error: "x" } }), null);
   // A provider that answers at length has its money recorded all the same.
   assert.deepEqual(await settleSpend(dir, { episode, reserveId: first.reserveId, cost: usd(310_000), basis: "provider", detail: { said: Array.from({ length: 150 }, () => "x".repeat(9_000)) } }), { ok: true });
@@ -81,58 +81,31 @@ test("a journal at its end takes the lines that close a reservation, and no othe
 });
 
 for (const [unit, [at, episode]] of Object.entries(UNITS)) {
-  for (const long of ["full", "longer than is read"]) {
-    test(`the journal of ${unit}, ${long}, is moved aside by a person, and its money is in the one that begins`, async (t) => {
+  for (const kept of ["a file", "a link to one"]) {
+    test(`the journal of ${unit}, ${kept}, stays where it is whoever asks and however long it is, with what was spent in it`, async (t) => {
       const root = library(t), dir = path.join(root, at);
-      mkdirSync(path.join(dir, "assets"), { recursive: true });
-      // What was spent before there was a ledger, taken in by the first reservation.
-      writeFileSync(path.join(dir, "assets", "manifest.json"), JSON.stringify({ assets: [{ attempts: [{ cost: { currency: "USD", micros: 50_000 } }] }] }));
-      const [paid, free, open] = [await reserve(dir, episode, 300_000), await reserve(dir, episode, 200_000), await reserve(dir, episode, 100_000, { purpose: "a picture" })];
-      await settleSpend(dir, { episode, reserveId: paid.reserveId, cost: usd(250_000), basis: "provider" });
-      await releaseSpend(dir, { episode, reserveId: free.reserveId, reason: "refused" });
-      fill(dir, episode, long === "full" ? MOST - JOURNAL_ROOM + 1 : MOST + 5_000_000);
-      const was = readFileSync(journal(dir));
-      const move = { from: JOURNAL, to: "journal/events-1.jsonl" };
-      const byAgent = await moveFile({ ...person(root, episode, dir), origin: "agent" }, move);
-      assert.equal(byAgent.outcome, "record");
-      assert.equal((await deleteFile(person(root, episode, dir), { path: JOURNAL })).outcome, "record");
-      assert.deepEqual(await moveFile(person(root, episode, dir), move), { outcome: "moved", path: JOURNAL, directory: false });
-      assert.ok(was.equals(readFileSync(path.join(dir, move.to))));
-      const now = await readBudget(dir, { envelope });
-      assert.deepEqual([now.spentMicros, now.reservedMicros, now.legacy, now.open.map(({ purpose }) => purpose)], [300_000, 100_000, { micros: 300_000, costed: 2, uncosted: 0 }, ["a picture"]]);
-      assert.equal((await reserve(dir, episode, 700_000)).code, "BUDGET_EXCEEDED");
-      assert.deepEqual(await settleSpend(dir, { episode, reserveId: open.reserveId, cost: usd(90_000), basis: "provider" }), { ok: true });
-      assert.equal((await readBudget(dir, { envelope })).committedMicros, 390_000);
-      assert.deepEqual(readdirSync(path.join(dir, "journal")).filter((name) => name.endsWith(".jsonl") || name.includes("tmp")).sort(), ["events-1.jsonl", "events.jsonl"]);
+      assert.ok((await reserve(dir, episode, 900_000)).ok);
+      if (kept !== "a file") {
+        writeFileSync(path.join(root, "kept.jsonl"), readFileSync(journal(dir)));
+        rmSync(journal(dir));
+        symlinkSync(path.join(root, "kept.jsonl"), journal(dir));
+      }
+      for (const size of [null, MOST - JOURNAL_ROOM + 1, MOST + 5_000_000]) {
+        if (size !== null) fill(dir, episode, size);
+        const was = statSync(journal(dir));
+        for (const origin of ["human", "agent"]) {
+          const history = { ...person(root, episode, dir), origin };
+          for (const to of ["journal/events-1.jsonl", "aside.jsonl"]) assert.equal((await moveFile(history, { from: JOURNAL, to })).outcome, "record");
+          assert.equal((await deleteFile(history, { path: JOURNAL })).outcome, "record");
+          assert.equal((await writeFiles(history, [{ path: JOURNAL, content: Buffer.from("") }])).outcome, "record");
+        }
+        const now = statSync(journal(dir));
+        assert.deepEqual([now.ino, now.size], [was.ino, was.size]);
+        assert.equal((await reserve(dir, episode, 900_000)).ok, false);
+      }
     });
   }
 }
-
-test("a journal that a link leads to is the journal: it is not taken from under what was spent in it, and is set aside once it is full", async (t) => {
-  const root = library(t), [at, episode] = UNITS["a shot"], dir = path.join(root, at);
-  assert.ok((await reserve(dir, episode, 900_000)).ok);
-  const kept = path.join(root, "kept.jsonl");
-  writeFileSync(kept, readFileSync(journal(dir)));
-  rmSync(journal(dir));
-  symlinkSync(kept, journal(dir));
-  const move = { from: JOURNAL, to: "aside.jsonl" };
-  for (const answer of [await moveFile(person(root, episode, dir), move), await deleteFile(person(root, episode, dir), { path: JOURNAL })]) assert.equal(answer.outcome, "record");
-  assert.equal((await reserve(dir, episode, 900_000)).code, "BUDGET_EXCEEDED");
-  fill(dir, episode, MOST + 10);
-  assert.equal((await moveFile(person(root, episode, dir), move)).outcome, "moved");
-  assert.equal((await readBudget(dir, { envelope })).committedMicros, 900_000);
-  assert.equal((await reserve(dir, episode, 900_000)).code, "BUDGET_EXCEEDED");
-});
-
-test("a line of money that cannot be read is counted as a cost that is not known", async (t) => {
-  const root = library(t), [at, episode] = UNITS["an episode"], dir = path.join(root, at);
-  const one = await reserve(dir, episode, 300_000);
-  await settleSpend(dir, { episode, reserveId: one.reserveId, cost: usd(250_000), basis: "provider" });
-  appendFileSync(journal(dir), '{"type":"spend-settled","data":{"reser\n');
-  fill(dir, episode, MOST + 10);
-  assert.equal((await moveFile(person(root, episode, dir), { from: JOURNAL, to: "aside.jsonl" })).outcome, "moved");
-  assert.deepEqual((await readBudget(dir, { envelope })).legacy, { micros: 250_000, costed: 1, uncosted: 1 });
-});
 
 test("what was spent before the ledger is not taken in where the journal or the manifest cannot be read, and it is said of the right one", async (t) => {
   for (const [make, file, says] of [

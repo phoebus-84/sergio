@@ -15,7 +15,7 @@ import { CONTAINERS, EPISODES_CONTAINER, FILM_MANIFEST, SELF, isLevelName, proje
 import { temporaryFor } from "./write-temporary.mjs";
 import { CUT_PIECES_DIR, engineRecordAt, engineRecordIn, foldName, guardedName } from "./engine-records.mjs";
 import { askForPerson } from "./doors.mjs";
-import { JOURNAL_RELATIVE_PATH, isJournalFull } from "./journal.mjs";
+import { JOURNAL_RELATIVE_PATH } from "./journal.mjs";
 import { namedBy, standing } from "./named-renders.mjs";
 import { cacheWaysIn, changedNames, guardedAt, guardedNames, isInCacheWay, isPersons, keptThroughLinks, madeAt, refuseWhileUnknown } from "./guarded-names.mjs";
 
@@ -260,8 +260,7 @@ async function treeUnder(dir) {
  * guarded names between the calls of one step, which is judged by one look.
  * `real`, where the caller has found the target to be, and writes: that place
  * is what is judged. `mends`: a person takes away or moves what is there, who
- * may do it to what stands in a journal's place and is no file, and may move a
- * journal that takes no more lines (journal-aside.mjs).
+ * may do it to what stands in a journal's place and is no file.
  */
 export async function recordTouched(levelDir, target, named, options = {}) {
   const hit = await recordIn(levelDir, target, named, options);
@@ -281,10 +280,6 @@ const JOURNAL_DIR = path.dirname(JOURNAL_RELATIVE_PATH);
  */
 const isNoJournal = (target) => engineRecordAt([path.basename(path.dirname(target)), path.basename(target)], true) === "journal"
   ? fs.stat(target).then((stat) => !stat.isFile(), () => fs.lstat(target).then(() => true, () => false)) : false;
-
-/** Whether what is at the place of a journal, links followed, is one that takes no more lines. */
-export const isFullJournal = (target) => engineRecordAt([path.basename(path.dirname(target)), path.basename(target)], true) === "journal"
-  ? fs.stat(target).then((stat) => stat.isFile() && isJournalFull(stat.size), () => false) : false;
 
 /** Whether a path of the library is the `journal/` of a level, or is in it: by its name, by where it really is, and, unless only the entry is asked of (a link that is taken away is the link), by where it leads. */
 async function isInLevelJournal(root, target, entryOnly) {
@@ -308,8 +303,7 @@ async function recordIn(levelDir, target, named, options) {
   // its own place, and nothing under it is taken.
   const isLink = options.tree ? await fs.lstat(target).then((stat) => stat.isSymbolicLink(), () => false) : false;
   const own = await recordAtPath(level, target, isLink, options.real);
-  const mended = own === "journal" && options.mends === true && options.tree === true
-    && (await isNoJournal(target) || (options.to !== undefined && await isFullJournal(target)));
+  const mended = own === "journal" && options.mends === true && options.tree === true && await isNoJournal(target);
   if (own && !mended) return { record: own, path: named };
   const to = options.to;
   if (to) {

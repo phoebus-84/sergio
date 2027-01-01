@@ -478,8 +478,7 @@ async function acquireBudgetLock(episodeDir, root, now) {
   }
 }
 
-/** Do `fn` while nobody else reserves or settles in the ledger of the unit at `episodeDir`. */
-export async function underBudgetLock(episodeDir, root, now, fn) {
+async function underBudgetLock(episodeDir, root, now, fn) {
   const lock = await acquireBudgetLock(episodeDir, root, now);
   try {
     return await fn();
@@ -496,7 +495,7 @@ const refuse = (code, reason, details) => ({ ok: false, code, reason, ...(detail
 const MOST_CLOSING = 32 * 1024;
 
 /** Another writer held the ledger for as long as this one waited. */
-export class LedgerBusy extends Error {}
+class LedgerBusy extends Error {}
 
 /** What stopped a write of the ledger, as its refusal: held by another, not to be read, or not to be written. Each fails closed. */
 function refusalOf(e, came) {

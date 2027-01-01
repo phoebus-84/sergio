@@ -48,7 +48,7 @@ import { createHash } from "node:crypto";
 import { JOURNAL_RELATIVE_PATH, appendJournalEvent, parseJournal } from "./journal.mjs";
 import { SELF, episodePath } from "./layout.mjs";
 import { appendLevelEvent, levelItself } from "./level-journal.mjs";
-import { entryLockIn, entryPathOf, inUnitJournal, isFullJournal, ownerOf, placeIn, realLevelOf, realPathOf, recordTouched } from "./file-place.mjs";
+import { entryLockIn, entryPathOf, inUnitJournal, ownerOf, placeIn, realLevelOf, realPathOf, recordTouched } from "./file-place.mjs";
 import { NotRegularFile } from "./disk.mjs";
 import { isSettings, isUntouchedBy } from "./guarded-names.mjs";
 import { DoorRefused, askForBudget, askForCut, askWhoDecides, askedFirst, refuseWhereGone } from "./doors.mjs";
@@ -64,8 +64,6 @@ import { damagedRevision, noLongerKept, recordCopy, recordRevision, removeHalfKe
 import { newStepId } from "./step-id.mjs";
 import { MOST_LEFT, bytesOwed, canBeFinished, clearSteps, dropStep, readSteps, statesOf, stepsLock, writeStep } from "./step-record.mjs";
 import { besideTurns } from "./turn-files.mjs";
-import { LedgerBusy, underBudgetLock } from "./budget.mjs";
-import { makeAnew } from "./journal-aside.mjs";
 import { isTemporaryOf, isWriteTemporary, removedFor, removingFor, temporaryFor, temporaryOf } from "./write-temporary.mjs";
 
 /** Whether the change is the agent's and nobody asked yet for a person's files: a route of files did, by what the settings would say. */
@@ -1574,39 +1572,6 @@ async function goesThroughFile(file) {
   return false;
 }
 
-/** Set aside a journal that takes no more lines: the unit begins another at once, with what this one says was spent. Nobody reserves or settles meanwhile. */
-async function journalAside(history, levelDir, held, make, { from, to, entry, namedFrom }) {
-  const key = (at) => path.relative(path.resolve(levelDir), at).split(path.sep).join("/");
-  const names = path.relative(await realPathOf(path.resolve(history.root)), entry).split(path.sep).slice(0, -2);
-  const unit = path.dirname(path.dirname(entry));
-  const episode = { channel: names[0], series: names[2] ?? SELF, episode: names[4] ?? SELF };
-  try {
-    return await underBudgetLock(unit, history.root, () => Date.now(), async () => {
-      const made = await makeAnew(entry, { episode, called: path.relative(unit, await entryPathOf(to)).split(path.sep).join("/") });
-      try {
-        await make(async () => {
-          await fs.mkdir(path.dirname(to), { recursive: true });
-          await held.check();
-        }, {
-          // At no moment is there no journal: the new one takes the name from the old one, which has the other by then.
-          put: () => {
-            if (lstatSync(entry).isSymbolicLink()) symlinkSync(readlinkSync(entry), to);
-            else nameFresh(entry, to);
-            renameSync(made, entry);
-          },
-        });
-      } finally {
-        await fs.rm(made, { force: true });
-      }
-      await say(history, { change: "moved", path: key(from), to: key(to), kind: "file", previous: null });
-      return { outcome: "moved", path: namedFrom, directory: false };
-    });
-  } catch (error) {
-    if (error instanceof LedgerBusy) throw Object.assign(new FilesBusyError(error.message), { why: error.message });
-    throw error;
-  }
-}
-
 async function moveAsked(history, { from: source, to: destination, namedFrom = source, namedTo = destination, allow }) {
   const levelDir = levelOf(history);
   if (!levelDir) return { outcome: "no-unit", path: namedFrom };
@@ -1646,8 +1611,6 @@ async function moveAsked(history, { from: source, to: destination, namedFrom = s
     });
     if (no) return no;
     if (await goesThroughFile(to)) return { outcome: "not-a-file", path: namedTo };
-
-    if (!stat.isDirectory() && await isFullJournal(from)) return journalAside(history, levelDir, held, make, { from, to, entry: entries[0], namedFrom });
 
     const directory = stat.isDirectory();
     // Of a folder, the file it brings that has a record: a unit's own, or its artifacts'.

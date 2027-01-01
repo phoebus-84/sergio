@@ -304,7 +304,7 @@ export const isJournalFull = (size, of = 0) => size + of > mostOf("journal") - J
 /** Whether a journal of `size` bytes takes `line`, of an event of `type`. */
 export const takesLine = (size, line, type) => (CLOSES.has(type) ? size + Buffer.byteLength(line) <= mostOf("journal") : !isJournalFull(size, Buffer.byteLength(line)));
 /** What is said of a journal that takes no more. */
-export const JOURNAL_FULL = `its journal is as long as one may be (${mostOf("journal") / 2 ** 20} MiB): a person sets it aside, by moving journal/events.jsonl to another name, and a new one begins, with what was spent`;
+export const JOURNAL_FULL = `its journal is full: it is read up to ${mostOf("journal") / 2 ** 20} MiB, and what is left is kept for what was already paid. The engine cannot set it aside yet`;
 
 /** Why the journal of the unit at `dir` takes no more lines, or null. */
 export async function journalFull(dir) {
