@@ -301,31 +301,43 @@ describe("a unit named to a tool", () => {
     }
   });
 
-  it("is refused by a tool that runs in a process of its own exactly as by one that runs in the gateway's", async () => {
-    const apart = [...host.tools.values()].filter((tool) => tool.apart).map(({ name }) => name).sort();
-    expect(apart).toEqual(["pva_music_render", "pva_release_model", "pva_render_graphics", "pva_stitch_video_clips", "pva_synthesize_sound"]);
-    const GIVEN: Record<string, object> = { pva_render_graphics: { contentKind: "overlay", text: "t" }, pva_music_render: { path: "music/a.strudel", cycles: 1 } };
-    const before = beside();
-    const answers = async (here: boolean) => {
-      const tools = await openOperatorTools({ cwd: library, environment: { AVG_LIBRARY_ROOT: library }, here });
-      try {
-        // Of each tool, one name a level: a way out, a separator, a name the library keeps.
-        return await Promise.all(apart.flatMap((name) => [
-          { channel: "../outside/kitchen", series: "basics", episode: "ep-one" }, { channel: "kitchen", series: "a\\b", episode: "ep-one" }, { channel: "tide", series: "010-shore", episode: "_held" },
-        ].map(async (unit) => {
-          const params = { ...(paramsFor(host.tools.get(name)!.parameters) as object), ...GIVEN[name], ...unit };
-          const result = await tools.run(name, params, { signal: AbortSignal.timeout(60_000), context: { origin: "human", actor: "human", correlationId: "run_01KCAW2Q0000000000000000G1" }, onUpdate() {} });
-          return { name, unit, isError: result.isError, stopped: result.stopped, content: result.content };
-        })));
-      } finally {
-        await tools.close();
-      }
+  describe("is refused by a tool that runs in a process of its own exactly as by one that runs in the gateway's", () => {
+    /** The tools that run apart, and what each is given beside the unit. */
+    const APART: Record<string, object> = {
+      pva_music_render: { path: "music/a.strudel", cycles: 1 }, pva_release_model: {}, pva_render_graphics: { contentKind: "overlay", text: "t" }, pva_stitch_video_clips: {}, pva_synthesize_sound: {},
     };
-    const inOne = await answers(true);
-    for (const { name, unit, isError, content } of inOne) expect([isError, JSON.stringify(content)], `${name} ${JSON.stringify(unit)}`).toEqual([true, expect.stringContaining("is no name of a unit")]);
-    expect(await answers(false)).toEqual(inOne);
-    expect(beside()).toBe(before);
-  }, 120_000);
+    // One name a level: a way out, a separator, a name the library keeps.
+    const UNITS = [{ channel: "../outside/kitchen", series: "basics", episode: "ep-one" }, { channel: "kitchen", series: "a\\b", episode: "ep-one" }, { channel: "tide", series: "010-shore", episode: "_held" }];
+    /** What one run may take: it starts a process, which loads the studio's tools, some seconds on a busy machine. A test has three. */
+    const A_RUN_MS = 20_000;
+
+    it("these run apart, and no other", () => {
+      expect([...host.tools.values()].filter((tool) => tool.apart).map(({ name }) => name).sort()).toEqual(Object.keys(APART).sort());
+    });
+
+    it.each(Object.entries(APART))("%s", async (name, given) => {
+      const before = beside();
+      const answers = async (here: boolean) => {
+        const tools = await openOperatorTools({ cwd: library, environment: { AVG_LIBRARY_ROOT: library }, here });
+        try {
+          const all = [];
+          // One after the other: few run at once, and a run's time begins when it is asked, also while it waits for its turn.
+          for (const unit of UNITS) {
+            const params = { ...(paramsFor(host.tools.get(name)!.parameters) as object), ...given, ...unit };
+            const result = await tools.run(name, params, { signal: AbortSignal.timeout(A_RUN_MS), context: { origin: "human", actor: "human", correlationId: "run_01KCAW2Q0000000000000000G1" }, onUpdate() {} });
+            all.push({ unit, isError: result.isError, stopped: result.stopped, content: result.content });
+          }
+          return all;
+        } finally {
+          await tools.close();
+        }
+      };
+      const inOne = await answers(true);
+      for (const { unit, isError, content } of inOne) expect([isError, JSON.stringify(content)], JSON.stringify(unit)).toEqual([true, expect.stringContaining("is no name of a unit")]);
+      expect(await answers(false)).toEqual(inOne);
+      expect(beside()).toBe(before);
+    }, UNITS.length * A_RUN_MS);
+  });
 
   it("is taken as a person wrote it: not a slug, a film's level by `_`, an optional name left empty", async () => {
     for (const [name, params] of [
