@@ -2418,6 +2418,16 @@ force: what was spent, who is at work, the takes in use and what was decided.
   the two. `--dry-run` says what will be in force: each stage's state, take and
   decision, and what was spent, every payment once. A stage that both copies were
   at work on at the same time may begin again, and it says so.
+- **A stage that begins again** had lines that tell no one story: you were
+  making the script on your machine while a colleague made it on theirs, and
+  neither copy knew of the other. The command says "script would begin again",
+  and after it the stage reads `pending`, with no take and nothing approved; a
+  rejection stays. The command deletes nothing: the files in place are as they
+  were, and what was made is under `attempts/<stage>/<attempt>/`. Where both
+  copies gave an attempt the same number, only one of the two may have come
+  through git's merge. Put in place by hand the work you want, then have the stage run
+  again and approve it. What was paid for stays counted, and a stage that pays
+  is paid again if it makes its work again.
 - **A kept journal is yours to delete**, and nobody else's. It frees its own
   length, and lets «Libera spazio» free the copies of the older takes. What it
   alone said is then lost: the history before it, and how older assets were made.

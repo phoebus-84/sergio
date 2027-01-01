@@ -79,7 +79,7 @@ function unit(what: keyof typeof UNITS, text = pipeline(), named?: string) {
       agent: value(await svc.status(ref, CHAIN, { principal: "agent" })).stages, person: value(await svc.status(ref, CHAIN, { principal: "operator" })).stages,
       keyless: value(await service({ operatorKey: null, review: new JournalReviewGate(null) }).status(ref, CHAIN, { principal: "agent" })).stages,
       takes: takes.stages.map(({ stageId, selected, drift, reviewOf }) => ({ stageId, selected, drift, reviewOf })), underWay: isUnderWay(dir),
-      held: [KEY, null].map((key) => existsSync(journal) ? sentBack(events(), { unit: Object.values(ref).join("/"), people: peopleOf(root, ref.channel, { key, warn: () => {} }) }) : null),
+      held: [KEY, OTHER_KEY, null].map((key) => existsSync(journal) ? sentBack(events(), { unit: Object.values(ref).join("/"), people: peopleOf(root, ref.channel, { key, warn: () => {} }) }) : null),
     };
   };
   return { root, ref, dir, journal, svc, service, withKey, put, events, claim, done, failed, review, fill, aside, told, later: (ms: number) => { clock += ms; } };
@@ -152,6 +152,21 @@ describe.each(Object.keys(UNITS) as (keyof typeof UNITS)[])("%s", (what) => {
       writeFileSync(join(u.dir, "pipeline.yaml"), `pipeline: ${CHAIN}\n`);
       const { keyless, person } = await u.told();
       expect([keyless, person].map((stages) => stages.find(({ stageId }) => stageId === "media")!.stateReason ?? null)).toEqual([expect.stringMatching(/was rejected: no/), null]);
+    },
+    "a take chosen with one key and another with the next: each key is shown its own": async (u) => {
+      for (let i = 0; i < 2; i += 1) await u.done("spec");
+      value(await u.withKey(OTHER_KEY).select(u.ref, CHAIN, "spec", { attemptNumber: 1, principal: "operator" }));
+      value(await u.svc.select(u.ref, CHAIN, "spec", { attemptNumber: 2, principal: "operator" }));
+      const { person, other } = await u.told();
+      expect([person, other].map((stages) => stages.find(({ stageId }) => stageId === "spec")!.take)).toMatchObject([{ attemptNumber: 2, locked: true }, { attemptNumber: 1, locked: true }]);
+    },
+    "a spec sent back, approved with one key and again with the next: each key is shown that it holds no more": async (u) => {
+      await u.done("spec");
+      for (const [svc, decision] of [[u.svc, "rejected"], [u.withKey(OTHER_KEY), "approved"], [u.svc, "approved"]] as const) {
+        u.later(1_000);
+        value(await svc.review(u.ref, CHAIN, "spec", { decision, principal: "operator", ...(decision === "rejected" ? { note: "no" } : {}) }));
+      }
+      expect((await u.told()).held).toEqual([null, null, null]);
     },
     "a stage that failed once": (u) => u.failed("spec"),
     "a stage that failed as often as it may": async (u) => { await u.done("spec"); for (let i = 0; i < 3; i += 1) await u.failed("spec"); },
