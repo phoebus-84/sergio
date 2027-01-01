@@ -698,6 +698,7 @@ export function registerWorkspaceFileRoutes(
     });
     if (result.outcome === "missing") return fail(reply, 404, "NOT_FOUND", `No such path: ${body.from}`);
     if (result.outcome === "exists") return fail(reply, 409, "CONFLICT", `Already exists: ${body.to}`);
+    if (result.outcome === "inside-itself") return refuse(reply, 400, "BAD_REQUEST", `${result.path} cannot be moved into itself: ${result.other} is inside it. Nothing was changed`, { path: result.path, other: result.other });
     if (result.outcome === "refused") return refuseToAgent(reply, result.refusal);
     if (result.outcome === "set-job") return refuseSetJob(root, reply, result.path, result.job);
     if (result.outcome !== "moved") return refuseChange(reply, result);

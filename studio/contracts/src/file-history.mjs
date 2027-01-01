@@ -1545,7 +1545,7 @@ async function moveOne(history, levelDir, held, from, to, stat, make, { named, r
  * under the lock and stops the move with what it answers, unless null.
  *
  * A folder is renamed in one step, which replaces no file and no folder that
- * holds something.
+ * holds something. It is not moved into itself (`inside-itself`).
  */
 export async function moveFile(history, change) {
   return begunAgain(history, change.namedFrom ?? change.from, (judging) => moveAsked(judging, change));
@@ -1563,6 +1563,24 @@ async function goesThroughFile(file) {
   return false;
 }
 
+/** Whether a path is in the folder at `folder`, by where each really is, however it is spelled; what is not there yet, by the nearest thing on its way that is. */
+async function isInside(folder, file) {
+  const at = async (place, read) => read(place).catch((error) => (error.code === "ENOENT" || error.code === "ENOTDIR" ? null : Promise.reject(error)));
+  const it = await at(folder, (place) => fs.lstat(place));
+  if (!it?.isDirectory()) return false;
+  // From where the path really leads: what a link is in is not what it leads to.
+  const up = async (place) => {
+    const stat = await at(place, (each) => fs.stat(each));
+    if (stat === null) return place === path.dirname(place) ? false : up(path.dirname(place));
+    for (let real = await fs.realpath(place); ; real = path.dirname(real)) {
+      const { dev, ino } = await fs.stat(real);
+      if (dev === it.dev && ino === it.ino) return true;
+      if (real === path.dirname(real)) return false;
+    }
+  };
+  return up(path.dirname(file));
+}
+
 async function moveAsked(history, { from: source, to: destination, namedFrom = source, namedTo = destination, allow }) {
   const levelDir = levelOf(history);
   if (!levelDir) return { outcome: "no-unit", path: namedFrom };
@@ -1573,6 +1591,8 @@ async function moveAsked(history, { from: source, to: destination, namedFrom = s
   for (const [file, named] of [[from, namedFrom], [to, namedTo]]) {
     if (!(await placeIn(history.root, levelDir, path.dirname(file)))) return { outcome: "outside", path: named };
   }
+  // Told before anything is made on the way to it (#501).
+  if (await isInside(from, to)) return { outcome: "inside-itself", path: namedFrom, other: namedTo };
   // Both paths under their locks, taken at once (#251): a move of a file a
   // write waits on, or onto a path being made, waits its turn.
   const { folds } = await realLevelOf(levelDir);

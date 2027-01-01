@@ -279,6 +279,8 @@ export type FileMovedTo<R = never> =
   /** Something is where it would go. */
   | { outcome: "exists"; path: string }
   | { outcome: "refused"; path: string; refusal: R }
+  /** A folder, and `other`, where it would go, is in it: nothing was made. */
+  | { outcome: "inside-itself"; path: string; other: string }
   /** A job is noted for a 3D set that is the folder, or in it, or would be where it goes (ADR-0138). */
   | { outcome: "set-job"; path: string; job: SetJobNoted }
   | FileRefusal;
