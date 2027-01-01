@@ -20,7 +20,7 @@ import path from "node:path";
 import { isMainThread, parentPort, workerData } from "node:worker_threads";
 import { SHARED } from "./look-cells.mjs";
 import { namedBy, standing } from "./named-renders.mjs";
-import { readRegularFileSync } from "./regular-file.mjs";
+import { readHeldTextSync } from "./held-files.mjs";
 
 /**
  * The coarsest clock a disk gives a folder its time by: a tick of 1 to 16 ms
@@ -70,7 +70,7 @@ export function answering(beat = () => undefined) {
     const names = (at) => asked(() => fs.readdirSync(at).sort(), []);
     for (const template of names(path.join(series, "templates"))) {
       const dir = path.join(series, "templates", template, "references");
-      for (const entry of standing(names(dir))) texts.push(asked(() => String(readRegularFileSync(path.join(dir, entry))), ""));
+      for (const entry of standing(names(dir))) texts.push(asked(() => readHeldTextSync("record", path.join(dir, entry)), ""));
     }
     return JSON.stringify([...namedBy(texts, folds)]);
   };

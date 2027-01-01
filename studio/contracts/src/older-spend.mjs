@@ -14,10 +14,11 @@
 // change of anything: where the link leads is then nothing to it.
 // ---------------------------------------------------------------------------
 
-import { appendFileSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, lstatSync, mkdirSync } from "node:fs";
 import * as path from "node:path";
 import { textHeld } from "./budget-said.mjs";
 import { guardedName } from "./engine-records.mjs";
+import { readHeldTextSync } from "./held-files.mjs";
 import { JOURNAL_RELATIVE_PATH, buildJournalEvent, parseJournal } from "./journal.mjs";
 import { SELF } from "./layout.mjs";
 
@@ -30,8 +31,7 @@ export function isMoney(value) {
 }
 
 export const MANIFEST = "assets/manifest.json";
-/** The most such a file is read for: thousands of attempts are some megabytes. */
-const MOST_MANIFEST_BYTES = 64 * 1024 * 1024;
+const NO_MANIFEST = { NOT_A_REGULAR_FILE: "it is a link, or no file", FILE_TOO_LARGE: "it is larger than any manifest" };
 
 /**
  * Costs older productions wrote into `assets/manifest.json`. Nothing in the
@@ -51,14 +51,12 @@ export function legacyNow(episodeDir) {
   let manifest;
   try {
     // Its folder may be kept elsewhere, by a link; the file itself is no link, or what it leads to could be changed by another name.
-    const found = lstatSync(file);
-    if (!found.isFile()) throw new Error("it is a link, or no file");
-    if (found.size > MOST_MANIFEST_BYTES) throw new Error("it is larger than any manifest");
-    manifest = JSON.parse(readFileSync(file, "utf-8"));
+    if (lstatSync(file).isSymbolicLink()) throw new Error("it is a link, or no file");
+    manifest = JSON.parse(readHeldTextSync("assets", file));
   } catch (e) {
     if (e?.code === "ENOENT" || e?.code === "ENOTDIR") return null;
     // The system's own message names where the file is on the machine: its code is what is said of it.
-    const why = e?.code ?? e?.message ?? String(e);
+    const why = NO_MANIFEST[e?.code] ?? e?.code ?? e?.message ?? String(e);
     throw Object.assign(new Error(`What was spent before the ledger cannot be told: ${MANIFEST} cannot be read (${why}); a person mends it, or takes it away if nothing was`), { why });
   }
   return spendOf(manifest);
@@ -118,7 +116,7 @@ export function carryOlder(episodeDir, episode, { always = false } = {}) {
   const journal = path.join(episodeDir, JOURNAL_RELATIVE_PATH);
   let text = "";
   try {
-    text = readFileSync(journal, "utf-8");
+    text = readHeldTextSync("journal", journal);
   } catch (e) {
     if (e?.code !== "ENOENT") throw e;
   }

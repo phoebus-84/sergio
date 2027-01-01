@@ -47,12 +47,12 @@ const APART: Record<string, readonly [string, string]> = {
   "agent/src/rig-tools.ts": ["a temporary folder", "rmSync"],
   "agent/src/vector-animation.ts": ["in a run's staging", "rm×3 writeFile"],
   "contracts/src/cache-mark.mjs": ["what is kept of an episode's renders, emptied once, and the engine's mark that it was", "rename rm×2 rmdir×2 writeFile"],
-  "contracts/src/disk.mjs": ["the wrapper the history function asks the disk by: what is called by it is counted where it is", "fs[…]×2"],
+  "contracts/src/disk.mjs": ["the wrapper the history function asks the disk by: what is called by it is counted where it is", "fs[…]"],
   "contracts/src/file-history.mjs": ["the history function", "copyFile×4 link×2 linkSync rename×8 renameSync×6 rm×15 rmdir symlink×2 symlinkSync writeFile×2"],
   "contracts/src/file-place.mjs": ["the probe of whether a disk folds case, removed as it is made", "….writeFile"],
   "contracts/src/file-revisions.mjs": ["the history function's store", "copyFile×2 rename×3 rm×5 writeFile×4"],
-  "contracts/src/file-revisions-now.mjs": ["the same store, for what is written in one go", "copyFileSync renameSync rmSync writeFileSync"],
-  "contracts/src/guarded-write.mjs": ["the helper", "copyFileSync×2 linkSync renameSync×7 rmSync×8 rmdirSync writeFileSync×3"],
+  "contracts/src/file-revisions-now.mjs": ["the same store, for what is written in one go", "copyRegularFileSync renameSync rmSync writeFileSync"],
+  "contracts/src/guarded-write.mjs": ["the helper", "copyRegularFileSync×2 linkSync renameSync×7 rmSync×8 rmdirSync writeFileSync×3"],
   "contracts/src/journal.mjs": ["the journal's own appender", "appendFile"],
   "contracts/src/level-journal.mjs": ["the same of a channel's or a series' own journal", "appendFile"],
   "contracts/src/library-moves.mjs": ["the engine's count of the library's moves", "appendFile"],
@@ -60,6 +60,7 @@ const APART: Record<string, readonly [string, string]> = {
   "contracts/src/model-pairings.mjs": ["the engine's record of proven pairings", "renameSync rmSync×2 writeFileSync"],
   "contracts/src/move-at-once.mjs": ["the same, for what cannot wait", "appendFileSync×2"],
   "contracts/src/people.mjs": ["the lists this copy's person accepted, beside the operator key, and their copy in the library's own .people", "renameSync rmSync×3 writeFileSync"],
+  "contracts/src/regular-file.mjs": ["the copy of a regular file: a write of whoever calls it, and counted there", "copyFileSync"],
   "contracts/src/read-checked.mjs": ["opens to read, by flags it is given", "open"],
   "contracts/src/older-spend.mjs": ["what was spent before the ledger, a line of the unit's own journal", "appendFileSync"],
   "contracts/src/recovered.mjs": ["what could not be put in place, kept in the cache", "appendFile copyFile rename rm rmdir writeFile×2"],
@@ -213,10 +214,12 @@ const TELLS = /\b(movingIn|movedHere|movedLater)\(/;
 
 // ── What a source does ──────────────────────────────────────────────────────
 
-const WRITES = new Set("writeFile appendFile rename rm rmdir unlink copyFile cp link symlink truncate ftruncate write writev".split(" ").flatMap((name) => [name, `${name}Sync`]).concat("createWriteStream"));
+const WRITES = new Set("writeFile appendFile rename rm rmdir unlink copyFile cp link symlink truncate ftruncate write writev".split(" ").flatMap((name) => [name, `${name}Sync`]).concat("createWriteStream", "copyRegularFileSync"));
 const OPENS = new Set(["open", "openSync"]);
 /** What an open file, or a module of the file system under a name not known, is asked by. */
 const OF_A_VALUE = new Set(["writeFile", "appendFile", "truncate", "createWriteStream"]);
+/** The reader of a regular file, which copies one too (contracts regular-file.mjs). */
+const READER = /(^|\/)regular-file\.mjs$/;
 /** The disk's own, and the wrapper of it that the history function asks by. */
 const FILES = /^(node:)?fs(\/promises)?$|^fs-extra$|\/disk\.mjs$/;
 const RUNS = /^(node:)?child_process$|^execa$|^cross-spawn$|^@av\/jobs$/;
@@ -259,6 +262,8 @@ function usesOf(text: string, name = "a.ts"): { writes: string; runs: boolean } 
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) && node.importClause && !node.importClause.isTypeOnly) {
       const { name: whole, namedBindings: names } = node.importClause;
       if (RUNS.test(node.moduleSpecifier.text)) runs = true;
+      // What copies a file for the modules that copy one is a write where it is called, as node:fs's own is.
+      else if (READER.test(node.moduleSpecifier.text) && names && ts.isNamedImports(names)) for (const each of names.elements) take((each.propertyName ?? each.name).text, each.name);
       else if (FILES.test(node.moduleSpecifier.text)) {
         if (whole) modules.add(whole.text);
         if (names && ts.isNamespaceImport(names)) modules.add(names.name.text);

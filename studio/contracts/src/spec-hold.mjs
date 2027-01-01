@@ -16,7 +16,7 @@ import path from "node:path";
 import { byKeyAlone, whoseDecision } from "./by-key.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal } from "./journal.mjs";
 import { peopleOf } from "./people.mjs";
-import { readRegularFileSync } from "./regular-file.mjs";
+import { readHeldTextSync } from "./held-files.mjs";
 import { whereUnitIs } from "./unit-outputs.mjs";
 
 /** The code of every refusal by a spec sent back. */
@@ -143,7 +143,7 @@ export const isSpecSentBack = (error) => error instanceof Error && error.code ==
 /** A unit's journal, a line that cannot be read passed over: a person's refusal is not lost to a damaged line beside it. */
 export function journalLines(episodeDir) {
   try {
-    return parseJournal(readRegularFileSync(path.join(episodeDir, JOURNAL_RELATIVE_PATH)).toString("utf-8"));
+    return parseJournal(readHeldTextSync("journal", path.join(episodeDir, JOURNAL_RELATIVE_PATH)));
   } catch (error) {
     if (error?.code === "ENOENT") return [];
     throw error;

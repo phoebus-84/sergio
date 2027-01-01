@@ -86,13 +86,15 @@ export const gated = () => asking.getStore() !== undefined;
 /** Say what the folder `dir` is called here, `""` for the library. */
 export const called = (dir, name) => void asking.getStore()?.names.set(dir, name);
 
-const plain = (name) => (at, ...rest) => {
+/** One call of the gate, whatever it is made of. */
+const asOne = (work) => (at, ...rest) => {
   const one = asking.getStore();
-  if (!one) return fs.promises[name](at, ...rest);
+  if (!one) return work(at, ...rest);
   return new Promise((resolve, reject) => {
-    through(one, at, (done) => fs.promises[name](at, ...rest).then((value) => done(null, value), done), (error, value) => (error ? reject(error) : resolve(value)));
+    through(one, at, (done) => work(at, ...rest).then((value) => done(null, value), done), (error, value) => (error ? reject(error) : resolve(value)));
   });
 };
+const plain = (name) => asOne((at, ...rest) => fs.promises[name](at, ...rest));
 
 export const access = plain("access");
 export const appendFile = plain("appendFile");
@@ -173,6 +175,46 @@ function openToRead(file, _flags, mode, done) {
     });
   });
 }
+
+/** A regular file opened to be read, and its `stat`; `refuse`, given its length, answers why it is not taken, or null. */
+async function opened(at, refuse) {
+  const handle = await fs.promises.open(at, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0)).catch((error) => {
+    throw error.code === "ENXIO" ? new NotRegularFile(at) : error;
+  });
+  try {
+    const stat = await handle.stat();
+    const why = stat.isFile() ? refuse(stat.size) : new NotRegularFile(at);
+    if (why) throw why;
+    return { handle, stat };
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
+}
+
+/** The bytes a handle has now, `size` of them at the most: one that grows holds nobody. */
+async function bytesOf(handle, size) {
+  const bytes = Buffer.allocUnsafe(size);
+  let at = 0;
+  while (at < size) {
+    const { bytesRead } = await handle.read(bytes, at, size - at, at);
+    if (bytesRead === 0) break;
+    at += bytesRead;
+  }
+  return bytes.subarray(0, at);
+}
+
+/** What a regular file holds as it is opened (regular-file.mjs has the two of them for everybody else). */
+export const readRegular = asOne(async (at, refuse) => {
+  const { handle, stat } = await opened(at, refuse);
+  try {
+    return await bytesOf(handle, stat.size);
+  } finally {
+    await handle.close();
+  }
+});
+/** The same, held open: `{ handle, stat }`, for whoever closes it. */
+export const openRegular = asOne(opened);
 
 /** A file read a piece at a time, each piece asked for by itself: a long one is waited for as long as it comes. What is no regular file is refused (`NotRegularFile`), and not waited on. */
 export function createReadStream(at, options = {}) {

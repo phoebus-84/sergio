@@ -26,6 +26,7 @@
 
 import { readFile, mkdir } from "node:fs/promises";
 import path from "node:path";
+import { readHeldText } from "./held-files.mjs";
 import { readLock, reclaimLock, releaseLock, takeLock } from "./lock-file.mjs";
 import { appendJournalEvent, parseJournal, JOURNAL_RELATIVE_PATH, ulid } from "./journal.mjs";
 import { budgetSaid, declaresNothing } from "./budget-said.mjs";
@@ -429,7 +430,7 @@ export async function reservationIn(episodeDir, reserveId, { root } = {}) {
 async function readEvents(episodeDir, root) {
   let text;
   try {
-    text = await readFile(path.join(episodeDir, JOURNAL_RELATIVE_PATH), "utf-8");
+    text = await readHeldText("journal", path.join(episodeDir, JOURNAL_RELATIVE_PATH));
   } catch (e) {
     if (e?.code === "ENOENT") return [];
     throw ledgerUnreadable({ root, dir: episodeDir }, JOURNAL, notRead(e), e);
