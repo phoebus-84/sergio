@@ -42,6 +42,18 @@ test("a file with no answer as far as it is read is too large, and one that ends
   assert.equal(JOURNAL_LONGEST, 64 * 1024 * 1024);
 });
 
+test("an answer past the ceiling is none, to the byte", (t) => {
+  const file = box(t)("a", "one\ntwo\nthree\n");
+  const says = (word, maxBytes) => someLineSync(file, (line) => line === word, { maxBytes });
+  // A line is read when its end is.
+  for (const [word, end] of [["one", 4], ["two", 8]]) {
+    assert.equal(says(word, end), true, word);
+    assert.throws(() => says(word, end - 1), { code: "FILE_TOO_LARGE" }, word);
+  }
+  assert.equal(says("three", 14), true);
+  assert.throws(() => says("three", 13), { code: "FILE_TOO_LARGE" });
+});
+
 test("what is no regular file is not read, by either reader, and nothing is waited for", (t) => {
   const at = box(t);
   execFileSync("mkfifo", [at("pipe")]);
