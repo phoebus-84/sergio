@@ -580,6 +580,16 @@ describe("a person, at a film's sets", () => {
     expect([cancelled(), last().actor, last().data]).toEqual([0, who === "human" ? "human" : "pi", expect.objectContaining({ cost: { currency: "USD", micros: DRAFT }, detail: { closed: `given up on ${whose} word: its provider was not asked` } })]);
   });
 
+  it("is told, of two who close one at once, that somebody is at it, and not that a call waits for it", async () => {
+    await waiting();
+    const real = notes.countEnded;
+    let second: Promise<Error> | undefined;
+    const spy = vi.spyOn(notes, "countEnded").mockImplementation(async (...asked) => { second ??= failed(sets("human", { step: "splat-draft", giveUp: true })); await second; return real(...asked); });
+    try { await sets("human", { step: "splat-draft", giveUp: true }); } finally { spy.mockRestore(); }
+    expect((await second!).message).toMatch(/somebody is at the job splat-draft of .* now: a call that waits for it, or another who closes it\. Nothing was changed: look again/);
+    expect(spent().slice(2)).toEqual([["reserved", DRAFT], ["settled", DRAFT]]);
+  });
+
   it("is asked which job, when none is named", async () => {
     await waiting();
     await expect(sets("human", { giveUp: true })).rejects.toThrow(/which job .*`step`/);
@@ -651,6 +661,20 @@ describe("a person, at a film's sets", () => {
         expect((await jobsOf()).unread).toMatchObject([{ step: "splat-draft", why: expect.stringMatching(/could not be read now/) }]);
       } finally { spy.mockRestore(); }
       expect([readFileSync(noted("splat-draft"), "utf-8"), spent().slice(2)]).toEqual([was, [["reserved", DRAFT]]]);
+    });
+
+    it("nor then the note the set has in itself from before", async () => {
+      await pose();
+      const old = join(setDir(), "jobs/splat-draft.json");
+      mkdirSync(join(old, ".."));
+      writeFileSync(old, "{");
+      const real = guards.readCheckedFile;
+      const spy = vi.spyOn(guards, "readCheckedFile").mockImplementation(async (root, file, options) => {
+        if (file.endsWith("jobs/splat-draft.json")) throw Object.assign(new Error("EIO: read"), { code: "EIO", errno: -5, syscall: "read" });
+        return real(root, file, options);
+      });
+      try { await expect(sets("human", { free: true })).rejects.toThrow(/could not be read now.*try again/s); } finally { spy.mockRestore(); }
+      expect(readFileSync(old, "utf-8")).toBe("{");
     });
 
     it("but not a note that was put there meanwhile: what is let go is looked at once more with the set held", async () => {

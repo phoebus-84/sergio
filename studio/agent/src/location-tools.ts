@@ -646,6 +646,9 @@ const atStep = (place: SetPlace, step: string | null | undefined): SetPlace => (
 /** Whether what is done now is a person's run, and not the agent's call. */
 const isPersons = (): boolean => runBy().origin === "human";
 
+/** What is said to who would close what another is at. */
+const isBusy = (what: string): string => `somebody is at ${what} now: a call that waits for it, or another who closes it. Nothing was changed: look again, and if it is a call, end that call first`;
+
 /** Do `work` while no call is at the set, or at the film's step; `otherwise` when one is. */
 function aloneAt<T>({ at, payer }: SetPlace, work: () => Promise<T>, otherwise: () => Promise<T>): Promise<T> {
   const held = new Error("held");
@@ -673,7 +676,7 @@ async function freeUnread(place: SetPlace, step: string | undefined): Promise<st
       await takeUnread(at, unread);
       found.push(`🛑 ${nameOf(at)} is let go on a person's word, and Atlas was not asked: ${Object.values(unread).join("; ")}. ` +
         (job && !job.over ? `Its job ${job.step} is noted still, for ${labelOf(job.by)}: collect it with the step's tool, or stop it` : "Whatever was set aside for its job stays counted on the ledger of whoever asked for it"));
-    }, () => Promise.reject(new Error(`a call is at work on ${nameOf(at)} now: end that call first. Nothing was changed`)));
+    }, () => Promise.reject(new Error(isBusy(nameOf(at)))));
   }
   const { at } = place;
   if (found.length === 0 && !(place.shared ? await placeJob(at) : stepsNoted(at).some((one) => step === undefined || one === step))) throw new Error(`no job is noted of ${at.shown}${step ? ` (${step})` : ""}, so there is nothing to let go`);
@@ -709,13 +712,13 @@ async function stopJob(place: SetPlace, { step, giveUp }: { step?: string | unde
     return alone(async () => {
       const left = await letGo(at, place.payer, { ...job, over: { spent: false } });
       return `🛑 the job ${job.step} of ${nameOf(at)} was noted and never sent: it is let go, and what was set aside for it is given back to ${labelOf(place.payer)}${left ? `. ⚠️ ${left}` : ""}`;
-    }, () => Promise.reject(new Error(`a call is at the job ${job.step} of ${nameOf(at)} now: end that call first`)));
+    }, () => Promise.reject(new Error(isBusy(`the job ${job.step} of ${nameOf(at)}`))));
   }
   if (giveUp) {
     return alone(async () => {
       const left = await forget(true, `given up on ${isPersons() ? "a person's" : "the agent's"} word: its provider was not asked`);
       return `🛑 the job ${job.step} of ${nameOf(at)}${job.operationId ? ` (Atlas operation ${job.operationId})` : ""} is given up${isPersons() ? " on a person's word" : ""}, and Atlas was not asked: whether it ended is not known. ${stays}; the step, asked for again, is a new job and a new payment${left}`;
-    }, () => Promise.reject(new Error(`a call is waiting for the job ${job.step} of ${nameOf(at)} now: end that call first`)));
+    }, () => Promise.reject(new Error(isBusy(`the job ${job.step} of ${nameOf(at)}`))));
   }
   const { operationId } = job;
   if (!operationId) throw new Error(`whether Atlas has the job ${job.step} of ${nameOf(at)} was not heard, so there is nothing to stop yet: call the step's tool again with the same arguments, which asks under the same name and pays nothing more; or forget it with { cancel: { …, giveUp: true } }`);
@@ -734,7 +737,7 @@ async function stopJob(place: SetPlace, { step, giveUp }: { step?: string | unde
   return alone(async () => {
     const left = await forget(!(after.state === "failed" && FAILED_RUNS_FREE.includes(job.task)));
     return `🛑 Atlas stopped ${operationId} (${nameOf(at)}, ${job.step}). It stays on the ledger of ${labelOf(place.payer)} at ${priceText(job.price)}; what Atlas charged for it, if anything, is on the account's Usage page${left}`;
-  }, async () => `🛑 Atlas stopped ${operationId} (${nameOf(at)}, ${job.step}): the call that waits for it ends`);
+  }, async () => `🛑 Atlas stopped ${operationId} (${nameOf(at)}, ${job.step}): whoever is at it, a call that waits for it or another who stops it, closes it`);
 }
 
 /** By where the channel's folder really is: it may have two names. */

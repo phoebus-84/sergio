@@ -524,7 +524,7 @@ describe("a person, at the sets of a place that several episodes share", () => {
     let said: Awaited<ReturnType<typeof sets>> | undefined;
     between.before = async (path) => { if (/\/operations\//.test(path) && !said) { const was = readFileSync(note(), "utf-8"); writeFileSync(note(), "{"); said = await sets(ONE, { free: true }); writeFileSync(note(), was); } };
     await run(LOCATION_SPLAT_TOOL, ONE).catch(() => undefined);
-    expect(said).toMatchObject({ isError: true, text: expect.stringContaining("end that call first. Nothing was changed") });
+    expect(said).toMatchObject({ isError: true, text: expect.stringMatching(/somebody is at .* now: .*Nothing was changed/) });
   }, 60_000);
 });
 
@@ -1418,7 +1418,7 @@ describe("a job that may be running", () => {
     let answer: Promise<Error> | undefined;
     between.before = async (path) => { if (/\/operations\//.test(path) && !answer) { answer = failed(sets({ ...ONE, cancel: { ...WHERE, step: "splat-draft", giveUp: true } })); await answer; expect(existsSync(note())).toBe(true); } };
     await run(LOCATION_SPLAT_TOOL, ONE);
-    expect((await answer!).message).toMatch(/a call is waiting for the job splat-draft .* now: end that call first/);
+    expect((await answer!).message).toMatch(/somebody is at the job splat-draft .* now: a call that waits for it.*end that call first/);
   });
 
   it("asked to stop and running still, or finished before it was asked, keeps its note", async () => {
