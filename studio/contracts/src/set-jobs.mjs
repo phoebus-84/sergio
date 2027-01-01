@@ -14,7 +14,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { entryPathOf, foldPath, foldsCaseAt, realPathOf } from "./file-place.mjs";
-import { FILM_MANIFEST, LOCATIONS_DIR, PLACE_JOBS_DIR, isSetName, isSetStep } from "./layout.mjs";
+import { LOCATIONS_DIR, PLACE_JOBS_DIR, isSetName, isSetStep } from "./layout.mjs";
 import { readRegularFileSync } from "./regular-file.mjs";
 
 const LONGEST_NOTE = 256 * 1024;
@@ -41,25 +41,26 @@ function jobIn(file) {
 
 /**
  * The jobs noted in a level: each with the folder of its set, as a path of the
- * level. A set of a film has one for each step, in a folder of its own. By the
- * names these notes have alone: what is at any other is no note, and nobody
- * could ever let it go.
+ * level. A set of a film has one for each step, in a folder of its own; any
+ * other has one (layout.mjs). Either form holds its set at every level: that a
+ * folder is a film's is said by a file in it, which decides nothing here. By the
+ * names these notes have alone: what is at any other is no note.
  */
 export async function setJobsIn(level) {
   const jobs = [];
   const notes = path.join(level, PLACE_JOBS_DIR);
-  const places = (await entriesOf(notes)).filter((place) => place.isDirectory());
-  if (places.length === 0) return jobs;
-  const isFilm = await fs.access(path.join(level, FILM_MANIFEST)).then(() => true, () => false);
-  for (const place of places) {
+  for (const place of (await entriesOf(notes)).filter((one) => one.isDirectory())) {
     const add = (set, file) => {
       const job = jobIn(file);
       if (job) jobs.push({ set: `${LOCATIONS_DIR}/${place.name}/sets/${set}`, ...job });
     };
-    const noted = async (dir, isName) => (await entriesOf(dir)).flatMap((entry) => { const name = NOTE.exec(entry.name)?.[1]; return isName(name) ? [[name, path.join(dir, entry.name)]] : []; });
     const dir = path.join(notes, place.name);
-    if (!isFilm) for (const [set, file] of await noted(dir, isSetName)) add(set, file);
-    else if (isSetName(place.name)) for (const set of await entriesOf(dir)) if (set.isDirectory() && isSetName(set.name)) for (const [, file] of await noted(path.join(dir, set.name), isSetStep)) add(set.name, file);
+    for (const entry of await entriesOf(dir)) {
+      const at = path.join(dir, entry.name);
+      const set = NOTE.exec(entry.name)?.[1];
+      if (isSetName(set)) add(set, at);
+      else if (entry.isDirectory() && isSetName(entry.name)) for (const step of await entriesOf(at)) if (isSetStep(NOTE.exec(step.name)?.[1])) add(entry.name, path.join(at, step.name));
+    }
   }
   return jobs;
 }

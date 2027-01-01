@@ -139,9 +139,17 @@ describe.each(Object.entries(LEVELS))("a 3D set of %s with a job under way", (na
     expect([status, body.details, body.message]).toEqual([409, details(SET, { step: null, askedBy: null }), expect.stringMatching(/is not known.*lets the set go: pva_location_sets \{ "cancel": \{ "location": "quay", "set": "a", "free": true \} \}.*a person alone/)]);
   });
 
+  it.each(["agent", "person"] as const)("is held by its job whatever the folder says it is: a manifest written there, or taken away, by the %s", async (who) => {
+    note("a", "splat-draft");
+    for (const change of [() => ask(who, "PUT", `${url}/files`, { path: "film.yaml", content: "title: Another\n" }), () => rmSync(join(root, dir, "film.yaml"), { force: true }), () => put(`${dir}/film.yaml`, "title: Another\n")]) {
+      await change();
+      const { status, body } = await ask(who, "POST", `${url}/move`, { from: SET, to: "locations/quay/sets/b" });
+      expect([status, body.error]).toEqual([409, "SET_JOB_UNDER_WAY"]);
+    }
+  });
+
   it("is held by what is a note's place alone: a file nobody could let go of holds nothing", async () => {
-    // The place of a film's note is none in a channel or a series, and the other way round; nor is a name no set has.
-    put(isFilm ? `${dir}/.place-jobs/quay/a.json` : `${dir}/.place-jobs/quay/a/pose.json`, "{");
+    // A name that no set and no step has.
     put(isFilm ? `${dir}/.place-jobs/quay/a/No Step.json` : `${dir}/.place-jobs/quay/No Set.json`, "{");
     expect((await ask("person", "POST", `${url}/move`, { from: "locations/quay", to: "locations/pier" })).status).toBe(200);
   });
@@ -153,6 +161,12 @@ describe.each(Object.entries(LEVELS))("a 3D set of %s with a job under way", (na
     symlinkSync("../stash/quay", join(root, dir, "locations/quay"));
     for (const from of ["stash/quay", "stash", "locations/quay"]) expect((await ask("person", "POST", `${url}/move`, { from, to: "elsewhere" })).status, from).toBe(409);
   });
+});
+
+it("a set whose job an episode asked for that is gone says so, and where it is closed then", async () => {
+  put("lessons/series/physics/.place-jobs/quay/a.json", JSON.stringify({ version: 1, step: "pose", by: { channel: "lessons", series: "physics", episode: "gone" }, over: null }));
+  const { body } = await ask("person", "POST", "/api/channels/lessons/series/physics/move", { from: SET, to: "locations/quay/sets/b" });
+  expect(body.message).toMatch(/asked for by lessons\/physics\/gone, which is gone.*at any episode that sees the place/);
 });
 
 it("a series' set with a job is kept where it is by the routes of its channel too; the series is renamed whole", async () => {
