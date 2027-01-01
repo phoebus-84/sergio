@@ -14,7 +14,6 @@ import { existsSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { load as parseYaml } from "js-yaml";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
-import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 import type { GateReview } from "@studio/contracts/src/gate-review.mjs";
 import { whoseDecision } from "@studio/contracts/src/by-key.mjs";
 import { peopleOf } from "@studio/contracts/src/people.mjs";
@@ -28,6 +27,7 @@ import {
   verifySheetReview,
   type SheetReviewVerdict,
 } from "@studio/contracts/src/sheet-reviews.mjs";
+import { readHeldSync, readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 const SHEET_IMAGE = /^sheet\.jpg$/;
 const STILL = /^frames\/\d{3}\.jpg$/;
@@ -52,7 +52,7 @@ interface SheetOnDisk {
 /** Whether a file is the one of a hash; what is no regular file is none, and is not waited on. */
 function isOf(file: string, hash: string): boolean {
   try {
-    return bare(sha256(readRegularFileSync(file))) === bare(hash);
+    return bare(sha256(readHeldSync("media", file))) === bare(hash);
   } catch (error) {
     if ((error as { code?: string }).code === "NOT_A_REGULAR_FILE") return false;
     throw error;
@@ -65,10 +65,10 @@ function sheetOnDisk(episodeDir: string): SheetOutcome<SheetOnDisk> {
   if (!existsSync(reportFile)) return refuse("no-sheet", `${LAYOUT_SHEET_REPORT} does not exist: make the layout sheet first`);
   let bytes: Buffer;
   try {
-    bytes = readRegularFileSync(reportFile);
+    bytes = readHeldSync("record", reportFile);
   } catch (error) {
-    if ((error as { code?: string }).code !== "NOT_A_REGULAR_FILE") throw error;
-    return refuse("bad-sheet", `${LAYOUT_SHEET_REPORT} is not a file: make the layout sheet again`);
+    if (!["NOT_A_REGULAR_FILE", "FILE_TOO_LARGE"].includes((error as { code?: string }).code ?? "")) throw error;
+    return refuse("bad-sheet", `${LAYOUT_SHEET_REPORT} is not a file, or is longer than any: make the layout sheet again`);
   }
   let report: { inputsHash?: unknown; sheet?: { path?: unknown; hash?: unknown }; frames?: unknown };
   try {
@@ -150,7 +150,7 @@ export function sheetReviewStatus(input: { libraryRoot: string; ref: EpisodeRef;
   if (!existsSync(file)) return { state: "unreviewed", message: "nobody has reviewed this sheet" };
   let review: unknown;
   try {
-    review = JSON.parse(readRegularFileSync(file).toString("utf-8"));
+    review = JSON.parse(readHeldTextSync("record", file));
   } catch {
     review = null;
   }

@@ -8,7 +8,7 @@
 // series', else its project's. Nothing has to have one.
 // ---------------------------------------------------------------------------
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { parse as parseYaml } from "yaml";
 import {
@@ -17,6 +17,7 @@ import {
 } from "@studio/contracts/src/layout.mjs";
 import { STYLE_DIR, STYLE_MANIFEST, type StyleLevel } from "@studio/contracts/src/style.mjs";
 import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
+import { readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 export class StyleError extends Error {
   constructor(message: string, readonly code: string, readonly problems: { code: string; path: string; message: string }[] = []) {
@@ -171,7 +172,7 @@ export function unitsUnder(root: string, target: StyleTarget): UnitRef[] {
 
 const readYaml = (file: string): Record<string, unknown> | null => {
   try {
-    const doc = parseYaml(readFileSync(file, "utf-8"));
+    const doc = parseYaml(readHeldTextSync("manifest", file));
     return doc && typeof doc === "object" && !Array.isArray(doc) ? (doc as Record<string, unknown>) : null;
   } catch {
     return null;
@@ -180,7 +181,7 @@ const readYaml = (file: string): Record<string, unknown> | null => {
 
 const readJson = (file: string): Record<string, unknown> | null => {
   try {
-    const doc = JSON.parse(readFileSync(file, "utf-8"));
+    const doc = JSON.parse(readHeldTextSync("record", file));
     return doc && typeof doc === "object" && !Array.isArray(doc) ? (doc as Record<string, unknown>) : null;
   } catch {
     return null;

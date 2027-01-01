@@ -7,7 +7,7 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, openSync, readSync, readdirSync, statSync } from "node:fs";
+import { closeSync, existsSync, readSync, readdirSync, statSync } from "node:fs";
 import { isAbsolute, join, posix, relative, sep } from "node:path";
 import {
   CHARACTER_MANIFEST, FORMS_DIR, currentReleaseOf, validateCharacter,
@@ -15,6 +15,7 @@ import {
 } from "@studio/contracts/src/character.mjs";
 import { existingCharacter, readCharacter, serializeYaml, writeRecord, type Problem } from "./characters.js";
 import { CastError, assertSlug, castWritePlace, ownerLabel, type Owner } from "./owners.js";
+import { openRegularFileSync } from "@studio/contracts/src/regular-file.mjs";
 
 /** Files a desktop leaves behind: not part of what was released. */
 const IGNORED = new Set([".DS_Store", "Thumbs.db", "desktop.ini"]);
@@ -40,7 +41,7 @@ export function treeOf(files: readonly { path: string; sha256: string; bytes: nu
 export function fileSha256(file: string): string {
   const hash = createHash("sha256");
   const buffer = Buffer.allocUnsafe(1 << 20);
-  const descriptor = openSync(file, "r");
+  const descriptor = openRegularFileSync(file);
   try {
     for (let read = readSync(descriptor, buffer, 0, buffer.length, null); read > 0; read = readSync(descriptor, buffer, 0, buffer.length, null)) {
       hash.update(buffer.subarray(0, read));

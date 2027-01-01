@@ -14,7 +14,7 @@
 // implementation with a different vocabulary and must not be used here.
 // ---------------------------------------------------------------------------
 
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import * as path from "node:path";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { parseJournal, JOURNAL_RELATIVE_PATH, appendJournalEvent } from "@studio/contracts/src/journal.mjs";
@@ -46,7 +46,7 @@ import { decisionTime, isSpecSentBack, journalLines, personsRejection } from "@s
 import { attemptDecided, SPEC_STAGE, specHold, specUnderReview, type SpecHold } from "./spec-hold.js";
 import { stalenessOf } from "./staleness-report.js";
 import { wasEverRejected } from "./unasked-review.js";
-import { pipelineSurelyOf } from "../pipeline/declared.js";
+import { pipelineSurelyOf, unreadDeclaration } from "../pipeline/declared.js";
 // Loaded, it says the judge that what a stage writes for the agent is asked by (ADR-0136).
 import "../pipeline/who-decides.js";
 import { planRerun } from "../rerun/index.js";
@@ -58,6 +58,8 @@ import type {
   OutcomeStatus, SelectInput, EpisodeTakes, StageTakesReport, StageReasonCode, BudgetRefusal, ClaimKind, ClaimOptions,
   StageAcceptance, StageEvidenceVerdict, StageReviewReport,
 } from "./types.js";
+import { readHeldText } from "@studio/contracts/src/held-files.mjs";
+import { whyNotRead } from "@studio/contracts/src/regular-file.mjs";
 
 /** A pipeline as resolved, with what of its folders is there and could not be read as a manifest. */
 type Resolved = ResolvedPipeline & { unread: readonly string[] };
@@ -541,6 +543,9 @@ export class ExecutionService {
 
   /** Resolve the pipeline, failing rather than guessing when it cannot be read. */
   protected async resolve(pipeline: string, ref: EpisodeRef): Promise<Result<Resolved, ExecutionError>> {
+    // What says which pipeline the unit runs and cannot be read is never taken for a file that is not there: nothing is judged or run by another (ADR-0139).
+    const unread = this.options.isPipelineNamed ? null : unreadDeclaration(path.resolve(this.options.libraryRoot), ref);
+    if (unread) return err({ code: "PIPELINE_UNRESOLVED", message: unread.message });
     try {
       // A loader per call, reading only the folders where pipelines live for
       // this unit (#253): nothing is kept, so a pipeline edited in the
@@ -574,7 +579,7 @@ export class ExecutionService {
     const file = path.join(episodeDir, JOURNAL_RELATIVE_PATH);
     let contents: string;
     try {
-      contents = await readFile(file, "utf-8");
+      contents = await readHeldText("journal", file);
     } catch (e) {
       // Absent is a new episode. Anything else — a permissions error, an
       // unreadable mount, a directory sitting where the file should be — is
@@ -587,7 +592,7 @@ export class ExecutionService {
       }
       return err({
         code: "JOURNAL_UNREADABLE",
-        message: `Journal for this episode could not be read: ${e instanceof Error ? e.message : String(e)}`,
+        message: `Journal for this episode could not be read: ${whyNotRead(e)}`,
       });
     }
     try {

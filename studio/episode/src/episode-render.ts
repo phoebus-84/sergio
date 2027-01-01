@@ -12,7 +12,7 @@
 
 import { defaultRenderConcurrency, renderBrowsers, renderSegmentFrames } from "./render-concurrency.js";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { defectFindings, measureDefects, type DefectFinding } from "@av/media-measure";
 import { auditExpectation, auditRender, EditTimelineSchema, renderTimeline, type AuditFinding, type AuditResult, type RenderResult, type RenderTimelineOptions } from "@av/remotion-composer";
@@ -36,6 +36,7 @@ import { provenanceBeforeRender } from "./render-provenance.js";
 import { referencesInTimeline } from "./reference-pictures.js";
 import { notWritable } from "./inside.js";
 import { renderCacheOf, requireSameCache } from "./render-cache.js";
+import { readHeldSync, readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 const LABEL = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
@@ -114,7 +115,7 @@ function replaceTimeline(episodeDir: string, text: string): string | null {
   // Asked for before the one there is kept: refused, neither is written.
   placeAsked(path);
   if (existsSync(path)) {
-    const previous = readFileSync(path);
+    const previous = readHeldSync("cut", path);
     if (!previous.equals(Buffer.from(text, "utf-8"))) {
       backup = EDIT_TIMELINE_PATH.replace(/\.json$/, `.${sha256(previous).slice(0, 8)}.bak.json`);
       putCopy(path, join(episodeDir, backup));
@@ -246,7 +247,7 @@ function timelineOf(episodeDir: string, options: BuildOptions): TimelineDecision
   const path = join(episodeDir, EDIT_TIMELINE_PATH);
   let stored: { text: string; doc: any } | null = null;
   if (existsSync(path)) {
-    const text = readFileSync(path, "utf-8");
+    const text = readHeldTextSync("cut", path);
     try {
       stored = { text, doc: JSON.parse(text) };
     } catch (error) {
@@ -342,7 +343,7 @@ export interface CurrentTimeline extends WrittenTimeline {
 function rebuiltTimeline(episodeDir: string, decision: TimelineDecision, before: Buffer | null): { files: Output[]; backup: string | null; warning: string | null } {
   if (decision.rebuilt === null) return { files: [], backup: null, warning: null };
   const path = join(episodeDir, EDIT_TIMELINE_PATH);
-  const now = existsSync(path) ? readFileSync(path) : null;
+  const now = existsSync(path) ? readHeldSync("cut", path) : null;
   if (now === null ? before !== null : before === null || !now.equals(before)) {
     return { files: [], backup: null, warning: `${EDIT_TIMELINE_PATH} changed while this rendered and was left as it is: the timeline rendered is in the render's own snapshot` };
   }
@@ -466,7 +467,7 @@ export async function renderEpisode(episodeDir: string, options: EpisodeRenderOp
   // Asked as the render starts, and never after: one under way ends (ADR-0107).
   if (!options.specAsked) requireNotSentBack(episodeDir, options.episodeRef);
   const stored = join(episodeDir, EDIT_TIMELINE_PATH);
-  const before = existsSync(stored) ? readFileSync(stored) : null;
+  const before = existsSync(stored) ? readHeldSync("record", stored) : null;
   const decision = decideEditTimeline(episodeDir, options);
   const by = { ...options.by, correlationId: options.by?.correlationId ?? newStepId() };
   // Refused before anything is written: not even a rebuilt timeline.

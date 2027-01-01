@@ -10,7 +10,6 @@
 // ---------------------------------------------------------------------------
 
 import { climbs } from "@studio/contracts/src/path-guard.mjs";
-import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 import type { FastifyInstance } from "fastify";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, statSync } from "node:fs";
@@ -18,6 +17,7 @@ import { join } from "node:path";
 import { episodePath, sourcePath } from "@studio/contracts/src/layout.mjs";
 import { reviewSheet, sheetReviewStatus } from "@studio/runtime";
 import { ErrorCode, GatewayError, refuse } from "../errors/index.js";
+import { readHeldSync, readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 interface EpisodeRef {
   channel: string;
@@ -42,7 +42,7 @@ const sha256 = (bytes: Buffer) => `sha256:${createHash("sha256").update(bytes).d
 /** A file's JSON; null for one that is missing, is not JSON, or is no regular file: a pipe there is not waited on, and holds no other request. */
 const readJson = (file: string): any => {
   try {
-    return JSON.parse(readRegularFileSync(file).toString("utf-8"));
+    return JSON.parse(readHeldTextSync("record", file));
   } catch {
     return null;
   }
@@ -51,7 +51,7 @@ const readJson = (file: string): any => {
 /** A file's hash; null for what is no regular file, which is not the one pictured. */
 const hashOf = (file: string): string | null => {
   try {
-    return sha256(readRegularFileSync(file));
+    return sha256(readHeldSync("media", file));
   } catch (error) {
     if ((error as { code?: string }).code === "NOT_A_REGULAR_FILE") return null;
     throw error;

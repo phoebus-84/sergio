@@ -13,13 +13,14 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { validateTimeline } from "@av/remotion-composer";
 import { validateEditTimeline } from "@studio/contracts/src/edit-timeline.mjs";
 import { outputProfile } from "@studio/contracts/src/output-profiles.mjs";
 import { naturalSegmentOrder, readWavFacts, validateNarrationManifest } from "./narration-manifest.js";
 import { resolveSceneFrames } from "./scene-images.js";
+import { readHeldSync } from "@studio/contracts/src/held-files.mjs";
 
 export const TIMELINE_FPS = 30;
 /** Frames a crossfade between two scenes lasts, centred on their boundary. */
@@ -107,7 +108,7 @@ function build(episodeDir: string, options: BuildOptions): BuildResult {
   const read = (relative: string): Buffer => {
     let bytes: Buffer;
     try {
-      bytes = readFileSync(join(episodeDir, relative));
+      bytes = readHeldSync("record", join(episodeDir, relative));
     } catch (error) {
       throw new Problem({ code: "missing-asset", path: relative, message: `${relative} cannot be read: ${(error as Error).message}` });
     }

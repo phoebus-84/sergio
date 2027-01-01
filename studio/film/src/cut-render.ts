@@ -18,7 +18,7 @@
 // ---------------------------------------------------------------------------
 
 import { lstat, rm } from "node:fs/promises";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { basename, join, relative, resolve, sep } from "node:path";
 import {
   checkCut, extractStill, fileIdentitySync, renderCut, renderCutFrame, CutError,
@@ -50,6 +50,7 @@ import {
 } from "./units.js";
 import { makeEngineFolder } from "@studio/contracts/src/engine-folder.mjs";
 import { cacheOutput, newStepId, OutputRefused, placeOutputs, whereUnitIs, withStaging, type ChangeBy, type Output } from "@studio/contracts/src/unit-outputs.mjs";
+import { readHeldSync, readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 export type { RenderQuality };
 
@@ -96,7 +97,7 @@ export function readPointer(root: string, ref: UnitRef, quality: RenderQuality):
   const output = join(cutUnitDir(root, ref), "output");
   let pointer: Partial<RenderPointer>;
   try {
-    pointer = JSON.parse(readRegularFileSync(join(output, rendersIn(cutLevelOf(root, ref)), POINTER[quality])).toString("utf-8")) as Partial<RenderPointer>;
+    pointer = JSON.parse(readHeldTextSync("record", join(output, rendersIn(cutLevelOf(root, ref)), POINTER[quality]))) as Partial<RenderPointer>;
   } catch {
     return null;
   }
@@ -181,7 +182,7 @@ function keptIn(root: string, unit: UnitRef, pointer: RenderPointer, quality: Re
   const { cut } = readCut(root, unit);
   let rendered: CutTimeline | null = null;
   try {
-    rendered = JSON.parse(readFileSync(join(cutUnitDir(root, unit), "output", `${pointer.renderId}.cut.json`), "utf-8")) as CutTimeline;
+    rendered = JSON.parse(readHeldTextSync("cut", join(cutUnitDir(root, unit), "output", `${pointer.renderId}.cut.json`))) as CutTimeline;
   } catch { /* a render kept without the cut it was made of */ }
   for (const one of [cut, rendered]) {
     if (!Array.isArray(one?.tracks)) continue;
@@ -753,7 +754,7 @@ async function renderHeld(root: string, ref: UnitRef, options: RenderUnitOptions
       const pointerPath = join(outputDir, POINTER[quality]);
       // Written over the pointer that was read, or looked at again.
       for (let tries = 0; ; tries++) {
-        const there = existsSync(pointerPath) ? readRegularFileSync(pointerPath) : null;
+        const there = existsSync(pointerPath) ? readHeldSync("record", pointerPath) : null;
         const now = readCut(root, ref);
         if (now.hash !== stored.hash) {
           const present = readPointer(root, ref, quality);
@@ -841,7 +842,7 @@ const lineOf = (unit: UnitRef, { renderId, frames, cutRevision, actor, correlati
 function waitingIn(folder: string, name: string): WaitingLine | string {
   let said: Partial<Record<keyof WaitingLine, unknown>> | null;
   try {
-    said = JSON.parse(readRegularFileSync(join(folder, name)).toString("utf-8")) as typeof said;
+    said = JSON.parse(readHeldTextSync("record", join(folder, name))) as typeof said;
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
   }

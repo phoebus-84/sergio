@@ -9,7 +9,7 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { lstatSync, existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { parse as parseYaml } from "yaml";
 import {
@@ -20,6 +20,8 @@ import {
   sceneOrder, shotOrder, validateManifest,
   type FilmLevel, type FilmManifest, type ManifestProblem, type SceneManifest, type ShotManifest,
 } from "@studio/contracts/src/film.mjs";
+import { readHeldSync } from "@studio/contracts/src/held-files.mjs";
+import { whyNotRead } from "@studio/contracts/src/regular-file.mjs";
 
 export { SELF };
 export type { FilmLevel };
@@ -145,9 +147,11 @@ export function readManifest<T = FilmManifest | SceneManifest | ShotManifest>(ro
   const path = join(unitDir(root, ref), MANIFEST_NAME[level]);
   let bytes: Buffer;
   try {
-    bytes = readFileSync(path);
-  } catch {
-    return { manifest: null, problems: [{ code: "missing", path: "$", message: `${MANIFEST_NAME[level]} is not there` }], path, hash: null };
+    bytes = readHeldSync("manifest", path);
+  } catch (error) {
+    const isThere = lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+    const problem = isThere ? { code: "unreadable", path: "$", message: `${MANIFEST_NAME[level]} cannot be read: ${whyNotRead(error)}` } : { code: "missing", path: "$", message: `${MANIFEST_NAME[level]} is not there` };
+    return { manifest: null, problems: [problem], path, hash: null };
   }
   // One read for the document and its state, so the two always agree.
   const hash = manifestHash(bytes);

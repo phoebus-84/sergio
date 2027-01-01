@@ -15,7 +15,6 @@
 import { RecordNotKept } from "@studio/contracts/src/guarded-write.mjs";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import * as fs from "node:fs/promises";
-import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { channelPath, seriesPath, episodePath, SELF, workspacePath } from "@studio/contracts/src/layout.mjs";
 import { resolvePresentation } from "@studio/contracts/src/presentation.mjs";
@@ -42,6 +41,7 @@ import type { SetJobNoted } from "@studio/contracts/src/set-jobs.mjs";
 import type {
   FileCreated, FileDeleted, FileEntry, FileMoved, FilesUploaded, FileWritten, LevelListing, RevisionList, RevisionRestored,
 } from "@studio/contracts/bindings/ts/level-files.ts";
+import { readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 export type Level = "channel" | "series" | "episode";
 
@@ -807,7 +807,7 @@ export function registerWorkspaceFileRoutes(
       path: target, named: relative, id, expected: expectedRevision,
       // What a held cut stands on is a person's (ADR-0073): the text it would hold is the kept one.
       allow: ({ kept, real, looks }) => {
-        const after = () => readFileSync(kept, "utf-8");
+        const after = () => readHeldTextSync("media", kept);
         return refusedToAgent(root, request, [{ absolute: target, after, named: relative }, { absolute: real, after, named: relative }], looks);
       },
     });

@@ -1,5 +1,6 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
+import { readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 const LEGACY_PATHS: Record<string, string> = {
   "brief.md": "artifacts/brief.md",
@@ -40,7 +41,7 @@ function nonEmptyPath(candidate: string, directoryArtifact: boolean): boolean {
 
 function currentRenderExists(episodeDir: string, pointerPath: string): boolean {
   try {
-    const pointer = JSON.parse(readFileSync(pointerPath, "utf-8")) as { path?: unknown };
+    const pointer = JSON.parse(readHeldTextSync("record", pointerPath)) as { path?: unknown };
     if (typeof pointer.path !== "string" || path.isAbsolute(pointer.path) || pointer.path.includes("..")) return false;
     return existsSync(path.join(episodeDir, "output", pointer.path));
   } catch {

@@ -8,7 +8,7 @@
 
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import * as fs from "node:fs/promises";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import * as path from "node:path";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { EventBus, asAgents, createEvent, type GatewayEvent } from "../events/bus.js";
@@ -20,6 +20,7 @@ import { validateReviewThread } from "@studio/contracts/src/review-thread.mjs";
 import { MovedMeanwhile, inOneGo } from "@studio/contracts/src/doors.mjs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
+import { readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -168,7 +169,7 @@ export function registerReviewRoutes(
       const filePath = threadFilePath(root, channel, series, episode, threadId);
       let thread: StoredThread;
       try {
-        thread = threadIn(filePath, readFileSync(filePath, "utf-8")).stored;
+        thread = threadIn(filePath, readHeldTextSync("record", filePath)).stored;
       } catch (error) {
         return () => refuseUnread(request, reply, error);
       }

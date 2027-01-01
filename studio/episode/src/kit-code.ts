@@ -10,13 +10,14 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { putFiles } from "@studio/contracts/src/guarded-write.mjs";
 import { basename, dirname, join } from "node:path";
 import { isApplicationKit, loadLibraryKit } from "@av/remotion-composer";
 import { KIT_BUNDLE, KIT_RELEASE_FILE, KIT_SOURCE, validateKitRelease } from "@studio/contracts/src/kit-releases.mjs";
 import { SERIES_TEMPLATE_MANIFEST } from "@studio/contracts/src/layout.mjs";
 import { bundleSource, TemplateCodeError } from "./template-code.js";
+import { readHeldSync, readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const EXACT = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -70,7 +71,7 @@ function kitPinnedBy(place: KitPlace): string[] {
         const manifest = join(templates, id, version, SERIES_TEMPLATE_MANIFEST);
         if (!existsSync(manifest)) continue;
         try {
-          const kits = JSON.parse(readFileSync(manifest, "utf-8")).kits as { name: string; version: string; level: string }[] | undefined;
+          const kits = JSON.parse(readHeldTextSync("template", manifest)).kits as { name: string; version: string; level: string }[] | undefined;
           if (kits?.some((k) => k.name === place.name && k.version === place.version && k.level === level)) pins.push(`${series}/${id}@${version}`);
         } catch {
           pins.push(`${series}/${id}@${version} (unreadable)`);
@@ -144,7 +145,7 @@ export function readKitRelease(dir: string, place: { name: string; version: stri
   const label = `${place.name}@${place.version}`;
   const manifestFile = join(dir, KIT_RELEASE_FILE);
   if (!existsSync(manifestFile)) return { ok: false, code: "missing-kit", message: `${label} has no ${KIT_RELEASE_FILE}: seal it (vpr kit seal)` };
-  const manifestText = readFileSync(manifestFile, "utf-8");
+  const manifestText = readHeldTextSync("template", manifestFile);
   let release: any;
   try {
     release = JSON.parse(manifestText);
@@ -156,7 +157,7 @@ export function readKitRelease(dir: string, place: { name: string; version: stri
   if (release.name !== place.name || release.version !== place.version) return { ok: false, code: "bad-kit", message: `${KIT_RELEASE_FILE} says ${release.name}@${release.version}, not ${label}` };
   const file = join(dir, KIT_BUNDLE);
   if (!existsSync(file)) return { ok: false, code: "missing-kit", message: `${label}'s ${KIT_BUNDLE} is missing` };
-  const bytes = readFileSync(file);
+  const bytes = readHeldSync("template", file);
   if (sha256(bytes) !== release.bundle.hash) return { ok: false, code: "kit-mismatch", message: `${label}'s ${KIT_BUNDLE} is not the bundle it sealed: a kit never changes, make a new version` };
   const loaded = loadLibraryKit(file, bytes, release.bundle.hash);
   if (!loaded.ok) return { ok: false, code: "bad-kit", message: `${label}: ${loaded.message}` };

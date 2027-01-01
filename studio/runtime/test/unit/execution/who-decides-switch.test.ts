@@ -58,7 +58,7 @@ const OWN = (id: string, review: string) => `pipeline:
     - { id: picture, name: Picture, type: editorial, outputs: [{ contract: picture.md, version: "1.0.0" }], gates: { autopilot: true, review: none, retry_on_failure: 0 }, depends_on: [words] }
 `;
 
-async function unit(level: Level, { key = KEY as string | null, manifests = {} as Record<string, string> } = {}) {
+async function unit(level: Level, { key = KEY as string | null, manifests = {} as Record<string, string>, isPipelineNamed = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), "who-decides-"));
   roots.push(root);
   const { ref } = level;
@@ -79,7 +79,7 @@ async function unit(level: Level, { key = KEY as string | null, manifests = {} a
   }
 
   const serviceWith = (operatorKey: string | null) => new ExecutionService({
-    libraryRoot: root, builtinPipelines: BUILTIN, operatorKey, review: new JournalReviewGate(operatorKey),
+    libraryRoot: root, builtinPipelines: BUILTIN, isPipelineNamed, operatorKey, review: new JournalReviewGate(operatorKey),
     budget: { maySpend: async () => ok({ reserveId: "none", estimatedCost: 0 }) },
   });
   const service = serviceWith(key);
@@ -123,7 +123,7 @@ async function unit(level: Level, { key = KEY as string | null, manifests = {} a
   const append = (line: object) => appendFile(join(dir, JOURNAL_RELATIVE_PATH), `${JSON.stringify(line)}\n`);
   for (const [stage, file] of level.before) await perform(stage, file, "planned");
   await perform(level.stage, level.file, "the first");
-  return { root, dir, service, serviceWith, set, status, report, claim, perform, decide, select, journal, lines, append };
+  return { root, dir, runs, service, serviceWith, set, status, report, claim, perform, decide, select, journal, lines, append };
 }
 
 /** The stage after it can be taken, and every reader says the same of it. */
@@ -479,7 +479,7 @@ describe("two rejections, or an approval before one", () => {
 });
 
 describe("a declaration that cannot be read lets go of no review", () => {
-  /** A shot directed by a person, its plan waiting for them, asked by the pipeline a client falls back to. */
+  /** A shot directed by a person, its plan waiting for them, asked by a pipeline that whoever asks has named. */
   const DIRECTED: Level = { ref: SHOT, guided: "film-shot-directed", auto: "film-shot", before: [], stage: "plan", file: "shot-plan.md", next: "media" };
   const strict = async (u: Awaited<ReturnType<typeof unit>>, level: Level, pipeline: string, file: string) => {
     // Said of the stage and of the next one: the file, from the library's top, and what frees it.
@@ -506,16 +506,26 @@ describe("a declaration that cannot be read lets go of no review", () => {
     ["is a folder", async (file) => { await rm(file); await mkdir(file); }],
     ["is a link to nothing", async (file) => { await rm(file); await symlink("gone.yaml", file); }],
   ])("the unit's pipeline.yaml %s", async (_how, broken) => {
-    const u = await unit(DIRECTED);
+    const u = await unit(DIRECTED, { isPipelineNamed: true });
     await broken(join(u.dir, "pipeline.yaml"));
     await strict(u, DIRECTED, "film-shot", "a-film/scenes/010-one/shots/010-a/pipeline.yaml");
   });
 
   it("one of the level above, where the unit has none of its own", async () => {
-    const u = await unit(DIRECTED);
+    const u = await unit(DIRECTED, { isPipelineNamed: true });
     await rm(join(u.dir, "pipeline.yaml"));
     await mkdir(join(u.root, "a-film", "scenes", "010-one", "pipeline.yaml"));
     await strict(u, DIRECTED, "film-shot", "a-film/scenes/010-one/pipeline.yaml");
+  });
+
+  it.each([["the unit's own", "scenes/010-one/shots/010-a"], ["its scene's", "scenes/010-one"], ["its film's", "."]])("and where nobody names one, %s is not taken for the default: nothing is told or taken by another", async (_whose, level) => {
+    const u = await unit(DIRECTED);
+    await rm(join(u.dir, "pipeline.yaml"));
+    await mkdir(join(u.root, "a-film", level, "pipeline.yaml"));
+    const says = new RegExp(`^${join("a-film", level, "pipeline.yaml")} is there and cannot be read: .*until a person mends it, or takes it away$`);
+    await expect(u.status("operator", "film-shot")).rejects.toThrow(says);
+    for (const principal of ["agent", "operator"] as const) await expect(u.claim("plan", { principal }, "film-shot")).rejects.toThrow(says);
+    expect(() => u.runs()).toThrow(says);
   });
 
   it.each<[string, (file: string) => Promise<unknown>]>([

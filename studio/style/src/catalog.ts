@@ -15,7 +15,7 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -25,6 +25,8 @@ import {
 } from "@studio/contracts/src/style.mjs";
 import { channelPath } from "@studio/contracts/src/layout.mjs";
 import { StyleError, assertSlug } from "./levels.js";
+import { readHeldSync, readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
+import { whyNotRead } from "@studio/contracts/src/regular-file.mjs";
 
 /** A template or a style/ folder, read. */
 export interface StyleFolder {
@@ -91,15 +93,27 @@ const parseJson = (text: string, path: string, problems: StyleProblem[]): unknow
 export function readStyleFolder(dir: string): StyleFolder {
   const problems: StyleProblem[] = [];
   const manifestPath = join(dir, STYLE_MANIFEST);
-  const template = existsSync(manifestPath) ? parseJson(readFileSync(manifestPath, "utf-8"), STYLE_MANIFEST, problems) : undefined;
+  const textOf = (file: string, path: string): string | null => {
+    try {
+      return readHeldTextSync("style", file);
+    } catch (error) {
+      problems.push({ code: "unreadable", path, message: `cannot be read: ${whyNotRead(error)}` });
+      return null;
+    }
+  };
+  const docOf = (file: string, path: string): unknown => {
+    const text = textOf(file, path);
+    return text === null ? undefined : parseJson(text, path, problems);
+  };
+  const template = existsSync(manifestPath) ? docOf(manifestPath, STYLE_MANIFEST) : undefined;
   if (template === undefined && problems.length === 0) problems.push({ code: "missing", path: STYLE_MANIFEST, message: `${STYLE_MANIFEST} is not there` });
   const briefPath = join(dir, STYLE_BRIEF);
-  const brief = existsSync(briefPath) ? readFileSync(briefPath, "utf-8") : null;
+  const brief = existsSync(briefPath) ? textOf(briefPath, STYLE_BRIEF) : null;
   const params: Record<string, unknown> = {};
   const paramsDir = join(dir, STYLE_PARAMS_DIR);
   if (isDir(paramsDir)) {
     for (const name of readdirSync(paramsDir).filter((n) => n.endsWith(".json") && !n.startsWith(".")).sort()) {
-      const doc = parseJson(readFileSync(join(paramsDir, name), "utf-8"), `${STYLE_PARAMS_DIR}/${name}`, problems);
+      const doc = docOf(join(paramsDir, name), `${STYLE_PARAMS_DIR}/${name}`);
       if (doc !== undefined) params[name.slice(0, -".json".length)] = doc;
     }
   }
@@ -130,7 +144,7 @@ export function folderHash(dir: string, skip: (path: string) => boolean = () => 
   const outer = createHash("sha256");
   for (const path of folderFiles(dir)) {
     if (skip(path)) continue;
-    const inner = createHash("sha256").update(readFileSync(join(dir, path))).digest("hex");
+    const inner = createHash("sha256").update(readHeldSync("media", join(dir, path))).digest("hex");
     outer.update(`${path}\0${inner}\n`);
   }
   return `sha256:${outer.digest("hex")}`;

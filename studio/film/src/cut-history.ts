@@ -43,10 +43,10 @@ import { movingIn } from "@studio/contracts/src/move-at-once.mjs";
 import { EngineFolderRefused } from "@studio/contracts/src/engine-folder.mjs";
 import { CUT_HISTORY_DIR as HISTORY } from "@studio/contracts/src/engine-records.mjs";
 import { hasCutErrors, validateCutTimeline, type CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
-import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 import { writeAtomically } from "./authoring.js";
 import type { CutRecord } from "./cut-record.js";
 import { cutUnitDir, unitLabel, type UnitRef } from "./units.js";
+import { readHeldSync, readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 /** Where a unit keeps its cut's history: in the engine's own folder for the cut, beside the pieces of its renders. */
 export const CUT_HISTORY_DIR: readonly string[] = HISTORY.split("/");
@@ -183,7 +183,7 @@ function readIndex(dir: string | null): Read {
   const unreadable = { index: empty(), damaged: "the list of its steps cannot be read, so none of those made until now can be taken" };
   let text: string;
   try {
-    text = readRegularFileSync(join(dir, INDEX)).toString("utf-8");
+    text = readHeldTextSync("cut", join(dir, INDEX));
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT" ? { index: empty(), damaged: null } : unreadable;
   }
@@ -208,7 +208,7 @@ function readIndex(dir: string | null): Read {
 function readState(dir: string, kept: Kept): CutTimeline | null {
   let bytes: Buffer;
   try {
-    bytes = readRegularFileSync(join(dir, `${kept.state}.json`));
+    bytes = readHeldSync("cut", join(dir, `${kept.state}.json`));
   } catch {
     return null;
   }
@@ -309,7 +309,7 @@ class Changing {
 
   constructor(private readonly root: string, ref: UnitRef) {
     this.dir = historyFolder(root, ref);
-    this.was = statSync(join(this.dir, INDEX), { throwIfNoEntry: false })?.isFile() ? readRegularFileSync(join(this.dir, INDEX)).toString("utf-8") : null;
+    this.was = statSync(join(this.dir, INDEX), { throwIfNoEntry: false })?.isFile() ? readHeldTextSync("cut", join(this.dir, INDEX)) : null;
     ({ index: this.index, damaged: this.damaged } = readIndex(this.dir));
   }
 
@@ -396,7 +396,7 @@ class Changing {
     for (const name of readdirSync(this.dir)) {
       const state = /^([0-9]+)\.json$/.exec(name)?.[1];
       if (state === undefined || named.has(Number(state))) continue;
-      gone.push([Number(state), readRegularFileSync(join(this.dir, name)).toString("utf-8")]);
+      gone.push([Number(state), readHeldTextSync("cut", join(this.dir, name))]);
       dropState(this.root, this.dir, name);
     }
     return () => {

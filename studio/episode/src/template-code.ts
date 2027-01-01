@@ -12,7 +12,7 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { placeAsked, putFile, putFiles, putMade } from "@studio/contracts/src/guarded-write.mjs";
 import { builtinModules, createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -24,6 +24,7 @@ import { releaseCodeOf } from "./release-code.js";
 import { kitDirOf, pinnedKitHashes, readKitRelease } from "./kit-code.js";
 import { loadEpisode } from "./series-compile.js";
 import { isApplicationKit } from "@av/remotion-composer";
+import { readHeldSync, readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const EXACT = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -60,7 +61,7 @@ function releaseDirOf(seriesDir: string, id: string, version: string): string {
 }
 
 function readManifest(releaseDir: string, label: string): { manifest: any; text: string } {
-  const text = readFileSync(join(releaseDir, SERIES_TEMPLATE_MANIFEST), "utf-8");
+  const text = readHeldTextSync("template", join(releaseDir, SERIES_TEMPLATE_MANIFEST));
   try {
     const manifest = JSON.parse(text);
     if (manifest === null || typeof manifest !== "object" || Array.isArray(manifest)) throw new Error("not an object");
@@ -79,7 +80,7 @@ function pinnedBy(seriesDir: string, id: string, version: string): string[] {
   const pins: string[] = [];
   const names = (file: string, label: string) => {
     try {
-      const doc = JSON.parse(readFileSync(file, "utf-8"));
+      const doc = JSON.parse(readHeldTextSync("template", file));
       if (doc?.template?.id === id && doc?.template?.version === version) pins.push(label);
     } catch {
       pins.push(`${label} (unreadable)`);
@@ -116,7 +117,7 @@ function packageKeyOf(file: string, cache: Map<string, string>): string {
     if (existsSync(manifest)) {
       let key = cache.get(dir);
       if (key === undefined) {
-        const pkg = JSON.parse(readFileSync(manifest, "utf-8")) as { name?: string; version?: string };
+        const pkg = JSON.parse(readHeldTextSync("record", manifest)) as { name?: string; version?: string };
         key = pkg.name ? `${pkg.name}@${pkg.version ?? "0.0.0"}` : "";
         cache.set(dir, key);
       }
@@ -200,7 +201,7 @@ export async function bundleSource(
       });
       b.onLoad({ filter: /.*/ }, (args) => {
         const file = real.get(`${args.namespace}:${args.path}`)!;
-        return { contents: readFileSync(file), loader: LOADERS[extname(file)] ?? "js", resolveDir: dirname(file) };
+        return { contents: readHeldSync("template", file), loader: LOADERS[extname(file)] ?? "js", resolveDir: dirname(file) };
       });
     },
   };
@@ -265,7 +266,7 @@ export async function sealTemplateCode(seriesDir: string, id: string, version: s
   for (const [roleName, name] of Object.entries(SERIES_TEMPLATE_FILES)) {
     const file = join(releaseDir, name);
     if (!existsSync(file)) fail("missing-template", `${label} has no ${name}`);
-    files[name] = readFileSync(file, "utf-8");
+    files[name] = readHeldTextSync("template", file);
     manifest.files[roleName] = { path: name, hash: sha256(files[name]!) };
   }
   const manifestText = `${JSON.stringify(manifest, null, 2)}\n`;
@@ -318,7 +319,7 @@ export async function verifyTemplateCode(seriesDir: string, id: string, version:
       problems.push({ code: "missing-code", message: `${bundle.path} is missing` });
       continue;
     }
-    const bytes = readFileSync(file);
+    const bytes = readHeldSync("template", file);
     if (sha256(bytes) !== bundle.hash) {
       problems.push({ code: "code-mismatch", message: `${bundle.path} is not the code the release sealed` });
       continue;
@@ -362,7 +363,7 @@ export async function verifyTemplateCode(seriesDir: string, id: string, version:
     if (!statSync(dir).isDirectory()) continue;
     let input: any;
     try {
-      input = JSON.parse(readFileSync(join(dir, "input.json"), "utf-8"));
+      input = JSON.parse(readHeldTextSync("template", join(dir, "input.json")));
       if (input === null || typeof input !== "object" || typeof input.spec !== "object" || input.spec === null) throw new Error("not a compile input (no spec)");
     } catch (error) {
       fixtures.push({ name, ok: false, message: `input.json: ${existsSync(join(dir, "input.json")) ? (error as Error).message : "missing"}` });
@@ -390,7 +391,7 @@ export async function verifyTemplateCode(seriesDir: string, id: string, version:
       fixtures.push({ name, ok: true, message: options.dryRun ? "golden would be written" : "golden written" });
     } else if (!existsSync(golden)) {
       fixtures.push({ name, ok: false, message: "no expected-timeline.json: verify --update writes it" });
-    } else if (readFileSync(golden, "utf-8") !== text) {
+    } else if (readHeldTextSync("template", golden) !== text) {
       fixtures.push({ name, ok: false, message: `compiles differently from its expected-timeline.json${pinned ? ", which a pinned release never rewrites" : ""}` });
     } else {
       fixtures.push({ name, ok: true });

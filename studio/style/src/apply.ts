@@ -11,7 +11,7 @@
 // style is made exactly as before; a style is an easier road, not a gate.
 // ---------------------------------------------------------------------------
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml, stringify } from "yaml";
 import {
@@ -29,6 +29,8 @@ import {
   targetLabel, targetLevel, unitContext, unitLevel, type StyleTarget, type UnitRef,
 } from "./levels.js";
 import { STYLE_READERS, dependentsOf, syncStylePin, syncStylePins, type PinOutcome } from "./pins.js";
+import { readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
+import { whyNotRead } from "@studio/contracts/src/regular-file.mjs";
 
 const writeAtomically = (target: string, content: string): void => putFile(target, content);
 
@@ -50,15 +52,18 @@ export interface TargetStyle {
   problems: StyleProblem[];
 }
 
+/** Whether an error is of the reading of a file, and not of what it says. */
+const isNotRead = (error: unknown): boolean => typeof (error as { code?: unknown } | null)?.code === "string";
+
 function readBinding(dir: string): { binding: StyleBinding | null; problems: StyleProblem[] } {
   const file = join(dir, STYLE_BINDING);
   if (!existsSync(file)) return { binding: null, problems: [{ code: "missing", path: STYLE_BINDING, message: `${STYLE_BINDING} is not there: where the style came from is unknown` }] };
   try {
-    const doc = parseYaml(readFileSync(file, "utf-8"));
+    const doc = parseYaml(readHeldTextSync("style", file));
     const problems = validateStyleBinding(doc).map((p) => ({ ...p, path: `${STYLE_BINDING}${p.path.slice(1)}` }));
     return { binding: problems.length === 0 ? (doc as StyleBinding) : null, problems };
   } catch (error) {
-    return { binding: null, problems: [{ code: "yaml", path: STYLE_BINDING, message: `does not parse: ${error instanceof Error ? error.message : String(error)}` }] };
+    return { binding: null, problems: [{ code: "yaml", path: STYLE_BINDING, message: isNotRead(error) ? `cannot be read: ${whyNotRead(error)}` : `does not parse: ${error instanceof Error ? error.message : String(error)}` }] };
   }
 }
 

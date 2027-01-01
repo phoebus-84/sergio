@@ -15,10 +15,12 @@
 // them, so a new job type needs no change here.
 // ---------------------------------------------------------------------------
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { load as loadYaml } from "js-yaml";
 import { channelPath, SELF, seriesPath } from "@studio/contracts/src/layout.mjs";
+import { readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
+import { whyNotRead } from "@studio/contracts/src/regular-file.mjs";
 
 export const EXECUTORS_RELATIVE = join(".render", "executors.json");
 
@@ -50,7 +52,12 @@ function executorsIn(value: unknown, file: string): Record<string, string> {
 
 function read(file: string, parse: (text: string) => unknown): Record<string, string> {
   if (!existsSync(file)) return {};
-  const text = readFileSync(file, "utf-8");
+  let text: string;
+  try {
+    text = readHeldTextSync("settings", file);
+  } catch (error) {
+    throw new Error(`${file} cannot be read: ${whyNotRead(error)}`);
+  }
   // A settings file of comments only (as a new film's is) names nothing: this js-yaml refuses an empty document.
   if (text.split(/\r?\n/).every((line) => line.trim() === "" || line.trim().startsWith("#"))) return {};
   let value: unknown;

@@ -20,8 +20,8 @@ import { EPISODES_CONTAINER, SCENES_CONTAINER, SERIES_CONTAINER, SHOTS_CONTAINER
 import { readOperatorKey } from "@studio/contracts/src/operator-key.mjs";
 import { keepPerson, peopleOf, personBeside, validatePeople, vouching, whyNotVouched, type KeyReplaced, type PersonHere } from "@studio/contracts/src/people.mjs";
 import { NoPersonKeys, personKeyOf, whyNoPersonKeys } from "@studio/contracts/src/person-key.mjs";
-import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 import { SHEET_REVIEW_PATH } from "@studio/contracts/src/sheet-reviews.mjs";
+import { readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 /** What a studio reads at its start, at most, to say how many decisions do not count: the rest is said to be more. */
 export const MOST_READ = { units: 500, bytes: 64 * 1024 * 1024 };
@@ -86,7 +86,7 @@ class Reading {
       const size = statSync(join(this.root, file), { throwIfNoEntry: false })?.size;
       if (size === undefined || !this.may(this.bytes + size, this.most?.bytes)) return null;
       this.bytes += size;
-      return readRegularFileSync(join(this.root, file)).toString("utf-8");
+      return readHeldTextSync(basename(file) === basename(JOURNAL_RELATIVE_PATH) ? "journal" : "record", join(this.root, file));
     } catch (error) {
       if (!isMissing(error)) this.leave(file, `it cannot be read (${(error as NodeJS.ErrnoException).code ?? "no plain file"})`);
       return null;

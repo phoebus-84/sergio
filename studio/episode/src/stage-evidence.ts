@@ -10,7 +10,7 @@
 // itself. Reads only.
 // ---------------------------------------------------------------------------
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { NARRATION_TAKES_PATH, checkEpisode, isSpecDriven, loadEpisode, pinsBringingTakes, seriesRulesOf } from "./series-compile.js";
 import type { SeriesCompileProblem } from "./series-compile.js";
@@ -19,6 +19,7 @@ import { decideEditTimeline, RENDER_AUDIT } from "./episode-render.js";
 import type { TimelineDecision } from "./episode-render.js";
 import { layoutSheetStatusOf } from "./layout-sheet.js";
 import { sheetApprovalPolicy, sheetReviewOf } from "./sheet-review.js";
+import { readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 export type StageEvidenceState = "pending" | "completed" | "awaiting_review" | "stale" | "failed";
 
@@ -102,7 +103,7 @@ export function seriesStageEvidence(
   const done = (...stages: SeriesStage[]) => stages.every((s) => out[s].state === "completed");
 
   // spec
-  const specText = readFileSync(join(episodeDir, "episode-spec.json"), "utf-8");
+  const specText = readHeldTextSync("spec", join(episodeDir, "episode-spec.json"));
   const placeholders = specText.split(PLACEHOLDER).length - 1;
   const loaded = loadEpisode(episodeDir, options);
   // Loading reads the takes, the pins and the theme too: their problems are their stages', not the spec's.
@@ -220,7 +221,7 @@ function takesVerdict(episodeDir: string, problems: SeriesCompileProblem[]): Sta
   }
   let doc: { units?: unknown[]; takes?: { id?: string; timing?: unknown }[] };
   try {
-    doc = JSON.parse(readFileSync(path, "utf-8"));
+    doc = JSON.parse(readHeldTextSync("record", path));
   } catch (error) {
     return { state: "failed", reason: `${NARRATION_TAKES_PATH} is not JSON: ${(error as Error).message}` };
   }
@@ -255,7 +256,7 @@ function renderVerdict(episodeDir: string, decision: TimelineDecision): StageVer
 
 function readJson(path: string): unknown {
   try {
-    return JSON.parse(readFileSync(path, "utf-8"));
+    return JSON.parse(readHeldTextSync("record", path));
   } catch {
     return null;
   }

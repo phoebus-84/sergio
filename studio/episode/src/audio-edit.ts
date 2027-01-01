@@ -16,12 +16,13 @@
 
 import { climbs } from "@studio/contracts/src/path-guard.mjs";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { quietestPoint, renderRecipe, scan, type Clip, type Master, type Recipe, type Track } from "@av/audio-edit";
 import { placeOutputs, withStaging, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 import { EDIT_SUFFIX, PEAKS_SUFFIX, validateAudioEdit, type AudioEditPlacement, type AudioEditRecord } from "@studio/contracts/src/audio-edits.mjs";
 import { PathRefused, writePlace } from "@studio/contracts/src/write-place.mjs";
+import { readHeldSync, readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 export type WordRef = number | string | { word: number | string; occurrence?: number };
 export interface WordAnchor { word: number | string; occurrence?: number; edge: "start" | "end" }
@@ -169,14 +170,14 @@ export async function resolveEdit(dir: string, recipe: EditRecipe): Promise<{ re
   if (!Array.isArray(recipe.tracks) || recipe.tracks.length === 0 || !recipe.tracks.every((t) => t && Array.isArray(t.clips))) {
     throw new EditError("bad-recipe", "$.tracks: a list of tracks, each with its clips", "$.tracks");
   }
-  const takesDoc = existsSync(join(dir, TAKES_PATH)) ? JSON.parse(readFileSync(join(dir, TAKES_PATH), "utf-8")) : { takes: [] };
+  const takesDoc = existsSync(join(dir, TAKES_PATH)) ? JSON.parse(readHeldTextSync("record", join(dir, TAKES_PATH))) : { takes: [] };
   const takes = new Map<string, TakeInfo>();
   const inputs: Record<string, string> = {};
   const concerns: string[] = [];
   const read = (path: string, where: string) => {
     const full = inside(dir, path, where);
     const rel = relative(realpathSync(dir), full).split(sep).join("/");
-    inputs[rel] = sha256(readFileSync(full));
+    inputs[rel] = sha256(readHeldSync("media", full));
     return rel;
   };
   const takeOf = async (id: string, where: string): Promise<TakeInfo> => {
@@ -191,7 +192,7 @@ export async function resolveEdit(dir: string, recipe: EditRecipe): Promise<{ re
     if (take.timing?.path) {
       const timingPath = read(take.timing.path, where);
       let timing: any = null;
-      try { timing = JSON.parse(readFileSync(join(dir, timingPath), "utf-8")); } catch { /* stale below */ }
+      try { timing = JSON.parse(readHeldTextSync("record", join(dir, timingPath))); } catch { /* stale below */ }
       if (inputs[timingPath] === take.timing.hash && timing?.audio?.hash === take.audio.hash && Array.isArray(timing?.words)) {
         words = timing.words.filter((w: any) => typeof w?.text === "string" && Number.isFinite(w.start) && Number.isFinite(w.end));
       } else stale = true;
@@ -413,7 +414,7 @@ export function editRecordFor(dir: string, hash: string): { path: string; record
       if (entry.isDirectory()) walk(child);
       else if (entry.name.endsWith(EDIT_SUFFIX)) {
         try {
-          const record = JSON.parse(readFileSync(join(dir, child), "utf-8")) as AudioEditRecord;
+          const record = JSON.parse(readHeldTextSync("record", join(dir, child))) as AudioEditRecord;
           if (record?.output?.hash === hash && validateAudioEdit(record).length === 0) found.push({ path: child, record });
         } catch { /* not a record */ }
       }

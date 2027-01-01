@@ -10,11 +10,10 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { checkSeries, compileSpec, type CompileAsset, type CompileInput, type CompileProblem, type EditTimeline, type Finding } from "@studio/series";
 import { EPISODE_SPEC_PATH, SERIES_TEMPLATE_MANIFEST, seriesTemplatePath } from "@studio/contracts/src/layout.mjs";
-import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 import { validateNarrationTakes } from "@studio/contracts/src/narration-takes.mjs";
 import { SERIES_TEMPLATE_FILES, validateEpisodeSpec, validateTemplateBundle } from "@studio/contracts/src/series-templates.mjs";
 import { validateWordTiming } from "@studio/contracts/src/word-timing.mjs";
@@ -25,6 +24,8 @@ import { releaseCodeOf } from "./release-code.js";
 import { kitDirOf, readKitRelease } from "./kit-code.js";
 import { isApplicationKit } from "@av/remotion-composer";
 import { KIT_BUNDLE, KIT_RELEASE_FILE } from "@studio/contracts/src/kit-releases.mjs";
+import { readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
+import { readHeldSync } from "@studio/contracts/src/held-files.mjs";
 
 export const NARRATION_TAKES_PATH = "artifacts/narration/takes.json";
 /** What the loader offers from assets/: every file in each folder, as <prefix>-<name>. */
@@ -83,7 +84,7 @@ export function pinsBringingTakes(episodeDir: string): string[] {
   const out: string[] = [];
   for (const name of existsSync(pinsDir) ? readdirSync(pinsDir).filter((n) => n.endsWith(".json") && !n.startsWith(".")).sort() : []) {
     try {
-      const pin = JSON.parse(readFileSync(join(pinsDir, name), "utf-8"));
+      const pin = JSON.parse(readHeldTextSync("record", join(pinsDir, name)));
       if ((pin?.source?.kind === "episode" || pin?.source?.kind === "channel-source") && pin?.files?.[NARRATION_TAKES_PATH]) out.push(String(pin.id));
     } catch { /* reported when the episode loads */ }
   }
@@ -145,9 +146,9 @@ export function sharedRootsOf(episodeDir: string): string[] {
   try {
     const dir = resolve(episodeDir);
     const seriesDir = dirname(dirname(dir));
-    const pin = JSON.parse(readFileSync(join(dir, EPISODE_SPEC_PATH), "utf-8"))?.template;
+    const pin = JSON.parse(readHeldTextSync("spec", join(dir, EPISODE_SPEC_PATH)))?.template;
     const releaseDir = releaseDirOf(seriesDir, pin);
-    const theme = JSON.parse(readFileSync(join(releaseDir, SERIES_TEMPLATE_MANIFEST), "utf-8"))?.theme;
+    const theme = JSON.parse(readHeldTextSync("template", join(releaseDir, SERIES_TEMPLATE_MANIFEST)))?.theme;
     const roots: string[] = [];
     if (theme) {
       const themeDir = join(dirname(dirname(seriesDir)), themeReleasePath(theme.id, theme.version));
@@ -158,7 +159,7 @@ export function sharedRootsOf(episodeDir: string): string[] {
     const pinsDir = join(dir, PINS_DIR);
     for (const name of existsSync(pinsDir) ? readdirSync(pinsDir).filter((n) => n.endsWith(".json")).sort() : []) {
       try {
-        const pinDoc = JSON.parse(readFileSync(join(pinsDir, name), "utf-8"));
+        const pinDoc = JSON.parse(readHeldTextSync("record", join(pinsDir, name)));
         // only a pin that holds names a root
         if (validateSourcePin(pinDoc).length > 0 || `${pinDoc.id}.json` !== name) continue;
         const source = pinDoc.source;
@@ -183,8 +184,8 @@ export function sharedRootsOf(episodeDir: string): string[] {
 export function seriesRulesOf(episodeDir: string): string | null | undefined {
   try {
     const dir = resolve(episodeDir);
-    const pin = JSON.parse(readRegularFileSync(join(dir, EPISODE_SPEC_PATH)).toString("utf-8"))?.template;
-    const manifest = JSON.parse(readRegularFileSync(join(releaseDirOf(dirname(dirname(dir)), pin), SERIES_TEMPLATE_MANIFEST)).toString("utf-8"));
+    const pin = JSON.parse(readHeldTextSync("spec", join(dir, EPISODE_SPEC_PATH)))?.template;
+    const manifest = JSON.parse(readHeldTextSync("template", join(releaseDirOf(dirname(dirname(dir)), pin), SERIES_TEMPLATE_MANIFEST)));
     if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) return undefined;
     const rules = manifest.validator;
     if (rules === undefined || rules === null) return null;
@@ -265,7 +266,7 @@ function load(episodeDir: string, episodeRef: { channel: string; series: string;
   /** Read such a file, its hash among the inputs. */
   const read = (file: string, within: string, missing: () => never): Buffer => {
     const { key, real } = locate(file, within, missing);
-    const bytes = readFileSync(real);
+    const bytes = readHeldSync("template", real);
     inputs[key] = hashOfFile(real, bytes);
     return bytes;
   };

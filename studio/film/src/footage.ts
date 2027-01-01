@@ -16,7 +16,7 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { createReadStream, existsSync, lstatSync, mkdirSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { contactSheet, detectSegments, makeProxy, measureLoudness, probeFile, type MediaInfo } from "@av/video-composer";
 import { SELF, episodePath, filmPath, projectKind } from "@studio/contracts/src/layout.mjs";
@@ -26,10 +26,10 @@ import { inOneGo, movedHere } from "@studio/contracts/src/doors.mjs";
 import { placeAsked, putCopy } from "@studio/contracts/src/guarded-write.mjs";
 import { reportMaking, reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
-import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 import { writeAtomically } from "./authoring.js";
 import { serialize } from "./cut-store.js";
 import { FilmError, existingUnitDir, libraryRelative, type UnitRef } from "./units.js";
+import { readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 export const FOOTAGE_DIR = "footage";
 export const FOOTAGE_CATALOG = "footage/catalog.json";
@@ -116,7 +116,7 @@ export function readFootage(root: string, owner: FootageOwner): FootageClip[] {
   if (!existsSync(path)) return [];
   let catalog: Catalog;
   try {
-    catalog = JSON.parse(readRegularFileSync(path).toString("utf-8")) as Catalog;
+    catalog = JSON.parse(readHeldTextSync("record", path)) as Catalog;
   } catch (error) {
     throw new FilmError(`${name}/${FOOTAGE_CATALOG} cannot be read: ${error instanceof Error ? error.message : String(error)}`, "bad-catalog");
   }

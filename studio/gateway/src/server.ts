@@ -408,7 +408,7 @@ export async function createGateway(
   // workspace/fixture-service.ts.
   const ws: WorkspaceService = workspace ?? (
     configuredLibrary !== "."
-      ? new FileSystemWorkspaceService([libraryRoot])
+      ? new FileSystemWorkspaceService([libraryRoot], (message) => app.log.warn(message))
       : new FixtureWorkspaceService() as unknown as WorkspaceService
   );
 
@@ -442,9 +442,14 @@ export async function createGateway(
   // A cut or a journal written by another process (the agent, the CLI) is
   // said on the event stream too: see events/production-watch.ts.
   const { ProductionWatch, levelsWithJournal, unitsOf, unitsWithJournal } = await import("./events/production-watch.js");
+  // By the library's own files, and not by a listing, which reads many more of a unit than this asks.
+  const { defaultPipeline, pipelineOf: declaredFor } = await import("@studio/runtime");
   const pipelineOf = async (ref: { channel: string; series: string; episode: string }) => {
-    const pipeline = (await ws.getEpisode(ref.channel, ref.series, ref.episode))?.pipeline;
-    return typeof pipeline === "string" && pipeline.length > 0 ? pipeline : undefined;
+    try {
+      return declaredFor(libraryRoot, ref);
+    } catch {
+      return defaultPipeline(libraryRoot, ref); // the service refuses what cannot be read, and the unit is gone past
+    }
   };
   const productionWatch = new ProductionWatch({
     bus: events.bus,

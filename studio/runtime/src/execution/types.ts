@@ -775,6 +775,8 @@ export interface ExecutionServiceOptions {
   stageEvidence?: StageEvidence;
   /** Where the built-in pipeline manifests are, when not on the default path. */
   builtinPipelines?: string;
+  /** Whether who asks names the pipeline themselves: what the unit declares is then not what it is run by, and need not be read. */
+  isPipelineNamed?: boolean;
   dispatcher?: StageDispatcher;
   budget?: BudgetGuard;
   /**

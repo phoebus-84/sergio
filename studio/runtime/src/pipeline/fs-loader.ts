@@ -26,6 +26,8 @@ import type {
 } from "./types.js";
 import { contractToKind } from "../artifacts/kinds.js";
 import { channelPath, projectKind, seriesPath, SELF } from "@studio/contracts/src/layout.mjs";
+import { readHeldText } from "@studio/contracts/src/held-files.mjs";
+import { whyNotRead } from "@studio/contracts/src/regular-file.mjs";
 
 // ── YAML schema types ───────────────────────────────────────────────────────
 
@@ -260,9 +262,9 @@ export class FileSystemPipelineLoader implements PipelineLoader {
   private async loadFile(fullPath: string): Promise<void> {
     let read: ReturnType<typeof manifestIn>;
     try {
-      read = manifestIn(await fs.readFile(fullPath, "utf-8"));
+      read = manifestIn(await readHeldText("pipeline", fullPath));
     } catch (err) {
-      read = { unread: [err instanceof Error ? err.message : String(err)] };
+      read = { unread: [whyNotRead(err)] };
     }
     if (read === null) return;
     if ("unread" in read) {
@@ -417,7 +419,7 @@ export async function misplacedPipelines(libraryRoot: string): Promise<Misplaced
       if (!hidden && relative.startsWith(moveTo + path.sep)) continue;
       let raw: YamlPipeline | undefined;
       try {
-        raw = loadYaml(await fs.readFile(full, "utf-8")) as YamlPipeline;
+        raw = loadYaml(await readHeldText("pipeline", full)) as YamlPipeline;
       } catch {
         continue;
       }

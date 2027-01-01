@@ -27,11 +27,15 @@ async function library(pipeline: string) {
   await writeFile(path.join(root, "tides", "pipeline.yaml"), pipeline);
   return { root, episode };
 }
-function resolve(root: string, cwd?: string): { version: number; providerBindings: ProviderBinding[] } {
-  const env: NodeJS.ProcessEnv = { ...process.env, AVG_OPERATOR_KEY_FILE: path.join(tmpdir(), "vpr-cli-no-operator-key") };
+/** `vpr resolve`; `named`, by a pipeline that the person who asks names. */
+function asked(root: string, { cwd, named }: { cwd?: string | undefined; named?: { pipeline: string; keyFile: string } } = {}) {
+  const env: NodeJS.ProcessEnv = { ...process.env, AVG_OPERATOR_KEY_FILE: named?.keyFile ?? path.join(tmpdir(), "vpr-cli-no-operator-key") };
   delete env.AVG_BUILTIN_PIPELINES;
   delete env.AVG_LIBRARY_ROOT;
-  const { status, stdout, stderr } = spawnSync("node", [cliPath, "resolve", "tides/basics/one", "--library", root, "--json"], { encoding: "utf-8", env, ...(cwd ? { cwd } : {}) });
+  return spawnSync("node", [cliPath, "resolve", "tides/basics/one", ...(named ? ["--pipeline", named.pipeline] : []), "--library", root, "--json"], { encoding: "utf-8", env, ...(cwd ? { cwd } : {}) });
+}
+function resolve(root: string, cwd?: string, named?: { pipeline: string; keyFile: string }): { version: number; providerBindings: ProviderBinding[] } {
+  const { status, stdout, stderr } = asked(root, { cwd, ...(named ? { named } : {}) });
   expect(status, stderr).toBe(0);
   return JSON.parse(stdout) as ReturnType<typeof resolve>;
 }
@@ -54,7 +58,14 @@ describe("the models of a run, in its record", () => {
     const { root } = await library("");
     await rm(path.join(root, "tides", "pipeline.yaml"));
     await symlink(path.join(root, "nowhere.yaml"), path.join(root, "tides", "pipeline.yaml"));
-    const { providerBindings } = resolve(root);
+    // What the unit runs is not known by it, and nothing else is taken in its place: a person names one.
+    const unnamed = asked(root);
+    expect([unnamed.status === 0, unnamed.stdout + unnamed.stderr]).toEqual([false, expect.stringContaining("tides/pipeline.yaml is there and cannot be read: it is a link to nothing")]);
+    expect(unnamed.stdout + unnamed.stderr).not.toMatch(/ENOENT/);
+    const keyFile = path.join(root, "..", `${path.basename(root)}-key`);
+    roots.push(keyFile);
+    await writeFile(keyFile, "k".repeat(43), { mode: 0o600 });
+    const { providerBindings } = resolve(root, undefined, { pipeline: "narrated-illustrated-video", keyFile });
     expect(providerBindings.map((b) => b.refused?.code)).toEqual(["unreadable", "unreadable", "unreadable", "unreadable"]);
     expect(providerBindings[0]!.refused!.reason).toContain("tides/pipeline.yaml is there and cannot be read: it is a link to nothing");
     expect(JSON.stringify(providerBindings)).not.toMatch(/ENOENT|(?:^|[\s"'(:])\/[\w.-]+\//);
