@@ -43,6 +43,9 @@ export const HELD_FILES = Object.freeze({
 /** The most bytes a file of `kind` is read for. */
 export const mostOf = (kind) => HELD_FILES[kind].most;
 
+/** How much of a journal is read for an answer: as much as one may be long. */
+export const JOURNAL_LONGEST = mostOf("journal");
+
 /** What the file of `kind` at `file` holds, at once. Throws what readRegularFileSync does. */
 export const readHeldSync = (kind, file) => readRegularFileSync(file, { maxBytes: mostOf(kind) });
 /** The same, as text. */

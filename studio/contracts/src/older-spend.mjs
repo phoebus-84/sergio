@@ -18,9 +18,10 @@ import { appendFileSync, lstatSync, mkdirSync } from "node:fs";
 import * as path from "node:path";
 import { textHeld } from "./budget-said.mjs";
 import { guardedName } from "./engine-records.mjs";
-import { readHeldTextSync } from "./held-files.mjs";
+import { JOURNAL_LONGEST, readHeldTextSync } from "./held-files.mjs";
 import { JOURNAL_RELATIVE_PATH, buildJournalEvent, parseJournal } from "./journal.mjs";
 import { SELF } from "./layout.mjs";
+import { someLineSync } from "./regular-file.mjs";
 
 export const CURRENCY = /^[A-Z]{3}$/;
 
@@ -114,13 +115,12 @@ export function olderIn(events) {
  */
 export function carryOlder(episodeDir, episode, { always = false } = {}) {
   const journal = path.join(episodeDir, JOURNAL_RELATIVE_PATH);
-  let text = "";
   try {
-    text = readHeldTextSync("journal", journal);
+    // The first line that says it is the one that counts: nothing after it is read.
+    if (someLineSync(journal, (line) => olderIn(parseJournal(line)) !== undefined, { maxBytes: JOURNAL_LONGEST })) return;
   } catch (e) {
     if (e?.code !== "ENOENT") throw e;
   }
-  if (olderIn(parseJournal(text)) !== undefined) return;
   const found = legacyNow(episodeDir);
   if (!found && !always) return;
   const line = buildJournalEvent({ type: "spend-carried", actor: "system", episode, data: { from: MANIFEST, ...(found ?? { byCurrency: {}, costed: 0, uncosted: 0 }) } });

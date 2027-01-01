@@ -29,7 +29,7 @@ import path from "node:path";
 import { readHeldText } from "./held-files.mjs";
 import { readLock, reclaimLock, releaseLock, takeLock } from "./lock-file.mjs";
 import { appendJournalEvent, parseJournal, JOURNAL_RELATIVE_PATH, ulid } from "./journal.mjs";
-import { budgetSaid, declaresNothing } from "./budget-said.mjs";
+import { budgetSaid, declaresNothing, readSettingsSync } from "./budget-said.mjs";
 import { CURRENCY, MANIFEST, carryOlder, isMoney, legacyNow, olderIn } from "./older-spend.mjs";
 import { channelPath, seriesPath, episodePath, projectKind, SELF } from "./layout.mjs";
 
@@ -67,7 +67,7 @@ export async function resolveLibraryBudget(root, parse) {
   const at = { file: ".render/settings.yaml", level: "library" };
   let text;
   try {
-    text = await readFile(path.join(root, ".render", "settings.yaml"), "utf-8");
+    text = readSettingsSync(path.join(root, ".render", "settings.yaml"));
   } catch (e) {
     if (e?.code === "ENOENT") return { envelope: null, from: null, ledgerDir: libraryLedgerDir(root) };
     throw settingsUnreadable(at, notRead(e), e);
@@ -148,7 +148,8 @@ export class BudgetUnreadable extends Error {
 
 const whose = (level) => (level === "library" ? "the library's own" : `the ${level}'s`);
 /** Why a file was not read, in words that hold no path of the machine: the system's own message has one. */
-const notRead = (e) => `cannot be read${typeof e?.code === "string" ? ` (${e.code})` : ""}`;
+const WHY = { NOT_A_REGULAR_FILE: "it is no regular file", FILE_TOO_LARGE: "it is larger than any such file" };
+const notRead = (e) => `cannot be read${WHY[e?.code] ? `: ${WHY[e.code]}` : typeof e?.code === "string" ? ` (${e.code})` : ""}`;
 
 function settingsUnreadable({ file, level }, why, cause) {
   return new BudgetUnreadable(`The budget cannot be read: ${file}, ${whose(level)} settings, ${why}. Nothing paid is started until a person mends that file`, { level, file, cause });
@@ -225,7 +226,7 @@ export async function resolveBudgetEnvelope(root, ref, parse) {
     const at = { file: inLibrary(root, file), level };
     let text;
     try {
-      text = await readFile(file, "utf-8");
+      text = readSettingsSync(file);
     } catch (e) {
       if (e?.code === "ENOENT" || e?.code === "ENOTDIR") continue;
       throw settingsUnreadable(at, notRead(e), e);

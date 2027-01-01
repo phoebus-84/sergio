@@ -14,7 +14,7 @@ beforeAll(async () => {
 beforeEach(() => gateway.library());
 afterAll(() => gateway.close());
 
-/** The tests of a change whose road reads a unit's journal to know whether it is under way are the who-decides step's. */
+/** More of the changes that ask whether a unit is under way are in who-decides-not-a-file.test.ts. */
 const beside = (files: string): Request => ({ method: "PUT", url: `${files}/files`, body: { path: "other.md", content: "b" } });
 interface Judged { file: string; by: Record<string, Request[]> }
 const units = (of: (unit: string) => Request[]): Record<string, Request[]> => Object.fromEntries(Object.entries(LEVELS).filter(([, { unit }]) => unit !== undefined).map(([level, { unit }]) => [level, of(unit!)]));
@@ -29,6 +29,7 @@ const JUDGED: Record<string, Judged> = {
   "a unit's journal, and the unit moved or set aside": { file: "journal/events.jsonl", by: moved("kept", "_kept") },
   "a unit's pipeline.yaml, and the unit moved or set aside": { file: "pipeline.yaml", by: moved("kept", "_kept") },
   "a unit's pipeline.yaml, and who decides asked to change in nothing": { file: "pipeline.yaml", by: { "a film": [control("_/_")], "a scene": [control("shore/_")], "a shot": [control("shore/one")] } },
+  "a unit's journal, and who decides asked to change in nothing": { file: "journal/events.jsonl", by: { "a film": [control("_/_")], "a scene": [control("shore/_")], "a shot": [control("shore/one")] } },
   "a unit's journal, and the unit run": { file: "journal/events.jsonl", by: units((unit) => [{ method: "POST", url: `${unit}/execute`, body: {} }]) },
   "a unit's journal, and a stage taken or a take kept": { file: "journal/events.jsonl", by: units((unit) => [
     { method: "POST", url: `${unit}/stages/research/claim`, body: {} },
@@ -65,7 +66,7 @@ describe.skipIf(!hasPipes).each(Object.entries(JUDGED))("%s", (_what, { file, by
           gateway.stand(`${LEVELS[level]!.at}/${file}`, make);
           const answer = await gateway.answered(`${file} of ${level}, ${kind}: ${request.method} ${request.url} by the ${who}`, gateway.ask(who, request));
           expect([200, 201, 400, 403, 404, 409, 422, 500], JSON.stringify(answer.body)).toContain(answer.status);
-          if (request.url.endsWith("/control")) expect(answer, JSON.stringify(answer.body)).toMatchObject({ status: 409, body: { error: kind.includes("link") ? "outside" : "unreadable" } });
+          if (request.url.endsWith("/control") && file === "pipeline.yaml") expect(answer, JSON.stringify(answer.body)).toMatchObject({ status: 409, body: { error: kind.includes("link") ? "outside" : "unreadable" } });
         }
       }
     });

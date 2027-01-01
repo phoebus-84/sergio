@@ -23,7 +23,8 @@ no journal yet.
 
 1. **One reader** (`studio/contracts/src/regular-file.mjs`), in three shapes: at once, waited for, and held open. Each opens without waiting,
    and looks at what it opened and never at the name. A regular file is read, by its name or through a link; anything else is refused, and so is a file longer
-   than its kind may be, unread. The one waited for reads what the file held as it was opened, and no more.
+   than its kind may be, unread. The one waited for reads what the file held as it was opened, and no more. Where one line
+   of a journal answers, it is read a piece at a time, and no further than that line.
 2. **One list** (`held-files.mjs`) of the kinds of file a level holds that the engine reads: what each is, where it is kept and how long it may be. A
    number is changed there and nowhere else.
 
@@ -60,7 +61,7 @@ Its files, its series' and its channel's are read as a shot's, its scene's and i
   away by hand on the disk, and keeps it: the unit then begins a new one, and what was decided and spent before is not in it.
 - A listing still names the default pipeline beside a unit that is blocked for its `pipeline.yaml`: the field must name one. `null` there is left to a later step, as it is a change for clients.
 - A list does not yet say what it could not read: a review, a title or a `.uiignore` that cannot be read is passed over.
-- A module that waits for the disk takes the reader in the step after this one: those that do not yet are named in the test, and none of them reads at once. Who decides, and a budget in the settings, are taken by steps of their own.
+- A module that waits for the disk takes the reader in the step after this one: those that do not yet are named in the test, and none of them reads at once.
 - What an agent with a shell does to the files it may write is not held by this (ADR-0073).
 - On macOS and Windows a copy is made of the file at the name, looked at just before; on Linux, of the file that was opened.
 - The reader costs a look at each file it opened, and a unit's pipeline is looked at once more to say what it cannot read: some hundredths of a millisecond for

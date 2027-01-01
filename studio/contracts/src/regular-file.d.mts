@@ -23,3 +23,7 @@ export declare function openRegularFileSync(file: string, options?: RegularFileO
 export declare function copyRegularFileSync(from: string, to: string, mode?: number): void;
 /** Why a file was not read, in words that name no place of the machine. */
 export declare function whyNotRead(error: unknown): string;
+/** How much of a journal is read for an answer: held-files.mjs says it. */
+export { JOURNAL_LONGEST } from "./held-files.mjs";
+/** Hand each line of a regular file to `line` until it answers true, and nothing after it is read; whether it did. Throws as readRegularFileSync does, and FileTooLarge where there is no answer in its first `maxBytes`. */
+export declare function someLineSync(file: string, line: (text: string) => unknown, options?: { maxBytes?: number }): boolean;

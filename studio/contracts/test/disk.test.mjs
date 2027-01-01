@@ -42,7 +42,7 @@ const APART = {
   "cut-kept.mjs": ["of doors.mjs, for the agent's change that takes a cut away, which cannot wait", "lstatSync"],
   "layout.mjs": ["projectKind, for a caller that cannot wait", "existsSync"],
   "sheet-reviews.mjs": ["of journal.mjs, which only its appendJournalEvent is used of: by regular-file.mjs", ""],
-  "regular-file.mjs": ["of sheet-reviews.mjs and held-files.mjs, for who cannot wait; what it has for who can asks by the gate", "closeSync×3 copyFileSync fstatSync openSync readFileSync"],
+  "regular-file.mjs": ["of sheet-reviews.mjs and held-files.mjs, for who cannot wait; what it has for who can asks by the gate", "closeSync×4 copyFileSync fstatSync×2 openSync readFileSync readSync"],
   "held-files.mjs": ["of what reads a file of a level: by regular-file.mjs", ""],
   "gate-review.mjs": ["of journal.mjs", "createReadStream stat"],
   "series-references.mjs": ["of journal.mjs", "existsSync×5 realpathSync×2 statSync"],

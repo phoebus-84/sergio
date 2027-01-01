@@ -15,13 +15,15 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync, realpathSync } from "node:fs";
+import { readdirSync, realpathSync } from "node:fs";
 import * as path from "node:path";
 import { load as loadYaml } from "js-yaml";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { CONTAINERS, FILM_MANIFEST, SELF, unitLevel } from "@studio/contracts/src/layout.mjs";
 import { nameable } from "@studio/contracts/src/nameable.mjs";
 import { canonicalJson } from "@studio/contracts/src/receipt.mjs";
+import { JOURNAL_LONGEST } from "@studio/contracts/src/held-files.mjs";
+import { someLineSync } from "@studio/contracts/src/regular-file.mjs";
 import { decidesBy } from "@studio/contracts/src/who-decides.mjs";
 import { asksLess } from "./asks.js";
 import { enginesPipelines } from "./builtin.js";
@@ -269,18 +271,12 @@ function enginesManifests(): Map<string, PipelineDefinition> {
 
 /**
  * Whether anything of a unit was claimed, done, asked a review of or decided on,
- * as its journal says it, whatever came of it. One that cannot be read may say
- * so. `unitDir`: where the unit is on the disk now.
+ * as its journal says it, whatever came of it. One that cannot be read, or says
+ * nothing of it as far as it is read, may say so. `unitDir`: where the unit is
+ * on the disk now.
  */
 export function isUnderWay(unitDir: string): boolean {
-  let text: string;
-  try {
-    text = readFileSync(path.join(unitDir, JOURNAL_RELATIVE_PATH), "utf-8");
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== "ENOENT";
-  }
-  return text.split("\n").some((line) => {
-    if (line.trim() === "") return false;
+  return saysIn(unitDir, (line) => {
     try {
       const type = (JSON.parse(line) as { type?: unknown } | null)?.type;
       return typeof type !== "string" || /^(stage-|approval-|attempt-recorded$|take-selected$)/.test(type);
@@ -288,6 +284,15 @@ export function isUnderWay(unitDir: string): boolean {
       return true;
     }
   });
+}
+
+/** Whether a line of a unit's journal answers `says`, the first that does ending the reading; true where the journal cannot be read, or goes on past what is read of one. */
+function saysIn(unitDir: string, says: (line: string) => boolean): boolean {
+  try {
+    return someLineSync(path.join(unitDir, JOURNAL_RELATIVE_PATH), (line) => line.trim() !== "" && says(line), { maxBytes: JOURNAL_LONGEST });
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ENOENT";
+  }
 }
 
 /** How many folders are looked in for work under way, where a folder is no level's. */
@@ -308,21 +313,17 @@ function holdsUnderWay(dir: string): boolean {
   return false;
 }
 
-/** Whether the journal of the unit set aside at `dir` says it was the one now at `place`. */
+/** Whether the journal of the unit set aside at `dir` says it was the one now at `place`, or may: one that cannot be read may say any. */
 function wasAt(root: string, dir: string, place: string): boolean {
   const [channel, , series = SELF, , episode = SELF] = path.relative(root, place).split(path.sep);
-  try {
-    return readFileSync(path.join(dir, JOURNAL_RELATIVE_PATH), "utf-8").split("\n").some((line) => {
-      try {
-        const of = (JSON.parse(line) as { episodeRef?: Partial<Ref> } | null)?.episodeRef;
-        return of?.channel === channel && of?.series === series && of?.episode === episode;
-      } catch {
-        return false;
-      }
-    });
-  } catch {
-    return false;
-  }
+  return saysIn(dir, (line) => {
+    try {
+      const of = (JSON.parse(line) as { episodeRef?: Partial<Ref> } | null)?.episodeRef;
+      return of?.channel === channel && of?.series === series && of?.episode === episode;
+    } catch {
+      return false;
+    }
+  });
 }
 
 /** Why what a unit runs, or would run, is not known; null when it is a pipeline's name. */
@@ -361,31 +362,33 @@ export function whoIsAskedLess(root: string, key: (file: string) => string, chan
   const now = new Reading(root, new LibraryView(key));
   const then = new Reading(root, new LibraryView(key, change));
   const [before, after] = [now.units(), then.units()];
-  // One set aside, under way, whose name another unit has now: that one is held to what it was asked.
-  const setAside = ({ chain }: Unit): Unit | undefined => {
-    const beside = (at: string): boolean => path.dirname(at) === path.dirname(chain[0]!) && at !== chain[0] && /^[._]/.test(path.basename(at));
-    for (const [folder, places] of before) {
-      const one = places.find((each) => beside(each.chain[0]!));
-      if (one && isUnderWay(folder) && wasAt(root, folder, chain[0]!)) return one;
+  const aside = [...before].flatMap(([folder, places]) => places.filter(({ chain }) => /^[._]/.test(path.basename(chain[0]!))).map((unit) => ({ folder, unit })));
+  // Those set aside, under way, whose name the unit in `itself` has now, or may have: that one is held to what each was asked.
+  const setAside = function* (itself: string, { chain }: Unit): Generator<Unit> {
+    for (const { folder, unit } of aside) {
+      const at = unit.chain[0]!;
+      if (folder !== itself && path.dirname(at) === path.dirname(chain[0]!) && at !== chain[0] && isUnderWay(folder) && wasAt(root, folder, chain[0]!)) yield unit;
     }
-    return undefined;
   };
   for (const [folder, places] of after) {
     const were = before.get(folder);
     for (const unit of places) {
-      if (!were) {
-        // It comes from where no unit is: what it was asked there is not known.
-        if (isUnderWay(folder)) return { unit: unit.name, why: "it is under way, and what it was asked is not known where it comes from" };
-        const aside = setAside(unit);
-        const less = aside === undefined ? null : lessOf({ reading: now, unit: aside }, { reading: then, unit });
-        if (less !== null) return { unit: unit.name, why: less };
-        continue;
+      // It comes from where no unit is: what it was asked there is not known.
+      if (!were && isUnderWay(folder)) return { unit: unit.name, why: "it is under way, and what it was asked is not known where it comes from" };
+      const kept = were?.find(({ chain }) => chain[0] === unit.chain[0]);
+      if (!kept) {
+        // New under this name, whatever it was under another.
+        for (const one of setAside(folder, unit)) {
+          const less = lessOf({ reading: now, unit: one }, { reading: then, unit });
+          if (less !== null) return { unit: unit.name, why: less };
+        }
+        if (!were) continue;
       }
       // Where it has more names than one, by the one it keeps.
-      const was = were.find(({ chain }) => chain[0] === unit.chain[0]) ?? were[0]!;
+      const was = kept ?? were![0]!;
       if (was.level === unit.level && now.signOf(was) === then.signOf(unit)) continue;
       const why = was.level !== unit.level ? `it was a ${was.level}, and would be a ${unit.level}` : lessOf({ reading: now, unit: was }, { reading: then, unit });
-      if (why !== null && (isUnderWay(folder) || setAside(unit) !== undefined)) return { unit: unit.name, why };
+      if (why !== null && (isUnderWay(folder) || !setAside(folder, unit).next().done)) return { unit: unit.name, why };
     }
   }
   // What is said in a folder that is no level's, where a unit under way is kept: it would say it when it is brought back.

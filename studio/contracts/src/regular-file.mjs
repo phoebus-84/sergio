@@ -8,7 +8,7 @@
 // module that the guard of a path itself stands on (sheet-reviews.mjs).
 // ---------------------------------------------------------------------------
 
-import { closeSync, constants, copyFileSync, fstatSync, openSync, readFileSync } from "node:fs";
+import { closeSync, constants, copyFileSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { NotRegularFile, openRegular, readRegular } from "./disk.mjs";
 
 /** A regular file longer than whoever reads it takes: none of it was read. */
@@ -81,6 +81,44 @@ export function readRegularFileSync(file, options) {
   const fd = openRegularFileSync(file, options);
   try {
     return readFileSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** How much of a journal is read for an answer: held-files.mjs says it, and it is had from here too. */
+export { JOURNAL_LONGEST } from "./held-files.mjs";
+const PIECE = 64 * 1024;
+const NEWLINE = 0x0a;
+
+/**
+ * Hand each line of a regular file to `line`, in order and without its newline,
+ * until it answers true: then nothing more is read. Answers whether it did. The
+ * file is opened and looked at as `readRegularFileSync` does, and throws the
+ * same; it is read a piece at a time, so a long one costs as far as its answer.
+ * Where there is none in its first `maxBytes`, and it goes on, FileTooLarge.
+ */
+export function someLineSync(file, line, { maxBytes = Infinity } = {}) {
+  const fd = openRegularFileSync(file);
+  try {
+    const piece = Buffer.allocUnsafe(PIECE);
+    let begun = []; // the pieces of a line whose end is not read yet
+    for (let read = 0; ;) {
+      const size = readSync(fd, piece, 0, PIECE, null);
+      if (size === 0) return begun.length > 0 && line(Buffer.concat(begun).toString("utf-8")) === true;
+      const held = Math.min(size, maxBytes - read);
+      let from = 0;
+      for (let end = piece.indexOf(NEWLINE); end >= 0 && end < held; end = piece.indexOf(NEWLINE, from)) {
+        const rest = piece.subarray(from, end);
+        const text = begun.length === 0 ? rest.toString("utf-8") : Buffer.concat([...begun, rest]).toString("utf-8");
+        begun = [];
+        from = end + 1;
+        if (line(text) === true) return true;
+      }
+      read += size;
+      if (read > maxBytes) throw new FileTooLarge(Math.max(fstatSync(fd).size, read), maxBytes);
+      if (from < size) begun.push(Buffer.from(piece.subarray(from, size)));
+    }
   } finally {
     closeSync(fd);
   }

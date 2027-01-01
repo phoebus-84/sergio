@@ -48,9 +48,6 @@ const APART = {
   "runtime/src/media-remote.ts": ["a channel's media, sent and taken", "createReadStream openSync readFileSync"],
   "runtime/src/media-s3.ts": ["the same", "createReadStream open"],
   "runtime/src/theme-release.ts": ["a release copied whole, where the copy refuses a pipe", "cpSync"],
-  // Held by a step under way in them, and taken out of this list as it lands.
-  "runtime/src/pipeline/who-decides.ts": ["a unit's journal, until the who-decides step lands", "readFileSync×2"],
-  "runtime/src/pipeline/library-view.ts": ["what says who decides, until the who-decides step lands", "readFileSync"],
   // What only the tools of the agent and the commands run, in a process of their own.
   "episode/src/local-media.ts": ["a tool's", "readFileSync"],
   "episode/src/mapillary-produce.ts": ["a tool's", "readFileSync"],
@@ -65,8 +62,7 @@ const APART = {
 /**
  * Modules that still open, for code that waits, what they read: no more than
  * these, and none of them at once. Each leaves this list as it takes the reader,
- * in the step after this one (ADR-0139). `budget.mjs` has a settings file among
- * them, until the who-decides step lands.
+ * in the step after this one (ADR-0139).
  */
 const WAITED = {
   "gateway/src/agent/session-record.ts": "open×2",
@@ -97,7 +93,6 @@ const WAITED = {
   "runtime/src/execution/takes.ts": "copyFile×2 createReadStream",
   "runtime/src/ports/file-lock.ts": "readFile",
   "runtime/src/ports/filesystem.ts": "readFile",
-  "contracts/src/budget.mjs": "readFile×2",
   "contracts/src/cache-mark.mjs": "readFile",
   "contracts/src/cited-by-cut.mjs": "readFile",
   "contracts/src/file-history.mjs": "copyFile×4 open readFile×5",
