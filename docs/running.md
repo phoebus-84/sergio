@@ -1301,7 +1301,7 @@ depth, a Gaussian splat, a GLB mesh, and views along a camera path.
 | `pva_location_views` | an orbit, a push or cameras given in full → stills, with their depth so they can join the splat; `plate` joins them into a clip instead |
 | `pva_location_splat` | the frames, and `withViews` → `draft.spz`; `refined.spz` only after a draft and with the operator's go-ahead |
 | `pva_location_mesh` | a splat → a GLB for `pva_stage_shot { locationSet }` |
-| `pva_location_sets` | what the sets hold and cost, their licence, their running jobs, the prices; `cancel` stops a job |
+| `pva_location_sets` | what the sets hold and cost, their licence, their running jobs, the prices; `cancel` stops a job, or closes one |
 
 Everything lands in `library/<film>/locations/<name>/sets/<set>/`, with a
 provenance record per operation and `licence.json`. Nothing there is
@@ -1317,6 +1317,9 @@ nothing stops you, and by its new name the set has no job: the step would be pai
 A step whose call was cut off goes on when the tool is called again with the same arguments, and is paid once. One whose job ended with nothing made
 is a new job when it is asked for again. `cancel` stops a job, and with `giveUp` forgets one that can be neither collected nor stopped, at its full price; a job that was noted and never sent is let go for nothing.
 
+You do the same as Sergio from an application: it lists the tool with the others a person runs, at the film, or at the episode that asked for the job, which has its price on its ledger. A job given up is closed on your word: whether it ended at World Labs is
+not known, so look at the project's jobs at atlas.worldlabs.ai first. When the note of a job cannot be read, and not because the disk fails for a moment, the set is held until you let it go, with `"cancel": { "location": …, "set": …, "free": true }`, which is yours alone: nothing is given back, and the step may be paid a second time.
+
 Collect a film's running jobs before you update Sergio from a version before ADR-0138: a request whose answer it never heard would be asked again as a new job.
 
 **A place of a channel or of a series** has sets by the same tools ([ADR-0137](adr/0137-the-3d-sets-of-a-channels-and-a-series-places.md)):
@@ -1324,7 +1327,7 @@ give `channel`, `series` and `episode` in place of `film`. They name the episode
 own budget, and the place is the one its series sees by that id. The set is the place's, in
 `locations/<id>/sets/<set>/` of the channel or the series, for every episode; its pictures are named from the place's own
 folder. Such a set has one job at a time: another episode that asks meanwhile is told whose it is, and pays nothing. A job that
-outlasts its call is collected by the episode that began it, with the same call. That episode alone stops it, and `cancel` with `giveUp` forgets
+outlasts its call is collected by the episode that began it, with the same call. That episode alone stops it, or any that sees the place once it was deleted, and `cancel` with `giveUp` forgets
 one that can be neither collected nor stopped, at its full price. A step whose job ended with nothing made is a new job, and a new payment, when it is
 asked for again.
 

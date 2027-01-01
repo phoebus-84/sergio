@@ -93,7 +93,7 @@ describe("the list of a person's tools", () => {
   it("holds the research tools, those that only read said so", () => {
     const research = Object.entries(OPERATOR_TOOLS).filter(([, t]) => t.kind === "research").map(([name]) => name);
     expect(research).toEqual([
-      "pva_fetch_media", "pva_index_media_meaning", "pva_reuse_local_media", "pva_derive_media", "pva_mapillary", "pva_poly_haven", "pva_create_source",
+      "pva_location_sets", "pva_fetch_media", "pva_index_media_meaning", "pva_reuse_local_media", "pva_derive_media", "pva_mapillary", "pva_poly_haven", "pva_create_source",
       "pva_add_research_source", "pva_save_reference_picture", "pva_ingest_footage", "pva_footage", "pva_inspect_media",
     ]);
     for (const name of ["pva_search_media", "pva_search_local_media", "pva_check_provenance", "pva_sources", "pva_research_sources", "pva_citations", "pva_search_reference_pictures", "pva_reference_pictures"]) expect(tool(name)).toMatchObject({ kind: "read", readOnly: true });
@@ -261,7 +261,7 @@ describe("what a tool is called with", () => {
   });
 
   it("runs the steps of a place's 3D set on a film itself, or for the episode of the address, which pays", () => {
-    const names = ["pva_location_set", "pva_location_views", "pva_location_splat", "pva_location_mesh"];
+    const names = ["pva_location_set", "pva_location_views", "pva_location_splat", "pva_location_mesh", "pva_location_sets"];
     expect(tools.list().filter(({ filmOrEpisode }) => filmOrEpisode).map(({ name }) => name).sort()).toEqual([...names].sort());
     const sent = { location: "yard", set: "a", pictures: ["a.png"], viewsId: "v", path: "orbit" };
     for (const name of names) {

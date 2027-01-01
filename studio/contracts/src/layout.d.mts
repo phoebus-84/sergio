@@ -77,6 +77,8 @@ export declare function placePath(root: string, level: { channel: string; series
 /** The folder of a 3D set of such a place (ADR-0137). */
 export declare function placeSetPath(root: string, level: { channel: string; series?: string | undefined }, id: string, set: string): string;
 /** Where a channel or a series keeps the job each set of its places has at a provider (ADR-0137): the engine's own. */
+export declare function isSetName(name: unknown): name is string;
+export declare function isSetStep(name: unknown): name is string;
 export declare const PLACE_JOBS_DIR: ".place-jobs";
 /** The note of the one job a set of such a place can have. */
 export declare function placeJobPath(root: string, level: { channel: string; series?: string | undefined }, id: string, set: string): string;

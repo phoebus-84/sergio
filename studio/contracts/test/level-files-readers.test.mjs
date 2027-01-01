@@ -134,7 +134,6 @@ const TOOLS = {
   "agent/src/face-tools.ts": "readFileSync×2",
   "agent/src/issue-report.ts": "readFileSync×2",
   "agent/src/job-tools.ts": "copyFile readFileSync×2",
-  "agent/src/location-tools.ts": "readFileSync",
   "agent/src/long-extend-tools.ts": "readFileSync×3",
   "agent/src/media-meaning.ts": "createReadStream readFileSync",
   "agent/src/motion-tools.ts": "readFileSync×2",
