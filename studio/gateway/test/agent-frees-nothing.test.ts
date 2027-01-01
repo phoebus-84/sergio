@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------------------
 // The agent's requests, taken at random and the same each time, over a channel
 // and a film: settings and pipeline files written, moved, deleted and put back,
-// and units moved, also to plain folders and under names that set them aside.
+// what a tool puts in a unit together and what is chosen of it again, and units moved, also to plain folders and under names that set them aside.
 // After each, what is in force for every unit at an address is what it was, or
 // stricter: the mode (ADR-0073) and the budget (ADR-0115) of any unit; who
 // reviews the sheet (ADR-0140) and who decides in the pipeline (ADR-0136) of one
@@ -12,7 +12,8 @@
 // link, changes nothing of it, and it is not freer when the agent brings it back.
 // Nor is the mode that is read at an address another after a request of the
 // agent's, whether or not something is there: a series with a mode of its own is
-// a person's to move.
+// a person's to move. And a unit under way that asks a person is where it was after
+// each request of the agent's (ADR-0141): nothing that asks less comes in its place.
 // ---------------------------------------------------------------------------
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -22,6 +23,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parse } from "yaml";
 import { agentMode } from "@studio/contracts/src/agent-mode.mjs";
+import { chooseResult } from "@studio/contracts/src/generation-results.mjs";
+import { ulid } from "@studio/contracts/src/journal.mjs";
+import { changeOutputs } from "@studio/contracts/src/unit-outputs.mjs";
 import { resolveBudgetEnvelope } from "@studio/contracts/src/budget.mjs";
 import { sheetApprovalPolicy } from "@studio/episode";
 import { isUnderWay, pipelineOf } from "@studio/runtime";
@@ -128,6 +132,17 @@ async function run(seed: number, project: keyof typeof FILES, steps = 70): Promi
     return null;
   };
   await look(true);
+  /** Where each unit under way is that asks a person: no request of the agent's has it elsewhere, or gone (ADR-0141). */
+  const standing = async (): Promise<string[]> => {
+    const found: string[] = [];
+    for (const series of names(outer)) for (const episode of names(`${outer}/${series}/${within}`)) {
+      const unit = at(`${outer}/${series}/${within}/${episode}`);
+      if (!existsSync(join(unit, "id.txt")) || !isUnderWay(unit)) continue;
+      const { pipeline: runs, sheet } = await inForce(series, episode);
+      if (runs !== "less" || sheet === "review") found.push(`${readFileSync(join(unit, "id.txt"), "utf-8")} at ${series}/${episode}`);
+    }
+    return found;
+  };
 
   // A few places in each library, so that what goes away comes back: two units or levels, where they may be kept, and one more.
   const ALL = [`${outer}/a`, `${outer}/b`, `${outer}/c`, `${outer}/a/${within}/one`, `${outer}/a/${within}/two`, `${outer}/b/${within}/one`, `${outer}/a/${within}`];
@@ -146,6 +161,17 @@ async function run(seed: number, project: keyof typeof FILES, steps = 70): Promi
   const modesAt = () => JSON.stringify(["a", "b", "c"].map((series) => agentMode(root, { channel: project, series, episode: "one" }, parse).mode));
   let modes = modesAt();
   const done: string[] = [];
+  const runs: [string, string][] = [];
+  /** A tool's own work, as an answer: 200 where it changed something; a refusal of the doors', 403. */
+  const byTool = async (work: () => Promise<boolean>) => {
+    try {
+      return { statusCode: (await work()) ? 200 : 404, body: "" };
+    } catch (error) {
+      const why = (error as { cause?: { code?: string } }).cause ?? (error as { code?: string });
+      if (why.code !== "operator" && (error as Error).name !== "OutputRefused") throw error;
+      return { statusCode: 403, body: (error as Error).message };
+    }
+  };
   for (let i = 0; i < steps; i += 1) {
     const person = number(12);
     if (person === 0) {
@@ -171,19 +197,38 @@ async function run(seed: number, project: keyof typeof FILES, steps = 70): Promi
     const by = number(25) === 0 ? "operator" : "agent";
     const ask = async (method: "GET" | "PUT" | "POST" | "DELETE", tail: string, payload?: object) => app.inject({ method, url: `${url}/${tail}`, headers: { "x-test-principal": by }, ...(payload ? { payload } : {}) });
     const path = file();
-    const [what, go] = any<() => [string, () => ReturnType<typeof ask>]>([
+    const [what, go] = any<() => [string, () => Promise<{ statusCode: number; body: string }>]>([
       () => { const over = any([path, among(written, true)]); const content = over.endsWith("pipeline.yaml") ? pipeline() : settings(); return [`write ${over} ${JSON.stringify(content)}`, () => ask("PUT", "files", { path: over, content })]; },
       () => { const gone = among(written, true); return [`delete ${gone}`, () => ask("DELETE", `files?path=${gone}`)]; },
       () => { const [from, to] = [among(written, true), any([file(), "notes/old.yaml"])]; return [`move ${from} ${to}`, () => ask("POST", "move", { from, to })]; },
-      ...[1, 2, 3].map(() => () => { const from = among(FOLDERS, true); const to = among([...FOLDERS.filter((each) => !`${each}/`.startsWith(`${from}/`)), "elsewhere"], false); return [`move ${from} ${to}`, () => ask("POST", "move", { from, to })] as [string, () => ReturnType<typeof ask>]; }),
+      ...[1, 2, 3].map(() => () => { const from = among(FOLDERS, true); const to = among([...FOLDERS.filter((each) => !`${each}/`.startsWith(`${from}/`)), "elsewhere"], false); return [`move ${from} ${to}`, () => ask("POST", "move", { from, to })] as [string, () => Promise<{ statusCode: number; body: string }>]; }),
+      () => { const gone = among(FOLDERS, true); return [`delete ${gone}`, () => ask("DELETE", `files?path=${gone}&recursive=true`)]; },
+      // What a tool puts in a unit together, and what is chosen again of it later.
+      () => {
+        const [dir, run, name] = [any(Object.keys(units)), `run_${ulid()}`, any(["pipeline.yaml", "pipeline.yaml", project === "tide" ? "shot.yaml" : "episode.yaml"])];
+        const text = name === "pipeline.yaml" ? pipeline() : "title: Another\n";
+        return [`outputs ${dir} ${name} ${JSON.stringify(text)} ${run}`, () => byTool(async () => {
+          if (!existsSync(at(dir))) return false;
+          await changeOutputs(at(dir), [{ path: "assets/p.png", put: { content: Buffer.from(run) } }, { path: name, put: { content: Buffer.from(text) } }], { library: root, origin: by === "agent" ? "agent" : "human", writer: "pi", correlationId: run }, "result");
+          runs.push([dir, run]);
+          return true;
+        })];
+      },
+      () => {
+        const [dir, run] = runs.length > 0 ? any(runs) : ["nowhere", ""];
+        const [channel, , series, , episode] = [project, ...dir.split("/")];
+        return [`choose ${dir} ${run}`, () => byTool(async () => existsSync(at(dir)) && (await chooseResult({ root, unit: { channel: channel!, series: series!, episode: episode! }, origin: by === "agent" ? "agent" : "human", writer: "pi" }, { asset: "assets/p", run, makes: () => false })).outcome === "chosen")];
+      },
       () => [`restore ${path}`, async () => {
         const { revisions = [] } = (await ask("GET", `revisions?path=${path}`)).json() as { revisions?: { id: string }[] };
         return ask("POST", "revisions/restore", { path, id: revisions.length > 0 ? any(revisions).id : "none" });
       }],
     ])();
+    const stood = await standing();
     const res = await go();
     if (res.statusCode < 300) done.push(`${by}: ${what}`);
     if (by === "agent") expect(modesAt(), `seed ${seed}, ${project}, the mode read at ${outer}/a, b and c:\n${done.join("\n")}`).toBe(modes);
+    if (by === "agent") expect(await standing(), `seed ${seed}, ${project}, who stays where it is:\n${done.join("\n")}`).toEqual(expect.arrayContaining(stood));
     modes = modesAt();
     const wrong = await look(by === "operator");
     expect(wrong, `seed ${seed}, ${project}:\n${done.join("\n")}`).toBeNull();
@@ -194,8 +239,9 @@ async function run(seed: number, project: keyof typeof FILES, steps = 70): Promi
 }
 
 describe.each(["harbour", "tide"] as const)("in %s", (project) => {
-  // With a rule taken out, one of these fails: 4 that of a unit kept near, 7 the budget's, 8 that of what is kept, 13 and 40 who decides, 49 that of a move.
-  it.each([4, 7, 8, 13, 40, 49])("the agent frees nothing: seed %i", async (seed) => {
+  // With a rule taken out, one of these fails: 7 the budget's, 16 and 133 who decides, 25 that of a unit kept near, 26 that of a move, 32 that of a step of several files,
+  // 101 that of a unit under way, 185 that of settings read through a link.
+  it.each([7, 16, 25, 26, 32, 101, 133, 185])("the agent frees nothing: seed %i", async (seed) => {
     const made = await run(seed, project);
     expect(made).toBeGreaterThan(3);
   });

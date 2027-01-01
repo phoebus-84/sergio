@@ -518,12 +518,12 @@ describe("the engine's records, refused to the file routes (#264)", () => {
     const refusal = [403, "render-cache"];
     // An episode set aside, a link put in it, and the episode put back.
     await link();
-    expect((await move("agent", "series/s1/episodes/ep-01", "aside"))[0]).toBe(200);
+    expect((await move("operator", "series/s1/episodes/ep-01", "aside"))[0]).toBe(200);
     expect((await move("agent", "a-link", "aside/.cache/remotion"))[0]).toBe(200);
     expect(await move("agent", "aside", "series/s1/episodes/ep-01")).toEqual(refusal);
     expect(await move("agent", "aside", "series/s1/episodes/ep-02")).toEqual(refusal);
     // By a folder that is a series, with an episode in it.
-    expect((await move("agent", "aside", "made/episodes/ep-03"))[0]).toBe(200);
+    expect((await move("operator", "aside", "made/episodes/ep-03"))[0]).toBe(200);
     expect(await move("agent", "made", "series/s2")).toEqual(refusal);
     // A person may keep a cache on another disk, and move what has it.
     expect((await move("operator", "made/episodes/ep-03", "series/s1/episodes/ep-01"))[0]).toBe(200);
@@ -713,7 +713,7 @@ describe("the engine's records, refused to the file routes (#264)", () => {
   });
 
   it("sets an episode aside whose records are its own, which are held there as well", async () => {
-    const aside = await fetch(`${base}${channel}/move`, { method: "POST", headers: json(), body: JSON.stringify({ from: "series/s1/episodes/ep-01", to: "work" }) });
+    const aside = await fetch(`${base}${channel}/move`, { method: "POST", headers: json("operator"), body: JSON.stringify({ from: "series/s1/episodes/ep-01", to: "work" }) });
     expect(aside.status, await aside.text()).toBe(200);
     await both("PUT", `${channel}/files`, { path: "work/journal/events.jsonl", content: "" });
   });
@@ -732,7 +732,7 @@ describe("the engine's records, refused to the file routes (#264)", () => {
   it("lets an episode with links of its own be renamed, and one kept through a link go whole", async () => {
     await fs.rename(at(...EPISODE, "journal"), at(...EPISODE, "kept"));
     await fs.symlink("kept", at(...EPISODE, "journal"));
-    const move = await fetch(`${base}${LEVELS.series.prefix}/move`, { method: "POST", headers: json(), body: JSON.stringify({ from: "episodes/ep-01", to: "episodes/ep-02" }) });
+    const move = await fetch(`${base}${LEVELS.series.prefix}/move`, { method: "POST", headers: json("operator"), body: JSON.stringify({ from: "episodes/ep-01", to: "episodes/ep-02" }) });
     expect(move.status, await move.text()).toBe(200);
     expect(readFileSync(at(...SERIES, "episodes", "ep-02", "journal", "events.jsonl"), "utf-8")).toBe(before.text);
     await fs.rename(at(...SERIES, "episodes", "ep-02"), at("acme", "store"));
@@ -744,15 +744,15 @@ describe("the engine's records, refused to the file routes (#264)", () => {
     expect(readFileSync(at("acme", "store", "kept", "events.jsonl"), "utf-8")).toBe(before.text);
   });
 
-  it("lets a unit's folder travel or go whole, its journal unchanged with it (ADR-0073)", async () => {
-    const move = await fetch(`${base}${LEVELS.series.prefix}/move`, { method: "POST", headers: json(), body: JSON.stringify({ from: "episodes/ep-01", to: "episodes/ep-02" }) });
+  it("lets a person have a unit's folder travel or go whole, its journal unchanged with it (ADR-0073, ADR-0141)", async () => {
+    const move = await fetch(`${base}${LEVELS.series.prefix}/move`, { method: "POST", headers: json("operator"), body: JSON.stringify({ from: "episodes/ep-01", to: "episodes/ep-02" }) });
     expect(move.status).toBe(200);
     expect(readFileSync(at(...SERIES, "episodes", "ep-02", "journal", "events.jsonl"), "utf-8")).toBe(before.text);
     // But not a folder that holds a unit's journal without the unit.
     await fs.mkdir(at(...SERIES, "episodes", "ep-02", "kept"));
     const into = await fetch(`${base}${LEVELS.series.prefix}/move`, { method: "POST", headers: json(), body: JSON.stringify({ from: "episodes/ep-02/journal", to: "episodes/ep-02/kept/journal" }) });
     await refused(into);
-    const del = await fetch(`${base}${LEVELS.series.prefix}/files?path=episodes/ep-02&recursive=true`, { method: "DELETE", headers: auth() });
+    const del = await fetch(`${base}${LEVELS.series.prefix}/files?path=episodes/ep-02&recursive=true`, { method: "DELETE", headers: auth("operator") });
     expect(del.status).toBe(200);
   });
 

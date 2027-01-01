@@ -174,9 +174,10 @@ describe.each(LEVELS)("a unit set aside in %s that has a budget", (_what, projec
         if (says === "with a manifest") expect((refused.json() as { message: string }).message).toMatch(/budget/);
       }
       if (aside.includes("drafts")) t.no(await t.move("agent", project, `${outer}/s/drafts`, "drafts"), "with the folder it is in");
-      t.ok(await t.move("agent", project, aside, `${outer}/s/other/s1`), "elsewhere in it");
-      // With a journal in it a person brings it back (ADR-0073).
-      t.ok(await t.move(says === "with a journal" ? "operator" : "agent", project, `${outer}/s/other/s1`, unit), "back to its place");
+      // With a journal that may say that work is under way, a person moves it (ADR-0141).
+      const by = says === "with a journal" ? "operator" : "agent";
+      t.ok(await t.move(by, project, aside, `${outer}/s/other/s1`), "elsewhere in it");
+      t.ok(await t.move(by, project, `${outer}/s/other/s1`, unit), "back to its place");
       t.ok(await t.move("operator", project, unit, aside));
       t.ok(await t.move("operator", project, aside, `${outer}/t/${within}/s1`), "by a person");
     }

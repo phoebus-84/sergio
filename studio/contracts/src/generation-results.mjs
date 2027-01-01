@@ -26,6 +26,7 @@ import { episodePath } from "./layout.mjs";
 import { levelItself, levelJournal } from "./level-journal.mjs";
 import { guardPath } from "./path-guard.mjs";
 import { stepsLock, unfinishedSteps } from "./step-record.mjs";
+import { isUnitRecord, saysWhoDecides } from "./who-decides.mjs";
 
 const STARTED = "tool-run-started";
 const extensionOf = (file) => path.posix.extname(file).slice(1);
@@ -141,6 +142,9 @@ async function stateOf(root, dir, at) {
   return { place, revision: there?.isFile() ? await revisionOfFile(place.real) : null, ids: await keptIdsOf(place.store) };
 }
 
+/** Whether a file says what a unit is, who decides in it or what holds there, or is a journal: no asset's, whatever its name. */
+const saysOfUnit = (at) => isUnitRecord(at) || saysWhoDecides(at) || /\.(?:ya?ml|jsonl)$/i.test(at);
+
 /** The files an asset has in place: those of its name, by their paths, and its records. */
 async function filesNow(dir, asset) {
   const folder = path.posix.dirname(asset);
@@ -220,11 +224,12 @@ async function choose(history, { asset, run, result = 1, expected, makes, alongs
     return true;
   };
   for (const file of [...chosen.files, ...(chosen.record ? [chosen.record] : [])]) if (!(await put(file, true))) return { outcome: "not-kept", path: file.path };
-  for (const file of chosen.beside) await put(file, false);
+  // What a step of the agent's wrote of the unit itself was not made for the asset: it stays as it is.
+  for (const file of chosen.beside) if (history.origin === "human" || !saysOfUnit(file.path)) await put(file, false);
   // What is in place and is not of this result: another format of the same kind, and a record of another.
   const putting = new Set(changes.map((one) => one.path));
   const kinds = new Set(chosen.files.map((one) => kindOfAsset(asset, [extensionOf(one.path)])));
-  for (const name of [...now.files.filter((one) => kinds.has(kindOfAsset(asset, [extensionOf(one)]))), ...now.records]) {
+  for (const name of [...now.files.filter((one) => kinds.has(kindOfAsset(asset, [extensionOf(one)])) && !saysOfUnit(one)), ...now.records]) {
     if (!putting.has(name)) changes.push({ path: name, put: null, expected: (await at(name))?.revision, there: false });
   }
 
