@@ -48,11 +48,11 @@ import { createHash } from "node:crypto";
 import { JOURNAL_RELATIVE_PATH, appendJournalEvent, parseJournal } from "./journal.mjs";
 import { SELF, episodePath } from "./layout.mjs";
 import { appendLevelEvent, levelItself } from "./level-journal.mjs";
-import { entryLockIn, entryPathOf, inUnitJournal, ownerOf, placeIn, realLevelOf, realPathOf, recordTouched } from "./file-place.mjs";
+import { entryLockIn, entryPathOf, inUnitJournal, isFullJournal, ownerOf, placeIn, realLevelOf, realPathOf, recordTouched } from "./file-place.mjs";
 import { NotRegularFile } from "./disk.mjs";
 import { isSettings, isUntouchedBy } from "./guarded-names.mjs";
-import { askForBudget, askForCut, askWhoDecides, askedFirst, refuseWhereGone } from "./doors.mjs";
-import { isReadForIt, mayDecide } from "./who-decides.mjs";
+import { DoorRefused, askForBudget, askForCut, askWhoDecides, askedFirst, refuseWhereGone } from "./doors.mjs";
+import { isReadForIt, mayDecide, neverRead, neverReadMoved } from "./who-decides.mjs";
 import { guardedName } from "./engine-records.mjs";
 import { RecordNotKept, nameFresh, placeWithRecord } from "./guarded-write.mjs";
 import { movedAt } from "./move-at-once.mjs";
@@ -64,6 +64,8 @@ import { damagedRevision, noLongerKept, recordCopy, recordRevision, removeHalfKe
 import { newStepId } from "./step-id.mjs";
 import { MOST_LEFT, bytesOwed, canBeFinished, clearSteps, dropStep, readSteps, statesOf, stepsLock, writeStep } from "./step-record.mjs";
 import { besideTurns } from "./turn-files.mjs";
+import { LedgerBusy, underBudgetLock } from "./budget.mjs";
+import { makeAnew } from "./journal-aside.mjs";
 import { isTemporaryOf, isWriteTemporary, removedFor, removingFor, temporaryFor, temporaryOf } from "./write-temporary.mjs";
 
 /** Whether the change is the agent's and nobody asked yet for a person's files: a route of files did, by what the settings would say. */
@@ -661,6 +663,13 @@ async function judged(history, { alone = false, still = async () => true, looks 
 /** What a door is asked with for a history's change: with `looks`, by the library as it is; without, by the names of the path alone. */
 const doorOf = (history, looks) => (looks ? { root: history.root, origin: history.origin, persons: persons(history), names: looks } : {});
 
+/** Refuse, to whoever asks, what would put a pipeline's file where the engine does not read it (who-decides.mjs): `why`, given what tells a real place's path in the library. */
+async function askWhetherRead(history, named, why) {
+  const library = await realPathOf(path.resolve(history.root));
+  const said = why((real) => path.relative(library, real));
+  if (said !== null) throw new DoorRefused("FORBIDDEN", said, { path: named });
+}
+
 /** What tells whether a caller's file was written since: with its `ctime`, which nothing sets back. */
 const stampOf = async (file) => {
   const { ino, size, mtimeNs, ctimeNs } = await fs.stat(file, { bigint: true });
@@ -714,6 +723,7 @@ async function writeOnce(history, files, allow) {
     }
     // A link moved into the unit would lead out of it.
     if (file.temporary !== undefined && !(await fs.lstat(file.temporary)).isFile()) return { outcome: "not-a-file", path: named, temporary: file.temporary };
+    await askWhetherRead(history, named, (at) => neverRead(at(place.real), file.temporary === undefined ? Buffer.byteLength(file.content) : statSync(file.temporary).size));
     const hashed = file.temporary === undefined ? null : await stampOf(file.temporary);
     const revision = file.temporary === undefined ? revisionOf(file.content) : await revisionOfFile(file.temporary);
     asked.push({ file, named, target, place, hashed, revision });
@@ -849,6 +859,7 @@ async function restoreOnce(history, { path: asked, named = asked, id, expected, 
       return dropped ? { outcome: "not-kept", path: named, id, ...dropped } : { outcome: "unknown", path: named };
     }
     if (await damagedRevision(kept.file, id)) return { outcome: "damaged", path: named, id };
+    await askWhetherRead(history, named, (at) => neverRead(at(place.real), statSync(kept.file).size));
     const refused = await allowed();
     if (refused) return refused;
     if (stale || !(await writableAt(place.real))) return { outcome: "not-a-file", path: named };
@@ -1563,6 +1574,39 @@ async function goesThroughFile(file) {
   return false;
 }
 
+/** Set aside a journal that takes no more lines: the unit begins another at once, with what this one says was spent. Nobody reserves or settles meanwhile. */
+async function journalAside(history, levelDir, held, make, { from, to, entry, namedFrom }) {
+  const key = (at) => path.relative(path.resolve(levelDir), at).split(path.sep).join("/");
+  const names = path.relative(await realPathOf(path.resolve(history.root)), entry).split(path.sep).slice(0, -2);
+  const unit = path.dirname(path.dirname(entry));
+  const episode = { channel: names[0], series: names[2] ?? SELF, episode: names[4] ?? SELF };
+  try {
+    return await underBudgetLock(unit, history.root, () => Date.now(), async () => {
+      const made = await makeAnew(entry, { episode, called: path.relative(unit, await entryPathOf(to)).split(path.sep).join("/") });
+      try {
+        await make(async () => {
+          await fs.mkdir(path.dirname(to), { recursive: true });
+          await held.check();
+        }, {
+          // At no moment is there no journal: the new one takes the name from the old one, which has the other by then.
+          put: () => {
+            if (lstatSync(entry).isSymbolicLink()) symlinkSync(readlinkSync(entry), to);
+            else nameFresh(entry, to);
+            renameSync(made, entry);
+          },
+        });
+      } finally {
+        await fs.rm(made, { force: true });
+      }
+      await say(history, { change: "moved", path: key(from), to: key(to), kind: "file", previous: null });
+      return { outcome: "moved", path: namedFrom, directory: false };
+    });
+  } catch (error) {
+    if (error instanceof LedgerBusy) throw Object.assign(new FilesBusyError(error.message), { why: error.message });
+    throw error;
+  }
+}
+
 async function moveAsked(history, { from: source, to: destination, namedFrom = source, namedTo = destination, allow }) {
   const levelDir = levelOf(history);
   if (!levelDir) return { outcome: "no-unit", path: namedFrom };
@@ -1597,10 +1641,13 @@ async function moveAsked(history, { from: source, to: destination, namedFrom = s
       if (refusal) return { outcome: "refused", path: namedFrom, refusal };
       await askTaken(history, namedFrom, from);
       if (persons(history)) askWhoDecides(await looks.library, from, { op: { taken: entries[0], put: entries[1] } });
+      await askWhetherRead(history, namedTo, (at) => neverReadMoved(from, at(entries[0]), at(entries[1])));
       return null;
     });
     if (no) return no;
     if (await goesThroughFile(to)) return { outcome: "not-a-file", path: namedTo };
+
+    if (!stat.isDirectory() && await isFullJournal(from)) return journalAside(history, levelDir, held, make, { from, to, entry: entries[0], namedFrom });
 
     const directory = stat.isDirectory();
     // Of a folder, the file it brings that has a record: a unit's own, or its artifacts'.

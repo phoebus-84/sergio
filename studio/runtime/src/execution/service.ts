@@ -17,7 +17,7 @@
 import { stat } from "node:fs/promises";
 import * as path from "node:path";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
-import { parseJournal, JOURNAL_RELATIVE_PATH, appendJournalEvent } from "@studio/contracts/src/journal.mjs";
+import { parseJournal, JOURNAL_RELATIVE_PATH, MOST_LINE, appendJournalEvent, journalFull, textTooLong } from "@studio/contracts/src/journal.mjs";
 import type { JournalEvent } from "@studio/contracts/src/journal.mjs";
 import { deriveExecutionState, leaseState } from "@studio/contracts/src/execution-state.mjs";
 import type { StageAttempt, StageInstance } from "@studio/contracts/src/execution-state.mjs";
@@ -28,7 +28,7 @@ import { UNDECIDED, deriveTakes, buildTakeSelection } from "@studio/contracts/sr
 import { realPlaceWithin } from "@studio/contracts/src/path-guard.mjs";
 import type { ArtifactHash, GateReview } from "@studio/contracts/src/gate-review.mjs";
 import { expandOutputs, preserveCandidate, verifyCandidate, materialize, removeDisplaced, notAStages, leftAsTheyWere, pathsOf, driftOf, quickDriftOf, currentFilesOf, whoseInPlace, whyNotInPlace, whyNot, keepEdits, saidKept, revisionIn, type KeptEdit, type Left, type Replacing, type Stuck } from "./takes.js";
-import { resolvePipeline } from "../pipeline/resolver.js";
+import { PipelineUntold, resolvePipeline } from "../pipeline/resolver.js";
 import { createDefaultLoader } from "../pipeline/fs-loader.js";
 import type { ResolvedPipeline, ResolvedStage } from "../pipeline/types.js";
 import { addPin, describePins, pinStaleness, removePin, renewPin, verifyPins } from "./pins.js";
@@ -561,6 +561,7 @@ export class ExecutionService {
       }
       return ok({ ...resolved, unread: loader.unread });
     } catch (e) {
+      if (e instanceof PipelineUntold) return err({ code: "PIPELINE_UNRESOLVED", message: e.message });
       return err({
         code: "PIPELINE_UNRESOLVED",
         message: `Pipeline "${pipeline}" could not be resolved: ${e instanceof Error ? e.message : String(e)}`,
@@ -1446,6 +1447,10 @@ export class ExecutionService {
       });
     }
 
+    // A journal that takes no more lines could not say that the stage is held.
+    const full = await journalFull(episodeDir);
+    if (full) return blocked(`"${stageId}" was not started: ${full}`);
+
     // ── Lease ─────────────────────────────────────────────────────────────
     let leaseId: string;
     try {
@@ -1596,6 +1601,8 @@ export class ExecutionService {
     if (input.principal !== "operator" || !this.options.operatorKey) {
       return blocked("only an authenticated operator can grant another attempt; no retry was granted");
     }
+    const long = textTooLong("note", input.note);
+    if (long) return blocked(long);
     if (!input.note?.trim() || !Number.isInteger(input.afterAttempt) || input.afterAttempt < 1) {
       return blocked("a reason and the positive attempt number just inspected are required");
     }
@@ -1685,6 +1692,8 @@ export class ExecutionService {
     input: CompleteInput,
   ): Promise<Result<StageOutcome, ExecutionError>> {
     const startedAt = Date.now();
+    const long = textTooLong("reason", input.reason) ?? textTooLong("error", input.error);
+    if (long) return err({ code: "INPUT_INVALID", message: long });
 
     // A claim is given back by its holder only (#237): a release that names
     // no lease would free whatever claim is open, another holder's included.
@@ -2006,6 +2015,13 @@ export class ExecutionService {
     // dies in between, the record says what happened and the lease expires on
     // its own; releasing first would leave a completed stage looking unstarted.
     if (!held()) return lapsed(open);
+    // Each file is named in the line, and in that of the review asked for it: so many that a line could not hold them are not recorded.
+    if (Buffer.byteLength(JSON.stringify([relative, digests])) > MOST_LINE * 0.75) {
+      return ok({
+        stageId, status: "blocked", outputs: [], attemptNumber, leaseId, durationMs: Date.now() - startedAt,
+        reason: `"${stageId}" names ${digests.length} files, more than a line of a journal holds: put them together in fewer. Nothing was recorded, and the claim is still open`,
+      });
+    }
     const completed = await appendJournalEvent(episodeDir, {
       type: "stage-completed", actor: "runtime", episode: ref,
       data: { stageId, leaseId, attemptNumber, outputs: relative, digests, ...(lockedTake || undecided ? { selected: false } : {}), ...(left.length > 0 ? { left: pathsOf(left) } : {}) },
@@ -2191,6 +2207,8 @@ export class ExecutionService {
           `the status or the takes' listing gives for "${stageId}". Nothing was recorded`,
       });
     }
+    const long = textTooLong("note", input.note);
+    if (long) return err({ code: "INPUT_INVALID", message: long });
     // A note of nothing but spaces says nothing: a rejection with one has none.
     const note = input.note?.trim() || undefined;
     const episodeDir = this.episodeDir(ref);

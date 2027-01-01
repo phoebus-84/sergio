@@ -117,10 +117,10 @@ export class GatewayApart {
   }
 
   /** Upload one file named `name` into `dir`. */
-  async upload(who: Who, url: string, dir: string, name: string): Promise<Answer> {
+  async upload(who: Who, url: string, dir: string, name: string, text = "x"): Promise<Answer> {
     const form = new FormData();
     form.append("dir", dir);
-    form.append("file", new Blob(["x"]), name);
+    form.append("file", new Blob([text]), name);
     const answer = await fetch(this.said.url + url, { method: "POST", signal: AbortSignal.timeout(GUARD_MS), headers: { authorization: `Bearer ${this.said[who]}` }, body: form }).catch(() => null);
     return answer === null ? "no answer" : { status: answer.status, body: await answer.json().catch(() => null) };
   }

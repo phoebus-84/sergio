@@ -453,6 +453,9 @@ describe("a folder that would change who decides, and has a 3D set in it", () =>
     for (const by of ["agent", "operator"] as const) expect(await move(by, "locations/quay", "pipelines")).toEqual([409, "SET_JOB_UNDER_WAY", false]);
     t.put(".place-jobs/quay/a/pose.json", JSON.stringify({ ...JSON.parse(JOB), over: { spent: true } }));
     expect(await move("agent", "locations/quay", "pipelines")).toEqual([403, "operator", true]);
+    // Among the manifests a file as long is one that cannot be read: nobody puts it there (ADR-0139).
+    expect(await move("operator", "locations/quay", "pipelines")).toEqual([403, "FORBIDDEN", false]);
+    t.put("locations/quay/settings.yaml", "budget: { limitMicros: 1, currency: USD }\n");
     expect(await move("operator", "locations/quay", "pipelines")).toEqual([200, undefined, false]);
   });
 

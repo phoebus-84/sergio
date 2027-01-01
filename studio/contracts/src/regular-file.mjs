@@ -8,7 +8,7 @@
 // module that the guard of a path itself stands on (sheet-reviews.mjs).
 // ---------------------------------------------------------------------------
 
-import { closeSync, constants, copyFileSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
+import { closeSync, constants, copyFileSync, fstatSync, openSync, readSync } from "node:fs";
 import { NotRegularFile, openRegular, readRegular } from "./disk.mjs";
 
 /** A regular file longer than whoever reads it takes: none of it was read. */
@@ -36,8 +36,11 @@ export const readRegularFile = (file, { maxBytes = Infinity } = {}) =>
 export const openRegularFile = (file, { maxBytes = Infinity } = {}) =>
   openRegular(file, (size) => (size > maxBytes ? new FileTooLarge(size, maxBytes) : null));
 
-/** A descriptor of a regular file, opened at once and to read; whoever asks closes it. Refuses as `readRegularFileSync`. */
-export function openRegularFileSync(file, { maxBytes = Infinity } = {}) {
+/** A descriptor of a regular file, opened at once and to read; whoever asks closes it, and reads no more than it held (`bytesOfSync`). Refuses as `readRegularFileSync`. */
+export const openRegularFileSync = (file, options) => openedSync(file, options).fd;
+
+/** The same, with how long the file was as it was opened: looked at once, for the ceiling and for the reading. */
+function openedSync(file, { maxBytes = Infinity } = {}) {
   let fd;
   try {
     fd = openSync(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
@@ -48,7 +51,7 @@ export function openRegularFileSync(file, { maxBytes = Infinity } = {}) {
     const stat = fstatSync(fd);
     if (!stat.isFile()) throw new NotRegularFile(file);
     if (stat.size > maxBytes) throw new FileTooLarge(stat.size, maxBytes);
-    return fd;
+    return { fd, size: stat.size };
   } catch (error) {
     closeSync(fd);
     throw error;
@@ -69,18 +72,31 @@ export function copyRegularFileSync(from, to, mode = 0) {
   }
 }
 
+/** What an open file holds of its first `size` bytes, at once: one that grows, or that has no end, is read no further. */
+export function bytesOfSync(fd, size) {
+  const bytes = Buffer.allocUnsafe(size);
+  let at = 0;
+  while (at < size) {
+    const read = readSync(fd, bytes, at, size - at, at);
+    if (read === 0) break;
+    at += read;
+  }
+  return bytes.subarray(0, at);
+}
+
 /**
  * `readFileSync`, of a regular file alone, for code that cannot wait: a pipe
  * there would hold the whole process until somebody wrote to it. It is opened
  * without waiting and what was opened is looked at; a pipe, a socket, a device
  * or a folder throws NotRegularFile, and what is missing or may not be read the
  * system's own error. With `maxBytes`, a longer file throws FileTooLarge, unread.
+ * It reads what the file held when it was opened, and no more.
  * The path is trusted: whoever asks has held it.
  */
 export function readRegularFileSync(file, options) {
-  const fd = openRegularFileSync(file, options);
+  const { fd, size } = openedSync(file, options);
   try {
-    return readFileSync(fd);
+    return bytesOfSync(fd, size);
   } finally {
     closeSync(fd);
   }
@@ -97,14 +113,15 @@ const NEWLINE = 0x0a;
  * file is opened and looked at as `readRegularFileSync` does, and throws the
  * same; it is read a piece at a time, so a long one costs as far as its answer.
  * Where there is none in its first `maxBytes`, and it goes on, FileTooLarge.
+ * It ends where the file did when it was opened.
  */
 export function someLineSync(file, line, { maxBytes = Infinity } = {}) {
-  const fd = openRegularFileSync(file);
+  const { fd, size: long } = openedSync(file);
   try {
     const piece = Buffer.allocUnsafe(PIECE);
     let begun = []; // the pieces of a line whose end is not read yet
     for (let read = 0; ;) {
-      const size = readSync(fd, piece, 0, PIECE, null);
+      const size = read < long ? readSync(fd, piece, 0, Math.min(PIECE, long - read), null) : 0;
       if (size === 0) return begun.length > 0 && line(Buffer.concat(begun).toString("utf-8")) === true;
       const held = Math.min(size, maxBytes - read);
       let from = 0;
@@ -116,7 +133,7 @@ export function someLineSync(file, line, { maxBytes = Infinity } = {}) {
         if (line(text) === true) return true;
       }
       read += size;
-      if (read > maxBytes) throw new FileTooLarge(Math.max(fstatSync(fd).size, read), maxBytes);
+      if (read > maxBytes) throw new FileTooLarge(long, maxBytes);
       if (from < size) begun.push(Buffer.from(piece.subarray(from, size)));
     }
   } finally {

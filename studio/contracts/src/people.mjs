@@ -21,7 +21,7 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import * as path from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
@@ -32,6 +32,7 @@ import { PEOPLE_DIR } from "./engine-records.mjs";
 import { placeOfKey } from "./operator-key.mjs";
 import { isPersonKey, personKeyOf, signAs, verifyAs, whyNoPersonKeys } from "./person-key.mjs";
 import { SIGNED_FIELDS, canonicalJson, verifyReceipt } from "./receipt.mjs";
+import { bytesOfSync } from "./regular-file.mjs";
 import { temporaryFor } from "./write-temporary.mjs";
 
 export { PEOPLE_DIR };
@@ -125,7 +126,7 @@ function read(folder, name, definition, most, by) {
       const stat = fstatSync(fd);
       if (!stat.isFile()) return { problem: "it is no plain file" };
       if (stat.size > most) return { problem: `it is longer than ${most} bytes` };
-      text = readFileSync(fd, "utf-8");
+      text = bytesOfSync(fd, stat.size).toString("utf-8");
     } finally {
       closeSync(fd);
     }

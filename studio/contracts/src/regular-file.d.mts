@@ -19,6 +19,8 @@ export declare function readRegularFile(file: string, options?: RegularFileOptio
 export declare function openRegularFile(file: string, options?: RegularFileOptions): Promise<{ handle: FileHandle; stat: Stats }>;
 /** A descriptor of a regular file, opened at once and to read; whoever asks closes it. */
 export declare function openRegularFileSync(file: string, options?: RegularFileOptions): number;
+/** What an open file holds of its first `size` bytes, at once. */
+export declare function bytesOfSync(fd: number, size: number): Buffer;
 /** `copyFileSync` of a regular file alone. */
 export declare function copyRegularFileSync(from: string, to: string, mode?: number): void;
 /** Why a file was not read, in words that name no place of the machine. */

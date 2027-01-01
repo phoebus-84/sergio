@@ -12,10 +12,11 @@
 // function, and the gateway's file routes (operator-files.ts).
 // ---------------------------------------------------------------------------
 
-import { lstatSync } from "node:fs";
+import { lstatSync, readdirSync } from "node:fs";
 import * as path from "node:path";
 import { textHeld } from "./budget-said.mjs";
 import { guardedName } from "./engine-records.mjs";
+import { mostOf } from "./held-files.mjs";
 
 const DECLARES = "pipeline.yaml";
 const MANIFESTS = "pipelines";
@@ -41,6 +42,29 @@ export const isReadForIt = (file) => {
   const names = file.split(path.sep);
   return names.some((name, i) => /\.ya?ml$/i.test(guardedName(name)) && saysWhoDecides(names.slice(0, i + 1).join(path.sep)));
 };
+
+/**
+ * Why a text of `bytes` bytes is not put at `file`, a path of the library,
+ * whoever asks: it would be a pipeline's file longer than the engine reads
+ * one, and what it asks would not be known. Null for any other.
+ */
+export const neverRead = (file, bytes) => (isReadForIt(file) && bytes > mostOf("pipeline")
+  ? `${file.split(path.sep).join("/")} would be a pipeline the engine cannot read, and what it asks would not be known: it would be ${bytes} bytes, over the ${mostOf("pipeline")} that one is read to. Nothing was changed` : null);
+
+/** The same of what is at `from`, a file or a folder with all it holds, that would be at `to`: of what is a pipeline's only there, and was not at `was`. */
+export function neverReadMoved(from, was, to) {
+  const stat = lstatSync(from, { throwIfNoEntry: false });
+  if (stat?.isFile()) return isReadForIt(was) ? null : neverRead(to, stat.size);
+  if (!stat?.isDirectory()) return null;
+  for (const entry of readdirSync(from, { withFileTypes: true })) {
+    const { name } = entry;
+    // Of the files, those alone that would be read there are looked at.
+    if (!entry.isDirectory() && !isReadForIt(path.join(to, name))) continue;
+    const why = neverReadMoved(path.join(from, name), path.join(was, name), path.join(to, name));
+    if (why !== null) return why;
+  }
+  return null;
+}
 
 const throughLinks = new WeakMap();
 /** Whether a level of the library, or the library, has its declaration or its manifests through a link: a file of any name may then be one. Told once of a look. */

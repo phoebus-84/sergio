@@ -163,3 +163,19 @@ it.each(Object.entries(ASIDE))("the journal of %s, set aside, is put there by no
     }
   }
 });
+
+it.each([
+  ["a shot", "tide", "/api/channels/tide", "drafts/new", "scenes/shore/shots/new"], ["a scene", "tide", "/api/channels/tide", "drafts/new", "scenes/new"],
+  ["an episode", "lessons", "/api/channels/lessons", "drafts/new", "series/physics/episodes/new"], ["a series", "lessons", "/api/channels/lessons", "drafts/new", "series/new"],
+])("a folder that a move makes %s brings nothing of the agent's into its journal/, and a person's move brings what is there", async (_level, project, files, from, to) => {
+  const move = ask("POST", "/move", { from, to });
+  for (const [who, name, status] of [["agent", "journal/notes.md", 403], ["agent", "notes.md", 200], ["person", "journal/notes.md", 200]] as const) {
+    gateway.library();
+    expect((await gateway.answered("a write", ask("PUT", "/files", { path: `${from}/${name}`, content: "x" })("agent", files))).status).toBe(200);
+    const answer = await gateway.answered("the move", move(who, files));
+    expect([who, name, answer.status, existsSync(gateway.at(project, to))], JSON.stringify(answer.body)).toEqual([who, name, status, status === 200]);
+  }
+  // A level that has its own keeps it as it is given another name.
+  gateway.library();
+  if (to.includes("shots/")) expect((await gateway.answered("a shot named again", ask("POST", "/move", { from: "scenes/shore/shots/two", to: "scenes/shore/shots/three" })("agent", files))).status).toBe(200);
+});

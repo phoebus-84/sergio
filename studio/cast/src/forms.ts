@@ -7,7 +7,7 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, readSync, readdirSync, statSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, readSync, readdirSync, statSync } from "node:fs";
 import { isAbsolute, join, posix, relative, sep } from "node:path";
 import {
   CHARACTER_MANIFEST, FORMS_DIR, currentReleaseOf, validateCharacter,
@@ -43,7 +43,10 @@ export function fileSha256(file: string): string {
   const buffer = Buffer.allocUnsafe(1 << 20);
   const descriptor = openRegularFileSync(file);
   try {
-    for (let read = readSync(descriptor, buffer, 0, buffer.length, null); read > 0; read = readSync(descriptor, buffer, 0, buffer.length, null)) {
+    // As long as it was when it was opened, and no more.
+    for (let left = fstatSync(descriptor).size, read = 0; left > 0; left -= read) {
+      read = readSync(descriptor, buffer, 0, Math.min(buffer.length, left), null);
+      if (read === 0) break;
       hash.update(buffer.subarray(0, read));
     }
   } finally {

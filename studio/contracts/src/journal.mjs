@@ -19,7 +19,8 @@
 
 import { randomBytes } from "node:crypto";
 import path from "node:path";
-import { appendFile, mkdir } from "./disk.mjs";
+import { appendFile, mkdir, stat } from "./disk.mjs";
+import { mostOf } from "./held-files.mjs";
 
 /** Crockford base32 — the schema's id pattern is exactly this alphabet. */
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -259,6 +260,58 @@ export function buildJournalEvent({ type, actor, episode, stageId, data, at, cor
   };
 }
 
+// ── How long a line, and a journal, may be ──────────────────────────────────
+// A journal is read up to a length (held-files.mjs). No line is long enough to
+// bring it there by itself, and what is left at its end is kept for what was
+// already paid for (ADR-0139).
+
+/** The longest text that whoever asks gives for a line: a reason, an error, a note, a title. */
+export const MOST_TEXT = 8 * 1024;
+/** The longest of any text in a line; the engine's own, and what a program answered, are cut there. */
+const MOST_IN_LINE = 16 * 1024;
+/** The longest line. */
+export const MOST_LINE = 1024 * 1024;
+/** What is kept free at the end of a journal for the lines that close a reservation, which no other may take. */
+export const JOURNAL_ROOM = 4 * 1024 * 1024;
+/** The lines that say what became of money put aside. */
+const CLOSES = new Set(["spend-settled", "spend-released", "spend-carried"]);
+
+/** Why a text given for a line is not taken, naming its field; null when it is. */
+export function textTooLong(field, text) {
+  const bytes = typeof text === "string" ? Buffer.byteLength(text) : 0;
+  return bytes > MOST_TEXT ? `"${field}" is ${bytes} bytes, over the ${MOST_TEXT} that a journal keeps of one: shorten it. Nothing was recorded` : null;
+}
+
+const cut = (value) => {
+  if (typeof value === "string") {
+    const bytes = value.length > MOST_IN_LINE / 4 ? Buffer.byteLength(value) : 0;
+    return bytes > MOST_IN_LINE ? `${Buffer.from(value).subarray(0, MOST_IN_LINE).toString("utf-8").replace(/\uFFFD+$/, "")}… (${bytes} bytes; the rest is not kept)` : value;
+  }
+  if (Array.isArray(value)) return value.map(cut);
+  return value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, one]) => [key, cut(one)])) : value;
+};
+
+/** An event as its line, newline included. Throws for one longer than a line may be. */
+export function journalLine(event) {
+  const line = `${JSON.stringify(cut(event))}\n`;
+  const bytes = Buffer.byteLength(line);
+  if (bytes > MOST_LINE) throw new Error(`a ${event.type} line of ${bytes} bytes is over the ${MOST_LINE} that one may be`);
+  return line;
+}
+
+/** Whether a journal of `size` bytes takes no more lines but those that close a reservation. `of`, that it is to hold a line of so many bytes. */
+export const isJournalFull = (size, of = 0) => size + of > mostOf("journal") - JOURNAL_ROOM;
+/** Whether a journal of `size` bytes takes `line`, of an event of `type`. */
+export const takesLine = (size, line, type) => (CLOSES.has(type) ? size + Buffer.byteLength(line) <= mostOf("journal") : !isJournalFull(size, Buffer.byteLength(line)));
+/** What is said of a journal that takes no more. */
+export const JOURNAL_FULL = `its journal is as long as one may be (${mostOf("journal") / 2 ** 20} MiB): a person sets it aside, by moving journal/events.jsonl to another name, and a new one begins, with what was spent`;
+
+/** Why the journal of the unit at `dir` takes no more lines, or null. */
+export async function journalFull(dir) {
+  const size = await stat(path.join(dir, JOURNAL_RELATIVE_PATH)).then((there) => (there.isFile() ? there.size : 0), () => 0);
+  return isJournalFull(size) ? JOURNAL_FULL : null;
+}
+
 /**
  * Append one event to an episode's journal.
  *
@@ -285,7 +338,10 @@ export async function appendJournalEvent(episodeDir, input) {
   try {
     const target = path.join(episodeDir, JOURNAL_RELATIVE_PATH);
     await mkdir(path.dirname(target), { recursive: true });
-    await appendFile(target, `${JSON.stringify(event)}\n`, "utf-8");
+    const line = journalLine(event);
+    const size = await stat(target).then((there) => there.size, () => 0);
+    if (!takesLine(size, line, event.type)) return null;
+    await appendFile(target, line, "utf-8");
     return event;
   } catch {
     return null;

@@ -4,13 +4,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fsp from "node:fs/promises";
-import { appendFileSync, closeSync, constants, mkdirSync, mkdtempSync, readFileSync, readSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import fs, { appendFileSync, closeSync, constants, mkdirSync, mkdtempSync, readFileSync, readSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { HELD_FILES, mostOf, readHeld, readHeldSync, readHeldText, readHeldTextSync } from "../src/held-files.mjs";
 import * as disk from "../src/disk.mjs";
-import { copyRegularFileSync, openRegularFile, openRegularFileSync, readRegularFile, readRegularFileSync, whyNotRead } from "../src/regular-file.mjs";
+import { copyRegularFileSync, openRegularFile, openRegularFileSync, readRegularFile, readRegularFileSync, someLineSync, whyNotRead } from "../src/regular-file.mjs";
 
 const box = (t) => {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "held-")));
@@ -89,6 +90,69 @@ test("one that grows as it is read is read as it was when it was opened", async 
     return handle;
   };
   assert.equal(String(await readRegularFile(file, { maxBytes: 6 })), "first\n");
+});
+
+/** Each way a file is read whole. */
+const WHOLE = {
+  "at once": (file, options) => readRegularFileSync(file, options),
+  "waited for": (file, options) => readRegularFile(file, options),
+  "a line at a time": (file, options) => {
+    const lines = [];
+    someLineSync(file, (line) => { lines.push(line); return false; }, options);
+    return lines.map((line) => `${line}\n`).join("");
+  },
+  "by a copy": (file) => {
+    copyRegularFileSync(file, `${file}-copy`);
+    return readFileSync(`${file}-copy`);
+  },
+};
+for (const [shape, read] of Object.entries(WHOLE)) {
+  test(`${shape}: one that grows once it is looked at is read as long as it was, and never past the most it may be`, async (t) => {
+    const file = path.join(box(t), "a");
+    writeFileSync(file, "first ten\n");
+    const { fstatSync } = fs, { open } = fsp;
+    t.after(() => { fs.fstatSync = fstatSync; fsp.open = open; syncBuiltinESMExports(); });
+    const grown = (stat) => { appendFileSync(file, "and a hundred more\n".repeat(6)); return stat; };
+    fs.fstatSync = (...given) => grown(fstatSync(...given));
+    fsp.open = async (...given) => {
+      const handle = await open(...given), { stat } = handle;
+      handle.stat = async (...rest) => grown(await stat.apply(handle, rest));
+      return handle;
+    };
+    syncBuiltinESMExports();
+    const bytes = String(await read(file, { maxBytes: 10 }));
+    // A copy is the system's own, and is of the file as it is then: no more than that.
+    if (shape === "by a copy") assert.ok(bytes.startsWith("first ten\n") && bytes.length <= 124, bytes);
+    else assert.equal(bytes, "first ten\n");
+  });
+
+  test(`${shape}: a file that says it holds nothing, and goes on without end, is read as holding nothing`, { skip: process.platform !== "linux" }, async (t) => {
+    const file = path.join(box(t), "a");
+    symlinkSync("/proc/self/pagemap", file);
+    // In a process of its own, with an end: what reads on without one is stopped, and the test fails.
+    const code = `import * as r from ${JSON.stringify(new URL("../src/regular-file.mjs", import.meta.url).href)};
+      const at = ${JSON.stringify(file)}, by = { "at once": () => r.readRegularFileSync(at, { maxBytes: 64 }).length, "waited for": async () => (await r.readRegularFile(at, { maxBytes: 64 })).length,
+        "a line at a time": () => Number(r.someLineSync(at, () => false, { maxBytes: 64 })), "by a copy": () => { r.copyRegularFileSync(at, at + "-copy"); return (await0(at + "-copy")); } };
+      const await0 = (to) => process.getBuiltinModule("node:fs").statSync(to).size;
+      console.log(await by[${JSON.stringify(shape)}]());`;
+    assert.equal(execFileSync(process.execPath, ["--max-old-space-size=256", "--input-type=module", "-e", code], { encoding: "utf-8", timeout: 10_000, stdio: ["ignore", "pipe", "ignore"] }).trim(), "0");
+  });
+}
+
+test("a copy is of the file that was looked at, whatever has its name by then", { skip: process.platform !== "linux" }, (t) => {
+  const dir = box(t), file = path.join(dir, "a");
+  writeFileSync(file, "what was looked at");
+  writeFileSync(path.join(dir, "other"), "another");
+  const { fstatSync } = fs;
+  t.after(() => { fs.fstatSync = fstatSync; syncBuiltinESMExports(); });
+  fs.fstatSync = (...given) => {
+    const seen = fstatSync(...given);
+    if (readFileSync(file, "utf-8") !== "another") fs.renameSync(path.join(dir, "other"), file);
+    return seen;
+  };
+  syncBuiltinESMExports();
+  copyRegularFileSync(file, path.join(dir, "b"));
+  assert.deepEqual([readFileSync(path.join(dir, "b"), "utf-8"), readFileSync(file, "utf-8")], ["what was looked at", "another"]);
 });
 
 test("a copy is of a file alone, with its bytes and its mode", (t) => {

@@ -60,7 +60,7 @@
 
 import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
-import { appendFileSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, realpathSync, statSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { CONTAINERS, episodePath, projectKind } from "./layout.mjs";
@@ -73,7 +73,7 @@ import { entryPathOf, placeAt } from "./file-place.mjs";
 import { beingMade } from "./write-ledger.mjs";
 import { recordCopy, revisionOfFile } from "./file-revisions.mjs";
 import { isWriteTemporary } from "./write-temporary.mjs";
-import { JOURNAL_RELATIVE_PATH, buildJournalEvent } from "./journal.mjs";
+import { JOURNAL_FULL, JOURNAL_RELATIVE_PATH, buildJournalEvent, journalLine, takesLine } from "./journal.mjs";
 
 /**
  * What of a baseline is bounded: the largest file copied, all the copies
@@ -839,7 +839,9 @@ function append(turn, type, data, last, warn, actor = "gateway") {
   try {
     mkdirSync(path.dirname(file), { recursive: true });
     last();
-    appendFileSync(file, `${JSON.stringify(event)}\n`, "utf-8");
+    const line = journalLine(event);
+    if (!takesLine(statSync(file, { throwIfNoEntry: false })?.size ?? 0, line, type)) throw new Error(JOURNAL_FULL);
+    appendFileSync(file, line, "utf-8");
     return true;
   } catch (error) {
     if (error instanceof FilesBusyError) throw error;

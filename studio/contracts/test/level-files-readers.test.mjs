@@ -14,18 +14,19 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const STUDIO = fileURLToPath(new URL("../../", import.meta.url));
-const ROOTS = ["gateway/src", "runtime/src", "contracts/src", "film/src", "cast/src", "style/src", "adapters/src", "episode/src"];
+const ROOTS = ["gateway/src", "runtime/src", "contracts/src", "film/src", "cast/src", "style/src", "adapters/src", "episode/src", "agent/src", "agent/mcp", "agent/extensions"];
 /** What opens a file to read it, by the names node:fs and disk.mjs have for it. */
 const OPENS = ["readFileSync", "readFile", "createReadStream", "openSync", "open", "openAsBlob", "copyFileSync", "copyFile", "cpSync", "cp"];
 
 /** Modules that open a file themselves, and why each may; and how many times each call is written in it. One more is looked at here before it is there. */
 const APART = {
   // The reader itself, and the gate it is asked through.
-  "contracts/src/regular-file.mjs": ["the reader", "copyFileSync openSync readFileSync"],
-  "contracts/src/read-checked.mjs": ["the reader, of a path held to its level", "open openSync readFileSync"],
+  "contracts/src/regular-file.mjs": ["the reader", "copyFileSync openSync"],
+  "contracts/src/read-checked.mjs": ["the reader, of a path held to its level", "open openSync"],
   "contracts/src/disk.mjs": ["the gate: what it opens, it opens as the reader does", "createReadStream×2 open×2"],
+  "contracts/src/journal-aside.mjs": ["a journal that a person sets aside, by the gate, a line at a time and as long as it was", "createReadStream"],
   // What opens without waiting and looks at what it opened, with a rule of its own besides.
-  "contracts/src/people.mjs": ["who decides: through no link", "openSync readFileSync"],
+  "contracts/src/people.mjs": ["who decides: through no link", "openSync"],
   "runtime/src/channel-files.ts": ["a file of a channel that travels: through no link, and the folder it is in", "openSync×2 readFileSync"],
   "film/src/held-hash.ts": ["a hash of a file held to be the one that was opened", "open"],
   // What no level holds.
@@ -48,16 +49,12 @@ const APART = {
   "runtime/src/media-remote.ts": ["a channel's media, sent and taken", "createReadStream openSync readFileSync"],
   "runtime/src/media-s3.ts": ["the same", "createReadStream open"],
   "runtime/src/theme-release.ts": ["a release copied whole, where the copy refuses a pipe", "cpSync"],
-  // What only the tools of the agent and the commands run, in a process of their own.
-  "episode/src/local-media.ts": ["a tool's", "readFileSync"],
-  "episode/src/mapillary-produce.ts": ["a tool's", "readFileSync"],
-  "episode/src/media-derivatives.ts": ["a tool's", "readFileSync"],
-  "episode/src/media-output.ts": ["a tool's", "readFileSync×4"],
-  "episode/src/picture-provenance.ts": ["a tool's", "readFileSync×2"],
-  "episode/src/references.ts": ["a tool's", "readFileSync×6"],
-  "episode/src/spec-init.ts": ["a tool's", "readFileSync×3"],
-  "episode/src/take-verify.ts": ["a tool's", "readFileSync×3"],
-  "episode/src/version-compare.ts": ["a tool's", "createReadStream readFileSync×5"],
+  // Of the agent's package, what no level holds.
+  "agent/src/model-pairings.ts": ["the list the engine ships", "readFileSync"],
+  "agent/src/model-list.ts": ["the voices the engine ships", "readFileSync"],
+  "agent/mcp/credentials.ts": ["the operator's credentials, outside every library", "readFileSync"],
+  "agent/mcp/process-tree.mjs": ["the system's own /proc", "readFileSync"],
+  "agent/mcp/run.ts": ["a command's own parameters", "readFileSync"],
 };
 /**
  * Modules that still open, for code that waits, what they read: no more than
@@ -117,6 +114,72 @@ const WAITED = {
   "episode/src/speech-align.ts": "open×3",
 };
 
+/**
+ * Modules of the tools, which the agent runs in a process of its own and a
+ * person in the gateway's (ADR-0085): not done yet, counted as they are. Each
+ * leaves this list as it takes the reader.
+ */
+const TOOLS = {
+  "agent/src/archive-tools.ts": "readFileSync",
+  "agent/src/atlas-settings.ts": "readFileSync",
+  "agent/src/avatar-tools.ts": "readFileSync",
+  "agent/src/blender-place.ts": "readFileSync×2",
+  "agent/src/blender-tools.ts": "readFile×2 readFileSync",
+  "agent/src/capability-tools.ts": "readFileSync×5",
+  "agent/src/comfyui-speech.ts": "readFileSync×4",
+  "agent/src/comfyui-workflows.ts": "readFileSync×2",
+  "agent/src/config.ts": "readFile×2",
+  "agent/src/context.ts": "readFileSync",
+  "agent/src/face-shots.ts": "readFileSync×2",
+  "agent/src/face-tools.ts": "readFileSync×2",
+  "agent/src/issue-report.ts": "readFileSync×2",
+  "agent/src/job-tools.ts": "copyFile readFileSync×2",
+  "agent/src/location-tools.ts": "readFileSync",
+  "agent/src/long-extend-tools.ts": "readFileSync×3",
+  "agent/src/media-meaning.ts": "createReadStream readFileSync",
+  "agent/src/motion-tools.ts": "readFileSync×2",
+  "agent/src/multitrack-compose.ts": "readFile",
+  "agent/src/narration-put.ts": "readFileSync",
+  "agent/src/qwen-rented.ts": "readFileSync×6",
+  "agent/src/reference-door.ts": "openSync readFileSync",
+  "agent/src/release-tools.ts": "copyFileSync×2 readFileSync×8",
+  "agent/src/rented-estimates.ts": "readFileSync×2",
+  "agent/src/rented-records.ts": "readFileSync",
+  "agent/src/research-tools.ts": "readFile×3",
+  "agent/src/resolve-handoff.mjs": "createReadStream readFile",
+  "agent/src/rig-sheet-tools.ts": "readFileSync×3",
+  "agent/src/rig-shot-tools.ts": "readFileSync×3",
+  "agent/src/rig-tools.ts": "readFileSync",
+  "agent/src/rpc-hardening.ts": "readFileSync",
+  "agent/src/shot-frames.ts": "readFileSync",
+  "agent/src/skills.ts": "readFile×2",
+  "agent/src/stage-shot-tools.ts": "readFileSync×2",
+  "agent/src/vector-animation.ts": "readFile",
+  "agent/src/workspace-authoring.ts": "readFile",
+  "agent/extensions/index.ts": "readFile",
+  "episode/src/local-media.ts": "readFileSync",
+  "episode/src/mapillary-produce.ts": "readFileSync",
+  "episode/src/media-derivatives.ts": "readFileSync",
+  "episode/src/media-output.ts": "readFileSync×4",
+  "episode/src/references.ts": "readFileSync×6",
+  "episode/src/spec-init.ts": "readFileSync×3",
+  "episode/src/take-verify.ts": "readFileSync×3",
+  "episode/src/version-compare.ts": "createReadStream readFileSync×5",
+};
+
+/** Modules that add to a file as it is, and how often: what adds a line to a level's journal is not done yet. */
+const ADDS = {
+  "agent/mcp/state.ts": 1,
+  "contracts/src/journal.mjs": 1,
+  "contracts/src/level-journal.mjs": 1,
+  "contracts/src/library-moves.mjs": 1,
+  "contracts/src/move-at-once.mjs": 2,
+  "contracts/src/older-spend.mjs": 1,
+  "contracts/src/recovered.mjs": 1,
+  "contracts/src/turn-files.mjs": 1,
+  "gateway/src/agent/session-record.ts": 1,
+};
+
 /** The calls that open a file in a source, by `fs.`, by a handle or by an imported name: `open×2 readFile`. */
 function opensOf(text) {
   const imported = [...text.matchAll(/import (?:\w+, )?\{([^}]*)\} from ["'](?:node:fs(?:\/promises)?|fs(?:\/promises)?|\.\/disk\.mjs|@studio\/contracts\/src\/disk\.mjs)["']/g)]
@@ -133,7 +196,7 @@ function opensOf(text) {
 const modules = ROOTS.flatMap((root) => readdirSync(path.join(STUDIO, root), { recursive: true }).map(String)
   .filter((name) => /\.(ts|mjs)$/.test(name) && !/\.d\.m?ts$/.test(name) && !/(^|\/)testing\.ts$/.test(name)).map((name) => path.posix.join(root, name.split(path.sep).join("/")))).sort();
 
-const listed = (name) => APART[name]?.[1] ?? WAITED[name] ?? "";
+const listed = (name) => APART[name]?.[1] ?? WAITED[name] ?? TOOLS[name] ?? "";
 
 test("no module that reads a library opens a file of a level but by the careful reader", () => {
   const found = modules.flatMap((name) => {
@@ -154,6 +217,15 @@ test("whoever reads at once says how long the file may be", () => {
 });
 
 test("each module in the lists is there, and in one of them", () => {
-  for (const name of [...Object.keys(APART), ...Object.keys(WAITED)]) assert.ok(modules.includes(name), name);
-  for (const name of Object.keys(WAITED)) assert.ok(!(name in APART), name);
+  const all = [APART, WAITED, TOOLS].flatMap((list) => Object.keys(list));
+  for (const name of all) assert.ok(modules.includes(name), name);
+  assert.equal(new Set(all).size, all.length);
+});
+
+test("whoever adds to a file is known", () => {
+  const found = Object.fromEntries(modules.flatMap((name) => {
+    const calls = [...readFileSync(path.join(STUDIO, name), "utf-8").replace(/^\s*(\/\/|\/?\*).*$/gm, "").matchAll(/\bappendFile(?:Sync)?\(/g)].length;
+    return calls > 0 ? [[name, calls]] : [];
+  }));
+  assert.deepEqual(found, ADDS);
 });

@@ -8,7 +8,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { runtimeRefusal, type RuntimeClient, type EpisodeRef } from "../runtime/client.js";
 import type { WorkspaceService, NotInLibrary } from "../workspace/service.js";
 import { ErrorCode, GatewayError, refuse, withoutPlaces, type ErrorCodeType } from "../errors/index.js";
-import { EPISODE_SKELETON, unreadDeclaration, whyNotNamed, type ExecutionError, type Result, type StageOutcome } from "@studio/runtime";
+import { EPISODE_SKELETON, pipelineTold, whyNotNamed, type ExecutionError, type Result, type StageOutcome } from "@studio/runtime";
 import type { RerunMode } from "@studio/runtime";
 import { EVERY_STAGE, workBegins } from "../requests/keys.js";
 import { makeExecutionService, DEFAULT_PIPELINE } from "../runtime/service.js";
@@ -269,8 +269,8 @@ export function registerProductionRoutes(
     // The runtime makes the folders of what it is asked: a unit not in the
     // library would be made by its snapshot (#200).
     refuseMissing(await workspace.missing(ref));
-    const unread = unreadDeclaration(options.libraryRoot, ref);
-    if (unread) throw new GatewayError({ code: ErrorCode.RUNTIME_REFUSED, message: unread.message });
+    const { untold } = pipelineTold(options.libraryRoot, ref);
+    if (untold !== null) throw new GatewayError({ code: ErrorCode.RUNTIME_REFUSED, message: untold });
     const pipeline = await inheritedPipeline(workspace, ref);
     const resolve = () => runtime.resolve(ref, pipeline);
     // Another process writes it: whose a file changed meanwhile is is not known (ADR-0090).

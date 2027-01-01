@@ -19,9 +19,9 @@ import * as path from "node:path";
 import { textHeld } from "./budget-said.mjs";
 import { guardedName } from "./engine-records.mjs";
 import { JOURNAL_LONGEST, readHeldTextSync } from "./held-files.mjs";
-import { JOURNAL_RELATIVE_PATH, buildJournalEvent, parseJournal } from "./journal.mjs";
+import { JOURNAL_RELATIVE_PATH, buildJournalEvent, journalLine, parseJournal } from "./journal.mjs";
 import { SELF } from "./layout.mjs";
-import { someLineSync } from "./regular-file.mjs";
+import { someLineSync, whyNotRead } from "./regular-file.mjs";
 
 export const CURRENCY = /^[A-Z]{3}$/;
 
@@ -119,13 +119,13 @@ export function carryOlder(episodeDir, episode, { always = false } = {}) {
     // The first line that says it is the one that counts: nothing after it is read.
     if (someLineSync(journal, (line) => olderIn(parseJournal(line)) !== undefined, { maxBytes: JOURNAL_LONGEST })) return;
   } catch (e) {
-    if (e?.code !== "ENOENT") throw e;
+    if (e?.code !== "ENOENT") throw Object.assign(new Error(`${JOURNAL_RELATIVE_PATH.split(path.sep).join("/")} cannot be read: ${whyNotRead(e)}`, { cause: e }), { code: e?.code });
   }
   const found = legacyNow(episodeDir);
   if (!found && !always) return;
   const line = buildJournalEvent({ type: "spend-carried", actor: "system", episode, data: { from: MANIFEST, ...(found ?? { byCurrency: {}, costed: 0, uncosted: 0 }) } });
   mkdirSync(path.dirname(journal), { recursive: true });
-  appendFileSync(journal, `${JSON.stringify(line)}\n`, "utf-8");
+  appendFileSync(journal, journalLine(line), "utf-8");
 }
 
 // ── What a change would touch ───────────────────────────────────────────────

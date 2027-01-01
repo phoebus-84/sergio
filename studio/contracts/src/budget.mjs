@@ -24,11 +24,11 @@
 // the same-user boundary avg-qr4.8 owns. The ledger keeps the TOOLS honest.
 // ---------------------------------------------------------------------------
 
-import { readFile, mkdir } from "node:fs/promises";
+import { mkdir, stat } from "node:fs/promises";
 import path from "node:path";
-import { readHeldText } from "./held-files.mjs";
+import { JOURNAL_LONGEST, readHeldText } from "./held-files.mjs";
 import { readLock, reclaimLock, releaseLock, takeLock } from "./lock-file.mjs";
-import { appendJournalEvent, parseJournal, JOURNAL_RELATIVE_PATH, ulid } from "./journal.mjs";
+import { JOURNAL_FULL, appendJournalEvent, isJournalFull, parseJournal, JOURNAL_RELATIVE_PATH, textTooLong, ulid } from "./journal.mjs";
 import { budgetSaid, declaresNothing, readSettingsSync } from "./budget-said.mjs";
 import { CURRENCY, MANIFEST, carryOlder, isMoney, legacyNow, olderIn } from "./older-spend.mjs";
 import { channelPath, seriesPath, episodePath, projectKind, SELF } from "./layout.mjs";
@@ -478,7 +478,8 @@ async function acquireBudgetLock(episodeDir, root, now) {
   }
 }
 
-async function underBudgetLock(episodeDir, root, now, fn) {
+/** Do `fn` while nobody else reserves or settles in the ledger of the unit at `episodeDir`. */
+export async function underBudgetLock(episodeDir, root, now, fn) {
   const lock = await acquireBudgetLock(episodeDir, root, now);
   try {
     return await fn();
@@ -491,8 +492,11 @@ async function underBudgetLock(episodeDir, root, now, fn) {
 
 const refuse = (code, reason, details) => ({ ok: false, code, reason, ...(details ? { details } : {}) });
 
+/** The most that the line closing a reservation weighs, said of what has to fit at the end of a journal. */
+const MOST_CLOSING = 32 * 1024;
+
 /** Another writer held the ledger for as long as this one waited. */
-class LedgerBusy extends Error {}
+export class LedgerBusy extends Error {}
 
 /** What stopped a write of the ledger, as its refusal: held by another, not to be read, or not to be written. Each fails closed. */
 function refusalOf(e, came) {
@@ -578,6 +582,9 @@ export async function reserveSpend(episodeDir, input) {
           `${formatMoney(budget.reservedMicros, cur)} reserved by calls still open. ` +
           "Raise budget.limitMicros in settings.yaml to continue");
       }
+      // Its settling has to fit as well, and that of each still open: nothing is paid that could not be recorded.
+      const size = await stat(path.join(episodeDir, JOURNAL_RELATIVE_PATH)).then((there) => there.size, () => 0);
+      if (isJournalFull(size) || size + (budget.open.length + 1) * MOST_CLOSING > JOURNAL_LONGEST) return refuse("BUDGET_UNRECORDED", `The reservation could not be written: ${JOURNAL_FULL}. The call was not made`);
       const reserveId = newReserveId(now());
       const written = await appendJournalEvent(episodeDir, {
         type: "spend-reserved", actor, episode, correlationId,
@@ -614,7 +621,10 @@ async function close(episodeDir, type, input, data) {
           ? `Reservation ${reserveId} is already settled or released`
           : `There is no reservation ${reserveId} in this episode`);
       }
-      const written = await appendJournalEvent(episodeDir, { type, actor, episode, correlationId, data: { reserveId, ...data, ...(isDetail(binding) ? { binding } : {}) } });
+      const all = { reserveId, ...data, ...(isDetail(binding) ? { binding } : {}) };
+      // What closes a reservation always fits in the room kept for it: what is beside the money goes first.
+      if (Buffer.byteLength(JSON.stringify(all)) > MOST_CLOSING / 2) for (const beside of ["detail", "binding"]) delete all[beside];
+      const written = await appendJournalEvent(episodeDir, { type, actor, episode, correlationId, data: all });
       return written ? { ok: true } : refuse("BUDGET_UNRECORDED", `The ${type} record could not be written to the journal`);
     });
   } catch (e) {
@@ -637,6 +647,8 @@ export async function settleSpend(episodeDir, input) {
 export async function releaseSpend(episodeDir, input) {
   const reason = typeof input.reason === "string" ? input.reason.trim() : "";
   if (!reason) return refuse("BUDGET_INVALID", "A release must say why nothing was spent");
+  const long = textTooLong("reason", reason);
+  if (long) return refuse("BUDGET_INVALID", long);
   return close(episodeDir, "spend-released", input, { reason });
 }
 

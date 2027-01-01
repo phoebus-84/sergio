@@ -14,7 +14,7 @@
 
 import * as path from "node:path";
 import { chmodSync, constants, linkSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
-import { askNoUnit, askTheDoors, askWhereFrom, mayDecideHere, movedHere } from "./doors.mjs";
+import { DoorRefused, askNoUnit, askTheDoors, askWhereFrom, mayDecideHere, movedHere } from "./doors.mjs";
 import { NotRegularFile } from "./disk.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
 import { readHeldSync, readHeldTextSync } from "./held-files.mjs";
@@ -25,7 +25,7 @@ import { realPathOfSync } from "./write-place.mjs";
 import { engineRecordAt, guardedName } from "./engine-records.mjs";
 import { isPersons } from "./guarded-names.mjs";
 import { saysSpend } from "./older-spend.mjs";
-import { isReadForIt } from "./who-decides.mjs";
+import { isReadForIt, neverRead } from "./who-decides.mjs";
 
 /** File systems with no hard links: a new file is then made by its own name, exclusively. */
 const NO_HARD_LINKS = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EMLINK", "EXDEV"]);
@@ -65,7 +65,12 @@ const bringsSpendFrom = (made, file) => {
 /** What `file` will hold, given what is at `from`: read of settings and of what says who decides, for the doors; not known of what is no file. */
 function heldFrom(from, file) {
   const isSettings = guardedName(path.basename(file)) === "settings.yaml";
-  return (isSettings || isReadForIt(file)) && !lstatSync(from).isSymbolicLink() ? textAt(isSettings ? "settings" : "pipeline", from) : undefined;
+  if (!(isSettings || isReadForIt(file)) || lstatSync(from).isSymbolicLink()) return undefined;
+  const text = textAt(isSettings ? "settings" : "pipeline", from);
+  // Nobody is given a pipeline's file that the engine would not read.
+  const unread = text === undefined && !isSettings ? neverRead(path.join(...file.split(path.sep).slice(-2)), statSync(from).size) : null;
+  if (unread !== null) throw new DoorRefused("FORBIDDEN", unread, { path: file });
+  return text;
 }
 
 /** What the file of `kind` at `file` says; undefined where what is there is no file, or is longer than one: nothing is known of it. */
