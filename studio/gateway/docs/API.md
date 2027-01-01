@@ -1674,6 +1674,8 @@ A spec changed after a decision writes no line in the journal: it is said as
 `decision?`, `at?`, `reason`). A decision on a spec with placeholders left, or
 that does not load, is `blocked` with the reason and `reasonCode: "unfinished"`; one
 on a stage that a run holds for a moment is `blocked`, `stage-held`: it may be sent again.
+So is a claim, a completion or a decision while another writer holds the unit's ledger (ADR-0139):
+nothing was recorded, and a claim stays open.
 
 **A spec sent back holds the building of its episode**
 ([ADR-0107](../../../docs/adr/0107-a-spec-sent-back-holds-the-building-of-its-episode.md)) until a

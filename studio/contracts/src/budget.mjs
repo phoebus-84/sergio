@@ -586,7 +586,7 @@ async function close(episodeDir, type, input, data) {
  * journal it takes what is left beside the room that is counted for each
  * reservation still open, and is added while nobody reserves.
  */
-export const appendDecision = (episodeDir, event) => appendJournalEvent(episodeDir, event, { takes: takesDecision });
+export const appendDecision = (episodeDir, event, { told } = {}) => appendJournalEvent(episodeDir, event, { takes: takesDecision, told });
 
 /** Said by the line of a spend itself, which shares the step of the files it paid for: a step undone puts those back, and this stays (ADR-0088). */
 export const SPENT_FOR_GOOD = "This money is spent: undoing what it paid for does not give it back";

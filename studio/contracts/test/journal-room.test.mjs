@@ -272,6 +272,45 @@ test("a line the disk takes a part of is not there, and the next is whole", asyn
   assert.deepEqual(parseJournal(readFileSync(journal(dir), "utf-8")).map(({ data }) => data.error), ["x", "after"]);
 });
 
+test("where the disk took a part of a line and another has added one since, neither is cut", async (t) => {
+  const root = library(t), [at, episode] = UNITS["an episode"], dir = path.join(root, at);
+  const other = `\n${journalLine(buildJournalEvent(failing(episode, { error: "another's" })))}`;
+  instead(t, "writeSync", (own) => (fd, bytes) => {
+    const written = own(fd, bytes.subarray(0, 100));
+    appendFileSync(journal(dir), other);
+    return written;
+  });
+  assert.equal(await appendJournalEvent(dir, failing(episode)), null);
+  const now = readFileSync(journal(dir), "utf-8");
+  assert.equal(now.length, 100 + other.length);
+  assert.ok(now.endsWith(other));
+});
+
+test("near the end of a journal a short line waits for who holds the ledger, and is told apart when it waited in vain", async (t) => {
+  const root = library(t), [at, episode] = UNITS["an episode"], dir = path.join(root, at);
+  fill(dir, episode, 31 * 2 ** 20);
+  const size = () => statSync(journal(dir)).size, was = size();
+  let added;
+  await underLedgerLock(dir, Date.now, async () => {
+    // By a process of its own: it waits for the lock's file, and not for its turn in this one.
+    added = together(t, dir, [failing(episode)]);
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    assert.equal(size(), was);
+  });
+  assert.deepEqual(await added, [true]);
+  assert.ok(size() > was);
+  // In vain: the lock of another, and a clock that goes past how long is waited.
+  const lock = path.join(dir, ".locks", `${Buffer.from("budget").toString("base64url")}.lock`);
+  writeFileSync(lock, JSON.stringify({ token: "another's", resource: "budget", expiresAt: new Date(Date.now() + 1e7).toISOString() }));
+  let time = Date.now();
+  const told = [];
+  assert.equal(await appendJournalEvent(dir, failing(episode), { now: () => (time += 3_000), told: (why) => told.push(why) }), null);
+  rmSync(lock);
+  fill(dir, episode, MOST - JOURNAL_ROOM);
+  assert.equal(await appendJournalEvent(dir, failing(episode), { told: (why) => told.push(why) }), null);
+  assert.deepEqual(told, ["busy", "full"]);
+});
+
 test("who held the ledger and lost it writes nothing", async (t) => {
   const root = library(t), [at, episode] = UNITS["an episode"], dir = path.join(root, at);
   await underLedgerLock(dir, Date.now, async (held) => {

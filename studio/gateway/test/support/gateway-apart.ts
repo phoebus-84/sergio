@@ -116,11 +116,10 @@ export class GatewayApart {
     rmSync(this.box, { recursive: true, force: true });
   }
 
-  /** `waitMs`: for what is much work by itself, longer than an answer is waited for. */
-  async ask(who: Who, { method, url, body }: Request, waitMs = GUARD_MS): Promise<Answer> {
+  async ask(who: Who, { method, url, body }: Request): Promise<Answer> {
     try {
       const answer = await fetch(this.said.url + url, {
-        method, signal: AbortSignal.timeout(waitMs), headers: { authorization: `Bearer ${this.said[who]}`, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}),
+        method, signal: AbortSignal.timeout(GUARD_MS), headers: { authorization: `Bearer ${this.said[who]}`, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}),
       });
       const text = await answer.text();
       try {

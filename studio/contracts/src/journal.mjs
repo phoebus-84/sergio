@@ -23,7 +23,7 @@ import { mkdir, stat } from "./disk.mjs";
 import { mostOf } from "./held-files.mjs";
 import { openIn } from "./journal-open.mjs";
 import { putLine } from "./journal-put.mjs";
-import { stillHeld, underLedgerLock } from "./ledger-lock.mjs";
+import { LedgerBusy, stillHeld, underLedgerLock } from "./ledger-lock.mjs";
 
 /** Crockford base32 — the schema's id pattern is exactly this alphabet. */
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -343,6 +343,8 @@ export const takesLine = ({ event, after, open }) => after <= UNCOUNTED || after
 export const takesDecision = (asked) => takesLine(asked) || (isPersonsDecision(asked.event) && asked.after <= mostDecided(asked.open()));
 /** The same for the line that reserves: it leaves room for its own closing as well. */
 export const takesReservation = ({ after, open }) => after <= UNCOUNTED || after <= mostWorked(open() + 1);
+/** What is said of a line that waited for the unit's ledger, and did not have it. */
+export const LEDGER_BUSY = "another writer holds the unit's ledger for a moment. The same request can be sent again";
 /** What is said of a journal that takes no more. */
 export const JOURNAL_FULL = `its journal is full: it is read up to ${mostOf("journal") / 2 ** 20} MiB, and what is left is kept for what was already paid and for what a person decides. The engine cannot set it aside yet`;
 
@@ -428,15 +430,21 @@ export const addApart = (file, event, flags) => {
  * bookkeeping could not be written. The return value says whether the record
  * landed, and every execution caller checks it. So it is null for a line that a
  * journal near its end does not take; `takes` says which, `takesLine` by default.
+ * `told` is given why, before that null: `"full"`, `"busy"` when another holds
+ * the unit's ledger and the same may be asked again, or `"failed"`.
  */
-export async function appendJournalEvent(episodeDir, input, options = {}) {
+export async function appendJournalEvent(episodeDir, input, { told, ...options } = {}) {
   // Not wrapped: see above. A malformed event is the caller's bug to fix.
   const event = buildJournalEvent(input);
+  let why;
   try {
-    return (await addLine(episodeDir, event, options)) === null ? event : null;
-  } catch {
-    return null;
+    why = await addLine(episodeDir, event, options);
+  } catch (error) {
+    why = error instanceof LedgerBusy ? "busy" : "failed";
   }
+  if (why === null) return event;
+  told?.(why);
+  return null;
 }
 
 /**

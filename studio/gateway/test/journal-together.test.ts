@@ -10,12 +10,10 @@ import { GatewayApart, LEVELS } from "./support/gateway-apart.js";
 const SHOT = LEVELS["a shot"]!, AT = "journal/events.jsonl", MiB = 2 ** 20;
 const REF = { channel: "tide", series: "shore", episode: "one" };
 /** As many as are done together. */
-const STAGES = Array.from({ length: 20 }, (_, i) => `part-${i + 1}`);
+const STAGES = Array.from({ length: 12 }, (_, i) => `part-${i + 1}`);
 /** How many files one names, for a line of some 480 KiB, and for one nearly as long as is taken. */
 const MANY = 370, MOST = 550;
 const FOLDER = `artifacts/${"d".repeat(240)}/${"e".repeat(240)}/${"f".repeat(100)}`;
-/** They are much work together, and all are waited for. */
-const TOGETHER_MS = 50_000;
 /** What is counted for what is open, beside what is kept for a person. */
 const OPEN = 64, KEPT = (2 + OPEN / 32) * MiB;
 
@@ -55,7 +53,7 @@ const allClaimed = async (stages: string[]): Promise<string[]> => {
   return leases;
 };
 const complete = (stages: string[], leases: string[], files: number) => Promise.all(stages.map((stage, i) =>
-  gateway.ask("agent", { method: "POST", url: `${SHOT.unit}/stages/${stage}/complete`, body: { leaseId: leases[i], outputs: Array.from({ length: files }, (_, n) => `${FOLDER}/${n}.txt`) } }, TOGETHER_MS)));
+  gateway.ask("agent", { method: "POST", url: `${SHOT.unit}/stages/${stage}/complete`, body: { leaseId: leases[i], outputs: Array.from({ length: files }, (_, n) => `${FOLDER}/${n}.txt`) } })));
 
 it("near the end of a journal they leave what is counted for what is open, and who is not recorded is told so", { timeout: 120_000 }, async () => {
   const spend = (n: number) => `${JSON.stringify(buildJournalEvent({ type: "spend-reserved", actor: "pi", episode: REF, data: { reserveId: `rsv_01HZZZZZZZZZZZZZZZZZZZ${String(n).padStart(4, "0")}`, capability: "image", provider: "one", estimate: { currency: "USD", micros: 10 } } }))}\n`;
