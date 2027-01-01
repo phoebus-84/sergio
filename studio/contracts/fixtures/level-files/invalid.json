@@ -13,6 +13,7 @@
   {"name": "a file made with a revision that is a whole SHA-256", "definition": "FileCreated", "base": 0, "code": "oneOf", "patch": [{"op": "replace", "path": "/revision", "value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}]},
   {"name": "an upload of nothing", "definition": "FilesUploaded", "base": 0, "code": "minItems", "patch": [{"op": "replace", "path": "/uploaded", "value": []}]},
   {"name": "an upload of a file with no size", "definition": "FilesUploaded", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/uploaded/0/size"}]},
+  {"name": "a move that says of linked settings no budget", "definition": "FileMoved", "base": 1, "code": "required", "patch": [{"op": "remove", "path": "/linkedSettings/0/budget"}]},
   {"name": "a move that says not where it went", "definition": "FileMoved", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/to"}]},
   {"name": "a write with no previous state said", "definition": "FileWritten", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/previousRevision"}]},
   {"name": "a write whose revision is in capitals", "definition": "FileWritten", "base": 0, "code": "pattern", "patch": [{"op": "replace", "path": "/revision", "value": "0A1B2C3D4E5F6071"}]},

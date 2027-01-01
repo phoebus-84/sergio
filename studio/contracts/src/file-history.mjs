@@ -1545,7 +1545,8 @@ async function moveOne(history, levelDir, held, from, to, stat, make, { named, r
  * under the lock and stops the move with what it answers, unless null.
  *
  * A folder is renamed in one step, which replaces no file and no folder that
- * holds something. It is not moved into itself (`inside-itself`).
+ * holds something. It is not moved into itself (`inside-itself`). Nothing is
+ * moved through a link that leads to nothing (`leads-nowhere`).
  */
 export async function moveFile(history, change) {
   return begunAgain(history, change.namedFrom ?? change.from, (judging) => moveAsked(judging, change));
@@ -1561,6 +1562,14 @@ async function goesThroughFile(file) {
     if (stat) return !stat.isDirectory();
   }
   return false;
+}
+
+/** Whether the nearest thing there is on the way to a path is a link that leads to nothing. */
+async function goesThroughLost(file) {
+  const at = (place, read) => read(place).catch((error) => (error.code === "ENOENT" || error.code === "ENOTDIR" ? null : Promise.reject(error)));
+  let on = path.dirname(file);
+  while (on !== path.dirname(on) && (await at(on, fs.lstat)) === null) on = path.dirname(on);
+  return (await at(on, fs.stat)) === null;
 }
 
 /** Whether a path is in the folder at `folder`, by where each really is, however it is spelled; what is not there yet, by the nearest thing on its way that is. */
@@ -1593,6 +1602,7 @@ async function moveAsked(history, { from: source, to: destination, namedFrom = s
   }
   // Told before anything is made on the way to it (#501).
   if (await isInside(from, to)) return { outcome: "inside-itself", path: namedFrom, other: namedTo };
+  if (await goesThroughLost(to)) return { outcome: "leads-nowhere", path: namedTo };
   // Both paths under their locks, taken at once (#251): a move of a file a
   // write waits on, or onto a path being made, waits its turn.
   const { folds } = await realLevelOf(levelDir);

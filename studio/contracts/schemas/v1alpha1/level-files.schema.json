@@ -111,10 +111,39 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["from", "to"],
-      "description": "`POST {level}/move`: where it was, and where it is.",
+      "description": "`POST {level}/move`: where it was, and where it is. To a person who made a level again of a folder that was none, `linkedSettings`: what its settings say now, where they are read through a link, since the file they are read from may have been changed meanwhile (ADR-0140); absent where there are none.",
       "properties": {
         "from": { "$ref": "#/$defs/LevelPath" },
-        "to": { "$ref": "#/$defs/LevelPath" }
+        "to": { "$ref": "#/$defs/LevelPath" },
+        "linkedSettings": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/LinkedSettings" } }
+      }
+    },
+    "LinkedSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "file", "mode", "budget", "sheet", "problem"],
+      "description": "What a `settings.yaml` that is a link says, null for what it says nothing of: that is as the level above it says.",
+      "properties": {
+        "path": { "$ref": "#/$defs/LevelPath", "description": "The `settings.yaml`, in the level's folder." },
+        "file": { "type": ["string", "null"], "description": "The file it is read from, from the library's top; null for one outside the library." },
+        "mode": { "enum": ["free", "guarded", null], "description": "`agent.mode` (ADR-0073)." },
+        "budget": {
+          "description": "What may be spent (ADR-0115).",
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["limitMicros", "currency"],
+              "properties": {
+                "limitMicros": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                "currency": { "type": "string", "pattern": "^[A-Z]{3}$" }
+              }
+            },
+            { "type": "null" }
+          ]
+        },
+        "sheet": { "enum": ["review", "auto", null], "description": "`sheet.approval`: who reviews an episode's layout sheet (ADR-0140)." },
+        "problem": { "type": ["string", "null"], "description": "What of it cannot be told, and what then holds, in words to show; null where all can." }
       }
     },
     "FileWritten": {

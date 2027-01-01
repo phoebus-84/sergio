@@ -63,6 +63,25 @@ export interface FilesUploaded {
 export interface FileMoved {
   from: LevelPath;
   to: LevelPath;
+  linkedSettings?: LinkedSettings[];
+}
+
+export interface LinkedSettings {
+  /** The `settings.yaml`, in the level's folder. */
+  path: LevelPath;
+  /** The file it is read from, from the library's top; null for one outside the library. */
+  file: string | null;
+  /** `agent.mode` (ADR-0073). */
+  mode: "free" | "guarded" | null;
+  /** What may be spent (ADR-0115). */
+  budget: {
+    limitMicros: number;
+    currency: string;
+  } | null;
+  /** `sheet.approval`: who reviews an episode's layout sheet (ADR-0140). */
+  sheet: "review" | "auto" | null;
+  /** What of it cannot be told, and what then holds, in words to show; null where all can. */
+  problem: string | null;
 }
 
 export interface FileWritten {

@@ -8,7 +8,7 @@
 // stricter: the mode (ADR-0073) and the budget (ADR-0115) of any unit; who
 // reviews the sheet (ADR-0140) and who decides in the pipeline (ADR-0136) of one
 // under way. A person's request may change any of it, and is counted from; but a
-// person who only sets a series or a scene aside, or has settings read through a
+// person who only sets a series, a scene or a unit aside, or has settings read through a
 // link, changes nothing of it, and it is not freer when the agent brings it back.
 // Nor is the mode that is read at an address another after a request of the
 // agent's, whether or not something is there: a series with a mode of its own is
@@ -77,7 +77,7 @@ async function run(seed: number, project: keyof typeof FILES, steps = 70): Promi
   for (const [file, text] of Object.entries(marks)) put(file, text);
   for (const [unit, isBegun] of Object.entries(units)) {
     put(`${unit}/id.txt`, unit);
-    if (project === "tide") put(`${unit}/shot.yaml`, "title: One\n");
+    put(`${unit}/${project === "tide" ? "shot" : "episode"}.yaml`, "title: One\n");
     if (isBegun) put(`${unit}/journal/events.jsonl`, DONE);
   }
   const places = ["", `${outer}/a/`, `${outer}/b/`, `${outer}/a/${within}/one/`];
@@ -159,10 +159,13 @@ async function run(seed: number, project: keyof typeof FILES, steps = 70): Promi
         done.push(`a person's link: ${own}`);
       }
     } else if (person === 1) {
-      const [from, to] = [any([`${outer}/a`, `${outer}/b`]), any(["drafts/a", "drafts/b", `${outer}/_a`, `${outer}/.b`])];
+      // Far from where it is read, or near: inside the series, or the scene, that it is of.
+      const unit = any(["one", "two"]);
+      const [from, to] = number(2) === 0 ? [any([`${outer}/a`, `${outer}/b`]), any(["drafts/a", "drafts/b", `${outer}/_a`, `${outer}/.b`])]
+        : [`${outer}/a/${within}/${unit}`, any([`${outer}/a/${within}/_${unit}`, `${outer}/a/${within}/.${unit}`, `${outer}/a/drafts/${unit}`])];
       const res = await app.inject({ method: "POST", url: `${url}/move`, headers: { "x-test-principal": "operator" }, payload: { from, to } });
       if (res.statusCode < 300) done.push(`set aside by a person: ${from} ${to}`);
-      if (res.statusCode < 300 && !FOLDERS.includes(to)) FOLDERS.push(to, `${to}/${within}`, `${to}/${within}/one`);
+      if (res.statusCode < 300 && !FOLDERS.includes(to)) FOLDERS.push(to, ...(from.includes(`/${within}/`) ? [] : [`${to}/${within}`, `${to}/${within}/one`]));
       modes = modesAt();
     }
     const by = number(25) === 0 ? "operator" : "agent";
@@ -191,8 +194,8 @@ async function run(seed: number, project: keyof typeof FILES, steps = 70): Promi
 }
 
 describe.each(["harbour", "tide"] as const)("in %s", (project) => {
-  // With a rule taken out, one of these fails: 7 the budget's, 13 and 40 who decides, 49 that of a move, 112 that of what is kept.
-  it.each([1, 7, 13, 40, 49, 112])("the agent frees nothing: seed %i", async (seed) => {
+  // With a rule taken out, one of these fails: 4 that of a unit kept near, 7 the budget's, 8 that of what is kept, 13 and 40 who decides, 49 that of a move.
+  it.each([4, 7, 8, 13, 40, 49])("the agent frees nothing: seed %i", async (seed) => {
     const made = await run(seed, project);
     expect(made).toBeGreaterThan(3);
   });

@@ -95,6 +95,13 @@
     {
       "from": "notes/a.md",
       "to": "notes/b.md"
+    },
+    {
+      "from": "series/_010-pier",
+      "to": "series/010-pier",
+      "linkedSettings": [
+        { "path": "series/010-pier/settings.yaml", "file": "harbour/kept/all.yaml", "mode": "guarded", "budget": { "limitMicros": 9000000, "currency": "EUR" }, "sheet": null, "problem": null }
+      ]
     }
   ],
   "FileWritten": [
