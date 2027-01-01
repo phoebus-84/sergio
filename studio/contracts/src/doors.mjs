@@ -304,7 +304,9 @@ export function askForBudget(look, asked, real, content) {
   const parts = path.relative(look.root, real).split(path.sep);
   if (guardedName(path.basename(real)) !== "settings.yaml" || parts.length < 2 || parts[0] === ".." || guardedName(parts[0]) === RENDER_DIR) return;
   const named = path.relative(look.root, path.resolve(asked)).split(path.sep).join("/");
-  const why = isNoSettings(real) ? `${named} ${NO_SETTINGS}` : settingsChange(named, settingsNow(real), content === undefined || content === null ? content : textHeld(content));
+  const why = isNoSettings(real) ? `${named} ${NO_SETTINGS}` : settingsChange(named, settingsNow(real), content === undefined || content === null ? content : textHeld(content),
+    // In a folder that is no level it is held as it would be there again: where it says nothing, its project does.
+    { above: parts.length > 2 ? [settingsNow(path.join(look.root, parts[0], "settings.yaml"))] : [] });
   if (why !== null) throw new DoorRefused("operator", why, { path: named });
 }
 

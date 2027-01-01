@@ -209,6 +209,17 @@ test("a settings.yaml that sets another mode is put by no writer of the engine's
   }
 });
 
+test("a settings.yaml in a folder that is no level is held to its project's, where it says nothing", async () => {
+  const [FREE, GUARDED] = ["agent:\n  mode: free\n", "agent:\n  mode: guarded\n"];
+  const refused = { code: "operator", message: /agent\.mode from guarded to free/ };
+  writeFileSync(at("chan", "settings.yaml"), FREE);
+  const file = at("chan/notes/foo", "settings.yaml");
+  await as("human", () => putFile(file, GUARDED));
+  await assert.rejects(as("agent", () => takeAway(file)), refused);
+  for (const text of ["# none\n", "notes: mine\n", FREE]) await assert.rejects(as("agent", () => putFile(file, text)), refused, text);
+  await as("agent", () => putFile(file, `${GUARDED}notes: mine\n`));
+});
+
 test("what is said in bytes is read as what is written of them, whatever holds them", async () => {
   const file = at("chan", "notes", "foo", "settings.yaml");
   const manifest = JSON.stringify({ assets: [{ attempts: [{ cost: { currency: "USD", micros: 5 } }] }] });

@@ -337,7 +337,7 @@ function refusedByName(root: string, change: FileChange, named: string): string 
       continue;
     }
     const files = modeSettingsAt(library, place);
-    const why = settingsChange(named, textIn(place), textOf(change), { above: files?.slice(1).map(textIn) ?? [], says: !change.moved && (files !== null || !isLevels), modeBy: parseYaml });
+    const why = settingsChange(named, textIn(place), textOf(change), { above: (files?.slice(1) ?? (isLevels ? [] : [path.join(library, partsOf(library, place)![0]!, SETTINGS)])).map(textIn), says: !change.moved && (files !== null || !isLevels), modeBy: parseYaml });
     if (why !== null) return why;
   }
   return null;
