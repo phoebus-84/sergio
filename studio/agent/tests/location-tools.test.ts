@@ -726,7 +726,7 @@ describe("a location's set", () => {
       const text = said(await run(LOCATION_SETS_TOOL, { cancel: { location: "yard", set: "a", step: "splat-draft" } }));
       expect(text).toMatch(new RegExp(`Atlas would not stop ${only("posedImages2Splats").id} \\(.*HTTP 403: the key lacks operations\\.cancel\\): it may be running`));
       expect(noted()).toEqual(["splat-draft.json"]);
-      expect(said(await run(LOCATION_SETS_TOOL, { cancel: { location: "yard", set: "a", step: "splat-draft", giveUp: true } }))).toContain("is given up, and Atlas was not asked. Its price stays on the ledger of night-shift");
+      expect(said(await run(LOCATION_SETS_TOOL, { cancel: { location: "yard", set: "a", step: "splat-draft", giveUp: true } }))).toContain("is given up, and Atlas was not asked: whether it ended is not known. Its price stays on the ledger of night-shift");
       expect(noted()).toEqual([]);
     });
 

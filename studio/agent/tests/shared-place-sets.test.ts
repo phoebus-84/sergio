@@ -419,7 +419,7 @@ describe("a call that is cut off", () => {
     await expect(pose(ONE)).rejects.toThrow(/was never heard, and it is too long ago to ask again under the same name/);
     expect(keys()).toHaveLength(1);
     await expect(sets({ ...ONE, cancel: { ...WHERE, step: "pose" } })).rejects.toThrow(/was not heard, so there is nothing to stop yet/);
-    expect(await sets({ ...ONE, cancel: { ...WHERE, step: "pose", giveUp: true } })).toContain("is given up, and Atlas was not asked. Its price stays on the ledger of jokes/sketches/one");
+    expect(await sets({ ...ONE, cancel: { ...WHERE, step: "pose", giveUp: true } })).toContain("is given up, and Atlas was not asked: whether it ended is not known. Its price stays on the ledger of jokes/sketches/one");
     expect([spent(ONE), existsSync(note())]).toEqual([[["reserved", POSE], ["settled", POSE]], false]);
     process.env.AVG_LIBRARY_ROOT = first;
     cut.let();
@@ -461,6 +461,70 @@ describe("a person's run, by the tools the gateway starts", () => {
       await runs.close();
       vi.unstubAllGlobals();
     }
+  }, 60_000);
+});
+
+describe("a person, at the sets of a place that several episodes share", () => {
+  let runs: Awaited<ReturnType<typeof openOperatorTools>>;
+  beforeEach(async () => {
+    vi.stubGlobal("fetch", (input: unknown, init?: RequestInit) => (fake.fetch as (input: unknown, init?: RequestInit) => Promise<Response>)(input, init));
+    runs = await openOperatorTools({ cwd: root, environment: { AVG_LIBRARY_ROOT: root, WLT_API_KEY: "a-key-for-tests", WLT_API_BASE_URL: FAKE_API_ROOT } });
+  }, 60_000);
+  afterEach(async () => { await runs.close(); vi.unstubAllGlobals(); });
+  /** As the gateway runs the tool, at the episode of the address. */
+  const sets = async (unit: typeof ONE, cancel?: Params) => {
+    const prepared = prepareParams(runs.get(LOCATION_SETS_TOOL)!, { ...unit, film: false }, cancel ? { cancel: { ...WHERE, ...cancel } } : {});
+    if (!prepared.ok) throw new Error(JSON.stringify(prepared.problems));
+    const { isError, content, details } = await runs.run(LOCATION_SETS_TOOL, prepared.params, { signal: new AbortController().signal, context: { origin: "human", actor: "human", correlationId: "run_9" }, onUpdate: () => undefined });
+    return { isError, text: String(content?.[0]?.["text"]), sets: (details as { sets: { set: string; jobs: Params[]; unread: Params[] }[] } | undefined)?.sets };
+  };
+  const waiting = async () => {
+    await pose(TWO);
+    account({ plan: "paid", credits: CREDITS, maxWaitMinutes: 1 });
+    atlas({ looksUntilDone: 30 });
+    await failed(run(LOCATION_SPLAT_TOOL, ONE));
+  };
+
+  it("sees whose a job is, and closes it at the episode that asked, on whose ledger it stays", async () => {
+    await waiting();
+    expect((await sets(TWO)).sets![0]!.jobs).toMatchObject([{ step: "splat-draft", askedBy: "jokes/sketches/one", isYours: false, price: { usd: DRAFT / 1e6 }, provider: { state: "running" } }]);
+    expect(await sets(TWO, { step: "splat-draft", giveUp: true })).toMatchObject({ isError: true, text: expect.stringContaining("that episode stops it") });
+    expect((await sets(ONE)).sets![0]!.jobs).toMatchObject([{ isYours: true }]);
+    expect(await sets(ONE, { step: "splat-draft" })).toMatchObject({ isError: false, text: expect.stringContaining("🛑 Atlas stopped") });
+    expect([spent(ONE), spent(TWO).length, existsSync(note())]).toEqual([[["reserved", DRAFT], ["settled", DRAFT]], 2, false]);
+  }, 60_000);
+
+  it("closes at any episode that sees the place the job of one that is deleted", async () => {
+    await waiting();
+    rmSync(episodeDir(ONE), { recursive: true });
+    expect((await sets(TWO)).sets![0]!.jobs).toMatchObject([{ isYours: true }]);
+    expect(await sets(TWO, { step: "splat-draft", giveUp: true })).toMatchObject({ isError: false, text: expect.stringMatching(/is given up on a person's word.*No ledger has its price: jokes\/sketches\/one, which asked for it, is gone/) });
+    expect([spent(TWO).length, existsSync(note())]).toEqual([2, false]);
+  }, 60_000);
+
+  it("lets a set go, at any episode that sees it, whose job cannot be read: nobody's money is given back", async () => {
+    await waiting();
+    writeFileSync(note(), "{");
+    expect((await sets(OTHER)).sets![0]).toMatchObject({ jobs: [], unread: [{ step: null }] });
+    expect(await sets(OTHER, { free: true })).toMatchObject({ isError: false, text: expect.stringContaining("is let go on a person's word") });
+    expect([spent(ONE), spent(OTHER), existsSync(note())]).toEqual([[["reserved", DRAFT], ["settled", DRAFT]], [], false]);
+  }, 60_000);
+
+  it("lets go of one of the channel's place that a place of the series' own now hides", async () => {
+    await waiting();
+    ofTheSeries();
+    writeFileSync(note(), "{");
+    await expect(pose(ONE)).rejects.toThrow(/free: true/);
+    expect(await sets(ONE, { free: true })).toMatchObject({ isError: false });
+    expect(existsSync(note())).toBe(false);
+  }, 60_000);
+
+  it("waits for no call that is at the set: it is told, and nothing changes", async () => {
+    await waiting();
+    let said: Awaited<ReturnType<typeof sets>> | undefined;
+    between.before = async (path) => { if (/\/operations\//.test(path) && !said) { const was = readFileSync(note(), "utf-8"); writeFileSync(note(), "{"); said = await sets(ONE, { free: true }); writeFileSync(note(), was); } };
+    await run(LOCATION_SPLAT_TOOL, ONE).catch(() => undefined);
+    expect(said).toMatchObject({ isError: true, text: expect.stringMatching(/somebody is at .* now: .*Nothing was changed/) });
   }, 60_000);
 });
 
@@ -972,6 +1036,14 @@ describe("the last look before a request leaves", () => {
       await lost;
     });
 
+    it("and its note is another machine's, and the step was made without it: its money stays counted, since nothing here says that no request left", async () => {
+      await heldUp("after", async () => undefined, () => pose());
+      writeFileSync(note(), JSON.stringify({ ...JSON.parse(readFileSync(note(), "utf-8")), mark: "of-another-machine" }));
+      writeFileSync(kept(), JSON.stringify({ ...JSON.parse(readFileSync(kept(), "utf-8")), made: { pose: 1 } }));
+      await pose(TWO);
+      expect([spent(ONE), spent(TWO).map(([type]) => type)]).toEqual([[["reserved", POSE], ["settled", POSE]], ["reserved", "settled"]]);
+    });
+
     it("and went on with it later, is cut off again once its request left: it is that episode's still, and no other lets it go", async () => {
       await heldUp("after", async () => undefined, () => pose());
       const cut = endsAt(isTask, "after");
@@ -1346,7 +1418,7 @@ describe("a job that may be running", () => {
     let answer: Promise<Error> | undefined;
     between.before = async (path) => { if (/\/operations\//.test(path) && !answer) { answer = failed(sets({ ...ONE, cancel: { ...WHERE, step: "splat-draft", giveUp: true } })); await answer; expect(existsSync(note())).toBe(true); } };
     await run(LOCATION_SPLAT_TOOL, ONE);
-    expect((await answer!).message).toMatch(/a call is waiting for the job splat-draft .* now: end that call first/);
+    expect((await answer!).message).toMatch(/somebody is at the job splat-draft .* now: a call that waits for it.*end that call first/);
   });
 
   it("asked to stop and running still, or finished before it was asked, keeps its note", async () => {
@@ -1467,7 +1539,7 @@ describe("who may, and where", () => {
       writeFileSync(note(), text);
       const { message } = await failed(pose());
       expect(message, text).toMatch(/nothing was asked for/);
-      if (text === "{") expect(message).toMatch(/taken away, .*stays counted.*may be paid a second time/);
+      if (text === "{") expect(message).toMatch(/lets the set go .*free: true.*stays counted.*may be paid a second time/);
     }
     expect([fake.requests.length, spent(ONE)]).toEqual([0, []]);
   });

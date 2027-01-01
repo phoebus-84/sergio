@@ -26,6 +26,9 @@ import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
 import { moveFile } from "@studio/contracts/src/file-history.mjs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
+import * as notes from "../src/place-jobs.js";
+import * as guards from "../src/trust-guards.js";
+import { withRunContext } from "../src/run-context.js";
 import { ATLAS_SETTINGS_RELATIVE, LOCATION_MESH_TOOL, LOCATION_SETS_TOOL, LOCATION_SET_TOOL, LOCATION_SPLAT_TOOL, LOCATION_VIEWS_TOOL, registerLocationTools } from "../src/location-tools.js";
 
 type Params = Record<string, unknown>;
@@ -532,4 +535,198 @@ it("a film's note is by its step, and what is known beside it is no note", async
   expect(readdirSync(join(noted("pose"), "..")).filter((name) => /^[^.]+\.json$/.test(name))).toEqual(["splat-draft.json", "views-around.json"]);
   await expect(stop("mesh-draft")).rejects.toThrow("has no job named mesh-draft: its jobs are splat-draft, views-around");
   vi.restoreAllMocks();
+});
+
+describe("a person, at a film's sets", () => {
+  /** As the gateway runs the tool for a person, and as Sergio calls it. */
+  const sets = (who: "human" | "agent", cancel?: Params) => withRunContext({ origin: who, actor: who === "human" ? "human" : "pi", correlationId: "run_1" }, () =>
+    tools[LOCATION_SETS_TOOL]!.execute("call", { film: "tide", ...(cancel ? { cancel: { location: "car_park", set: "a", ...cancel } } : {}) }, undefined, undefined, {})) as Promise<{ content: { text: string }[]; details: { sets: { jobs: Params[]; unread: Params[] }[] } }>;
+  const jobsOf = async () => (await sets("human")).details.sets[0]!;
+  const cancelled = () => fake.requests.filter(({ path }) => path.endsWith(":cancel")).length;
+  /** A splat at Atlas, asked for by a call that ended with its process: its money is open. */
+  const waiting = async () => {
+    await pose();
+    short();
+    atlas({ looksUntilDone: 30 });
+    await failed(run(LOCATION_SPLAT_TOOL));
+    writeFileSync(join(filmDir(), JOURNAL_RELATIVE_PATH), journal().filter(({ type, data }) => !(type === "spend-settled" && (data as { cost: { micros: number } }).cost.micros === DRAFT)).map((line) => `${JSON.stringify(line)}\n`).join(""));
+  };
+  const last = () => journal().filter(({ type }) => type.startsWith("spend-")).at(-1)!;
+
+  it("sees each job: its step, its price, and where it stands at Atlas as it was asked now, or why that is not known", async () => {
+    await waiting();
+    const before = Date.now();
+    const { jobs, unread } = await jobsOf();
+    expect([jobs.length, unread]).toEqual([1, []]);
+    expect(jobs[0]).toMatchObject({ step: "splat-draft", askedBy: "tide", isYours: true, neverSent: false, operationId: expect.any(String), price: { usd: DRAFT / 1e6, priced: true }, provider: { state: "running", done: false, problem: null } });
+    expect(Date.parse((jobs[0] as { provider: { askedAt: string } }).provider.askedAt)).toBeGreaterThanOrEqual(before);
+    // What the engine keeps for itself is not said: by which name it asks.
+    expect(jobs[0]).not.toHaveProperty("key");
+    between.before = () => { throw new Error("no way there"); };
+    expect((await jobsOf()).jobs[0]).toMatchObject({ provider: { state: null, done: null, problem: expect.stringContaining("no way there") } });
+  });
+
+  it("stops one: its price stays spent, once", async () => {
+    await waiting();
+    expect((await sets("human", { step: "splat-draft" })).content[0]!.text).toMatch(/🛑 Atlas stopped .*stays on the ledger of tide/);
+    expect([cancelled(), spent().slice(2), (await jobsOf()).jobs]).toEqual([1, [["reserved", DRAFT], ["settled", DRAFT]], []]);
+  });
+
+  it.each([["human", "a person's"], ["agent", "the agent's"]] as const)("gives one up by their word, which is said as that and not as an end: %s", async (who, whose) => {
+    await waiting();
+    const { text } = (await sets(who, { step: "splat-draft", giveUp: true })).content[0]!;
+    expect(text).toMatch(/is given up.*whether it ended is not known/);
+    expect(text).not.toMatch(/finished|stopped/);
+    expect([cancelled(), last().actor, last().data]).toEqual([0, who === "human" ? "human" : "pi", expect.objectContaining({ cost: { currency: "USD", micros: DRAFT }, detail: { closed: `given up on ${whose} word: its provider was not asked` } })]);
+  });
+
+  it("is told, of two who close one at once, that somebody is at it, and not that a call waits for it", async () => {
+    await waiting();
+    const real = notes.countEnded;
+    let second: Promise<Error> | undefined;
+    const spy = vi.spyOn(notes, "countEnded").mockImplementation(async (...asked) => { second ??= failed(sets("human", { step: "splat-draft", giveUp: true })); await second; return real(...asked); });
+    try { await sets("human", { step: "splat-draft", giveUp: true }); } finally { spy.mockRestore(); }
+    expect((await second!).message).toMatch(/somebody is at the job splat-draft of .* now: a call that waits for it, or another who closes it\. Nothing was changed: look again/);
+    expect(spent().slice(2)).toEqual([["reserved", DRAFT], ["settled", DRAFT]]);
+  });
+
+  it("is asked which job, when none is named", async () => {
+    await waiting();
+    await expect(sets("human", { giveUp: true })).rejects.toThrow(/which job .*`step`/);
+  });
+
+  describe("lets a set go whose job cannot be read", () => {
+    const UNREADABLE: [string, (at: string) => void][] = [
+      ["cut short", (at) => writeFileSync(at, "{")],
+      ["of another version", (at) => writeFileSync(at, JSON.stringify({ version: 2, step: "splat-draft", over: null }))],
+      ["a folder", (at) => { rmSync(at); mkdirSync(join(at, "x"), { recursive: true }); }],
+      ["a pipe", (at) => { rmSync(at); execFileSync("mkfifo", [at]); }],
+      ["a link", (at) => { renameSync(at, join(filmDir(), "away.json")); symlinkSync(join(filmDir(), "away.json"), at); }],
+    ];
+    const history = () => ({ root, unit: { channel: "tide", series: "_", episode: "_" }, origin: "human" as const });
+    const move = () => moveFile(history(), { from: "locations/car_park/sets/a", to: "locations/car_park/sets/b" });
+
+    it.each(UNREADABLE)("%s: why is said, no money is given back, and its folder can be moved", async (_name, spoil) => {
+      await waiting();
+      spoil(noted("splat-draft"));
+      expect((await jobsOf()).unread).toEqual([{ step: "splat-draft", why: expect.stringMatching(/\S/) }]);
+      expect(await move()).toMatchObject({ outcome: "set-job" });
+      const { text } = (await sets("human", { free: true })).content[0]!;
+      expect(text).toMatch(/is let go on a person's word, and Atlas was not asked: .*stays counted on the ledger of whoever asked for it/s);
+      expect([cancelled(), spent().slice(2)]).toEqual([0, [["reserved", DRAFT]]]);
+      expect(await move()).toMatchObject({ outcome: "moved" });
+    });
+
+    it("and asked for again, the step has the job that was running, by its name: no second one is made", async () => {
+      await waiting();
+      writeFileSync(noted("splat-draft"), "{");
+      await sets("human", { free: true });
+      account();
+      await run(LOCATION_SPLAT_TOOL);
+      expect([new Set(keys()).size, fake.submitted("posedImages2Splats").length]).toEqual([1, 1]);
+      expect(spent().slice(2).filter(([type]) => type === "released").length).toBeLessThanOrEqual(1);
+      expect(spent().slice(2).filter(([type]) => type === "reserved")).toHaveLength(2);
+    });
+
+    it("but not the agent, which is told why; nor anyone a job that can be read", async () => {
+      await waiting();
+      await expect(sets("human", { free: true })).rejects.toThrow(/can be read, so nothing is let go: stop its job/);
+      writeFileSync(noted("splat-draft"), "{");
+      await expect(sets("agent", { free: true })).rejects.toThrow(/only a person lets it go: whether one runs at Atlas is not known/);
+      expect(readFileSync(noted("splat-draft"), "utf-8")).toBe("{");
+    });
+
+    it("and nothing more when what is known beside the note is all that cannot be read: its job is there still, and is collected once", async () => {
+      await waiting();
+      const known = join(filmDir(), ".place-jobs/car_park/a/splat-draft.record.json");
+      writeFileSync(known, "{");
+      await expect(sets("human", { step: "splat-draft", giveUp: true })).rejects.toThrow(/free: true/);
+      expect((await sets("human", { step: "splat-draft", free: true })).content[0]!.text).toMatch(/Its job splat-draft is noted still/);
+      expect([existsSync(noted("splat-draft")), existsSync(known), spent().slice(2)]).toEqual([true, false, [["reserved", DRAFT]]]);
+      account();
+      await run(LOCATION_SPLAT_TOOL);
+      expect([fake.submitted("posedImages2Splats").length, spent().slice(2)]).toEqual([1, [["reserved", DRAFT], ["settled", DRAFT]]]);
+    });
+
+    it.each(["EIO", "EACCES", "EMFILE"])("but not when it is the disk that fails for a moment (%s): it is asked again, and nothing is changed", async (code) => {
+      await waiting();
+      const was = readFileSync(noted("splat-draft"), "utf-8");
+      const real = guards.readCheckedFile;
+      const spy = vi.spyOn(guards, "readCheckedFile").mockImplementation(async (root, file, options) => {
+        if (file.endsWith("splat-draft.json")) throw Object.assign(new Error(`${code}: read`), { code, errno: -5, syscall: "read" });
+        return real(root, file, options);
+      });
+      try {
+        await expect(sets("human", { free: true })).rejects.toThrow(/could not be read now.*Nothing was changed.*try again/s);
+        expect((await jobsOf()).unread).toMatchObject([{ step: "splat-draft", why: expect.stringMatching(/could not be read now/) }]);
+      } finally { spy.mockRestore(); }
+      expect([readFileSync(noted("splat-draft"), "utf-8"), spent().slice(2)]).toEqual([was, [["reserved", DRAFT]]]);
+    });
+
+    it("nor then the note the set has in itself from before", async () => {
+      await pose();
+      const old = join(setDir(), "jobs/splat-draft.json");
+      mkdirSync(join(old, ".."));
+      writeFileSync(old, "{");
+      const real = guards.readCheckedFile;
+      const spy = vi.spyOn(guards, "readCheckedFile").mockImplementation(async (root, file, options) => {
+        if (file.endsWith("jobs/splat-draft.json")) throw Object.assign(new Error("EIO: read"), { code: "EIO", errno: -5, syscall: "read" });
+        return real(root, file, options);
+      });
+      try { await expect(sets("human", { free: true })).rejects.toThrow(/could not be read now.*try again/s); } finally { spy.mockRestore(); }
+      expect(readFileSync(old, "utf-8")).toBe("{");
+    });
+
+    it("but not a note that was put there meanwhile: what is let go is looked at once more with the set held", async () => {
+      await waiting();
+      const was = readFileSync(noted("splat-draft"), "utf-8");
+      writeFileSync(noted("splat-draft"), "{");
+      const real = notes.unreadOf;
+      const spy = vi.spyOn(notes, "unreadOf").mockImplementation(async (...asked) => { const unread = await real(...asked); if (unread) writeFileSync(noted("splat-draft"), was); return unread; });
+      try { await expect(sets("human", { free: true })).rejects.toThrow(/can be read, so nothing is let go/); } finally { spy.mockRestore(); }
+      expect(readFileSync(noted("splat-draft"), "utf-8")).toBe(was);
+    });
+
+    it("once: asked again, there is no job to let go", async () => {
+      await waiting();
+      writeFileSync(noted("splat-draft"), "{");
+      await sets("human", { free: true });
+      await expect(sets("human", { free: true })).rejects.toThrow(/no job is noted of locations\/car_park\/sets\/a, so there is nothing to let go/);
+    });
+
+    it("when it is the note the set has in itself from before", async () => {
+      await pose();
+      mkdirSync(join(setDir(), "jobs"));
+      writeFileSync(join(setDir(), "jobs/splat-draft.json"), "{");
+      await expect(run(LOCATION_SPLAT_TOOL)).rejects.toThrow(/free: true/);
+      await sets("human", { free: true });
+      await run(LOCATION_SPLAT_TOOL);
+      expect(spent().slice(2)).toEqual([["reserved", DRAFT], ["settled", DRAFT]]);
+    });
+  });
+
+  it.each<[string, (at: string) => void]>([
+    ["cut short", (at) => writeFileSync(at, "{")],
+    ["a pipe", (at) => { rmSync(at); execFileSync("mkfifo", [at]); }],
+    ["a folder", (at) => { rmSync(at); mkdirSync(at); }],
+  ])("is told what was done, and that the licence cannot be read, when that is %s", async (_name, spoil) => {
+    await waiting();
+    spoil(join(setDir(), "licence.json"));
+    const { text } = (await sets("human", { step: "splat-draft", giveUp: true })).content[0]!;
+    expect(text).toMatch(/is given up on a person's word.*licence: licence\.json cannot be read/s);
+    expect(spent().slice(2)).toEqual([["reserved", DRAFT], ["settled", DRAFT]]);
+  });
+
+  it("is told what was done when the sets cannot be listed after it", async () => {
+    await waiting();
+    const spy = vi.spyOn(notes, "stepsNoted").mockImplementation(() => { throw new Error("no list"); });
+    try { expect((await sets("human", { step: "splat-draft", giveUp: true })).content[0]!.text).toMatch(/is given up on a person's word.*could not be listed.*no list/s); } finally { spy.mockRestore(); }
+  });
+
+  it("is told that nothing was changed when Atlas does not answer, and what they can do", async () => {
+    await waiting();
+    between.before = (path) => { if (path.endsWith(":cancel")) throw new Error("fetch failed"); };
+    await expect(sets("human", { step: "splat-draft" })).rejects.toThrow(/fetch failed.*Nothing was changed here.*ask again, or give it up/s);
+    expect([existsSync(noted("splat-draft")), spent().slice(2)]).toEqual([true, [["reserved", DRAFT]]]);
+  });
 });
