@@ -9,6 +9,7 @@ import { resolveToken } from "../src/auth/index.js";
 import { loadConfig } from "../src/config/index.js";
 import { createGateway } from "../src/server.js";
 import { reserveSpend, settleSpend } from "@studio/contracts/src/budget.mjs";
+import { JOURNAL_COUNTED } from "@studio/contracts/src/journal.mjs";
 
 const ends: (() => unknown)[] = [];
 afterEach(async () => { for (const end of ends.splice(0).reverse()) await end(); });
@@ -112,7 +113,7 @@ it.each([64, 3])("what was put aside can be closed, %i reservations, after a per
   expect(long).toBeGreaterThan(300_000);
   // It lands where what is counted for each of them is left after it, and not where a part of that would go.
   const kept = count * 32 * 1024;
-  grow(64 * MiB - kept - long - 2_000);
+  grow(JOURNAL_COUNTED - kept - long - 2_000);
   expect(await decide(1)).toMatchObject({ status: "approved" });
   expect(await decide(2)).toMatchObject({ status: "blocked", reason: expect.stringMatching(/its journal is full/) });
   // Room for every one of them, each as long as it may be. That all of them go in it is held in contracts (journal-room.test.mjs), which reads the journal without a gateway.

@@ -32,11 +32,11 @@ function take(line, { open, closed }) {
   } else if ((event.type === "spend-settled" || event.type === "spend-released") && open.delete(id)) closed.add(id);
 }
 
-/** How many reservations are open in the journal at `file`; 0 where there is none. */
-export function openIn(file) {
-  let fd;
+/** How many reservations are open in the journal at `file`; 0 where there is none. `held`: the file, where whoever asks has it open. */
+export function openIn(file, held = null) {
+  let fd = held;
   try {
-    fd = openRegularFileSync(file);
+    fd ??= openRegularFileSync(file);
   } catch (error) {
     if (error.code === "ENOENT") return 0;
     throw error;
@@ -66,6 +66,6 @@ export function openIn(file) {
     }
     return at.open.size;
   } finally {
-    closeSync(fd);
+    if (held === null) closeSync(fd);
   }
 }

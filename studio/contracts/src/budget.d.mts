@@ -149,7 +149,7 @@ export declare function deriveBudget(
   opts?: { envelope?: BudgetEnvelope | null; legacy?: LegacySpend | null },
 ): BudgetState;
 /** Add a person's signed decision to a unit's journal: near its end it leaves the room counted for each reservation still open. Null when it did not land. */
-export declare function appendDecision(episodeDir: string, event: Parameters<typeof import("./journal.mjs").appendJournalEvent>[1], options?: { root?: string; now?: () => number }): ReturnType<typeof import("./journal.mjs").appendJournalEvent>;
+export declare function appendDecision(episodeDir: string, event: Parameters<typeof import("./journal.mjs").appendJournalEvent>[1]): ReturnType<typeof import("./journal.mjs").appendJournalEvent>;
 export declare function readBudget(episodeDir: string, opts?: { envelope?: BudgetEnvelope | null; /** The library the ledger is of: what names a file of it that cannot be read. */ root?: string }): Promise<BudgetState>;
 
 /** A spend's ModelBinding: the model chosen for the call, and why it (ADR-0096). */

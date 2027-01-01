@@ -82,6 +82,8 @@ export declare const MOST_LINE: number;
 export declare const MOST_TEXT: number;
 /** What is kept free at the end of a journal for the lines that close a reservation, and for a person's decisions. */
 export declare const JOURNAL_ROOM: number;
+/** How long a journal is at the most, for whatever is counted. */
+export declare const JOURNAL_COUNTED: number;
 /** Why a text given for a line is not taken, naming its field; null when it is. */
 export declare function textTooLong(field: string, text: unknown): string | null;
 /** Why the journal of the unit at `dir` takes no more lines but those that close a reservation and a person's decisions, or null. */
@@ -96,7 +98,7 @@ export declare function appendJournalEvent(
   episodeDir: string,
   input: JournalEventInput,
   /** Whether a journal near its end takes the line. */
-  options?: { takes?: (file: string, size: number, line: string, event: JournalEvent) => boolean },
+  options?: { takes?: (asked: { event: JournalEvent; after: number; open: () => number }) => boolean },
 ): Promise<JournalEvent | null>;
 
 export declare function parseJournal(

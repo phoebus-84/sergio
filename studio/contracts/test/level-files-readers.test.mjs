@@ -28,6 +28,7 @@ const APART = {
   "contracts/src/people.mjs": ["who decides: through no link", "openSync"],
   "runtime/src/channel-files.ts": ["a file of a channel that travels: through no link, and the folder it is in", "openSync×2 readFileSync"],
   "film/src/held-hash.ts": ["a hash of a file held to be the one that was opened", "open"],
+  "contracts/src/journal-put.mjs": ["who adds a line to a journal, and looks at what it ends with", "openSync×2"],
   // What no level holds.
   "contracts/src/file-locks.mjs": ["the system's own /proc", "readFileSync"],
   "contracts/src/operator-key.mjs": ["the operator's key, outside every library", "readFileSync"],
@@ -164,16 +165,12 @@ const TOOLS = {
   "episode/src/version-compare.ts": "createReadStream readFileSync×5",
 };
 
-/** Modules that add to a file as it is, and how often: what adds a line to a level's journal is not done yet. */
+/** Modules that add to a file as it is, and how often. What adds a line to a journal is not here: journal-put.mjs does, for journal.mjs alone. */
 const ADDS = {
   "agent/mcp/state.ts": 1,
-  "contracts/src/journal.mjs": 1,
-  "contracts/src/level-journal.mjs": 1,
   "contracts/src/library-moves.mjs": 1,
   "contracts/src/move-at-once.mjs": 2,
-  "contracts/src/older-spend.mjs": 1,
   "contracts/src/recovered.mjs": 1,
-  "contracts/src/turn-files.mjs": 1,
   "gateway/src/agent/session-record.ts": 1,
 };
 
@@ -225,4 +222,5 @@ test("whoever adds to a file is known", () => {
     return calls > 0 ? [[name, calls]] : [];
   }));
   assert.deepEqual(found, ADDS);
+  assert.deepEqual(modules.filter((name) => /\bputLine\(/.test(readFileSync(path.join(STUDIO, name), "utf-8"))), ["contracts/src/journal-put.mjs", "contracts/src/journal.mjs"]);
 });

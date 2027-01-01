@@ -30,13 +30,15 @@ fs.symlinkSync(path.join(root, "nowhere"), path.join(root, "other/gone"));
 
 const outside = new Set(), through = new Set();
 let on = false;
+/** Locks; and a line put in a journal, which is looked at and written in one go, once its folder was asked for through the gate. */
+const OWN = ["file-locks.mjs", "lock-file.mjs", "journal-put.mjs"];
 const note = (name) => {
   if (!on) return;
   const lines = new Error().stack.split("\n");
   const own = lines.map((line) => /\/contracts\/src\/([\w-]+\.mjs):(\d+)/.exec(line)).find(Boolean);
   if (!own) return; // Node's own, as it loads a module
   if (own[1] === "disk.mjs") through.add(name);
-  else if (!["file-locks.mjs", "lock-file.mjs"].includes(own[1])) outside.add(`${own[1]}:${own[2]}: ${name}`);
+  else if (!OWN.includes(own[1])) outside.add(`${own[1]}:${own[2]}: ${name}`);
 };
 for (const holder of [fs, fs.promises]) {
   for (const [name, call] of Object.entries(holder)) {

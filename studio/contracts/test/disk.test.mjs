@@ -36,7 +36,7 @@ const APART = {
   "lock-file.mjs": ["the same", "open readFile stat×2 unlink×5 writeFile×2"],
   // Not called by the step, as the test below that runs it holds.
   "move-at-once.mjs": ["of doors.mjs, for what writes beside the history and cannot wait", "accessSync appendFileSync×2 existsSync×2 lstatSync×2 mkdirSync realpathSync statSync"],
-  "older-spend.mjs": ["of doors.mjs, for the agent's change of a unit's assets, which cannot wait", "appendFileSync lstatSync mkdirSync"],
+  "older-spend.mjs": ["of doors.mjs, for the agent's change of a unit's assets, which cannot wait", "lstatSync mkdirSync"],
   "budget-said.mjs": ["of doors.mjs, for the agent's write of a settings.yaml, which cannot wait: by held-files.mjs", ""],
   "who-decides.mjs": ["of doors.mjs, for the agent's change that takes a folder or a link away, which cannot wait", "lstatSync×2 readdirSync"],
   "cut-kept.mjs": ["of doors.mjs, for the agent's change that takes a cut away, which cannot wait", "lstatSync"],
@@ -44,6 +44,8 @@ const APART = {
   "sheet-reviews.mjs": ["of journal.mjs, which only its appendJournalEvent is used of: by regular-file.mjs", ""],
   "regular-file.mjs": ["of sheet-reviews.mjs and held-files.mjs, for who cannot wait; what it has for who can asks by the gate", "closeSync×4 copyFileSync fstatSync openSync readSync×2"],
   "held-files.mjs": ["of what reads a file of a level: by regular-file.mjs", ""],
+  "ledger-lock.mjs": ["of journal.mjs, which takes the unit's lock for a line near the end of its journal, or long", "mkdir"],
+  "journal-put.mjs": ["of journal.mjs: the look at how long a journal is and the line are one step, once its folder was asked for through the gate", "closeSync×2 fstatSync×3 ftruncateSync openSync×2 readSync writeSync"],
   "journal-open.mjs": ["of journal.mjs, of a journal near its end alone, which cannot wait between the count and the line", "closeSync fstatSync readSync"],
   "gate-review.mjs": ["of journal.mjs", "createReadStream stat"],
   "series-references.mjs": ["of journal.mjs", "existsSync×5 realpathSync×2 statSync"],
@@ -171,7 +173,7 @@ test("a plan and a drop, as they run, ask the disk only through the gate, and no
   assert.deepEqual(said.outside, []);
   // It went everywhere the step goes: else this holds nothing.
   assert.deepEqual([said.plan, said.drop, said.previews, said.mediaIndex], [2, 2, 1, 1]);
-  for (const call of ["access", "appendFile", "lstat", "mkdir", "open", "read", "close", "readFile", "readdir", "realpath", "rename", "rm", "stat", "writeFile"]) assert.ok(said.through.includes(call), `${call} of ${said.through}`);
+  for (const call of ["access", "lstat", "mkdir", "open", "read", "close", "readFile", "readdir", "realpath", "rename", "rm", "stat", "writeFile"]) assert.ok(said.through.includes(call), `${call} of ${said.through}`);
 });
 
 test("after a call that is not answered nothing more is asked, whoever took it for an absence; around it neither, and beside it all is", async (t) => {

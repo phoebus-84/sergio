@@ -2425,7 +2425,7 @@ export class ExecutionService {
       again = stands !== null && this.people(ref).standingOf(stands.data).permits === true && saidOf(record) !== null && saidOf(stands.data as object) === saidOf(record);
       const line = { type: REVIEW_EVENT_FOR[decision], actor: "runtime" as const, episode: ref, data: { ...record } };
       if (again) written = stands as JournalEvent;
-      else written = decision !== "requested" && origin === "human" ? await appendDecision(episodeDir, line, { root: this.options.libraryRoot }) : await appendJournalEvent(episodeDir, line);
+      else written = decision !== "requested" && origin === "human" ? await appendDecision(episodeDir, line) : await appendJournalEvent(episodeDir, line);
     } finally {
       await lock.release(lease.value);
     }

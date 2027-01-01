@@ -14,12 +14,12 @@
 // change of anything: where the link leads is then nothing to it.
 // ---------------------------------------------------------------------------
 
-import { appendFileSync, lstatSync, mkdirSync } from "node:fs";
+import { lstatSync, mkdirSync } from "node:fs";
 import * as path from "node:path";
 import { textHeld } from "./budget-said.mjs";
 import { guardedName } from "./engine-records.mjs";
 import { JOURNAL_LONGEST, readHeldTextSync } from "./held-files.mjs";
-import { JOURNAL_RELATIVE_PATH, buildJournalEvent, journalLine, parseJournal } from "./journal.mjs";
+import { JOURNAL_FULL, JOURNAL_RELATIVE_PATH, addLineNow, buildJournalEvent, parseJournal } from "./journal.mjs";
 import { SELF } from "./layout.mjs";
 import { someLineSync, whyNotRead } from "./regular-file.mjs";
 
@@ -125,7 +125,7 @@ export function carryOlder(episodeDir, episode, { always = false } = {}) {
   if (!found && !always) return;
   const line = buildJournalEvent({ type: "spend-carried", actor: "system", episode, data: { from: MANIFEST, ...(found ?? { byCurrency: {}, costed: 0, uncosted: 0 }) } });
   mkdirSync(path.dirname(journal), { recursive: true });
-  appendFileSync(journal, journalLine(line), "utf-8");
+  if (addLineNow(episodeDir, line) !== null) throw new Error(JOURNAL_FULL);
 }
 
 // ── What a change would touch ───────────────────────────────────────────────

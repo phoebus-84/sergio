@@ -19,9 +19,11 @@
 
 import { randomBytes } from "node:crypto";
 import path from "node:path";
-import { appendFile, mkdir, stat } from "./disk.mjs";
+import { mkdir, stat } from "./disk.mjs";
 import { mostOf } from "./held-files.mjs";
 import { openIn } from "./journal-open.mjs";
+import { putLine } from "./journal-put.mjs";
+import { stillHeld, underLedgerLock } from "./ledger-lock.mjs";
 
 /** Crockford base32 — the schema's id pattern is exactly this alphabet. */
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -284,8 +286,21 @@ export const ROOM_TO_DECIDE = 2 * 1024 * 1024;
 export const MOST_CLOSING = 32 * 1024;
 /** The most reservations that are open in one journal at a time. */
 export const MOST_OPEN = 960;
-/** Up to this length no line comes near what is kept, whatever is open: none is counted. */
-const UNCOUNTED = mostOf("journal") - ROOM_TO_DECIDE - MOST_OPEN * MOST_CLOSING - MOST_LINE;
+/** The longest line that is added without the ledger held, far from the end: most weigh less than 1 KiB. */
+const MOST_UNHELD = 4 * 1024;
+/**
+ * Kept from every count. Such a line is a look and a write with nothing
+ * between: a process that the system stops there, for as long as the others
+ * take to fill the journal, adds its one line uncounted. There is room for that
+ * of 32 processes.
+ */
+const LATE = 32 * MOST_UNHELD;
+/** How long a journal is at the most, for whatever is counted. */
+export const JOURNAL_COUNTED = mostOf("journal") - LATE;
+/** Up to this length a line leaves what is kept, whatever is open: none is counted. */
+const UNCOUNTED = JOURNAL_COUNTED - ROOM_TO_DECIDE - MOST_OPEN * MOST_CLOSING;
+/** From this length on the ledger is held for any line: shorter than that by the longest one. */
+const HELD_FROM = UNCOUNTED - MOST_LINE;
 /** The lines that close a reservation. */
 const CLOSES = new Set(["spend-settled", "spend-released"]);
 /** Whether an event is a person's yes or no: theirs by its origin, and signed. What the agent decides, and a request, is neither. */
@@ -315,16 +330,19 @@ export function journalLine(event) {
   return line;
 }
 
-/** How long the journal at `file`, of `size` bytes, may be after a line of any work: what is kept is counted only near the end. */
-const mostWorked = (file, size) => mostOf("journal") - (size <= UNCOUNTED ? JOURNAL_ROOM : Math.max(JOURNAL_ROOM, ROOM_TO_DECIDE + openIn(file) * MOST_CLOSING));
-/** The same after a person's decision, which leaves what is counted for the reservations still open. */
-const mostDecided = (file, size) => mostOf("journal") - (size <= UNCOUNTED ? JOURNAL_ROOM : openIn(file) * MOST_CLOSING);
-/** Whether the journal at `file`, of `size` bytes, takes `line`, which is `event`'s. */
-export const takesLine = (file, size, line, event) => size + Buffer.byteLength(line) <= (CLOSES.has(event.type) ? mostOf("journal") : mostWorked(file, size));
-/** Whether it takes the line of a person's decision: asked while the ledger is held (budget.mjs `appendDecision`), so that nothing is reserved meanwhile. */
-export const takesDecision = (file, size, line, event) => isPersonsDecision(event) && size + Buffer.byteLength(line) <= mostDecided(file, size);
-/** Whether a journal of `size` bytes is far enough from its end for any line, whoever adds it. */
-export const isFarFromFull = (size) => size <= UNCOUNTED;
+/** How long a journal with `open` reservations may be after a line of any work, and after a person's decision, which leaves what is counted for each still open. */
+const mostWorked = (open) => Math.min(mostOf("journal") - JOURNAL_ROOM, JOURNAL_COUNTED - ROOM_TO_DECIDE - open * MOST_CLOSING);
+const mostDecided = (open) => JOURNAL_COUNTED - open * MOST_CLOSING;
+/**
+ * Whether a journal takes a line: each is given `event`, how long the journal
+ * is `after` its line, and `open()`, which counts the reservations, and is
+ * asked only near the end.
+ */
+export const takesLine = ({ event, after, open }) => after <= UNCOUNTED || after <= (CLOSES.has(event.type) ? mostOf("journal") : mostWorked(open()));
+/** The same for a person's decision, which takes of what is kept; no other event does. */
+export const takesDecision = (asked) => takesLine(asked) || (isPersonsDecision(asked.event) && asked.after <= mostDecided(asked.open()));
+/** The same for the line that reserves: it leaves room for its own closing as well. */
+export const takesReservation = ({ after, open }) => after <= UNCOUNTED || after <= mostWorked(open() + 1);
 /** What is said of a journal that takes no more. */
 export const JOURNAL_FULL = `its journal is full: it is read up to ${mostOf("journal") / 2 ** 20} MiB, and what is left is kept for what was already paid and for what a person decides. The engine cannot set it aside yet`;
 
@@ -332,15 +350,70 @@ export const JOURNAL_FULL = `its journal is full: it is read up to ${mostOf("jou
 export async function journalFull(dir) {
   const file = path.join(dir, JOURNAL_RELATIVE_PATH);
   const size = await stat(file).then((there) => (there.isFile() ? there.size : 0), () => 0);
-  return size > mostWorked(file, size) ? JOURNAL_FULL : null;
+  return size > UNCOUNTED && size > mostWorked(openIn(file)) ? JOURNAL_FULL : null;
 }
+
+/** What `putLine` is asked for a line of `event`: why a journal does not take it, `"full"`, or `"held"` when it is added only while the ledger is, which it is not. */
+const asked = (file, line, event, takes, isHeld) => {
+  const bytes = Buffer.byteLength(line);
+  return (fd, size) => {
+    if (!isHeld && (bytes > MOST_UNHELD || size > HELD_FROM)) return "held";
+    return takes({ event, after: size + bytes, open: () => openIn(file, fd) }) || "full";
+  };
+};
+
+/**
+ * Add `event`'s line to the journal of the unit at `dir`: null once it is
+ * there, `"full"` when the journal does not take it (`takes`), and it throws
+ * when it cannot be written.
+ *
+ * Far from the end of a journal a short line is added as it comes. Near it, and
+ * for a long one wherever it is, the ledger is held: nothing is reserved or
+ * added between what is counted and the line, whichever process does, and no
+ * two long lines are written together. `held` is its lock, for who has it.
+ * `last` is done at once with the line, and may throw.
+ */
+export async function addLine(dir, event, { takes = takesLine, held = null, last, now = Date.now } = {}) {
+  const file = path.join(dir, JOURNAL_RELATIVE_PATH);
+  const line = journalLine(event);
+  await mkdir(path.dirname(file), { recursive: true });
+  const put = (lock) => putLine(file, line, asked(file, line, event, takes, lock !== null), {
+    last: () => {
+      if (lock) stillHeld(lock);
+      last?.();
+    },
+  });
+  const why = put(held);
+  return why === "held" ? underLedgerLock(dir, now, put) : why;
+}
+
+/**
+ * The same, for who cannot wait and so holds no ledger: it takes what a
+ * person's decision does. For the one line a unit has of what was spent before
+ * its ledger (older-spend.mjs), and no other.
+ */
+export function addLineNow(dir, event) {
+  const file = path.join(dir, JOURNAL_RELATIVE_PATH);
+  const line = journalLine(event);
+  return putLine(file, line, asked(file, line, event, ({ after, open }) => after <= UNCOUNTED || after <= mostDecided(open()), true));
+}
+
+/**
+ * The same, for a journal that is no ledger, a channel's or a series' own: it
+ * has no reservation and no decision in it, and what is kept of any at its end
+ * is more than those who add to it at one time can take.
+ */
+export const addApart = (file, event, flags) => {
+  const line = journalLine(event);
+  return putLine(file, line, asked(file, line, event, takesLine, true), { flags });
+};
 
 /**
  * Append one event to an episode's journal.
  *
- * A single `appendFile` of one line: concurrent writers interleave whole
- * records rather than corrupting each other, which is the property that makes
- * JSONL worth using here.
+ * One line by one call of the system (`addLine`): concurrent writers
+ * interleave whole records rather than corrupting each other, which is the
+ * property that makes JSONL worth using here.
  *
  * Two different faults, deliberately reported two different ways.
  *
@@ -356,17 +429,11 @@ export async function journalFull(dir) {
  * landed, and every execution caller checks it. So it is null for a line that a
  * journal near its end does not take; `takes` says which, `takesLine` by default.
  */
-export async function appendJournalEvent(episodeDir, input, { takes = takesLine } = {}) {
+export async function appendJournalEvent(episodeDir, input, options = {}) {
   // Not wrapped: see above. A malformed event is the caller's bug to fix.
   const event = buildJournalEvent(input);
   try {
-    const target = path.join(episodeDir, JOURNAL_RELATIVE_PATH);
-    await mkdir(path.dirname(target), { recursive: true });
-    const line = journalLine(event);
-    const size = await stat(target).then((there) => there.size, () => 0);
-    if (!takes(target, size, line, event)) return null;
-    await appendFile(target, line, "utf-8");
-    return event;
+    return (await addLine(episodeDir, event, options)) === null ? event : null;
   } catch {
     return null;
   }

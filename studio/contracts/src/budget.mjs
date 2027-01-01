@@ -24,16 +24,15 @@
 // the same-user boundary avg-qr4.8 owns. The ledger keeps the TOOLS honest.
 // ---------------------------------------------------------------------------
 
-import { mkdir, stat } from "node:fs/promises";
 import path from "node:path";
-import { JOURNAL_LONGEST, readHeldText } from "./held-files.mjs";
-import { readLock, reclaimLock, releaseLock, takeLock } from "./lock-file.mjs";
-import { JOURNAL_FULL, MOST_CLOSING, MOST_OPEN, ROOM_TO_DECIDE, appendJournalEvent, buildJournalEvent, isFarFromFull, journalFull, journalLine, parseJournal, takesDecision, JOURNAL_RELATIVE_PATH, textTooLong, ulid } from "./journal.mjs";
+import { readHeldText } from "./held-files.mjs";
+import { BUDGET_LOCK_RESOURCE, LedgerBusy, LedgerLockUnreadable, underLedgerLock } from "./ledger-lock.mjs";
+import { JOURNAL_FULL, MOST_CLOSING, MOST_OPEN, addLine, appendJournalEvent, buildJournalEvent, parseJournal, takesDecision, takesReservation, JOURNAL_RELATIVE_PATH, textTooLong, ulid } from "./journal.mjs";
 import { budgetSaid, declaresNothing, readSettingsSync } from "./budget-said.mjs";
 import { CURRENCY, MANIFEST, carryOlder, isMoney, legacyNow, olderIn } from "./older-spend.mjs";
 import { channelPath, seriesPath, episodePath, projectKind, SELF } from "./layout.mjs";
 
-export { budgetSaid, carryOlder };
+export { BUDGET_LOCK_RESOURCE, budgetSaid, carryOlder };
 
 /** Capabilities that cost money when a stage performs them. */
 export const PAID_CAPABILITIES = Object.freeze(["image.generate", "image.edit", "video.generate"]);
@@ -76,13 +75,7 @@ export async function resolveLibraryBudget(root, parse) {
   return { envelope, from: envelope ? "library" : null, ledgerDir: libraryLedgerDir(root) };
 }
 
-/** The lock resource every ledger write takes. */
-export const BUDGET_LOCK_RESOURCE = "budget";
-
-const LOCKS_DIR = ".locks";
 const JOURNAL = JOURNAL_RELATIVE_PATH.split(path.sep).join("/");
-const LOCK_WAIT_MS = 5_000;
-const LOCK_POLL_MS = 25;
 
 const RESERVE_ID = /^rsv_[0-9A-HJKMNP-TV-Z]{26}$/;
 
@@ -443,56 +436,14 @@ async function readEvents(episodeDir, root) {
   }
 }
 
-// ── The lock ────────────────────────────────────────────────────────────────
-
-/**
- * The runtime's FileLock, for one resource, from a package that cannot import
- * the runtime. Same file name (base64url of the resource), same JSON, same
- * `wx` arbitration, same refusal to reclaim a lockfile it cannot read — so
- * the two would agree if the runtime ever took this resource itself.
- *
- * Waits briefly instead of refusing at once: ledger writes hold the lock for
- * one read and one append, and two tools reserving a second apart is normal.
- */
-async function acquireBudgetLock(episodeDir, root, now) {
-  const dir = path.join(episodeDir, LOCKS_DIR);
-  const file = path.join(dir, `${Buffer.from(BUDGET_LOCK_RESOURCE).toString("base64url")}.lock`);
-  await mkdir(dir, { recursive: true });
-  const deadline = now() + LOCK_WAIT_MS;
-  for (;;) {
-    const lock = await takeLock(file, BUDGET_LOCK_RESOURCE, now);
-    if (lock) return lock;
-    const held = await readLock(file);
-    if (!held) continue;
-    if (held.until <= now()) {
-      await reclaimLock(file, held);
-      if (!(await readLock(file))) continue;
-    }
-    // An unreadable lock is never reclaimed (its holder may be running), but
-    // waited on like a held one: only at the deadline does it become a refusal.
-    if (now() >= deadline) {
-      if (Number.isNaN(held.until)) throw ledgerUnreadable({ root, dir: episodeDir }, `${LOCKS_DIR}/${path.basename(file)}`, "is a lock that cannot be read, so whether another writer holds the ledger is not known: it is removed once nothing of Sergio's is at work there");
-      throw new LedgerBusy(`The ledger is locked by another writer until ${new Date(held.until).toISOString()}: try again in a moment`);
-    }
-    await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_MS));
-  }
-}
-
-async function underBudgetLock(episodeDir, root, now, fn) {
-  const lock = await acquireBudgetLock(episodeDir, root, now);
-  try {
-    return await fn();
-  } finally {
-    await releaseLock(lock);
-  }
-}
-
 // ── Writing ─────────────────────────────────────────────────────────────────
 
 const refuse = (code, reason, details) => ({ ok: false, code, reason, ...(details ? { details } : {}) });
 
-/** Another writer held the ledger for as long as this one waited. */
-class LedgerBusy extends Error {}
+/** Do `work` while the ledger is held; a lock that cannot be read is a ledger that cannot be. */
+const underBudgetLock = (episodeDir, root, now, work) => underLedgerLock(episodeDir, now, work).catch((error) => {
+  throw error instanceof LedgerLockUnreadable ? ledgerUnreadable({ root, dir: episodeDir }, error.file, error.message) : error;
+});
 
 /** What stopped a write of the ledger, as its refusal: held by another, not to be read, or not to be written. Each fails closed. */
 function refusalOf(e, came) {
@@ -555,7 +506,7 @@ export async function reserveSpend(episodeDir, input) {
   }
 
   try {
-    return await underBudgetLock(episodeDir, root, now, async () => {
+    return await underBudgetLock(episodeDir, root, now, async (held) => {
       let events = await readEvents(episodeDir, root);
       let legacy = null;
       if (olderIn(events) === undefined) {
@@ -566,7 +517,7 @@ export async function reserveSpend(episodeDir, input) {
       const isAsked = olderIn(events) === undefined;
       if (!isAsked) legacy = null;
       // Before anything is judged by it, so that a refusal leaves it said as well.
-      if (legacy && !(await appendJournalEvent(episodeDir, { type: "spend-carried", actor, episode, data: { from: MANIFEST, ...legacy } }))) {
+      if (legacy && !(await appendJournalEvent(episodeDir, { type: "spend-carried", actor, episode, data: { from: MANIFEST, ...legacy } }, { held }))) {
         return refuse("BUDGET_UNRECORDED", "What was spent before the ledger could not be written to the journal, so the call was not made");
       }
       const budget = deriveBudget(events, { envelope, legacy });
@@ -593,11 +544,9 @@ export async function reserveSpend(episodeDir, input) {
       };
       if (budget.open.length >= MOST_OPEN) return refuse("BUDGET_UNRECORDED", `${budget.open.length} reservations are open on this ledger, as many as may be at a time: settle or release some of them first. The call was not made`);
       // Its settling has to fit as well, and that of each still open, beside what is kept for a person's decisions: nothing is paid that could not be recorded.
-      const size = await stat(path.join(episodeDir, JOURNAL_RELATIVE_PATH)).then((there) => there.size, () => 0);
-      const after = size + Buffer.byteLength(journalLine(buildJournalEvent(event)));
-      if ((await journalFull(episodeDir)) || after + ROOM_TO_DECIDE + (budget.open.length + 1) * MOST_CLOSING > JOURNAL_LONGEST) return refuse("BUDGET_UNRECORDED", `The reservation could not be written: ${JOURNAL_FULL}. The call was not made`);
-      const written = await appendJournalEvent(episodeDir, event);
-      if (!written) return refuse("BUDGET_UNRECORDED", "The reservation could not be written to the journal, so the call was not made");
+      const why = await addLine(episodeDir, buildJournalEvent(event), { takes: takesReservation, held }).catch(() => "not written");
+      if (why === "full") return refuse("BUDGET_UNRECORDED", `The reservation could not be written: ${JOURNAL_FULL}. The call was not made`);
+      if (why !== null) return refuse("BUDGET_UNRECORDED", "The reservation could not be written to the journal, so the call was not made");
       return { ok: true, reserveId };
     });
   } catch (e) {
@@ -611,7 +560,7 @@ async function close(episodeDir, type, input, data) {
     return refuse("BUDGET_INVALID", `"${reserveId}" is not a reservation id`);
   }
   try {
-    return await underBudgetLock(episodeDir, root, now, async () => {
+    return await underBudgetLock(episodeDir, root, now, async (held) => {
       const budget = await readBudget(episodeDir, { root });
       if (!budget.open.some((r) => r.reserveId === reserveId)) {
         const events = await readEvents(episodeDir, root);
@@ -623,7 +572,7 @@ async function close(episodeDir, type, input, data) {
       const all = { reserveId, ...data, ...(isDetail(binding) ? { binding } : {}) };
       // What closes a reservation always fits in the room kept for it: what is beside the money goes first.
       if (Buffer.byteLength(JSON.stringify(all)) > MOST_CLOSING / 2) for (const beside of ["detail", "binding"]) delete all[beside];
-      const written = await appendJournalEvent(episodeDir, { type, actor, episode, correlationId, data: all });
+      const written = await appendJournalEvent(episodeDir, { type, actor, episode, correlationId, data: all }, { held });
       return written ? { ok: true } : refuse("BUDGET_UNRECORDED", `The ${type} record could not be written to the journal`);
     });
   } catch (e) {
@@ -637,16 +586,7 @@ async function close(episodeDir, type, input, data) {
  * journal it takes what is left beside the room that is counted for each
  * reservation still open, and is added while nobody reserves.
  */
-export async function appendDecision(episodeDir, event, { root, now = () => Date.now() } = {}) {
-  const size = await stat(path.join(episodeDir, JOURNAL_RELATIVE_PATH)).then((there) => there.size, () => 0);
-  if (isFarFromFull(size)) return appendJournalEvent(episodeDir, event);
-  try {
-    return await underBudgetLock(episodeDir, root, now, () => appendJournalEvent(episodeDir, event, { takes: takesDecision }));
-  } catch (error) {
-    if (error instanceof LedgerBusy || error instanceof BudgetUnreadable) return null;
-    throw error;
-  }
-}
+export const appendDecision = (episodeDir, event) => appendJournalEvent(episodeDir, event, { takes: takesDecision });
 
 /** Said by the line of a spend itself, which shares the step of the files it paid for: a step undone puts those back, and this stays (ADR-0088). */
 export const SPENT_FOR_GOOD = "This money is spent: undoing what it paid for does not give it back";

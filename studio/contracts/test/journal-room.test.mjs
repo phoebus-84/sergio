@@ -2,17 +2,21 @@
 // that one stays where it is, whoever asks and however long it is (ADR-0139).
 
 import assert from "node:assert/strict";
-import fs, { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import fs, { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { appendDecision, readBudget, releaseSpend, reserveSpend, settleSpend } from "../src/budget.mjs";
 import { deleteFile, moveFile, writeFiles } from "../src/file-history.mjs";
 import { mostOf } from "../src/held-files.mjs";
+import { underLedgerLock } from "../src/ledger-lock.mjs";
 import { carryOlder } from "../src/older-spend.mjs";
 import { signReceipt } from "../src/receipt.mjs";
-import { JOURNAL_ROOM, MOST_LINE, MOST_TEXT, appendJournalEvent, buildJournalEvent, journalFull, parseJournal, textTooLong } from "../src/journal.mjs";
+import { JOURNAL_COUNTED, JOURNAL_ROOM, MOST_LINE, MOST_TEXT, appendJournalEvent, buildJournalEvent, journalFull, journalLine, parseJournal, textTooLong } from "../src/journal.mjs";
 
 const MOST = mostOf("journal");
 const usd = (micros) => ({ currency: "USD", micros });
@@ -85,7 +89,7 @@ test("a journal at its end takes the lines that close a reservation, and no othe
 test("nothing is put aside where its settling, and that of each still open, may not fit", async (t) => {
   const root = library(t), [at, episode] = UNITS["an episode"], dir = path.join(root, at);
   const open = [];
-  for (let i = 0; i < 64; i += 1) open.push((await reserve(dir, episode, 10)).reserveId);
+  for (let i = 0; i < 60; i += 1) open.push((await reserve(dir, episode, 10)).reserveId);
   fill(dir, episode, MOST - JOURNAL_ROOM - 5_000);
   const refused = await reserve(dir, episode, 10);
   assert.deepEqual([refused.code, /is full/.test(refused.reason)], ["BUDGET_UNRECORDED", true]);
@@ -97,7 +101,7 @@ test("what is kept at the end takes a person's signed yes or no, and no line tha
   const root = library(t), [at, episode] = UNITS["a shot"], dir = path.join(root, at);
   const sign = (record) => signReceipt(record, KEY);
   const record = { stageId: "plan", decision: "approved", origin: "human", at: "2026-01-01T00:00:00.000Z", binding: { planHash: "a", outputs: [] } };
-  const put = (type, data) => appendDecision(dir, { type, actor: "runtime", episode, data }, { root });
+  const put = (type, data) => appendDecision(dir, { type, actor: "runtime", episode, data });
   fill(dir, episode, MOST - 200_000);
   for (const [type, data] of [
     ["approval-granted", record], ["approval-granted", sign({ ...record, origin: "agent" })], ["approval-granted", { ...record, signature: "" }],
@@ -111,8 +115,8 @@ test("what is kept at the end takes a person's signed yes or no, and no line tha
   assert.equal(size, MOST - 200_000);
   assert.ok(await put("approval-granted", sign(record)));
   assert.ok(await put("approval-rejected", sign({ ...record, decision: "rejected", note: "no" })));
-  // Nor past what is read of one.
-  fill(dir, episode, MOST - 200);
+  // Nor past what is counted of one.
+  fill(dir, episode, JOURNAL_COUNTED - 200);
   assert.equal(await put("approval-granted", sign(record)), null);
 });
 
@@ -137,7 +141,7 @@ for (const count of [3, 64, 200]) {
     // And the decisions of a person, as long as the work makes them.
     let decided = 0;
     for (const files of [1_500, 0]) {
-      for (; decided < 10_000; decided += 1) if (!(await appendDecision(dir, { type: "approval-rejected", actor: "runtime", episode, data: decision(files) }, { root }))) break;
+      for (; decided < 10_000; decided += 1) if (!(await appendDecision(dir, { type: "approval-rejected", actor: "runtime", episode, data: decision(files) }))) break;
     }
     assert.ok(decided > 0);
     assert.ok(left() >= count * 32 * 1024, "by what a person decides");
@@ -166,18 +170,115 @@ test("no more are open at a time than there is room to close", async (t) => {
   assert.equal((await reserve(dir, episode, 10)).ok, true);
 });
 
-test("far from the end of a journal a line asks nothing of it but its length", async (t) => {
+/** A function of node:fs in place of its own for a test, for the modules too. */
+const instead = (t, name, make) => {
+  const own = fs[name];
+  t.after(() => { fs[name] = own; syncBuiltinESMExports(); });
+  fs[name] = make(own);
+  syncBuiltinESMExports();
+};
+const failing = (episode, data) => ({ type: "stage-failed", actor: "runtime", episode, data: { stageId: "a", leaseId: "l", attemptNumber: 1, error: "x", ...data } });
+
+test("far from the end of a journal a short line asks nothing of it but its length and how it ends, and takes no lock", async (t) => {
   const root = library(t), [at, episode] = UNITS["an episode"], dir = path.join(root, at);
   fill(dir, episode, 20 * 2 ** 20);
-  const { openSync } = fs;
-  t.after(() => { fs.openSync = openSync; syncBuiltinESMExports(); });
-  let opened = 0;
-  fs.openSync = (...given) => { opened += 1; return openSync(...given); };
-  syncBuiltinESMExports();
-  const put = () => appendJournalEvent(dir, { type: "stage-failed", actor: "runtime", episode, data: { stageId: "a", leaseId: "l", attemptNumber: 1, error: "x" } });
-  assert.ok(await put());
-  assert.ok(await appendDecision(dir, { type: "approval-rejected", actor: "runtime", episode, data: decision(0) }, { root }));
-  assert.equal(opened, 0);
+  let read = 0;
+  instead(t, "readSync", (own) => (...given) => { const bytes = own(...given); read += bytes; return bytes; });
+  assert.ok(await appendJournalEvent(dir, failing(episode)));
+  assert.ok(await appendDecision(dir, { type: "approval-rejected", actor: "runtime", episode, data: decision(0) }));
+  assert.equal(read, 2);
+  assert.equal(existsSync(path.join(dir, ".locks")), false);
+});
+
+// ── Lines begun together ────────────────────────────────────────────────────
+
+/** `count` reservations open in the journal: the line of one, as many times. */
+const opened = async (dir, episode, count) => {
+  const { reserveId } = await reserve(dir, episode, 10);
+  const line = readFileSync(journal(dir), "utf-8");
+  appendFileSync(journal(dir), Array.from({ length: count - 1 }, (_, i) => line.replaceAll(reserveId, `${reserveId.slice(0, -4)}${String(i).padStart(4, "0")}`)).join(""));
+};
+/** An event whose line is `bytes` long. */
+const long = (episode, bytes) => {
+  const pad = (n) => failing(episode, { files: [...Array.from({ length: Math.floor(n / 9_003) }, () => "y".repeat(9_000)), "y".repeat(n % 9_003)] });
+  const length = (n) => journalLine(buildJournalEvent(pad(n))).length;
+  let n = bytes - length(0);
+  n -= length(n) - bytes;
+  return pad(n);
+};
+/** One process for each of `events`, which add theirs to the journal at once; answers what each was told. */
+const together = async (t, dir, events) => {
+  const adding = events.map((event) => {
+    const child = spawn(process.execPath, [fileURLToPath(new URL("../scripts/lib/add-line.mjs", import.meta.url)), dir], { stdio: ["pipe", "pipe", "inherit"] });
+    t.after(() => child.kill());
+    const said = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    child.stdin.write(`${JSON.stringify(event)}\n`);
+    return { child, said };
+  });
+  for (const { said } of adding) assert.equal((await said.next()).value, "ready");
+  for (const { child } of adding) child.stdin.end("go\n");
+  return Promise.all(adding.map(async ({ said }) => (await said.next()).value === "true"));
+};
+const ways = {
+  "in one process": (_t, dir, events) => Promise.all(events.map(async (event) => (await appendJournalEvent(dir, event)) !== null)),
+  "each in a process of its own": together,
+};
+
+for (const [what, count, size, way] of [
+  ["twenty long lines", 20, 480_000, "in one process"], ["three hundred short lines", 300, 16_000, "in one process"],
+  ["eight of the longest lines", 8, MOST_LINE, "each in a process of its own"], ["eight short lines", 8, 16_000, "each in a process of its own"],
+]) {
+  test(`${what} begun together near the end of a journal, ${way}, leave what is counted for what is open`, { timeout: 60_000 }, async (t) => {
+    const root = library(t), [at, episode] = UNITS["an episode"], dir = path.join(root, at);
+    await opened(dir, episode, 64);
+    const counted = MOST - 64 * 32 * 1024 - 2 * 2 ** 20;
+    // Room for two of them and a half.
+    fill(dir, episode, counted - (MOST - JOURNAL_COUNTED) - Math.round(2.5 * size));
+    const before = statSync(journal(dir)).size;
+    const taken = (await ways[way](t, dir, Array.from({ length: count }, () => long(episode, size)))).filter(Boolean).length;
+    const now = statSync(journal(dir)).size;
+    assert.ok(now <= counted, `${now - counted} bytes past what is counted`);
+    assert.ok(taken >= 2 && taken < count, `${taken} taken`);
+    assert.equal(now - before, taken * size);
+  });
+}
+
+for (const way of Object.keys(ways)) {
+  for (const count of [2, 8]) {
+    test(`${count} of the longest lines begun together in a short journal, ${way}, are each there whole`, { timeout: 60_000 }, async (t) => {
+      const root = library(t), [at, episode] = UNITS["an episode"], dir = path.join(root, at);
+      for (let round = 1; round <= 3; round += 1) {
+        assert.deepEqual(await ways[way](t, dir, Array.from({ length: count }, () => long(episode, MOST_LINE))), Array(count).fill(true));
+        assert.equal(parseJournal(readFileSync(journal(dir), "utf-8"), { strict: true }).length, count * round);
+      }
+    });
+  }
+}
+
+test("a line the disk takes a part of is not there, and the next is whole", async (t) => {
+  const root = library(t), [at, episode] = UNITS["an episode"], dir = path.join(root, at);
+  assert.ok(await appendJournalEvent(dir, failing(episode)));
+  const was = readFileSync(journal(dir), "utf-8");
+  let isFull = true, shortened = 0;
+  instead(t, "writeSync", (own) => (fd, bytes) => own(fd, isFull ? bytes.subarray(0, 100) : bytes));
+  instead(t, "ftruncateSync", (own) => (...given) => { shortened += 1; if (shortened > 1) throw Object.assign(new Error("not here"), { code: "EPERM" }); own(...given); });
+  assert.equal(await appendJournalEvent(dir, failing(episode)), null);
+  assert.equal(readFileSync(journal(dir), "utf-8"), was);
+  // Where it cannot be taken away, it spoils no line but itself.
+  assert.equal(await appendJournalEvent(dir, failing(episode)), null);
+  assert.equal(readFileSync(journal(dir), "utf-8").length, was.length + 100);
+  isFull = false;
+  assert.ok(await appendJournalEvent(dir, failing(episode, { error: "after" })));
+  assert.deepEqual(parseJournal(readFileSync(journal(dir), "utf-8")).map(({ data }) => data.error), ["x", "after"]);
+});
+
+test("who held the ledger and lost it writes nothing", async (t) => {
+  const root = library(t), [at, episode] = UNITS["an episode"], dir = path.join(root, at);
+  await underLedgerLock(dir, Date.now, async (held) => {
+    writeFileSync(held.file, readFileSync(held.file, "utf-8").replace(held.token, "another's"));
+    assert.equal(await appendJournalEvent(dir, failing(episode), { held }), null);
+  });
+  assert.equal(readFileSync(journal(dir), "utf-8"), "");
 });
 
 for (const [unit, [at, episode]] of Object.entries(UNITS)) {

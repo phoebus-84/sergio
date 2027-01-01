@@ -67,7 +67,9 @@ export class GatewayApart {
    * process of this same run. The gateway reads a unit's journal by itself
    * after each change of it, several times one after another, and what a reading
    * leaves is given back when the machine has time for it: on a loaded one five
-   * have been seen held together. A reading without an end still passes it.
+   * have been seen held together. A reading without an end still passes it; one
+   * that holds three or four times what it should no longer does where `times`
+   * is 8, and no test here would say so.
    */
   holdReadings(file: string, times: number): void {
     const { held } = JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL("./one-reading.mjs", import.meta.url)), this.at(file)], { encoding: "utf-8" })) as { held: number };
@@ -114,10 +116,11 @@ export class GatewayApart {
     rmSync(this.box, { recursive: true, force: true });
   }
 
-  async ask(who: Who, { method, url, body }: Request): Promise<Answer> {
+  /** `waitMs`: for what is much work by itself, longer than an answer is waited for. */
+  async ask(who: Who, { method, url, body }: Request, waitMs = GUARD_MS): Promise<Answer> {
     try {
       const answer = await fetch(this.said.url + url, {
-        method, signal: AbortSignal.timeout(GUARD_MS), headers: { authorization: `Bearer ${this.said[who]}`, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}),
+        method, signal: AbortSignal.timeout(waitMs), headers: { authorization: `Bearer ${this.said[who]}`, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}),
       });
       const text = await answer.text();
       try {
