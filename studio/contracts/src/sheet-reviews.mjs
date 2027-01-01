@@ -16,7 +16,7 @@
 
 import path from "node:path";
 import { buildGateReview } from "./gate-review.mjs";
-import { readRegularFileSync } from "./regular-file.mjs";
+import { readSettingsSync } from "./budget-said.mjs";
 import { byKeyAlone, whoseDecision } from "./by-key.mjs";
 
 /** The stage id every sheet review carries. */
@@ -42,15 +42,20 @@ const declaresNothing = (text) => text.replace(/^﻿/, "").split(/\r?\n/).every(
  */
 export function sheetApprovalPolicy(episodeDir, parse) {
   const seriesDir = path.dirname(path.dirname(episodeDir));
-  for (const dir of [seriesDir, path.dirname(path.dirname(seriesDir))]) {
-    const file = path.join(dir, "settings.yaml");
-    const review = { approval: "review", from: file };
+  const { approval, from } = sheetApprovalOfFiles([seriesDir, path.dirname(path.dirname(seriesDir))].map((dir) => path.join(dir, "settings.yaml")), parse);
+  return { approval, from };
+}
+
+/** The same by the settings `files`, nearest first, with `read` in place of the disk: how one about to change one of them asks what it would be after (an absent file throws an error whose `code` is "ENOENT"). `why`: what is wrong with the one that says it, where a person reviews for that. */
+export function sheetApprovalOfFiles(files, parse, read = readSettingsSync) {
+  for (const file of files) {
+    const review = (why) => ({ approval: "review", from: file, why });
     let text;
     try {
-      text = readRegularFileSync(file).toString("utf-8"); // a pipe there holds nobody: it is an unreadable file
+      text = read(file); // a pipe there holds nobody: it is an unreadable file
     } catch (error) {
       if (error?.code === "ENOENT") continue;
-      return review;
+      return review("cannot be read");
     }
     // A file of blank lines and comments declares nothing — the one `vpr`/pva_create_series writes — so it inherits too.
     if (declaresNothing(text)) continue;
@@ -58,16 +63,17 @@ export function sheetApprovalPolicy(episodeDir, parse) {
     try {
       doc = parse(text);
     } catch {
-      return review;
+      return review("does not parse");
     }
-    if (!doc || typeof doc !== "object" || Array.isArray(doc)) return review;
+    if (!doc || typeof doc !== "object" || Array.isArray(doc)) return review("is not a mapping");
     if (!Object.hasOwn(doc, "sheet")) continue;
     const sheet = doc.sheet;
-    if (!sheet || typeof sheet !== "object" || Array.isArray(sheet)) return review;
+    if (!sheet || typeof sheet !== "object" || Array.isArray(sheet)) return review("has under `sheet` what is not a mapping");
     if (!Object.hasOwn(sheet, "approval")) continue;
-    return sheet.approval === "auto" ? { approval: "auto", from: file } : review;
+    if (sheet.approval === "auto" || sheet.approval === "review") return { approval: sheet.approval, from: file, why: null };
+    return review("says a `sheet.approval` that is neither review nor auto");
   }
-  return { approval: "review", from: null };
+  return { approval: "review", from: null, why: null };
 }
 
 /**

@@ -32,6 +32,7 @@ import { registerSourceRoutes } from "./routes/sources.js";
 import { registerStyleRoutes } from "./routes/styles.js";
 import { registerLibraryCreationRoutes } from "./routes/library-units.js";
 import { registerSeriesRoutes } from "./routes/series.js";
+import { registerSheetApprovalRoutes } from "./routes/sheet-approval.js";
 import { sweepUnfinished } from "./workspace/create-units.js";
 import { JournalReader } from "./journal/reader.js";
 import { registerResearchRoutes } from "./routes/research.js";
@@ -586,6 +587,8 @@ export async function createGateway(
   registerLibraryCreationRoutes(app, { root: libraryRoot, bus: events.bus });
   // An episode made, its own record, and what a series says of its episodes (ADR-0098).
   registerSeriesRoutes(app, { root: libraryRoot, operatorKey, bus: events.bus, reader: journals });
+  // Who reviews the layout sheet of a series' episodes (ADR-0140).
+  registerSheetApprovalRoutes(app, { root: libraryRoot });
   // Style templates, a level's style and its parameters (ADR-0054).
   registerStyleRoutes(app, { root: libraryRoot, operatorKey, bus: events.bus });
 

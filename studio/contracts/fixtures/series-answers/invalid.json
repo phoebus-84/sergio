@@ -305,5 +305,45 @@
         "value": "cellar"
       }
     ]
+  },
+  {
+    "name": "who reviews a sheet is a person or the agent's reading, and nothing else",
+    "definition": "SheetApprovalChange",
+    "base": 0,
+    "code": "enum",
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/approval",
+        "value": "none"
+      }
+    ]
+  },
+  {
+    "name": "a change of who reviews a sheet says what it changes it to",
+    "definition": "SheetApprovalChange",
+    "base": 1,
+    "code": "required",
+    "patch": [
+      {
+        "op": "remove",
+        "path": "/approval"
+      }
+    ]
+  },
+  {
+    "name": "which files are under way is not said, but how many",
+    "definition": "SheetApproval",
+    "base": 0,
+    "code": "type",
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/underWay",
+        "value": [
+          "first-light"
+        ]
+      }
+    ]
   }
 ]

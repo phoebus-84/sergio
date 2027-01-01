@@ -280,6 +280,65 @@
       "hash": null
     }
   ],
+  "SheetApproval": [
+    {
+      "unit": {
+        "channel": "harbour",
+        "series": "tides"
+      },
+      "level": "series",
+      "approval": "review",
+      "from": "channel",
+      "file": "harbour/settings.yaml",
+      "state": "said",
+      "problem": null,
+      "declared": null,
+      "underWay": 2,
+      "agent": {
+        "auto": false,
+        "why": "2 episodes are under way here, and a person reviews the layout sheet: to have the agent's own reading count is a person's to choose (ADR-0140)"
+      },
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "unit": {
+        "channel": "harbour",
+        "series": null
+      },
+      "level": "channel",
+      "approval": "review",
+      "from": "default",
+      "file": null,
+      "state": "default",
+      "problem": null,
+      "declared": null,
+      "underWay": 0,
+      "agent": {
+        "auto": true,
+        "why": null
+      },
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "unit": {
+        "channel": "harbour",
+        "series": "tides"
+      },
+      "level": "series",
+      "approval": "review",
+      "from": "series",
+      "file": "harbour/series/tides/settings.yaml",
+      "state": "unreadable",
+      "problem": "harbour/series/tides/settings.yaml does not parse",
+      "declared": null,
+      "underWay": 2,
+      "agent": {
+        "auto": false,
+        "why": "2 episodes are under way here, and a person reviews the layout sheet: to have the agent's own reading count is a person's to choose (ADR-0140)"
+      },
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
   "SeriesWaiting": [
     {
       "channel": "harbour",
@@ -637,6 +696,15 @@
       "expectedHash": null
     }
   ],
+  "SheetApprovalChange": [
+    {
+      "approval": "auto",
+      "expected": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "approval": null
+    }
+  ],
   "SeriesWaitingQuery": [
     {},
     {
@@ -751,6 +819,47 @@
         "expectedHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         "hash": null
       }
+    }
+  ],
+  "SheetApprovalRefusal": [
+    {
+      "error": "operator",
+      "message": "2 episodes are under way here, and a person reviews the layout sheet: to have the agent's own reading count is a person's to choose (ADR-0140). Propose it, and they make the change. Nothing was written",
+      "correlationId": "0f9e8d7c-6b5a-4c3d-8e1f-001122334455",
+      "details": {
+        "path": "harbour/series/tides/settings.yaml"
+      }
+    },
+    {
+      "error": "revision-conflict",
+      "message": "who reviews the layout sheet here changed since it was read: look at it again, and repeat the change on it. Nothing was written",
+      "correlationId": "0f9e8d7c-6b5a-4c3d-8e1f-001122334455",
+      "details": {
+        "sheetApproval": {
+          "unit": {
+            "channel": "harbour",
+            "series": "tides"
+          },
+          "level": "series",
+          "approval": "review",
+          "from": "channel",
+          "file": "harbour/settings.yaml",
+          "state": "said",
+          "problem": null,
+          "declared": null,
+          "underWay": 2,
+          "agent": {
+            "auto": false,
+            "why": "2 episodes are under way here, and a person reviews the layout sheet: to have the agent's own reading count is a person's to choose (ADR-0140)"
+          },
+          "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    },
+    {
+      "error": "unreadable",
+      "message": "harbour/series/tides/settings.yaml does not parse: it is not written over. Mend it, or take it away, first. Nothing was written",
+      "correlationId": "0f9e8d7c-6b5a-4c3d-8e1f-001122334455"
     }
   ],
   "SeriesRefusal": [

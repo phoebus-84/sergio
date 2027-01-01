@@ -18,6 +18,8 @@ export interface SheetApprovalPolicy {
 
 /** The series' (else the channel's) `sheet.approval`; never the episode's own. Unreadable or invalid settings require human review. */
 export declare function sheetApprovalPolicy(episodeDir: string, parse: (text: string) => unknown): SheetApprovalPolicy;
+/** The same by the settings `files`, nearest first, with `read` in place of the disk (an absent file throws an error whose `code` is "ENOENT"), and what is wrong with the one that says it, where a person reviews for that. */
+export declare function sheetApprovalOfFiles<F>(files: readonly F[], parse: (text: string) => unknown, read?: (file: F) => string): { approval: "review" | "auto"; from: F | null; why: string | null };
 
 export interface SheetReviewFile {
   path: string;

@@ -356,6 +356,14 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
+**0.63.0** (ADR-0140) has who reviews the layout sheet of a series' episodes, as a route says it: `SheetApproval`, `SheetApprovalChange` and `SheetApprovalRefusal`
+(`series-answers.schema.json`), of `GET` and `PUT …/sheet-approval`, at a channel and at a series. It only adds to the schemas: no document that was valid is refused.
+**What changes for a client**: a write, a move, a restore or a delete of a `settings.yaml`, or of what holds one, may be refused to the agent's credential, 403 `operator`, where it would
+take a person's review of a layout sheet away with an episode under way.
+
+In `src/`: `settings-said.mjs`, what a change of a `settings.yaml` makes of the mode and of the budget; `readsSettings` (`budget-said.mjs`); `sheetApprovalOfFiles`
+(`sheet-reviews.mjs`), the policy by the files that say it. `saysWhoDecides` and `mayDecide` (`who-decides.mjs`) are true of a `settings.yaml`.
+
 **0.62.0** (ADR-0138) has the record of a 3D set as the engine's own, and a set that keeps its folder while a job of it is under way. `SetJobRefusal`
 (`level-files.schema.json`) is how `POST {level}/move` and `DELETE {level}/files` refuse such a folder: 409 `SET_JOB_UNDER_WAY`, with `details` `path`, `set`, `step` and `askedBy`.
 **What breaks for a client**:

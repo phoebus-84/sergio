@@ -15,7 +15,7 @@ export type WhoDecidesJudge = (
 
 /** The judge that the process has: @studio/runtime's. With none, no file that says who decides is the agent's to change in a library that has a film or an episode. */
 export declare function decidesBy(judge: WhoDecidesJudge): void;
-/** Whether a file of the library, by its names, is a level's pipeline.yaml or in a folder of manifests. */
+/** Whether a file of the library, by its names, is a level's pipeline.yaml or settings.yaml, or in a folder of manifests. */
 export declare function saysWhoDecides(file: string): boolean;
 /** Whether a file written at `real` may change who decides, by its name or as a link has it read. */
 export declare function mayDecide(look: GuardedLibrary, real: string): boolean;

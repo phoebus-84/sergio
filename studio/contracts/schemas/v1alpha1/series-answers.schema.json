@@ -618,6 +618,211 @@
         }
       }
     },
+    "SheetApproval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "level",
+        "approval",
+        "from",
+        "file",
+        "state",
+        "problem",
+        "declared",
+        "underWay",
+        "agent",
+        "revision"
+      ],
+      "description": "GET and PUT /api/channels/{channel}/sheet-approval and …/series/{series}/sheet-approval: whose reading of an episode's layout sheet counts, as the `sheet.approval` of the settings.yaml says it (ADR-0140): a person's review, or the agent's own reading. A film has no layout sheet.",
+      "properties": {
+        "unit": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "channel",
+            "series"
+          ],
+          "properties": {
+            "channel": {
+              "$ref": "library-answers.schema.json#/$defs/Name"
+            },
+            "series": {
+              "anyOf": [
+                {
+                  "$ref": "library-answers.schema.json#/$defs/Name"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Null at a channel."
+            }
+          }
+        },
+        "level": {
+          "enum": [
+            "channel",
+            "series"
+          ]
+        },
+        "approval": {
+          "enum": [
+            "review",
+            "auto"
+          ],
+          "description": "What is in force here: `review`, a person reviews the sheet; `auto`, the agent's own reading counts. At a channel, for the series that say nothing of their own."
+        },
+        "from": {
+          "enum": [
+            "series",
+            "channel",
+            "default"
+          ],
+          "description": "The level whose settings.yaml says it; `default`, none does, and a person reviews."
+        },
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "That file, from the library's top; null for the default."
+        },
+        "state": {
+          "enum": [
+            "said",
+            "default",
+            "unreadable"
+          ],
+          "description": "`unreadable`: a file is there that cannot be taken at its word, so a person reviews; `problem` says why."
+        },
+        "problem": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "declared": {
+          "enum": [
+            "review",
+            "auto",
+            null
+          ],
+          "description": "What this level's own file says; null for nothing, or for what cannot be taken at its word."
+        },
+        "underWay": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many of the episodes it is said of are under way: of a channel's, those whose series says nothing of its own."
+        },
+        "agent": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "auto",
+            "why"
+          ],
+          "properties": {
+            "auto": {
+              "type": "boolean",
+              "description": "Whether the agent's credential may have `auto` in force here now. A person may at any time, and what has a person review is the agent's to set at any time."
+            },
+            "why": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "description": "Why not, in the words of the refusal; null when it may."
+            }
+          }
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The state this was read in, but for `underWay` and `agent`: what a change sends back as `expected`."
+        }
+      }
+    },
+    "SheetApprovalChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "approval"
+      ],
+      "description": "The body of PUT …/sheet-approval.",
+      "properties": {
+        "approval": {
+          "enum": [
+            "review",
+            "auto",
+            null
+          ],
+          "description": "What this level's settings.yaml says from now on; null takes it away, and the level above says it, or the default."
+        },
+        "expected": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The `revision` read. In another state the change is refused 409 `revision-conflict`, with what is there now in `details.sheetApproval`, and nothing is written."
+        }
+      }
+    },
+    "SheetApprovalRefusal": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "gateway-error.schema.json#/$defs/GatewayError"
+        }
+      ],
+      "description": "How …/sheet-approval refuses: 400 `bad-input` for a body it does not take; 404 for what is not there, and for a film; 403 `operator` to the agent's credential, for what has a person asked less with an episode under way; 409 `revision-conflict` (`details.sheetApproval`), `unreadable` for a settings.yaml that does not parse or is not laid out as settings are, left as it is, `value-in-use` where another value of the file is said by this one, and `FILE_BUSY` (retryable) while another holds the file; 403 `FORBIDDEN` or `ENGINE_RECORD` for a settings.yaml that leads to a file that is not the asker's to write.",
+      "properties": {
+        "error": {
+          "enum": [
+            "bad-input",
+            "BAD_REQUEST",
+            "FORBIDDEN",
+            "operator",
+            "ENGINE_RECORD",
+            "CHANNEL_NOT_FOUND",
+            "SERIES_NOT_FOUND",
+            "revision-conflict",
+            "unreadable",
+            "value-in-use",
+            "FILE_BUSY"
+          ]
+        },
+        "details": {
+          "type": "object",
+          "properties": {
+            "sheetApproval": {
+              "$ref": "#/$defs/SheetApproval"
+            },
+            "problems": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "path",
+                  "message"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "message": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "WaitingKind": {
       "type": "string",
       "enum": [

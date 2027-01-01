@@ -2,9 +2,10 @@
 // Who may change who decides (ADR-0136), asked wherever a file is written
 // ---------------------------------------------------------------------------
 // How much a person decides is what the `pipeline.yaml` files of a film, or of a
-// channel, declare and what the manifests of its `pipelines/` folders say. A person changes it at
-// any time; the agent, where nothing is under way, or where a person is asked as
-// much as before.
+// channel, declare, what the manifests of its `pipelines/` folders say, and, of an
+// episode's layout sheet, the `sheet.approval` of a channel's and a series'
+// settings.yaml (ADR-0140). A person changes it at any time; the agent, where nothing
+// is under way, or where a person is asked as much as before.
 //
 // Which of the two it is turns on resolving pipelines, which contracts does not:
 // the judge is @studio/runtime's (pipeline/who-decides.ts), and says itself here
@@ -14,11 +15,13 @@
 
 import { lstatSync } from "node:fs";
 import * as path from "node:path";
-import { textHeld } from "./budget-said.mjs";
+import { declaresNothing, readsSettings, settingsNow, textHeld } from "./budget-said.mjs";
 import { guardedName } from "./engine-records.mjs";
+import { sheetApprovalOfFiles } from "./sheet-reviews.mjs";
 
 const DECLARES = "pipeline.yaml";
 const MANIFESTS = "pipelines";
+const SETTINGS = "settings.yaml";
 
 /** One for the process, however many copies of this module are loaded in it. */
 const shared = (globalThis[Symbol.for("@studio/contracts/who-decides")] ??= { judge: undefined });
@@ -26,10 +29,10 @@ const shared = (globalThis[Symbol.for("@studio/contracts/who-decides")] ??= { ju
 /** Say the judge that the process has. With none said, no file that says who decides is the agent's to change in a library that has a film or an episode. */
 export const decidesBy = (judge) => void (shared.judge = judge);
 
-/** Whether a file so named is one whose text says who decides, by its own names: a level's declaration, or what is in a folder of manifests; or goes through a declaration's name, and would make a folder where it is read. */
+/** Whether a file so named is one whose text says who decides, by its own names: a level's declaration or settings, or what is in a folder of manifests; or goes through such a file's name, and would make a folder where it is read. */
 export const saysWhoDecides = (file) => {
   const names = file.split(path.sep).map(guardedName);
-  return names.includes(DECLARES) || names.includes(MANIFESTS);
+  return names.includes(DECLARES) || names.includes(MANIFESTS) || names.includes(SETTINGS);
 };
 
 /**
@@ -50,6 +53,9 @@ const anyKeptThroughLink = (look) => {
 };
 const isAnyLinked = (look) => [{ real: look.root, disk: look.disk }, ...look.levels.values()].some(({ real, disk }) =>
   [...(disk?.listed?.get(real) ?? [])].some(([name, is]) => is === "link" && [DECLARES, MANIFESTS].includes(guardedName(name))));
+/** Whether a level's settings are read at `place`, or in it, through a link: those are known one by one. */
+const isLinkedSettings = (look, place) => [...look.names.values()].some(({ record, linked, real, hops }) =>
+  record === "settings" && linked && [real, ...(hops ?? [])].some((at) => look.disk.holds(place, at)));
 
 /** Whether a folder or a link is at `entry`, with what a unit reads, or a unit, it may hold or lead to. */
 const mayHoldMore = (entry) => {
@@ -65,7 +71,24 @@ const mayHoldMore = (entry) => {
 const UNITS = new Set(["film", "scene", "shot", "episode"]);
 
 /** Whether a file written at `real` may change who decides, in the library as `look` has it: by its name, or as a link has it read. */
-export const mayDecide = (look, real) => saysWhoDecides(path.relative(look.root, real)) || anyKeptThroughLink(look);
+export const mayDecide = (look, real) => saysWhoDecides(path.relative(look.root, real)) || isLinkedSettings(look, real) || anyKeptThroughLink(look);
+
+/** What the text of a settings.yaml (null: there is none) says of who reviews a layout sheet, as one value; undefined where nothing here reads it. */
+const sheetSaid = (text) => {
+  if (text === null || declaresNothing(text)) return "nothing";
+  const parse = readsSettings();
+  if (!parse) return undefined;
+  const { approval, from, why } = sheetApprovalOfFiles([0], parse, () => text);
+  return from === null ? "nothing" : `${approval} ${why}`;
+};
+/** Whether a file written is a settings.yaml that says of it what the one there does: the rest of it decides nothing. */
+const saysAsBefore = (look, { real, content }) => {
+  const names = path.relative(look.root, real).split(path.sep).map(guardedName);
+  const isSettings = names.at(-1) === SETTINGS ? !saysWhoDecides(names.slice(0, -1).join(path.sep)) : !saysWhoDecides(names.join(path.sep));
+  if (content === undefined || !isSettings) return false;
+  const would = sheetSaid(content === null ? null : textHeld(content));
+  return would !== undefined && would === sheetSaid(settingsNow(real));
+};
 
 /**
  * Why the agent may not make a change, asked as `named`: it would have a person
@@ -75,8 +98,8 @@ export const mayDecide = (look, real) => saysWhoDecides(path.relative(look.root,
  * moves to `put`, their folders' links followed.
  */
 export function whoDecidesChange(look, named, { writes = [], op }) {
-  const touches = (file) => saysWhoDecides(path.relative(look.root, file));
-  const asked = writes.some(({ real }) => touches(real)) || (op !== undefined && (touches(op.taken) || (op.put !== null && touches(op.put)) || mayHoldMore(op.taken)))
+  const touches = (file) => saysWhoDecides(path.relative(look.root, file)) || isLinkedSettings(look, file);
+  const asked = writes.some((one) => touches(one.real) && !saysAsBefore(look, one)) || (op !== undefined && (touches(op.taken) || (op.put !== null && touches(op.put)) || mayHoldMore(op.taken)))
     || (writes.length > 0 || op !== undefined) && anyKeptThroughLink(look);
   if (!asked) return null;
   const ask = "To ask a person less on work already under way is a person's to choose, in the studio: propose it, and they make the change. Nothing was changed";

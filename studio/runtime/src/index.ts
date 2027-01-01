@@ -139,6 +139,7 @@ export {
   PipelineDeclarationError,
   CONTROL_KEYS,
   controlOf,
+  sheetApprovalIn,
   isUnderWay,
   whoIsAskedLess,
   whyNotNamed,

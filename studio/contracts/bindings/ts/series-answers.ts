@@ -183,6 +183,54 @@ export type SeriesManifestRefusal = GatewayError & {
   };
 };
 
+export interface SheetApproval {
+  unit: {
+    channel: Name;
+    /** Null at a channel. */
+    series: Name | null;
+  };
+  level: "channel" | "series";
+  /** What is in force here: `review`, a person reviews the sheet; `auto`, the agent's own reading counts. At a channel, for the series that say nothing of their own. */
+  approval: "review" | "auto";
+  /** The level whose settings.yaml says it; `default`, none does, and a person reviews. */
+  from: "series" | "channel" | "default";
+  /** That file, from the library's top; null for the default. */
+  file: string | null;
+  /** `unreadable`: a file is there that cannot be taken at its word, so a person reviews; `problem` says why. */
+  state: "said" | "default" | "unreadable";
+  problem: string | null;
+  /** What this level's own file says; null for nothing, or for what cannot be taken at its word. */
+  declared: "review" | "auto" | null;
+  /** How many of the episodes it is said of are under way: of a channel's, those whose series says nothing of its own. */
+  underWay: number;
+  agent: {
+    /** Whether the agent's credential may have `auto` in force here now. A person may at any time, and what has a person review is the agent's to set at any time. */
+    auto: boolean;
+    /** Why not, in the words of the refusal; null when it may. */
+    why: string | null;
+  };
+  /** The state this was read in, but for `underWay` and `agent`: what a change sends back as `expected`. */
+  revision: string;
+}
+
+export interface SheetApprovalChange {
+  /** What this level's settings.yaml says from now on; null takes it away, and the level above says it, or the default. */
+  approval: "review" | "auto" | null;
+  /** The `revision` read. In another state the change is refused 409 `revision-conflict`, with what is there now in `details.sheetApproval`, and nothing is written. */
+  expected?: string;
+}
+
+export type SheetApprovalRefusal = GatewayError & {
+  error?: "bad-input" | "BAD_REQUEST" | "FORBIDDEN" | "operator" | "ENGINE_RECORD" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND" | "revision-conflict" | "unreadable" | "value-in-use" | "FILE_BUSY";
+  details?: {
+    sheetApproval?: SheetApproval;
+    problems?: {
+    path: string;
+    message: string;
+  }[];
+  };
+};
+
 export type WaitingKind = "review" | "attendance" | "holder" | "retry-limit" | "budget";
 
 export type WaitingCursor = string;

@@ -5,7 +5,9 @@
 // what its `pipeline.yaml`, or one above it, declares, and what the manifests in
 // the `pipelines/` folders it reads say of that pipeline. A person changes any
 // of it at any time. The agent changes it where nothing is under way, or where
-// the unit is asked of as much as before (asks.ts).
+// the unit is asked of as much as before (asks.ts). So it is of whose reading of an
+// episode's layout sheet counts, which its series' settings.yaml says, or its
+// channel's (`sheet.approval`, ADR-0140).
 //
 // One judge, `whoIsAskedLess`: the library is read as it is and as it would be,
 // and each unit that is under way is compared with itself. Whatever
@@ -18,11 +20,13 @@ import { createHash } from "node:crypto";
 import { readdirSync, realpathSync } from "node:fs";
 import * as path from "node:path";
 import { load as loadYaml } from "js-yaml";
+import { guardedName } from "@studio/contracts/src/engine-records.mjs";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { CONTAINERS, FILM_MANIFEST, SELF, unitLevel } from "@studio/contracts/src/layout.mjs";
 import { nameable } from "@studio/contracts/src/nameable.mjs";
 import { canonicalJson } from "@studio/contracts/src/receipt.mjs";
 import { JOURNAL_LONGEST, someLineSync } from "@studio/contracts/src/regular-file.mjs";
+import { sheetApprovalOfFiles } from "@studio/contracts/src/sheet-reviews.mjs";
 import { decidesBy } from "@studio/contracts/src/who-decides.mjs";
 import { asksLess } from "./asks.js";
 import { enginesPipelines } from "./builtin.js";
@@ -33,6 +37,7 @@ import { resolveFrom, PipelineResolutionError } from "./resolver.js";
 import type { PipelineDefinition, StageDefinition } from "./types.js";
 
 const DECLARES = "pipeline.yaml";
+const SETTINGS = "settings.yaml";
 const [SCENES, SHOTS] = CONTAINERS.film as [string, string];
 const [SERIES, EPISODES] = CONTAINERS.channel as [string, string];
 
@@ -133,6 +138,21 @@ class Reading {
       if (said.is !== "nothing") return { ...said, from, file: this.inLibrary(path.join(chain[i]!, DECLARES)) };
     }
     return { is: "named", name: level === "episode" ? DEFAULT_EPISODE_PIPELINE : DEFAULT_FILM_PIPELINES[level], from: null, file: null };
+  }
+
+  /** Whose reading of an episode's layout sheet counts, by the settings of these levels, nearest first, and the one that says it; null where none does. */
+  sheetBy(levels: readonly string[]): { approval: "review" | "auto"; from: string | null; why: string | null } {
+    return sheetApprovalOfFiles(levels.map((at) => path.join(at, SETTINGS)), loadYaml, (file) => {
+      if (!this.texts.has(file)) this.texts.set(file, this.view.read(file));
+      const read = this.texts.get(file)!;
+      if (typeof read !== "string") return read.text;
+      throw Object.assign(new Error(read), { code: read === "absent" ? "ENOENT" : "EIO" });
+    });
+  }
+
+  /** The same of a unit: an episode's series and channel say it, and no film has a layout sheet. */
+  sheetOf({ level, chain }: Pick<Unit, "level" | "chain">): "review" | "auto" | null {
+    return level === "episode" ? this.sheetBy(chain.slice(1)).approval : null;
   }
 
   /** The manifests of a `pipelines/` folder, as the loader reads them (fs-loader.ts). */
@@ -343,9 +363,19 @@ function lessOf(now: { reading: Reading; unit: Unit }, then: { reading: Reading;
   return isNamed.name === wouldNamed.name ? `the pipeline it runs, "${wouldNamed.name}", then ${less}` : `it runs "${isNamed.name}", and "${wouldNamed.name}" ${less}`;
 }
 
+/** Why an episode's layout sheet would have a person asked less: the agent's own reading would count where a person's does. */
+const sheetLess = (was: "review" | "auto" | null, would: "review" | "auto" | null): string | null =>
+  (was === "review" && would === "auto" ? "a person reviews its layout sheet, and the agent's own reading would then count (sheet.approval: auto)" : null);
+
+/** What the two readings make of a unit: null where it is asked as much. */
+function lessAsked(now: { reading: Reading; unit: Unit }, then: { reading: Reading; unit: Unit }): string | null {
+  const same = now.reading.signOf(now.unit) === then.reading.signOf(then.unit);
+  return (same ? null : lessOf(now, then)) ?? sheetLess(now.reading.sheetOf(now.unit), then.reading.sheetOf(then.unit));
+}
+
 /** The folder that a file which says who decides is of: a level's, or any other a unit may be kept in; null for a file that says nothing of it. */
 function saidFor(file: string): string | null {
-  if (path.basename(file) === DECLARES) return path.dirname(file);
+  if ([DECLARES, SETTINGS].includes(guardedName(path.basename(file)))) return path.dirname(file);
   const names = file.split(path.sep);
   const at = names.lastIndexOf(LIBRARY_PIPELINES_FOLDER);
   return at < 0 ? null : names.slice(0, at).join(path.sep);
@@ -378,15 +408,14 @@ export function whoIsAskedLess(root: string, key: (file: string) => string, chan
       if (!kept) {
         // New under this name, whatever it was under another.
         for (const one of setAside(folder, unit)) {
-          const less = lessOf({ reading: now, unit: one }, { reading: then, unit });
+          const less = lessAsked({ reading: now, unit: one }, { reading: then, unit });
           if (less !== null) return { unit: unit.name, why: less };
         }
         if (!were) continue;
       }
       // Where it has more names than one, by the one it keeps.
       const was = kept ?? were![0]!;
-      if (was.level === unit.level && now.signOf(was) === then.signOf(unit)) continue;
-      const why = was.level !== unit.level ? `it was a ${was.level}, and would be a ${unit.level}` : lessOf({ reading: now, unit: was }, { reading: then, unit });
+      const why = was.level !== unit.level ? `it was a ${was.level}, and would be a ${unit.level}` : lessAsked({ reading: now, unit: was }, { reading: then, unit });
       if (why !== null && (isUnderWay(folder) || !setAside(folder, unit).next().done)) return { unit: unit.name, why };
     }
   }
@@ -395,7 +424,11 @@ export function whoIsAskedLess(root: string, key: (file: string) => string, chan
   const levels = new Set([...chains].flatMap((at) => [at, then.isAt(at)].flatMap((one) => (one === null ? [] : key(one)))));
   const places = [...(change.writes ?? []).map(({ real }) => real), ...(change.op ? [change.op.taken, change.op.put] : [])];
   for (const folder of new Set(places.flatMap((place) => (place === null ? [] : saidFor(place) ?? [])))) {
-    if (path.relative(root, folder).split(path.sep).length < 2 || levels.has(key(folder)) || now.signAt(folder) === then.signAt(folder)) continue;
+    if (path.relative(root, folder).split(path.sep).length < 2 || levels.has(key(folder))) continue;
+    const sheet = (reading: Reading): string | null => (({ approval, from }) => (from === null ? null : approval))(reading.sheetBy([folder]));
+    // It may be a series: what has a person review the sheet stays, and nothing new says that none does.
+    const sheetAsMuch = sheet(now) === sheet(then) || sheet(then) === "review";
+    if (now.signAt(folder) === then.signAt(folder) && sheetAsMuch) continue;
     if (holdsUnderWay(folder)) return { unit: now.inLibrary(folder), why: "it is kept there and is no unit now, and what it is asked when it is one again cannot be told" };
   }
   return null;
@@ -403,6 +436,55 @@ export function whoIsAskedLess(root: string, key: (file: string) => string, chan
 
 // Said where it is loaded: @studio/runtime, which the gateway's routes and `vpr` go by, and @studio/agent, whose tools do (run-context.ts).
 decidesBy(whoIsAskedLess);
+
+// ── Who reviews a layout sheet ──────────────────────────────────────────────
+
+/** Whose reading of the layout sheet counts in a series' episodes, or a channel's, and who says it (ADR-0140). */
+export interface SheetApprovalReading {
+  level: "channel" | "series";
+  approval: "review" | "auto";
+  /** The level whose settings.yaml says it, or that none does. */
+  from: "series" | "channel" | "default";
+  /** That file, from the library's top; null for the default. */
+  file: string | null;
+  /** `said`: by a file; `default`: by none; `unreadable`: a file is there that cannot be taken at its word, and a person reviews: `problem` says why. */
+  state: "said" | "default" | "unreadable";
+  problem: string | null;
+  /** What this level's own file says; null for nothing that can be taken at its word. */
+  declared: "review" | "auto" | null;
+  /** How many of the episodes it is said of are under way: of a channel's, those whose series says nothing. */
+  underWay: number;
+  /** Whether the agent may have its own reading count here now, and why not. */
+  agent: { auto: boolean; why: string | null };
+  /** What was read, as one value to send back with a change made on it. */
+  revision: string;
+}
+
+export function sheetApprovalIn(libraryRoot: string, ref: { channel: string; series?: string | undefined }): SheetApprovalReading {
+  const root = realRoot(libraryRoot);
+  const reading = new Reading(root, new LibraryView((file) => file));
+  const channel = path.join(root, ref.channel);
+  const own = ref.series === undefined ? channel : path.join(channel, SERIES, ref.series);
+  const level = ref.series === undefined ? "channel" : "series";
+  const { approval, from, why } = reading.sheetBy(level === "series" ? [own, channel] : [own]);
+  const said = reading.sheetBy([own]);
+  const file = from === null ? null : reading.inLibrary(from);
+  const values = {
+    level, approval, from: from === null ? "default" : path.dirname(from) === channel ? "channel" : "series", file,
+    state: why !== null ? "unreadable" : from === null ? "default" : "said", problem: why === null ? null : `${file} ${why}`,
+    declared: said.from === null || said.why !== null ? null : said.approval,
+  } as const;
+  let underWay = 0;
+  for (const [folder, units] of reading.units()) {
+    const reached = units.some(({ level: of, chain }) => of === "episode" && chain.includes(own) && (level === "series" || reading.sheetBy([chain[1]!]).from === null));
+    if (reached && isUnderWay(folder)) underWay += 1;
+  }
+  const auto = approval === "auto" || underWay === 0;
+  return {
+    ...values, underWay, revision: createHash("sha256").update(canonicalJson(values)).digest("hex"),
+    agent: { auto, why: auto ? null : `${underWay === 1 ? "1 episode is" : `${underWay} episodes are`} under way here, and a person reviews the layout sheet: to have the agent's own reading count is a person's to choose (ADR-0140)` },
+  };
+}
 
 // ── A pipeline named for one call ───────────────────────────────────────────
 

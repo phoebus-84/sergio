@@ -99,6 +99,9 @@ const KEPT_BY_HISTORY: readonly string[] = [CHANNEL, SERIES, UNIT].flatMap((leve
   `POST ${level}/places`,
   `PATCH ${level}/places/:place`,
 ])).concat([
+  // Who reviews a layout sheet, in a level's settings.yaml (ADR-0140).
+  `PUT ${CHANNEL}/sheet-approval`,
+  `PUT ${SERIES}/sheet-approval`,
   // How a series is meant to be made, in its series.json.
   `PUT ${SERIES}/manifest`,
   `POST ${FILM_UNIT}/cut/render`,
