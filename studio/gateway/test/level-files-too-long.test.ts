@@ -29,6 +29,7 @@ const LONG: Record<string, { file: string; by: Record<string, Request> }> = {
     "an episode": get(`${LEVELS["an episode"]!.unit}/budget`), "a film": get(`${LEVELS["a shot"]!.unit}/budget`),
   } },
   "a pipeline.yaml": { file: "pipeline.yaml", by: { "a series": get(`${LEVELS["an episode"]!.unit}/status`), ...Object.fromEntries(units.map(([level, { unit }]) => [level, get(`${unit}/status`)])) } },
+  "the settings, asked who reviews a layout sheet,": { file: "settings.yaml", by: Object.fromEntries(["a channel", "a series"].map((level) => [level, get(`${LEVELS[level]!.files}/sheet-approval`)])) },
   "the record of a reference": { file: "references/a.reference.json", by: Object.fromEntries(Object.entries(LEVELS).map(([level, { files }]) => [level, get(`${files}/research/references`)])) },
   "a source": { file: "research/sources/s1.json", by: Object.fromEntries(Object.entries(LEVELS).map(([level, { files }]) => [level, get(`${files}/research/sources`)])) },
 };

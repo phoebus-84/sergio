@@ -57,6 +57,8 @@ const shared = (globalThis[Symbol.for("@studio/contracts/settings")] ??= { parse
  * that says anything is the agent's to write.
  */
 export const readsSettingsBy = (parse) => void (shared.parse = parse);
+/** The one that was said; undefined when none was. */
+export const readsSettings = () => shared.parse;
 
 /** The text of what is to be written, as it will be read: of bytes, whatever holds them. */
 export const textHeld = (content) => (ArrayBuffer.isView(content) ? Buffer.from(content.buffer, content.byteOffset, content.byteLength).toString("utf-8") : String(content));

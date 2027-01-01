@@ -66,14 +66,16 @@ export class LibraryView {
     return this.isAbove(file) ? "folder" : null;
   }
 
-  /** Where `file` leads, through whatever links, and what is there. */
+  /** Where `file` leads, through whatever links, and what is there, as the disk finds it: on the way through what is no folder, also by a slash or a dot after it, is an error there (`other`), and no absence. */
   private resolve(file: string): { real: string; kind: Kind | null; linked: boolean } {
     const { root } = path.parse(file);
     let at = root;
     let hops = 0;
+    let isFolder = true;
     const left = file.slice(root.length).split(path.sep).filter(Boolean);
     while (left.length > 0) {
       const name = left.shift()!;
+      if (!isFolder) return { real: path.join(at, name, ...left), kind: "other", linked: hops > 0 };
       if (name === ".") continue;
       if (name === "..") {
         at = path.dirname(at);
@@ -84,6 +86,7 @@ export class LibraryView {
       if (kind === null) return { real: path.join(next, ...left), kind: null, linked: hops > 0 };
       if (kind !== "link") {
         at = next;
+        isFolder = kind === "folder";
         continue;
       }
       if ((hops += 1) > MOST_LINKS) return { real: next, kind: "other", linked: true };
@@ -94,7 +97,10 @@ export class LibraryView {
         return { real: next, kind: "other", linked: true };
       }
       if (path.isAbsolute(to)) at = path.parse(to).root;
-      left.unshift(...(path.isAbsolute(to) ? to.slice(path.parse(to).root.length) : to).split(/[\\/]/).filter(Boolean));
+      const names = (path.isAbsolute(to) ? to.slice(path.parse(to).root.length) : to).split(path.sep === "\\" ? /[\\/]/ : "/");
+      // A slash at its end asks for a folder, as a dot after it does.
+      if (names.at(-1) === "") names.push(".");
+      left.unshift(...names.filter(Boolean));
     }
     return { real: at, kind: at === root ? "folder" : this.kind(at), linked: hops > 0 };
   }
@@ -111,6 +117,14 @@ export class LibraryView {
     } catch {
       return "unread";
     }
+  }
+
+  /** What the settings at `file` say, as a reader of the disk finds them (sheet-reviews.mjs): where a link leads to nothing, there are none. `unknown`: they would be written, and what they would say was not told. */
+  settings(file: string): Text | "unknown" {
+    const { real, kind } = this.resolve(file);
+    if (kind === null) return "absent";
+    const written = this.writes.get(this.key(real));
+    return written && written.content === undefined ? "unknown" : this.read(file);
   }
 
   /** The folder at `file`, links followed: where it is now on the disk, in a form that tells two apart; null when none is there, or it is new. */

@@ -42,7 +42,7 @@ import type { SetJobNoted } from "@studio/contracts/src/set-jobs.mjs";
 import type {
   FileCreated, FileDeleted, FileEntry, FileMoved, FilesUploaded, FileWritten, LevelListing, RevisionList, RevisionRestored,
 } from "@studio/contracts/bindings/ts/level-files.ts";
-import { readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
+import { settingsNow } from "@studio/contracts/src/budget-said.mjs";
 
 export type Level = "channel" | "series" | "episode";
 
@@ -824,7 +824,7 @@ export function registerWorkspaceFileRoutes(
       path: target, named: relative, id, expected: expectedRevision,
       // What a held cut stands on is a person's (ADR-0073): the text it would hold is the kept one.
       allow: ({ kept, real, looks }) => {
-        const after = () => readHeldTextSync("media", kept);
+        const after = () => settingsNow(kept) ?? "";
         return refusedToAgent(root, request, [{ absolute: target, after, named: relative }, { absolute: real, after, named: relative }], looks);
       },
     });

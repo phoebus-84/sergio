@@ -60,7 +60,8 @@ what it would render.
   having opened the grid. `pva_record_sheet_reading` is not an approval of
   yours: it records your reading where the operator's setting asks for it,
   and only then.
-- Never write `sheet.approval` into a settings.yaml: it is the operator's.
+- Never set `sheet.approval: auto` unless the operator asked for it. With an
+  episode under way the studio refuses it to you: propose it, and they change it.
 - Never edit `sheet.json`, the stills or the grid: an image that is not the
   one rendered makes the render refuse the sheet.
 - Never render to "see it moving" instead: the sheet is the cheap look.

@@ -186,7 +186,7 @@ async function readAll(): Promise<void> {
     "/api/keys", "/api/pi/sessions", "/api/agent/models", "/api/tools", "/api/models", "/api/models?channel=kitchen", "/api/archives",
     `${CHANNEL}/series`, "/api/channels/tide/series", `${SERIES}/episodes`, "/api/channels/tide/series/010-shore/episodes", `${CHANNEL}/sources`, `${CHANNEL}/journal`, `${SERIES}/journal`, `${SERIES}/waiting`,
     "/api/films/tide/tree", "/api/films/tide/journal", "/api/films/tide/reviews/waiting", "/api/films/tide/footage", "/api/style/kitchen/_", "/api/style/kitchen/basics", "/api/style/tide/_", "/api/style/tide/010-shore",
-    "/api/person", "/api/films/tide/places", `${CHANNEL}/manifest`, `${SERIES}/manifest`, ...[CHANNEL, SERIES, "/api/channels/tide", "/api/channels/tide/series/010-shore"].flatMap((level) => [`${level}/characters`, `${level}/cast`, `${level}/places`]),
+    "/api/person", "/api/films/tide/places", `${CHANNEL}/manifest`, `${SERIES}/manifest`, `${CHANNEL}/sheet-approval`, `${SERIES}/sheet-approval`, ...[CHANNEL, SERIES, "/api/channels/tide", "/api/channels/tide/series/010-shore"].flatMap((level) => [`${level}/characters`, `${level}/cast`, `${level}/places`]),
     `${EPISODE}/cut`, `${EPISODE}/cut/check`, `${EPISODE}/cut/render`, `${CUT}/manifest`, `${CUT}/control`, "/api/films/tide/units/_/_/control", `${CUT}/cut`, `${CUT}/cut/check`, "/library/kitchen/notes/a.md"]) await ask("GET", url);
   for (const level of LEVELS) {
     for (const what of ["/files", "/files?path=notes", "/file/notes/a.md", "/revisions?path=notes/a.md", "/media/notes/a.md", "/music", "/research/sources", "/research/references", "/space"]) await ask("GET", level + what);
@@ -257,6 +257,7 @@ describe.skipIf(!hasFfmpeg)("where things are on the machine", () => {
     for (const level of [CHANNEL, SERIES]) {
       const { hash } = (await ask("GET", `${level}/manifest`)).body;
       await ask("PUT", `${level}/manifest`, { set: { approach: { direction: "Slow." } }, ...(hash ? { expectedHash: hash } : {}) });
+      for (const approval of ["review", null]) await ask("PUT", `${level}/sheet-approval`, { approval });
     }
     // Who plays what: a role given, and taken out.
     for (const level of [SERIES, "/api/channels/tide"]) {

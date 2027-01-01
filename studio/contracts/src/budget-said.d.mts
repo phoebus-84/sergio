@@ -6,6 +6,8 @@ export declare function budgetSaid(text: string | null, parse: (text: string) =>
 export declare function declaresNothing(text: string): boolean;
 /** The reader of YAML that the process has, for `budgetChange`: with none, no settings that say anything are the agent's to write. */
 export declare function readsSettingsBy(parse: (text: string) => unknown): void;
+/** The one that was said; undefined when none was. */
+export declare function readsSettings(): ((text: string) => unknown) | undefined;
 /** The text of what is to be written, of bytes as of a string. */
 export declare function textHeld(content: string | ArrayBufferView): string;
 /** Why the agent may not have the settings.yaml called `named` say `now` (undefined: not known) where it says `was`; null when its budget stays what it is. */

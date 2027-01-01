@@ -124,3 +124,18 @@ it.each(["an episode", "a film", "a scene", "a shot"])("what %s declares stays a
   }
   expect((await ask("person", "GET", unit!)).body.blockedReason ?? "").not.toMatch(/pipeline/);
 });
+
+it.each(["agent", "person"] as const)("settings longer than one is read to, which say who reviews a layout sheet, are put nowhere by the %s", async (who) => {
+  const { files, at } = LEVELS["a series"]!, SETTINGS = "sheet: { approval: review }\n", said = /would be settings the engine cannot read.*over the 1048576 that one is read to\. Nothing was changed/;
+  gateway.put(`${at}/long.txt`, long(SETTINGS));
+  const there = { path: "settings.yaml", content: long(SETTINGS) };
+  for (const [method, url, body] of [["PUT", "files", there], ["POST", "files", there], ["POST", "move", { from: "long.txt", to: "settings.yaml" }]] as const) {
+    const answer = await ask(who, method, `${files}/${url}`, body);
+    expect([method, url, answer.status, existsSync(gateway.at(at, "settings.yaml"))]).toEqual([method, url, 403, false]);
+    if (who === "person") expect(answer.body.message).toMatch(said);
+  }
+  const upload = await gateway.upload(who, `${files}/upload`, "", "settings.yaml", long(SETTINGS));
+  expect([upload === "no answer" ? 0 : upload.status, existsSync(gateway.at(at, "settings.yaml"))]).toEqual([403, false]);
+  gateway.put(`${at}/settings.yaml`, long(SETTINGS, MOST));
+  expect((await ask("person", "GET", `${files}/sheet-approval`)).body).toMatchObject({ approval: "review", state: "said" });
+});

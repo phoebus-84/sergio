@@ -27,6 +27,10 @@ const READ: Record<string, { file: string; by: Record<string, Request[]> }> = {
     "a series": [get(`${LEVELS["an episode"]!.unit}/status`), get(`${LEVELS["a series"]!.files}/episodes`)],
     ...units((unit) => [get(unit), get(`${unit}/status`)]),
   } },
+  "the settings, asked who reviews a layout sheet": { file: "settings.yaml", by: {
+    "a channel": [get(`${LEVELS["a channel"]!.files}/sheet-approval`), get(`${LEVELS["a series"]!.files}/sheet-approval`), { method: "PUT", url: `${LEVELS["a channel"]!.files}/sheet-approval`, body: { approval: "auto" } }],
+    "a series": [get(`${LEVELS["a series"]!.files}/sheet-approval`), { method: "PUT", url: `${LEVELS["a series"]!.files}/sheet-approval`, body: { approval: "auto" } }],
+  } },
   "the manifest of a film's level": { file: "film.yaml", by: { "a film": [get("/api/films"), get("/api/films/tide/tree"), get("/api/channels")] } },
   "the manifest of a scene": { file: "scene.yaml", by: { "a scene": [get("/api/films/tide/tree"), get("/api/channels/tide/series")] } },
   "the manifest of a shot": { file: "shot.yaml", by: { "a shot": [get("/api/films/tide/tree"), get("/api/channels/tide/series/shore/episodes")] } },

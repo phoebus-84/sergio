@@ -733,7 +733,9 @@ reading stand for the operator's review. The episode's own settings cannot
 enable it. Missing declarations inherit, a series `settings.yaml` of only
 comments (the one `pva_create_series` writes) among them; unreadable or malformed settings
 and invalid sheet policies require human review, even if the channel allows
-`auto`. Missing or stale sheets are refused either way.
+`auto`. Missing or stale sheets are refused either way. You can change it at any time, with
+`PUT …/sheet-approval` at the series or the channel; Sergio changes it to `auto` only where no episode it
+reaches is under way ([ADR-0140](adr/0140-who-may-change-who-reviews-a-layout-sheet.md)).
 
 ### Comparing two versions
 

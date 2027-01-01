@@ -185,6 +185,41 @@ test("a settings.yaml that sets a budget is put by no writer of the engine's for
   }
 });
 
+test("a settings.yaml that sets another mode is put by no writer of the engine's for the agent, in any folder of a project", async () => {
+  const [FREE, GUARDED] = ["agent:\n  mode: free\n", "agent:\n  mode: guarded\n"];
+  const made = at("made", "settings.yaml");
+  mkdirSync(at("made"));
+  const refused = (error) => error.code === "operator" && /agent\.mode from (guarded to free|free to guarded) \(ADR-0073\)/.test(error.message);
+  for (const folder of ["chan/notes/foo", "chan/_a/series/q", "film/drafts"]) {
+    const file = at(folder, "settings.yaml");
+    const ways = { written: () => putFile(file, FREE), "written with others": () => putFiles([{ file, content: FREE }]), copied: () => putCopy(made, file), "given its name": () => putMade(made, file, { fresh: true }) };
+    for (const [way, work] of Object.entries(ways)) {
+      writeFileSync(made, FREE);
+      await assert.rejects(as("agent", work), refused, `${way}: ${folder}`);
+      assert.equal(existsSync(file), false, `${way}: ${folder}`);
+    }
+    mkdirSync(at(folder), { recursive: true });
+    await assert.rejects(writeFiles({ root, levelDir: at(folder), unit: null, origin: "agent", writer: "pi" }, [{ path: "settings.yaml", content: Buffer.from(FREE) }]), refused, folder);
+    // What is in force where none says it may be said; what a person set there is theirs.
+    await as("agent", () => putFile(file, GUARDED));
+    await as("human", () => putFile(file, FREE));
+    await as("agent", () => putFile(file, `${FREE}notes: mine\n`));
+    await assert.rejects(as("agent", () => putFile(file, GUARDED)), refused);
+    await assert.rejects(as("agent", () => takeAway(file)), refused);
+  }
+});
+
+test("a settings.yaml in a folder that is no level is held to its project's, where it says nothing", async () => {
+  const [FREE, GUARDED] = ["agent:\n  mode: free\n", "agent:\n  mode: guarded\n"];
+  const refused = { code: "operator", message: /agent\.mode from guarded to free/ };
+  writeFileSync(at("chan", "settings.yaml"), FREE);
+  const file = at("chan/notes/foo", "settings.yaml");
+  await as("human", () => putFile(file, GUARDED));
+  await assert.rejects(as("agent", () => takeAway(file)), refused);
+  for (const text of ["# none\n", "notes: mine\n", FREE]) await assert.rejects(as("agent", () => putFile(file, text)), refused, text);
+  await as("agent", () => putFile(file, `${GUARDED}notes: mine\n`));
+});
+
 test("what is said in bytes is read as what is written of them, whatever holds them", async () => {
   const file = at("chan", "notes", "foo", "settings.yaml");
   const manifest = JSON.stringify({ assets: [{ attempts: [{ cost: { currency: "USD", micros: 5 } }] }] });

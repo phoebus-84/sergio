@@ -5,6 +5,7 @@ export type SeriesDefinition =
   | "EpisodeCreated" | "EpisodeManifestAnswer" | "SeriesManifestAnswer" | "SeriesWaiting" | "SeriesJournal" | "ChannelJournal"
   | "EpisodeCreation" | "EpisodeManifestChange" | "SeriesManifestChange" | "SeriesWaitingQuery" | "SeriesJournalQuery" | "ChannelJournalQuery"
   | "EpisodeCreationRefusal" | "EpisodeManifestRefusal" | "SeriesManifestRefusal" | "SeriesRefusal"
+  | "SheetApproval" | "SheetApprovalChange" | "SheetApprovalRefusal"
   | "WaitingStage";
 
 /** Each route's answer, by the definition of series-answers.schema.json that describes it. */

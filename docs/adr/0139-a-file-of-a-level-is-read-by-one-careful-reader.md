@@ -48,7 +48,7 @@ no journal yet.
 5. **A manifest in a `pipelines/` folder that cannot be opened may be of any id.** One longer than a pipeline may be, a folder or a link by a manifest's name, or a folder of manifests
    that cannot be listed: a unit whose pipeline, or one it extends, is found no nearer than that is blocked as in 4, and the engine's own of the same name is not run in
    its place. One that is read and does not hold to the schema leaves every review on record held (ADR-0135). What runs a pipeline and what judges a change of it take its length from one place, and **nobody, a person
-   included, puts where it is read one that is longer**.
+   included, puts where it is read one that is longer**. So it is of a `settings.yaml`, which says who reviews a layout sheet (ADR-0140).
 6. **A journal's place is the engine's**, whether or not a journal is there: no route of files writes, makes, uploads, moves or puts back anything at `journal/events.jsonl` or below it, for anybody. To the
    agent's credential the whole `journal/` of a level is closed so, and no move of the agent's makes a level of a folder that holds something in its `journal/`; a person keeps the other files they have in it, and may move or delete it while it is empty.
    What stands at a journal's name and is no regular file is a person's to move aside, or to delete; a link to something that is no file, or to nothing, is one. A link to a file is the journal: one that can be read as a journal is moved, deleted or written over by nobody, however long it is.
