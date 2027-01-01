@@ -1450,20 +1450,27 @@ describe("vpr budget (avg-91o)", () => {
     expect(again.json().error).toMatch(/already settled or released/);
   });
 
-  it("sets a full journal aside for the operator alone, says before what would be, and the next command goes on in the new one (ADR-0142)", async () => {
-    const { root, reserveId, operator } = await episodeWithOpenCall();
-    const dir = path.join(root, "childrens/series/fairy-tales/episodes/ep"), journal = path.join(dir, JOURNAL_RELATIVE_PATH);
-    const aside = (env: Record<string, string>, ...more: string[]) => vpr(["journal", EP, "aside", "--library", root, "--json", ...more], env);
-    expect(aside(operator).json()).toMatchObject({ code: "JOURNAL_HAS_ROOM" });
+  /** The same, its journal long enough to be said near its end, and who sets it aside. */
+  async function episodeWithLongJournal() {
+    const made = await episodeWithOpenCall();
+    const dir = path.join(made.root, "childrens/series/fairy-tales/episodes/ep"), journal = path.join(dir, JOURNAL_RELATIVE_PATH);
     const filler = JSON.stringify(buildJournalEvent({ type: "file-changed", actor: "human", episode: REF, data: { change: "written", path: "x".repeat(4_000), kind: "file", previous: null, origin: "human" } }));
     await appendFile(journal, `${filler}\n`.repeat(11_500));
-    expect(vpr(["status", EP, "--library", root, "--json"]).json().journals).toEqual([{ unit: EP, bytes: expect.any(Number), room: expect.any(Number), state: "near" }]);
+    const aside = (env: Record<string, string>, ...more: string[]) => vpr(["journal", EP, "aside", "--library", made.root, "--json", ...more], env);
+    return { ...made, dir, journal, aside, was: await readFile(journal) };
+  }
+
+  it("says that a journal is near its end, and lets the operator alone ask what setting it aside would do, which changes nothing (ADR-0142)", async () => {
+    const { root, operator, journal, aside, was } = await episodeWithLongJournal();
+    expect(vpr(["status", EP, "--library", root, "--json"]).json().journals).toEqual([{ unit: EP, bytes: was.length, room: expect.any(Number), state: "near" }]);
     const agent = aside({ AVG_HEADLESS: "1" });
     expect([agent.status === 0, agent.json().code]).toEqual([false, "OPERATOR_REQUIRED"]);
-    const was = await readFile(journal);
-    const dry = aside(operator, "--dry-run").json();
-    expect(dry).toMatchObject({ dryRun: true, message: expect.stringMatching(/^\[DRY RUN\].*would be kept/), carried: { lines: 1 } });
+    expect(aside(operator, "--dry-run").json()).toMatchObject({ dryRun: true, message: expect.stringMatching(/^\[DRY RUN\].*would be kept/), carried: { lines: 1 } });
     expect((await readFile(journal)).equals(was)).toBe(true);
+  });
+
+  it("sets a full journal aside, and the next command goes on in the new one", async () => {
+    const { root, reserveId, operator, dir, journal, aside, was } = await episodeWithLongJournal();
     const done = aside(operator);
     expect([done.status, done.json().message]).toEqual([0, expect.stringMatching(/is kept as journal\/events-/)]);
     expect((await readFile(path.join(dir, done.json().aside.file))).equals(was)).toBe(true);
@@ -1471,8 +1478,14 @@ describe("vpr budget (avg-91o)", () => {
     expect([journals, budget.open.map((one: { reserveId: string }) => one.reserveId)]).toEqual([undefined, [reserveId]]);
     expect(vpr(["budget", EP, "release", reserveId, "--library", root, "--json"], operator).status).toBe(0);
     expect(parseJournal(await readFile(journal, "utf-8"), { strict: true }).map(({ type }) => type)).toEqual(["journal-set-aside", "spend-reserved", "spend-released"]);
-    for (const args of [["journal", EP], ["journal", "no-unit", "aside"], ["journal", EP, "aside", "twice"]]) expect(vpr([...args, "--library", root, "--json"], operator).json().error).toMatch(/^Usage/);
-    expect(vpr(["journal", `${EP}-none`, "aside", "--library", root, "--json"], operator).json()).toMatchObject({ code: "UNIT_NOT_FOUND" });
+  });
+
+  it("sets no journal aside that has room, of a unit that is not there, or asked another way", async () => {
+    const { root, operator } = await episodeWithOpenCall();
+    const ask = (...args: string[]) => vpr(["journal", ...args, "--library", root, "--json"], operator).json();
+    expect(ask(EP, "aside").code).toBe("JOURNAL_HAS_ROOM");
+    expect(ask(`${EP}-none`, "aside").code).toBe("UNIT_NOT_FOUND");
+    for (const args of [[EP], ["no-unit", "aside"], [EP, "aside", "twice"]]) expect(ask(...args).error).toMatch(/^Usage/);
   });
 });
 
