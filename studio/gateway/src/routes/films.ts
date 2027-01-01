@@ -14,7 +14,6 @@
 
 import { unitTitle } from "@studio/contracts/src/unit-title.mjs";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { Document, parseDocument, isMap, isScalar } from "yaml";
 import { CONTROL_KEYS, DEFAULT_FILM_PIPELINES, controlOf, defaultPipeline, whyNotOfLevel, type ControlKey } from "@studio/runtime";
@@ -40,6 +39,8 @@ import { refuse, refuseCarried } from "../errors/index.js";
 import { notMade, onceMade, unitStarts } from "../requests/making.js";
 import { registerFilmCutRoutes, renderInProgress, type RunningRenders } from "./cuts.js";
 import { sendError } from "./unit-refusals.js";
+import { readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
+import { whyNotRead } from "@studio/contracts/src/regular-file.mjs";
 
 interface FilmRouteOptions {
   root: string;
@@ -380,8 +381,11 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
         }
         let source = "";
         try {
-          source = readFileSync(file, "utf-8");
-        } catch { /* written new */ }
+          source = readHeldTextSync("pipeline", file);
+        } catch (error) {
+          // Nothing there: it is written new. What is there and cannot be read is not written over.
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") return { refused: [409, "unreadable", `${path.relative(root, file).split(path.sep).join("/")} cannot be read: ${whyNotRead(error)}. It is not written over: mend it, or take it away, first. Nothing was written`] };
+        }
         const before = mappingOf(source.trim() ? parseDocument(source).toJS() : {});
         const wanted = { ...before };
         for (const [key, value] of asked) {

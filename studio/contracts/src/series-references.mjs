@@ -9,13 +9,18 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 import { byKeyAlone, whoseDecision } from "./by-key.mjs";
 import { buildGateReview } from "./gate-review.mjs";
+import { readHeldSync, readHeldTextSync } from "./held-files.mjs";
 import { EPISODES_CONTAINER } from "./layout.mjs";
 import { canonicalJson } from "./receipt.mjs";
+import { whyNotRead } from "./regular-file.mjs";
 import { SERIES_TEMPLATE_FILES, validateEpisodeSpec, validateSeriesReference } from "./series-templates.mjs";
+
+/** What a reference has of its episode, and the kind of file each is (held-files.mjs). */
+const KINDS = { spec: "spec", timeline: "cut", render: "media", report: "record" };
 
 /** The stage id every reference approval and withdrawal carries. */
 export const REFERENCE_REVIEW_STAGE = "reference-review";
@@ -86,7 +91,12 @@ export function verifySeriesReference({ seriesDir, templateId, referenceId, key,
 
   // 1. The descriptor.
   if (descriptor === undefined && !existsSync(descriptorPath)) return verdict("invalid", [issue("missing-reference", at, `${at} does not exist`)]);
-  const descriptorBytes = descriptor === undefined ? readFileSync(descriptorPath) : Buffer.from(descriptor, "utf-8");
+  let descriptorBytes;
+  try {
+    descriptorBytes = descriptor === undefined ? readHeldSync("record", descriptorPath) : Buffer.from(descriptor, "utf-8");
+  } catch (error) {
+    return verdict("invalid", [issue("bad-reference", at, `${at} cannot be read: ${whyNotRead(error)}`)]);
+  }
   let reference;
   try {
     reference = JSON.parse(descriptorBytes.toString("utf-8"));
@@ -133,7 +143,7 @@ export function verifySeriesReference({ seriesDir, templateId, referenceId, key,
     const wat = `templates/${templateId}/references/${referenceId}.withdrawal.json`;
     let withdrawal;
     try {
-      withdrawal = JSON.parse(readFileSync(withdrawalPath, "utf-8"));
+      withdrawal = JSON.parse(readHeldTextSync("record", withdrawalPath));
     } catch {
       withdrawal = null;
     }
@@ -154,7 +164,7 @@ export function verifySeriesReference({ seriesDir, templateId, referenceId, key,
   if (!existsSync(episodeDir)) return verdict("invalid", [issue("missing-file", ep, `the source episode ${ep} is missing`)], reference);
   const root = realpathSync(episodeDir);
   const bytes = {};
-  for (const field of ["spec", "timeline", "render", "report"]) {
+  for (const field of Object.keys(KINDS)) {
     const { path, hash } = reference[field];
     const where = `${ep}/${path}`;
     const file = join(episodeDir, path);
@@ -163,7 +173,11 @@ export function verifySeriesReference({ seriesDir, templateId, referenceId, key,
     if (!real.startsWith(root + sep) || !statSync(real).isFile()) {
       return verdict("invalid", [issue("path-escape", where, `${where} is not a file inside the source episode`)], reference);
     }
-    bytes[field] = readFileSync(real);
+    try {
+      bytes[field] = readHeldSync(KINDS[field], real);
+    } catch (error) {
+      return verdict("invalid", [issue("path-escape", where, `${where} cannot be read: ${whyNotRead(error)}`)], reference);
+    }
     if (`sha256:${sha256(bytes[field])}` !== hash) {
       return verdict("invalid", [issue("hash-mismatch", where, `${where} is not the file the reference recorded`)], reference);
     }
@@ -176,8 +190,13 @@ export function verifySeriesReference({ seriesDir, templateId, referenceId, key,
   if (!names.every((name) => existsSync(join(releaseDir, name)))) {
     return verdict("invalid", [issue("missing-release", rel, `the pinned release ${rel} is not in the series`)], reference);
   }
-  const text = (name) => readFileSync(join(releaseDir, name), "utf-8");
-  const bundle = { manifest: text("series-template.json"), files: Object.fromEntries(Object.values(SERIES_TEMPLATE_FILES).map((n) => [n, text(n)])) };
+  const text = (name) => readHeldTextSync("template", join(releaseDir, name));
+  let bundle;
+  try {
+    bundle = { manifest: text("series-template.json"), files: Object.fromEntries(Object.values(SERIES_TEMPLATE_FILES).map((n) => [n, text(n)])) };
+  } catch (error) {
+    return verdict("invalid", [issue("missing-release", rel, `the pinned release ${rel} cannot be read: ${whyNotRead(error)}`)], reference);
+  }
   let spec;
   try {
     spec = JSON.parse(bytes.spec.toString("utf-8"));

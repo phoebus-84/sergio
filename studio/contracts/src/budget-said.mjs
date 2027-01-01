@@ -10,12 +10,11 @@
 
 import { NotRegularFile } from "./disk.mjs";
 import { canonicalJson } from "./receipt.mjs";
-import { FileTooLarge, readRegularFileSync } from "./regular-file.mjs";
+import { readHeldTextSync } from "./held-files.mjs";
+import { FileTooLarge } from "./regular-file.mjs";
 
-/** The longest settings.yaml that is read to judge a change: any is a few lines. */
-const SETTINGS_LONGEST = 1024 * 1024;
-/** The text of a settings.yaml, for who judges a change by it: of a regular file no longer than one is, or it throws (regular-file.mjs). */
-export const readSettingsSync = (file) => readRegularFileSync(file, { maxBytes: SETTINGS_LONGEST }).toString("utf-8");
+/** The text of a settings.yaml, for who judges a change by it: of a regular file no longer than one is, or it throws (held-files.mjs). */
+export const readSettingsSync = (file) => readHeldTextSync("settings", file);
 /** Whether what is at the place of a settings.yaml is there and is not one: no regular file, or longer than any. */
 export function isNoSettings(file) {
   try {

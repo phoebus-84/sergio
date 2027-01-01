@@ -18,7 +18,11 @@
 //                   when a unit is made (runtime workspace/init.ts, agent
 //                   workspace-authoring.ts, film authoring.ts). Its signed
 //                   gate reviews, take selections and retry grants are lines
-//                   of it.
+//                   of it. Its place is the engine's too, whether or not it is
+//                   there: nothing is made below its name. What stands there and
+//                   is no file is a person's to move aside or take away
+//                   (ADR-0139). The rest of a level's `journal/` is closed to the
+//                   agent, and not to a person (file-place.mjs).
 //   agent-session   `<unit>/journal/agent-session.jsonl` (AGENT_SESSION_PATH):
 //                   the gateway's record of the unit's session with the
 //                   agent (agent/session-record.ts, ADR-0064).
@@ -214,11 +218,11 @@ const names = (relative) => relative.split(/[\\/]/).filter(Boolean);
 const SNAPSHOT = names(REFERENCE_SNAPSHOT_DIR);
 
 // The two of a cut before the folder they are in, which is another record's.
-const FOLDERS = [["render-cache", names(CUT_PIECES_DIR)], ["cut-work", names(CUT_JOURNAL_DIR)], ["render-cache", names(EARLIER_PIECES_DIR)], ["turns", names(TURNS_DIR)], ["turns", ["journal", "turns"]], ["steps", names(STEPS_DIR)], ["media-copies", names(MEDIA_COPIES_DIR)], ["cut-history", names(CUT_HISTORY_DIR)], ["cut-work", names(CUT_LOCK_PATH)], ["cut-work", names(RENDER_LEASE_PATH)], ["cut-work", names(CUT_SCRATCH_DIR)], ["sections", names(SECTION_RECORDS_DIR)], ...RENDER_CACHE_DIRS.map((dir) => ["render-cache", names(dir)])];
+// The journal is among them: nothing is below its name either, whether or not it is there yet.
+const FOLDERS = [["journal", names(JOURNAL_RELATIVE_PATH)], ["render-cache", names(CUT_PIECES_DIR)], ["cut-work", names(CUT_JOURNAL_DIR)], ["render-cache", names(EARLIER_PIECES_DIR)], ["turns", names(TURNS_DIR)], ["turns", ["journal", "turns"]], ["steps", names(STEPS_DIR)], ["media-copies", names(MEDIA_COPIES_DIR)], ["cut-history", names(CUT_HISTORY_DIR)], ["cut-work", names(CUT_LOCK_PATH)], ["cut-work", names(RENDER_LEASE_PATH)], ["cut-work", names(CUT_SCRATCH_DIR)], ["sections", names(SECTION_RECORDS_DIR)], ...RENDER_CACHE_DIRS.map((dir) => ["render-cache", names(dir)])];
 
 /** Each record by its last names; `*` is any one name, `*.json` any name so ending. */
 const BY_TAIL = [
-  { record: "journal", tail: names(JOURNAL_RELATIVE_PATH) },
   { record: "agent-session", tail: names(AGENT_SESSION_PATH) },
   { record: "sheet-review", tail: names(SHEET_REVIEW_PATH) },
   { record: "reference", tail: ["templates", "*", "references", "*.json"] },

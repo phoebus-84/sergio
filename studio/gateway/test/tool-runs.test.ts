@@ -374,10 +374,10 @@ describe("what is kept", () => {
     const held = new Promise<void>((resolve) => { letGo = resolve; });
     let reached!: () => void;
     const writing = new Promise<void>((resolve) => { reached = resolve; });
-    const real = fsp.appendFile;
-    const open = fsp.open;
+    // A line is put in one go once its folder is there: what is asked just before it is held.
+    const { mkdir, open } = fsp;
     const isJournal = (at: unknown) => String(at).endsWith("events.jsonl");
-    fsp.appendFile = (async (at: string, ...rest: unknown[]) => { if (isJournal(at)) { reached(); await held; } return (real as any)(at, ...rest); }) as typeof fsp.appendFile;
+    fsp.mkdir = (async (at: string, ...rest: unknown[]) => { if (String(at).endsWith("journal")) { reached(); await held; } return (mkdir as any)(at, ...rest); }) as typeof fsp.mkdir;
     fsp.open = (async (at: string, flags: string, ...rest: unknown[]) => { if (isJournal(at) && /[aw+]/.test(String(flags))) { reached(); await held; } return (open as any)(at, flags, ...rest); }) as typeof fsp.open;
     syncBuiltinESMExports();
     try {
@@ -391,7 +391,7 @@ describe("what is kept", () => {
       expect(lineOf(body.id, ...EP)).toHaveLength(1);
     } finally {
       letGo();
-      Object.assign(fsp, { appendFile: real, open });
+      Object.assign(fsp, { mkdir, open });
       syncBuiltinESMExports();
     }
   });

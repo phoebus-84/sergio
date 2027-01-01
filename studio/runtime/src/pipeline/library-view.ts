@@ -8,10 +8,7 @@
 
 import { lstatSync, readdirSync, readlinkSync } from "node:fs";
 import * as path from "node:path";
-import { readRegularFileSync } from "@studio/contracts/src/regular-file.mjs";
-
-/** The longest pipeline.yaml, or manifest, that is read: any is a few pages. */
-const PIPELINE_LONGEST = 1024 * 1024;
+import { mostOf, readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 /** A change: files that would hold a text, or be gone (null), or hold what is not known (undefined), each at its real place; and an entry taken away, or moved to `put`. */
 export interface LibraryChange {
@@ -114,9 +111,9 @@ export class LibraryView {
     if (kind === null) return linked ? "unread" : "absent";
     if (kind !== "file") return "unread";
     const written = this.writes.get(this.key(real));
-    if (written) return typeof written.content === "string" && Buffer.byteLength(written.content) <= PIPELINE_LONGEST ? { text: written.content } : "unread";
+    if (written) return typeof written.content === "string" && Buffer.byteLength(written.content) <= mostOf("pipeline") ? { text: written.content } : "unread";
     try {
-      return { text: readRegularFileSync(this.origin(real)!, { maxBytes: PIPELINE_LONGEST }).toString("utf-8") };
+      return { text: readHeldTextSync("pipeline", this.origin(real)!) };
     } catch {
       return "unread";
     }

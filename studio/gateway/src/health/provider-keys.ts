@@ -24,10 +24,10 @@
 
 import { createHash } from "node:crypto";
 import type { FastifyInstance } from "fastify";
-import { readFileSync } from "node:fs";
 import { CHECKABLE_PROVIDERS, ENV_FILE_KEY_NAMES, PROVIDER_KEYS, besideEnvironment, parseEnvFile } from "@studio/contracts/src/provider-keys.mjs";
 import type { ProviderKeyCheck, ProviderKeys } from "@studio/contracts/bindings/ts/gateway-info.ts";
 import { ErrorCode, GatewayError } from "../errors/index.js";
+import { readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 /** How long a provider's answer about a key is kept: ten minutes. */
 export const KEY_CHECK_KEPT_MS = 10 * 60 * 1000;
@@ -65,7 +65,7 @@ function agentKeys(env: NodeJS.ProcessEnv, envFile: string | null): Map<string, 
   let fromFile = new Map<string, string>();
   if (envFile) {
     try {
-      fromFile = besideEnvironment(env, parseEnvFile(readFileSync(envFile, "utf-8"), ENV_FILE_KEY_NAMES));
+      fromFile = besideEnvironment(env, parseEnvFile(readHeldTextSync("record", envFile), ENV_FILE_KEY_NAMES));
     } catch {
       // No file, or one that cannot be read: the agent reads none either.
     }

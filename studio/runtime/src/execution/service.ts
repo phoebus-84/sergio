@@ -14,21 +14,22 @@
 // implementation with a different vocabulary and must not be used here.
 // ---------------------------------------------------------------------------
 
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import * as path from "node:path";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
-import { parseJournal, JOURNAL_RELATIVE_PATH, appendJournalEvent } from "@studio/contracts/src/journal.mjs";
-import type { JournalEvent } from "@studio/contracts/src/journal.mjs";
+import { parseJournal, JOURNAL_RELATIVE_PATH, LEDGER_BUSY, MOST_LINE, appendJournalEvent, journalFull, textTooLong } from "@studio/contracts/src/journal.mjs";
+import type { JournalEvent, JournalNotAdded } from "@studio/contracts/src/journal.mjs";
 import { deriveExecutionState, leaseState } from "@studio/contracts/src/execution-state.mjs";
 import type { StageAttempt, StageInstance } from "@studio/contracts/src/execution-state.mjs";
+import { appendDecision } from "@studio/contracts/src/budget.mjs";
 import { buildGateReview, deriveGateState, governingReview, hashArtifacts, reviewOfTake, REVIEW_EVENT_FOR, REVIEW_OF_PATTERN } from "@studio/contracts/src/gate-review.mjs";
 import { peopleOf, type People } from "@studio/contracts/src/people.mjs";
-import { signReceipt, planHashOf } from "@studio/contracts/src/receipt.mjs";
+import { canonicalJson, signReceipt, planHashOf } from "@studio/contracts/src/receipt.mjs";
 import { UNDECIDED, deriveTakes, buildTakeSelection } from "@studio/contracts/src/takes.mjs";
 import { realPlaceWithin } from "@studio/contracts/src/path-guard.mjs";
 import type { ArtifactHash, GateReview } from "@studio/contracts/src/gate-review.mjs";
 import { expandOutputs, preserveCandidate, verifyCandidate, materialize, removeDisplaced, notAStages, leftAsTheyWere, pathsOf, driftOf, quickDriftOf, currentFilesOf, whoseInPlace, whyNotInPlace, whyNot, keepEdits, saidKept, revisionIn, type KeptEdit, type Left, type Replacing, type Stuck } from "./takes.js";
-import { resolvePipeline } from "../pipeline/resolver.js";
+import { PipelineUntold, resolvePipeline } from "../pipeline/resolver.js";
 import { createDefaultLoader } from "../pipeline/fs-loader.js";
 import type { ResolvedPipeline, ResolvedStage } from "../pipeline/types.js";
 import { addPin, describePins, pinStaleness, removePin, renewPin, verifyPins } from "./pins.js";
@@ -46,7 +47,7 @@ import { decisionTime, isSpecSentBack, journalLines, personsRejection } from "@s
 import { attemptDecided, SPEC_STAGE, specHold, specUnderReview, type SpecHold } from "./spec-hold.js";
 import { stalenessOf } from "./staleness-report.js";
 import { wasEverRejected } from "./unasked-review.js";
-import { pipelineSurelyOf } from "../pipeline/declared.js";
+import { pipelineSurelyOf, unreadDeclaration } from "../pipeline/declared.js";
 // Loaded, it says the judge that what a stage writes for the agent is asked by (ADR-0136).
 import "../pipeline/who-decides.js";
 import { planRerun } from "../rerun/index.js";
@@ -58,8 +59,15 @@ import type {
   OutcomeStatus, SelectInput, EpisodeTakes, StageTakesReport, StageReasonCode, BudgetRefusal, ClaimKind, ClaimOptions,
   StageAcceptance, StageEvidenceVerdict, StageReviewReport,
 } from "./types.js";
+import { readHeldText } from "@studio/contracts/src/held-files.mjs";
+import { whyNotRead } from "@studio/contracts/src/regular-file.mjs";
 
 /** A pipeline as resolved, with what of its folders is there and could not be read as a manifest. */
+/** What a decision says, as one text: all but when it was signed. Null for one that names nothing it was shown. */
+const saidOf = (decision: object): string | null => {
+  const { at: _at, signature: _signature, ...said } = decision as Record<string, unknown>;
+  return typeof said.reviewOf === "string" ? canonicalJson(said) : null;
+};
 type Resolved = ResolvedPipeline & { unread: readonly string[] };
 
 /** Why a stage may not run: the sentence, and its code (#218). */
@@ -541,6 +549,9 @@ export class ExecutionService {
 
   /** Resolve the pipeline, failing rather than guessing when it cannot be read. */
   protected async resolve(pipeline: string, ref: EpisodeRef): Promise<Result<Resolved, ExecutionError>> {
+    // What says which pipeline the unit runs and cannot be read is never taken for a file that is not there: nothing is judged or run by another (ADR-0139).
+    const unread = this.options.isPipelineNamed ? null : unreadDeclaration(path.resolve(this.options.libraryRoot), ref);
+    if (unread) return err({ code: "PIPELINE_UNRESOLVED", message: unread.message });
     try {
       // A loader per call, reading only the folders where pipelines live for
       // this unit (#253): nothing is kept, so a pipeline edited in the
@@ -556,6 +567,7 @@ export class ExecutionService {
       }
       return ok({ ...resolved, unread: loader.unread });
     } catch (e) {
+      if (e instanceof PipelineUntold) return err({ code: "PIPELINE_UNRESOLVED", message: e.message });
       return err({
         code: "PIPELINE_UNRESOLVED",
         message: `Pipeline "${pipeline}" could not be resolved: ${e instanceof Error ? e.message : String(e)}`,
@@ -574,7 +586,7 @@ export class ExecutionService {
     const file = path.join(episodeDir, JOURNAL_RELATIVE_PATH);
     let contents: string;
     try {
-      contents = await readFile(file, "utf-8");
+      contents = await readHeldText("journal", file);
     } catch (e) {
       // Absent is a new episode. Anything else — a permissions error, an
       // unreadable mount, a directory sitting where the file should be — is
@@ -587,7 +599,7 @@ export class ExecutionService {
       }
       return err({
         code: "JOURNAL_UNREADABLE",
-        message: `Journal for this episode could not be read: ${e instanceof Error ? e.message : String(e)}`,
+        message: `Journal for this episode could not be read: ${whyNotRead(e)}`,
       });
     }
     try {
@@ -1441,6 +1453,10 @@ export class ExecutionService {
       });
     }
 
+    // A journal that takes no more lines could not say that the stage is held.
+    const full = await journalFull(episodeDir);
+    if (full) return blocked(`"${stageId}" was not started: ${full}`);
+
     // ── Lease ─────────────────────────────────────────────────────────────
     let leaseId: string;
     try {
@@ -1511,6 +1527,7 @@ export class ExecutionService {
     let attemptNumber: number;
     let expiresAt: string;
     let leased: JournalEvent | null;
+    let isBusy = false;
     try {
       attemptNumber = instance.attempts.length;
       expiresAt = new Date(this.now().getTime() + ttlMs).toISOString();
@@ -1529,7 +1546,7 @@ export class ExecutionService {
           // answered with this lease, and the agent may close it.
           ...(opts.forAgent ? { forAgent: true as const } : {}),
         },
-      });
+      }, { told: (why) => { isBusy = why === "busy"; } });
     } catch (e) {
       await sm.releaseAll();
       throw e;
@@ -1540,6 +1557,7 @@ export class ExecutionService {
       // and dropping the lockfile is what keeps the two agreeing. Every append
       // after this one has a lease event in the log behind it.
       await sm.releaseAll();
+      if (isBusy) return blocked(`"${stageId}" was not started: ${LEDGER_BUSY}`, "stage-held");
       return blocked(`"${stageId}" could not be leased: the journal write for its lease did not land`);
     }
 
@@ -1591,6 +1609,8 @@ export class ExecutionService {
     if (input.principal !== "operator" || !this.options.operatorKey) {
       return blocked("only an authenticated operator can grant another attempt; no retry was granted");
     }
+    const long = textTooLong("note", input.note);
+    if (long) return blocked(long);
     if (!input.note?.trim() || !Number.isInteger(input.afterAttempt) || input.afterAttempt < 1) {
       return blocked("a reason and the positive attempt number just inspected are required");
     }
@@ -1680,6 +1700,8 @@ export class ExecutionService {
     input: CompleteInput,
   ): Promise<Result<StageOutcome, ExecutionError>> {
     const startedAt = Date.now();
+    const long = textTooLong("reason", input.reason) ?? textTooLong("error", input.error);
+    if (long) return err({ code: "INPUT_INVALID", message: long });
 
     // A claim is given back by its holder only (#237): a release that names
     // no lease would free whatever claim is open, another holder's included.
@@ -1754,13 +1776,21 @@ export class ExecutionService {
      * machine anyway. Letting the lease lapse on its own is what the journal
      * already describes.
      */
-    const unrecorded = (what: string): Result<StageOutcome, ExecutionError> => ok({
+    // But one that only waited for the unit's ledger is asked again: nothing was
+    // recorded, and the claim is open as it was.
+    let isBusy = false;
+    const told = (why: JournalNotAdded): void => { isBusy = why === "busy"; };
+    const unrecorded = async (what: string): Promise<Result<StageOutcome, ExecutionError>> => isBusy ? ok({
+      stageId, status: "blocked", reasonCode: "stage-held",
+      reason: `nothing was recorded of "${stageId}", and its claim is still open: ${LEDGER_BUSY}`,
+      outputs: [], attemptNumber: open?.number ?? 0, leaseId: open?.leaseId, durationMs: Date.now() - startedAt,
+    }) : ok({
       stageId,
       status: "failed",
       reason:
         `"${stageId}" ${what}, but the journal write recording that did not land; ` +
         `nothing outside this process knows it happened, so the stage will re-run ` +
-        `once its lease lapses`,
+        `once its lease lapses${await journalFull(episodeDir).then((full) => (full ? `: ${full}` : ""))}`,
       outputs: [],
       attemptNumber: open?.number ?? 0,
       leaseId: open?.leaseId,
@@ -1902,7 +1932,7 @@ export class ExecutionService {
       const written = await appendJournalEvent(episodeDir, {
         type: "stage-released", actor: "runtime", episode: ref,
         data: { stageId, leaseId, attemptNumber, ...(reason ? { reason } : {}) },
-      });
+      }, { told });
       if (!written) return unrecorded("was given back");
       await sm.releaseAll();
       return ok({
@@ -1915,7 +1945,7 @@ export class ExecutionService {
     if (input.failed) {
       const message = input.error ?? "the performer reported failure without saying why";
       if (!held()) return lapsed(open);
-      const recorded = await this.recordFailure(episodeDir, ref, sm, instance, stageId, leaseId, attemptNumber, message);
+      const recorded = await this.recordFailure(episodeDir, ref, sm, instance, stageId, leaseId, attemptNumber, message, told);
       if (!recorded) return unrecorded(`failed ("${message}")`);
       return ok({
         stageId, status: "failed", reason: message, outputs: [],
@@ -1938,7 +1968,7 @@ export class ExecutionService {
       const reason = `"${stageId}" cannot be completed: ${what} after "${stageId}" was claimed, so this work may rest on ` +
         `inputs that are no longer the ones it read; take "${stageId}" again`;
       if (!held()) return lapsed(open);
-      const recorded = await this.recordFailure(episodeDir, ref, sm, instance, stageId, leaseId, attemptNumber, reason);
+      const recorded = await this.recordFailure(episodeDir, ref, sm, instance, stageId, leaseId, attemptNumber, reason, told);
       if (!recorded) return unrecorded(`failed ("${reason}")`);
       return ok({
         stageId, status: "failed", reason, reasonCode: "stale-upstream", outputs: [],
@@ -1951,7 +1981,7 @@ export class ExecutionService {
     if (typeof valid === "string") {
       const invalid = valid;
       if (!held()) return lapsed(open);
-      const recorded = await this.recordFailure(episodeDir, ref, sm, instance, stageId, leaseId, attemptNumber, invalid);
+      const recorded = await this.recordFailure(episodeDir, ref, sm, instance, stageId, leaseId, attemptNumber, invalid, told);
       if (!recorded) return unrecorded(`failed ("${invalid}")`);
       return ok({
         stageId, status: "failed", reason: invalid, outputs: [],
@@ -1971,7 +2001,7 @@ export class ExecutionService {
     } catch (e) {
       const reason = `the outputs could not be kept as a candidate: ${e instanceof Error ? e.message : String(e)}`;
       if (!held()) return lapsed(open);
-      const recorded = await this.recordFailure(episodeDir, ref, sm, instance, stageId, leaseId, attemptNumber, reason);
+      const recorded = await this.recordFailure(episodeDir, ref, sm, instance, stageId, leaseId, attemptNumber, reason, told);
       if (!recorded) return unrecorded(`failed ("${reason}")`);
       return ok({
         stageId, status: "failed", reason, outputs: [],
@@ -2001,10 +2031,17 @@ export class ExecutionService {
     // dies in between, the record says what happened and the lease expires on
     // its own; releasing first would leave a completed stage looking unstarted.
     if (!held()) return lapsed(open);
+    // Each file is named in the line, and in that of the review asked for it: so many that a line could not hold them are not recorded.
+    if (Buffer.byteLength(JSON.stringify([relative, digests])) > MOST_LINE * 0.75) {
+      return ok({
+        stageId, status: "blocked", outputs: [], attemptNumber, leaseId, durationMs: Date.now() - startedAt,
+        reason: `"${stageId}" names ${digests.length} files, more than a line of a journal holds: put them together in fewer. Nothing was recorded, and the claim is still open`,
+      });
+    }
     const completed = await appendJournalEvent(episodeDir, {
       type: "stage-completed", actor: "runtime", episode: ref,
       data: { stageId, leaseId, attemptNumber, outputs: relative, digests, ...(lockedTake || undecided ? { selected: false } : {}), ...(left.length > 0 ? { left: pathsOf(left) } : {}) },
-    });
+    }, { told });
     // The `stage-leased` append is checked and rolled back; this one is
     // checked and surfaced. Both are dropped writes; only the first can be
     // undone. Saying `completed` off a write that did not land is exactly
@@ -2186,6 +2223,8 @@ export class ExecutionService {
           `the status or the takes' listing gives for "${stageId}". Nothing was recorded`,
       });
     }
+    const long = textTooLong("note", input.note);
+    if (long) return err({ code: "INPUT_INVALID", message: long });
     // A note of nothing but spaces says nothing: a rejection with one has none.
     const note = input.note?.trim() || undefined;
     const episodeDir = this.episodeDir(ref);
@@ -2295,7 +2334,10 @@ export class ExecutionService {
     const lock = this.lock(episodeDir);
     const lease = await lock.acquire(`stage:${stageId}`, REVIEW_LOCK_TTL_MS);
     if (!lease.ok) return blocked(`"${stageId}" is held by a run; try again when it finishes`, "stage-held");
-    let written;
+    let written: JournalEvent | null;
+    let isBusy = false;
+    const told = (why: JournalNotAdded): void => { isBusy = why === "busy"; };
+    let again = false;
     let signed: ArtifactHash[] = [];
     let instance: Pick<StageInstance, "attempts" | "outputArtifacts">;
     try {
@@ -2390,13 +2432,20 @@ export class ExecutionService {
       }
       if (decision !== "requested" && origin === "human") record = signReceipt(record, this.options.operatorKey!);
 
-      written = await appendJournalEvent(episodeDir, {
-        type: REVIEW_EVENT_FOR[decision], actor: "runtime", episode: ref, data: { ...record },
-      });
+      // The same said again, as it stands: it is recorded already, and one line says it.
+      const stands = decision !== "requested" && origin === "human" ? governingReview(fresh.events, stageId, { people: this.people(ref), episode: episodeSlug(ref) }).event : null;
+      again = stands !== null && this.people(ref).standingOf(stands.data).permits === true && saidOf(record) !== null && saidOf(stands.data as object) === saidOf(record);
+      const line = { type: REVIEW_EVENT_FOR[decision], actor: "runtime" as const, episode: ref, data: { ...record } };
+      if (again) written = stands as JournalEvent;
+      else written = decision !== "requested" && origin === "human" ? await appendDecision(episodeDir, line, { told }) : await appendJournalEvent(episodeDir, line, { told });
     } finally {
       await lock.release(lease.value);
     }
-    if (!written) return blocked(`the ${decision} decision for "${stageId}" could not be written to the journal`);
+    if (!written) {
+      if (isBusy) return blocked(`the ${decision} decision for "${stageId}" was not recorded: ${LEDGER_BUSY}`, "stage-held");
+      const full = await journalFull(episodeDir);
+      return blocked(`the ${decision} decision for "${stageId}" could not be written to the journal${full ? `: ${full}` : ""}`);
+    }
 
     // What a person's approval proves of the models that made the files
     // (ADR-0102): here alone, so whoever asks for the approval makes the same.
@@ -2411,7 +2460,7 @@ export class ExecutionService {
     // A request (`decision === "requested"`) is never signed and never
     // changes what a dependent accepted, so it triggers nothing here.
     // Nor on a stage of files: what its change makes stale is read from them.
-    if (decision !== "requested" && !ownFiles && !bySpec && resolved.ok) {
+    if (!again && decision !== "requested" && !ownFiles && !bySpec && resolved.ok) {
       await this.markStale(episodeDir, ref, resolved.value, stageId);
     }
 
@@ -2764,6 +2813,9 @@ export class ExecutionService {
     if (outcome.status !== "claimed" || !stage || !ctx) return ok(outcome);
 
     const stageId = stage.definition.id;
+    // What ran here cannot be sent again as a claim's holder would: a run whose end waited for the ledger in vain runs again.
+    const ended = (value: StageOutcome): StageOutcome => value.reasonCode !== "stage-held" ? value
+      : { ...value, status: "failed", reasonCode: undefined, reason: `"${stageId}" ran, and nothing of its end was recorded: another writer holds the unit's ledger for a moment. It will re-run once its lease lapses` };
     // Non-null rather than a destructure: `claimed` carries this on every
     // `claimed` outcome, but the type cannot say so.
     const leaseId = outcome.leaseId!;
@@ -2782,11 +2834,12 @@ export class ExecutionService {
         leaseId, failed: true, error: message, ...(opts.principal ? { principal: opts.principal } : {}),
       });
       if (!failed.ok) return failed;
-      const reason = failed.value.reason === message
+      const value = ended(failed.value);
+      const reason = value.reason === message
         ? message
-        : `${failed.value.reason} (it then threw: ${message})`;
+        : `${value.reason} (it then threw: ${message})`;
       // A stage that builds, whatever its name, refuses a spec a person sent back as it starts (ADR-0107): by the code a claim has.
-      return ok({ ...failed.value, reason, ...(isSpecSentBack(e) ? { reasonCode: e.code } : (e as { code?: unknown } | null)?.code === "no-browser" ? { reasonCode: "no-browser" as const } : {}), durationMs: Date.now() - startedAt });
+      return ok({ ...value, reason, ...(isSpecSentBack(e) ? { reasonCode: e.code } : (e as { code?: unknown } | null)?.code === "no-browser" ? { reasonCode: "no-browser" as const } : {}), durationMs: Date.now() - startedAt });
     }
 
     // The claimer closes its own claim: an operator's run of an attended
@@ -2794,7 +2847,7 @@ export class ExecutionService {
     const done = await this.complete(ref, pipeline, stageId, {
       outputs, leaseId, ...(opts.principal ? { principal: opts.principal } : {}),
     });
-    return done.ok ? ok({ ...done.value, durationMs: Date.now() - startedAt }) : done;
+    return done.ok ? ok({ ...ended(done.value), durationMs: Date.now() - startedAt }) : done;
   }
 
   /**
@@ -2817,12 +2870,12 @@ export class ExecutionService {
   private async recordFailure(
     episodeDir: string, ref: EpisodeRef, sm: StageStateMachine,
     instance: EngineStageInstance, stageId: string, leaseId: string,
-    attemptNumber: number, error: string,
+    attemptNumber: number, error: string, told?: (why: JournalNotAdded) => void,
   ): Promise<boolean> {
     const recorded = await appendJournalEvent(episodeDir, {
       type: "stage-failed", actor: "runtime", episode: ref,
       data: { stageId, leaseId, attemptNumber, error, retryable: true },
-    });
+    }, { told });
     if (!recorded) return false;
     await sm.fail(instance, error, true);
     return true;

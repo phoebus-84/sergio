@@ -16,6 +16,7 @@ import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
 import { deleteFile, moveFile, writeFiles } from "@studio/contracts/src/file-history.mjs";
 import { putCopy, putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
+import { mostOf } from "@studio/contracts/src/held-files.mjs";
 import { validateLevelFiles } from "@studio/contracts/src/level-files.mjs";
 import { registerErrorHandler } from "../src/errors/middleware.js";
 import { registerPersonWrites } from "../src/journal/person-writes.js";
@@ -235,6 +236,7 @@ describe.each(LEVELS)("the file that the settings of %s set aside are read from"
       t.no(await t.ask("agent", "DELETE", `${project}/files?path=kept/all.yaml`), "deleted");
       t.no(await t.move("agent", project, "kept/all.yaml", "notes/old.yaml"), "moved");
       t.no(await t.move("agent", project, "kept", "was"), "with its folder");
+      t.no(await write(t, "agent", `${SAYS}# ${"x".repeat(mostOf("settings"))}\n`), "longer than settings are read");
       t.ok(await write(t, "agent", `${SAYS}notes: mine\n`), "the rest of it is the agent's");
       t.ok(await write(t, "operator", SAYS.replace("9", "8")), "a person's");
       t.no(await t.ask("agent", "POST", `${project}/revisions/restore`, { path: "kept/all.yaml", id: (await revisions()).at(-1)!.id }), "an earlier one");
@@ -313,7 +315,7 @@ describe.each(LEVELS)("the file that the settings of %s set aside are read from"
       expect(await told(SAYS)).toEqual([{ ...at, mode: "guarded", budget: { limitMicros: 9, currency: "USD" }, sheet: "review", problem: null }]);
       expect(await told("notes: mine\n")).toEqual([{ ...at, mode: null, budget: null, sheet: null, problem: null }]);
       expect(await told("budget: lots\n")).toEqual([{ ...at, mode: null, budget: null, sheet: null, problem: expect.stringMatching(/budget/) }]);
-      expect(await told("a: [\n")).toEqual([{ ...at, mode: "guarded", budget: null, sheet: "review", problem: expect.stringMatching(/cannot be read/) }]);
+      for (const text of ["a: [\n", `${SAYS}# ${"x".repeat(mostOf("settings"))}\n`]) expect(await told(text)).toEqual([{ ...at, mode: "guarded", budget: null, sheet: "review", problem: expect.stringMatching(/cannot be read/) }]);
       rmSync(t.at(`${project}/kept/all.yaml`));
       expect(((await t.move("operator", project, aside, `${outer}/s`)).json() as { linkedSettings: unknown }).linkedSettings).toEqual([{ ...at, mode: null, budget: null, sheet: null, problem: expect.stringMatching(/nothing/) }]);
     }

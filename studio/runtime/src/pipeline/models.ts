@@ -20,7 +20,7 @@
 // agent's tools read it at each call (`@studio/runtime/models`).
 // ---------------------------------------------------------------------------
 
-import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { load as loadYaml } from "js-yaml";
 import { channelPath, episodePath, seriesPath, SELF } from "@studio/contracts/src/layout.mjs";
@@ -33,6 +33,7 @@ import { libraryPipelineFolders, pipelineIn } from "./fs-loader.js";
 import { mergeStages } from "./resolver.js";
 import type { PipelineDefinition } from "./types.js";
 import { lineOf, whyNotYaml } from "./yaml-text.js";
+import { mostOf, readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 /** The unit a model is asked for: what is not given is the level above it. */
 export interface ModelUnit { channel: string; series?: string; episode?: string }
@@ -42,9 +43,7 @@ type Declared = ReturnType<typeof modelsIn> & { lines?: (role: string) => number
 
 const PIPELINE_FILE = "pipeline.yaml";
 
-/** More than any such file holds: past it, it is none, and reading it would stop who asks. */
-const MOST_BYTES = 4 * 1024 * 1024;
-const TOO_LARGE = "it is larger than 4 MiB";
+const TOO_LARGE = `it is larger than ${mostOf("pipeline") / 2 ** 20} MiB`;
 
 /** Why a file or a folder cannot be read, in the studio's words: the system's name its place on the machine, which no answer may. */
 export function whyUnread(e: unknown): string {
@@ -53,7 +52,7 @@ export function whyUnread(e: unknown): string {
     case "ELOOP": return "it is a link that leads back to itself";
     case "EISDIR": return "it is a folder";
     case "EACCES": case "EPERM": return "the studio has no permission to read it";
-    case "ERR_FS_FILE_TOO_LARGE": case "ERR_STRING_TOO_LONG": return TOO_LARGE;
+    case "FILE_TOO_LARGE": case "ERR_FS_FILE_TOO_LARGE": case "ERR_STRING_TOO_LONG": return TOO_LARGE;
     default: return "the machine could not read it";
   }
 }
@@ -63,10 +62,9 @@ const isMissing = (e: unknown): boolean => ["ENOENT", "ENOTDIR"].includes((e as 
 function textAt(absolute: string, file: string): string | null | { problem: string } {
   const cannot = (why: string) => ({ problem: `${file} is there and cannot be read: ${why}` });
   try {
-    const there = statSync(absolute);
-    if (!there.isFile()) return cannot(there.isDirectory() ? "it is a folder" : "it is not a file");
-    return there.size > MOST_BYTES ? cannot(TOO_LARGE) : readFileSync(absolute, "utf-8");
+    return readHeldTextSync("pipeline", absolute);
   } catch (e) {
+    if ((e as { code?: string }).code === "NOT_A_REGULAR_FILE") return cannot(statSync(absolute, { throwIfNoEntry: false })?.isDirectory() ? "it is a folder" : "it is not a file");
     try {
       lstatSync(absolute);
     } catch (none) {

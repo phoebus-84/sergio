@@ -25,6 +25,14 @@ export class PipelineResolutionError extends Error {
   }
 }
 
+/** A manifest that may be the pipeline's, or that of one it extends, is there and cannot be read: what it asks is not known, and none is run in its place. */
+export class PipelineUntold extends PipelineResolutionError {
+  constructor(message: string) {
+    super(message, []);
+    this.name = "PipelineUntold";
+  }
+}
+
 /** Options for pipeline resolution. */
 export interface ResolveOptions {
   /** Maximum inheritance depth (safety limit). */
@@ -61,6 +69,8 @@ export async function resolvePipeline(
   version?: string,
   options: ResolveOptions = {},
 ): Promise<ResolvedPipeline> {
+  const untold = await loader.untold?.(name);
+  if (untold) throw new PipelineUntold(untold);
   // Its own and those it extends, one at a time: what they come to is told at once.
   const found = new Map<string, PipelineDefinition | null>();
   let next: { name: string; version?: string | undefined } | undefined = { name, version };

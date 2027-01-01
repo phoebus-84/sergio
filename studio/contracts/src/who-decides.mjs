@@ -17,6 +17,7 @@ import { lstatSync, readdirSync, readlinkSync } from "node:fs";
 import * as path from "node:path";
 import { declaresNothing, readsSettings, settingsNow, textHeld } from "./budget-said.mjs";
 import { guardedName } from "./engine-records.mjs";
+import { mostOf } from "./held-files.mjs";
 import { CONTAINERS } from "./layout.mjs";
 import { settingsChange } from "./settings-said.mjs";
 import { sheetApprovalOfFiles } from "./sheet-reviews.mjs";
@@ -46,6 +47,40 @@ export const isReadForIt = (file) => {
   const names = file.split(path.sep);
   return names.some((name, i) => /\.ya?ml$/i.test(guardedName(name)) && saysWhoDecides(names.slice(0, i + 1).join(path.sep)));
 };
+
+/** What a file is read as, of what says who decides: a level's settings, or, by its name or in a folder of manifests whatever its name, a pipeline's; null for no such. */
+const readAs = (file) => {
+  if (!isReadForIt(file)) return null;
+  const names = file.split(path.sep).map(guardedName);
+  return names.at(-1) === SETTINGS && !names.includes(MANIFESTS) ? "settings" : "pipeline";
+};
+/**
+ * Why a text of `bytes` bytes is not put at `file`, a path of the library,
+ * whoever asks: it would be a pipeline's file, or a level's settings, longer
+ * than the engine reads one, and what it says of who decides would not be known.
+ * Null for any other.
+ */
+export function neverRead(file, bytes) {
+  const kind = readAs(file);
+  if (kind === null) return null;
+  const [what, says] = kind === "settings" ? ["settings", "says"] : ["a pipeline", "asks"];
+  return bytes > mostOf(kind) ? `${file.split(path.sep).join("/")} would be ${what} the engine cannot read, and what it ${says} would not be known: it would be ${bytes} bytes, over the ${mostOf(kind)} that one is read to. Nothing was changed` : null;
+}
+
+/** The same of what is at `from`, a file or a folder with all it holds, that would be at `to`: of what is read so only there, and was not at `was`. */
+export function neverReadMoved(from, was, to) {
+  const stat = lstatSync(from, { throwIfNoEntry: false });
+  if (stat?.isFile()) return readAs(was) === readAs(to) ? null : neverRead(to, stat.size);
+  if (!stat?.isDirectory()) return null;
+  for (const entry of readdirSync(from, { withFileTypes: true })) {
+    const { name } = entry;
+    // Of the files, those alone that would be read there are looked at.
+    if (!entry.isDirectory() && !isReadForIt(path.join(to, name))) continue;
+    const why = neverReadMoved(path.join(from, name), path.join(was, name), path.join(to, name));
+    if (why !== null) return why;
+  }
+  return null;
+}
 
 /** Whether what a file written at `real` would hold is to be known: by its name, or as a link has it read as a level's settings. */
 export const isReadAt = (look, real) => isReadForIt(real) || isLinkedSettings(look, real) || asideSettings(look).some(({ way }) => look.disk.key(way.real) === look.disk.key(real));
@@ -157,7 +192,9 @@ function asideChange(look, named, { writes, op }) {
     const where = path.relative(look.root, folder).split(path.sep).join("/");
     const change = (now) => {
       const own = [path.join(look.root, path.relative(look.root, folder).split(path.sep)[0], SETTINGS)];
-      const why = settingsChange(named, settingsNow(real), now, { above: own.map(settingsNow) });
+      // One longer than is read would say nothing that can be told.
+      const said = typeof now === "string" && Buffer.byteLength(now) > mostOf("settings") ? ": unreadable: [" : now;
+      const why = settingsChange(named, settingsNow(real), said, { above: own.map(settingsNow) });
       return why === null ? null : `${why}. The settings of ${where}, set aside, are read from there (ADR-0140)`;
     };
     for (const one of writes) {

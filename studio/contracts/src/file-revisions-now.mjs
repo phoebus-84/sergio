@@ -8,20 +8,22 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { closeSync, constants, copyFileSync, openSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import * as path from "node:path";
 import { makeEngineFolderSync } from "./engine-folder-now.mjs";
 import { REVISIONS_DIR } from "./engine-records.mjs";
 import { makeId } from "./file-revisions.mjs";
+import { copyRegularFileSync, openRegularFileSync } from "./regular-file.mjs";
 import { temporaryFor } from "./write-temporary.mjs";
 
 /** `revisionOfFile`, at once, of a file of the engine's own making. */
 function hashOf(file) {
   const hash = createHash("sha256");
-  const fd = openSync(file, "r");
+  const fd = openRegularFileSync(file);
   try {
     const buffer = Buffer.alloc(1 << 20);
-    for (let read = readSync(fd, buffer); read > 0; read = readSync(fd, buffer)) hash.update(buffer.subarray(0, read));
+    // As long as it was when it was opened, and no more.
+    for (let left = fstatSync(fd).size, read; left > 0 && (read = readSync(fd, buffer, 0, Math.min(buffer.length, left), null)) > 0; left -= read) hash.update(buffer.subarray(0, read));
   } finally {
     closeSync(fd);
   }
@@ -34,7 +36,7 @@ export function recordRevisionNow(levelDir, key, file, reason = "edit") {
   const store = makeEngineFolderSync(levelDir, REVISIONS_DIR, ...key.split("/"));
   const copy = temporaryFor(path.join(store, "keeping"));
   try {
-    copyFileSync(file, copy, constants.COPYFILE_FICLONE);
+    copyRegularFileSync(file, copy, constants.COPYFILE_FICLONE);
     const revision = hashOf(copy);
     const id = makeId(stat.mtime, revision);
     const meta = { id, createdAt: stat.mtime.toISOString(), size: statSync(copy).size, revision, contentAvailable: true, reason };

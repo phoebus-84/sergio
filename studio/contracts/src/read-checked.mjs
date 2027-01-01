@@ -7,9 +7,9 @@
 // @studio/episode.
 // ---------------------------------------------------------------------------
 
-import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { NotRegularFile } from "./disk.mjs";
-import { FileTooLarge } from "./regular-file.mjs";
+import { FileTooLarge, bytesOfSync } from "./regular-file.mjs";
 import { open, readlink, stat } from "node:fs/promises";
 import { PATH_LINK_ESCAPE, isWithin, realPlaceWithin } from "./path-guard.mjs";
 import { PathRefused } from "./write-place.mjs";
@@ -79,8 +79,7 @@ export async function readCheckedFile(root, resolved, options = {}) {
         throw refuse("was not, when opened, the file checked inside its unit: a symbolic link on its way changed");
       }
     }
-    if (options.maxBytes === undefined) return await handle.readFile();
-    if (opened.size > BigInt(options.maxBytes)) throw new Error(`Path "${resolved}" is ${opened.size} bytes, over the ${options.maxBytes} that are read`);
+    if (options.maxBytes !== undefined && opened.size > BigInt(options.maxBytes)) throw new Error(`Path "${resolved}" is ${opened.size} bytes, over the ${options.maxBytes} that are read`);
     // As long as it was when it was opened: one written to meanwhile does not hold the reader.
     const bytes = Buffer.alloc(Number(opened.size));
     let at = 0;
@@ -152,7 +151,7 @@ export function readCheckedFileSync(root, file, { maxBytes = Infinity, kernelPla
       if (there?.dev !== opened.dev || there?.ino !== opened.ino) throw refuse("was not, when opened, the file found inside its level");
     } else if (!isWithin(realRoot, kernel)) throw refuse("was, when opened, outside its level");
     if (opened.size > BigInt(maxBytes === Infinity ? Number.MAX_SAFE_INTEGER : maxBytes)) throw new FileTooLarge(Number(opened.size), maxBytes);
-    return readFileSync(fd);
+    return bytesOfSync(fd, Number(opened.size));
   } finally {
     closeSync(fd);
   }

@@ -19,7 +19,7 @@
 // and rename, so no write of this process comes between them (#194).
 // ---------------------------------------------------------------------------
 
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { parseDocument, stringify } from "yaml";
 import {
@@ -33,6 +33,7 @@ import {
 import { placeAsked, putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { PathRefused, refuseLinkToNothing, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { FilmError, assertSlug, filmUnit, levelOf, manifestHash, manifestName, readManifest, sceneUnit, shotUnit, unitDir, unitLabel, type UnitRef } from "./units.js";
+import { readHeldSync } from "@studio/contracts/src/held-files.mjs";
 
 /** What making a unit did; `level` is the level made, so a film's result says `film`. */
 export interface CreateResult<L extends "film" | "scene" | "shot" = "film" | "scene" | "shot"> {
@@ -393,7 +394,7 @@ function refuseMovedOn(ref: UnitRef, bytes: Buffer | null, expectedHash: string 
 /** A manifest file's bytes, or null when there is none. */
 function manifestBytes(path: string): Buffer | null {
   try {
-    return readFileSync(path);
+    return readHeldSync("manifest", path);
   } catch {
     return null;
   }

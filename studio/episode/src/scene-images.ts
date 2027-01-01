@@ -19,9 +19,10 @@
 // `-shortest` cutting the tail off whatever did not fit.
 // ---------------------------------------------------------------------------
 
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { naturalSegmentOrder } from "./narration-manifest.js";
+import { readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 /** Fallback when nothing on disk says how long a scene runs. */
 export const DEFAULT_SCENE_SECONDS = 10;
@@ -69,7 +70,7 @@ export function listSceneImages(episodeDir: string): string[] {
 function timingDurations(episodeDir: string): Map<string, number> {
   const out = new Map<string, number>();
   try {
-    const doc = JSON.parse(readFileSync(join(episodeDir, "artifacts", "timing.json"), "utf-8"));
+    const doc = JSON.parse(readHeldTextSync("record", join(episodeDir, "artifacts", "timing.json")));
     const rows = [
       ...(Array.isArray(doc?.scenes) ? doc.scenes : []),
       ...(Array.isArray(doc?.segments) ? doc.segments : []),
@@ -96,7 +97,7 @@ function narrationDurations(episodeDir: string): Map<string, number> {
   const manifestPath = join(episodeDir, "artifacts", "narration", "narration-manifest.json");
   if (!existsSync(manifestPath)) return out;
   try {
-    const doc = JSON.parse(readFileSync(manifestPath, "utf-8"));
+    const doc = JSON.parse(readHeldTextSync("assets", manifestPath));
     for (const entry of Array.isArray(doc?.entries) ? doc.entries : []) {
       const id = entry?.segmentId ?? entry?.segment_id;
       const spoken = entry?.wav?.durationSeconds ?? entry?.wav?.duration_seconds;

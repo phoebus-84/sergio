@@ -24,13 +24,29 @@ import { projectKind, unitLevel } from "@studio/contracts/src/layout.mjs";
 import { libraryUrlPath } from "@studio/contracts/src/library-url.mjs";
 import { unitTitle } from "@studio/contracts/src/unit-title.mjs";
 import { cutStatus, filmUnit, listScenes, listShots, readManifest, sceneUnit, shotUnit, type RenderState } from "@studio/film";
-import { defaultPipeline, pipelineOf } from "@studio/runtime";
+import { defaultPipeline, pipelineTold, type FoldersSeen } from "@studio/runtime";
 import { requestLedger } from "@studio/contracts/src/turn-files.mjs";
 import { withLedger } from "@studio/contracts/src/write-ledger.mjs";
 import { materializeSceneSpine, readSceneSpine } from "./scene-spine.js";
 import { listedEntry } from "./listed.js";
 import { parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import type { JournalEventType } from "@studio/contracts/src/journal.mjs";
+import { readHeldText } from "@studio/contracts/src/held-files.mjs";
+import { whyNotRead } from "@studio/contracts/src/regular-file.mjs";
+
+/** A file that an episode's status is judged by, there and not to be read. */
+class NotJudged extends Error {}
+
+/** The text of such a file. One that is not there is the system's own error. */
+async function judgedBy(epPath: string, file: string): Promise<string> {
+  const at = path.join(epPath, ...file.split("/"));
+  try {
+    return await readHeldText("record", at);
+  } catch (error) {
+    if (await fs.lstat(at).then(() => true, () => false)) throw new NotJudged(`${file} cannot be read: ${whyNotRead(error)}. A person mends it or takes it away`);
+    throw error;
+  }
+}
 
 /** A film unit's state, in the vocabulary the studio's library lists speak. */
 const FILM_STATUS: Record<RenderState, EpisodeStatus> = {
@@ -71,7 +87,8 @@ function isContentDirectory(entry: import("node:fs").Dirent): boolean {
 export class FileSystemWorkspaceService implements WorkspaceService {
   private roots: string[];
 
-  constructor(roots: string[]) {
+  /** `warn` is told, once, of each file a unit's status is judged by that cannot be read. */
+  constructor(roots: string[], private readonly warn: (message: string) => void = () => undefined) {
     this.roots = roots;
   }
 
@@ -155,18 +172,20 @@ export class FileSystemWorkspaceService implements WorkspaceService {
       if (projectKind(root, channel) === "film") {
         // A scene's shots, in the order they are cut; the film's reference pictures read once for all.
         const references = referenceLook(root, channel);
+        const seen: FoldersSeen = new Map();
         for (const shot of listShots(root, channel, series).order) {
           const ref = shotUnit(channel, series, shot);
           const manifest = readManifest<{ title?: string }>(root, ref).manifest;
           const state = cutStatus(root, ref, references).state;
+          const { pipeline, why } = this.toldOf(root, ref, seen);
           episodes.push({
             slug: shot,
             title: unitTitle(manifest),
-            status: FILM_STATUS[state],
+            status: why !== null ? "blocked" : FILM_STATUS[state],
             currentDeliverable: state === "current",
-            blocked: state === "blocked" || state === "invalid-cut",
+            blocked: why !== null || state === "blocked" || state === "invalid-cut",
             staleCount: state === "stale" ? 1 : 0,
-            pipeline: this.resolvePipeline(root, channel, series, shot),
+            pipeline,
             updatedAt: new Date().toISOString(),
           });
         }
@@ -175,10 +194,11 @@ export class FileSystemWorkspaceService implements WorkspaceService {
       const seriesPath = episodesContainerPath(root, channel, series);
       try {
         const entries = await fs.readdir(seriesPath, { withFileTypes: true });
+        const seen: FoldersSeen = new Map();
         for (const entry of entries) {
           if (!isContentDirectory(entry)) continue;
 
-          episodes.push(await this.episodeSummary(root, channel, series, entry.name));
+          episodes.push(await this.episodeSummary(root, channel, series, entry.name, seen));
         }
       } catch { /* series not found */ }
     }
@@ -187,13 +207,14 @@ export class FileSystemWorkspaceService implements WorkspaceService {
   }
 
   /** An episode of a channel's series as the listing gives it: what its making answers too (ADR-0098). */
-  async episodeSummary(root: string, channel: string, series: string, episode: string): Promise<EpisodeSummary> {
+  async episodeSummary(root: string, channel: string, series: string, episode: string, seen?: FoldersSeen): Promise<EpisodeSummary> {
     const epPath = episodePath(root, channel, series, episode);
+    const told = this.toldOf(root, { channel, series, episode }, seen);
     return {
       slug: episode,
       title: await jsonTitle(path.join(epPath, "episode.json")),
-      status: await this.detectStatus(epPath),
-      pipeline: this.resolvePipeline(root, channel, series, episode),
+      status: (await this.standingOf(told.why, epPath)).status,
+      pipeline: told.pipeline,
       updatedAt: new Date().toISOString(),
     };
   }
@@ -210,21 +231,26 @@ export class FileSystemWorkspaceService implements WorkspaceService {
         libraryUrlPath({ channel, series, episode }, relative) ?? "";
       try {
         await fs.access(epPath);
-        const status = await this.detectStatus(epPath);
-        const pipeline = this.resolvePipeline(root, channel, series, episode);
+        const isFilm = unitLevel(root, { channel, series, episode }) !== "episode";
+        const told = this.toldOf(root, { channel, series, episode });
+        const standing = isFilm ? null : await this.standingOf(told.why, epPath);
+        const status = standing?.status ?? "idle";
+        const { pipeline } = told;
         const base: EpisodeDetail = {
           slug: episode,
           title: await jsonTitle(path.join(epPath, "episode.json")),
           status,
           pipeline,
           updatedAt: new Date().toISOString(),
+          ...(standing?.why ? { blocked: true, blockedReason: standing.why } : {}),
         };
 
         // A film's unit — a shot, a scene, the film — has a cut and renders, not
         // an episode's scene spine: its detail is its state and its render.
-        if (unitLevel(root, { channel, series, episode }) !== "episode") {
+        if (isFilm) {
           const unit = { channel, series, episode };
           const film = cutStatus(root, unit);
+          const why = told.why ?? (film.state === "blocked" || film.state === "invalid-cut" ? film.reason : null);
           const manifest = readManifest<{ title?: string }>(root, unit).manifest;
           const pick = film.final?.fresh ? film.final : film.preview?.fresh ? film.preview : film.final ?? film.preview;
           let render: EpisodeRender | null = null;
@@ -243,9 +269,9 @@ export class FileSystemWorkspaceService implements WorkspaceService {
           return {
             ...base,
             title: unitTitle(manifest),
-            status: FILM_STATUS[film.state],
-            blocked: film.state === "blocked" || film.state === "invalid-cut",
-            ...(film.state === "blocked" || film.state === "invalid-cut" ? { blockedReason: film.reason } : {}),
+            status: why === null ? FILM_STATUS[film.state] : "blocked",
+            blocked: why !== null,
+            ...(why === null ? {} : { blockedReason: why }),
             staleCount: film.state === "stale" ? 1 : 0,
             scenes: [],
             render,
@@ -421,7 +447,7 @@ export class FileSystemWorkspaceService implements WorkspaceService {
             let pointerCandidate: { p: string; url: string; mtime: number } | null = null;
             try {
               const pointer = JSON.parse(
-                await fs.readFile(path.join(epPath, "output", "current.json"), "utf-8"),
+                await readHeldText("record", path.join(epPath, "output", "current.json")),
               ) as { path?: unknown };
               if (
                 typeof pointer.path === "string" &&
@@ -465,7 +491,7 @@ export class FileSystemWorkspaceService implements WorkspaceService {
             reportPaths.push(path.join(epPath, "output", `${path.basename(render.file, ".mp4")}.report.json`));
           }
           for (const rp of reportPaths) {
-            try { qaReport = JSON.parse(await fs.readFile(rp, "utf-8")) as Record<string, unknown>; break; } catch { /* try next */ }
+            try { qaReport = JSON.parse(await readHeldText("record", rp)) as Record<string, unknown>; break; } catch { /* try next */ }
           }
 
           return { ...base, scenes, render, qaReport, slug: episode, status, updatedAt: new Date().toISOString() };
@@ -486,17 +512,36 @@ export class FileSystemWorkspaceService implements WorkspaceService {
   /**
    * The pipeline an episode runs: the one the library declares for it, else
    * the default of what it is — one pipeline for an episode, one per level for
-   * a film's units (ADR-0050). The same reading the CLI makes
-   * (`pipelineOf`), so the studio and `vpr` cannot name two pipelines for one
-   * unit. A declaration that cannot be read is passed over here: this is a
-   * listing, and the routes that execute say what is wrong with it.
+   * a film's units (ADR-0050). The same reading the runtime makes, so the
+   * studio and `vpr` cannot name two pipelines for one unit. An answer must
+   * name one: where the declaration cannot be read it is the default's name
+   * beside a unit that is `blocked`, and nothing is judged or run by it. `why`:
+   * what the unit runs is not known, said in the log once.
    */
-  private resolvePipeline(root: string, channel: string, series: string, episode: string): string {
-    const ref = { channel, series, episode };
+  private toldOf(root: string, ref: { channel: string; series: string; episode: string }, seen?: FoldersSeen): { pipeline: string; why: string | null } {
     try {
-      return pipelineOf(root, ref);
+      const { name, untold } = pipelineTold(root, ref, seen);
+      return { pipeline: name ?? defaultPipeline(root, ref), why: untold === null ? null : this.noted(untold) };
     } catch {
-      return defaultPipeline(root, ref);
+      return { pipeline: defaultPipeline(root, ref), why: null };
+    }
+  }
+
+  private readonly said = new Set<string>();
+  private noted(why: string): string {
+    if (!this.said.has(why)) this.warn(why);
+    this.said.add(why);
+    return why;
+  }
+
+  /** An episode's status, and why it is blocked: a file it is judged by is there and cannot be read, which is never taken for none. */
+  private async standingOf(untold: string | null, epPath: string): Promise<{ status: EpisodeStatus; why?: string }> {
+    if (untold !== null) return { status: "blocked", why: untold };
+    try {
+      return { status: await this.detectStatus(epPath) };
+    } catch (error) {
+      if (!(error instanceof NotJudged)) throw error;
+      return { status: "blocked", why: this.noted(error.message) };
     }
   }
 
@@ -529,17 +574,23 @@ export class FileSystemWorkspaceService implements WorkspaceService {
    */
   private async detectStatus(epPath: string): Promise<EpisodeStatus> {
     try {
-      const qa = JSON.parse(await fs.readFile(path.join(epPath, "artifacts", "qa-report.json"), "utf-8")) as { approved?: unknown };
+      const qa = JSON.parse(await judgedBy(epPath, "artifacts/qa-report.json")) as { approved?: unknown };
       if (qa.approved === true) return "completed";
-    } catch { /* no approved QA report */ }
+    } catch (error) {
+      if (error instanceof NotJudged) throw error;
+      /* no approved QA report */
+    }
 
     try {
-      const pointer = JSON.parse(await fs.readFile(path.join(epPath, "output", "current.json"), "utf-8")) as { path?: unknown };
+      const pointer = JSON.parse(await judgedBy(epPath, "output/current.json")) as { path?: unknown };
       if (typeof pointer.path === "string" && !path.isAbsolute(pointer.path) && !pointer.path.includes("..")) {
         await fs.access(path.join(epPath, "output", pointer.path));
         return "running";
       }
-    } catch { /* no canonical render */ }
+    } catch (error) {
+      if (error instanceof NotJudged) throw error;
+      /* no canonical render */
+    }
 
     try { await fs.access(path.join(epPath, "artifacts", "output.mp4")); return "completed"; } catch {}
     for (const marker of ["production-profile.json", "visual-beats.json", "script.md"]) {

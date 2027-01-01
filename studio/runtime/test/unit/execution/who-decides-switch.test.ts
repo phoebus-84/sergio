@@ -58,7 +58,7 @@ const OWN = (id: string, review: string) => `pipeline:
     - { id: picture, name: Picture, type: editorial, outputs: [{ contract: picture.md, version: "1.0.0" }], gates: { autopilot: true, review: none, retry_on_failure: 0 }, depends_on: [words] }
 `;
 
-async function unit(level: Level, { key = KEY as string | null, manifests = {} as Record<string, string> } = {}) {
+async function unit(level: Level, { key = KEY as string | null, manifests = {} as Record<string, string>, isPipelineNamed = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), "who-decides-"));
   roots.push(root);
   const { ref } = level;
@@ -79,7 +79,7 @@ async function unit(level: Level, { key = KEY as string | null, manifests = {} a
   }
 
   const serviceWith = (operatorKey: string | null) => new ExecutionService({
-    libraryRoot: root, builtinPipelines: BUILTIN, operatorKey, review: new JournalReviewGate(operatorKey),
+    libraryRoot: root, builtinPipelines: BUILTIN, isPipelineNamed, operatorKey, review: new JournalReviewGate(operatorKey),
     budget: { maySpend: async () => ok({ reserveId: "none", estimatedCost: 0 }) },
   });
   const service = serviceWith(key);
@@ -123,7 +123,7 @@ async function unit(level: Level, { key = KEY as string | null, manifests = {} a
   const append = (line: object) => appendFile(join(dir, JOURNAL_RELATIVE_PATH), `${JSON.stringify(line)}\n`);
   for (const [stage, file] of level.before) await perform(stage, file, "planned");
   await perform(level.stage, level.file, "the first");
-  return { root, dir, service, serviceWith, set, status, report, claim, perform, decide, select, journal, lines, append };
+  return { root, dir, runs, service, serviceWith, set, status, report, claim, perform, decide, select, journal, lines, append };
 }
 
 /** The stage after it can be taken, and every reader says the same of it. */
@@ -479,7 +479,7 @@ describe("two rejections, or an approval before one", () => {
 });
 
 describe("a declaration that cannot be read lets go of no review", () => {
-  /** A shot directed by a person, its plan waiting for them, asked by the pipeline a client falls back to. */
+  /** A shot directed by a person, its plan waiting for them, asked by a pipeline that whoever asks has named. */
   const DIRECTED: Level = { ref: SHOT, guided: "film-shot-directed", auto: "film-shot", before: [], stage: "plan", file: "shot-plan.md", next: "media" };
   const strict = async (u: Awaited<ReturnType<typeof unit>>, level: Level, pipeline: string, file: string) => {
     // Said of the stage and of the next one: the file, from the library's top, and what frees it.
@@ -506,16 +506,26 @@ describe("a declaration that cannot be read lets go of no review", () => {
     ["is a folder", async (file) => { await rm(file); await mkdir(file); }],
     ["is a link to nothing", async (file) => { await rm(file); await symlink("gone.yaml", file); }],
   ])("the unit's pipeline.yaml %s", async (_how, broken) => {
-    const u = await unit(DIRECTED);
+    const u = await unit(DIRECTED, { isPipelineNamed: true });
     await broken(join(u.dir, "pipeline.yaml"));
     await strict(u, DIRECTED, "film-shot", "a-film/scenes/010-one/shots/010-a/pipeline.yaml");
   });
 
   it("one of the level above, where the unit has none of its own", async () => {
-    const u = await unit(DIRECTED);
+    const u = await unit(DIRECTED, { isPipelineNamed: true });
     await rm(join(u.dir, "pipeline.yaml"));
     await mkdir(join(u.root, "a-film", "scenes", "010-one", "pipeline.yaml"));
     await strict(u, DIRECTED, "film-shot", "a-film/scenes/010-one/pipeline.yaml");
+  });
+
+  it.each([["the unit's own", "scenes/010-one/shots/010-a"], ["its scene's", "scenes/010-one"], ["its film's", "."]])("and where nobody names one, %s is not taken for the default: nothing is told or taken by another", async (_whose, level) => {
+    const u = await unit(DIRECTED);
+    await rm(join(u.dir, "pipeline.yaml"));
+    await mkdir(join(u.root, "a-film", level, "pipeline.yaml"));
+    const says = new RegExp(`^${join("a-film", level, "pipeline.yaml")} is there and cannot be read: .*until a person mends it, or takes it away$`);
+    await expect(u.status("operator", "film-shot")).rejects.toThrow(says);
+    for (const principal of ["agent", "operator"] as const) await expect(u.claim("plan", { principal }, "film-shot")).rejects.toThrow(says);
+    expect(() => u.runs()).toThrow(says);
   });
 
   it.each<[string, (file: string) => Promise<unknown>]>([
@@ -523,8 +533,6 @@ describe("a declaration that cannot be read lets go of no review", () => {
     ["does not hold to the schema", (file) => writeFile(file, "pipeline: { id: film-shot-auto, stages: 3 }\n")],
     ["lost its id", (file) => writeFile(file, "pipeline: { version: 1.0.0 }\n")],
     ["is empty", (file) => writeFile(file, "")],
-    ["is a folder", async (file) => { await rm(file); await mkdir(file); }],
-    ["is a link to nothing", async (file) => { await rm(file); await symlink("gone.yaml", file); }],
   ])("a library's own manifest of an id the engine has too, which asks a person, that %s", async (_how, broken) => {
     const level: Level = { ref: SHOT, guided: "film-shot-auto", auto: "film-shot-auto", before: [["plan", "shot-plan.md"]], stage: "media", file: "shot-takes.json", next: "cut" };
     const own = join("scenes", "010-one", "pipelines");
@@ -534,6 +542,60 @@ describe("a declaration that cannot be read lets go of no review", () => {
     await strict(u, level, "film-shot-auto", "a-film/scenes/010-one/pipelines/film-shot-auto.yaml");
   });
 
+  /** One that cannot even be opened may say anything of any id: nothing is told, run or decided by the engine's of its name, whoever asks and names it. */
+  const refused = async (u: Awaited<ReturnType<typeof unit>>, level: Level, file: string) => {
+    const says = new RegExp(`^${file} is there and cannot be read: .*Whether it says what "${level.auto}" asks is not known, so nothing is run by it until a person mends it, or takes it away$`);
+    await expect(u.status("operator")).rejects.toThrow(says);
+    for (const principal of ["agent", "operator"] as const) await expect(u.claim(level.next, { principal })).rejects.toThrow(says);
+    await expect(u.decide("approved")).rejects.toThrow(says);
+  };
+
+  it.each<[string, (file: string) => Promise<unknown>]>([
+    ["is a folder", async (file) => { await rm(file); await mkdir(file); }],
+    ["is a link to nothing", async (file) => { await rm(file); await symlink("gone.yaml", file); }],
+    ["is a link to another that asks nobody", async (file) => { await rm(file); await symlink(join(BUILTIN, "film-shot-auto.yaml"), file); }],
+    ["is longer than one may be", async (file) => writeFile(file, `${await readFile(file, "utf-8")}# ${"x".repeat(2 ** 20)}\n`)],
+  ])("a library's own manifest of an id the engine has too, which asks a person, that %s: nothing is run until it is mended, and then the review that waited is decided", async (_how, broken) => {
+    const level: Level = { ref: SHOT, guided: "film-shot-auto", auto: "film-shot-auto", before: [["plan", "shot-plan.md"]], stage: "media", file: "shot-takes.json", next: "cut" };
+    const own = join("scenes", "010-one", "pipelines", "film-shot-auto.yaml");
+    const text = (await readFile(join(BUILTIN, "film-shot.yaml"), "utf-8")).replace("id: film-shot", "id: film-shot-auto");
+    for (const isPipelineNamed of [false, true]) {
+      const u = await unit(level, { manifests: { [own]: text }, isPipelineNamed });
+      const file = join(u.root, "a-film", own);
+      expect(await u.report("media")).toMatchObject({ state: "awaiting_review" });
+      await broken(file);
+      await refused(u, level, `a-film/${own}`);
+      await rm(file, { recursive: true });
+      await writeFile(file, text);
+      expect(await u.decide("approved")).toMatchObject({ status: "approved" });
+      expect(await u.claim("cut")).toMatchObject({ status: "claimed" });
+    }
+  });
+
+  it("one that cannot be opened farther than the unit's own, which extends none that may be it, keeps nobody from it", async () => {
+    const level: Level = { ref: SHOT, guided: "film-shot-auto", auto: "film-shot-auto", before: [["plan", "shot-plan.md"]], stage: "media", file: "shot-takes.json", next: "cut" };
+    const text = (await readFile(join(BUILTIN, "film-shot.yaml"), "utf-8")).replace("id: film-shot", "id: film-shot-auto");
+    const u = await unit(level, { manifests: { [join("scenes", "010-one", "pipelines", "film-shot-auto.yaml")]: text } });
+    await mkdir(join(u.root, "pipelines", "another.yaml"), { recursive: true });
+    expect(await u.report("media")).toMatchObject({ state: "awaiting_review" });
+    // Of the engine's, which is farther than any of the library's, it may be the one.
+    await writeFile(join(u.root, "a-film", "scenes", "010-one", "pipelines", "film-shot-auto.yaml"), await readFile(join(BUILTIN, "film-shot-auto.yaml"), "utf-8"));
+    await refused(u, level, "pipelines/another.yaml");
+  });
+
+  it("one that cannot be opened beside the unit's own, in one folder, may be of its id too: which of the two is read is not known", async () => {
+    const level: Level = { ref: SHOT, guided: "film-shot-auto", auto: "film-shot-auto", before: [["plan", "shot-plan.md"]], stage: "media", file: "shot-takes.json", next: "cut" };
+    const own = join("scenes", "010-one", "pipelines");
+    const text = (await readFile(join(BUILTIN, "film-shot.yaml"), "utf-8")).replace("id: film-shot", "id: film-shot-auto");
+    const u = await unit(level, { manifests: { [join(own, "film-shot-auto.yaml")]: text } });
+    expect(await u.report("media")).toMatchObject({ state: "awaiting_review" });
+    const other = join(u.root, "a-film", own, "another.yaml");
+    await mkdir(other);
+    await refused(u, level, `a-film/${own}/another.yaml`);
+    await rm(other, { recursive: true });
+    expect(await u.report("media")).toMatchObject({ state: "awaiting_review" });
+  });
+
   it.each<[string, (folder: string) => Promise<unknown>]>([
     ["is a file", (folder) => writeFile(folder, "not a folder")],
     ["is a link to nothing", (folder) => symlink("gone", folder)],
@@ -541,7 +603,7 @@ describe("a declaration that cannot be read lets go of no review", () => {
     const u = await unit(SHOT_LEVEL);
     await broken(join(u.root, "a-film", "pipelines"));
     await u.set(SHOT_LEVEL.auto);
-    await strict(u, SHOT_LEVEL, SHOT_LEVEL.auto, "a-film/pipelines");
+    await refused(u, SHOT_LEVEL, "a-film/pipelines");
   });
 
   it("holds an approval and a rejection too, by whichever manifest, and says so until the file is taken away", async () => {

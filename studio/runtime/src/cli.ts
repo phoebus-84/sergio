@@ -1753,6 +1753,7 @@ function makeService(args: string[], leaseTtlMs: number, operatorKey: string | n
     // trigger `createDefaultLoader`'s `??` fallback — the operator's escape
     // hatch would be dead exactly when it is reached for.
     builtinPipelines: enginesPipelines(),
+    isPipelineNamed: args.includes("--pipeline"),
     // The journal's spend ledger (avg-91o), the same guard the gateway
     // composes: a stage that declares a paid capability is refused once the
     // episode's budget is used up. It reserves nothing — the paid call does.

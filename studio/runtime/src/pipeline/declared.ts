@@ -22,12 +22,14 @@
 // person in one scene.
 // ---------------------------------------------------------------------------
 
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import path from "node:path";
 import { load as loadYaml } from "js-yaml";
 import { nameable } from "@studio/contracts/src/nameable.mjs";
 import { lineOf, onLine, whyNotYaml } from "./yaml-text.js";
 import { channelPath, episodePath, seriesPath, unitLevel } from "@studio/contracts/src/layout.mjs";
+import { readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
+import { whyNotRead } from "@studio/contracts/src/regular-file.mjs";
 
 export interface DeclaredPipeline {
   /** The pipeline id. */
@@ -38,7 +40,7 @@ export interface DeclaredPipeline {
 
 export class PipelineDeclarationError extends Error {
   constructor(
-    readonly code: "bad-declaration" | "bad-name",
+    readonly code: "bad-declaration" | "bad-name" | "unreadable",
     message: string,
     readonly file: string,
   ) {
@@ -155,7 +157,23 @@ function isAbsent(file: string): boolean {
   }
 }
 
-/** The nearest declaration of a unit's pipeline. `unread` is told of each file on the way that is there and could not be read. */
+/**
+ * The file that says which pipeline a unit runs, or would before any that was
+ * read does, when it is there and could not be read, and why: what the unit runs
+ * is then not known, and is never the level above's or the default. Null when all
+ * that counts was read, whatever it says.
+ */
+export function unreadDeclaration(libraryRoot: string, ref: Ref): { file: string; message: string } | null {
+  try {
+    declaredPipeline(libraryRoot, ref);
+    return null;
+  } catch (error) {
+    if (!(error instanceof PipelineDeclarationError)) throw error;
+    return error.code === "unreadable" ? { file: error.file, message: error.message } : null;
+  }
+}
+
+/** The nearest declaration of a unit's pipeline. `unread` is told of each file on the way that is there and could not be read; with none to tell, the first of them is thrown. */
 export function declaredPipeline(
   libraryRoot: string,
   ref: Ref,
@@ -166,9 +184,11 @@ export function declaredPipeline(
     const file = path.relative(libraryRoot, absolute);
     let raw: string;
     try {
-      raw = readFileSync(absolute, "utf-8");
-    } catch {
-      if (unread && !isAbsent(absolute)) unread(file);
+      raw = readHeldTextSync("pipeline", absolute);
+    } catch (error) {
+      if (isAbsent(absolute)) continue;
+      if (!unread) throw new PipelineDeclarationError("unreadable", `${file} is there and cannot be read: ${whyNotRead(error)}. Which pipeline is run here is not known until a person mends it, or takes it away`, file);
+      unread(file);
       continue;
     }
     const name = pipelineDeclaredIn(raw, key, file);

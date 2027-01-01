@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
 import * as path from "node:path";
+import { readHeldSync } from "@studio/contracts/src/held-files.mjs";
 
 /**
  * A WAV's duration, read from its own header.
@@ -15,7 +15,7 @@ import * as path from "node:path";
  * or fact chunks before its data, and the 44-byte guess reads those as audio.
  */
 export function getWavDuration(wavPath: string): number {
-  const bytes = readFileSync(wavPath);
+  const bytes = readHeldSync("media", wavPath);
   if (bytes.length < 12 || bytes.toString("ascii", 0, 4) !== "RIFF" || bytes.toString("ascii", 8, 12) !== "WAVE") {
     throw new Error(`${path.basename(wavPath)} is not a RIFF/WAVE file`);
   }

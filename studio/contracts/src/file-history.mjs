@@ -51,8 +51,8 @@ import { appendLevelEvent, levelItself } from "./level-journal.mjs";
 import { entryLockIn, entryPathOf, inUnitJournal, ownerOf, placeIn, realLevelOf, realPathOf, recordTouched } from "./file-place.mjs";
 import { NotRegularFile } from "./disk.mjs";
 import { isSettings, isUntouchedBy } from "./guarded-names.mjs";
-import { askForBudget, askForCut, askWhoDecides, askedFirst, refuseWhereGone } from "./doors.mjs";
-import { isReadForIt, mayDecide } from "./who-decides.mjs";
+import { DoorRefused, askForBudget, askForCut, askWhoDecides, askedFirst, refuseWhereGone } from "./doors.mjs";
+import { isReadForIt, mayDecide, neverRead, neverReadMoved } from "./who-decides.mjs";
 import { guardedName } from "./engine-records.mjs";
 import { RecordNotKept, nameFresh, placeWithRecord } from "./guarded-write.mjs";
 import { movedAt } from "./move-at-once.mjs";
@@ -661,6 +661,13 @@ async function judged(history, { alone = false, still = async () => true, looks 
 /** What a door is asked with for a history's change: with `looks`, by the library as it is; without, by the names of the path alone. */
 const doorOf = (history, looks) => (looks ? { root: history.root, origin: history.origin, persons: persons(history), names: looks } : {});
 
+/** Refuse, to whoever asks, what would put a pipeline's file where the engine does not read it (who-decides.mjs): `why`, given what tells a real place's path in the library. */
+async function askWhetherRead(history, named, why) {
+  const library = await realPathOf(path.resolve(history.root));
+  const said = why((real) => path.relative(library, real));
+  if (said !== null) throw new DoorRefused("FORBIDDEN", said, { path: named });
+}
+
 /** What tells whether a caller's file was written since: with its `ctime`, which nothing sets back. */
 const stampOf = async (file) => {
   const { ino, size, mtimeNs, ctimeNs } = await fs.stat(file, { bigint: true });
@@ -714,6 +721,7 @@ async function writeOnce(history, files, allow) {
     }
     // A link moved into the unit would lead out of it.
     if (file.temporary !== undefined && !(await fs.lstat(file.temporary)).isFile()) return { outcome: "not-a-file", path: named, temporary: file.temporary };
+    await askWhetherRead(history, named, (at) => neverRead(at(place.real), file.temporary === undefined ? Buffer.byteLength(file.content) : statSync(file.temporary).size));
     const hashed = file.temporary === undefined ? null : await stampOf(file.temporary);
     const revision = file.temporary === undefined ? revisionOf(file.content) : await revisionOfFile(file.temporary);
     asked.push({ file, named, target, place, hashed, revision });
@@ -849,6 +857,7 @@ async function restoreOnce(history, { path: asked, named = asked, id, expected, 
       return dropped ? { outcome: "not-kept", path: named, id, ...dropped } : { outcome: "unknown", path: named };
     }
     if (await damagedRevision(kept.file, id)) return { outcome: "damaged", path: named, id };
+    await askWhetherRead(history, named, (at) => neverRead(at(place.real), statSync(kept.file).size));
     const refused = await allowed();
     if (refused) return refused;
     if (stale || !(await writableAt(place.real))) return { outcome: "not-a-file", path: named };
@@ -881,7 +890,7 @@ async function deleteOnce(history, { path: asked, named = asked, expected, recur
   if (!levelDir) return { outcome: "no-unit", path: named };
   const target = path.resolve(levelDir, asked);
   if (target === path.resolve(levelDir)) return { outcome: "root", path: named };
-  const own = await recordTouched(levelDir, target, named, { tree: true });
+  const own = await recordTouched(levelDir, target, named, { tree: true, mends: history.origin === "human" });
   if (own) return { outcome: "record", path: named, hit: own };
   const [place, entry] = [await placeIn(history.root, levelDir, target), await entryPathOf(target)];
   if (!place) return { outcome: "outside", path: named };
@@ -896,7 +905,7 @@ async function deleteOnce(history, { path: asked, named = asked, expected, recur
     const { refusal: no, make } = await judged(history, { alone: true, still, looks: () => looks }, async () => {
       looks = {};
       // A record only the engine writes, or a folder that holds one (#264).
-      const hit = await recordTouched(levelDir, target, named, { ...doorOf(history, looks), tree: true });
+      const hit = await recordTouched(levelDir, target, named, { ...doorOf(history, looks), tree: true, mends: history.origin === "human" });
       if (hit) return { outcome: "record", path: named, hit };
       const job = await jobNoted(history, levelDir, [target]);
       if (job) return { outcome: "set-job", path: named, job };
@@ -1619,7 +1628,7 @@ async function moveAsked(history, { from: source, to: destination, namedFrom = s
     let looks = {};
     const { refusal: no, make } = await judged(history, { alone: true, still, looks: () => looks }, async () => {
       looks = {};
-      const hit = await recordTouched(levelDir, from, namedFrom, { ...doorOf(history, looks), tree: true, to: { target: to, named: namedTo, file: stat.isFile() } });
+      const hit = await recordTouched(levelDir, from, namedFrom, { ...doorOf(history, looks), tree: true, mends: history.origin === "human", to: { target: to, named: namedTo, file: stat.isFile() } });
       if (hit) return { outcome: "record", path: hit.path, hit };
       const job = await jobNoted(history, levelDir, [from, to]);
       if (job) return { outcome: "set-job", path: namedFrom, job };
@@ -1627,6 +1636,7 @@ async function moveAsked(history, { from: source, to: destination, namedFrom = s
       if (refusal) return { outcome: "refused", path: namedFrom, refusal };
       await askTaken(history, namedFrom, from);
       if (persons(history)) askWhoDecides(await looks.library, from, { op: { taken: entries[0], put: entries[1] } });
+      await askWhetherRead(history, namedTo, (at) => neverReadMoved(from, at(entries[0]), at(entries[1])));
       return null;
     });
     if (no) return no;

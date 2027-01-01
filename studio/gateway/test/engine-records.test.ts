@@ -764,8 +764,9 @@ describe("the engine's records, refused to the file routes (#264)", () => {
     expect(readFileSync(at(...SERIES, "templates", "look", "references", "first.json"), "utf-8")).toBe("{\"signed\":true}\n");
   });
 
-  it("leaves the unit's other files to the routes", async () => {
-    const res = await fetch(`${base}${LEVELS.episode.prefix}/files`, { method: "PUT", headers: json(), body: JSON.stringify({ path: "journal/notes.md", content: "mine" }) });
+  it("leaves what else is in the journal's folder to a person, and not to the agent", async () => {
+    await refused(await fetch(`${base}${LEVELS.episode.prefix}/files`, { method: "PUT", headers: json(), body: JSON.stringify({ path: "journal/notes.md", content: "its" }) }), "journal/notes.md");
+    const res = await fetch(`${base}${LEVELS.episode.prefix}/files`, { method: "PUT", headers: json("operator"), body: JSON.stringify({ path: "journal/notes.md", content: "mine" }) });
     expect(res.status).toBe(200);
     expect(readFileSync(at(...EPISODE, "journal", "notes.md"), "utf-8")).toBe("mine");
     // The write is said in the journal (ADR-0070); its stage reads as before.

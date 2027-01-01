@@ -31,7 +31,6 @@ import { referenceLook } from "@studio/contracts/src/research.mjs";
 import type { FilmManifest } from "@studio/contracts/src/film.mjs";
 import { placeAsked, putWithRecord, takeAway, type PutInPlace } from "@studio/contracts/src/guarded-write.mjs";
 import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
-import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 import { writeAtomically } from "./authoring.js";
 import { withCutLock, type CutLockOptions } from "./cut-lock.js";
 import { isAgentsToTake, nextCutStep, noteCutSeen, noteCutStored, type CutHistoryEntry, type HistoryOptions, type StepMaker } from "./cut-history.js";
@@ -41,6 +40,7 @@ import {
 } from "./cut-record.js";
 import { episodeFormat, projectFile, projectWord } from "./episode-cut.js";
 import { FilmError, cutLevelOf, cutUnitDir, existingCutUnitDir, filmUnit, readManifest, unitLabel, type UnitRef } from "./units.js";
+import { readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 export type { CutTimeline, CutClip, CutTrack, CutProblem };
 
@@ -71,12 +71,12 @@ export function readCut(root: string, ref: UnitRef): StoredCut {
   return { cut, exists: true, hash, problems, outside: driftOf(readCutRecord(root, ref), hash, cut, () => modeOf(root, ref)) };
 }
 
-/** The text of the file at `path`; null when what is there is no regular file, which is not read: a pipe would hold whoever did. */
+/** The text of the file at `path`; null when what is there is no regular file, or is longer than a cut may be, which is not read: a pipe would hold whoever did. */
 function textAt(path: string): string | null {
   try {
-    return readRegularFileSync(path).toString("utf-8");
+    return readHeldTextSync("cut", path);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "NOT_A_REGULAR_FILE") return null;
+    if (["NOT_A_REGULAR_FILE", "FILE_TOO_LARGE"].includes((error as NodeJS.ErrnoException).code ?? "")) return null;
     throw error;
   }
 }

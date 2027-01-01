@@ -60,7 +60,7 @@
 
 import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
-import { appendFileSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
+import { mkdirSync, readdirSync, realpathSync, statSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { CONTAINERS, episodePath, projectKind } from "./layout.mjs";
@@ -73,7 +73,7 @@ import { entryPathOf, placeAt } from "./file-place.mjs";
 import { beingMade } from "./write-ledger.mjs";
 import { recordCopy, revisionOfFile } from "./file-revisions.mjs";
 import { isWriteTemporary } from "./write-temporary.mjs";
-import { JOURNAL_RELATIVE_PATH, buildJournalEvent } from "./journal.mjs";
+import { JOURNAL_FULL, JOURNAL_RELATIVE_PATH, addLine, buildJournalEvent } from "./journal.mjs";
 
 /**
  * What of a baseline is bounded: the largest file copied, all the copies
@@ -833,13 +833,10 @@ async function placeOf(root, turn, at) {
 }
 
 /** Append one line to the turn's journal, at once with the last look at the lock: a holder that lost it writes nothing. False when it cannot be written. */
-function append(turn, type, data, last, warn, actor = "gateway") {
+async function append(turn, type, data, last, warn, actor = "gateway") {
   const event = buildJournalEvent({ type, actor, episode: turn.unit, data, ...(actor === "human" ? {} : { correlationId: turn.id }) });
-  const file = path.join(turn.unitDir, JOURNAL_RELATIVE_PATH);
   try {
-    mkdirSync(path.dirname(file), { recursive: true });
-    last();
-    appendFileSync(file, `${JSON.stringify(event)}\n`, "utf-8");
+    if ((await addLine(turn.unitDir, event, { last })) !== null) throw new Error(JOURNAL_FULL);
     return true;
   } catch (error) {
     if (error instanceof FilesBusyError) throw error;
@@ -904,7 +901,7 @@ async function settle(root, turn, at, held, { warn, note, prior: known, as = nul
     origin: await turn.whose(at, now),
   };
   return async () => {
-    if (!append(turn, "file-changed", line, () => held.checkNow(place.lock), warn)) return false;
+    if (!(await append(turn, "file-changed", line, () => held.checkNow(place.lock), warn))) return false;
     await noted();
     return true;
   };
@@ -973,12 +970,14 @@ async function tell(turn, lines, warn) {
     const { events } = await linesFrom(path.join(turn.unitDir, JOURNAL_RELATIVE_PATH), turn.journals?.[""] ?? 0).catch(() => ({ events: [] })); // nor can a line be added to it, then
     for (const event of events) if (event?.type === "turn-unrecorded" && event.correlationId === turn.id) said.add(event.data?.scope);
   }
-  return lines.filter(({ scope }) => !said.has(scope)).every(({ scope, reason, files, list }) => {
+  for (const { scope, reason, files, list } of lines) {
+    if (said.has(scope)) continue;
     if (scope !== "touched") warn?.(`the turn ${turn.id}: ${reason}`);
     const all = list && files ? ` ${files.length > NAMED ? `The first ${NAMED} are named here, and all of them` : "They are named"} in ${list}.` : "";
     const data = { scope, reason: `${reason}${all}`, ...(files ? { count: files.length, paths: files.slice(0, NAMED), ...(list ? { list } : {}) } : {}), origin: "agent" };
-    return append(turn, "turn-unrecorded", data, () => {}, warn);
-  });
+    if (!(await append(turn, "turn-unrecorded", data, undefined, warn))) return false;
+  }
+  return true;
 }
 
 /** The turns' own records of a unit, which stay: by the names from its folder. */

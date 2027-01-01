@@ -2,10 +2,11 @@
 // Derivation evidence embeds verified parent records and their evidence bytes, so
 // a copied derivative never depends on mutable paths in another episode.
 import { createHash } from "node:crypto";
-import { createReadStream, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { createReadStream, existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { DEFAULT_QUALITY, licenceAllowed, tooSmall, type LicencePolicy, type Quality } from "@av/archive-media";
 import { PROVENANCE_SUFFIX, validateMediaProvenance, type MediaProvenance } from "@studio/contracts/src/media-provenance.mjs";
+import { readHeldSync, readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 export interface MediaRules { policy?: LicencePolicy; quality?: Quality }
 export interface MediaSource { record: MediaProvenance; recordHash: string; evidenceText: string }
@@ -72,14 +73,14 @@ export function derivationEvidence(operation: object, sources: MediaSource[]): s
  */
 export function* verifyingMedia(workspace: string, recordPath: string): Generator<string, MediaSource, string> {
   const file = mediaPath(workspace, recordPath);
-  const record = JSON.parse(readFileSync(file, "utf-8")) as MediaProvenance;
+  const record = JSON.parse(readHeldTextSync("record", file)) as MediaProvenance;
   const problems = validateMediaProvenance(record);
   if (problems.length) throw new Error(`invalid source provenance: ${problems[0]!.message}`);
   const expected = record.file.path.slice(0, record.file.path.lastIndexOf(".")) + PROVENANCE_SUFFIX;
   if (recordPath.replaceAll("\\", "/") !== expected) throw new Error("source record does not name its adjacent asset");
   const asset = mediaPath(workspace, record.file.path);
   if (!statSync(asset).isFile() || (yield asset) !== record.file.hash) throw new Error("source asset no longer matches its provenance hash");
-  return mediaSource(record, readFileSync(mediaPath(workspace, record.evidence.path), "utf-8"));
+  return mediaSource(record, readHeldTextSync("record", mediaPath(workspace, record.evidence.path)));
 }
 
 /** Read the asset AND the evidence it names before deriving, copying or deduplicating. */
@@ -93,7 +94,7 @@ export function hashingAtOnce<T>(check: Generator<string | undefined, T, string>
     if (step.done) return step.value;
     let hash = "";
     try {
-      if (step.value !== undefined) hash = mediaHash(readFileSync(step.value));
+      if (step.value !== undefined) hash = mediaHash(readHeldSync("media", step.value));
     } catch (error) {
       step = check.throw(error);
       continue;

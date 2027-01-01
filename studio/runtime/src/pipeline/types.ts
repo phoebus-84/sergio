@@ -134,4 +134,6 @@ export interface PipelineLoader {
   load(name: string, version?: string): Promise<PipelineDefinition | null>;
   /** List available pipeline names. */
   list(): Promise<string[]>;
+  /** Why what the named pipeline asks is not known, where a manifest that may be its own cannot be read; null when it is. */
+  untold?(name: string): Promise<string | null>;
 }

@@ -76,6 +76,23 @@ export declare function ulid(now?: number): string;
 
 export declare function buildJournalEvent(input: JournalEventInput): JournalEvent;
 
+/** The longest line of a journal. */
+export declare const MOST_LINE: number;
+/** The longest text that whoever asks gives for a line: a reason, an error, a note. */
+export declare const MOST_TEXT: number;
+/** What is kept free at the end of a journal for the lines that close a reservation, and for a person's decisions. */
+export declare const JOURNAL_ROOM: number;
+/** How long a journal is at the most, for whatever is counted. */
+export declare const JOURNAL_COUNTED: number;
+/** Why a line was not added. */
+export type JournalNotAdded = "full" | "busy" | "failed";
+/** What is said of a line that waited for the unit's ledger, and did not have it. */
+export declare const LEDGER_BUSY: string;
+/** Why a text given for a line is not taken, naming its field; null when it is. */
+export declare function textTooLong(field: string, text: unknown): string | null;
+/** Why the journal of the unit at `dir` takes no more lines but those that close a reservation and a person's decisions, or null. */
+export declare function journalFull(dir: string): Promise<string | null>;
+
 /**
  * Returns the event that was written, or null when the filesystem refused it.
  *
@@ -84,6 +101,8 @@ export declare function buildJournalEvent(input: JournalEventInput): JournalEven
 export declare function appendJournalEvent(
   episodeDir: string,
   input: JournalEventInput,
+  /** Whether a journal near its end takes the line. */
+  options?: { takes?: (asked: { event: JournalEvent; after: number; open: () => number }) => boolean; /** Why it is null: the journal is full, another holds the ledger for a moment, or the write failed. */ told?: (why: JournalNotAdded) => void },
 ): Promise<JournalEvent | null>;
 
 export declare function parseJournal(

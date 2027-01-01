@@ -111,13 +111,13 @@ test("settings that are there and cannot be read stop what is paid, and name the
 
 test("a reservation under way goes by what was taken in meanwhile, and not by what the file says after", async (t) => {
   const u = unit(t, [{ cost: usd(900_000) }]);
-  const readFile = fsp.readFile;
-  t.after(() => { fsp.readFile = readFile; syncBuiltinESMExports(); });
+  const open = fsp.open;
+  t.after(() => { fsp.open = open; syncBuiltinESMExports(); });
   let isFirst = true;
   // Between its first look at the journal and its look at the file, another takes the spend in and the file is changed.
-  fsp.readFile = async (file, ...how) => {
+  fsp.open = async (file, ...how) => {
     const mine = isFirst && String(file).endsWith("events.jsonl");
-    const answer = await readFile(file, ...how).then((text) => () => text, (error) => () => { throw error; });
+    const answer = await open(file, ...how).then((handle) => () => handle, (error) => () => { throw error; });
     if (mine) {
       isFirst = false;
       carryOlder(u.dir, REF, { always: true });

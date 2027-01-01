@@ -34,9 +34,9 @@ import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as pass } from "node:timers/promises";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
-import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 import { temporaryFor } from "@studio/contracts/src/write-temporary.mjs";
 import { FilmError } from "./units.js";
+import { readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 /** Longer than any write of a cut takes; a lockfile older than this was left by a crash. */
 const HOLD_MS = 15_000;
@@ -72,10 +72,10 @@ function holderIn(file: string): Holder | null | string {
   if (!there.isFile()) return "it is no regular file";
   let said: Partial<Holder> | null;
   try {
-    said = JSON.parse(readRegularFileSync(file).toString("utf-8")) as Partial<Holder> | null;
+    said = JSON.parse(readHeldTextSync("record", file)) as Partial<Holder> | null;
   } catch (error) {
     if (codeOf(error) === "ENOENT") return null;
-    if (codeOf(error) !== undefined && codeOf(error) !== "NOT_A_REGULAR_FILE") throw error;
+    if (codeOf(error) !== undefined && codeOf(error) !== "NOT_A_REGULAR_FILE" && codeOf(error) !== "FILE_TOO_LARGE") throw error;
     return "it says no holder";
   }
   const { token, pid, expiresAt } = said ?? {};
