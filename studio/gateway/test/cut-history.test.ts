@@ -251,6 +251,26 @@ describe("a cut's history, through the gateway", () => {
     expect(readFileSync(join(unitDir(root, ref), "journal", "events.jsonl"), "utf-8")).toContain('"undo"');
   });
 
+  it("takes back and does again what is in the cut alone: the agent's steps leave the shot's own record as it was, and its journal with every line it had", async () => {
+    const { ref, cut } = shotOf("044-gale");
+    const dir = unitDir(root, ref);
+    const journal = () => readFileSync(join(dir, "journal", "events.jsonl"), "utf-8");
+    // All there is in the shot, but what the cut is kept in and what its steps are said in.
+    const others = () => Object.fromEntries(readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
+      .map((entry) => join(entry.parentPath, entry.name)).filter((file) => !/\/(artifacts|\.cut|journal)\//.test(file.slice(dir.length))).map((file) => [file.slice(dir.length), readFileSync(file, "utf-8")]));
+    answered(await ask("PUT", token, cut, { expectedRevision: 0, ops: [clip("a", 0)] })); // 1
+    answered(await ask("PUT", token, cut, { expectedRevision: 1, ops: [clip("b", 24)] })); // 2
+    writeFileSync(join(dir, "journal", "events.jsonl"), `${JSON.stringify({ type: "stage-claimed", stage: "cut", data: {} })}\n`, { flag: "a" });
+    const was = others();
+    expect(Object.keys(was)).toContain("/shot.yaml");
+    for (const [i, way] of (["undo", "redo", "undo"] as const).entries()) {
+      const before = journal();
+      answered(await ask("POST", token, `${cut}/${way}`, { expectedRevision: i + 2 }));
+      expect(others(), way).toEqual(was);
+      expect(journal().startsWith(before), way).toBe(true);
+    }
+  });
+
   it("leaves a step of the agent's that a person took back to the person, and says the same change made anew as a new edit", async () => {
     const { ref, cut } = shotOf("042-hail");
     const lines = () => readFileSync(join(unitDir(root, ref), "journal", "events.jsonl"), "utf-8").trim().split("\n").map((line) => JSON.parse(line))
