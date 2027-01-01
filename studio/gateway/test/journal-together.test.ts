@@ -2,7 +2,7 @@
 // holds: their lines leave what is kept at its end for what was put aside, and each
 // is there whole.
 
-import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest";
 import { appendFileSync, readFileSync, statSync } from "node:fs";
 import { buildJournalEvent, parseJournal } from "@studio/contracts/src/journal.mjs";
 import { GatewayApart, LEVELS } from "./support/gateway-apart.js";
@@ -40,6 +40,14 @@ beforeAll(async () => {
   await gateway.start();
 }, 60_000);
 beforeEach(library);
+/** Requests the gateway has not answered: what it still does for one would be done to the next test's library. */
+let working = 0;
+afterEach(async () => {
+  if (working === 0) return;
+  working = 0;
+  gateway.end();
+  await gateway.start();
+}, 60_000);
 afterAll(() => gateway.close());
 
 const claimed = async (stage: string): Promise<string> => {
@@ -52,29 +60,45 @@ const allClaimed = async (stages: string[]): Promise<string[]> => {
   for (const stage of stages) leases.push(await claimed(stage));
   return leases;
 };
-const complete = (stages: string[], leases: string[], files: number) => Promise.all(stages.map((stage, i) =>
-  gateway.ask("agent", { method: "POST", url: `${SHOT.unit}/stages/${stage}/complete`, body: { leaseId: leases[i], outputs: Array.from({ length: files }, (_, n) => `${FOLDER}/${n}.txt`) } })));
+/** As long as either test may take: they are much work together, and each is waited for to its end. */
+const TEST_MS = 120_000;
+/**
+ * Each stage done, all at once. One that is told the ledger is held for a moment
+ * is sent again, as it is told it can be: nothing was recorded of it, and a stage
+ * already done has no claim left to be done by.
+ */
+const complete = (stages: string[], leases: string[], files: number): Promise<(string | undefined)[]> => {
+  const until = Date.now() + TEST_MS;
+  return Promise.all(stages.map(async (stage, i) => {
+    for (;;) {
+      working += 1;
+      const answer = await gateway.ask("agent", { method: "POST", url: `${SHOT.unit}/stages/${stage}/complete`, body: { leaseId: leases[i], outputs: Array.from({ length: files }, (_, n) => `${FOLDER}/${n}.txt`) } }, Math.max(1, until - Date.now()));
+      if (answer === "no answer") return answer;
+      working -= 1;
+      if (answer.body.outcome?.reasonCode !== "stage-held") return answer.body.outcome?.status ?? JSON.stringify(answer.body);
+    }
+  }));
+};
+/** The stages that the journal says are done, by its lines, each of them whole. */
+const recorded = () => parseJournal(readFileSync(journal(), "utf-8"), { strict: true }).filter(({ type }) => type === "stage-completed").map(({ data }) => (data as { stageId: string }).stageId).sort();
 
-it("near the end of a journal they leave what is counted for what is open, and who is not recorded is told so", { timeout: 120_000 }, async () => {
+it("near the end of a journal they leave what is counted for what is open, and who is not recorded is told so", { timeout: TEST_MS }, async () => {
   const spend = (n: number) => `${JSON.stringify(buildJournalEvent({ type: "spend-reserved", actor: "pi", episode: REF, data: { reserveId: `rsv_01HZZZZZZZZZZZZZZZZZZZ${String(n).padStart(4, "0")}`, capability: "image", provider: "one", estimate: { currency: "USD", micros: 10 } } }))}\n`;
   appendFileSync(journal(), Array.from({ length: OPEN }, (_, n) => spend(n)).join(""));
   const leases = await allClaimed(STAGES);
   grow(57.5 * MiB);
-  const answers = await complete(STAGES, leases, MANY);
-  const said = answers.map((answer) => (answer === "no answer" ? answer : answer.body.outcome?.status));
+  const said = await complete(STAGES, leases, MANY);
   const { size } = statSync(journal());
   expect(64 * MiB - size, `${said}`).toBeGreaterThanOrEqual(KEPT);
-  const recorded = parseJournal(readFileSync(journal(), "utf-8"), { strict: true }).filter(({ type }) => type === "stage-completed").length;
-  expect([said.filter((one) => one === "completed").length, said.length], `${said}`).toEqual([recorded, STAGES.length]);
-  expect(recorded).toBeGreaterThan(0);
-  expect(recorded).toBeLessThan(STAGES.length);
+  // Those told so are there, once each; every other was refused for want of room.
+  expect(recorded(), `${said}`).toEqual(STAGES.filter((_, i) => said[i] === "completed").sort());
+  expect(new Set(said), `${said}`).toEqual(new Set(["completed", "failed"]));
 });
 
-it("in a short journal each line is there whole, as long as they are", { timeout: 120_000 }, async () => {
+it("in a short journal each line is there whole, as long as they are", { timeout: TEST_MS }, async () => {
   const stages = STAGES.slice(0, 8), leases = await allClaimed(stages);
   const before = statSync(journal()).size;
-  const answers = await complete(stages, leases, MOST);
-  expect(answers.map((answer) => (answer === "no answer" ? answer : answer.body.outcome?.status ?? answer.body))).toEqual(stages.map(() => "completed"));
+  expect(await complete(stages, leases, MOST)).toEqual(stages.map(() => "completed"));
   expect((statSync(journal()).size - before) / stages.length).toBeGreaterThan(600 * 1024);
-  expect(parseJournal(readFileSync(journal(), "utf-8"), { strict: true }).filter(({ type }) => type === "stage-completed")).toHaveLength(stages.length);
+  expect(recorded()).toEqual([...stages].sort());
 });

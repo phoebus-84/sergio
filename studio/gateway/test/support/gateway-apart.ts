@@ -106,6 +106,14 @@ export class GatewayApart {
     }, 20);
   }
 
+  /** Have the gateway load what it runs a tool and lists a model by, which its first request of each waits for: for a file whose tests ask for them, before they do. */
+  async loadTools(): Promise<void> {
+    for (const url of ["/api/tools", "/api/models?channel=lessons&series=physics&episode=one&role=still-from-prompt"]) {
+      const answer = await this.ask("person", { method: "GET", url }, 25_000);
+      if (answer === "no answer" || answer.status !== 200) throw new Error(`${url} was not answered as the gateway loaded: ${JSON.stringify(answer).slice(0, 300)}`);
+    }
+  }
+
   end(): void {
     clearInterval(this.watch);
     this.child?.removeAllListeners("exit").kill("SIGKILL");
@@ -116,10 +124,11 @@ export class GatewayApart {
     rmSync(this.box, { recursive: true, force: true });
   }
 
-  async ask(who: Who, { method, url, body }: Request): Promise<Answer> {
+  /** `waitMs`: for what is much work by itself, as long as its test lets it take. */
+  async ask(who: Who, { method, url, body }: Request, waitMs = GUARD_MS): Promise<Answer> {
     try {
       const answer = await fetch(this.said.url + url, {
-        method, signal: AbortSignal.timeout(GUARD_MS), headers: { authorization: `Bearer ${this.said[who]}`, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}),
+        method, signal: AbortSignal.timeout(waitMs), headers: { authorization: `Bearer ${this.said[who]}`, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}),
       });
       const text = await answer.text();
       try {

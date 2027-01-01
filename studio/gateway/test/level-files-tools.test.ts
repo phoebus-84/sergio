@@ -9,6 +9,7 @@ const gateway = new GatewayApart();
 beforeAll(async () => {
   gateway.library();
   await gateway.start();
+  await gateway.loadTools();
 }, 60_000);
 beforeEach(() => gateway.library());
 afterAll(() => gateway.close());
