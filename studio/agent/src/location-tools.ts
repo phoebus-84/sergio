@@ -79,7 +79,7 @@ import { needsFfmpeg } from "./media-programs.js";
 import { budgetToBeRead, paidCall } from "./spend.js";
 import { guardPath, readCheckedFile, writePlaceSync } from "./trust-guards.js";
 import { arrived, withStagingTaken } from "./paid-work.js";
-import { countEnded, countMade, dropPlaceJob, heldBelow, idOf, jobSeen, knowAnswered, knownOf, labelOf, letGo, nameOf, notesOf, passedBy, placeJob, releaseUnsent, requestOf, stepsNoted, takeOldNote, wasNeverSent, whoseJob, type AskingEpisode, type PlaceJob, type PlaceSetAt } from "./place-jobs.js";
+import { countEnded, countMade, dropPlaceJob, heldBelow, idOf, jobSeen, knowAnswered, knownOf, labelOf, letGo, nameOf, notesOf, passedBy, placeJob, releaseUnsent, requestOf, stepsNoted, takeOldNote, takeUnread, unreadOf, wasNeverSent, whoseJob, type AskingEpisode, type PlaceJob, type PlaceSetAt } from "./place-jobs.js";
 import { changeSetRecord, framesHash, framesIn, inSet, madeIn, readSetRecord, type FileRecord, type LocationSetRecord, type StepRecord } from "./set-record.js";
 import { runBy } from "./run-context.js";
 import { keptElsewhere, putInUnit, withStaging, type Output } from "./unit-writes.js";
@@ -213,7 +213,7 @@ function setPlace(libraryRoot: string, film: string, location: string, set: stri
 }
 
 /** What a call names a place's set by: a film's, or the episode that asks for one of a place it sees. */
-interface AskedSet { film?: string | undefined; channel?: string | undefined; series?: string | undefined; episode?: string | undefined; location: string; set: string }
+interface AskedSet { film?: string | undefined; channel?: string | undefined; series?: string | undefined; episode?: string | undefined; location: string; set: string; /** What cannot be read of its jobs is to be let go: it stops nothing here. */ free?: boolean | undefined }
 
 /** The set of `location` in the channel or the series `owner`. */
 const sharedSet = (libraryRoot: string, owner: Owner, location: string, set: string): PlaceSetAt => ({
@@ -251,8 +251,8 @@ async function setAsked(libraryRoot: string, asked: AskedSet): Promise<SetPlace>
   if (found.owner.length === 2) {
     // The series was given a place of its own while a job of this episode was under way for the channel's: that one is collected first.
     const above = sharedSet(libraryRoot, [channel], location, set);
-    const job = await placeJob(above);
-    if (job && !job.over && (await whoseJob(libraryRoot, payer, job)).is === "ours") return sharedPlace(above, payer);
+    const job = await placeJob(above).catch((error: unknown) => { if (asked.free) return "unread" as const; throw error; });
+    if (job === "unread" || (job && !job.over && (await whoseJob(libraryRoot, payer, job)).is === "ours")) return sharedPlace(above, payer);
   }
   return sharedPlace(sharedSet(libraryRoot, found.owner, location, set), payer);
 }
@@ -605,11 +605,11 @@ async function begin(place: SetPlace, say: (text: string) => void): Promise<Plac
   const { is } = job.over ? { is: "ours" } : await whoseJob(place.libraryRoot, place.payer, job);
   // One that was never sent is let go by whoever asks, but by its own asker, who goes on with it on the money set aside: unless its request is not there, or the step was made since.
   const isUnsent = !job.over && wasNeverSent(at, job);
-  const isToGo = isUnsent && (is !== "ours" || passedBy(at, job) !== null || await requestOf(at, job).then(() => false, () => true));
+  const isToGo = isUnsent && (is !== "ours" || passedBy(at, job) || await requestOf(at, job).then(() => false, () => true));
   if (isToGo && is !== "ours") say(`⚠️ a job ${job.step} that a call of ${labelOf(job.by)} noted was never sent: what was set aside for it is given back`);
-  const over = job.over ?? (isToGo ? { spent: false } : isUnsent ? null : passedBy(at, job));
+  const over = job.over ?? (isToGo ? { spent: false } : !isUnsent && passedBy(at, job) ? { spent: true } : null);
   if (over) {
-    if (!job.over && !isToGo) say(`⚠️ the job ${job.step} that a call of ${labelOf(job.by)} noted was passed by, the step was made without it: what was set aside for it ${over.spent ? "stays counted as spent, since whether it was sent is not known" : "is given back"}`);
+    if (!job.over && !isToGo) say(`⚠️ the job ${job.step} that a call of ${labelOf(job.by)} noted was passed by, the step was made without it: what was set aside for it stays counted as spent, since a job may run for it`);
     const left = await letGo(at, place.payer, { ...job, over });
     if (left) throw new Error(`the last job of ${nameOf(at)} (${job.step}) is over, and ${left}. Nothing was submitted or reserved`);
     return null;
@@ -642,29 +642,65 @@ async function onlyOneAtTheSet<T>(libraryRoot: string, asked: AskedSet, step: st
 /** A film's set, at one of its steps; a place's is one whatever the step. */
 const atStep = (place: SetPlace, step: string | null | undefined): SetPlace => (place.shared || !step ? place : { ...place, at: { ...place.at, step } });
 
+/** Whether what is done now is a person's run, and not the agent's call. */
+const isPersons = (): boolean => runBy().origin === "human";
+
+/** Do `work` while no call is at the set, or at the film's step; `otherwise` when one is. */
+function aloneAt<T>({ at, payer }: SetPlace, work: () => Promise<T>, otherwise: () => Promise<T>): Promise<T> {
+  const held = new Error("held");
+  return withNameHeld(at.libraryRoot, setHold(at.libraryRoot, { channel: payer.channel, location: at.location, set: at.set }, at.step ?? null), work, () => held).catch((error: unknown) => (error === held ? otherwise() : Promise.reject(error)));
+}
+
+/**
+ * Let a set go whose job cannot be told, since its note, or what is known beside
+ * it, cannot be read: a person's alone, who looked at the provider's own list.
+ * Whether a job runs is then not known, so no money is given back. A job that can
+ * be read, beside what cannot, is closed as one that is given up.
+ */
+async function freeUnread(place: SetPlace, step: string | undefined): Promise<string> {
+  const all = place.shared ? [place] : stepsNoted(place.at, true).filter((one) => step === undefined || one === step).map((one) => atStep(place, one));
+  const found: string[] = [];
+  for (const one of all) {
+    const { at, payer } = one;
+    if (!(await unreadOf(at, payer))) continue;
+    if (!isPersons()) throw new Error(`the job of ${nameOf(at)} cannot be read, and only a person lets it go: whether one runs at Atlas is not known, and its step may be paid again. Ask them to look at atlas.worldlabs.ai, and to run ${LOCATION_SETS_TOOL} with the same { cancel: { …, free: true } } from the application. Nothing was changed`);
+    await aloneAt(one, async () => {
+      const unread = await unreadOf(at, payer);
+      if (!unread) return;
+      const job = unread.note ? null : await placeJob(at);
+      if (job && !job.over && (await whoseJob(at.libraryRoot, payer, job)).is === "theirs") throw new Error(`the job ${job.step} of ${nameOf(at)} was asked for by ${labelOf(job.by)}, which pays it: it is closed at that episode. Nothing was changed`);
+      const left = job ? await letGo(at, payer, { ...job, over: job.over ?? { spent: true, closed: "given up on a person's word: its provider was not asked" } }) : null;
+      if (left) throw new Error(`${left}. Nothing was let go`);
+      await takeUnread(at, unread);
+      found.push(`🛑 ${nameOf(at)} is let go on a person's word, and Atlas was not asked: ${Object.values(unread).join("; ")}. ` +
+        (job ? `Its job ${job.step} is given up, and its price stays on the ledger of ${labelOf(job.by)} (${priceText(job.price)})` : "Whatever was set aside for its job stays counted on the ledger of whoever asked for it"));
+    }, () => Promise.reject(new Error(`a call is at work on ${nameOf(at)} now: end that call first. Nothing was changed`)));
+  }
+  if (found.length === 0) throw new Error(`what is noted of the jobs of ${place.at.shown}${step ? ` (${step})` : ""} can be read, so nothing is let go: stop its job with { cancel: { …, step } }, or give it up with { cancel: { …, step, giveUp: true } }`);
+  return found.join("\n");
+}
+
 /**
  * Stop a job of a set, for the film or the episode that asked for it. The note goes
  * only once the job is over: while it runs, another would be a second one.
  */
-async function stopJob(place: SetPlace, { step, giveUp }: { step: string; giveUp?: boolean | undefined }, atlas: () => AtlasClient, signal: AbortSignal | undefined): Promise<string> {
+async function stopJob(place: SetPlace, { step, giveUp }: { step?: string | undefined; giveUp?: boolean | undefined }, atlas: () => AtlasClient, signal: AbortSignal | undefined): Promise<string> {
   const { at } = place;
   await takeOldNote(at, place.payer);
+  if (step === undefined) throw new Error(`which job of ${place.at.shown}? Give its \`step\`, as listed`);
   const job = await placeJob(at);
   if (!job || job.over || job.step !== step) throw new Error(`${nameOf(at)} has no job named ${step}: ${job && !job.over ? `its job is ${job.step}` : place.shared ? "it has none" : `its jobs are ${stepsNoted(at).join(", ") || "none"}`}`);
   if ((await whoseJob(at.libraryRoot, place.payer, job)).is === "theirs") throw new Error(`the job ${job.step} of ${nameOf(at)} was asked for by ${labelOf(job.by)}, which pays it: that episode stops it, and ${labelOf(place.payer)} does not. Nothing was asked of Atlas`);
   /** The money of a job stopped by its asker stays counted at its price: what Atlas charged is not said, but of a run that failed and is free. Counted as ended, the step asked for again is a new job. */
-  const forget = async (spent = true) => {
-    const ended = { ...job, over: { spent } };
+  const forget = async (spent = true, closed?: string) => {
+    const ended = { ...job, over: { spent, ...(closed ? { closed } : {}) } };
     await countEnded(at, job.step);
     await notesOf(at).write(ended);
     const left = await letGo(at, place.payer, ended);
     return left ? `. ⚠️ ${left}` : "";
   };
   // While a call waits for the job, its note is that call's.
-  const alone = <T>(work: () => Promise<T>, otherwise: () => Promise<T>): Promise<T> => {
-    const held = new Error("held");
-    return withNameHeld(at.libraryRoot, setHold(at.libraryRoot, { channel: place.payer.channel, location: at.location, set: at.set }, at.step ?? null), work, () => held).catch((error: unknown) => (error === held ? otherwise() : Promise.reject(error)));
-  };
+  const alone = <T>(work: () => Promise<T>, otherwise: () => Promise<T>): Promise<T> => aloneAt(place, work, otherwise);
   if (wasNeverSent(at, job)) {
     return alone(async () => {
       const left = await letGo(at, place.payer, { ...job, over: { spent: false } });
@@ -673,8 +709,8 @@ async function stopJob(place: SetPlace, { step, giveUp }: { step: string; giveUp
   }
   if (giveUp) {
     return alone(async () => {
-      const left = await forget();
-      return `🛑 the job ${job.step} of ${nameOf(at)}${job.operationId ? ` (Atlas operation ${job.operationId})` : ""} is given up, and Atlas was not asked. Its price stays on the ledger of ${labelOf(place.payer)} (${priceText(job.price)}); the step, asked for again, is a new job and a new payment${left}`;
+      const left = await forget(true, `given up on ${isPersons() ? "a person's" : "the agent's"} word: its provider was not asked`);
+      return `🛑 the job ${job.step} of ${nameOf(at)}${job.operationId ? ` (Atlas operation ${job.operationId})` : ""} is given up${isPersons() ? " on a person's word" : ""}, and Atlas was not asked: whether it ended is not known. Its price stays on the ledger of ${labelOf(place.payer)} (${priceText(job.price)}); the step, asked for again, is a new job and a new payment${left}`;
     }, () => Promise.reject(new Error(`a call is waiting for the job ${job.step} of ${nameOf(at)} now: end that call first`)));
   }
   const { operationId } = job;
@@ -702,6 +738,33 @@ function setHold(libraryRoot: string, { film, channel, location, set }: Omit<Ask
   } catch { /* it is not there: the call says so */ }
   return `${step === null ? "" : `the step ${step} of `}the set ${set} of the place ${location} in ${of}`;
 }
+
+/** A job of a set as it is shown to whoever asks. */
+interface JobShown {
+  step: string;
+  startedAt: string;
+  /** Who asked for it, and pays: the film, or the episode, at which it is stopped or given up. */
+  askedBy: string;
+  /** Whether that is who asks now; null when no episode asks. One that nobody has any more (its episode was deleted) is anyone's. */
+  isYours: boolean | null;
+  operationId: string | null;
+  /** Nothing was ever sent for it, which is known on the machine that noted it. */
+  neverSent: boolean;
+  /** What is set aside for it, as the engine has it. */
+  price: PlaceJob["price"];
+  /** Where it stands at the provider, and when that was asked; null when it was not asked now. */
+  provider: { state: string | null; done: boolean | null; askedAt: string; problem: string | null } | null;
+}
+
+async function shownJob(place: SetPlace, at: PlaceSetAt, job: Omit<PlaceJob, "requestSha256">, isAsked: boolean): Promise<JobShown> {
+  const whole = { ...job, requestSha256: "" };
+  return {
+    step: job.step, startedAt: job.startedAt, askedBy: labelOf(job.by), isYours: isAsked ? (await whoseJob(place.libraryRoot, place.payer, whole)).is !== "theirs" : null,
+    operationId: job.operationId, neverSent: await isKnown(() => wasNeverSent(at, whole)), price: job.price, provider: null,
+  };
+}
+/** What is known is not read for what is only shown: false then. */
+const isKnown = async (ask: () => boolean): Promise<boolean> => { try { return ask(); } catch { return false; } };
 
 /** Whose place a set is of, as its records say it. */
 const whoseOf = ({ shared, payer }: SetPlace): Pick<LocationSetRecord, "film" | "of" | "askedBy"> =>
@@ -1337,6 +1400,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
     description:
       "List the 3D sets of a film's locations, or of the places a channel's series sees (channel and series in place of film): what each holds (posed frames, views, splats, meshes), what it is taken to have cost, the licence it was made under, and any Atlas job still running for it, and of a shared place which episode asked for it. Free. " +
       "With `cancel` (a location, a set and the step's name as listed), asks Atlas to stop that job: a request, and best-effort — a job that had already finished keeps its result. The key needs `operations.cancel` for it. One that had finished stays to be collected: call the step's tool again. Of a place of a channel or of a series, only the episode that asked for a job stops it (give `episode`). `giveUp` forgets a job that cannot be collected or was never heard of: its price stays on the ledger. " +
+      "`free` lets a set go whose job cannot be read, and is a person's alone: ask them. " +
       "Also says what each step is priced at, and what the operator has still to state in library/.render/worldlabs-atlas.json. What was really charged is on the account's Usage page.",
     parameters: Type.Object({
       film: Type.Optional(Type.String({ description: "The film's slug" })),
@@ -1345,9 +1409,10 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       episode: Type.Optional(Type.String({ description: "…and, to stop a job, the episode that asked for it" })),
       location: Type.Optional(Type.String({ description: "Only this location's sets" })),
       cancel: Type.Optional(Type.Object({
-        location: Type.String(), set: Type.String(), step: Type.String({ description: "The job's step, as listed: pose, splat-draft, mesh-draft, views-<id>" }),
+        location: Type.String(), set: Type.String(), step: Type.Optional(Type.String({ description: "The job's step, as listed: pose, splat-draft, mesh-draft, views-<id>. Not needed with `free`" })),
         giveUp: Type.Optional(Type.Boolean({ description: "Forget the job, without asking Atlas, and leave its price on the ledger. Only when it can be neither collected nor stopped: asked for again, the step is a new job and is paid again" })),
-      }, { description: "Ask Atlas to stop a job" })),
+        free: Type.Optional(Type.Boolean({ description: "Let the set go when the note of its job cannot be read. A person's alone, once they looked at the provider's own list of jobs: what was set aside stays counted, and the step may be paid a second time" })),
+      }, { description: "Ask Atlas to stop a job, or close one" })),
     }),
     async execute(_toolCallId, params, signal) {
       const { film } = params;
@@ -1367,7 +1432,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
 
       if (params.cancel) {
         const place = await setAsked(LIBRARY_ROOT, film === undefined ? { ...params, ...params.cancel } : { film, ...params.cancel });
-        lines.push(await stopJob(atStep(place, params.cancel.step), params.cancel, atlas, signal));
+        lines.push(params.cancel.free ? await freeUnread(place, params.cancel.step) : await stopJob(atStep(place, params.cancel.step), params.cancel, atlas, signal));
       }
 
       /** Each set there is: its place, and what it is a set of. */
@@ -1400,18 +1465,28 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       const listed: Record<string, unknown>[] = [];
       for (const { location, set, place } of sets) {
         const named = nameOf(place.at.step === undefined && !place.shared ? { ...place.at, step: "" } : place.at);
-        const jobs: Omit<PlaceJob, "requestSha256">[] = [];
-        let record: LocationSetRecord | null;
-        try {
-          for (const at of place.shared ? [place.at] : stepsNoted(place.at).map((step) => atStep(place, step).at)) {
-            const job = await jobSeen(at, place.payer);
-            if (job && !job.over) jobs.push(job);
+        const jobs: JobShown[] = [];
+        /** What cannot be read of its jobs, each with why: a person lets it go. */
+        const unread: { step: string | null; why: string }[] = [];
+        let record: LocationSetRecord | null = null;
+        // One set of many: what is wrong with it is said, and the others are listed.
+        const wrong = (error: unknown) => error instanceof Error ? error.message : String(error);
+        for (const at of place.shared ? [place.at] : stepsNoted(place.at, true).map((step) => atStep(place, step).at)) {
+          try {
+            const why = await unreadOf(at, place.payer);
+            if (why) unread.push({ step: at.step ?? null, why: Object.values(why).join("; ") });
+            const job = why?.note || why?.old ? null : await jobSeen(at, place.payer);
+            if (job && !job.over) jobs.push(await shownJob(place, at, job, params.episode !== undefined || film !== undefined));
+          } catch (error) {
+            unread.push({ step: at.step ?? null, why: wrong(error) });
           }
+        }
+        for (const { why } of unread) lines.push(`${named} cannot be read: ${why}`);
+        try {
           record = readSetRecord(place);
         } catch (error) {
-          // One set of many: what is wrong with it is said, and the others are listed.
-          lines.push(`${named} cannot be read: ${error instanceof Error ? error.message : String(error)}`);
-          continue;
+          lines.push(`${named} cannot be read: ${wrong(error)}`);
+          if (jobs.length === 0 && unread.length === 0) continue;
         }
         if (record) {
           const spent = [record.posed, ...Object.values(record.views), ...Object.values(record.splats), ...Object.values(record.meshes)].reduce((sum, step) => sum + (step?.costUsd ?? 0), 0);
@@ -1425,27 +1500,29 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
             lines.push(`   ${mesh.file}: mesh ${id} from the ${mesh.from} splat, ${describeModel(mesh.holds)}`);
             if (mesh.place) lines.push(...describePlace(mesh.place).map((line) => `     ${line}`));
           }
-        } else if (jobs.length === 0) continue;
-        else lines.push(`${named} — nothing in it yet`);
+        } else if (jobs.length === 0 && unread.length === 0) continue;
+        else if (jobs.length > 0) lines.push(`${named} — nothing in it yet`);
         for (const job of jobs) {
           let state = keyed ? "" : ` (${API_KEY_ENV} is not set: its state cannot be asked)`;
-          if (!job.operationId) state = " — whether Atlas has it was not heard: call the step's tool again, which asks under the same name";
+          if (!job.operationId) state = job.neverSent ? " — it was never sent: the step asked for again goes on with it, and stopping it costs nothing" : " — whether Atlas has it was not heard: call the step's tool again, which asks under the same name";
           else if (keyed) {
             try {
               const operation = await atlas().getOperation(job.operationId, signal);
+              job.provider = { state: operation.state, done: operation.done, askedAt: new Date().toISOString(), problem: null };
               state = `: ${operation.state} at Atlas${operation.done ? " — call the step's tool again to collect it" : ""}`;
             } catch (e) {
+              job.provider = { state: null, done: null, askedAt: new Date().toISOString(), problem: e instanceof Error ? e.message.slice(0, 200) : String(e) };
               state = ` (its state could not be asked: ${e instanceof Error ? e.message.slice(0, 120) : String(e)})`;
             }
           }
-          lines.push(`   ⏳ job ${job.step}: ${job.operationId ? `Atlas operation ${job.operationId}, ` : ""}submitted ${job.startedAt}${place.shared ? ` for ${labelOf(job.by)}` : ""}, reserved at ${priceText(job.price)}${state}`);
+          lines.push(`   ⏳ job ${job.step}: ${job.operationId ? `Atlas operation ${job.operationId}, ` : ""}submitted ${job.startedAt}${place.shared ? ` for ${job.askedBy}` : ""}, reserved at ${priceText(job.price)}${state}`);
         }
         if (record) {
           const terms = place.shared ? heldBelow(place.levelDir, join(place.dir, "licence.json")) : join(place.dir, "licence.json");
           const licence = existsSync(terms) ? JSON.parse(readFileSync(terms, "utf-8")) as { plan?: string; commercialUse?: boolean } : null;
           lines.push(`   licence: plan ${licence?.plan ?? "unstated"}, ${licence?.commercialUse ? "yours to use, commercially too" : "personal, non-commercial use only"}`);
         }
-        listed.push({ location, set, ...(place.shared ? { of: ownerLabel(place.shared.owner) } : {}), record, jobs });
+        listed.push({ location, set, ...(place.shared ? { of: ownerLabel(place.shared.owner) } : {}), record, jobs, unread });
       }
       if (listed.length === 0) lines.push(`${film ?? [params.channel, params.series].filter(Boolean).join("/")} has no location sets${params.location ? ` for ${params.location}` : ""}: start one with ${LOCATION_SET_TOOL}`);
       lines.push(

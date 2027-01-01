@@ -26,7 +26,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { ownerLabel, type Owner } from "@studio/cast";
 import type { AtlasEstimate, AtlasTask } from "@av/worldlabs-atlas";
 import { budgetLedgerDir, readBudget, reservationIn, toMicros } from "@studio/contracts/src/budget.mjs";
@@ -36,7 +36,7 @@ import { realPathOf } from "@studio/contracts/src/file-place.mjs";
 import { folderNow } from "@studio/contracts/src/folder-now.mjs";
 import { placeAsked, putFile, takeAway, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
 import { engineRecordAt } from "@studio/contracts/src/engine-records.mjs";
-import { SELF, episodePath, filmSetJobPath, placeJobPath } from "@studio/contracts/src/layout.mjs";
+import { SELF, episodePath, filmSetJobPath, isSetStep, placeJobPath } from "@studio/contracts/src/layout.mjs";
 import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 import { closeOver } from "./spend.js";
@@ -80,7 +80,7 @@ export interface PlaceJob {
   /** Null until the provider said it has the job. */
   operationId: string | null;
   /** Written when nothing is waited for any more: its files are kept, or it ended without any. `spent`: whether its money stays spent. */
-  over: null | { spent: boolean };
+  over: null | { spent: boolean; /** How it was closed, when nobody saw it end: said with its money on the ledger. */ closed?: string };
 }
 
 /** Whether two notes are of one job: one asking of it, on one reservation. */
@@ -131,13 +131,13 @@ export async function placeJob(at: PlaceSetAt): Promise<PlaceJob | null> {
   try {
     job = JSON.parse(await readAt(at, file, LONGEST_NOTE)) as PlaceJob;
   } catch (error) {
-    throw new Error(`the note of the job of ${nameOf(at)} (${said}, in ${ownerLabel(at.owner)}) cannot be read, so whether a job is under way is not known: nothing was asked for. A person looks at the provider's own list of jobs first. Once the note is taken away, on the disk, what was set aside for the job stays counted on the ledger of the episode that asked for it, and its step may be paid a second time (${error instanceof Error ? error.message : String(error)})`);
+    throw new Error(`the note of the job of ${nameOf(at)} (${said}, in ${ownerLabel(at.owner)}) cannot be read, so whether a job is under way is not known: nothing was asked for. A person looks at the provider's own list of jobs, and then lets the set go (pva_location_sets { cancel: { …, free: true } }): what was set aside for the job stays counted on the ledger of whoever asked for it, and its step may be paid a second time (${error instanceof Error ? error.message : String(error)})`);
   }
   const { by, price } = isObject(job) ? job : ({} as PlaceJob);
   const whole = isObject(job) && job.version === 1 && [job.step, job.task, job.asked, job.reserveId, job.purpose, job.key, job.requestSha256, job.startedAt].every(isText) && isObject(price) && Number.isSafeInteger(job.madeBefore)
     && isObject(by) && [by.channel, by.series, by.episode].every(isText) && (job.operationId === null || isText(job.operationId))
     && (job.over === null || (isObject(job.over) && typeof job.over.spent === "boolean"));
-  if (!whole) throw new Error(`the note of the job of ${nameOf(at)} (${said}, in ${ownerLabel(at.owner)}) is not one this version of Sergio reads: nothing was asked for`);
+  if (!whole) throw new Error(`the note of the job of ${nameOf(at)} (${said}, in ${ownerLabel(at.owner)}) is not one this version of Sergio reads: nothing was asked for. A person lets the set go (pva_location_sets { cancel: { …, free: true } }) once they looked at the provider's own list of jobs`);
   return job;
 }
 
@@ -260,7 +260,7 @@ function knownNow(at: PlaceSetAt): SetKnown | null {
   } catch { /* said below */ }
   const areTexts = (list: unknown): boolean => Array.isArray(list) && list.every(isText);
   if (!isObject(doc) || doc.version !== 1 || !isText(doc.mark) || !areTexts(doc.noted) || !areTexts(doc.answered) || ![doc.ended, doc.made].every((counts) => isObject(counts) && Object.values(counts).every(Number.isSafeInteger))) {
-    throw new Error(`what is known here of the jobs of ${nameOf(at)} cannot be read (${relative(at.levelDir, file).split(sep).join("/")}): nothing was asked for. Once that file is taken away, on the disk, what earlier calls set aside for the set stays counted, and a step whose job ended may be answered with that job, and be paid again`);
+    throw new Error(`what is known here of the jobs of ${nameOf(at)} cannot be read (${relative(at.levelDir, file).split(sep).join("/")}): nothing was asked for. Once a person lets it go (pva_location_sets { cancel: { …, free: true } }), what earlier calls set aside for the set stays counted, and a step whose job ended may be answered with that job, and be paid again`);
   }
   return doc;
 }
@@ -292,12 +292,12 @@ export const countMade = (at: PlaceSetAt, step: string, key: string): Promise<vo
 /**
  * Whether a noted job was passed by: the step was made here since the call that
  * noted it looked, and by another job, since this one's provider never said that it had it.
- * Such a call had lost the set, and left its note. `spent`: whether its money stays spent: it does once its request
- * may have left, whether or not the provider was heard to answer, since a job may run for it.
+ * Such a call had lost the set, and left its note. Its money stays spent, unless it is known
+ * that its request never left (`wasNeverSent`): a job may run for it.
  */
-export function passedBy(at: PlaceSetAt, job: PlaceJob): { spent: boolean } | null {
+export function passedBy(at: PlaceSetAt, job: PlaceJob): boolean {
   const known = knownNow(at);
-  return job.operationId === null && known && (known.made[job.step] ?? 0) > job.madeBefore ? { spent: known.answered.includes(job.key) || maySent(at, job.reserveId) } : null;
+  return job.operationId === null && known !== null && (known.made[job.step] ?? 0) > job.madeBefore;
 }
 
 /** One more job of a step ended with nothing made. */
@@ -341,10 +341,10 @@ export async function releaseUnsent(at: PlaceSetAt, asker: AskingEpisode, job: P
  * it, whoever asks, and then its note taken away. Null when both are done; else
  * what is left, which the next asking does.
  */
-export async function letGo(at: PlaceSetAt, asker: AskingEpisode, job: PlaceJob & { over: { spent: boolean } }, binding?: ModelBinding): Promise<string | null> {
+export async function letGo(at: PlaceSetAt, asker: AskingEpisode, job: PlaceJob & { over: NonNullable<PlaceJob["over"]> }, binding?: ModelBinding): Promise<string | null> {
   for (const episode of [asker, job.by]) {
     if (await onLedgerOf(at.libraryRoot, episode, job).catch(() => "open") !== "open") continue;
-    const why = await closeOver({ libraryRoot: at.libraryRoot, ...episode }, job.reserveId, job.over.spent ? { currency: "USD", micros: toMicros(job.price.usd) } : null, "the job made nothing, and its provider charges nothing for it", { providerRequestId: job.operationId ?? undefined, binding });
+    const why = await closeOver({ libraryRoot: at.libraryRoot, ...episode }, job.reserveId, job.over.spent ? { currency: "USD", micros: toMicros(job.price.usd) } : null, "the job made nothing, and its provider charges nothing for it", { providerRequestId: job.operationId ?? undefined, binding, ...(job.over.closed ? { detail: { closed: job.over.closed } } : {}) });
     if (why) return `what was set aside for this job is still open on the ledger of ${labelOf(episode)}, and counts there: ${why}. The next asking of this set closes it`;
     break;
   }
@@ -397,7 +397,7 @@ async function oldNote(at: PlaceSetAt, payer: AskingEpisode): Promise<{ file: st
       if (isObject(said) && [said["operationId"], said["asked"], said["task"]].every(isText)) old = said;
     }
   } catch { /* said below */ }
-  if (!old) throw new Error(`${named}, a note of a job from before jobs were noted beside the places, cannot be read: whether a job is under way is not known, and nothing was asked for. A person looks at the provider's own list of jobs, and then takes the note away on the disk: what was set aside for it stays counted, and its step may be paid a second time`);
+  if (!old) throw new Error(`${named}, a note of a job from before jobs were noted beside the places, cannot be read: whether a job is under way is not known, and nothing was asked for. A person looks at the provider's own list of jobs, and then lets it go (pva_location_sets { cancel: { …, free: true } }): what was set aside for it stays counted, and its step may be paid a second time`);
   const found = isText(old["reserveId"]) ? await reservationIn(budgetLedgerDir(at.libraryRoot, payer), old["reserveId"], { root: at.libraryRoot }) : null;
   const ours = found?.purpose?.startsWith(`location ${at.location}, set ${at.set}: `) && found.estimate ? { purpose: found.purpose, usd: found.estimate.micros / 1e6 } : null;
   const request = isObject(old["request"]) ? old["request"] : {};
@@ -425,9 +425,50 @@ export async function takeOldNote(at: PlaceSetAt, payer: AskingEpisode): Promise
   });
 }
 
-/** The jobs that are noted of a film's set, one for each step, and those of before. */
-export function stepsNoted(at: PlaceSetAt): string[] {
+/** The steps of a film's set that a job is noted for, here or as they were before; with `known`, those too of which only what is known beside a note is there. */
+export function stepsNoted(at: PlaceSetAt, known = false): string[] {
   const here = dirname(heldBelow(at.levelDir, filmSetJobPath(at.libraryRoot, at.owner[0], at.location, at.set, "a")));
   const names = [here, join(at.levelDir, at.shown, "jobs")].flatMap((dir) => (lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() ? readdirSync(dir) : []));
-  return [...new Set(names.filter((name) => /^[^.]+\.json$/.test(name)).map((name) => name.slice(0, -".json".length)))].sort();
+  const steps = names.map((name) => /^([^.]+)(\.record)?\.json$/.exec(name)).filter((found) => found && (known || !found[2]) && isSetStep(found[1]!)).map((found) => found![1]!);
+  return [...new Set(steps)].sort();
+}
+
+/** What cannot be read of a set's jobs, each with why: the note of its job, what is known beside it, and the note a film's set has in itself from before. */
+export interface Unread { note?: string; known?: string; old?: string }
+
+const whyNot = async (read: () => unknown): Promise<string | undefined> => {
+  try {
+    await read();
+    return undefined;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+};
+
+/** Null when all there is can be read. */
+export async function unreadOf(at: PlaceSetAt, payer: AskingEpisode): Promise<Unread | null> {
+  const note = await whyNot(() => placeJob(at));
+  const known = await whyNot(() => knownNow(at));
+  const old = note === undefined ? await whyNot(() => oldNote(at, payer)) : undefined;
+  return note ?? known ?? old ? { ...(note ? { note } : {}), ...(known ? { known } : {}), ...(old ? { old } : {}) } : null;
+}
+
+/** Take away what cannot be read of a set's jobs, whatever is at its name; of the note, its request with it. Nothing of a ledger is touched. */
+export async function takeUnread(at: PlaceSetAt, unread: Unread): Promise<void> {
+  const slot = slotOf(at);
+  const take = (file: string, own: "place-jobs" | "place-set"): void => {
+    const there = lstatSync(file, { throwIfNoEntry: false });
+    if (there) (there.isDirectory() ? takeFolder : takeAway)(file, { own });
+  };
+  await atTheDoors(at.libraryRoot, () => {
+    // What is at the name itself is taken, a link too; what it is in is held as ever.
+    const dir = heldBelow(at.levelDir, dirname(slot));
+    const name = basename(slot, ".json");
+    if (unread.note) {
+      const requests = readdirSync(dir).filter((one) => one === `${name}.request.json` || (one.startsWith(`${name}.request-`) && one.endsWith(".json")));
+      for (const one of [...requests, `${name}.json`]) take(join(dir, one), "place-jobs");
+    }
+    if (unread.known) take(join(dir, `${name}.record.json`), "place-jobs");
+    if (unread.old) take(join(at.levelDir, at.shown, "jobs", `${name}.json`), "place-set");
+  });
 }

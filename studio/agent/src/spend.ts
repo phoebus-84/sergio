@@ -257,11 +257,11 @@ export async function budgetToBeRead({ libraryRoot, channel, series, episode }: 
  * settings say or whether they can be read. Null when it is closed, now or
  * before; else why it is not.
  */
-export async function closeOver({ libraryRoot, ...episode }: PaidCallTarget, reserveId: string, cost: Money | null, why: string, extra: { providerRequestId?: string | undefined; binding?: ModelBinding | undefined } = {}): Promise<string | null> {
+export async function closeOver({ libraryRoot, ...episode }: PaidCallTarget, reserveId: string, cost: Money | null, why: string, extra: { providerRequestId?: string | undefined; binding?: ModelBinding | undefined; /** Of a cost, what its line says besides. */ detail?: Record<string, unknown> | undefined } = {}): Promise<string | null> {
   const dir = budgetLedgerDir(libraryRoot, episode);
   const line = { root: libraryRoot, episode, actor: runActor(), correlationId: runStep(), reserveId, binding: extra.binding };
   const closed = cost
-    ? await settleSpend(dir, { ...line, cost, basis: "estimate", ...(extra.providerRequestId ? { providerRequestId: extra.providerRequestId } : {}) })
+    ? await settleSpend(dir, { ...line, cost, basis: "estimate", ...(extra.providerRequestId ? { providerRequestId: extra.providerRequestId } : {}), ...(extra.detail ? { detail: extra.detail } : {}) })
     : await releaseSpend(dir, { ...line, reason: why });
   return closed.ok || closed.code === "BUDGET_NOT_OPEN" ? null : closed.reason;
 }

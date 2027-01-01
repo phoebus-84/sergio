@@ -60,9 +60,8 @@ const WORKFLOW_INPUTS = Object.freeze({ "$.inputs": "the workflow's inputs, by t
  * tools, unit and character making, cuts and styles (the gateway has routes
  * for what a person does there); skills, configuration, health and issue
  * reports; what writes data and no media (specs, timelines, manifests, takes'
- * alignment, a face's timeline); what works on several units at once
- * (pva_run_job, pva_compose_videos), since a run is one unit's; and
- * pva_location_sets, which reads but also cancels a paid job.
+ * alignment, a face's timeline); and what works on several units at once
+ * (pva_run_job, pva_compose_videos), since a run is one unit's.
  *
  * A tool goes in only once its `execute` was read, down to the processes it
  * starts and the files it opens: it builds no shell command from a parameter;
@@ -130,6 +129,9 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
   pva_location_set: { kind: "model3d", filmOrEpisode: true, why: "starts a location's set from pictures" },
   pva_location_splat: { kind: "model3d", filmOrEpisode: true, why: "makes the splat of a location's set" },
   pva_location_mesh: { kind: "model3d", filmOrEpisode: true, why: "makes the mesh of a location's set" },
+
+  // It reads, and with `cancel` closes a paid job, so it is not answered at once as what only reads.
+  pva_location_sets: { kind: "research", filmOrEpisode: true, why: "the 3D sets of the film's places, or of those the episode sees, with the jobs they have at the provider; and stops a job, gives it up, or lets go of one that cannot be read, which holds its set" },
 
   // Files made from files
   pva_edit_audio: { kind: "edit", why: "cuts, layers and mixes sound", opaque: { "$.recipe": "the edit's own document: the folder it works in is found from the unit before it is read" } },
@@ -211,6 +213,7 @@ export const WRITES_UNJOURNALED: Readonly<Record<string, string>> = Object.freez
   pva_ingest_footage: "footage is links or copies of a camera's files, gigabytes at a time, with a catalog of its own that says what came in and when",
   pva_footage: "writes a clip's note in the footage's catalog, whose lock and format are @studio/film's",
   pva_index_media_meaning: "writes nothing of a unit's: its index and the stills it shows are a cache of the channel's or the film's (`.cache/media-index/`), made again from the files at no cost",
+  pva_location_sets: "writes no file of the unit's: a job it closes is the engine's own note, and a line of the ledger",
   pva_inspect_media: "writes a contact sheet of a file, a view made again whenever it is asked for",
 });
 
