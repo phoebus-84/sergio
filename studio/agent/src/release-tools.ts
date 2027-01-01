@@ -16,7 +16,10 @@
 // hash, in form.json beside the entry.
 //
 // A release is made in the staging of the level whose the character is, which no
-// history reads and the next run sweeps, and is put in its place with its record.
+// history reads and the next run sweeps, and is given its place and its record at
+// once: both, or neither. One that would say what the newest release says is not
+// made again. It reads and hashes every file for seconds, so the gateway runs it
+// apart (./apart.ts, ADR-0093).
 // ---------------------------------------------------------------------------
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -25,12 +28,14 @@ import { Type } from "typebox";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative } from "node:path";
-import { FORMS_DIR, type FormLicence, type FormMaker } from "@studio/contracts/src/character.mjs";
+import { FORMS_DIR, type CharacterForm, type FormLicence, type FormMaker } from "@studio/contracts/src/character.mjs";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { putMade, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { openStaging } from "@studio/contracts/src/unit-outputs.mjs";
-import { CastError, findCharacter, inCharacter, ownerDir, ownerLabel, releaseForm, updateCharacter, type Owner } from "@studio/cast";
+import { isDeepStrictEqual } from "node:util";
+import { CastError, findCharacter, hashTree, inCharacter, ownerDir, ownerLabel, releaseForm, updateCharacter, verifyRelease, type Owner } from "@studio/cast";
+import { runsApart } from "./apart.js";
 import { FACINGS, readGlb, type Facing } from "./glb.js";
 import { examineRig } from "./rig-exam.js";
 import { RIG_STRAIN_MARKS } from "./rig-sheet-tools.js";
@@ -163,6 +168,7 @@ async function releaseFace(
   libraryRoot: string,
   params: { channel: string; series: string; episode: string; character: string; face: string; form?: string; release?: string; note?: string; current?: boolean; licence?: Record<string, unknown> },
   face: FaceKept,
+  signal?: AbortSignal,
 ) {
   const found = findCharacter(libraryRoot, { channel: params.channel, series: params.series }, params.character);
   if ("missing" in found) throw new Error(`${found.missing}: make the character first (pva_create_character)`);
@@ -201,11 +207,15 @@ async function releaseFace(
     const faced = keepFace(face, keep);
     const record: ReleasedForm = { ...sourceRecord, face: faced, files, madeAt: new Date().toISOString() };
     writeFileSync(join(work, RELEASED_FORM_FILE), `${JSON.stringify(record, null, 2)}\n`);
+    const again = releasedAlready(found.dir, form, record, params);
+    if (again) return alreadyReleased(`${found.manifest.name} (${ownerLabel(found.owner)}/${id})`, formId, again, found.manifest);
     const put = await writePlace(libraryRoot, found.dir, folder);
+    const made = hashTree(work);
+    signal?.throwIfAborted();
     const recorded = await inCharacter(libraryRoot, found.owner, id, () => recordedRelease(work, put, () => {
       updateCharacter(libraryRoot, found.owner, id, { form: { id: formId, can: canWithFace(form.can ?? {}, face) } });
       return releaseForm(libraryRoot, found.owner, id, {
-        form: formId, release: releaseId, entry: source.entry ?? "rig.glb",
+        form: formId, release: releaseId, entry: source.entry ?? "rig.glb", tree: made,
         madeWith: [...(source.madeWith ?? []), { tool: "pva_make_face", note: `a face added to ${source.id}` }],
         ...(params.licence ? { licence: params.licence as unknown as FormLicence } : source.licence ? { licence: source.licence } : {}),
         note: params.note ?? `${source.id} with a face`,
@@ -227,9 +237,34 @@ async function releaseFace(
   }
 }
 
+/** What a form.json says of what was released, but for when, for the clips that were not, and for which copy of the same file each was made from. */
+const whatIsIn = ({ madeAt: _madeAt, leftOut: _leftOut, files, ...said }: ReleasedForm) => JSON.parse(JSON.stringify({ ...said, files: files.map(({ file, sha256: hash }) => [file, hash]).sort() })) as unknown;
+
+/** The newest release of a form when this one would say no more than it does: asked for twice, one is made. Null for one with another note, licence or content, or whose files are not there, or not what was released. */
+function releasedAlready(dir: string, form: CharacterForm | undefined, record: ReleasedForm, asked: { release?: string; note?: string; licence?: unknown }) {
+  const newest = form?.releases?.at(-1);
+  if (!newest || asked.release !== undefined) return null;
+  if ((asked.note !== undefined && asked.note !== newest.note) || (asked.licence !== undefined && !isDeepStrictEqual(asked.licence, newest.licence))) return null;
+  const folder = join(dir, ...newest.path.split("/"));
+  const was = readReleasedForm(folder);
+  return was && isDeepStrictEqual(whatIsIn(was), whatIsIn(record)) && verifyRelease(dir, newest).state === "as-released" ? { release: newest, folder, form: was, isCurrent: form!.current === newest.id } : null;
+}
+
+const alreadyReleased = (who: string, formId: string, { release, folder, form, isCurrent }: NonNullable<ReturnType<typeof releasedAlready>>, manifest: unknown) => ({
+  content: [{ type: "text" as const, text: `${who}: "${formId}" ${release.id} is this already, file by file: nothing was released again${isCurrent ? "" : `. It is not the form's current release: make it so, or name another with \`release\``}` }],
+  details: { folder, character: manifest, release, form } as unknown as Record<string, unknown>,
+});
+
 /** Give a release made aside its folder, and put it on record: both, or neither. */
 function recordedRelease(work: string, folder: string, record: () => ReturnType<typeof releaseForm>): ReturnType<typeof releaseForm> {
-  putMade(work, folder);
+  if (existsSync(folder)) throw new Error(`the release ${basename(folder)} is already there: another was made meanwhile. Ask again to take the next one`);
+  try {
+    putMade(work, folder);
+  } catch (error) {
+    // The disk's own words name the machine's places.
+    if ((error as NodeJS.ErrnoException).code === "EXDEV") throw new Error("the character's folder is on another disk than the rest of its level, and a release is given its place whole, on one: nothing was released. Keep the character on its level's disk");
+    throw error;
+  }
   try {
     return record();
   } catch (error) {
@@ -242,7 +277,7 @@ function recordedRelease(work: string, folder: string, record: () => ReturnType<
 export function registerReleaseTools(pi: ExtensionAPI): void {
   const LIBRARY_ROOT = process.env.AVG_LIBRARY_ROOT || join(process.cwd(), "library");
 
-  pi.registerTool({
+  pi.registerTool(runsApart({ why: "reads, stands and hashes a rig and each of its clips, tens of megabytes each, several times over" }, {
     name: RELEASE_TOOL,
     label: "Release a 3D Model as a Form",
     description:
@@ -277,13 +312,13 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
       note: Type.Optional(Type.String({ description: "What this release is, or what changed since the last" })),
       current: Type.Optional(Type.Boolean({ default: true, description: "Make it the form's current release" })),
     }),
-    async execute(_toolCallId, params) {
+    async execute(_toolCallId, params, signal) {
       const dir = episodePath(LIBRARY_ROOT, params.channel, params.series, params.episode);
       const ref = { channel: params.channel, series: params.series, episode: params.episode };
       const face = params.face !== undefined ? await faceIn(LIBRARY_ROOT, ref, params.face) : null;
       if (params.modelPath === undefined) {
         if (!face) throw new Error("say what is released: a model or a rig of the episode (modelPath), or a face (face) for a rig already released");
-        return releaseFace(LIBRARY_ROOT, params as typeof params & { face: string }, face);
+        return releaseFace(LIBRARY_ROOT, params as typeof params & { face: string }, face, signal);
       }
       const guard = await guardEpisodePath(LIBRARY_ROOT, params.channel, params.series, params.episode, params.modelPath);
       if (!guard.allowed) throw new Error(guard.reason ?? `Model path rejected: ${params.modelPath}`);
@@ -486,14 +521,18 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
         };
         writeFileSync(join(work, RELEASED_FORM_FILE), `${JSON.stringify(record, null, 2)}\n`);
 
+        const again = releasedAlready(found.dir, existing, record, params);
+        if (again) return alreadyReleased(`${found.manifest.name} (${ownerLabel(owner)}/${id})`, formId, again, found.manifest);
         const put = await writePlace(LIBRARY_ROOT, found.dir, folder);
+        const made = hashTree(work);
+        signal?.throwIfAborted();
         const recorded = await inCharacter(LIBRARY_ROOT, owner, id, () => recordedRelease(work, put, () => {
           const plainCan = { ...(existing?.can ?? {}), actions: clips.map((clip) => clip.name), views: VIEWS };
           if (plainCan.actions.length === 0) delete (plainCan as { actions?: string[] }).actions;
           const can = face ? canWithFace(plainCan, face) : plainCan;
           updateCharacter(LIBRARY_ROOT, owner, id, { form: { id: formId, ...(existing ? {} : { medium }), can } });
           return releaseForm(LIBRARY_ROOT, owner, id, {
-            form: formId, release: releaseId, entry, madeWith: makers,
+            form: formId, release: releaseId, entry, madeWith: makers, tree: made,
             ...(params.licence ? { licence: params.licence as FormLicence } : {}), ...(params.note ? { note: params.note } : {}),
             ...(params.current === false ? { current: false } : {}),
           });
@@ -532,5 +571,5 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
         }
       }
     },
-  });
+  }));
 }

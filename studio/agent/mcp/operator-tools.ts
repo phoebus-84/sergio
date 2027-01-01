@@ -39,6 +39,8 @@ export interface AllowedTool {
    * there is anyone's, `scene` included. Read in its `execute`, with why.
    */
   opaque?: Readonly<Record<string, string>>;
+  /** Its parameters that name something of the unit's own level, or of the one above it, by an id alone: one that names an owner too (`owner/id`) is refused to a person. */
+  idsAlone?: readonly string[];
   /** It is asked about another call: its `tool` names a tool of this list, and its `params` are that tool's, for the same unit. */
   asksOfAnother?: true;
   /** Why a person may run it. */
@@ -122,6 +124,7 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
   pva_rig_sheet: { kind: "model3d", why: "renders a rig in known poses" },
   pva_retarget_clip: { kind: "model3d", why: "carries a motion to a rig", opaque: { "$.map": "names of bones, looked up in the clip and the rig" } },
   pva_generate_motion: { kind: "model3d", why: "makes a motion for a rig" },
+  pva_release_model: { kind: "model3d", idsAlone: ["character"], why: "publishes a model or a rig of the unit as a form of a character that the unit's series or channel, or its film, has" },
   pva_make_face: { kind: "model3d", why: "gives a rig a face that speaks" },
   pva_blender_render: { kind: "video", why: "renders a Blender scene, a still or a clip" },
   pva_location_set: { kind: "model3d", filmOrEpisode: true, why: "starts a location's set from pictures" },
@@ -180,7 +183,6 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
  */
 export const LEFT_OUT: Readonly<Record<string, string>> = Object.freeze({
   pva_render_terminal: "`tapeContent` is commands typed into a real terminal, where the gateway's credentials are within reach whatever environment it is given, and which come with the request and are no file of the unit that a person can read first; and the tape and the recording are written at their final names, over what is there, with nothing kept",
-  pva_release_model: "`character` may name another channel's character (`<owner>/<id>`), and the release is written into it",
   pva_blender_create_scene: "runs a script with no sandbox, which can reach the gateway's credentials whatever environment it is given; and Blender writes the scene at its final place in the unit, so a run that fails or is stopped leaves half of one, and no line says what was made; made elsewhere and moved, a scene may lose the files it names by where they were",
 });
 
@@ -212,6 +214,15 @@ export const WRITES_UNJOURNALED: Readonly<Record<string, string>> = Object.freez
   pva_inspect_media: "writes a contact sheet of a file, a view made again whenever it is asked for",
 });
 
+/**
+ * Tools of the list that write nothing in the unit they are run at, but in a level
+ * around it, in that level's own history (ADR-0118): each with where. A step of
+ * theirs is undone there. tests/kept-outputs.test.ts holds each to that journal.
+ */
+export const WRITES_AROUND: Readonly<Record<string, string>> = Object.freeze({
+  pva_release_model: "the character's folder, in the series, the channel, the film or the scene whose it is",
+});
+
 export interface OperatorTool {
   name: string;
   label: string;
@@ -224,6 +235,8 @@ export interface OperatorTool {
   episodeOnly: boolean;
   /** The places its schema leaves open that it hands on as data: any name may be there. */
   opaque: readonly string[];
+  /** The parameters that are an id alone: never another owner's. */
+  idsAlone: readonly string[];
   /** It works on a film itself or for a series' episode, by the names of either. */
   filmOrEpisode: boolean;
   /** Its `tool` and `params` are another tool's call, held as that call would be. */
@@ -303,8 +316,11 @@ function strays(schema: unknown, value: unknown, path: string, opaque: readonly 
   });
 }
 
+/** Whether a text is an id as one is made (@studio/cast `assertSlug`): no path, and no name of an owner. */
+const isId = (text: string): boolean => text.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(text);
+
 /** A tool as far as its parameters are held by it. */
-export type HeldTool = Pick<OperatorTool, "name" | "parameters"> & Partial<Pick<OperatorTool, "episodeOnly" | "filmOrEpisode" | "opaque" | "asksOfAnother">>;
+export type HeldTool = Pick<OperatorTool, "name" | "parameters"> & Partial<Pick<OperatorTool, "episodeOnly" | "filmOrEpisode" | "opaque" | "idsAlone" | "asksOfAnother">>;
 
 /**
  * What the tool is called with, from what a person sent: the parameters that
@@ -374,6 +390,9 @@ function held(tool: HeldTool, unit: RunUnit, sent: Record<string, unknown>, { va
   const elsewhere = found.filter(({ name }) => UNIT_NAMES.has(name));
   if (elsewhere.length > 0) return refused("unit", elsewhere.map(({ path }) => ({ path, message: `names a unit below the top: the run is of ${key}, which the address names` })));
   const problems: ParamProblem[] = found.map(({ path }) => ({ path, message: `is not a parameter of ${tool.name}` }));
+  for (const name of tool.idsAlone ?? []) {
+    if (typeof params[name] === "string" && !isId(params[name])) problems.push({ path: `$.${name}`, message: `is an id alone here, lowercase letters, digits and single hyphens, of what ${key} has or the level above it: another owner's is not a person's to name` });
+  }
   for (const error of values ? Value.Errors(tool.parameters as never, params) : []) {
     const missing = (error.params as { requiredProperties?: string[] } | undefined)?.requiredProperties;
     const path = `$${error.instancePath.replace(/\/(\d+)(?=\/|$)/g, "[$1]").replace(/\//g, ".")}`;
@@ -465,7 +484,7 @@ export async function openOperatorTools(options: OperatorToolsOptions): Promise<
   }
 
   const tools = new Map<string, OperatorTool>();
-  for (const [name, { kind, readOnly, episodeOnly, filmOrEpisode, opaque, asksOfAnother }] of Object.entries(OPERATOR_TOOLS)) {
+  for (const [name, { kind, readOnly, episodeOnly, filmOrEpisode, opaque, idsAlone, asksOfAnother }] of Object.entries(OPERATOR_TOOLS)) {
     const tool = host.tools.get(name);
     if (!tool) continue;
     tools.set(name, {
@@ -479,6 +498,7 @@ export async function openOperatorTools(options: OperatorToolsOptions): Promise<
       episodeOnly: episodeOnly === true,
       filmOrEpisode: filmOrEpisode === true,
       opaque: Object.keys(opaque ?? {}),
+      idsAlone: idsAlone ?? [],
       asksOfAnother: asksOfAnother === true,
     });
   }
