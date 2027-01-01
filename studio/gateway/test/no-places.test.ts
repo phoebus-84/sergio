@@ -7,10 +7,10 @@
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { appendJournalEvent } from "@studio/contracts/src/journal.mjs";
+import { appendJournalEvent, buildJournalEvent } from "@studio/contracts/src/journal.mjs";
 import { createCharacter, releaseForm, updateCharacter } from "@studio/cast";
 import { createFilm, createScene, createShot } from "@studio/film";
 import { loadConfig } from "../src/config/index.js";
@@ -344,6 +344,10 @@ describe.skipIf(!hasFfmpeg)("where things are on the machine", () => {
     await ask("POST", "/api/keys/fal/check");
     await ask("PUT", "/api/agent/choice", { model: "some/model", effort: null });
     await ask("POST", "/api/pi/stop", {});
+    // Its journal, once it is long enough to be set aside.
+    const long = join(library, "kitchen/series/basics/episodes/ep-one"), line = `${JSON.stringify(buildJournalEvent({ type: "file-changed", actor: "human", episode: { channel: "kitchen", series: "basics", episode: "ep-one" }, data: { change: "written", path: "x".repeat(4_000), kind: "file", previous: null, origin: "human" } }))}\n`;
+    appendFileSync(join(long, "journal/events.jsonl"), line.repeat(Math.ceil((31 * 2 ** 20) / line.length)));
+    for (const dryRun of [true, false]) expect((await ask("POST", `${EPISODE}/journal/aside`, { dryRun })).status).toBe(200);
     await readAll();
     expect(sayingPlaces(asked)).toEqual([]);
     // One said here says it still: when it no longer does, its line above goes.
