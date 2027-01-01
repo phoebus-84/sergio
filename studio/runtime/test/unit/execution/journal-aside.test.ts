@@ -148,6 +148,42 @@ describe.each(Object.keys(UNITS) as (keyof typeof UNITS)[])("%s", (what) => {
     if (claimed.status === "claimed") expect(claimed.attemptNumber).toBe(was.attempts + 1);
   }, 60_000);
 
+  it.each(["before the limit was reached", "once it was", "after a try more was granted", "after that one was used", "after the claim it was for was given back"])("the limit of a stage's tries, and a try more that was signed, hold as they would have: set aside %s", async (when) => {
+    /** One history, and what comes of it: with its journal set aside at the moment, and with it left as it is. */
+    const course = async (isSetAside: boolean) => {
+      const u = unit(what), said: unknown[] = [];
+      const moment = async (now: string) => { if (isSetAside && now === when) await u.aside(); };
+      const tried = async (then: "fails" | "is given back") => {
+        const { status, reasonCode, attemptNumber, leaseId } = value(await u.svc.claim(u.ref, CHAIN, { stage: "spec", principal: "agent" }));
+        said.push([status, reasonCode, attemptNumber]);
+        if (leaseId) said.push(value(await u.svc.complete(u.ref, CHAIN, "spec", { leaseId, principal: "agent", ...(then === "fails" ? { failed: true, error: "it broke" } : { released: true }) })).status);
+      };
+      for (let i = 0; i < 2; i += 1) await u.done("spec");
+      await u.failed("spec");
+      await moment("before the limit was reached");
+      await tried("fails");
+      await moment("once it was");
+      await tried("fails");
+      const status = async () => value(await u.svc.status(u.ref, CHAIN, { principal: "agent" })).stages.find(({ stageId }) => stageId === "spec")!;
+      const stands = await status();
+      said.push([stands.state, stands.attempts]);
+      said.push(value(await u.svc.grantRetry(u.ref, CHAIN, "spec", { principal: "operator", afterAttempt: stands.attempts, note: "mended" })).status);
+      await moment("after a try more was granted");
+      if (when.startsWith("after the claim")) { await tried("is given back"); await moment("after the claim it was for was given back"); }
+      await tried("fails");
+      await moment("after that one was used");
+      // It was for one try, and no line of it gives another.
+      await tried("fails");
+      await tried("fails");
+      const signed = u.events().filter(({ type }) => type === "stage-retry-granted");
+      for (const { data } of signed) expect(verifyReceipt(data as object, KEY)).toBe(true);
+      return said;
+    };
+    const left = await course(false);
+    expect(left.slice(-2)).toEqual([["blocked", expect.anything(), undefined], ["blocked", expect.anything(), undefined]]);
+    expect(await course(true)).toEqual(left);
+  }, 60_000);
+
   it("merged with another copy of the one set aside, it is said as that to whoever asks, and nothing of it goes on", async () => {
     const u = unit(what, pipeline({ media: "none" }));
     for (let i = 0; i < 3; i += 1) await u.done("spec");

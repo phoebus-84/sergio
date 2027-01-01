@@ -4,6 +4,7 @@
 // its own versions as before (ADR-0142).
 
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { createHash } from "node:crypto";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { reserveSpend } from "@studio/contracts/src/budget.mjs";
@@ -48,15 +49,21 @@ const unit = (what: Unit) => {
     }
   };
   const stages = async (who: Who) => (await ask(who, "GET", "status")).body.data.stages as { stageId: string; state: string; reviewOf?: string }[];
-  const claim = async (stage: string) => (await ask("agent", "POST", `stages/${stage}/claim`, { rerun: true })).body.outcome.leaseId as string;
-  const done = async (stage: string) => {
+  const claim = async (stage: string): Promise<string> => {
+    const { outcome } = (await ask("agent", "POST", `stages/${stage}/claim`, { rerun: true })).body;
+    expect(outcome?.leaseId, JSON.stringify(outcome)).toBeTypeOf("string");
+    return outcome.leaseId;
+  };
+  const done = async (stage: string, file = `${stage}.md`) => {
     const leaseId = await claim(stage);
-    gateway.put(`${level.at}/artifacts/${stage}.md`, `of ${leaseId}`);
-    expect((await ask("agent", "POST", `stages/${stage}/complete`, { leaseId, outputs: [`artifacts/${stage}.md`] })).status).toBe(200);
+    if (file !== "cut.json") gateway.put(`${level.at}/artifacts/${file}`, file.endsWith(".json") ? { of: leaseId } : `of ${leaseId}`);
+    const { status, body } = await ask("agent", "POST", `stages/${stage}/complete`, { leaseId, outputs: [`artifacts/${file}`] });
+    expect([status, ["completed", "awaiting_review"].includes(body.outcome?.status)], JSON.stringify(body)).toEqual([200, true]);
   };
   const decide = async (stage: string, how: "approve" | "reject") => {
     const { reviewOf } = (await stages("person")).find(({ stageId }) => stageId === stage)!;
-    expect((await ask("person", "POST", `stages/${stage}/${how}`, { note: "said", reviewOf })).status).toBe(200);
+    const { status, body } = await ask("person", "POST", `stages/${stage}/${how}`, { note: "said", reviewOf });
+    expect([status, body.outcome?.status], JSON.stringify(body)).toEqual([200, how === "approve" ? "approved" : "rejected"]);
   };
   return { ...level, ref: UNITS[what], file, ask, fill, stages, claim, done, decide, events: () => parseJournal(readFileSync(file, "utf-8"), { strict: true }) };
 };
@@ -168,24 +175,27 @@ const STANDS: Record<string, (u: ReturnType<typeof unit>) => Promise<void>> = {
   "with nothing but what was spent": async (u) => { await reserveSpend(gateway.at(u.at), { root: gateway.at(), episode: u.ref, capability: "image.generate", provider: "one", estimate: { currency: "USD", micros: 10 } }); },
 };
 /** What an answer says, without what is another at each request. */
-const said = ({ status, body }: { status: number; body: unknown }) => JSON.stringify([status, body], (key, value: unknown) => (["correlationId", "durationMs", "totalDurationMs", "leaseId", "expiresAt", "at", "aside", "journals", "retryAfter", "earlier"].includes(key) ? undefined : value)).replace(/\([\d.]+s\)/g, "").replace(/\b[0-9a-f]{8}-[0-9a-f-]{27}\b/g, "<lease>").replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "<time>");
+const said = ({ status, body }: { status: number; body: unknown }) => JSON.stringify([status, body], (key, value: unknown) => (["correlationId", "durationMs", "totalDurationMs", "leaseId", "expiresAt", "at", "aside", "journals", "retryAfter", "earlier", "signature"].includes(key) ? undefined : value)).replace(/\([\d.]+s\)/g, "").replace(/\b[0-9a-f]{8}-[0-9a-f-]{27}\b/g, "<lease>").replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "<time>");
+/** What each of `tries` is answered to who asks it, each on the library as it was, which it is left as. */
+const answersTo = async (u: ReturnType<typeof unit>, tries: [string, string, object?][], who: Who = "agent"): Promise<Record<string, string>> => {
+  const copy = join(gateway.box, "as-it-was");
+  const back = () => { for (const name of readdirSync(gateway.at())) rmSync(gateway.at(name), { recursive: true }); cpSync(copy, gateway.at(), { recursive: true, preserveTimestamps: true }); };
+  rmSync(copy, { recursive: true, force: true });
+  cpSync(gateway.at(), copy, { recursive: true, preserveTimestamps: true });
+  const all: Record<string, string> = {};
+  for (const [method, url, body] of tries) {
+    const answer = await u.ask(who, method, url, body);
+    all[`${method} ${url} ${JSON.stringify(body)}`] = said(answer);
+    if (method !== "GET" && answer.status === 200) back();
+  }
+  back();
+  return all;
+};
 it.each((["an episode", "a shot"] as Unit[]).flatMap((what) => Object.keys(STANDS).map((stands) => [what, stands] as const)))("%s %s: what the agent asks of it is answered the same before its journal is set aside and after", LONG, async (what, stands) => {
-  const u = unit(what), copy = join(gateway.box, "as-it-was");
+  const u = unit(what);
   await STANDS[stands]!(u);
   u.fill();
-  const back = () => { for (const name of readdirSync(gateway.at())) rmSync(gateway.at(name), { recursive: true }); cpSync(copy, gateway.at(), { recursive: true, preserveTimestamps: true }); };
-  const answers = async () => {
-    rmSync(copy, { recursive: true, force: true });
-    cpSync(gateway.at(), copy, { recursive: true, preserveTimestamps: true });
-    const all: [string, string][] = [];
-    for (const [method, url, body] of TRIES(u)) {
-      const answer = await u.ask("agent", method, url, body);
-      all.push([`${method} ${url} ${JSON.stringify(body)}`, said(answer)]);
-      if (method !== "GET" && answer.status === 200) back();
-    }
-    back();
-    return Object.fromEntries(all);
-  };
+  const answers = () => answersTo(u, TRIES(u));
   const before = await answers();
   expect((await u.ask("person", "POST", "journal/aside", {})).status).toBe(200);
   const after = await answers();
@@ -194,6 +204,57 @@ it.each((["an episode", "a shot"] as Unit[]).flatMap((what) => Object.keys(STAND
   for (const one of held) expect([before[one], after[one]], one).toEqual([expect.stringMatching(/^\[200/), expect.stringMatching(/^\[403,.*(work is under way|already under way)/)]);
   expect(held.length).toBe(stands === "with nothing but what was spent" ? 2 : 0);
   expect({ ...after, ...Object.fromEntries(held.map((one) => [one, before[one]])) }).toEqual(before);
+});
+
+const SHA = (text: string) => `sha256:${createHash("sha256").update(text).digest("hex")}`;
+it.each((["nobody", "a person, who approved it", "a person, who sent it back"]).flatMap((by) => ["nothing said of it", "the channel lets the agent's own count, and the series does not", "the agent's own counts"].map((says) => [by, says] as const)))("a layout sheet read by %s, with %s: who may read it, and what its review is, are answered the same after", LONG, async (by, says) => {
+  const u = unit("an episode"), [channel, series] = ["/api/channels/lessons", "/api/channels/lessons/series/physics"];
+  await u.claim("plan");
+  for (const [file, text] of Object.entries({
+    "episode-spec.json": "{}", "artifacts/edit-timeline.json": "timeline", "artifacts/layout-sheet/sheet.jpg": "grid", "artifacts/layout-sheet/frames/000.jpg": "still",
+    "artifacts/layout-sheet/sheet.json": JSON.stringify({
+      createdAt: "2026-10-08T18:24:18.796Z", inputsHash: SHA("inputs"), scale: 0.25, timeline: { path: "artifacts/edit-timeline.json", hash: SHA("timeline") }, rules: { source: "rules@1.0.0" },
+      sheet: { path: "sheet.jpg", hash: SHA("grid"), columns: 1, rows: 1 }, frames: [{ index: 0, frame: 0, seconds: 0, label: "first", path: "frames/000.jpg", hash: SHA("still") }],
+    }),
+  })) gateway.put(`${u.at}/${file}`, text);
+  if (says !== "nothing said of it") gateway.put("lessons/settings.yaml", "sheet:\n  approval: auto\n");
+  if (says.startsWith("the channel")) gateway.put("lessons/series/physics/settings.yaml", "sheet:\n  approval: review\n");
+  if (by !== "nobody") expect((await u.ask("person", "POST", "layout-sheet/review", { decision: by.endsWith("approved it") ? "approved" : "rejected", note: "read", sheetHash: SHA("grid") })).status).toBe(200);
+  u.fill();
+  const tries: [string, string, object?][] = [
+    ["GET", "layout-sheet"], ["GET", "status"], ["POST", "layout-sheet/review", { decision: "approved", sheetHash: SHA("grid") }], ["POST", "execute", {}],
+    ...[channel, series].flatMap((level): [string, string, object?][] => [
+      ["GET", `${level}/sheet-approval`], ["PUT", `${level}/sheet-approval`, { approval: "auto" }], ["PUT", `${level}/sheet-approval`, { approval: "review" }],
+      ["PUT", `${level}/files`, { path: "settings.yaml", content: "sheet:\n  approval: auto\n" }], ["PUT", `${level}/files`, { path: "settings.yaml", content: "# none\n" }], ["DELETE", `${level}/files?path=settings.yaml`],
+    ]),
+  ];
+  const before = [await answersTo(u, tries), await answersTo(u, tries, "person")];
+  // Where a person reads it, the agent does not have its own count.
+  if (says !== "the agent's own counts") expect(before[0]![`PUT ${series}/sheet-approval {"approval":"auto"}`]).toMatch(/^\[403/);
+  expect((await u.ask("person", "POST", "journal/aside", {})).status).toBe(200);
+  expect([await answersTo(u, tries), await answersTo(u, tries, "person")]).toEqual(before);
+});
+
+/** A film's shot asked of a person at every stage, as the engine's own pipeline has them, its render last. */
+const ASKS = readFileSync(new URL("../../pipelines/pipelines/film-shot.yaml", import.meta.url), "utf-8").replace("id: film-shot", "id: film-shot-own").replaceAll("review: none", "review: human").replaceAll("autopilot: false", "autopilot: true");
+it.each(["waits for a person", "was sent back", "was approved", "was approved, and run again"])("a shot whose cut %s: its render is begun, or refused, the same after", LONG, async (stands) => {
+  gateway.put("tide/pipelines/film-shot-own.yaml", ASKS);
+  gateway.put("tide/pipeline.yaml", "shots: film-shot-own\n");
+  const u = unit("a shot");
+  for (const [stage, file] of [["plan", "shot-plan.md"], ["media", "shot-takes.json"]] as const) { await u.done(stage, file); await u.decide(stage, "approve"); }
+  gateway.put("tide/film.yaml", "apiVersion: studio.video/v1alpha1\nkind: FilmProject\ntitle: Tide\nformat: { id: tiny-24, width: 160, height: 90, fps: 24 }\n");
+  editCut(gateway.at(), u.ref, [{ op: "add-clip", track: "v1", clip: { id: "c1", source: { color: "#203050" }, duration: 1 } }]);
+  await u.done("cut", "cut.json");
+  if (stands !== "waits for a person") await u.decide("cut", stands === "was sent back" ? "reject" : "approve");
+  if (stands.endsWith("run again")) await u.done("cut", "cut.json");
+  u.fill();
+  const tries: [string, string, object?][] = [["POST", "stages/render/claim", {}], ["POST", "stages/render/execute", {}], ["POST", "execute", {}], ["GET", "status"]];
+  const before = [await answersTo(u, tries), await answersTo(u, tries, "person")];
+  const isFree = stands === "was approved";
+  expect(before[0]!["POST stages/render/claim {}"]!.includes('"status":"claimed"')).toBe(isFree);
+  expect(before[0]!["POST stages/render/execute {}"]!.includes('"status":"blocked"')).toBe(!isFree);
+  expect((await u.ask("person", "POST", "journal/aside", {})).status).toBe(200);
+  expect([await answersTo(u, tries), await answersTo(u, tries, "person")]).toEqual(before);
 });
 
 it.each(["an episode", "a shot"] as Unit[])("%s: what a person kept of a file before is put back after, and no route writes the line that says a journal was set aside", LONG, async (what) => {
