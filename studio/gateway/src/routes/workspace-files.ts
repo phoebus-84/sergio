@@ -368,12 +368,17 @@ export function refuseChange(reply: FastifyReply, refusal: FileRefusal, expected
   }
 }
 
-/** A folder with the 3D set of a job that is noted by the folder's name (ADR-0138): said with what frees it. */
-const refuseSetJob = (reply: FastifyReply, relative: string, { set, step, by }: SetJobNoted) =>
-  refuse(reply, 409, ErrorCode.SET_JOB_UNDER_WAY, step === null
-    ? `Whether the 3D set ${set} has a job under way is not known, since the note of it cannot be read: ${relative} is not moved or deleted. A person looks at the provider's own list of jobs, and then takes the note away on the disk (.place-jobs). Nothing was changed`
-    : `The 3D set ${set} has a job under way (${step}${by ? `, asked for by ${by}` : ""}), noted by its name: ${relative} is not moved or deleted, or that step would be paid again. Collect it by asking for the step again, or stop it, or give it up (pva_location_sets { cancel }), and then ask for this again. Nothing was changed`,
+/** A folder with the 3D set of a job that is noted by the folder's name (ADR-0138): said with what frees it, which a person does by the same tool as Sergio. */
+function refuseSetJob(reply: FastifyReply, relative: string, { set, step, by }: SetJobNoted) {
+  const [, location, , name] = set.split("/");
+  const close = (how: string) => `pva_location_sets { "cancel": { "location": "${location}", "set": "${name}", ${how} } }`;
+  const where = by ? `at the episode ${by}` : "at the film, or at an episode that sees the place";
+  const run = `a person runs it ${where}, with POST {unit}/tool-runs, or asks Sergio`;
+  return refuse(reply, 409, ErrorCode.SET_JOB_UNDER_WAY, step === null
+    ? `Whether the 3D set ${set} has a job under way is not known, since the note of it cannot be read: ${relative} is not moved or deleted. A person looks at the provider's own list of jobs, and then lets the set go: ${close('"free": true')}, which a person alone runs ${where}, with POST {unit}/tool-runs. Nothing was changed`
+    : `The 3D set ${set} has a job under way (${step}${by ? `, asked for by ${by}` : ""}), noted by its name: ${relative} is not moved or deleted, or that step would be paid again. Collect it by asking for the step again, or stop it: ${close(`"step": "${step}"`)}, and with "giveUp": true when it cannot be stopped; ${run}. Then ask for this again. Nothing was changed`,
   { path: relative, set, step, askedBy: by });
+}
 
 /** An earlier content that was kept and is not any more (ADR-0094): said with when, for a history to show it. */
 const refuseNotKept = (reply: FastifyReply, relative: string, id: string, droppedAt: string | null) =>

@@ -377,8 +377,10 @@ export function placePath(root, { channel, series }, id) {
 
 /** What the name of a place's 3D set, or of a step of one, is made of: a film's too (ADR-0057). */
 const SET_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+/** Whether a name is one a set can have, or a film's place. */
+export const isSetName = (name) => typeof name === "string" && SET_NAME.test(name);
 function holdSetName(set) {
-  if (typeof set !== "string" || !SET_NAME.test(set)) throw new UnitNameError(UNIT_NAME, `${said(set)} is no name of a set: lowercase letters, digits, underscores and hyphens, at most 64`);
+  if (!isSetName(set)) throw new UnitNameError(UNIT_NAME, `${said(set)} is no name of a set: lowercase letters, digits, underscores and hyphens, at most 64`);
 }
 
 /** The folder of a 3D set of a place of a channel or of a series, laid out as a film's (ADR-0137). */
@@ -398,11 +400,13 @@ export function placeJobPath(root, level, id, set) {
 
 /** What a step of a set is called: its kind, and the name of what it makes. */
 const SET_STEP = /^[a-z0-9][a-z0-9_-]{0,80}$/;
+/** Whether a name is one a step of a set can have. */
+export const isSetStep = (name) => typeof name === "string" && SET_STEP.test(name);
 /** The note of the job a step of a film's set can have (ADR-0138): one for each step, since a film's may be made at once. */
 export function filmSetJobPath(root, film, location, set, step) {
   if (projectKind(root, film) !== "film") throw new UnitNameError("PLACE_OF_FILM", `${film} is no film: the jobs of its places' sets are noted by their place`);
   for (const name of [location, set]) holdSetName(name);
-  if (typeof step !== "string" || !SET_STEP.test(step)) throw new UnitNameError(UNIT_NAME, `${said(step)} is no name of a set's step`);
+  if (!isSetStep(step)) throw new UnitNameError(UNIT_NAME, `${said(step)} is no name of a set's step`);
   return join(channelPath(root, film), PLACE_JOBS_DIR, location, set, `${step}.json`);
 }
 

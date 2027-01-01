@@ -116,7 +116,7 @@ describe.each(Object.entries(LEVELS))("a 3D set of %s with a job under way", (na
       const moved = await ask(who, "POST", `${url}/move`, { from, to: "elsewhere" });
       expect([moved.status, moved.body.error, moved.body.details], from).toEqual([409, "SET_JOB_UNDER_WAY", details(from)]);
       expect(validateLevelFiles("SetJobRefusal", moved.body)).toEqual([]);
-      expect(moved.body.message).toMatch(/has a job under way \(splat-draft.*Collect it.*stop it, or give it up/);
+      expect(moved.body.message).toMatch(/has a job under way \(splat-draft.*Collect it.*stop it: pva_location_sets \{ "cancel": \{ "location": "quay", "set": "a", "step": "splat-draft" \} \}.*"giveUp": true.*POST \{unit\}\/tool-runs/);
       const deleted = await ask(who, "DELETE", `${url}/files?path=${from}&recursive=true`);
       expect([deleted.status, deleted.body.error, deleted.body.details], from).toEqual([409, "SET_JOB_UNDER_WAY", details(from)]);
     }
@@ -136,7 +136,14 @@ describe.each(Object.entries(LEVELS))("a 3D set of %s with a job under way", (na
   it("whose note cannot be read stays where it is: whether a job is under way is not known", async () => {
     put(isFilm ? `${dir}/.place-jobs/quay/a/pose.json` : `${dir}/.place-jobs/quay/a.json`, "{");
     const { status, body } = await ask("person", "POST", `${url}/move`, { from: SET, to: "locations/quay/sets/b" });
-    expect([status, body.details, body.message]).toEqual([409, details(SET, { step: null, askedBy: null }), expect.stringContaining("is not known")]);
+    expect([status, body.details, body.message]).toEqual([409, details(SET, { step: null, askedBy: null }), expect.stringMatching(/is not known.*lets the set go: pva_location_sets \{ "cancel": \{ "location": "quay", "set": "a", "free": true \} \}.*a person alone/)]);
+  });
+
+  it("is held by what is a note's place alone: a file nobody could let go of holds nothing", async () => {
+    // The place of a film's note is none in a channel or a series, and the other way round; nor is a name no set has.
+    put(isFilm ? `${dir}/.place-jobs/quay/a.json` : `${dir}/.place-jobs/quay/a/pose.json`, "{");
+    put(isFilm ? `${dir}/.place-jobs/quay/a/No Step.json` : `${dir}/.place-jobs/quay/No Set.json`, "{");
+    expect((await ask("person", "POST", `${url}/move`, { from: "locations/quay", to: "locations/pier" })).status).toBe(200);
   });
 
   it("is kept where it is by whichever of its folders' names is asked for, a link's too", async () => {
