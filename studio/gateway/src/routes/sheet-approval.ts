@@ -15,7 +15,7 @@
 import path from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { parseDocument } from "yaml";
-import { sheetApprovalIn } from "@studio/runtime";
+import { agentMayReadSheet, sheetApprovalIn, SHEET_IS_A_PERSONS } from "@studio/runtime";
 import { readSettingsSync, readsSettings } from "@studio/contracts/src/budget-said.mjs";
 import { revisionOf, writeFiles } from "@studio/contracts/src/file-history.mjs";
 import { channelPath, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
@@ -62,7 +62,10 @@ function settingsAt(file: string): { text: string; revision: string | null } | {
 export function registerSheetApprovalRoutes(app: FastifyInstance, options: { root: string }): void {
   const { root } = options;
 
-  const viewOf = (ref: Ref): SheetApproval => ({ unit: { channel: ref.channel, series: ref.series ?? null }, ...sheetApprovalIn(root, ref) });
+  /** What is in force, by the settings alone. */
+  const saidOf = (ref: Ref) => ({ unit: { channel: ref.channel, series: ref.series ?? null }, ...sheetApprovalIn(root, ref) });
+  /** The same with whether the agent may change it: that reads journals, so it is asked once, of what is answered. */
+  const viewOf = (ref: Ref, said = saidOf(ref)): SheetApproval => ({ ...said, agent: agentMayReadSheet(root, ref, said) });
 
   /** Whether the level is there, and a channel's: refused as its other routes refuse it. */
   const isThere = async (ref: Ref, reply: FastifyReply): Promise<boolean> => {
@@ -88,17 +91,17 @@ export function registerSheetApprovalRoutes(app: FastifyInstance, options: { roo
     for (let left = TRIES; ; left -= 1) {
       // The file first: one written since is found when it is written over, and one above it by `expected`.
       const at = settingsAt(absolute);
-      const now = viewOf(ref);
-      if (expected !== undefined && expected !== now.revision) return refuse(reply, 409, "revision-conflict", "who reviews the layout sheet here changed since it was read: look at it again, and repeat the change on it. Nothing was written", { sheetApproval: now });
+      const now = saidOf(ref);
+      if (expected !== undefined && expected !== now.revision) return refuse(reply, 409, "revision-conflict", "who reviews the layout sheet here changed since it was read: look at it again, and repeat the change on it. Nothing was written", { sheetApproval: viewOf(ref, now) });
       if ("why" in at) return refuse(reply, 409, "unreadable", `${named} ${at.why}: it is not written over. Mend it, or take it away, first. Nothing was written`);
       const text = withSheetApproval(at.text, approval);
       if (text === null) return refuse(reply, 409, "value-in-use", `another value of ${named} is said by \`sheet.approval\`, and would go or change with it: say that one by itself in the file first. Nothing was written`);
-      if (text === at.text) return now;
+      if (text === at.text) return viewOf(ref, now);
       const content = Buffer.from(text, "utf-8");
       const result = await writeFiles(historyOf(root, levelDir, null, request), [{ path: absolute, named: SETTINGS, content, ...(at.revision === null ? { create: true } : { expected: at.revision }) }], {
         allow: ({ looks, files }) => refusedToAgent(root, request, [absolute, files[0]!.real].map((one) => ({ absolute: one, after: content, named })), looks),
       });
-      if (result.outcome === "refused") return refuseToAgent(reply, now.agent.why === null ? result.refusal : { path: named, message: `${now.agent.why}. Propose it, and they make the change. Nothing was written` });
+      if (result.outcome === "refused") return refuseToAgent(reply, result.refusal.decides !== true ? result.refusal : { path: named, message: `${SHEET_IS_A_PERSONS}. Propose it, and they make the change. Nothing was written` });
       if (result.outcome === "written") return viewOf(ref);
       // Another's change came between: it is read again, and this one made on it.
       if (result.outcome === "stale" || result.outcome === "exists") {
@@ -115,7 +118,7 @@ export function registerSheetApprovalRoutes(app: FastifyInstance, options: { roo
     const of = level === CHANNEL ? "a channel's series that say nothing of their own" : "a series' episodes";
     app.get<{ Params: Ref }>(`${level}/sheet-approval`, {
       schema: {
-        description: `Who reviews the layout sheet in ${of}: a person (\`review\`) or the agent's own reading (\`auto\`), with the level and the file that say it, how many episodes are under way, and whether the agent may change it to \`auto\` now and why not (ADR-0140). SheetApproval in series-answers.schema.json.`,
+        description: `Who reviews the layout sheet in ${of}: a person (\`review\`) or the agent's own reading (\`auto\`), with the level and the file that say it, and whether the agent may change it to \`auto\` now and why not (ADR-0140). SheetApproval in series-answers.schema.json.`,
         tags: ["library"],
       } as never,
     }, async (request, reply) => ((await isThere(request.params, reply)) ? viewOf(request.params) : reply));

@@ -7,7 +7,9 @@
 // ---------------------------------------------------------------------------
 
 import { Document, isMap, isScalar, parseDocument, type Pair, type YAMLMap } from "yaml";
+import { readsSettings } from "@studio/contracts/src/budget-said.mjs";
 import { canonicalJson } from "@studio/contracts/src/receipt.mjs";
+import { sheetApprovalOfFiles } from "@studio/contracts/src/sheet-reviews.mjs";
 
 type Approval = "review" | "auto" | null;
 type Mapping = Record<string, unknown>;
@@ -27,12 +29,19 @@ export function withSheetApproval(source: string, approval: Approval): string | 
     if (text === null) return false;
     try {
       const read = parseDocument(text);
-      return read.errors.length === 0 && canonicalJson(read.toJS() ?? {}) === wanted;
+      if (read.errors.length > 0 || canonicalJson(read.toJS() ?? {}) !== wanted) return false;
+      // And as the policy is read: one that says nothing leaves it to the level above.
+      const { approval: said, from, why } = sheetApprovalOfFiles([0], readsSettings() ?? ((each: string) => parseDocument(each).toJS() as unknown), () => text);
+      return why === null && (approval === null ? from === null : said === approval);
     } catch {
       return false; // a name that nothing has any more
     }
   };
-  return [inPlace, anew].map((way) => way(source, approval)).find(says) ?? null;
+  for (const way of [inPlace, anew, commentsAlone]) {
+    const text = way(source, approval);
+    if (says(text)) return text;
+  }
+  return null;
 }
 
 /** With no other byte changed; null where it cannot be done so. */
@@ -63,16 +72,22 @@ function inPlace(source: string, approval: Approval): string | null {
 
 /** The document written again, its comments with it. */
 function anew(source: string, approval: Approval): string | null {
-  const document = source.trim() === "" ? new Document({}) : parseDocument(source);
-  const sheet = document.get("sheet");
-  if (approval === null) {
-    if (isMap(sheet)) sheet.delete("approval");
-    if (!isMap(sheet) || sheet.items.length === 0) document.delete("sheet");
-  } else if (isMap(sheet)) sheet.set("approval", approval);
-  else document.set("sheet", document.createNode({ approval }));
+  const read = parseDocument(source);
+  const document = isMap(read.contents) ? read : new Document({});
+  if (document !== read) document.commentBefore = read.commentBefore;
   try {
+    const sheet = document.get("sheet");
+    if (approval === null) {
+      if (isMap(sheet)) sheet.delete("approval");
+      if (!isMap(sheet) || sheet.items.length === 0) document.delete("sheet");
+    } else if (isMap(sheet)) sheet.set("approval", approval);
+    else document.set("sheet", document.createNode({ approval }));
     return document.toString();
   } catch {
     return null;
   }
 }
+
+/** Where nothing else is said: the lines that are comments, so that the file declares nothing. */
+const commentsAlone = (source: string): string =>
+  source.split(/(?<=\n)/).filter((line) => /^\s*(#.*)?$/.test(line.replace(/\r?\n$/, ""))).join("");

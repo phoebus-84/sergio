@@ -72,6 +72,7 @@ interface Folder { manifests: Map<string, PipelineDefinition | null>; unread: st
 /** One reading of the library: as it is, or as it would be. */
 class Reading {
   private readonly texts = new Map<string, ReturnType<LibraryView["read"]>>();
+  private readonly settings = new Map<string, ReturnType<LibraryView["settings"]>>();
   private readonly folders = new Map<string, Folder>();
   private readonly told = new Map<string, string | null>();
 
@@ -143,9 +144,11 @@ class Reading {
   /** Whose reading of an episode's layout sheet counts, by the settings of these levels, nearest first, and the one that says it; null where none does. */
   sheetBy(levels: readonly string[]): { approval: "review" | "auto"; from: string | null; why: string | null } {
     return sheetApprovalOfFiles(levels.map((at) => path.join(at, SETTINGS)), loadYaml, (file) => {
-      if (!this.texts.has(file)) this.texts.set(file, this.view.read(file));
-      const read = this.texts.get(file)!;
+      if (!this.settings.has(file)) this.settings.set(file, this.view.settings(file));
+      const read = this.settings.get(file)!;
       if (typeof read !== "string") return read.text;
+      // What is not known is taken as the least that a person is asked.
+      if (read === "unknown") return "sheet: { approval: auto }";
       throw Object.assign(new Error(read), { code: read === "absent" ? "ENOENT" : "EIO" });
     });
   }
@@ -458,10 +461,6 @@ export interface SheetApprovalReading {
   problem: string | null;
   /** What this level's own file says; null for nothing that can be taken at its word. */
   declared: "review" | "auto" | null;
-  /** How many of the episodes it is said of are under way: of a channel's, those whose series says nothing. */
-  underWay: number;
-  /** Whether the agent may have its own reading count here now, and why not. */
-  agent: { auto: boolean; why: string | null };
   /** What was read, as one value to send back with a change made on it. */
   revision: string;
 }
@@ -480,16 +479,23 @@ export function sheetApprovalIn(libraryRoot: string, ref: { channel: string; ser
     state: why !== null ? "unreadable" : from === null ? "default" : "said", problem: why === null ? null : `${file} ${why}`,
     declared: said.from === null || said.why !== null ? null : said.approval,
   } as const;
-  let underWay = 0;
+  return { ...values, revision: createHash("sha256").update(canonicalJson(values)).digest("hex") };
+}
+
+/** Why the agent may not have its own reading count, where a person reviews and an episode is under way. */
+export const SHEET_IS_A_PERSONS = "work is under way here, and a person reviews the layout sheet: to have the agent's own reading count is a person's to choose (ADR-0140)";
+/** Whether the agent may have its own reading count in what `said` was read of, and why not: of a channel, by the episodes whose series says nothing of its own. Every journal is read while none says that work is under way. */
+export function agentMayReadSheet(libraryRoot: string, ref: { channel: string; series?: string | undefined }, said: Pick<SheetApprovalReading, "approval">): { auto: boolean; why: string | null } {
+  if (said.approval === "auto") return { auto: true, why: null };
+  const root = realRoot(libraryRoot);
+  const reading = new Reading(root, new LibraryView((file) => file));
+  const channel = path.join(root, ref.channel);
+  const own = ref.series === undefined ? channel : path.join(channel, SERIES, ref.series);
   for (const [folder, units] of reading.units()) {
-    const reached = units.some(({ level: of, chain }) => of === "episode" && chain.includes(own) && (level === "series" || reading.sheetBy([chain[1]!]).from === null));
-    if (reached && isUnderWay(folder)) underWay += 1;
+    const reached = units.some(({ level, chain }) => level === "episode" && chain.includes(own) && (ref.series !== undefined || reading.sheetBy([chain[1]!]).from === null));
+    if (reached && isUnderWay(folder)) return { auto: false, why: SHEET_IS_A_PERSONS };
   }
-  const auto = approval === "auto" || underWay === 0;
-  return {
-    ...values, underWay, revision: createHash("sha256").update(canonicalJson(values)).digest("hex"),
-    agent: { auto, why: auto ? null : `${underWay === 1 ? "1 episode is" : `${underWay} episodes are`} under way here, and a person reviews the layout sheet: to have the agent's own reading count is a person's to choose (ADR-0140)` },
-  };
+  return { auto: true, why: null };
 }
 
 // ── A pipeline named for one call ───────────────────────────────────────────

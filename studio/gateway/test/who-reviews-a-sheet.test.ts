@@ -11,10 +11,13 @@
 import { afterEach, describe, expect, it } from "vitest";
 import Fastify from "fastify";
 import multipart from "@fastify/multipart";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { sheetApprovalPolicy } from "@studio/episode";
+import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { restoreFile, revisionOf, writeFiles } from "@studio/contracts/src/file-history.mjs";
+import { putCopy, putFile, putFiles, putMade } from "@studio/contracts/src/guarded-write.mjs";
 import { validateLevelFiles } from "@studio/contracts/src/level-files.mjs";
 import { validateSeriesAnswer } from "@studio/contracts/src/series-answers.mjs";
 import type { SheetApproval } from "@studio/contracts/bindings/ts/series-answers.ts";
@@ -167,6 +170,8 @@ describe("a series under way that is set aside", () => {
     const set = (content: string) => t.ask("agent", "PUT", `${CHANNEL}/files`, { path: "kept/settings.yaml", content });
     expect((await move("agent", "series/010-pier", "kept")).statusCode).toBe(200);
     for (const text of [AUTO, "# none\n"]) expect((await set(text)).statusCode, text).toBe(403);
+    expect((await t.ask("operator", "PUT", `${CHANNEL}/files`, { path: "kept/settings.yaml", content: AUTO })).statusCode).toBe(200);
+    // Asking more is the agent's there too.
     expect((await set(`${REVIEW}  columns: 4\n`)).statusCode).toBe(200);
     expect((await move("agent", "kept", "series/010-pier")).statusCode).toBe(403);
     expect((await move("operator", "kept", "series/010-pier")).statusCode).toBe(200);
@@ -180,12 +185,63 @@ describe("a series under way that is set aside", () => {
 });
 
 describe("settings kept through a link", () => {
+  const ALL = "series/010-pier/settings.yaml";
+  const linked = async (files: Record<string, string>) => {
+    const t = await harbour(files);
+    symlinkSync("../../kept/all.yaml", t.at(ALL));
+    return t;
+  };
+  const refused = (res: Answer) => expect([res.statusCode, (res.json() as { error: string }).error], res.body).toEqual([403, "operator"]);
+  const write = (t: Harbour, path: string, content: string, by: By = "agent") => t.ask(by, "PUT", `${CHANNEL}/files`, { path, content });
+
   it("are held by what reads them", async () => {
-    const t = await harbour({ "kept/all.yaml": REVIEW });
-    symlinkSync("../../kept/all.yaml", t.at("series/010-pier/settings.yaml"));
-    const refused = await t.ask("agent", "PUT", `${CHANNEL}/files`, { path: "kept/all.yaml", content: AUTO });
-    expect(refused.statusCode, refused.body).toBe(403);
+    const t = await linked({ "kept/all.yaml": REVIEW });
+    refused(await write(t, "kept/all.yaml", AUTO));
     expect(t.policy()).toBe("review");
+  });
+
+  it.each<[string, (t: Harbour) => Promise<Answer>]>([
+    ["deleted", (t) => t.ask("agent", "DELETE", `${CHANNEL}/files?path=kept/all.yaml`)],
+    ["moved", (t) => t.ask("agent", "POST", `${CHANNEL}/move`, { from: "kept/all.yaml", to: "kept/was.yaml" })],
+    ["moved with its folder", (t) => t.ask("agent", "POST", `${CHANNEL}/move`, { from: "kept", to: "was" })],
+  ])("are not taken from under the link where the channel says auto: %s", async (_what, way) => {
+    const t = await linked({ "settings.yaml": AUTO, "kept/all.yaml": REVIEW });
+    refused(await way(t));
+    expect(t.policy()).toBe("review");
+  });
+
+  it("a series kept through a link keeps its own", async () => {
+    const t = await harbour({ "settings.yaml": AUTO, [ALL]: REVIEW });
+    renameSync(t.at("series/010-pier"), t.at("kept"));
+    symlinkSync("../kept", t.at("series/010-pier"));
+    refused(await t.ask("agent", "POST", `${CHANNEL}/move`, { from: "kept/settings.yaml", to: "was.yaml" }));
+    expect(t.policy()).toBe("review");
+  });
+
+  it.each<[string, (t: Harbour) => Promise<Answer>]>([
+    ["the route", (t) => t.ask("agent", "PUT", `${CHANNEL}/sheet-approval`, { approval: "auto" })],
+    ["the file", (t) => write(t, "settings.yaml", AUTO)],
+    ["a move", (t) => t.ask("agent", "POST", `${CHANNEL}/move`, { from: "ready.yaml", to: "settings.yaml" })],
+  ])("that lead to nothing say nothing: the channel's auto would reach the series, by %s", async (_what, way) => {
+    const t = await linked({ "ready.yaml": AUTO });
+    expect((await t.ask("agent", "GET", `${SERIES}/sheet-approval`)).json()).toMatchObject({ approval: "review", from: "default", state: "default", agent: { auto: false } });
+    refused(await way(t));
+    t.put("settings.yaml", AUTO);
+    // The route says what the render goes by.
+    expect(t.policy()).toBe("auto");
+    expect((await t.ask("agent", "GET", `${SERIES}/sheet-approval`)).json()).toMatchObject({ approval: "auto", from: "channel" });
+  });
+
+  it.each([["by the link", ALL], ["by where it leads", "kept/all.yaml"]])("an earlier version that says auto is not the agent's to put back, and one that says review is: %s", async (_what, path) => {
+    const t = await linked({ "kept/all.yaml": AUTO });
+    for (const content of [REVIEW, `${REVIEW}  columns: 4\n`]) expect((await t.ask("operator", "PUT", `${CHANNEL}/files`, { path, content })).statusCode).toBe(200);
+    const { revisions } = (await t.ask("agent", "GET", `${CHANNEL}/revisions?path=${path}`)).json() as { revisions: { id: string }[] };
+    expect(revisions).toHaveLength(2);
+    const back = (content: string) => t.ask("agent", "POST", `${CHANNEL}/revisions/restore`, { path, id: revisions.find(({ id }) => id.endsWith(revisionOf(Buffer.from(content))))!.id });
+    refused(await back(AUTO));
+    expect(t.policy()).toBe("review");
+    const asks = await back(REVIEW);
+    expect(asks.statusCode, asks.body).toBe(200);
   });
 });
 
@@ -209,15 +265,23 @@ describe("GET and PUT …/sheet-approval", () => {
   it("answer what is in force, who says it, and whether the agent may change it", async () => {
     const t = await harbour({ "series/020-cove/settings.yaml": REVIEW });
     expect(await get(t, SERIES)).toMatchObject({
-      unit: { channel: "harbour", series: "010-pier" }, level: "series", approval: "review", from: "default", file: null, state: "default", problem: null, declared: null, underWay: 1,
-      agent: { auto: false, why: expect.stringMatching(/^1 episode is under way here, and a person reviews the layout sheet: .*a person's to choose/) },
+      unit: { channel: "harbour", series: "010-pier" }, level: "series", approval: "review", from: "default", file: null, state: "default", problem: null, declared: null,
+      agent: { auto: false, why: expect.stringMatching(/^work is under way here, and a person reviews the layout sheet: .*a person's to choose/) },
     });
-    expect(await get(t, QUIET)).toMatchObject({ approval: "review", from: "series", file: "harbour/series/020-cove/settings.yaml", state: "said", declared: "review", underWay: 0, agent: { auto: true, why: null } });
+    expect(await get(t, QUIET)).toMatchObject({ approval: "review", from: "series", file: "harbour/series/020-cove/settings.yaml", state: "said", declared: "review", agent: { auto: true, why: null } });
     t.put("settings.yaml", AUTO);
     t.put("series/030-bay/episodes/010-dusk/journal/events.jsonl", "not a line\n");
-    // Of a channel's, those whose series says nothing of its own.
-    expect(await get(t, CHANNEL)).toMatchObject({ unit: { channel: "harbour", series: null }, level: "channel", approval: "auto", from: "channel", file: "harbour/settings.yaml", declared: "auto", underWay: 2, agent: { auto: true, why: null } });
-    expect(await get(t, SERIES)).toMatchObject({ approval: "auto", from: "channel", declared: null, underWay: 1, agent: { auto: true, why: null } });
+    expect(await get(t, CHANNEL)).toMatchObject({ unit: { channel: "harbour", series: null }, level: "channel", approval: "auto", from: "channel", file: "harbour/settings.yaml", declared: "auto", agent: { auto: true, why: null } });
+    expect(await get(t, SERIES)).toMatchObject({ approval: "auto", from: "channel", declared: null, agent: { auto: true, why: null } });
+  });
+
+  it("at a channel, it is of the episodes whose series says nothing of its own", async () => {
+    const t = await harbour({ [own]: REVIEW });
+    expect(await get(t, CHANNEL)).toMatchObject({ approval: "review", agent: { auto: true, why: null } });
+    expect((await put(t, "agent", CHANNEL, { approval: "auto" })).statusCode).toBe(200);
+    t.put(own, "# none\n");
+    t.put("settings.yaml", REVIEW);
+    expect(await get(t, CHANNEL)).toMatchObject({ agent: { auto: false } });
   });
 
   it.each([["the series", SERIES, own], ["the channel", CHANNEL, "settings.yaml"]])("a person sets it at any time at %s; the agent only to a person's review, with an episode under way", async (_name, level, file) => {
@@ -247,7 +311,7 @@ describe("GET and PUT …/sheet-approval", () => {
 
   it("where nothing is under way the agent sets it", async () => {
     const t = await harbour();
-    expect((await put(t, "agent", QUIET, { approval: "auto" })).json()).toMatchObject({ approval: "auto", underWay: 0 });
+    expect((await put(t, "agent", QUIET, { approval: "auto" })).json()).toMatchObject({ approval: "auto" });
   });
 
   it("is a line of the level's own journal, with what it replaced kept", async () => {
@@ -310,6 +374,19 @@ describe("GET and PUT …/sheet-approval", () => {
     expect(text(t, own)).toBe(taken);
   });
 
+  // Each is read, by the policy, as what was asked: one that says nothing leaves it to the channel.
+  it.each([
+    ["# a series' own\n\n", null], ["---\n", null], ["---\nsheet:\n  approval: auto\n", null], ["# kept\n---\nsheet: { approval: auto }\n", null], ["null\n", null], ["{}\n", null],
+    ["---\n", "auto"], ["---\n", "review"], ["null\n", "review"], ["# kept\n---\n", "auto"], ["", "auto"], ["", null], ["sheet:\n  approval: auto\n", null],
+  ] as const)("a file with little in it, %j, is made to say %s", async (before, approval) => {
+    const t = await harbour({ "settings.yaml": AUTO, [own]: before });
+    const res = await put(t, "operator", SERIES, { approval });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject(approval === null ? { approval: "auto", from: "channel", declared: null, state: "said" } : { approval, from: "series", declared: approval, state: "said" });
+    expect(t.policy()).toBe(approval ?? "auto");
+    if (before.startsWith("# kept")) expect(text(t, own)).toContain("# kept");
+  });
+
   it.each([["sheet:\n", "auto"], ["{ sheet: { columns: 4 } }\n", "auto"], ["sheet: { columns: 4, approval: review }\n", null]] as const)("a file laid out otherwise is written anew, and says the rest as it did: %j", async (before, approval) => {
     const t = await harbour({ [own]: before });
     const res = await put(t, "operator", SERIES, { approval });
@@ -369,5 +446,95 @@ describe("two changes of the agent's sent together are judged as one after the o
       expect(done.map(({ statusCode }) => statusCode).sort(), done.map(({ body }) => body).join("\n")).toEqual([200, 403]);
       expect(t.policy()).toBe("review");
     }
+  });
+});
+
+// What writes for the agent and is no route: a tool's writes, and the history asked by itself.
+describe("settings kept through a link, at the doors", () => {
+  const KEPT = "kept/all.yaml";
+  it("are put by no writer of the engine's for the agent", async () => {
+    const t = await harbour({ [KEPT]: AUTO, "ready.yaml": AUTO });
+    symlinkSync("../../kept/all.yaml", t.at("series/010-pier/settings.yaml"));
+    const level = { root: t.root, levelDir: join(t.root, "harbour"), unit: null, writer: "pi" };
+    expect((await writeFiles({ ...level, origin: "human" }, [{ path: KEPT, content: Buffer.from(REVIEW) }])).outcome).toBe("written");
+    const { revisions } = (await t.ask("agent", "GET", `${CHANNEL}/revisions?path=${KEPT}`)).json() as { revisions: { id: string }[] };
+    const go = (work: () => unknown) => askedThrough({ by: "agent", entry: "a test" }, () => atTheDoors(t.root, work as () => Promise<unknown>));
+    const agent = { ...level, origin: "agent" as const };
+    for (const [what, work] of Object.entries<() => unknown>({
+      written: () => go(() => putFile(t.at(KEPT), AUTO)), "written with others": () => go(() => putFiles([{ file: t.at(KEPT), content: AUTO }])),
+      copied: () => go(() => putCopy(t.at("ready.yaml"), t.at(KEPT))), "given its name": () => go(() => putMade(t.at("ready.yaml"), t.at(KEPT))),
+      "written by the history": () => writeFiles(agent, [{ path: KEPT, content: Buffer.from(AUTO) }]),
+      "made before, by the history": () => writeFiles(agent, [{ path: KEPT, temporary: t.at("ready.yaml") }]),
+      restored: () => restoreFile(agent, { path: KEPT, id: revisions[0]!.id }),
+    })) {
+      t.put("ready.yaml", AUTO);
+      await expect((async () => work())().then((done) => { const { outcome } = (done ?? {}) as { outcome?: string }; if (outcome === "record") throw Object.assign(new Error("a record"), { code: "operator" }); return done; }), what).rejects.toMatchObject({ code: "operator" });
+      expect(t.policy(), what).toBe("review");
+    }
+  });
+});
+
+// Requests of the agent's taken at random, the same each time: whichever are let through, none has an episode under way reviewed by nobody where a person did.
+describe("whatever the agent asks for", () => {
+  const PLACES = ["settings.yaml", "series/010-pier/settings.yaml", "series/020-cove/settings.yaml", "kept/all.yaml", "kept/settings.yaml", "ready.yaml"];
+  const FOLDERS = ["series/010-pier", "series/020-cove", "series/_a", "kept", "drafts", "series/020-cove/episodes/010-dawn", DAWN, "drafts/episodes/x"];
+  const TEXTS = [REVIEW, AUTO, AUTO, "# none\n", "sheet: { columns: 4 }\n", "---\n"];
+  const LINKS: [string, string][] = [["series/010-pier/settings.yaml", "../../kept/all.yaml"], ["settings.yaml", "kept/all.yaml"], ["series/030-far", "../kept"]];
+
+  it.each([1, 2, 3, 4, 5, 6, 7, 8])("a person's review stays one: seed %i", async (seed) => {
+    let state = seed * 2_654_435_761 >>> 0;
+    const any = <T,>(from: readonly T[]): T => {
+      state = (Math.imul(state ^ (state >>> 15), 2_246_822_519) + 0x9e3779b9) >>> 0;
+      return from[(state >>> 8) % from.length]!;
+    };
+    const t = await harbour(Object.fromEntries(PLACES.filter(() => any([true, false])).map((file) => [file, any(TEXTS)])));
+    const [link, to] = LINKS[seed % LINKS.length]!;
+    rmSync(t.at(link), { recursive: true, force: true });
+    symlinkSync(to, t.at(link));
+    const was = new Map<number, string>();
+    /** The episodes that are read now, by what each is on the disk, with whose review counts. */
+    const look = () => {
+      for (const series of readdirSync(t.at("series"))) {
+        const episodes = t.at(`series/${series}/episodes`);
+        for (const episode of existsSync(episodes) ? readdirSync(episodes) : []) {
+          const journal = join(episodes, episode, "journal/events.jsonl");
+          if (!existsSync(journal)) continue;
+          const now = sheetApprovalPolicy(join(episodes, episode)).approval;
+          const before = was.get(statSync(journal).ino);
+          if (before === "review" && now === "auto") return `${series}/${episode}`;
+          was.set(statSync(journal).ino, now);
+        }
+      }
+      return null;
+    };
+    look();
+    let made = 0;
+    for (let i = 0; i < 60; i += 1) {
+      const revised = any(PLACES);
+      const [method, url, body] = any<() => [Method, string, object?]>([
+        () => ["PUT", `${CHANNEL}/files`, { path: any(PLACES), content: any(TEXTS) }],
+        () => ["POST", `${CHANNEL}/upload`, {}],
+        () => ["POST", `${CHANNEL}/move`, { from: any(PLACES), to: any(PLACES) }],
+        () => {
+          const from = any(FOLDERS);
+          return ["POST", `${CHANNEL}/move`, { from, to: any(FOLDERS.filter((to) => !to.startsWith(`${from}/`))) }];
+        },
+        () => ["DELETE", `${CHANNEL}/files?path=${any(PLACES)}`],
+        () => ["POST", `${CHANNEL}/revisions/restore`, { path: revised }],
+        () => ["PUT", `${any([CHANNEL, SERIES, QUIET])}/sheet-approval`, { approval: any(["review", "auto", "auto", null]) }],
+      ])();
+      let res: Answer;
+      if (url.endsWith("/upload")) res = await t.ask("agent", "POST", url, ...upload("settings.yaml", any(TEXTS)));
+      else if (url.endsWith("/restore")) {
+        const { revisions = [] } = (await t.ask("agent", "GET", `${CHANNEL}/revisions?path=${revised}`)).json() as { revisions?: { id: string }[] };
+        if (revisions.length === 0) continue;
+        res = await t.ask("agent", "POST", url, { path: revised, id: any(revisions).id });
+      } else res = await t.ask("agent", method, url, body);
+      if (res.statusCode < 300) made += 1;
+      expect(res.statusCode, res.body).toBeLessThan(500);
+      expect(look(), `${i}: ${method} ${url} ${JSON.stringify(body)}: ${res.body}`).toBeNull();
+    }
+    // Enough was let through for it to say something.
+    expect(made).toBeGreaterThan(5);
   });
 });

@@ -332,17 +332,15 @@
     ]
   },
   {
-    "name": "which files are under way is not said, but how many",
+    "name": "how much is under way is not said",
     "definition": "SheetApproval",
     "base": 0,
-    "code": "type",
+    "code": "additionalProperties",
     "patch": [
       {
-        "op": "replace",
+        "op": "add",
         "path": "/underWay",
-        "value": [
-          "first-light"
-        ]
+        "value": 2
       }
     ]
   }

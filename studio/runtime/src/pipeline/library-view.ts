@@ -116,6 +116,19 @@ export class LibraryView {
     }
   }
 
+  /** What the settings at `file` say, as a reader of the disk finds them (sheet-reviews.mjs): where a link leads to nothing, there are none. `unknown`: they would be written, and what they would say was not told. */
+  settings(file: string): Text | "unknown" {
+    const { real, kind } = this.resolve(file);
+    if (kind === null) {
+      // Nothing is there; but what goes through a file is an error to who reads the disk, and no absence.
+      let at = path.dirname(real);
+      while (this.kind(at) === null && at !== path.dirname(at)) at = path.dirname(at);
+      return at === path.parse(at).root || this.kind(at) === "folder" ? "absent" : "unread";
+    }
+    const written = this.writes.get(this.key(real));
+    return written && written.content === undefined ? "unknown" : this.read(file);
+  }
+
   /** The folder at `file`, links followed: where it is now on the disk, in a form that tells two apart; null when none is there, or it is new. */
   folder(file: string): string | null {
     const { real, kind } = this.resolve(file);

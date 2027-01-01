@@ -26,7 +26,10 @@ is written.**
   and after, and not by what the file says: a series' `review` taken away under a channel's `auto` is that change, and
   a channel's `auto` is none for a series that says `review` itself.
 - **What is in force** is what the render goes by: the series' settings, else the channel's, else a person's review.
-  A file that cannot be read, or a value that is neither of the two, has a person review.
+  A file that cannot be read, or a value that is neither of the two, has a person review. A link that leads to nothing
+  is no file. The render, the judge and the route read it by one function.
+- **What is not known is less.** Where it cannot be told what a file would say of it, it is taken as the agent's own
+  reading.
 - **Each episode is compared with itself**, by the judge of ADR-0136, which reads the library as it is and as it
   would be. So an episode moved to another series, a series set aside, a file kept through a link and two changes
   at once are held as they are there, and **under way** means what it means there: a journal that cannot be read
@@ -35,15 +38,18 @@ is written.**
 - **One question of what the settings say.** The mode and the budget, a person's at any time, are asked of a change by
   one function (`studio/contracts/src/settings-said.mjs`), at the doors, in the history and at the file routes. A
   `settings.yaml` in a folder that is no level's is held to its own text, of the mode as of the budget: it is a
-  level's again when its folder is. A series stays under the mode it is under, wherever the agent moves it.
+  level's again when its folder is.
+- **The agent moves nothing under a freer mode**: no series, episode, other unit or kept folder goes to where
+  `agent.mode` is `free` and was not. To where it is as strict, or stricter, it may. Nothing reads the settings of a
+  folder that is kept, so one that says `free` there is held as its project is when the agent brings it back.
 
 ### The route
 
 `GET` and `PUT …/sheet-approval`, of a channel and of a series, in the place of a file to write by hand.
 
 - `GET` says what is in force, the level and the file that say it or that it is the default, what this level's own
-  file says, and how many of the episodes it reaches are under way. `agent` says whether the agent may have `auto`
-  in force there now and, if not, why: how many episodes are under way, and not which.
+  file says. `agent` says whether the agent may have `auto` in force there now and, if not, why: that work is under
+  way, and not where.
 - `PUT` takes `approval`, null to take it away, and `expected`, the `revision` last read: `409 revision-conflict`,
   with what is there now, when it moved meanwhile, here or at the channel. It writes the file of this level alone and
   changes no other value of it; `409 unreadable` and `409 value-in-use` as `PUT …/control` answers them. The agent is
@@ -54,12 +60,21 @@ is written.**
 
 - To have the agent's own reading count on work under way takes a person's click. For the agent it goes one way:
   having asked for a person's review on work under way, it cannot go back by itself.
-- A `settings.yaml` that says of this what it said costs nothing more to write. One that says another thing is judged by
-  the episodes of the library: 90 ms in one of 1000. A change to `auto` reads the journals of the episodes it reaches, each to its first line that says work was done, and
-  stops at the first episode under way. The worst case, 20 series of 50 episodes, none under way, each with a journal
-  of 1000 lines, took 0.7 s. `GET` counts, so it reads each of them.
-- `agent.mode` in a `settings.yaml` of any folder of a project, and the move of a series under a channel of another mode,
-  are a person's.
+- Whether an episode is under way is told by its journal, read to the first line that says so, and the reading stops at
+  the first such episode. Where none is, every journal is read, and the gateway answers nobody meanwhile. In a channel of
+  20 series of 50 episodes, each with a quiet journal of 1000 lines:
+
+  | | none under way | the first under way |
+  |---|---|---|
+  | the agent sets the channel to `auto`, by the route or by the file | 0.67 s | 0.04 s |
+  | the agent sets one series to `auto` | 0.15 s | 0.04 s |
+  | `GET` of the channel where a person reviews | 0.52 s | 0.02 s |
+  | `GET` of a series where a person reviews | 0.04 s | 0.02 s |
+  | a person sets the channel to `auto` | 0.007 s | 0.006 s |
+  | a person sets the channel to `review`: the answer says whether the agent may change it | 0.54 s | 0.02 s |
+  | `GET` where `auto` is in force; a write that leaves this value alone | under 0.01 s | under 0.01 s |
+
+- `agent.mode` in a `settings.yaml` of any folder of a project, and a move to where the mode is freer, are a person's.
 
 ## Who has to act
 

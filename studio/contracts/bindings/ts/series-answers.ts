@@ -201,15 +201,13 @@ export interface SheetApproval {
   problem: string | null;
   /** What this level's own file says; null for nothing, or for what cannot be taken at its word. */
   declared: "review" | "auto" | null;
-  /** How many of the episodes it is said of are under way: of a channel's, those whose series says nothing of its own. */
-  underWay: number;
   agent: {
     /** Whether the agent's credential may have `auto` in force here now. A person may at any time, and what has a person review is the agent's to set at any time. */
     auto: boolean;
-    /** Why not, in the words of the refusal; null when it may. */
+    /** Why not, in the words of the refusal: work is under way in an episode that this is said of, and a person reviews. Null when it may. */
     why: string | null;
   };
-  /** The state this was read in, but for `underWay` and `agent`: what a change sends back as `expected`. */
+  /** The state this was read in, but for `agent`: what a change sends back as `expected`. */
   revision: string;
 }
 
