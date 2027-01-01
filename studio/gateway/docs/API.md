@@ -1218,7 +1218,8 @@ where none is under way each is read, and the gateway answers nothing else meanw
 <a id="the-mode-of-what-is-moved"></a>
 **What the agent moves stays under as strict a mode** ([ADR-0140](../../../docs/adr/0140-who-may-change-who-reviews-a-layout-sheet.md)):
 `POST {level}/move` of a series, an episode or any folder to where `agent.mode` would be `free`, and was not, is
-refused to its credential, `403 operator`. To where it is as strict, or stricter, it may.
+refused to its credential, `403 operator`; so is any move of a series whose own mode is another than its channel's.
+Elsewhere, to where the mode is as strict, or stricter, it may.
 
 **What may be spent is a person's to say** (ADR-0115). The agent's credential is refused `403 operator` a
 change of a `settings.yaml`, of any level or in any other folder of a project, that would make, change or remove its `budget`, change the

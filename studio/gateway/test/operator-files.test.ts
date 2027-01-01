@@ -664,6 +664,8 @@ describe("a move or a delete is judged by what every name of a person's file wou
     for (const unit of ["harbour/series/g/episodes/e", "harbour/series/s/episodes/e"]) at(`${unit}/notes.md`, "x");
     at("harbour/later/settings.yaml", guarded);
     at("quay/aside-free/settings.yaml", free);
+    at("quay/series/same/settings.yaml", guarded);
+    at("quay/series/same/episodes/e/notes.md", "x");
     at("quay/aside-free/episodes/e/notes.md", "x");
     at("harbour/later/episodes/e/notes.md", "x");
     return all;
@@ -687,34 +689,33 @@ describe("a move or a delete is judged by what every name of a person's file wou
 
   it.each([
     ["an episode of a free series, to a guarded one", QUAY, "series/f/episodes/of-free", "series/s/episodes/of-free"],
-    ["a series that says guarded, where it was kept in a free channel", HARBOUR, "later", "series/u"],
-    ["a guarded series, renamed and set aside", HARBOUR, "series/g", "series/g2"],
-    ["a guarded series, to a folder where it is kept", HARBOUR, "series/g", "aside"],
-    ["a free series, to a folder where it is kept", QUAY, "series/f", "aside"],
     ["a folder that says nothing, as a series", QUAY, "plain", "series/p"],
     ["an episode, in its series", QUAY, "series/s/episodes/e", "series/s/episodes/e2"],
-  ])("it moves what stays as strict, or is held to more: %s", async (_what, level, from, to) => {
+    ["a series that says nothing, renamed", QUAY, "series/s", "series/s2"],
+    ["the same, set aside", QUAY, "series/s", "series/_s"],
+    ["a series that says what its channel does, renamed", QUAY, "series/same", "series/same2"],
+  ])("the agent moves what stays as strict, or is held to more: %s", async (_what, level, from, to) => {
     const { app } = await modes();
     ok(await move(app, level, from, to), to);
   });
 
-  // Main's rule was that a series with a mode of its own stays: these it may now move, and nothing is freer for it.
+  // Its own mode is another than its channel's: wherever it goes, what is read at one of the two places changes.
   it.each([
-    ["a guarded series of a free channel, set aside by its name", HARBOUR, "series/g", "series/_g"],
-    ["the same, brought back", HARBOUR, "series/_h", "series/h"],
-    ["the same, where an episode of a guarded series would be", HARBOUR, "series/g", "series/g3/episodes/x"],
-    ["a free series of a guarded channel, set aside by its name", QUAY, "series/f", "series/_f"],
-    ["the same, renamed", QUAY, "series/f", "series/f2"],
-  ])("it moves a series that has a mode of its own, which stays what it is: %s", async (_what, level, from, to) => {
-    const { app, root } = await modes();
-    for (const each of ["_h", "g3"]) {
-      mkdirSync(join(root, "harbour/series", each, "episodes"), { recursive: true });
-      writeFileSync(join(root, "harbour/series", each, "settings.yaml"), "agent:\n  mode: guarded\n");
+    ["a guarded series of a free channel", HARBOUR, "series/g", ["series/g2", "series/_g", "series/.g", "aside", "drafts/g", "series/s/episodes/x"]],
+    ["a free series of a guarded channel", QUAY, "series/f", ["series/f2", "series/_f", "series/.f", "aside", "drafts/f", "series/s/episodes/x"]],
+    ["a guarded series kept in a free channel", HARBOUR, "later", ["series/u", "series/g3"]],
+    ["the same, under a name that sets it aside", HARBOUR, "series/_h", ["series/h"]],
+    ["a free series kept in a guarded channel", QUAY, "aside-free", ["series/z"]],
+  ])("a series with a mode of its own is moved by a person alone: %s", async (_what, level, from, places) => {
+    for (const to of places) {
+      const { app, root } = await modes();
+      mkdirSync(join(root, "harbour/series/_h/episodes"), { recursive: true });
+      writeFileSync(join(root, "harbour/series/_h/settings.yaml"), "agent:\n  mode: guarded\n");
+      const refused = await move(app, level, from, to);
+      no(refused, to);
+      expect(refused.json()).toMatchObject({ message: expect.stringContaining("agent.mode from") });
+      ok(await app.inject({ method: "POST", url: `${level}/move`, headers: OPERATOR, payload: { from, to } }), `${to}, by a person`);
     }
-    const project = level === QUAY ? "quay" : "harbour";
-    const was = readFileSync(join(root, project, from, "settings.yaml"), "utf-8");
-    ok(await move(app, level, from, to), to);
-    expect(readFileSync(join(root, project, to, "settings.yaml"), "utf-8")).toBe(was);
   });
 
   const LESS: [string, (app: App, level: string, folder: string) => PromiseLike<Answer>][] = [
@@ -727,11 +728,13 @@ describe("a move or a delete is judged by what every name of a person's file wou
   it.each(LESS)("where a series is kept its settings are held to its channel's: %s", async (_what, change) => {
     for (const aside of ["drafts/s", "series/_g", "series/.g"]) {
       const { app, root } = await modes();
-      ok(await move(app, HARBOUR, "series/g", aside), "set aside");
+      const byPerson = (from: string, to: string) => app.inject({ method: "POST", url: `${HARBOUR}/move`, headers: OPERATOR, payload: { from, to } });
+      ok(await byPerson("series/g", aside), "set aside");
       no(await change(app, HARBOUR, aside), aside);
       // The rest of it is the agent's there too. (Under a name that sets it aside, what it writes keeps it there.)
       if (aside === "drafts/s") ok(await put(app, HARBOUR, `${aside}/settings.yaml`, "agent:\n  mode: guarded\nsheet:\n  columns: 4\n"), "the rest");
-      ok(await move(app, HARBOUR, aside, "series/g"), "brought back");
+      no(await move(app, HARBOUR, aside, "series/g"), "brought back by the agent");
+      ok(await byPerson(aside, "series/g"), "brought back");
       expect(agentMode(root, { channel: "harbour", series: "g", episode: "e" }, parse).mode, aside).toBe("guarded");
     }
   });

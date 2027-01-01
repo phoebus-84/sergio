@@ -8,6 +8,9 @@
 // stricter: the mode (ADR-0073) and the budget (ADR-0115) of any unit; who
 // reviews the sheet (ADR-0140) and who decides in the pipeline (ADR-0136) of one
 // under way. A person's request may change any of it, and is counted from.
+// Nor is the mode that is read at an address another after a request of the
+// agent's, whether or not something is there: a series with a mode of its own is
+// a person's to move.
 // ---------------------------------------------------------------------------
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -136,6 +139,9 @@ async function run(seed: number, project: keyof typeof FILES, steps = 70): Promi
   };
   const written = DIRS.flatMap((dir) => ["settings.yaml", "pipeline.yaml"].map((name) => `${dir}${name}`));
   const url = `/api/channels/${project}`;
+  /** The mode that is read at each address of a series, or for the film, whatever is there. */
+  const modesAt = () => JSON.stringify(["a", "b"].map((series) => agentMode(root, { channel: project, series, episode: "one" }, parse).mode));
+  let modes = modesAt();
   const done: string[] = [];
   for (let i = 0; i < steps; i += 1) {
     const by = number(25) === 0 ? "operator" : "agent";
@@ -153,6 +159,8 @@ async function run(seed: number, project: keyof typeof FILES, steps = 70): Promi
     ])();
     const res = await go();
     if (res.statusCode < 300) done.push(`${by}: ${what}`);
+    if (by === "agent") expect(modesAt(), `seed ${seed}, ${project}, the mode read at ${outer}/a and ${outer}/b:\n${done.join("\n")}`).toBe(modes);
+    modes = modesAt();
     const wrong = await look(by === "operator");
     expect(wrong, `seed ${seed}, ${project}:\n${done.join("\n")}`).toBeNull();
     expect(res.statusCode, `${what}: ${res.body}`).toBeLessThan(500);

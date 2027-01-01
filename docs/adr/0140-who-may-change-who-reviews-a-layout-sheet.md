@@ -40,8 +40,8 @@ is written.**
   `settings.yaml` in a folder that is no level's is held to what it says, and of the mode, where it says nothing, to what its project's say: it is a
   level's again when its folder is.
 - **The agent moves nothing under a freer mode**: no series, episode, other unit or kept folder goes to where
-  `agent.mode` is `free` and was not. To where it is as strict, or stricter, it may. Nothing reads the settings of a
-  folder that is kept, so one that says `free` there is held as its project is when the agent brings it back.
+  `agent.mode` is `free` and was not. A series whose own mode is another than its channel's it does not move at all:
+  it does not rename it, set it aside or bring it back. A person does.
 
 ### The route
 
@@ -78,7 +78,8 @@ is written.**
   file: a pipeline or a manifest through any link, settings through one whose way is no plain one, and any of them of
   a unit set aside. In the same channel the agent's write of a note then took 0.13 s, against 0.015 s in a library
   without such links, where nothing is added. A slower machine takes twice as long.
-- `agent.mode` in a `settings.yaml` of any folder of a project, and a move to where the mode is freer, are a person's.
+- `agent.mode` in a `settings.yaml` of any folder of a project, a move to where the mode is freer, and any move of a series
+  whose own mode is another than its channel's, are a person's.
 
 ## Who has to act
 

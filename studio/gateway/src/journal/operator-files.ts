@@ -85,7 +85,7 @@ export interface FileChange {
   folder?: true;
   /** The entry alone is taken away, a link: what it leads to stays. */
   entry?: true;
-  /** It goes, or comes, with the folder it is in: the mode that then holds is told of the folder (`freerMoved`). */
+  /** It goes, or comes, with the folder it is in: where that is no level, the mode that then holds is told of the folder (`freerMoved`). */
   moved?: true;
   /** The path as the request named it, said in the refusal; `absolute` relative to the root when absent. */
   named?: string;
@@ -193,7 +193,8 @@ function modeOver(look: GuardedLibrary, folder: string, { origin = (place) => pl
 /**
  * Why the agent may not move what is at `from` to `to`: the folder, or a level
  * that is read in it or through a link, would then be under a freer mode than it
- * is. To as strict a one, or a stricter, it may.
+ * is. To as strict a one, or a stricter, it may. A series whose own mode is
+ * another than its channel's was refused before: a person moves it.
  */
 function freerMoved(before: GuardedLibrary, after: GuardedLibrary, from: string, to: string, named: string): string | null {
   const wasAt = new Map<string, string>();
@@ -337,7 +338,7 @@ function refusedByName(root: string, change: FileChange, named: string): string 
       continue;
     }
     const files = modeSettingsAt(library, place);
-    const why = settingsChange(named, textIn(place), textOf(change), { above: (files?.slice(1) ?? (isLevels ? [] : [path.join(library, partsOf(library, place)![0]!, SETTINGS)])).map(textIn), says: !change.moved && (files !== null || !isLevels), modeBy: parseYaml });
+    const why = settingsChange(named, textIn(place), textOf(change), { above: (files?.slice(1) ?? (isLevels ? [] : [path.join(library, partsOf(library, place)![0]!, SETTINGS)])).map(textIn), says: files !== null || (!isLevels && !change.moved), modeBy: parseYaml });
     if (why !== null) return why;
   }
   return null;
@@ -440,9 +441,8 @@ export async function refusedMove(
     const [then, now] = [before.names.get(place), after.names.get(place)];
     if (then?.origin === now?.origin) continue;
     if ([then, now].some((each) => each?.origin && isNoSettings(each.origin))) return { path: named(from), message: refusals["no-settings"](named(from)) };
-    // Of a level that stays, its settings taken or brought: any other mode. One that goes, or comes, is held below.
-    const levelAt = (look: GuardedLibrary) => look.levels.get(path.dirname(place))?.origin;
-    if (setsMode(before, place) && (to === null || levelAt(before) === levelAt(after))) {
+    // What is read where a level is, or was, is the mode it was: one that has another than its channel's stays where it is.
+    if (setsMode(before, place)) {
       const why = modeChange(named(from), modeAt(before, place), modeAt(after, place));
       if (why !== null) return { path: named(from), message: why };
     }
