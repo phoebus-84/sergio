@@ -151,7 +151,7 @@ async function filesNow(dir, asset) {
   const names = await fs.readdir(path.join(dir, folder), { withFileTypes: true }).catch(() => []);
   const all = names.filter((entry) => entry.isFile() && !entry.name.startsWith(".")).map((entry) => `${folder}/${entry.name}`).sort();
   return {
-    files: all.filter((at) => assetOfRecord(at) === null && assetOfFile(at) === asset && !/\.(?:json|txt|md|strudel)$/i.test(at) && !saysOfUnit(at)),
+    files: all.filter((at) => assetOfRecord(at) === null && assetOfFile(at) === asset && !/\.(?:json|txt|md|strudel)$/i.test(at)),
     records: all.filter((at) => assetOfRecord(at) === asset),
   };
 }
@@ -229,7 +229,7 @@ async function choose(history, { asset, run, result = 1, expected, makes, alongs
   // What is in place and is not of this result: another format of the same kind, and a record of another.
   const putting = new Set(changes.map((one) => one.path));
   const kinds = new Set(chosen.files.map((one) => kindOfAsset(asset, [extensionOf(one.path)])));
-  for (const name of [...now.files.filter((one) => kinds.has(kindOfAsset(asset, [extensionOf(one)]))), ...now.records]) {
+  for (const name of [...now.files.filter((one) => kinds.has(kindOfAsset(asset, [extensionOf(one)])) && !saysOfUnit(one)), ...now.records]) {
     if (!putting.has(name)) changes.push({ path: name, put: null, expected: (await at(name))?.revision, there: false });
   }
 

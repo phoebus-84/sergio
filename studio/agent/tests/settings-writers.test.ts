@@ -150,5 +150,7 @@ it("every source of a tool that changes several files as one step is known, and 
     walk(ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, file.endsWith(".mjs") ? ts.ScriptKind.JS : ts.ScriptKind.TS));
     if (calls.size > 0) found[file] = [...calls].map(([name, n]) => (n > 1 ? `${name}×${n}` : name)).join(" ");
   }
+  // By the name they have: none is called by another.
+  expect([...reached()].filter(([, text]) => /\b(?:changeTogether|changeOutputs|putKept|chooseResult|undoStep|finishStep)\s+as\s+(?!finish\b)\w/.test(text)).map(([file]) => file)).toEqual([]);
   expect(found).toEqual(Object.fromEntries(Object.entries(STEPS).map(([file, what]) => [file, what.split(":")[0]])));
 }, 60_000);

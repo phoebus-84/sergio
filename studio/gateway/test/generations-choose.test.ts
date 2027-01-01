@@ -252,6 +252,23 @@ describe.each(BOTH)("of %s", (_what, ref) => {
     }
   });
 
+  it("a result whose own file is a text of data is chosen back at the revision that is in place, by a person and by the agent", async () => {
+    for (const [i, extension] of ["yaml", "jsonl"].entries()) {
+      const [asset, file] = ["assets/data/t", `assets/data/t.${extension}`];
+      const runs = [10, 20].map((n) => `run_01KCAW2Q00000000000000${n + i}G1`);
+      for (const [n, run] of runs.entries()) {
+        const res = await gateway.app.inject({ method: "PUT", url: `${unit(ref)}/files`, headers: { ...token, "x-correlation-id": run }, payload: { path: file, content: `n: ${n}\n` } });
+        expect(res.statusCode, res.body).toBe(200);
+      }
+      expect((await choose(ref, { asset, run: runs[0], expectedRevision: revisionOf("n: 1\n") })).status).toBe(200);
+      expect(read(ref, file)).toBe(revisionOf("n: 0\n"));
+      const answer = await agents.call("pva_choose_generation", ref, { asset, run: runs[1], expectedRevision: revisionOf("n: 0\n") });
+      expect(answer.isError, answer.content[0]!.text).toBe(false);
+      expect(read(ref, file)).toBe(revisionOf("n: 1\n"));
+      rmSync(at(ref, file));
+    }
+  });
+
   it("a run is undone as one step, whoever ran it: the picture, its record and its prompt", async () => {
     await person(ref, { sceneId: "s1", prompt: "a lamp" });
     const was = state(ref);
