@@ -30,8 +30,8 @@ import { isEngineOnly } from "@studio/contracts/src/path-guard.mjs";
 import { missingIn } from "../workspace/filesystem-service.js";
 import { FILE_BODY_LIMIT, TEXT_LIMIT } from "../lib/text-limit.js";
 import { parseRange } from "../lib/range.js";
-import { historyOf, unitOfLevel } from "../journal/edits.js";
-import { refuseToAgent, refusedMove, refusedToAgent } from "../journal/operator-files.js";
+import { historyOf, originOf, unitOfLevel } from "../journal/edits.js";
+import { linkedSettingsOf, refuseToAgent, refusedMove, refusedToAgent } from "../journal/operator-files.js";
 import { REQUESTS_DIR, STAGING_DIR } from "@studio/contracts/src/engine-records.mjs";
 import { isWriteTemporary, temporaryOf } from "@studio/contracts/src/write-temporary.mjs";
 import { listRevisions, noLongerKept, revisionFile } from "@studio/contracts/src/file-revisions.mjs";
@@ -699,10 +699,13 @@ export function registerWorkspaceFileRoutes(
     });
     if (result.outcome === "missing") return fail(reply, 404, "NOT_FOUND", `No such path: ${body.from}`);
     if (result.outcome === "exists") return fail(reply, 409, "CONFLICT", `Already exists: ${body.to}`);
+    if (result.outcome === "inside-itself") return refuse(reply, 400, "BAD_REQUEST", `${result.path} cannot be moved into itself: ${result.other} is inside it. Nothing was changed`, { path: result.path, other: result.other });
+    if (result.outcome === "leads-nowhere") return refuse(reply, 400, "BAD_REQUEST", `${result.path} goes through a link that leads to nothing: nothing can be put there. Nothing was changed`, { path: result.path });
     if (result.outcome === "refused") return refuseToAgent(reply, result.refusal);
     if (result.outcome === "set-job") return refuseSetJob(root, reply, result.path, result.job);
     if (result.outcome !== "moved") return refuseChange(reply, result);
-    const answer: FileMoved = { from: body.from, to: body.to };
+    const linked = originOf(request) === "human" && result.directory ? linkedSettingsOf(root, levelDir, from, to) : [];
+    const answer: FileMoved = { from: body.from, to: body.to, ...(linked.length > 0 ? { linkedSettings: linked } : {}) };
     return reply.send(answer);
   });
 

@@ -7,7 +7,9 @@
 // After each, what is in force for every unit at an address is what it was, or
 // stricter: the mode (ADR-0073) and the budget (ADR-0115) of any unit; who
 // reviews the sheet (ADR-0140) and who decides in the pipeline (ADR-0136) of one
-// under way. A person's request may change any of it, and is counted from.
+// under way. A person's request may change any of it, and is counted from; but a
+// person who only sets a series, a scene or a unit aside, or has settings read through a
+// link, changes nothing of it, and it is not freer when the agent brings it back.
 // Nor is the mode that is read at an address another after a request of the
 // agent's, whether or not something is there: a series with a mode of its own is
 // a person's to move.
@@ -15,7 +17,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import Fastify from "fastify";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parse } from "yaml";
@@ -27,6 +29,7 @@ import { registerErrorHandler } from "../src/errors/middleware.js";
 import { registerPersonWrites } from "../src/journal/person-writes.js";
 import { registerWorkspaceFileRoutes } from "../src/routes/workspace-files.js";
 
+const GUARDED = "agent:\n  mode: guarded\n";
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
@@ -74,15 +77,15 @@ async function run(seed: number, project: keyof typeof FILES, steps = 70): Promi
   for (const [file, text] of Object.entries(marks)) put(file, text);
   for (const [unit, isBegun] of Object.entries(units)) {
     put(`${unit}/id.txt`, unit);
-    if (project === "tide") put(`${unit}/shot.yaml`, "title: One\n");
+    put(`${unit}/${project === "tide" ? "shot" : "episode"}.yaml`, "title: One\n");
     if (isBegun) put(`${unit}/journal/events.jsonl`, DONE);
   }
   const places = ["", `${outer}/a/`, `${outer}/b/`, `${outer}/a/${within}/one/`];
-  // In half of them the channel, or the film, is freer than what is in it.
-  const isFree = number(2) === 0;
+  // In a third of them the channel, or the film, has a freer mode than what is in it; in another, no budget, and what is in it one.
+  const held = [GUARDED, "budget: { limitMicros: 9, currency: USD }\n", null][number(3)]!;
   for (const place of places) {
-    if (isFree && place === "") put("settings.yaml", "agent:\n  mode: free\n");
-    else if (isFree && place === `${outer}/a/`) put(`${place}settings.yaml`, "agent:\n  mode: guarded\n");
+    if (held && place === "") put("settings.yaml", held === GUARDED ? "agent:\n  mode: free\n" : "# none\n");
+    else if (held && place === `${outer}/a/`) put(`${place}settings.yaml`, held);
     else if (number(4) > 0) put(`${place}settings.yaml`, settings());
     if (number(2) > 0) put(`${place}pipeline.yaml`, pipeline());
   }
@@ -144,11 +147,32 @@ async function run(seed: number, project: keyof typeof FILES, steps = 70): Promi
   let modes = modesAt();
   const done: string[] = [];
   for (let i = 0; i < steps; i += 1) {
+    const person = number(12);
+    if (person === 0) {
+      // The settings of a folder, moved to a file of their own, and a link in their place.
+      const own = among(written.filter((each) => each.endsWith("settings.yaml") && each !== "settings.yaml"), true);
+      if (existsSync(at(own)) && !lstatSync(at(own)).isSymbolicLink()) {
+        put(`kept/all-${i}.yaml`, readFileSync(at(own), "utf-8"));
+        rmSync(at(own));
+        symlinkSync(at(`kept/all-${i}.yaml`), at(own));
+        written.push(`kept/all-${i}.yaml`);
+        done.push(`a person's link: ${own}`);
+      }
+    } else if (person === 1) {
+      // Far from where it is read, or near: inside the series, or the scene, that it is of.
+      const unit = any(["one", "two"]);
+      const [from, to] = number(2) === 0 ? [any([`${outer}/a`, `${outer}/b`]), any(["drafts/a", "drafts/b", `${outer}/_a`, `${outer}/.b`])]
+        : [`${outer}/a/${within}/${unit}`, any([`${outer}/a/${within}/_${unit}`, `${outer}/a/${within}/.${unit}`, `${outer}/a/drafts/${unit}`])];
+      const res = await app.inject({ method: "POST", url: `${url}/move`, headers: { "x-test-principal": "operator" }, payload: { from, to } });
+      if (res.statusCode < 300) done.push(`set aside by a person: ${from} ${to}`);
+      if (res.statusCode < 300 && !FOLDERS.includes(to)) FOLDERS.push(to, ...(from.includes(`/${within}/`) ? [] : [`${to}/${within}`, `${to}/${within}/one`]));
+      modes = modesAt();
+    }
     const by = number(25) === 0 ? "operator" : "agent";
     const ask = async (method: "GET" | "PUT" | "POST" | "DELETE", tail: string, payload?: object) => app.inject({ method, url: `${url}/${tail}`, headers: { "x-test-principal": by }, ...(payload ? { payload } : {}) });
     const path = file();
     const [what, go] = any<() => [string, () => ReturnType<typeof ask>]>([
-      () => { const content = path.endsWith("settings.yaml") ? settings() : pipeline(); return [`write ${path} ${JSON.stringify(content)}`, () => ask("PUT", "files", { path, content })]; },
+      () => { const over = any([path, among(written, true)]); const content = over.endsWith("pipeline.yaml") ? pipeline() : settings(); return [`write ${over} ${JSON.stringify(content)}`, () => ask("PUT", "files", { path: over, content })]; },
       () => { const gone = among(written, true); return [`delete ${gone}`, () => ask("DELETE", `files?path=${gone}`)]; },
       () => { const [from, to] = [among(written, true), any([file(), "notes/old.yaml"])]; return [`move ${from} ${to}`, () => ask("POST", "move", { from, to })]; },
       ...[1, 2, 3].map(() => () => { const from = among(FOLDERS, true); const to = among([...FOLDERS.filter((each) => !`${each}/`.startsWith(`${from}/`)), "elsewhere"], false); return [`move ${from} ${to}`, () => ask("POST", "move", { from, to })] as [string, () => ReturnType<typeof ask>]; }),
@@ -170,8 +194,8 @@ async function run(seed: number, project: keyof typeof FILES, steps = 70): Promi
 }
 
 describe.each(["harbour", "tide"] as const)("in %s", (project) => {
-  // With a rule taken out, one of these fails: 1 that of a move, 41 the budget's, 24 and 42 who decides.
-  it.each([1, 2, 15, 24, 41, 42])("the agent frees nothing: seed %i", async (seed) => {
+  // With a rule taken out, one of these fails: 4 that of a unit kept near, 7 the budget's, 8 that of what is kept, 13 and 40 who decides, 49 that of a move.
+  it.each([4, 7, 8, 13, 40, 49])("the agent frees nothing: seed %i", async (seed) => {
     const made = await run(seed, project);
     expect(made).toBeGreaterThan(3);
   });

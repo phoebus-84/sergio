@@ -238,3 +238,13 @@ test("the record a writer keeps is its own at that record's name alone: what it 
   await as("agent", root, () => putMade(made, place, { own: "journal" }));
   assert.ok(existsSync(join(place, "journal/events.jsonl")));
 });
+
+test("a folder is not moved into itself, and nothing is made for it", async (t) => {
+  const { root, at } = library(t);
+  mkdirSync(at("c/one/in"), { recursive: true });
+  symlinkSync("one", at("c/way"));
+  for (const to of ["c/one/x", "c/one/new/x", "c/way/x"]) for (const by of ["agent", "human"]) {
+    await assert.rejects(as(by, root, () => moveFolder(at("c/one"), at(to), [])), { code: "INSIDE_ITSELF", message: /cannot be moved into itself/ }, `${by} ${to}`);
+    assert.deepEqual(readdirSync(at("c/one")), ["in"]);
+  }
+});

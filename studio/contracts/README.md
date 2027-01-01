@@ -356,6 +356,10 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
+**0.64.0** (ADR-0140) has what the settings say of a folder that a person brought back, where they are read through a link: `linkedSettings` of `FileMoved`, and `LinkedSettings`
+(`level-files.schema.json`). It only adds, but the answers of this file are closed: a reader at an earlier version refuses a move that has it.
+In `src/`: a move through a link that leads to nothing is `leads-nowhere` (`file-history.mjs`); `whoDecidesChange` also holds the file that the settings of what is set aside are read from.
+
 **0.63.0** (ADR-0140) has who reviews the layout sheet of a series' episodes, as a route says it: `SheetApproval`, `SheetApprovalChange` and `SheetApprovalRefusal`
 (`series-answers.schema.json`), of `GET` and `PUT …/sheet-approval`, at a channel and at a series. `agent`, whether the agent may have its own reading count, is
 always in what `GET` answers; what `PUT` answers may be without it. It only adds to the schemas: no document that was valid is refused.
