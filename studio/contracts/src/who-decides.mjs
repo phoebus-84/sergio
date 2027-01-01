@@ -19,6 +19,7 @@ import { declaresNothing, readsSettings, settingsNow, textHeld } from "./budget-
 import { guardedName } from "./engine-records.mjs";
 import { mostOf } from "./held-files.mjs";
 import { CONTAINERS } from "./layout.mjs";
+import { settingsChange } from "./settings-said.mjs";
 import { sheetApprovalOfFiles } from "./sheet-reviews.mjs";
 
 const DECLARES = "pipeline.yaml";
@@ -82,7 +83,7 @@ export function neverReadMoved(from, was, to) {
 }
 
 /** Whether what a file written at `real` would hold is to be known: by its name, or as a link has it read as a level's settings. */
-export const isReadAt = (look, real) => isReadForIt(real) || isLinkedSettings(look, real);
+export const isReadAt = (look, real) => isReadForIt(real) || isLinkedSettings(look, real) || asideSettings(look).some(({ way }) => look.disk.key(way.real) === look.disk.key(real));
 
 /** The levels that others are in. */
 const HOLDS_LEVELS = new Set(["library", "channel", "series", "film", "scene"]);
@@ -130,15 +131,91 @@ const CONTAINER_NAMES = [...new Set(Object.values(CONTAINERS).flat())];
  * dot), which is no level of a look at the library and is judged as the unit it
  * was, has through a link what says who decides; what is under it is looked at too.
  */
-const isAsideLinked = (look) => {
+const isAsideLinked = (look) => !asideLinks(look).next().done;
+/** Those links: each one's folder, and its name there. */
+function* asideLinks(look) {
   const aside = (folder) => listed(folder).filter((entry) => /^[._]/.test(entry.name) && (entry.isDirectory() || entry.isSymbolicLink())).map((entry) => path.join(folder, entry.name));
   // By its name, whatever else is beside it: a disk that folds case finds it by any spelling.
   const inLevel = (folder) => CONTAINER_NAMES.map((name) => path.join(folder, name));
-  const holdsLink = (folder) => listed(folder).some((entry) => (entry.isSymbolicLink() && [DECLARES, MANIFESTS, SETTINGS].includes(guardedName(entry.name))))
-    || inLevel(folder).some((container) => listed(container).some((entry) => !entry.isFile() && holdsLink(path.join(container, entry.name))));
-  const holding = [...look.levels.values()].filter(({ kind }) => HOLDS_LEVELS.has(kind));
-  return holding.some(({ kind, real }) => (kind === "library" ? [real] : inLevel(real)).some((container) => aside(container).some(holdsLink)));
-};
+  const linksIn = function* (folder) {
+    for (const entry of listed(folder)) if (entry.isSymbolicLink() && [DECLARES, MANIFESTS, SETTINGS].includes(guardedName(entry.name))) yield { folder, name: entry.name };
+    for (const container of inLevel(folder)) for (const entry of listed(container)) if (!entry.isFile()) yield* linksIn(path.join(container, entry.name));
+  };
+  for (const { kind, real } of look.levels.values()) {
+    if (HOLDS_LEVELS.has(kind)) for (const container of kind === "library" ? [real] : inLevel(real)) for (const folder of aside(container)) yield* linksIn(folder);
+  }
+}
+
+const MOST_LINKS = 40;
+/** Where a path leads, and the links it goes by, each with no link on its own way; also to where nothing is. */
+function wayOf(file) {
+  const hops = [];
+  let at = path.parse(file).root;
+  const left = file.slice(at.length).split(path.sep).filter(Boolean);
+  while (left.length > 0) {
+    const name = left.shift();
+    if (name === ".") continue;
+    if (name === "..") {
+      at = path.dirname(at);
+      continue;
+    }
+    const next = path.join(at, name);
+    let to;
+    try {
+      to = lstatSync(next).isSymbolicLink() ? readlinkSync(next) : null;
+    } catch {
+      to = null;
+    }
+    if (to === null || hops.length === MOST_LINKS) {
+      at = next;
+      continue;
+    }
+    hops.push(next);
+    if (path.isAbsolute(to)) at = path.parse(to).root;
+    left.unshift(...(path.isAbsolute(to) ? to.slice(at.length) : to).split(path.sep === "\\" ? /[\\/]/ : "/").filter(Boolean));
+  }
+  return { real: at, hops };
+}
+/** The settings of what is set aside that are read through a link, and where each leads. */
+const asideSettings = (look) => [...asideLinks(look)].filter(({ name }) => guardedName(name) === SETTINGS).map(({ folder, name }) => ({ folder, way: wayOf(path.join(folder, name)) }));
+
+/**
+ * Why the agent may not make a change, for what is set aside with settings read
+ * through a link: a person who brings it back has it held by what the file says
+ * then, so it says of the mode and the budget what it did; and it is kept where
+ * that is seen. Null when it may.
+ */
+function asideChange(look, named, { writes, op }) {
+  const { disk } = look;
+  const is = (a, b) => disk.key(a) === disk.key(b);
+  for (const { folder, way: { real, hops } } of asideSettings(look)) {
+    const where = path.relative(look.root, folder).split(path.sep).join("/");
+    const change = (now) => {
+      const own = [path.join(look.root, path.relative(look.root, folder).split(path.sep)[0], SETTINGS)];
+      // One longer than is read would say nothing that can be told.
+      const said = typeof now === "string" && Buffer.byteLength(now) > mostOf("settings") ? ": unreadable: [" : now;
+      const why = settingsChange(named, settingsNow(real), said, { above: own.map(settingsNow) });
+      return why === null ? null : `${why}. The settings of ${where}, set aside, are read from there (ADR-0140)`;
+    };
+    for (const one of writes) {
+      const why = is(one.real, real) ? change(one.content === null || one.content === undefined ? one.content : textHeld(one.content)) : null;
+      if (why !== null) return why;
+    }
+    if (op === undefined) continue;
+    const { taken, put } = op;
+    if (disk.holds(taken, folder)) {
+      // It goes with it. Renamed in its place, it is looked at as before, and its link leads where it did.
+      const stays = put !== null && is(path.dirname(put), path.dirname(taken)) && !disk.holds(taken, real) && !CONTAINER_NAMES.includes(guardedName(path.basename(taken)))
+        && (!is(taken, folder) || /^[._]/.test(path.basename(put)));
+      if (put === null || stays) continue;
+      return `${named} holds ${where}, set aside with settings that are read through a link (ADR-0140): a person moves it. Nothing was changed`;
+    }
+    const why = [real, ...hops].some((at) => disk.holds(taken, at)) ? change(null)
+      : put !== null && disk.holds(put, real) ? change(settingsNow(path.join(taken, path.relative(put, real)))) : null;
+    if (why !== null) return why;
+  }
+  return null;
+}
 /** Whether a level's settings are read at `place`, or in it, through a link: those are known one by one. */
 const isLinkedSettings = (look, place) => [...look.names.values()].some(({ record, linked, real, hops }) =>
   record === "settings" && linked && [real, ...(hops ?? [])].some((at) => look.disk.holds(place, at)));
@@ -188,6 +265,8 @@ export function whoDecidesChange(look, named, { writes = [], op }) {
   const asked = writes.some((one) => touches(one.real) && !saysAsBefore(look, one)) || (op !== undefined && (touches(op.taken) || (op.put !== null && touches(op.put)) || mayHoldMore(op.taken)))
     || (writes.length > 0 || op !== undefined) && anyKeptThroughLink(look);
   if (!asked) return null;
+  const aside = asideChange(look, named, { writes, op });
+  if (aside !== null) return aside;
   const ask = "To ask a person less on work already under way is a person's to choose, in the studio: propose it, and they make the change. Nothing was changed";
   if (!shared.judge && ![...look.levels.values()].some(({ kind }) => UNITS.has(kind))) return null;
   if (!shared.judge) return `${named} was not changed: whether it has a person asked less could not be told, as the engine was given nothing here to tell it by (a fault of the engine's, to be reported). ${ask}`;
@@ -195,9 +274,9 @@ export function whoDecidesChange(look, named, { writes = [], op }) {
     writes: writes.map(({ real, content }) => ({ real, content: content === null || content === undefined ? content : textHeld(content) })), op,
   });
   if (less === null) return null;
-  const { unit, why, aside } = less;
-  const where = !aside ? `${unit}, where work is under way` : aside.unread
-    ? `${unit}, the name that ${aside.unit}, set aside, may have had, since its journal cannot be read; and as far as can be told that is where work is under way`
-    : `${unit}, the name that ${aside.unit}, set aside, had, where work is under way`;
+  const { unit, why, aside: kept } = less;
+  const where = !kept ? `${unit}, where work is under way` : kept.unread
+    ? `${unit}, the name that ${kept.unit}, set aside, may have had, since its journal cannot be read; and as far as can be told that is where work is under way`
+    : `${unit}, the name that ${kept.unit}, set aside, had, where work is under way`;
   return `${named} would change who decides in ${where}: ${why} (ADR-0136). ${ask}`;
 }

@@ -34,6 +34,18 @@ is written.**
   would be. So an episode moved to another series, a series set aside, a file kept through a link and two changes
   at once are held as they are there, and **under way** means what it means there: a journal that cannot be read
   counts.
+- **What is kept is held by what it is kept with.** In a folder that is no level nothing is read, and its settings hold
+  what is in it all the same. Where they are a link, the file it leads to is not held, so a person alone makes the folder
+  a level again, or one that is in it, and takes the link away. Nothing leaves a folder whose settings are a link, or say a
+  budget, by the agent: a unit there is under that budget ([ADR-0115](0115-what-a-person-pays-is-set-by-nothing-the-agent-can-write.md)).
+  The budget of a series or a scene that is read holds the units kept in it too, in a plain folder or under a name that begins
+  with `_` or a dot: the agent takes none out. What is a unit is told by its manifest or its journal, by its name where units are, or
+  by what it would be.
+- **The file that kept settings are read from is held too**, where the folder is under such a name among the levels: to the agent
+  it says of the mode and of the budget what it did, whichever way it is changed, and the folder stays where that is seen. Renamed in its place it is, by the agent, only where
+  they say no budget: a folder whose settings say one is a person's to move at all (ADR-0115).
+- **Who brings a folder back is told what its settings say by then**, where they are read through a link: the answer of the move
+  has the mode, the budget and who reviews (`linkedSettings`).
 - **An episode's own settings say nothing of it**, and stay the agent's. A film has no layout sheet.
 - **One question of what the settings say.** The mode and the budget, a person's at any time, are asked of a change by
   one function (`studio/contracts/src/settings-said.mjs`), at the doors, in the history and at the file routes. A
@@ -78,6 +90,9 @@ is written.**
   file: a pipeline or a manifest through any link, settings through one whose way is no plain one, and any of them of
   a unit set aside. In the same channel the agent's write of a note then took 0.13 s, against 0.015 s in a library
   without such links, where nothing is added. A slower machine takes twice as long.
+- To bring back what was set aside with settings read through a link, whatever they say, and to take a unit out of a folder
+  that is kept with a budget, or a unit that is kept out of a series or a scene with one, are a person's.
+- A folder of notes does not leave a kept folder that has a budget by the agent, as a whole; file by file it does.
 - `agent.mode` in a `settings.yaml` of any folder of a project, a move to where the mode is freer, and any move of a series
   whose own mode is another than its channel's, are a person's.
 
@@ -89,10 +104,12 @@ is written.**
 
 ## Limits
 
-- A person who set aside a series whose settings are read through a link, and brings it back, is not told when the file
-  that the link leads to says something else by then.
-- In such a file, for what is set aside or kept in a plain folder, the rule holds who reviews the sheet and the pipeline
-  of what is set aside. It does not hold `agent.mode` or a budget in that file: a series brought back goes by what
-  the file says at that time.
+- The file that the settings of a folder kept in a plain folder are read from is not held: a plain folder is not looked in for
+  levels. Who brings it back is told what it says.
+- A unit that a person moves alone out of its series, or its scene, to be kept is held by no settings where it then lies: where it
+  came from is not kept.
+- A folder that is kept in a plain folder of a series or a scene with a budget, and has neither manifest nor journal nor the
+  name of one set aside, is told from notes only when it would be read as a unit. A manifest that the agent deletes, or gives another name, counts as none:
+  that unit is then told by its journal alone.
 - It holds who may change the choice. What a review binds, and what an agent's reading is worth, are as before.
 - What an agent with a shell can write is not held by this step, as ADR-0073 says of the studio's files.

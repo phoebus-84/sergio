@@ -38,7 +38,7 @@ const APART = {
   "move-at-once.mjs": ["of doors.mjs, for what writes beside the history and cannot wait", "accessSync appendFileSync×2 existsSync×2 lstatSync×2 mkdirSync realpathSync statSync"],
   "older-spend.mjs": ["of doors.mjs, for the agent's change of a unit's assets, which cannot wait", "lstatSync mkdirSync"],
   "budget-said.mjs": ["of doors.mjs, for the agent's write of a settings.yaml, which cannot wait: by held-files.mjs", ""],
-  "who-decides.mjs": ["of doors.mjs, for the agent's change that takes a folder or a link away, or where a level is set aside, which cannot wait", "lstatSync×2 readdirSync×2 readlinkSync"],
+  "who-decides.mjs": ["of doors.mjs, for the agent's change that takes a folder or a link away, or where a level is set aside, which cannot wait", "lstatSync×3 readdirSync×2 readlinkSync×2"],
   "cut-kept.mjs": ["of doors.mjs, for the agent's change that takes a cut away, which cannot wait", "lstatSync"],
   "layout.mjs": ["projectKind, for a caller that cannot wait", "existsSync"],
   "sheet-reviews.mjs": ["of journal.mjs, which only its appendJournalEvent is used of: by budget-said.mjs", ""],

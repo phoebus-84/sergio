@@ -356,16 +356,20 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
+**0.65.0** (ADR-0142) has a unit's full journal set aside: `JournalAsideRequest` and `JournalSetAside` (`journal-answers.schema.json`) of `POST …/journal/aside`, the event `journal-set-aside`, and `src/journal-aside.mjs`, which does it for
+the gateway and the command line alike. `UnitJournal`, `Generations` and, by unit, `FilmJournal`, `SeriesJournal` and `ChannelJournal` may have `aside`, the journals kept; `JournalQuery` takes `aside`, one of them. A `StatusAnswer`'s `data` may have `journals`, those near their end,
+and a stage of a `StageTakesReport` `left`, how many takes are in the kept ones alone.
+**What changes for a client**, the schemas being closed: an answer with one of those is refused by a validator of an earlier version, and there is a new event in a journal and on the stream. The refusals of a status have `JOURNAL_MERGED`, and those of a journal the codes of the new route. No document that was valid is refused.
+
+**0.64.0** (ADR-0140) has what the settings say of a folder that a person brought back, where they are read through a link: `linkedSettings` of `FileMoved`, and `LinkedSettings`
+(`level-files.schema.json`). It only adds, but the answers of this file are closed: a reader at an earlier version refuses a move that has it.
+In `src/`: a move through a link that leads to nothing is `leads-nowhere` (`file-history.mjs`); `whoDecidesChange` also holds the file that the settings of what is set aside are read from.
+
 **0.63.0** (ADR-0140) has who reviews the layout sheet of a series' episodes, as a route says it: `SheetApproval`, `SheetApprovalChange` and `SheetApprovalRefusal`
 (`series-answers.schema.json`), of `GET` and `PUT …/sheet-approval`, at a channel and at a series. `agent`, whether the agent may have its own reading count, is
 always in what `GET` answers; what `PUT` answers may be without it. It only adds to the schemas: no document that was valid is refused.
 **What changes for a client**: a write, a move, a restore or a delete of a `settings.yaml`, or of what holds one, may be refused to the agent's credential, 403 `operator`, where it would
 take a person's review of a layout sheet away with an episode under way.
-
-**0.65.0** (ADR-0142) has a unit's full journal set aside: `JournalAsideRequest` and `JournalSetAside` (`journal-answers.schema.json`) of `POST …/journal/aside`, the event `journal-set-aside`, and `src/journal-aside.mjs`, which does it for
-the gateway and the command line alike. `UnitJournal`, `Generations` and, by unit, `FilmJournal`, `SeriesJournal` and `ChannelJournal` may have `aside`, the journals kept; `JournalQuery` takes `aside`, one of them. A `StatusAnswer`'s `data` may have `journals`, those near their end,
-and a stage of a `StageTakesReport` `left`, how many takes are in the kept ones alone.
-**What changes for a client**, the schemas being closed: an answer with one of those is refused by a validator of an earlier version, and there is a new event in a journal and on the stream. The refusals of a status have `JOURNAL_MERGED`, and those of a journal the codes of the new route. No document that was valid is refused.
 
 In `src/`: `settings-said.mjs`, what a change of a `settings.yaml` makes of the mode and of the budget; `readsSettings` (`budget-said.mjs`); `sheetApprovalOfFiles`
 (`sheet-reviews.mjs`), the policy by the files that say it. `saysWhoDecides` and `mayDecide` (`who-decides.mjs`) are true of a `settings.yaml`.

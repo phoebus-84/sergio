@@ -54,10 +54,11 @@
 // ---------------------------------------------------------------------------
 
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { constants, promises as fs, statSync } from "node:fs";
+import { constants, existsSync, lstatSync, promises as fs, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml"; // what a film's mode is read with (film cut-record.ts): the two readers do not take the same texts
-import { EPISODES_CONTAINER, SCENES_CONTAINER, SERIES_CONTAINER, SHOTS_CONTAINER, channelPath, isLevelName, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
+import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
+import { EPISODES_CONTAINER, SCENES_CONTAINER, SCENE_MANIFEST, SERIES_CONTAINER, SHOTS_CONTAINER, SHOT_MANIFEST, channelPath, isLevelName, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { REVIEWS_DIR, REVISIONS_DIR, guardedName, isPeoplePlace, isPersonsName, isThreadName, isThreadPlace, personsRecordAt, personsRecordOn } from "@studio/contracts/src/engine-records.mjs";
 import { REFERENCES_DIR, REFERENCE_SUFFIX } from "@studio/contracts/src/research.mjs";
 import { changedNames, guardedAt, guardedNames, type GuardedLibrary, type Looks } from "@studio/contracts/src/guarded-names.mjs";
@@ -65,11 +66,14 @@ import { refusedToMake } from "@studio/contracts/src/doors.mjs";
 import { realPathOfSync } from "@studio/contracts/src/write-place.mjs";
 import { CUT_RECORD_PATH } from "@studio/film";
 import { budgetInSettings } from "@studio/runtime";
-import { NO_SETTINGS, isNoSettings, readSettingsSync, textHeld } from "@studio/contracts/src/budget-said.mjs";
+import { NO_SETTINGS, declaresNothing, isNoSettings, readSettingsSync, textHeld } from "@studio/contracts/src/budget-said.mjs";
 import { modeChange, modeInForce, settingsChange } from "@studio/contracts/src/settings-said.mjs";
-import { readBudget } from "@studio/contracts/src/budget.mjs";
+import { envelopeFromSettings, readBudget } from "@studio/contracts/src/budget.mjs";
+import { agentModeOfFiles } from "@studio/contracts/src/agent-mode.mjs";
+import { sheetApprovalOfFiles } from "@studio/contracts/src/sheet-reviews.mjs";
 import { isReadAt, isReadForIt, whoDecidesChange } from "@studio/contracts/src/who-decides.mjs";
 import { carryMoved, carryTouched, saysSpend } from "@studio/contracts/src/older-spend.mjs";
+import type { LinkedSettings } from "@studio/contracts/bindings/ts/level-files.js";
 import { originOf } from "./edits.js";
 import { refuse } from "../errors/index.js";
 
@@ -214,6 +218,59 @@ function freerMoved(before: GuardedLibrary, after: GuardedLibrary, from: string,
   return freer(held(from), modeOver(after, to, { origin }));
 }
 
+/** Whether the settings.yaml of a folder is a link, whatever it leads to: what it says is then in a file that nothing here holds. */
+const isLinked = (folder: string): boolean => lstatSync(path.join(folder, SETTINGS), { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
+
+/**
+ * Why the agent may not move the folder at `from` to `to`, for what is kept: a
+ * folder that is no level, and holds what is in it by its settings all the same.
+ * What is in one whose settings say a budget, or are a link, stays in it; and one
+ * whose own are a link, or that has a level in it whose are, is made a level by a person.
+ * A level holds by its budget what is kept in it too, a unit or what holds one:
+ * those that are read are `refusedByBudget`'s.
+ */
+function keptHeld(before: GuardedLibrary, after: GuardedLibrary, from: string, to: string): string | null {
+  if (!isFolder(from)) return null;
+  const ask = "a person moves it. Nothing was changed";
+  const inLibrary = (place: string): string => path.relative(before.root, place).split(path.sep).join("/");
+  const wasLevel = new Set([...before.levels.values()].map(({ real }) => before.disk.key(real)));
+  const isLevel = (place: string): boolean => wasLevel.has(before.disk.key(place));
+  const comes = [...after.levels.values()].filter(({ origin }) => origin !== null && !isLevel(origin)) as { origin: string; place: string }[];
+  let isOfUnits: boolean | undefined;
+  /** Whether what is moved is a unit that is kept, or has one in it: by its name where units are, by what it would be, or by what is in it. */
+  const hasUnit = (): boolean => (isOfUnits ??= !isLevel(from) && (isAside(from) || comes.length > 0 || holdsUnit(from)));
+  for (let kept = path.dirname(from); path.dirname(kept) !== before.root && kept !== before.root && before.disk.holds(before.root, kept); kept = path.dirname(kept)) {
+    if (before.disk.holds(kept, to)) continue;
+    const held = isLevel(kept);
+    if (!held && isLinked(kept)) return `would be taken out of ${inLibrary(kept)}, whose settings are read through a link and hold what is in it (ADR-0140): ${ask}`;
+    if (budgetInSettings(textIn(path.join(kept, SETTINGS))) !== null && (!held || hasUnit())) return `would be taken out of ${inLibrary(kept)}, whose settings say a budget for what is in it (ADR-0115): ${ask}`;
+  }
+  for (const { origin, place } of comes) {
+    if (isLinked(origin)) return `would be read as ${inLibrary(place)} with settings that are read through a link, and may say another thing than when it was set aside (ADR-0140): ${ask}`;
+  }
+  return null;
+}
+
+const UNITS_FILES = new Set(["episode.yaml", "episode.json", SCENE_MANIFEST, SHOT_MANIFEST]);
+/** Whether a folder is one set aside where units are: by its name, in a folder of them. */
+const isAside = (folder: string): boolean => /^[._]/.test(path.basename(folder)) && ([EPISODES_CONTAINER, SHOTS_CONTAINER, SCENES_CONTAINER, SERIES_CONTAINER] as string[]).includes(guardedName(path.basename(path.dirname(folder))));
+/** Whether a unit, by its manifest or its journal, is in a folder, or is the folder; one that cannot be listed may have any. */
+function holdsUnit(folder: string): boolean {
+  const left = [folder];
+  while (left.length > 0) {
+    const at = left.pop()!;
+    try {
+      for (const entry of readdirSync(at, { withFileTypes: true })) {
+        if (UNITS_FILES.has(guardedName(entry.name)) || (guardedName(entry.name) === path.basename(JOURNAL_RELATIVE_PATH) && guardedName(path.basename(at)) === path.dirname(JOURNAL_RELATIVE_PATH))) return true;
+        if (entry.isDirectory()) left.push(path.join(at, entry.name));
+      }
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
 const isFolder = (place: string): boolean => {
   try {
     return statSync(place).isDirectory();
@@ -309,6 +366,7 @@ const refusals = {
   character: (named: string) => `${named} is the record of a character (ADR-0052): the agent makes and changes it with pva_create_character and pva_update_character, not by its file. Nothing was changed`,
   place: (named: string) => `${named} is where the operator's settings are read (ADR-0073): no folder is made there by the agent. Nothing was changed`,
   prices: (named: string) => `${named} is where a person says what is paid (ADR-0115): it is a person's to change, not the agent's. Nothing was changed`,
+  link: (named: string) => `${named} is a link that a person has the settings of a folder read through (ADR-0140): it is a person's to take away, not the agent's. Nothing was changed`,
   "no-settings": (named: string) => `${named} ${NO_SETTINGS}`,
 };
 
@@ -333,6 +391,8 @@ function refusedByName(root: string, change: FileChange, named: string): string 
     // Of any folder of a project, a level's or not: one set aside is a level's again when a person renames it.
     if (!isOfSettings(library, place)) continue;
     const isLevels = isSettingsPlace(library, place);
+    // The link that a folder's settings are read through, in one that is kept: what it leads to is told by it alone.
+    if (change.after === null && !change.folder && !change.moved && !isLevels && isLinked(path.dirname(place))) return refusals.link(named);
     if (change.folder) {
       if (isLevels) return refusals.place(named);
       continue;
@@ -452,12 +512,63 @@ export async function refusedMove(
   }
   const mode = to === null ? null : freerMoved(before, after, entryAt(from), entryAt(to), named(from));
   if (mode !== null) return { path: named(from), message: mode };
+  const kept = to === null ? null : keptHeld(before, after, entryAt(from), entryAt(to));
+  if (kept !== null) return { path: named(from), message: `${named(from)} ${kept}` };
   // Who decides in a film's units, as they would be read after it (ADR-0136).
   const decides = whoDecidesChange(before, named(from), { op: { taken: entryAt(from), put: to === null ? null : entryAt(to) } });
   if (decides !== null) return { path: named(from), message: decides };
   const held = await refusedByBudget(before, after, to === null);
   if (held !== null) return { path: named(from), message: `${named(from)} ${held}` };
   return carried(before, [entryAt(from), ...(to === null ? [] : [entryAt(to)])], named(from), { brings: to !== null, ...(to === null ? {} : { moved: entryAt(from) }) });
+}
+
+/**
+ * What the settings say of a folder that is now a level at `to`, and of each in
+ * it, where they are read through a link, for the person who moved it there from
+ * `from`, where it was none: the file they are read from was not held meanwhile
+ * (ADR-0140). None where it was a level.
+ */
+export function linkedSettingsOf(root: string, levelDir: string, from: string, to: string): LinkedSettings[] {
+  const library = realPathOfSync(path.resolve(root));
+  const at = (place: string): string => path.relative(library, place).split(path.sep).join("/");
+  const [was, is] = [entryAt(from), entryAt(to)];
+  if (levelAt(library, was) !== null || !isFolder(is)) return [];
+  const told: LinkedSettings[] = [];
+  const look = (folder: string, deep: number): void => {
+    if (levelAt(library, folder) !== null && isLinked(folder)) {
+      const settings = path.join(folder, SETTINGS);
+      const real = realPathOfSync(settings);
+      told.push({ path: path.relative(realPathOfSync(levelDir), settings).split(path.sep).join("/"), file: partsOf(library, real) === null ? null : at(real), ...saidIn(settings) });
+    }
+    if (deep === 0) return;
+    for (const name of readdirSync(folder)) if (isFolder(path.join(folder, name)) && isOnWay(library, path.join(folder, name))) look(path.join(folder, name), deep - 1);
+  };
+  look(is, 4);
+  return told;
+}
+/** Whether a folder is a level, or one that levels are in. */
+const isOnWay = (library: string, folder: string): boolean => levelAt(library, folder) !== null || levelAt(library, path.join(folder, "a")) !== null;
+
+/** What the settings in a file say of the mode, the budget and who reviews a layout sheet; null for nothing. `problem`: what of it cannot be told, and what then holds. */
+function saidIn(file: string): Omit<LinkedSettings, "path" | "file"> {
+  const nothing = { mode: null, budget: null, sheet: null };
+  if (!existsSync(file)) return { ...nothing, problem: "the link leads to nothing: no settings are read" };
+  const text = textIn(file);
+  let doc: unknown;
+  try {
+    doc = text === null || declaresNothing(text) ? {} : parseYaml(text);
+  } catch {
+    doc = undefined;
+  }
+  if (typeof doc !== "object" || doc === null || Array.isArray(doc)) return { mode: "guarded", budget: null, sheet: "review", problem: "the file cannot be read as settings: the tools hold the agent, a person reviews the layout sheet, and nothing is paid until it can" };
+  const budget = envelopeFromSettings(doc);
+  const mode = agentModeOfFiles([file], parseYaml);
+  const sheet = sheetApprovalOfFiles([file], parseYaml);
+  const problems = [...(budget === null && ((doc as { budget?: unknown }).budget ?? null) !== null ? ["its budget has no limitMicros that is a whole number from 0 up: nothing is paid until it has"] : []), ...(sheet.why === null ? [] : [`it ${sheet.why}: a person reviews the layout sheet`])];
+  return {
+    mode: mode.from === null ? null : mode.mode, budget: budget === null ? null : { limitMicros: budget.limitMicros, currency: budget.currency },
+    sheet: sheet.from === null ? null : sheet.approval, problem: problems.length === 0 ? null : problems.join("; "),
+  };
 }
 
 // ── What a unit may spend, wherever it goes (ADR-0115) ──────────────────────
@@ -527,11 +638,10 @@ function whoDecidesRefused(look: GuardedLibrary, root: string, changes: readonly
   if (!first) return null;
   const writes = changes.flatMap((change) => {
     const real = realPathOfSync(path.resolve(change.absolute));
-    const judged = change.folder ? isReadForIt(real) : isReadAt(look, real);
     // A folder says nothing, but by a declaration's name or a manifest's, where none can then be read.
-    if (change.folder) return judged ? [{ real, content: undefined }] : [];
+    if (change.folder) return isReadForIt(real) ? [{ real, content: undefined }] : [];
     // A kept text is read only for a file that is judged by it.
-    return [{ real, content: typeof change.after === "function" && !judged ? undefined : textOf(change) }];
+    return [{ real, content: typeof change.after === "function" && !isReadAt(look, real) ? undefined : textOf(change) }];
   });
   const named = namedIn(root, changes.find((change) => isReadForIt(realPathOfSync(path.resolve(change.absolute)))) ?? first);
   const message = whoDecidesChange(look, named, { writes });

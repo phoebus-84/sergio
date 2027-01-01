@@ -266,6 +266,13 @@ export function takeFolder(folder, { empty = false, own } = {}) {
 /** Move a folder to a place where nothing is; `files`, what it holds, is what the ledger is told. */
 export function moveFolder(from, to, files) {
   const [taken, put] = [entryOf(from), realPathOfSync(path.resolve(to))];
+  // Told before anything is made on the way to it (#501).
+  const itself = lstatSync(taken);
+  for (let at = path.dirname(put); itself.isDirectory(); at = path.dirname(at)) {
+    const { dev, ino } = statSync(at, { throwIfNoEntry: false }) ?? {};
+    if (dev === itself.dev && ino === itself.ino) throw Object.assign(new Error(`${path.basename(from)} cannot be moved into itself: ${path.basename(to)} would be inside it. Nothing was changed`), { code: "INSIDE_ITSELF" });
+    if (at === path.dirname(at)) break;
+  }
   askNoUnit(from, taken);
   askTheDoors(from, taken, { gone: true });
   askTheDoors(to, put);
