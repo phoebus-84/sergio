@@ -27,6 +27,19 @@ test("each function of the history that judges a change asks who decides, or is 
   assert.deepEqual(found, Object.fromEntries(Object.entries(JUDGES).map(([name, what]) => [name, what.split(":")[0]])));
 });
 
+/** What the tools write by, each with how all that one call changes is asked of together. */
+const WRITERS = {
+  putFile: "one file", putCopy: "one file", placeAsked: "one file", takeAway: "one file", makeFolder: "a folder with nothing in it", takeFolder: "the folder that goes, as one",
+  putFiles: "askTogether", putMade: "askTogether", moveFolder: "askTogether",
+};
+test("each function that the tools write by asks of all it changes together", () => {
+  const found = {};
+  for (const [, name, body] of codeOf("guarded-write.mjs").matchAll(/^export function (\w+)([\s\S]*?)(?=^(?:export )?(?:async )?function |^(?:export )?(?:const|class) |(?![\s\S]))/gm)) {
+    if (/\baskTheDoors\(/.test(body)) found[name] = /\baskTogether\(/.test(body);
+  }
+  assert.deepEqual(found, Object.fromEntries(Object.entries(WRITERS).map(([name, how]) => [name, how === "askTogether"])));
+});
+
 /** The modules that change files on the disk by themselves. */
 const CHANGE = {
   "file-history.mjs": "its functions, above", "guarded-write.mjs": "asks the doors, which ask",

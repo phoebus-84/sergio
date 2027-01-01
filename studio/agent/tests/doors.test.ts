@@ -115,6 +115,28 @@ describe("who decides in a film under way is a person's to lower (ADR-0136)", ()
     for (const file of [own, "f/pipeline.yaml"]) rmSync(at(file));
   });
 
+  it.each<[string, (made: string, to: string) => void]>([
+    ["put", (made, to) => putMade(made, to)], ["moved", (made, to) => moveFolder(made, to, ["top.yaml", "base.yaml"])],
+  ])("a folder that is %s is asked of with all its files together: each alone would do, and both ask a person less", async (_how, go) => {
+    const as = (by: "agent" | "human", work: () => void) => askedThrough({ by, entry: "a test" }, () => inOneGo(root, work));
+    const of = (id: string, review: string, base = "") => `pipeline:\n  id: ${id}\n  version: "1.0.0"\n${base}  stages:\n    - { id: ${base === "" ? "media" : "more"}, name: Takes, type: editorial, outputs: [{ contract: takes.md, version: "1.0.0" }], gates: { autopilot: true, review: ${review}, retry_on_failure: 0 }, depends_on: [${base === "" ? "" : "media"}] }\n`;
+    const files = { "top.yaml": of("top", "none", '  extends: { pipeline: base, version: "1.0.0" }\n'), "base.yaml": of("base", "none") };
+    put("pipelines/top.yaml", of("top", "human"));
+    put("pipelines/base.yaml", of("base", "human"));
+    put(`${SHOT}/pipeline.yaml`, "pipeline: top\n");
+    const make = (names: readonly (keyof typeof files)[]) => { rmSync(at("made/both"), { recursive: true, force: true }); for (const name of names) put(`made/both/${name}`, files[name]); };
+    for (const alone of ["top.yaml", "base.yaml"] as const) {
+      make([alone]);
+      await as("agent", () => go(at("made/both"), at("f/pipelines")));
+      rmSync(at("f/pipelines"), { recursive: true });
+    }
+    make(["top.yaml", "base.yaml"]);
+    await expect(as("agent", () => go(at("made/both"), at("f/pipelines")))).rejects.toMatchObject({ code: "operator", message: expect.stringMatching(says) });
+    expect([existsSync(at("f/pipelines")), existsSync(at("made/both/top.yaml"))]).toEqual([false, true]);
+    await as("human", () => go(at("made/both"), at("f/pipelines")));
+    for (const gone of ["f/pipelines", "pipelines", `${SHOT}/pipeline.yaml`]) rmSync(at(gone), { recursive: true });
+  });
+
   it("a declaration, or a folder of manifests, taken away", async () => {
     const as = (by: "agent" | "human", work: () => void) => askedThrough({ by, entry: "a test" }, () => inOneGo(root, work));
     put(`${SHOT}/pipeline.yaml`, "pipeline: film-shot-directed\n");
