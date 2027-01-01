@@ -7,11 +7,11 @@ export interface WhoDecidesChange {
   writes?: readonly { real: string; content: string | ArrayBufferView | null | undefined }[];
   op?: { taken: string; put: string | null } | undefined;
 }
-/** The first unit under way that a change has a person asked less of, with why, or null. */
+/** The first unit under way that a change has a person asked less of, with why, or null. `aside`: the unit set aside that had its name, or may have had it, its journal not read. */
 export type WhoDecidesJudge = (
   root: string, key: (file: string) => string,
   change: { writes: { real: string; content: string | null | undefined }[]; op?: { taken: string; put: string | null } | undefined },
-) => { unit: string; why: string } | null;
+) => { unit: string; why: string; aside?: { unit: string; unread: boolean } } | null;
 
 /** The judge that the process has: @studio/runtime's. With none, no file that says who decides is the agent's to change in a library that has a film or an episode. */
 export declare function decidesBy(judge: WhoDecidesJudge): void;

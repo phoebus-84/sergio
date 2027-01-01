@@ -381,24 +381,28 @@ function saidFor(file: string): string | null {
   return at < 0 ? null : names.slice(0, at).join(path.sep);
 }
 
+/** A unit that a change has a person asked less of, and why. `aside`: where it is one set aside that is under way, and had its name, or may have had it: `unread`, its journal cannot be read. */
+export interface AskedLess { unit: string; why: string; aside?: { unit: string; unread: boolean } }
+
 /**
  * The first unit that is under way and that `change` would have a
  * person asked less of, or not be shown to have asked as much of, with why; null
  * when there is none. `root`, the library where it really is; `key`, a path as
  * its disk compares it.
  */
-export function whoIsAskedLess(root: string, key: (file: string) => string, change: LibraryChange): { unit: string; why: string } | null {
+export function whoIsAskedLess(root: string, key: (file: string) => string, change: LibraryChange): AskedLess | null {
   const now = new Reading(root, new LibraryView(key));
   const then = new Reading(root, new LibraryView(key, change));
   const [before, after] = [now.units(), then.units()];
   const aside = [...before].flatMap(([folder, places]) => places.filter(({ chain }) => /^[._]/.test(path.basename(chain[0]!))).map((unit) => ({ folder, unit })));
   // Those set aside, under way, whose name the unit in `itself` has now, or may have: that one is held to what each was asked.
-  const setAside = function* (itself: string, { chain }: Unit): Generator<Unit> {
+  const setAside = function* (itself: string, { chain }: Unit): Generator<{ one: Unit; folder: string }> {
     for (const { folder, unit } of aside) {
       const at = unit.chain[0]!;
-      if (folder !== itself && path.dirname(at) === path.dirname(chain[0]!) && at !== chain[0] && isUnderWay(folder) && wasAt(root, folder, chain[0]!)) yield unit;
+      if (folder !== itself && path.dirname(at) === path.dirname(chain[0]!) && at !== chain[0] && isUnderWay(folder) && wasAt(root, folder, chain[0]!)) yield { one: unit, folder };
     }
   };
+  const beside = (unit: Unit, why: string, { one, folder }: { one: Unit; folder: string }): AskedLess => ({ unit: unit.name, why, aside: { unit: one.name, unread: saysIn(folder, () => false) } });
   for (const [folder, places] of after) {
     const were = before.get(folder);
     for (const unit of places) {
@@ -407,16 +411,18 @@ export function whoIsAskedLess(root: string, key: (file: string) => string, chan
       const kept = were?.find(({ chain }) => chain[0] === unit.chain[0]);
       if (!kept) {
         // New under this name, whatever it was under another.
-        for (const one of setAside(folder, unit)) {
-          const less = lessAsked({ reading: now, unit: one }, { reading: then, unit });
-          if (less !== null) return { unit: unit.name, why: less };
+        for (const held of setAside(folder, unit)) {
+          const less = lessAsked({ reading: now, unit: held.one }, { reading: then, unit });
+          if (less !== null) return beside(unit, less, held);
         }
         if (!were) continue;
       }
       // Where it has more names than one, by the one it keeps.
       const was = kept ?? were![0]!;
       const why = was.level !== unit.level ? `it was a ${was.level}, and would be a ${unit.level}` : lessAsked({ reading: now, unit: was }, { reading: then, unit });
-      if (why !== null && (isUnderWay(folder) || !setAside(folder, unit).next().done)) return { unit: unit.name, why };
+      if (why === null) continue;
+      if (isUnderWay(folder)) return { unit: unit.name, why };
+      for (const held of setAside(folder, unit)) return beside(unit, why, held);
     }
   }
   // What is said in a folder that is no level's, where a unit under way is kept: it would say it when it is brought back.

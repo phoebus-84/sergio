@@ -108,5 +108,10 @@ export function whoDecidesChange(look, named, { writes = [], op }) {
   const less = shared.judge(look.root, (file) => look.disk.key(file), {
     writes: writes.map(({ real, content }) => ({ real, content: content === null || content === undefined ? content : textHeld(content) })), op,
   });
-  return less === null ? null : `${named} would change who decides in ${less.unit}, where work is under way: ${less.why} (ADR-0136). ${ask}`;
+  if (less === null) return null;
+  const { unit, why, aside } = less;
+  const where = !aside ? `${unit}, where work is under way` : aside.unread
+    ? `${unit}, the name that ${aside.unit}, set aside, may have had, since its journal cannot be read; and as far as can be told that is where work is under way`
+    : `${unit}, the name that ${aside.unit}, set aside, had, where work is under way`;
+  return `${named} would change who decides in ${where}: ${why} (ADR-0136). ${ask}`;
 }
