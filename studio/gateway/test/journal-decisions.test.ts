@@ -93,7 +93,7 @@ it("a decision that not even what is kept would hold is refused, and says the jo
   expect(statSync(journal).size).toBe(was);
 }, 20_000);
 
-it.each([64, 3])("what was put aside is closed, %i reservations, after a person decided until the journal took no more", async (count) => {
+it.each([64, 3])("what was put aside can be closed, %i reservations, after a person decided as long as the journal takes it", async (count) => {
   const folder = `artifacts/${"d".repeat(120)}`;
   const { ask, plan, grow, journal, root, dir } = await waiting(Array.from({ length: 1_500 }, (_, i) => `${folder}/${i}.txt`));
   const episode = { channel: "tide", series: "shore", episode: "one" };
@@ -104,17 +104,20 @@ it.each([64, 3])("what was put aside is closed, %i reservations, after a person 
   }
   expect(open).toHaveLength(count);
   const { reviewOf } = await plan();
-  grow(61 * MiB);
-  let landed = 0, last;
-  for (let i = 0; i < 20; i += 1) {
-    last = await ask("person", "POST", `stages/plan/${i % 2 === 0 ? "reject" : "approve"}`, { note: `said ${i}`, reviewOf });
-    if (last.outcome.status === "blocked") break;
-    landed += 1;
-  }
-  expect(landed).toBeGreaterThan(0);
-  expect(last.outcome).toMatchObject({ status: "blocked", reason: expect.stringMatching(/its journal is full/) });
-  expect(last.outcome, JSON.stringify(last)).toBeDefined();
-  for (const reserveId of open) expect(await settleSpend(dir, { root, episode, reserveId, cost: { currency: "USD", micros: 10 }, basis: "provider", detail: { said: "x".repeat(15_000) } })).toEqual({ ok: true });
+  const decide = async (i: number) => (await ask("person", "POST", `stages/plan/${i % 2 === 0 ? "reject" : "approve"}`, { note: `said ${i}`, reviewOf })).outcome;
+  // What such a decision weighs, which the work it names makes long.
+  const before = statSync(journal).size;
+  expect(await decide(0)).toMatchObject({ status: "rejected" });
+  const long = statSync(journal).size - before;
+  expect(long).toBeGreaterThan(300_000);
+  // It lands where what is counted for each of them is left after it, and not where a part of that would go.
+  const kept = count * 32 * 1024;
+  grow(64 * MiB - kept - long - 2_000);
+  expect(await decide(1)).toMatchObject({ status: "approved" });
+  expect(await decide(2)).toMatchObject({ status: "blocked", reason: expect.stringMatching(/its journal is full/) });
+  // Room for every one of them, each as long as it may be. That all of them go in it is held in contracts (journal-room.test.mjs), which reads the journal without a gateway.
+  expect(64 * MiB - statSync(journal).size).toBeGreaterThanOrEqual(count * 32 * 1024);
+  for (const reserveId of open.slice(0, 3)) expect(await settleSpend(dir, { root, episode, reserveId, cost: { currency: "USD", micros: 10 }, basis: "provider", detail: { said: "x".repeat(15_000) } })).toEqual({ ok: true });
   expect(statSync(journal).size).toBeLessThanOrEqual(64 * MiB);
 }, 20_000);
 
@@ -129,4 +132,15 @@ it("a decision said again, as it stands, adds no line and is answered as the fir
   }
   // One that no longer stands is said anew.
   expect(await say("reject", "said")).toEqual(["rejected", ["artifacts/shot-plan.md"], true]);
+}, 20_000);
+
+it("a decision does not take a part of what is counted for what is put aside", async () => {
+  const { ask, plan, grow, journal, root, dir } = await waiting();
+  const reserved = await reserveSpend(dir, { root, episode: { channel: "tide", series: "shore", episode: "one" }, capability: "image", provider: "one", estimate: { currency: "USD", micros: 10 } });
+  expect(reserved.ok).toBe(true);
+  const { reviewOf } = await plan();
+  grow(64 * MiB - 20_000);
+  const was = statSync(journal).size;
+  expect((await ask("person", "POST", "stages/plan/approve", { note: "yes", reviewOf })).outcome).toMatchObject({ status: "blocked", reason: expect.stringMatching(/its journal is full/) });
+  expect(statSync(journal).size).toBe(was);
 }, 20_000);

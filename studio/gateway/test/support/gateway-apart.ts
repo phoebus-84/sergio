@@ -30,6 +30,7 @@ export class GatewayApart {
   private said!: { url: string; agent: string; person: string };
   private watch: NodeJS.Timeout | undefined;
   private first = 0;
+  private mostHeld = MOST_HELD;
   /** Why the process was ended, when what it held was too much. */
   overHeld = false;
   /** The most it held beyond what it held once started, in bytes; 0 where the system does not say. */
@@ -60,6 +61,19 @@ export class GatewayApart {
     });
   }
 
+  /**
+   * For a file whose tests all need a journal near the longest one may be: let
+   * the process hold `times` what one whole reading of it, at `file`, holds in a quiet
+   * process of this same run. The gateway reads a unit's journal by itself
+   * after each change of it, several times one after another, and what a reading
+   * leaves is given back when the machine has time for it: on a loaded one five
+   * have been seen held together. A reading without an end still passes it.
+   */
+  holdReadings(file: string, times: number): void {
+    const { held } = JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL("./one-reading.mjs", import.meta.url)), this.at(file)], { encoding: "utf-8" })) as { held: number };
+    this.mostHeld = times * held * 2 ** 20;
+  }
+
   private held(): number {
     try {
       return Number(/VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${this.child.pid}/status`, "utf-8"))?.[1] ?? 0) * 1024;
@@ -84,7 +98,7 @@ export class GatewayApart {
     this.overHeld = false;
     this.watch = setInterval(() => {
       this.most = Math.max(this.most, this.held() - this.first);
-      if (this.most <= MOST_HELD) return;
+      if (this.most <= this.mostHeld) return;
       this.overHeld = true;
       this.end();
     }, 20);
@@ -134,7 +148,7 @@ export class GatewayApart {
     const answer = await asked;
     const after = answer === "no answer" ? [] : await Promise.all(["/health", "/api/channels/other/files"].map((url) => this.ask("person", { method: "GET", url })));
     if (answer !== "no answer" && after.every((one) => one !== "no answer" && one.status === 200) && !this.overHeld) return answer;
-    const why = this.overHeld ? `was read into memory with no bound: more than ${MOST_HELD / 2 ** 20} MiB were held`
+    const why = this.overHeld ? `was read into memory with no bound: more than ${Math.round(this.mostHeld / 2 ** 20)} MiB were held`
       : answer === "no answer" ? ((await this.stopped()) ? "stopped the gateway: nothing is answered any more" : "was not answered, though others are")
         : "was answered, and nothing after it is";
     this.end();
