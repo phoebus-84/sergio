@@ -139,3 +139,27 @@ describe.each(Object.entries(LEVELS))("the journal of %s", (_level, { at: folder
     });
   });
 });
+
+/** A level set aside, and one below it: a folder that no list names, and that is a level once it is moved back. */
+const ASIDE: Record<string, [at: string, files: string]> = {
+  "a series": ["lessons/series/_old", "/api/channels/lessons"],
+  "an episode": ["lessons/series/physics/episodes/_old", "/api/channels/lessons"],
+  "an episode of a series set aside": ["lessons/series/_old/episodes/one", "/api/channels/lessons"],
+  "a scene": ["tide/scenes/_old", "/api/channels/tide"],
+  "a shot": ["tide/scenes/shore/shots/_old", "/api/channels/tide"],
+  "a shot of a scene set aside": ["tide/scenes/_old/shots/one", "/api/channels/tide"],
+};
+it.each(Object.entries(ASIDE))("the journal of %s, set aside, is put there by no route, and the agent puts nothing beside it", async (_level, [folder, files]) => {
+  const within = folder.slice(folder.indexOf("/") + 1);
+  for (const who of ["agent", "person"] as const) {
+    for (const name of [JOURNAL, `${JOURNAL}/kept.md`, "journal/notes.md"]) {
+      for (const [method, path, body] of [["PUT", "/files", { path: `${within}/${name}`, content: "x" }], ["POST", "/move", { from: `${within}/notes.md`, to: `${within}/${name}` }]] as const) {
+        gateway.library();
+        gateway.put(`${folder}/notes.md`, "a note");
+        const { status } = await gateway.answered(`${method} ${name}`, ask(method, path, body)(who, files));
+        const isTheirs = who === "person" && name === "journal/notes.md";
+        expect([who, method, name, status, there(folder) !== null]).toEqual([who, method, name, isTheirs ? 200 : 403, isTheirs]);
+      }
+    }
+  }
+});

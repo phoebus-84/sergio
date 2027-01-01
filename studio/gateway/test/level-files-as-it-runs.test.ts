@@ -60,6 +60,13 @@ describe.skipIf(!hasPipes).each(Object.entries(NO_FILE))("%s", (kind, make) => {
     await new Promise((resolve) => setTimeout(resolve, 400));
     await others(`the channels, where every journal became ${kind}`);
   });
+
+  it("where it comes to stand for the pipeline.yaml of every level while the gateway runs, and a file beside it changes: everybody is answered", async () => {
+    for (const { at } of Object.values(LEVELS)) gateway.stand(`${at}/pipeline.yaml`, make);
+    for (const { at } of Object.values(LEVELS)) gateway.put(`${at}/artifacts/plan.json`, {});
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    await others(`the channels, where every pipeline.yaml became ${kind}`);
+  });
 });
 
 describe("a folder", () => {

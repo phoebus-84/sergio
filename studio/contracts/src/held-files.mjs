@@ -20,7 +20,8 @@ const MiB = 1024 * KiB;
 /** Each kind of file: what it is, where it is kept in its level, and the most bytes it is read for. */
 export const HELD_FILES = Object.freeze({
   settings: { what: "a level's settings", at: ["settings.yaml"], most: MiB },
-  pipeline: { what: "which pipeline a level declares, and a library's own pipelines", at: ["pipeline.yaml", "pipelines/*.yaml"], most: 4 * MiB },
+  // One length for who runs it and for who judges by it: what one reads, the other does.
+  pipeline: { what: "which pipeline a level declares, and a library's own pipelines", at: ["pipeline.yaml", "pipelines/*.yaml"], most: MiB },
   manifest: { what: "what a level of a film says of itself", at: ["film.yaml", "scene.yaml", "shot.yaml"], most: 4 * MiB },
   style: { what: "a look, its parameters and its brief", at: ["style/", "styles/*/"], most: 4 * MiB },
   template: { what: "a series' template, its texts and its code", at: ["templates/*/*/"], most: 16 * MiB },

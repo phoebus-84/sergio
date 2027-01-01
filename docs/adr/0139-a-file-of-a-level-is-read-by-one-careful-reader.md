@@ -30,7 +30,8 @@ no journal yet.
    | Kind | The most it is read for | Measured, or why |
    | --- | --- | --- |
    | settings | 1 MiB | as it was |
-   | a pipeline, a level's manifest, a look and its brief | 4 MiB | the engine's longest pipeline is 6 KB; 4 MiB was the models' reading of the same file |
+   | a pipeline | 1 MiB | the engine's longest is 6 KB; one number for the loader, and for what says who decides |
+   | a level's manifest, a look and its brief | 4 MiB | some hundreds of times what the engine writes |
    | a character, a cast, a place | 256 KiB | as it was |
    | a small record: a reference, a source, a review, a pin, a title, a report, a pointer; an episode's spec | 8 MiB | as the engine's own steps have |
    | a series' template, its texts and its code | 16 MiB | |
