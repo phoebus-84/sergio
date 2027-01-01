@@ -25,7 +25,7 @@
 // ---------------------------------------------------------------------------
 
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { ownerLabel, type Owner } from "@studio/cast";
 import type { AtlasEstimate, AtlasTask } from "@av/worldlabs-atlas";
@@ -100,7 +100,7 @@ export function heldBelow(levelDir: string, target: string): string {
     at = join(at, name);
     const entry = lstatSync(at, { throwIfNoEntry: false });
     if (!entry) break;
-    if (entry.isSymbolicLink()) throw new Error(`${relative(levelDir, at).split(sep).join("/")} is a symbolic link: nothing of a place's set is read or written through one`);
+    if (entry.isSymbolicLink()) throw new NotOne(`${relative(levelDir, at).split(sep).join("/")} is a symbolic link: nothing of a place's set is read or written through one`);
   }
   return target;
 }
@@ -119,6 +119,24 @@ const sentAt = (at: PlaceSetAt, reserveId: string): string => besideAt(at, `sent
 const readAt = async (at: PlaceSetAt, file: string, maxBytes: number): Promise<string> => (await readCheckedFile(realpathSync(at.levelDir), realpathSync(file), { maxBytes })).toString("utf-8");
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
+/** What is at a name was read and is not what it should be, or is no file to read at all: no failure of the moment. A person may let it go. */
+export class NotOne extends Error {}
+/**
+ * Whether what is at `file` is no note, or the disk only failed to give it now: no
+ * regular file, one that is too long, and a text that is none are the first.
+ */
+function isNotOne(file: string, error: unknown, maxBytes: number): boolean {
+  if (error instanceof SyntaxError) return true;
+  try {
+    const there = lstatSync(file);
+    return !there.isFile() || there.size > maxBytes;
+  } catch {
+    return false;
+  }
+}
+const notNow = (at: PlaceSetAt, said: string, error: unknown): Error =>
+  new Error(`${said} of ${nameOf(at)} could not be read now: ${error instanceof Error ? error.message : String(error)}. Nothing was changed or asked for: try again`);
+
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -131,13 +149,14 @@ export async function placeJob(at: PlaceSetAt): Promise<PlaceJob | null> {
   try {
     job = JSON.parse(await readAt(at, file, LONGEST_NOTE)) as PlaceJob;
   } catch (error) {
-    throw new Error(`the note of the job of ${nameOf(at)} (${said}, in ${ownerLabel(at.owner)}) cannot be read, so whether a job is under way is not known: nothing was asked for. A person looks at the provider's own list of jobs, and then lets the set go (pva_location_sets { cancel: { …, free: true } }): what was set aside for the job stays counted on the ledger of whoever asked for it, and its step may be paid a second time (${error instanceof Error ? error.message : String(error)})`);
+    if (!isNotOne(file, error, LONGEST_NOTE)) throw notNow(at, `the note of the job (${said})`, error);
+    throw new NotOne(`the note of the job of ${nameOf(at)} (${said}, in ${ownerLabel(at.owner)}) cannot be read, so whether a job is under way is not known: nothing was asked for. A person looks at the provider's own list of jobs, and then lets the set go (pva_location_sets { cancel: { …, free: true } }): what was set aside for the job stays counted on the ledger of whoever asked for it, and its step may be paid a second time (${error instanceof Error ? error.message : String(error)})`);
   }
   const { by, price } = isObject(job) ? job : ({} as PlaceJob);
   const whole = isObject(job) && job.version === 1 && [job.step, job.task, job.asked, job.reserveId, job.purpose, job.key, job.requestSha256, job.startedAt].every(isText) && isObject(price) && Number.isSafeInteger(job.madeBefore)
     && isObject(by) && [by.channel, by.series, by.episode].every(isText) && (job.operationId === null || isText(job.operationId))
     && (job.over === null || (isObject(job.over) && typeof job.over.spent === "boolean"));
-  if (!whole) throw new Error(`the note of the job of ${nameOf(at)} (${said}, in ${ownerLabel(at.owner)}) is not one this version of Sergio reads: nothing was asked for. A person lets the set go (pva_location_sets { cancel: { …, free: true } }) once they looked at the provider's own list of jobs`);
+  if (!whole) throw new NotOne(`the note of the job of ${nameOf(at)} (${said}, in ${ownerLabel(at.owner)}) is not one this version of Sergio reads: nothing was asked for. A person lets the set go (pva_location_sets { cancel: { …, free: true } }) once they looked at the provider's own list of jobs`);
   return job;
 }
 
@@ -257,10 +276,12 @@ function knownNow(at: PlaceSetAt): SetKnown | null {
   let doc: SetKnown | null = null;
   try {
     if (there.isFile()) doc = JSON.parse(readRegularFileSync(file, { maxBytes: LONGEST_REQUEST }).toString("utf-8")) as SetKnown;
-  } catch { /* said below */ }
+  } catch (error) {
+    if (!isNotOne(file, error, LONGEST_REQUEST)) throw notNow(at, "what is known here of the jobs", error);
+  }
   const areTexts = (list: unknown): boolean => Array.isArray(list) && list.every(isText);
   if (!isObject(doc) || doc.version !== 1 || !isText(doc.mark) || !areTexts(doc.noted) || !areTexts(doc.answered) || ![doc.ended, doc.made].every((counts) => isObject(counts) && Object.values(counts).every(Number.isSafeInteger))) {
-    throw new Error(`what is known here of the jobs of ${nameOf(at)} cannot be read (${relative(at.levelDir, file).split(sep).join("/")}): nothing was asked for. Once a person lets it go (pva_location_sets { cancel: { …, free: true } }), what earlier calls set aside for the set stays counted, and a step whose job ended may be answered with that job, and be paid again`);
+    throw new NotOne(`what is known here of the jobs of ${nameOf(at)} cannot be read (${relative(at.levelDir, file).split(sep).join("/")}): nothing was asked for. Once a person lets it go (pva_location_sets { cancel: { …, free: true } }), what earlier calls set aside for the set stays counted, and a step whose job ended may be answered with that job, and be paid again`);
   }
   return doc;
 }
@@ -396,8 +417,11 @@ async function oldNote(at: PlaceSetAt, payer: AskingEpisode): Promise<{ file: st
       const said = JSON.parse((await readCheckedFile(realpathSync(at.levelDir), real, { maxBytes: LONGEST_REQUEST })).toString("utf-8")) as unknown;
       if (isObject(said) && [said["operationId"], said["asked"], said["task"]].every(isText)) old = said;
     }
-  } catch { /* said below */ }
-  if (!old) throw new Error(`${named}, a note of a job from before jobs were noted beside the places, cannot be read: whether a job is under way is not known, and nothing was asked for. A person looks at the provider's own list of jobs, and then lets it go (pva_location_sets { cancel: { …, free: true } }): what was set aside for it stays counted, and its step may be paid a second time`);
+  } catch (error) {
+    // A link of the set's own may be there: what it leads to is what is looked at.
+    if (existsSync(file) && !isNotOne(realpathSync(file), error, LONGEST_REQUEST)) throw notNow(at, `the note ${named}`, error);
+  }
+  if (!old) throw new NotOne(`${named}, a note of a job from before jobs were noted beside the places, cannot be read: whether a job is under way is not known, and nothing was asked for. A person looks at the provider's own list of jobs, and then lets it go (pva_location_sets { cancel: { …, free: true } }): what was set aside for it stays counted, and its step may be paid a second time`);
   const found = isText(old["reserveId"]) ? await reservationIn(budgetLedgerDir(at.libraryRoot, payer), old["reserveId"], { root: at.libraryRoot }) : null;
   const ours = found?.purpose?.startsWith(`location ${at.location}, set ${at.set}: `) && found.estimate ? { purpose: found.purpose, usd: found.estimate.micros / 1e6 } : null;
   const request = isObject(old["request"]) ? old["request"] : {};
@@ -441,11 +465,12 @@ const whyNot = async (read: () => unknown): Promise<string | undefined> => {
     await read();
     return undefined;
   } catch (error) {
-    return error instanceof Error ? error.message : String(error);
+    if (error instanceof NotOne) return error.message;
+    throw error;
   }
 };
 
-/** Null when all there is can be read. */
+/** Null when all there is can be read, or there is none. Throws when the disk does not give it now: what is there is then not known. */
 export async function unreadOf(at: PlaceSetAt, payer: AskingEpisode): Promise<Unread | null> {
   const note = await whyNot(() => placeJob(at));
   const known = await whyNot(() => knownNow(at));

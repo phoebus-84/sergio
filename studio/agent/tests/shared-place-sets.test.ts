@@ -498,7 +498,7 @@ describe("a person, at the sets of a place that several episodes share", () => {
     await waiting();
     rmSync(episodeDir(ONE), { recursive: true });
     expect((await sets(TWO)).sets![0]!.jobs).toMatchObject([{ isYours: true }]);
-    expect(await sets(TWO, { step: "splat-draft", giveUp: true })).toMatchObject({ isError: false, text: expect.stringContaining("is given up on a person's word") });
+    expect(await sets(TWO, { step: "splat-draft", giveUp: true })).toMatchObject({ isError: false, text: expect.stringMatching(/is given up on a person's word.*No ledger has its price: jokes\/sketches\/one, which asked for it, is gone/) });
     expect([spent(TWO).length, existsSync(note())]).toEqual([2, false]);
   }, 60_000);
 

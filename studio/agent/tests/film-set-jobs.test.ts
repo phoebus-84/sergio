@@ -26,6 +26,8 @@ import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
 import { moveFile } from "@studio/contracts/src/file-history.mjs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
+import * as notes from "../src/place-jobs.js";
+import * as guards from "../src/trust-guards.js";
 import { withRunContext } from "../src/run-context.js";
 import { ATLAS_SETTINGS_RELATIVE, LOCATION_MESH_TOOL, LOCATION_SETS_TOOL, LOCATION_SET_TOOL, LOCATION_SPLAT_TOOL, LOCATION_VIEWS_TOOL, registerLocationTools } from "../src/location-tools.js";
 
@@ -624,14 +626,48 @@ describe("a person, at a film's sets", () => {
       expect(readFileSync(noted("splat-draft"), "utf-8")).toBe("{");
     });
 
-    it("when what is known beside the note is what cannot be read: the job is given up at its price, and the step can be asked for", async () => {
+    it("and nothing more when what is known beside the note is all that cannot be read: its job is there still, and is collected once", async () => {
       await waiting();
       const known = join(filmDir(), ".place-jobs/car_park/a/splat-draft.record.json");
       writeFileSync(known, "{");
       await expect(sets("human", { step: "splat-draft", giveUp: true })).rejects.toThrow(/free: true/);
-      expect((await sets("human", { step: "splat-draft", free: true })).content[0]!.text).toMatch(/Its job splat-draft is given up, and its price stays on the ledger of tide/);
-      expect([existsSync(noted("splat-draft")), existsSync(known), spent().slice(2)]).toEqual([false, false, [["reserved", DRAFT], ["settled", DRAFT]]]);
-      expect(await move()).toMatchObject({ outcome: "moved" });
+      expect((await sets("human", { step: "splat-draft", free: true })).content[0]!.text).toMatch(/Its job splat-draft is noted still/);
+      expect([existsSync(noted("splat-draft")), existsSync(known), spent().slice(2)]).toEqual([true, false, [["reserved", DRAFT]]]);
+      account();
+      await run(LOCATION_SPLAT_TOOL);
+      expect([fake.submitted("posedImages2Splats").length, spent().slice(2)]).toEqual([1, [["reserved", DRAFT], ["settled", DRAFT]]]);
+    });
+
+    it.each(["EIO", "EACCES", "EMFILE"])("but not when it is the disk that fails for a moment (%s): it is asked again, and nothing is changed", async (code) => {
+      await waiting();
+      const was = readFileSync(noted("splat-draft"), "utf-8");
+      const real = guards.readCheckedFile;
+      const spy = vi.spyOn(guards, "readCheckedFile").mockImplementation(async (root, file, options) => {
+        if (file.endsWith("splat-draft.json")) throw Object.assign(new Error(`${code}: read`), { code, errno: -5, syscall: "read" });
+        return real(root, file, options);
+      });
+      try {
+        await expect(sets("human", { free: true })).rejects.toThrow(/could not be read now.*Nothing was changed.*try again/s);
+        expect((await jobsOf()).unread).toMatchObject([{ step: "splat-draft", why: expect.stringMatching(/could not be read now/) }]);
+      } finally { spy.mockRestore(); }
+      expect([readFileSync(noted("splat-draft"), "utf-8"), spent().slice(2)]).toEqual([was, [["reserved", DRAFT]]]);
+    });
+
+    it("but not a note that was put there meanwhile: what is let go is looked at once more with the set held", async () => {
+      await waiting();
+      const was = readFileSync(noted("splat-draft"), "utf-8");
+      writeFileSync(noted("splat-draft"), "{");
+      const real = notes.unreadOf;
+      const spy = vi.spyOn(notes, "unreadOf").mockImplementation(async (...asked) => { const unread = await real(...asked); if (unread) writeFileSync(noted("splat-draft"), was); return unread; });
+      try { await expect(sets("human", { free: true })).rejects.toThrow(/can be read, so nothing is let go/); } finally { spy.mockRestore(); }
+      expect(readFileSync(noted("splat-draft"), "utf-8")).toBe(was);
+    });
+
+    it("once: asked again, there is no job to let go", async () => {
+      await waiting();
+      writeFileSync(noted("splat-draft"), "{");
+      await sets("human", { free: true });
+      await expect(sets("human", { free: true })).rejects.toThrow(/no job is noted of locations\/car_park\/sets\/a, so there is nothing to let go/);
     });
 
     it("when it is the note the set has in itself from before", async () => {
@@ -643,5 +679,30 @@ describe("a person, at a film's sets", () => {
       await run(LOCATION_SPLAT_TOOL);
       expect(spent().slice(2)).toEqual([["reserved", DRAFT], ["settled", DRAFT]]);
     });
+  });
+
+  it.each<[string, (at: string) => void]>([
+    ["cut short", (at) => writeFileSync(at, "{")],
+    ["a pipe", (at) => { rmSync(at); execFileSync("mkfifo", [at]); }],
+    ["a folder", (at) => { rmSync(at); mkdirSync(at); }],
+  ])("is told what was done, and that the licence cannot be read, when that is %s", async (_name, spoil) => {
+    await waiting();
+    spoil(join(setDir(), "licence.json"));
+    const { text } = (await sets("human", { step: "splat-draft", giveUp: true })).content[0]!;
+    expect(text).toMatch(/is given up on a person's word.*licence: licence\.json cannot be read/s);
+    expect(spent().slice(2)).toEqual([["reserved", DRAFT], ["settled", DRAFT]]);
+  });
+
+  it("is told what was done when the sets cannot be listed after it", async () => {
+    await waiting();
+    const spy = vi.spyOn(notes, "stepsNoted").mockImplementation(() => { throw new Error("no list"); });
+    try { expect((await sets("human", { step: "splat-draft", giveUp: true })).content[0]!.text).toMatch(/is given up on a person's word.*could not be listed.*no list/s); } finally { spy.mockRestore(); }
+  });
+
+  it("is told that nothing was changed when Atlas does not answer, and what they can do", async () => {
+    await waiting();
+    between.before = (path) => { if (path.endsWith(":cancel")) throw new Error("fetch failed"); };
+    await expect(sets("human", { step: "splat-draft" })).rejects.toThrow(/fetch failed.*Nothing was changed here.*ask again, or give it up/s);
+    expect([existsSync(noted("splat-draft")), spent().slice(2)]).toEqual([true, [["reserved", DRAFT]]]);
   });
 });
