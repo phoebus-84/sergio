@@ -153,8 +153,10 @@ describe("the agent's credential cannot touch what a held cut stands on", () => 
     // Now that it says guarded, removing it (the default is guarded too) changes nothing either.
     expect((await app.inject({ method: "POST", url: `${CHANNEL_LEVEL}/move`, payload: { from: "settings.yaml", to: "old-settings.yaml" } })).statusCode).toBe(200);
     // Moving a free one in is a change.
-    expect((await app.inject({ method: "PUT", url: `${CHANNEL_LEVEL}/files`, payload: { path: "notes/settings.yaml", content: free } })).statusCode).toBe(200);
-    await refused(await app.inject({ method: "POST", url: `${CHANNEL_LEVEL}/move`, payload: { from: "notes/settings.yaml", to: "settings.yaml" } }), "moved in");
+    expect((await app.inject({ method: "PUT", url: `${CHANNEL_LEVEL}/files`, payload: { path: "notes/ready.yaml", content: free } })).statusCode).toBe(200);
+    await refused(await app.inject({ method: "POST", url: `${CHANNEL_LEVEL}/move`, payload: { from: "notes/ready.yaml", to: "settings.yaml" } }), "moved in");
+    // A settings.yaml in a folder that is no level's is a level's again when a person puts the folder back.
+    await refused(await app.inject({ method: "PUT", url: `${CHANNEL_LEVEL}/files`, payload: { path: "notes/settings.yaml", content: free } }), "in any folder");
     expect((await view()).outside).toMatchObject({ held: true, mode: "guarded" });
 
     // A person chooses the mode.
@@ -625,15 +627,37 @@ describe("a move or a delete is judged by what every name of a person's file wou
     no(await move(app, CHANNEL_LEVEL, "mine.json", "acts/own/new/artifacts/cut-record.json"), "moved in");
   });
 
-  it("settings set aside with their series, changed there, are not the agent's to bring back", async () => {
+  it("settings set aside with their series are held where they are kept", async () => {
     const { app, root } = await held();
     mkdirSync(join(root, "harbour", "series", "s", "episodes"), { recursive: true });
     writeFileSync(join(root, "harbour", "series", "s", "settings.yaml"), "agent:\n  mode: strict\n");
     const aside = await move(app, HARBOUR, "series/s", "later");
     if (aside.statusCode < 300) {
-      ok(await put(app, HARBOUR, "later/settings.yaml", free), "nothing reads it there");
-      no(await move(app, HARBOUR, "later", "series/s"), "brought back");
+      no(await put(app, HARBOUR, "later/settings.yaml", free), "its mode");
+      ok(await put(app, HARBOUR, "later/settings.yaml", "agent:\n  mode: strict\nsheet:\n  columns: 4\n"), "the rest of it");
+      ok(await move(app, HARBOUR, "later", "series/s"), "brought back");
     } else no(aside, "set aside");
+  });
+
+  it("a series' settings may say again the mode it is under, and a unit's own say none that is read", async () => {
+    const { app, root } = await held();
+    mkdirSync(join(root, "harbour", "series", "s", "episodes", "e"), { recursive: true });
+    writeFileSync(join(root, "harbour", "settings.yaml"), free);
+    const SERIES_LEVEL = `${HARBOUR}/series/s`;
+    ok(await put(app, SERIES_LEVEL, "settings.yaml", free), "what its channel says");
+    no(await put(app, SERIES_LEVEL, "settings.yaml", "agent:\n  mode: guarded\n"), "another");
+    ok(await put(app, `${SERIES_LEVEL}/episodes/e`, "settings.yaml", "agent:\n  mode: guarded\n"), "an episode's");
+    ok(await put(app, SHOT_LEVEL, "settings.yaml", free), "a shot's");
+  });
+
+  it("a series stays under the mode it is under, wherever it goes", async () => {
+    const { app, root } = await held();
+    mkdirSync(join(root, "harbour", "series", "s", "episodes"), { recursive: true });
+    writeFileSync(join(root, "harbour", "settings.yaml"), free);
+    mkdirSync(join(root, "harbour", "later", "episodes"), { recursive: true });
+    writeFileSync(join(root, "harbour", "later", "settings.yaml"), "agent:\n  mode: guarded\n");
+    ok(await move(app, HARBOUR, "series/s", "series/t"), "renamed");
+    no(await move(app, HARBOUR, "later", "series/u"), "one that says another than its channel");
   });
 
   /** Send two requests, the second `later` ms after the first, and answer what each was answered. */

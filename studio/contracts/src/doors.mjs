@@ -22,7 +22,8 @@ import { CONTAINERS, FILM_MANIFEST, SCENE_MANIFEST, SHOT_MANIFEST, WORKSPACE_DIR
 import { PRICE_FILES, RENDER_DIR, engineRecordAt, guardedName, isPeoplePlace, personsRecordOn } from "./engine-records.mjs";
 import { realPathOf, rendersNamedIn } from "./file-place.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
-import { NO_SETTINGS, budgetChange, isNoSettings, settingsNow, textHeld } from "./budget-said.mjs";
+import { NO_SETTINGS, isNoSettings, settingsNow, textHeld } from "./budget-said.mjs";
+import { settingsChange } from "./settings-said.mjs";
 import { takesKeptCut } from "./cut-kept.mjs";
 import { UNCOUNTED, isCounted, movesRead, whichLibrary, OVERTAKEN } from "./library-moves.mjs";
 import { movedAt, movesOf, movingIn, whichFolder } from "./move-at-once.mjs";
@@ -298,12 +299,12 @@ export function askNoUnit(asked, entry) {
   throw new DoorRefused("operator", `${named} is a unit, or holds one, with what was spent on it (ADR-0115): no tool of the agent's moves or takes it away. Nothing was written`, { path: named });
 }
 
-/** Throw when the agent would have a settings.yaml of any folder of a project say another budget than it does (budget-said.mjs): `content`, what it would hold, null for gone, undefined when it is not known. */
+/** Throw when the agent would have a settings.yaml of any folder of a project say another mode or budget than it does (settings-said.mjs): a level's own are a person's whole: `content`, what it would hold, null for gone, undefined when it is not known. */
 export function askForBudget(look, asked, real, content) {
   const parts = path.relative(look.root, real).split(path.sep);
   if (guardedName(path.basename(real)) !== "settings.yaml" || parts.length < 2 || parts[0] === ".." || guardedName(parts[0]) === RENDER_DIR) return;
   const named = path.relative(look.root, path.resolve(asked)).split(path.sep).join("/");
-  const why = isNoSettings(real) ? `${named} ${NO_SETTINGS}` : budgetChange(named, settingsNow(real), content === undefined || content === null ? content : textHeld(content));
+  const why = isNoSettings(real) ? `${named} ${NO_SETTINGS}` : settingsChange(named, settingsNow(real), content === undefined || content === null ? content : textHeld(content));
   if (why !== null) throw new DoorRefused("operator", why, { path: named });
 }
 

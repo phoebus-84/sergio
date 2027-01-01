@@ -56,8 +56,7 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { constants, promises as fs } from "node:fs";
 import path from "node:path";
-import { parse as parseYaml } from "yaml";
-import { agentModeOfFiles } from "@studio/contracts/src/agent-mode.mjs";
+import { parse as parseYaml } from "yaml"; // what a film's mode is read with (film cut-record.ts): the two readers do not take the same texts
 import { EPISODES_CONTAINER, SCENES_CONTAINER, SERIES_CONTAINER, SHOTS_CONTAINER, channelPath, isLevelName, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { REVIEWS_DIR, REVISIONS_DIR, guardedName, isPeoplePlace, isPersonsName, isThreadName, isThreadPlace, personsRecordAt, personsRecordOn } from "@studio/contracts/src/engine-records.mjs";
 import { REFERENCES_DIR, REFERENCE_SUFFIX } from "@studio/contracts/src/research.mjs";
@@ -66,7 +65,8 @@ import { refusedToMake } from "@studio/contracts/src/doors.mjs";
 import { realPathOfSync } from "@studio/contracts/src/write-place.mjs";
 import { CUT_RECORD_PATH } from "@studio/film";
 import { budgetInSettings } from "@studio/runtime";
-import { NO_SETTINGS, budgetChange, isNoSettings, readSettingsSync, textHeld } from "@studio/contracts/src/budget-said.mjs";
+import { NO_SETTINGS, isNoSettings, readSettingsSync, textHeld } from "@studio/contracts/src/budget-said.mjs";
+import { modeChange, modeInForce, settingsChange } from "@studio/contracts/src/settings-said.mjs";
 import { readBudget } from "@studio/contracts/src/budget.mjs";
 import { isReadForIt, whoDecidesChange } from "@studio/contracts/src/who-decides.mjs";
 import { carryMoved, carryTouched, saysSpend } from "@studio/contracts/src/older-spend.mjs";
@@ -132,16 +132,20 @@ function placesOf(library: string, root: string, change: FileChange): string[] {
   ])];
 }
 
-/** The mode that the settings read at `place` give, in the library as `names` has it, with `text` (null: gone) as what is at the real place `real`. */
+/**
+ * The mode that the settings read at `place` give, in the library as `names` has
+ * it, with `written` as what is at a real place (null: gone), here or above.
+ * `place` is where the text is read, also when nothing is there yet.
+ */
 function modeAt(names: GuardedLibrary, place: string, written?: { real: string; text: string | null }): string {
   const parts = partsOf(names.root, place)!;
-  const files = [place, ...(parts.length > 2 ? [path.join(names.root, parts[0]!, SETTINGS)] : [])];
-  return agentModeOfFiles(files, parseYaml, (candidate) => {
-    const name = names.names.get(candidate);
-    // `place` is where the text is read, also when nothing is there yet.
-    if (written && (candidate === place || (name && same(name.real, written.real)))) return written.text ?? gone(candidate);
-    return name?.origin ? readSettingsSync(name.origin) : gone(candidate);
-  }).mode;
+  const above = parts.length > 2 ? [path.join(names.root, parts[0]!, SETTINGS)] : [];
+  const text = (at: string): string | null => {
+    const name = names.names.get(at);
+    if (written && (at === place || (name && same(name.real, written.real)))) return written.text;
+    return name?.origin ? textIn(name.origin) : null;
+  };
+  return modeInForce([place, ...above].map(text), parseYaml);
 }
 
 /** The text that is at `place`, by the names of the library as `names` has it, with `written` as `modeAt` takes it. */
@@ -165,6 +169,25 @@ function textIn(file: string): string | null {
 function setsMode(names: GuardedLibrary, place: string): boolean {
   const parts = partsOf(names.root, place);
   return parts !== null && (parts.length === 2 || (parts.length === 4 && names.levels.get(path.join(names.root, parts[0]!))?.kind !== "film"));
+}
+
+/**
+ * Why the agent may not have a series read where a move takes it: under another
+ * mode. One that stays is held too, whose settings a move brings or takes, and one
+ * that comes from no series' place is compared with what its channel has in force.
+ */
+function modeMoved(before: GuardedLibrary, after: GuardedLibrary, named: string): string | null {
+  const was = new Map<string, string>();
+  for (const { kind, real, place } of before.levels.values()) if (kind === "series" && !was.has(before.disk.key(real))) was.set(before.disk.key(real), place);
+  for (const { kind, origin, place } of after.levels.values()) {
+    if (kind !== "series" || origin === null) continue;
+    const at = path.join(place, SETTINGS);
+    const from = before.levels.has(place) ? place : was.get(after.disk.key(origin));
+    const now = from === undefined ? modeAt(before, at, { real: at, text: null }) : modeAt(before, path.join(from, SETTINGS));
+    const why = modeChange(named, now, modeAt(after, at));
+    if (why !== null) return why;
+  }
+  return null;
 }
 
 // ── What a place is ─────────────────────────────────────────────────────────
@@ -244,19 +267,6 @@ function throughSettings(root: string, place: string): boolean {
   return parts.some((part, i) => i < parts.length - 1 && guardedName(part) === SETTINGS && isSettingsPlace(root, path.join(root, ...parts.slice(0, i + 1))));
 }
 
-const gone = (file: string): never => {
-  throw Object.assign(new Error(`${file} is not there`), { code: "ENOENT" });
-};
-
-/** The mode the settings `files` set, with `file` holding `text` (null: gone) instead of what is on disk. */
-function modeWith(files: string[], file: string | null, text: string | null): string {
-  const read = (candidate: string): string => {
-    if (file !== null && same(candidate, file)) return text ?? gone(candidate);
-    return readSettingsSync(candidate);
-  };
-  return agentModeOfFiles(files, parseYaml, read).mode;
-}
-
 const refusals = {
   "cut-record": (named: string) => `${named} is the record a cut is held to (ADR-0073): it is a person's to change, not the agent's. Nothing was changed`,
   "reference-picture": (named: string) => `${named} is the record of a reference picture, which says whether the picture may be used (ADR-0095): it is a person's to change, not the agent's. The agent keeps one with pva_save_reference_picture. Nothing was changed`,
@@ -268,7 +278,6 @@ const refusals = {
   place: (named: string) => `${named} is where the operator's settings are read (ADR-0073): no folder is made there by the agent. Nothing was changed`,
   prices: (named: string) => `${named} is where a person says what is paid (ADR-0115): it is a person's to change, not the agent's. Nothing was changed`,
   "no-settings": (named: string) => `${named} ${NO_SETTINGS}`,
-  settings: (named: string, before: string, after: string) => `${named} would change the operator's agent.mode from ${before} to ${after} (ADR-0073): that is a person's to choose, not the agent's. Nothing was changed`,
 };
 
 /** Whether a path is that of settings in a project, in a level's folder or in any other. */
@@ -288,20 +297,16 @@ function refusedByName(root: string, change: FileChange, named: string): string 
     if (throughSettings(library, place)) return refusals.place(named);
     if (!change.folder && isOfSettings(library, place) && isNoSettings(place)) return refusals["no-settings"](named);
   }
-  for (const files of places.map((place) => modeSettingsAt(library, place)).filter((each) => each !== null)) {
-    if (change.folder) return refusals.place(named);
-    const before = modeWith(files, null, null);
-    const after = modeWith(files, files[0]!, textOf(change));
-    if (before !== after) return refusals.settings(named, before, after);
-  }
   for (const place of places) {
     // Of any folder of a project, a level's or not: one set aside is a level's again when a person renames it.
     if (!isOfSettings(library, place)) continue;
+    const isLevels = isSettingsPlace(library, place);
     if (change.folder) {
-      if (isSettingsPlace(library, place)) return refusals.place(named);
+      if (isLevels) return refusals.place(named);
       continue;
     }
-    const why = budgetChange(named, textIn(place), textOf(change));
+    const files = modeSettingsAt(library, place);
+    const why = settingsChange(named, textIn(place), textOf(change), { above: files?.slice(1).map(textIn) ?? [], says: files !== null || !isLevels, modeBy: parseYaml });
     if (why !== null) return why;
   }
   return null;
@@ -320,11 +325,12 @@ function refusedByLink(names: GuardedLibrary, change: FileChange, named: string)
     const origin = names.names.get(place)?.origin;
     if (origin && isNoSettings(origin)) return refusals["no-settings"](named);
     const written = { real, text: textOf(change) };
-    if (setsMode(names, place)) {
-      const [before, after] = [modeAt(names, place), modeAt(names, place, written)];
-      if (before !== after) return refusals.settings(named, before, after);
+    const says = setsMode(names, place);
+    if (says) {
+      const why = modeChange(named, modeAt(names, place), modeAt(names, place, written));
+      if (why !== null) return why;
     }
-    const why = budgetChange(named, textAt(names, place), textAt(names, place, written));
+    const why = settingsChange(named, textAt(names, place), textAt(names, place, written), { says: false });
     if (why !== null) return why;
   }
   const made = refusedToMake(names, real);
@@ -404,12 +410,14 @@ export async function refusedMove(
     if (then?.origin === now?.origin) continue;
     if ([then, now].some((each) => each?.origin && isNoSettings(each.origin))) return { path: named(from), message: refusals["no-settings"](named(from)) };
     if (setsMode(before, place)) {
-      const [was, would] = [modeAt(before, place), modeAt(after, place)];
-      if (was !== would) return { path: named(from), message: refusals.settings(named(from), was, would) };
+      const why = modeChange(named(from), modeAt(before, place), modeAt(after, place));
+      if (why !== null) return { path: named(from), message: why };
     }
-    const why = budgetChange(named(from), textAt(before, place), textAt(after, place));
+    const why = settingsChange(named(from), textAt(before, place), textAt(after, place), { says: false });
     if (why !== null) return { path: named(from), message: why };
   }
+  const mode = modeMoved(before, after, named(from));
+  if (mode !== null) return { path: named(from), message: mode };
   // Who decides in a film's units, as they would be read after it (ADR-0136).
   const decides = whoDecidesChange(before, named(from), { op: { taken: entryAt(from), put: to === null ? null : entryAt(to) } });
   if (decides !== null) return { path: named(from), message: decides };
