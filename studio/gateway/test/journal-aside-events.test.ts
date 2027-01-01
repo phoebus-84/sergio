@@ -87,19 +87,27 @@ it("one that had no line when it was last looked at is said from its first", asy
   expect(said().filter(({ type }) => type === "approval-requested").map(({ id }) => id)).toEqual(wanted);
 }, 30_000);
 
-it("one whose kept journal is gone when it is looked at says nothing twice, and goes on from its end", async () => {
+it("one whose kept journal is gone when it is looked at says its first line, at which a client reads the unit again, and nothing twice", async () => {
   const { dir, fill, note, aside, said, feed, changed, root } = await library();
   fill();
   await feed.prime(unitsWithJournal(root));
   await note();
   await changed();
+  const missed = await note();
   const { aside: kept } = await aside();
   rmSync(join(dir, kept.file));
+  const since = await note();
   await changed();
-  expect(said()).toHaveLength(1);
+  expect(said().slice(1).map(({ id, type }) => (type === "journal-set-aside" ? type : id))).toEqual(["journal-set-aside", since]);
+  expect(said().map(({ id }) => id)).not.toContain(missed);
   const then = await note();
   await changed();
-  expect(said().map(({ id }) => id).slice(1)).toEqual([then]);
+  expect(said().map(({ id }) => id).slice(3)).toEqual([then]);
+  // The same journal written again, by whoever mends it, is not another one: none of it is said again.
+  copyFileSync(join(dir, "journal/events.jsonl"), join(dir, "journal/again"));
+  renameSync(join(dir, "journal/again"), join(dir, "journal/events.jsonl"));
+  await changed();
+  expect(said()).toHaveLength(4);
 }, 30_000);
 
 it("while lines are added one after another, two journals are set aside: the client is told each line once, in order", async () => {

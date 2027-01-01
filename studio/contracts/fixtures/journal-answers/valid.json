@@ -836,6 +836,7 @@
     {
       "unit": "lighthouse/010-shore/020-close",
       "dryRun": false,
+      "merged": false,
       "aside": {
         "file": "journal/events-20270101T164146123Z.jsonl",
         "bytes": 62914560,
@@ -849,6 +850,9 @@
         "stages": [
           {
             "stageId": "media",
+            "status": "completed",
+            "take": 3,
+            "decision": "approved",
             "attempts": 1,
             "claimOpen": false,
             "takesLeft": [
@@ -867,6 +871,7 @@
     {
       "unit": "lighthouse/_/_",
       "dryRun": true,
+      "merged": true,
       "aside": {
         "file": "journal/events-20270101T164146123Z.jsonl",
         "bytes": 62914560,
@@ -877,7 +882,26 @@
         "bytes": 0,
         "spentBytes": 0,
         "runs": 0,
-        "stages": []
+        "stages": [
+          {
+            "stageId": "plan",
+            "status": "pending",
+            "take": null,
+            "decision": null,
+            "again": true,
+            "attempts": 0,
+            "claimOpen": false,
+            "takesLeft": [
+              1
+            ]
+          }
+        ]
+      },
+      "money": {
+        "currency": "USD",
+        "spentMicros": 1200000,
+        "reservedMicros": 0,
+        "open": 0
       },
       "inGit": false
     }

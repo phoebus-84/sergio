@@ -66,6 +66,8 @@ interface Place {
   ino: number;
   offset: number;
   tail: Buffer;
+  /** The id its first line has, null while it has none: one rewritten has it still, and one that took its place another. Looked for once. */
+  first?: string | null;
 }
 
 export interface JournalFeedOptions {
@@ -127,7 +129,7 @@ async function bytesBefore(handle: FileHandle, offset: number): Promise<Buffer> 
 }
 
 /** What a journal that took the place of another says of it in its first line: how many lines it was begun with, and the names of those kept, oldest first. Null for any other. */
-async function firstLine(handle: FileHandle): Promise<{ carried: number; kept: string[] } | null> {
+async function firstLine(handle: FileHandle): Promise<{ carried: number; kept: { name: string; bytes: number }[] } | null> {
   const buffer = Buffer.alloc(CHUNK);
   const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
   const end = buffer.subarray(0, bytesRead).indexOf(NEWLINE);
@@ -136,10 +138,17 @@ async function firstLine(handle: FileHandle): Promise<{ carried: number; kept: s
     const event = JSON.parse(buffer.toString("utf-8", 0, end)) as JournalEvent;
     if (!isJournalEvent(event) || event.type !== SET_ASIDE) return null;
     const { kept, carried } = event.data as unknown as JournalSetAsideData;
-    return { carried: carried.lines, kept: kept.map(({ file }) => slashed.basename(file)).filter(isAsideName) };
+    return { carried: carried.lines, kept: kept.map(({ file, bytes }) => ({ name: slashed.basename(file), bytes })).filter(({ name }) => isAsideName(name)) };
   } catch {
     return null;
   }
+}
+
+/** The id of the first line. */
+async function firstId(handle: FileHandle): Promise<string | null> {
+  const buffer = Buffer.alloc(256);
+  const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+  return /"id":"(evt_[0-9A-Z]{26})"/.exec(buffer.toString("utf-8", 0, bytesRead))?.[1] ?? null;
 }
 
 export class JournalFeed implements EventSubscriber {
@@ -189,7 +198,7 @@ export class JournalFeed implements EventSubscriber {
           await this.holdLevel(ref);
           const place = await reading(file, async (handle) => {
             const now = await handle.stat();
-            return placeIn(handle, now, now.dev === dev && now.ino === ino ? size : now.size);
+            return { ...(await placeIn(handle, now, now.dev === dev && now.ino === ino ? size : now.size)), first: await firstId(handle) };
           });
           if (place) this.places.set(file, place);
         } catch { /* a journal that cannot be read now is taken as it is when it next changes */ }
@@ -253,25 +262,30 @@ export class JournalFeed implements EventSubscriber {
       if (!now.isFile()) return this.places.get(file);
       const place = this.places.get(file);
       const isSame = place && place.dev === now.dev && place.ino === now.ino && now.size >= place.offset && (await stillThere(handle, place));
-      if (isSame) return this.sayFrom(unitKey(ref), handle, place, now);
+      const first = (isSame ? place.first : null) ?? (await firstId(handle));
+      if (isSame) return { ...(await this.sayFrom(unitKey(ref), handle, place, now)), first };
       const begun = await firstLine(handle);
-      const goesOn = begun !== null && (place === undefined || (await this.sayKept(unitKey(ref), file, place, begun.kept)));
+      if (begun && place) await this.sayKept(unitKey(ref), file, place, begun.kept);
+      // Where the one that was read is not there any more, what it alone said is missed; the first line of the new one is said, at which a client reads the unit's page again.
+      const goesOn = begun !== null && place?.first !== first;
       // A new one is read from its first line, one that goes on from another from the lines that are its own.
-      if (place === undefined || goesOn) return this.sayFrom(unitKey(ref), handle, { ...now, offset: 0, tail: Buffer.alloc(0) }, now, begun?.carried);
+      if (place === undefined || goesOn) return { ...(await this.sayFrom(unitKey(ref), handle, { ...now, offset: 0, tail: Buffer.alloc(0) }, now, begun?.carried)), first };
       // Replaced, cut shorter, or rewritten in place: not appended to. Its lines are not said.
-      return placeIn(handle, now, now.size);
+      return { ...(await placeIn(handle, now, now.size)), first };
     });
     if (found) this.places.set(file, found);
     else this.places.delete(file);
   }
 
-  /** Publish what was added, since `place` was read, to the journal that was set aside, and to any that was after it; false, with nothing said, when none of them is the one that was read. */
-  private async sayKept(key: string, file: string, place: Place, kept: readonly string[]): Promise<boolean> {
+  /** Publish what was added, since `place` was read, to the journal that was set aside, and to any that was after it: nothing when none of them is the one that was read. */
+  private async sayKept(key: string, file: string, place: Place, kept: readonly { name: string; bytes: number }[]): Promise<void> {
     let isFound = false;
-    for (const name of kept) {
+    for (const { name, bytes } of kept) {
       await reading(join(dirname(file), name), async (handle) => {
-        const now = await handle.stat();
-        if (!now.isFile()) return;
+        const there = await handle.stat();
+        if (!there.isFile()) return;
+        // A line that came to it as it was set aside is in the new one too.
+        const now = { dev: there.dev, ino: there.ino, size: Math.min(there.size, bytes) };
         if (isFound) await this.sayFrom(key, handle, { ...now, offset: 0, tail: Buffer.alloc(0) }, now, (await firstLine(handle))?.carried, true);
         // Of one that had no line yet nothing but the file itself says it is the one.
         else if (now.size >= place.offset && (place.tail.length > 0 ? await stillThere(handle, place) : place.dev === now.dev && place.ino === now.ino)) {
@@ -280,7 +294,6 @@ export class JournalFeed implements EventSubscriber {
         }
       });
     }
-    return isFound;
   }
 
   /** Publish the whole lines from `place` to the end: where that is. `carried`: so many after the first were said before. `isOver`: nothing more is added to it, and a last line with no end is one. */

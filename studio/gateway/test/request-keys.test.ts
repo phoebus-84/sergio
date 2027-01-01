@@ -755,6 +755,11 @@ describe("where the keys are kept", () => {
       const file = join(unit, ".requests", keysAt(unit).find((name) => !before.has(name))!);
       writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf-8")), answer: null, by: { host: hostname(), pid: process.pid, id: "gone" } }));
     }
+    // A stage's request, cut short before it was answered: no line in force says what it had begun.
+    const [staged, earlier] = [newRequestKey(), new Set(keysAt(unit))], stageUrl = url.replace("tool-runs", "stages/brief/execute");
+    await post(stageUrl, {}, { key: staged });
+    const stageFile = join(unit, ".requests", keysAt(unit).find((name) => !earlier.has(name))!);
+    writeFileSync(stageFile, JSON.stringify({ ...JSON.parse(readFileSync(stageFile, "utf-8")), answer: null, done: null, started: [{ what: "stage", id: "brief" }], by: { host: hostname(), pid: process.pid, id: "gone" } }));
     const at = join(unit, JOURNAL_RELATIVE_PATH);
     while (statSync(at).size <= 31 * 2 ** 20) appendFileSync(at, Array.from({ length: 240 }, () => `${JSON.stringify(buildJournalEvent({ type: "file-changed", actor: "human", episode: ref, data: { change: "written", path: "x".repeat(4_000), kind: "file", previous: null, origin: "human" } }))}\n`).join(""));
     const counts = () => ["tool-run-started", "tool-run", "spend-reserved", "spend-settled"].map(all);
@@ -768,6 +773,8 @@ describe("where the keys are kept", () => {
     const { status, json } = await post(url, body, { key: cut });
     expect([status, json.error, json.details.work, json.details.requestKey, json.details.started]).toEqual([409, "REQUEST_KEY_UNANSWERED", "not-known", "kept", [{ what: "run", id: ids[1], state: "not-known" }]]);
     refusal(json);
+    const stage = await post(stageUrl, {}, { key: staged });
+    expect([stage.status, stage.json.details.work, stage.json.details.requestKey, stage.json.details.started[0].state]).toEqual([409, "not-known", "kept", "not-known"]);
     expect(counts()).toEqual(before);
   });
 

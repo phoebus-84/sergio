@@ -85,7 +85,7 @@ export class JournalReviewGate implements ReviewGate {
       };
     }
 
-    const merged = await whyMerged(episodeDir, events);
+    const merged = whyMerged(events);
     if (merged !== null) return { state: "outstanding", reason: `has a review that cannot be told: ${merged}` };
 
     const people = peopleOf(whereUnitIs(episodeDir).root, ctx.episode.split("/")[0]!, { key: this.key });

@@ -3,7 +3,8 @@
 // every one there was, and nothing is freer for the agent (ADR-0142).
 
 import { afterEach, describe, expect, it } from "vitest";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setJournalAside } from "@studio/contracts/src/journal-aside.mjs";
@@ -18,7 +19,7 @@ import type { ExecutionServiceOptions } from "../../../src/execution/types.js";
 import { isUnderWay } from "../../../src/pipeline/who-decides.js";
 import { ok, type Result } from "../../../src/result.js";
 
-const KEY = "isolated-test-key-not-a-real-credential", MiB = 2 ** 20, CHAIN = "aside-chain";
+const OTHER_KEY = "another-isolated-test-key-not-a-real-credential", KEY = "isolated-test-key-not-a-real-credential", MiB = 2 ** 20, CHAIN = "aside-chain";
 const UNITS = {
   "an episode": { channel: "lessons", series: "physics", episode: "one" },
   "a film's shot": { channel: "tide", series: "shore", episode: "one" },
@@ -28,13 +29,14 @@ const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 const stage = (id: string, review: string, after: string[] = [], autopilot = true) => ({
-  id, name: id, type: "editorial", description: id, inputs: [], outputs: [], gates: { autopilot, review, retry_on_failure: 0 }, depends_on: after,
+  id, name: id, type: "editorial", description: id, inputs: after.map((of) => ({ contract: `${of}.md`, version: "1.0.0" })), outputs: autopilot ? [{ contract: `${id}.md`, version: "1.0.0" }] : [], gates: { autopilot, review, retry_on_failure: 0 }, depends_on: after,
 });
 const pipeline = (reviews: Partial<Record<"spec" | "media" | "cut", string>> = {}) => JSON.stringify({ pipeline: { id: CHAIN, version: "1.0.0", description: "Three stages", stages: [
   stage("spec", reviews.spec ?? "human"), stage("media", reviews.media ?? "skill", ["spec"]), stage("cut", reviews.cut ?? "none", ["media"]), stage("attended", "none", [], false),
 ] } });
 
-function unit(what: keyof typeof UNITS, text = pipeline()) {
+/** `named`: under another name, as it had before it was renamed. */
+function unit(what: keyof typeof UNITS, text = pipeline(), named?: string) {
   const root = mkdtempSync(join(tmpdir(), "runtime-aside-"));
   roots.push(root);
   const put = (file: string, body: string) => { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), body); };
@@ -42,7 +44,7 @@ function unit(what: keyof typeof UNITS, text = pipeline()) {
     "lessons/channel.md": "# L\n", "lessons/series/physics/episodes/one/episode.json": "{}",
     "tide/film.yaml": "title: T\n", "tide/scenes/shore/scene.yaml": "title: S\n", "tide/scenes/shore/shots/one/shot.yaml": "title: O\n", [`pipelines/${CHAIN}.yaml`]: text,
   })) put(file, body);
-  const ref = UNITS[what], dir = join(root, FOLDERS[what]);
+  const ref = { ...UNITS[what], ...(named ? { episode: named } : {}) }, dir = named ? join(dirname(join(root, FOLDERS[what])), named) : join(root, FOLDERS[what]);
   mkdirSync(join(dir, "journal"), { recursive: true });
   const journal = join(dir, "journal", "events.jsonl");
   let clock = 0;
@@ -66,18 +68,21 @@ function unit(what: keyof typeof UNITS, text = pipeline()) {
     if (!existsSync(journal)) writeFileSync(journal, "");
     for (let left = to - statSync(journal).size; left > 0; left -= 1_000_000) appendFileSync(journal, `${JSON.stringify(buildJournalEvent({ type: "file-changed", actor: "human", episode: ref, data: { change: "written", path: "a", kind: "file", previous: null, origin: "human", pad: "x".repeat(Math.max(1, Math.min(1_000_000, left))) } }))}\n`);
   };
+  /** The same with another operator key than the one before. */
+  const withKey = (key: string | null) => service({ operatorKey: key, review: new JournalReviewGate(key) });
   const aside = (more = {}) => { fill(); return setJournalAside(root, dir, ref, { people: peopleOf(root, ref.channel, { key: KEY }), now: () => new Date(Date.now() + clock), ...more }); };
   /** What each caller is told of every stage, and of the take it stands on. */
   const told = async () => {
     const takes = value(await svc.takes(ref, CHAIN));
     return {
+      other: value(await withKey(OTHER_KEY).status(ref, CHAIN, { principal: "operator" })).stages,
       agent: value(await svc.status(ref, CHAIN, { principal: "agent" })).stages, person: value(await svc.status(ref, CHAIN, { principal: "operator" })).stages,
       keyless: value(await service({ operatorKey: null, review: new JournalReviewGate(null) }).status(ref, CHAIN, { principal: "agent" })).stages,
       takes: takes.stages.map(({ stageId, selected, drift, reviewOf }) => ({ stageId, selected, drift, reviewOf })), underWay: isUnderWay(dir),
       held: [KEY, null].map((key) => existsSync(journal) ? sentBack(events(), { unit: Object.values(ref).join("/"), people: peopleOf(root, ref.channel, { key, warn: () => {} }) }) : null),
     };
   };
-  return { root, ref, dir, journal, svc, service, put, events, claim, done, failed, review, fill, aside, told, later: (ms: number) => { clock += ms; } };
+  return { root, ref, dir, journal, svc, service, withKey, put, events, claim, done, failed, review, fill, aside, told, later: (ms: number) => { clock += ms; } };
 }
 function value<T>(result: Result<T, unknown>): T {
   expect(result.ok, JSON.stringify(result)).toBe(true);
@@ -114,7 +119,40 @@ describe.each(Object.keys(UNITS) as (keyof typeof UNITS)[])("%s", (what) => {
     "an agent's rejection of its own stage": async (u) => { await u.done("spec"); await u.review("spec", "approved"); await u.done("media"); await u.review("media", "rejected", "agent"); },
     "a stage done twice, and the first take chosen by a person": async (u) => { for (let i = 0; i < 3; i += 1) await u.done("spec"); value(await u.svc.select(u.ref, CHAIN, "spec", { attemptNumber: 1, principal: "operator" })); },
     "a take chosen and the stage run again beside it": async (u) => { for (let i = 0; i < 2; i += 1) await u.done("spec"); value(await u.svc.select(u.ref, CHAIN, "spec", { attemptNumber: 1, principal: "operator" })); await u.done("spec"); await u.review("spec", "approved"); },
-    "a stage that is stale": async (u) => { await u.done("spec"); await u.review("spec", "approved"); await u.done("media"); await u.review("media", "approved", "agent"); await u.done("cut"); await u.done("spec"); await u.review("spec", "approved"); },
+    "a stage that is stale": async (u) => { await u.done("spec"); await u.review("spec", "approved"); await u.done("media"); await u.review("media", "approved", "agent"); await u.done("cut"); await u.done("spec"); await u.review("spec", "approved"); expect(value(await u.svc.status(u.ref, CHAIN)).stages.filter(({ state }) => state === "stale").map(({ stageId }) => stageId)).toEqual(["media", "cut"]); },
+    "a take chosen again with another key than before": async (u) => {
+      for (let i = 0; i < 2; i += 1) await u.done("spec");
+      value(await u.withKey(OTHER_KEY).select(u.ref, CHAIN, "spec", { attemptNumber: 1, principal: "operator" }));
+      await u.done("spec");
+      value(await u.svc.select(u.ref, CHAIN, "spec", { attemptNumber: 1, principal: "agent" }));
+    },
+    "a take chosen again after the unit was renamed": async (u) => {
+      const was = unit(what, pipeline(), "before");
+      for (let i = 0; i < 2; i += 1) await was.done("spec");
+      value(await was.svc.select(was.ref, CHAIN, "spec", { attemptNumber: 1, principal: "operator" }));
+      rmSync(u.dir, { recursive: true });
+      cpSync(was.dir, u.dir, { recursive: true });
+      await u.done("spec");
+      value(await u.svc.select(u.ref, CHAIN, "spec", { attemptNumber: 1, principal: "agent" }));
+    },
+    "what was sent back twice, of which the first is there again, where nobody is asked now": async (u) => {
+      await u.done("spec"); await u.review("spec", "approved");
+      for (const text of ["one", "two"]) { await u.done("media", text); await u.review("media", "rejected", "agent"); }
+      await u.done("media", "one");
+      u.put(`pipelines/${CHAIN}.yaml`, pipeline({ media: "none" }));
+      writeFileSync(join(u.dir, "pipeline.yaml"), `pipeline: ${CHAIN}\n`);
+      expect(value(await u.svc.status(u.ref, CHAIN)).stages.find(({ stageId }) => stageId === "media")!.stateReason).toMatch(/was rejected: no/);
+    },
+    "the same, answered by a person, which who holds no key cannot tell": async (u) => {
+      await u.done("spec"); await u.review("spec", "approved");
+      for (const text of ["one", "two"]) { await u.done("media", text); await u.review("media", "rejected", "agent"); }
+      await u.review("media", "approved");
+      await u.done("media", "one");
+      u.put(`pipelines/${CHAIN}.yaml`, pipeline({ media: "none" }));
+      writeFileSync(join(u.dir, "pipeline.yaml"), `pipeline: ${CHAIN}\n`);
+      const { keyless, person } = await u.told();
+      expect([keyless, person].map((stages) => stages.find(({ stageId }) => stageId === "media")!.stateReason ?? null)).toEqual([expect.stringMatching(/was rejected: no/), null]);
+    },
     "a stage that failed once": (u) => u.failed("spec"),
     "a stage that failed as often as it may": async (u) => { await u.done("spec"); for (let i = 0; i < 3; i += 1) await u.failed("spec"); },
     "one try more granted": async (u) => { await u.done("spec"); await u.done("spec"); for (let i = 0; i < 3; i += 1) await u.failed("spec"); expect(value(await u.svc.grantRetry(u.ref, CHAIN, "spec", { principal: "operator", afterAttempt: 7, note: "mended" })).status).toBe("retry_granted"); },
@@ -135,7 +173,7 @@ describe.each(Object.keys(UNITS) as (keyof typeof UNITS)[])("%s", (what) => {
       // What a person signed is there as it was, and shown by their key.
       for (const event of now.slice(1)) {
         expect(numbers).toContainEqual(event);
-        if ((event.data as { signature?: string }).signature) expect(verifyReceipt(event.data as object, KEY)).toBe(true);
+        if ((event.data as { signature?: string }).signature) expect([KEY, OTHER_KEY].some((key) => verifyReceipt(event.data as object, key))).toBe(true);
       }
       expect(readFileSync(join(u.dir, aside.file)).length).toBe(aside.bytes);
       expect(statSync(u.journal).size).toBeLessThan(MiB);
@@ -184,25 +222,99 @@ describe.each(Object.keys(UNITS) as (keyof typeof UNITS)[])("%s", (what) => {
     expect(await course(true)).toEqual(left);
   }, 60_000);
 
-  it("merged with another copy of the one set aside, it is said as that to whoever asks, and nothing of it goes on", async () => {
-    const u = unit(what, pipeline({ media: "none" }));
-    for (let i = 0; i < 3; i += 1) await u.done("spec");
-    await u.review("spec", "rejected");
-    u.fill();
-    const old = readFileSync(u.journal, "utf-8");
-    await u.aside();
-    const own = readFileSync(u.journal, "utf-8");
-    for (const [first, then] of [[old, own], [own, old]] as const) {
-      writeFileSync(u.journal, `${first}${then}`);
-      const merged = { ok: false, error: { code: "JOURNAL_MERGED", message: expect.stringMatching(/two copies of the channel were merged.*A person mends the journal: the one that was set aside is journal\/events-/) } };
-      for (const principal of ["agent", "operator"] as const) {
-        expect(await u.svc.status(u.ref, CHAIN, { principal })).toEqual(merged);
-        for (const of of ["spec", "media"]) expect(await u.svc.claim(u.ref, CHAIN, { stage: of, rerun: true, principal })).toEqual(merged);
-        expect(await u.svc.review(u.ref, CHAIN, "spec", { decision: "approved", principal })).toEqual(merged);
-        expect(await u.svc.select(u.ref, CHAIN, "spec", { attemptNumber: 3, principal })).toEqual(merged);
+  /** What two copies of the unit do, each on its own, once one of them has set its journal aside: by `seed`, or as it is said. */
+  const COPIES: Record<string, { ours: (u: Unit) => Promise<unknown>; theirs: (u: Unit) => Promise<unknown>; isBoth?: boolean }> = {
+    "neither doing more": { ours: async () => {}, theirs: async () => {} },
+    "one having gone on with the old journal": { ours: async () => {}, theirs: async (u) => { await u.done("spec"); await u.review("spec", "approved"); await u.done("media"); } },
+    "a person having sent it back in the new one": { ours: async (u) => { await u.review("spec", "rejected"); }, theirs: async (u) => { await u.done("media"); } },
+    "both having done the stage again": { ours: async (u) => { await u.done("spec"); await u.review("spec", "rejected"); }, theirs: async (u) => { await u.done("spec"); await u.review("spec", "approved"); } },
+    "both being at work on it": { ours: (u) => u.claim("spec"), theirs: (u) => u.claim("spec") },
+  };
+  const walked = (seed: number) => {
+    let state = seed * 7_919;
+    const pick = <T>(some: readonly T[]): T => { state = (state * 1103515245 + 12345) % 2 ** 31; return some[(state >> 8) % some.length]!; };
+    return async (u: Unit) => {
+      for (let step = 0; step < 8; step += 1) {
+        u.later(pick([0, 1_000, 60_000]));
+        const of = pick(["spec", "spec", "media"]), principal = pick(["agent", "operator"] as const);
+        await pick([
+          async () => {
+            const claimed = await u.svc.claim(u.ref, CHAIN, { stage: of, rerun: true, principal });
+            if (!claimed.ok || !claimed.value.leaseId) return;
+            u.put(`${u.dir.slice(u.root.length + 1)}/artifacts/${of}.md`, `${of} ${seed} ${step}`);
+            await u.svc.complete(u.ref, CHAIN, of, { leaseId: claimed.value.leaseId, principal, ...pick([{ outputs: [`artifacts/${of}.md`] }, { outputs: [`artifacts/${of}.md`] }, { failed: true, error: "it broke" }]) });
+          },
+          () => u.svc.review(u.ref, CHAIN, of, { decision: pick(["approved", "rejected"] as const), principal }),
+          () => u.svc.select(u.ref, CHAIN, of, { attemptNumber: pick([1, 2, 3, 4]), principal }),
+        ])();
       }
-      expect(isUnderWay(u.dir)).toBe(true);
+    };
+  };
+  for (const seed of [1, 2, 3, 4, 5, 6]) COPIES[`${seed % 2 ? "both set aside, " : ""}each on a walk of its own (${seed})`] = { ours: walked(seed), theirs: walked(seed + 100), isBoth: seed % 2 === 1 };
+
+  // 31 MiB of a journal are written, and read, some thirty times here.
+  it.each(Object.entries(COPIES))("two copies merged by git, %s: what is told is what one journal with both their lines would say, and never more; where it is not told, a person sets it aside, and the unit goes on", async (_copies, { ours, theirs, isBoth }) => {
+    const u = unit(what), line = (text: string) => text.split("\n").filter((one) => one !== "");
+    for (let i = 0; i < 2; i += 1) { await u.done("spec", `first ${i}`); await u.review("spec", i === 0 ? "rejected" : "approved"); }
+    u.fill();
+    const base = readFileSync(u.journal, "utf-8"), files = join(u.root, "merged");
+    mkdirSync(files);
+    const before = isBoth ? 1 + (await u.aside()).carried.lines : line(base).length;
+    await theirs(u);
+    const other = readFileSync(u.journal, "utf-8");
+    writeFileSync(u.journal, base);
+    const { aside, carried: { lines } } = await u.aside();
+    await ours(u);
+    const own = readFileSync(u.journal, "utf-8");
+    const added = { ours: line(own).slice(1 + lines), theirs: line(other).slice(before) };
+    for (const [first, second] of [["ours", "theirs"], ["theirs", "ours"]] as const) {
+      const texts = { ours: own, theirs: other };
+      for (const [name, text] of [["a", texts[first]], ["base", base], ["b", texts[second]]] as const) writeFileSync(join(files, name), text);
+      const merged = execFileSync("git", ["merge-file", "-p", "--union", "a", "base", "b"], { cwd: files, maxBuffer: 2 ** 28, encoding: "utf-8" });
+      // As it would be had nobody set one aside: the old journal, and what each added.
+      writeFileSync(u.journal, `${base}${[...added[first], ...added[second]].map((one) => `${one}\n`).join("")}`);
+      const would = await u.svc.status(u.ref, CHAIN), wanted = would.ok ? await u.told() : null;
+      for (const isKept of [true, false]) {
+        writeFileSync(u.journal, merged);
+        const kept = join(u.dir, aside.file), text = readFileSync(kept);
+        if (!isKept) rmSync(kept);
+        const now = await u.svc.status(u.ref, CHAIN);
+        let again: string[] = [];
+        if (!now.ok) {
+          expect(now.error, JSON.stringify(now.error)).toMatchObject({ code: "JOURNAL_MERGED", message: expect.stringMatching(/`vpr journal <unit> aside`/) });
+          for (const principal of ["agent", "operator"] as const) expect(await u.svc.claim(u.ref, CHAIN, { stage: "spec", rerun: true, principal })).toEqual(now);
+          const done = await setJournalAside(u.root, u.dir, u.ref, { people: peopleOf(u.root, u.ref.channel, { key: KEY }) });
+          expect(done.merged).toBe(true);
+          again = done.carried.stages.filter((one) => one.again).map(({ stageId }) => stageId);
+        }
+        const after = await u.told();
+        if (again.length > 0) {
+          for (const { stageId, status } of after.agent.filter((one) => again.includes(one.stageId))) expect([stageId, status]).toEqual([stageId, "pending"]);
+          expect(after.takes.filter((one) => again.includes(one.stageId)).every(({ selected }) => selected === null)).toBe(true);
+        } else {
+          // One that would not have been told at all says nothing to be held against.
+          if (wanted) expect(after).toEqual(wanted);
+        }
+        // And it goes on: the next claim is taken, and numbered past all there were.
+        const highest = Math.max(...[...line(base), ...added.ours, ...added.theirs].map((one) => JSON.parse(one) as { type: string; data: { stageId?: string; attemptNumber?: number } }).filter(({ type, data }) => type === "stage-leased" && data.stageId === "spec").map(({ data }) => data.attemptNumber!));
+        u.later(3 * 60 * 60_000);
+        const claimed = value(await u.svc.claim(u.ref, CHAIN, { stage: "spec", rerun: true, principal: "operator" }));
+        if (claimed.status !== "claimed") expect(claimed.reasonCode, claimed.reason).toBe("retry-limit");
+        else expect(claimed.attemptNumber).toBe(highest + 1);
+        u.later(-3 * 60 * 60_000);
+        rmSync(join(u.dir, ".locks"), { recursive: true, force: true }); // of a claim that the journal put back does not have
+        writeFileSync(kept, text);
+      }
     }
+  }, 60_000);
+
+  it("a take that is in a journal set aside alone is not chosen, and that is what is said of it", async () => {
+    const u = unit(what, pipeline({ spec: "none" }));
+    for (let i = 0; i < 3; i += 1) await u.done("spec");
+    const { aside } = await u.aside();
+    const choose = async (attemptNumber: number) => value(await u.svc.select(u.ref, CHAIN, "spec", { attemptNumber, principal: "operator" }));
+    expect(await choose(1)).toMatchObject({ status: "blocked", reason: expect.stringContaining(`attempt 1 of "spec" is in a journal that was set aside (${aside.file}), and can be chosen no more: what it made is under attempts/spec/1/`) });
+    expect((await choose(9)).reason).toMatch(/has no candidate from attempt 9: it never completed/);
   });
 
   it("is under way for as long as it is there, whatever was carried", async () => {
@@ -219,6 +331,7 @@ describe.each(Object.keys(UNITS) as (keyof typeof UNITS)[])("%s", (what) => {
     let state = seed * 7919;
     const pick = <T>(some: readonly T[]): T => { state = (state * 1103515245 + 12345) % 2 ** 31; return some[state % some.length]!; };
     const u = unit(what, pipeline({ spec: pick(["human", "skill", "none"]), media: pick(["human", "skill", "none"]) }));
+    const other = u.withKey(OTHER_KEY); // the key there was before, or the one there is now
     const any = (of: string) => u.svc.claim(u.ref, CHAIN, { stage: of, rerun: true, principal: "operator" }).then((answer) => (answer.ok ? answer.value.leaseId : undefined));
     for (let step = 0; step < 40; step += 1) {
       const of = pick(["spec", "spec", "media", "cut"]), principal = pick(["agent", "operator"] as const);
@@ -231,9 +344,9 @@ describe.each(Object.keys(UNITS) as (keyof typeof UNITS)[])("%s", (what) => {
           const end = pick([{ outputs: [`artifacts/${of}.md`] }, { outputs: [`artifacts/${of}.md`] }, { failed: true, error: "no" }, { released: true }, null]);
           if (end) await u.svc.complete(u.ref, CHAIN, of, { leaseId, principal: "operator", ...end });
         },
-        () => u.svc.review(u.ref, CHAIN, of, { decision: pick(["approved", "rejected", "requested"] as const), principal }),
-        () => u.svc.review(u.ref, CHAIN, of, { decision: pick(["approved", "rejected"] as const), principal: "operator" }),
-        () => u.svc.select(u.ref, CHAIN, of, { attemptNumber: pick([1, 2, 3]), principal }),
+        () => pick([u.svc, u.svc, other]).review(u.ref, CHAIN, of, { decision: pick(["approved", "rejected", "requested"] as const), principal }),
+        () => pick([u.svc, u.svc, other]).review(u.ref, CHAIN, of, { decision: pick(["approved", "rejected"] as const), principal: "operator" }),
+        () => pick([u.svc, u.svc, other]).select(u.ref, CHAIN, of, { attemptNumber: pick([1, 2, 3]), principal }),
         () => u.svc.grantRetry(u.ref, CHAIN, of, { principal: "operator", afterAttempt: pick([1, 2, 3, 4, 5]), note: "again" }),
       ])();
     }

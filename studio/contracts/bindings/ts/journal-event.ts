@@ -155,6 +155,11 @@ export interface JournalSetAsideData {
     lines: number;
     ids: string;
   };
+  /** The lines that a stage is told by and that are in the journals set aside alone, by the last 12 characters of their events' ids, one after another: one of them that comes back, of another copy of the channel merged, is told by it. `whole` false where they were too many to be named, and none is. */
+  left: {
+    ids: string;
+    whole: boolean;
+  };
   /** Of each stage, by its id, what is in the journals set aside alone: how many `attempts`, how many of them were `tries` (not given back), how many left a take (`takes`), and the `highest` number any attempt had, which the next is numbered past. */
   stages: Record<string, {
     attempts: number;

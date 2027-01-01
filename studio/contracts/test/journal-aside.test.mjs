@@ -2,7 +2,7 @@
 // take stands and what was decided are the same after it as before (ADR-0142).
 
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import { readBudget, releaseSpend, reserveSpend, resolveBudgetEnvelope, settleSpend } from "../src/budget.mjs";
 import { NotSetAside, journalsAside, setJournalAside, whyMerged } from "../src/journal-aside.mjs";
+import { deriveExecutionState, nextAttempt } from "../src/execution-state.mjs";
 import { buildJournalEvent, parseJournal } from "../src/journal.mjs";
 import { episodePath } from "../src/layout.mjs";
 import { keptPointers } from "../src/kept-pointers.mjs";
@@ -194,7 +195,7 @@ test("a dry run says what would be and changes nothing; the answer says the take
   const would = await aside(root, REF, { dryRun: true });
   assert.ok(readFileSync(journal(dir)).equals(was));
   assert.deepEqual(readdirSync(path.join(dir, "journal")), ["events.jsonl"]);
-  assert.deepEqual([would.dryRun, would.inGit, would.carried.stages], [true, false, [{ stageId: "plan", attempts: 1, claimOpen: false, takesLeft: [1, 2] }]]);
+  assert.deepEqual([would.dryRun, would.inGit, would.carried.stages], [true, false, [{ stageId: "plan", status: "completed", take: 3, decision: null, attempts: 1, claimOpen: false, takesLeft: [1, 2] }]]);
   mkdirSync(path.join(root, "lessons/.git"));
   const did = await aside(root, REF);
   assert.deepEqual([did.dryRun, did.inGit, did.carried], [false, true, would.carried]);
@@ -223,46 +224,128 @@ test("a second time adds to what the first left, and names every journal kept; o
 
 // ── Two copies merged ───────────────────────────────────────────────────────
 
-test("a journal merged with another copy of the one set aside is told as that, by any order of its lines, and what was spent reads no lower", async (t) => {
+const claimOf = (n, type, data = {}) => buildJournalEvent({ type, actor: "runtime", episode: REF, data: { stageId: "plan", leaseId: `l${n}`, attemptNumber: n, ...data } });
+const doneOf = (n) => [claimOf(n, "stage-leased", { ttlMs: 1, expiresAt: "2099-01-01T00:00:00.000Z", holder: "h" }), claimOf(n, "stage-started"), claimOf(n, "stage-completed", { outputs: ["a.md"], digests: [{ path: "a.md", sha256: String(n).repeat(64).slice(0, 64) }] })];
+/** As git merges a journal, `merge=union` being what a channel says of one (channel-repo.ts). */
+const unionOf = (root, base, ours, theirs) => {
+  const files = Object.entries({ ours, base, theirs }).map(([name, text]) => { const file = path.join(root, `${name}.jsonl`); writeFileSync(file, text); return file; });
+  return execFileSync("git", ["merge-file", "-p", "--union", ...files], { maxBuffer: 256 * MiB, encoding: "utf-8" });
+};
+
+for (const [what, { before, last, ours = () => [], theirs = () => [] }] of Object.entries({
+  "where nothing else was done": { before: () => [1, 2, 3].flatMap(doneOf) },
+  "the last line set aside being one that was left behind": { before: () => [1, 2].flatMap(doneOf), last: () => [claimOf(3, "stage-leased", { ttlMs: 1, expiresAt: "2099-01-01T00:00:00.000Z", holder: "h" }), claimOf(3, "stage-released")] },
+  "both having gone on with the stage": { before: () => [1, 2].flatMap(doneOf), ours: () => doneOf(3), theirs: () => doneOf(4) },
+  "with nothing in force": { before: () => [] },
+})) {
+  for (const first of ["ours", "theirs"]) test(`two copies merged by git, ${what}, ${first} first: each payment is counted once, and if it is told as merged a person makes one journal of it`, async (t) => {
+    const root = library(t), dir = dirOf(root, REF);
+    put(dir, ...before());
+    if (before().length > 0) await spent(dir);
+    fill(dir, REF);
+    put(dir, ...(last?.() ?? []));
+    const base = readFileSync(journal(dir), "utf-8");
+    // On the other copy, where nothing was set aside, somebody goes on, and pays.
+    await spent(dir);
+    put(dir, ...theirs());
+    const other = readFileSync(journal(dir), "utf-8");
+    writeFileSync(journal(dir), base);
+    const { aside: { file } } = await aside(root, REF);
+    await spent(dir);
+    put(dir, ...ours());
+    const own = readFileSync(journal(dir), "utf-8");
+    writeFileSync(journal(dir), first === "ours" ? unionOf(root, base, own, other) : unionOf(root, base, other, own));
+    const paid = { ...(await readBudget(dir, { root })).counts };
+    assert.equal(paid.open, before().length > 0 ? 3 : 2);
+    const why = whyMerged(eventsOf(dir));
+    if (why !== null) {
+      assert.match(why, /two copies of the channel were merged\..*`vpr journal <unit> aside`.*--dry-run/);
+      rmSync(path.join(dir, file)); // whether the kept one is there or not
+      const would = await aside(root, REF, { dryRun: true }), did = await aside(root, REF);
+      assert.deepEqual([would.merged, would.money.open, would.carried], [true, paid.open, did.carried]);
+      assert.deepEqual(eventsOf(dir)[0].data.kept.map((one) => one.file), [file, did.aside.file]);
+    }
+    assert.equal(whyMerged(eventsOf(dir)), null);
+    assert.deepEqual({ ...(await readBudget(dir, { root })).counts }, paid);
+    const state = deriveExecutionState(eventsOf(dir), ["plan"], new Date()).get("plan");
+    // The older attempts are not back, and the next number is past them all.
+    assert.equal(nextAttempt(state), ours().length > 0 ? 5 : before().length > 3 || last ? 3 + Number(before().length > 6 || Boolean(last)) : 1);
+  });
+}
+
+test("a journal that took the place of one is told as merged by its own lines, whatever is beside it, and one that is its own is not", async (t) => {
   const root = library(t), dir = dirOf(root, REF);
-  const attempt = (n, type, data = {}) => buildJournalEvent({ type, actor: "runtime", episode: REF, data: { stageId: "plan", leaseId: `l${n}`, attemptNumber: n, ...data } });
-  for (const n of [1, 2]) put(dir, attempt(n, "stage-leased", { ttlMs: 1, expiresAt: "2099-01-01T00:00:00.000Z", holder: "h" }), attempt(n, "stage-completed", { outputs: [] }));
+  put(dir, ...[1, 2].flatMap(doneOf));
   await spent(dir);
   fill(dir, REF);
-  put(dir, attempt(3, "stage-leased", { ttlMs: 1, expiresAt: "2099-01-01T00:00:00.000Z", holder: "h" }), attempt(3, "stage-failed", { error: "x" }), buildJournalEvent({ type: "file-changed", actor: "human", episode: REF, data: { change: "written", path: "a", kind: "file", previous: null, origin: "human" } }));
-  const old = readFileSync(journal(dir), "utf-8").trimEnd().split("\n");
-  // On the other copy, where nothing was set aside yet, somebody goes on.
+  put(dir, claimOf(3, "stage-leased", { ttlMs: 1, expiresAt: "2099-01-01T00:00:00.000Z", holder: "h" }), claimOf(3, "stage-failed", { error: "x" }));
+  const old = eventsOf(dir);
+  await aside(root, REF);
+  const [first] = eventsOf(dir), late = (event, n) => ({ ...event, id: `evt_0${String(n).padStart(25, "0")}` });
   await spent(dir);
-  const theirs = readFileSync(journal(dir), "utf-8").trimEnd().split("\n").slice(old.length);
-  writeFileSync(journal(dir), `${old.join("\n")}\n`);
-  const { aside: { file } } = await aside(root, REF);
-  await spent(dir);
-  const now = readFileSync(journal(dir), "utf-8").trimEnd().split("\n"), kept = path.join(dir, file);
-  const read = async (lines) => {
-    writeFileSync(journal(dir), `${lines.join("\n")}\n`);
-    return { why: await whyMerged(dir, eventsOf(dir)), open: (await readBudget(dir, { root })).counts.open };
-  };
-  assert.deepEqual(await read(now), { why: null, open: 2 });
-  // Only what the other copy added, at the end: each line is in force, and is counted.
-  assert.deepEqual(await read([...now, ...theirs]), { why: null, open: 3 });
-  const tail = old.slice(-3);
+  const now = eventsOf(dir);
+  assert.equal(whyMerged(now), null);
+  // A clock that is behind, or was put back: its lines are older than the first, and are this journal's.
+  assert.equal(whyMerged([...now, ...doneOf(4).map(late)]), null);
+  assert.equal(whyMerged([...now, late(buildJournalEvent({ type: "approval-rejected", actor: "human", episode: REF, data: { stageId: "plan", decision: "rejected" } }), 9)]), null);
+  // What was paid on another copy before, put at the end as it is.
+  assert.equal(whyMerged([...now, late(old.find(({ type }) => type === "spend-reserved"), 7)]), null);
   for (const [what, lines] of Object.entries({
-    "the last lines set aside, and theirs, after ours": [...now, ...tail, ...theirs],
-    "before ours": [...tail, ...theirs, ...now], "amid what was carried": [...now.slice(0, 2), ...tail, ...theirs, ...now.slice(2)],
-    "the whole journal after the new one": [...now, ...old, ...theirs], "the whole journal before it": [...old, ...theirs, ...now],
-    "two that were both set aside": [...now, now[0].replace(/"id":"evt_./, '"id":"evt_7')],
-  })) {
-    const { why, open } = await read(lines);
-    assert.match(why ?? "", /^This journal took the place of one that was set aside, and has lines beside it that are not its own: two copies of the channel were merged\..*A person mends the journal: the one that was set aside is journal\/events-/, what);
-    assert.ok(open >= 2 + (lines.includes(theirs[0]) ? 1 : 0), what);
-    assert.equal(why.includes(root), false);
-    await assert.rejects(aside(root, REF, { dryRun: true }));
-  }
-  // With the kept one not there, older lines may be its own: it is not taken that they are not.
-  const late = [...now, tail[2]];
-  assert.match((await read(late)).why, /Some are of the journal that was set aside/);
-  rmSync(kept);
-  assert.match((await read([...now, old.at(-5)])).why, /the journal that would tell which cannot be read/);
+    "a stage's line that was left behind": [...now, old[0]], "one that was carried, twice": [...now, now[1]], "one of its own, twice": [...now, now.at(-1)],
+    "lines before the first": [old[0], ...now], "a line amid what was carried": [now[0], now[1], ...doneOf(4), ...now.slice(2)], "two first lines": [...now, { ...first, id: "evt_7ZZZZZZZZZZZZZZZZZZZZZZZZZ" }],
+    "a claim that nothing opened": [...now, doneOf(5)[2]],
+  })) assert.match(whyMerged(lines) ?? "", /^This journal took the place of one/, what);
+  // So many were left behind that none is named: what an older line says tells it.
+  const many = now.map((event) => (event === now[0] ? { ...event, data: { ...event.data, left: { ids: "", whole: false } } } : event));
+  assert.equal(whyMerged([...many, ...doneOf(4).map(late)]), null);
+  assert.notEqual(whyMerged([...many, old[0]]), null);
+});
+
+test("a stage that two copies were at work on at once begins again: nothing of it is accepted, what was sent back stays so, and every line is in the journal that is kept", async (t) => {
+  const root = library(t), dir = dirOf(root, REF), no = buildJournalEvent({ type: "approval-rejected", actor: "human", episode: REF, data: { stageId: "plan", decision: "rejected", origin: "human", note: "no" } });
+  put(dir, ...[1, 2].flatMap(doneOf), no, buildJournalEvent({ type: "approval-granted", actor: "pi", episode: REF, data: { stageId: "plan", decision: "approved", origin: "agent" } }));
+  fill(dir, REF);
+  await aside(root, REF);
+  put(dir, ...doneOf(3).slice(0, 2), ...doneOf(4), doneOf(3)[2]);
+  assert.match(whyMerged(eventsOf(dir), new Date()) ?? "", /two copies/);
+  const was = readFileSync(journal(dir));
+  const { aside: { file }, carried: { stages } } = await aside(root, REF);
+  assert.deepEqual(stages, [{ stageId: "plan", status: "pending", take: null, decision: "rejected", again: true, attempts: 0, claimOpen: false, takesLeft: [2, 3, 4] }]);
+  assert.equal(whyMerged(eventsOf(dir)), null);
+  assert.deepEqual(eventsOf(dir).slice(1), [no]);
+  assert.ok(readFileSync(path.join(dir, file)).equals(was));
+  assert.equal(nextAttempt(deriveExecutionState(eventsOf(dir), ["plan"], new Date()).get("plan")), 5);
+});
+
+test("two people who set one journal aside at once: it is done once, and the other is told that there is room", async (t) => {
+  const root = library(t), dir = dirOf(root, REF);
+  await spent(dir);
+  fill(dir, REF);
+  const both = await Promise.allSettled([aside(root, REF), aside(root, REF)]);
+  assert.deepEqual(both.map(({ status, reason }) => reason?.code ?? status).sort(), ["JOURNAL_HAS_ROOM", "fulfilled"]);
+  assert.equal(eventsOf(dir)[0].data.kept.length, 1);
+});
+
+test("a run that has no end yet goes whole into the new journal, and ends there; one that is over does not", async (t) => {
+  const root = library(t), dir = dirOf(root, REF);
+  const line = (run, type, data) => ({ ...buildJournalEvent({ type, actor: "pi", episode: REF, data: { tool: "pva_edit_audio", origin: "agent", correlationId: run, params: {}, ...data } }), correlationId: run });
+  const open = [line("run_open", "tool-run-started", {}), line("run_open", "file-changed", { change: "written", path: "a.md", kind: "file", previous: null })];
+  const over = [line("run_over", "tool-run-started", {}), line("run_over", "file-changed", { change: "written", path: "b.md", kind: "file", previous: null }), line("run_over", "tool-run", { outcome: "completed" })];
+  put(dir, open[0], ...over, open[1]);
+  fill(dir, REF);
+  assert.equal((await aside(root, REF)).carried.runs, 1);
+  assert.deepEqual(eventsOf(dir).slice(1), open);
+  put(dir, line("run_open", "tool-run", { outcome: "completed" }));
+  fill(dir, REF);
+  assert.equal((await aside(root, REF)).carried.runs, 0);
+  assert.deepEqual(eventsOf(dir).slice(1), []);
+});
+
+test("a unit that is deleted as its journal is set aside is said to be gone", async (t) => {
+  const root = library(t), dir = dirOf(root, REF);
+  fill(dir, REF);
+  const people = peopleOf(root, REF.channel, { key: KEY });
+  await assert.rejects(setJournalAside(root, dir, REF, { people, now: () => { rmSync(dir, { recursive: true, force: true }); return new Date(); } }), { code: "UNIT_NOT_FOUND" });
 });
 
 test("the copies of older takes that may be freed are as few after as before: the kept journal still names them, until a person takes it away", async (t) => {

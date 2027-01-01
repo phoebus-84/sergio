@@ -74,6 +74,8 @@ export interface JournalAsideRequest {
 export interface JournalSetAside {
   unit: UnitKey;
   dryRun: boolean;
+  /** Whether the journal was that of two copies of the channel, merged: the new one is one journal again, and `money` says what was spent. */
+  merged: boolean;
   /** The old one, kept; of a dry run, what it would be called. */
   aside: KeptJournal;
   carried: {
@@ -83,16 +85,31 @@ export interface JournalSetAside {
     spentBytes: number;
     /** Runs of a tool that began and have no end in the journal: carried whole. */
     runs: number;
-    stages: {
+    stages: ({
     stageId: string;
+    /** How its last attempt stands. */
+    status: "pending" | "running" | "completed" | "failed";
+    /** The take it stands on, by its attempt's number. */
+    take: number | null;
+    /** What the review that governs it says. */
+    decision: "requested" | "approved" | "rejected" | null;
+    /** Its lines told no one story, as two copies at work on it at once leave them: it begins again, with nothing accepted, and what was sent back stays sent back. */
+    again?: true;
     /** How many of its attempts were carried. */
     attempts: number;
     /** Whether one of them is at work still: it ends in the new journal. */
     claimOpen: boolean;
     /** The takes, by their attempts' numbers, that cannot be chosen once it is done: their files stay under `attempts/`. Choose first the one that is wanted. */
     takesLeft: number[];
-  }[];
+  })[];
   };
+  /** With `merged`: what the journal says was spent and put aside, every copy's counted once: the same before and after. Null where it cannot be read. */
+  money?: {
+    currency: string;
+    spentMicros: number;
+    reservedMicros: number;
+    open: number;
+  } | null;
   /** Whether the unit is in a folder of git. Another copy of the channel that goes on with the old journal and is then merged leaves one that nobody reads until a person mends it: take in what the others did before, and send this at once after. */
   inGit: boolean;
   /** How long the new one is, and the length at which work stops. Absent of a dry run. */
@@ -247,7 +264,7 @@ export interface FilmJournal {
   unfinished: UnitUnfinished[];
 }
 
-export type JournalErrorCode = "BAD_REQUEST" | "UNIT_NOT_FOUND" | "JOURNAL_UNREADABLE" | "OPERATOR_REQUIRED" | "JOURNAL_HAS_ROOM" | "JOURNAL_TOO_LONG" | "JOURNAL_TOO_MUCH_TO_CARRY" | "JOURNAL_NOT_A_FILE" | "JOURNAL_LINE_UNREADABLE" | "JOURNAL_MERGED" | "TURN_UNDER_WAY" | "FILE_BUSY";
+export type JournalErrorCode = "BAD_REQUEST" | "UNIT_NOT_FOUND" | "JOURNAL_UNREADABLE" | "OPERATOR_REQUIRED" | "JOURNAL_HAS_ROOM" | "JOURNAL_TOO_LONG" | "JOURNAL_TOO_MUCH_TO_CARRY" | "JOURNAL_NOT_A_FILE" | "JOURNAL_LINE_UNREADABLE" | "JOURNAL_CARRIED_DIFFERS" | "TURN_UNDER_WAY" | "FILE_BUSY";
 
 export type JournalRefusal = GatewayError & {
   error?: JournalErrorCode;

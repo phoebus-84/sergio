@@ -4,8 +4,9 @@
 // its own versions as before (ADR-0142).
 
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { reserveSpend } from "@studio/contracts/src/budget.mjs";
 import { validateGenerations } from "@studio/contracts/src/generations.mjs";
@@ -42,7 +43,7 @@ afterAll(() => gateway.close());
 
 const unit = (what: Unit) => {
   const level = LEVELS[what]!, file = gateway.at(level.at, AT);
-  const ask = async (who: Who, method: string, url: string, body?: object) => gateway.answered(`${method} ${url}`, gateway.ask(who, { method, url: url.startsWith("/") ? url : `${level.unit}/${url}`, ...(body ? { body } : {}) }, 30_000));
+  const ask = async (who: Who, method: string, url: string, body?: object) => gateway.answered(`${method} ${url}`, gateway.ask(who, { method, url: url.startsWith("/") ? url : `${level.unit}/${url}`, ...(body ? { body } : {}) }, ...(url.endsWith("/aside") ? [30_000] : [])));
   const fill = (to = 31 * MiB): void => {
     for (let left = to - statSync(file).size; left > 0; left = to - statSync(file).size) {
       appendFileSync(file, Array.from({ length: Math.ceil(Math.min(MiB, left) / 4_400) }, () => `${JSON.stringify(buildJournalEvent({ type: "file-changed", actor: "human", episode: UNITS[what], data: { change: "written", path: "x".repeat(4_000), kind: "file", previous: null, origin: "human" } }))}\n`).join(""));
@@ -307,22 +308,85 @@ it.each(["an episode", "a shot"] as Unit[])("%s: a step of its cut is taken back
   expect(await u.ask("person", "POST", "generations/undo", { step })).toMatchObject({ status: 404, body: { error: "STEP_NOT_FOUND", message: expect.stringMatching(/set aside.*Nothing was changed/) } });
 });
 
-it("a unit under git is said to be, and one whose journals were merged waits for a person, who is told which file it was", LONG, async () => {
-  const u = unit("an episode");
+/** As git merges a journal: each side's lines. */
+const unionOf = (base: Buffer, ours: Buffer, theirs: Buffer): Buffer => {
+  const at = mkdtempSync(join(gateway.box, "merge-"));
+  for (const [name, bytes] of Object.entries({ ours, base, theirs })) writeFileSync(join(at, name), bytes);
+  return execFileSync("git", ["merge-file", "-p", "--union", "ours", "base", "theirs"], { cwd: at, maxBuffer: 256 * MiB });
+};
+/** The gateway ended and started again: nothing it only remembered is left. */
+const again = async () => { gateway.end(); await gateway.start(); };
+
+it.each([["ours first, the kept journal there", false, false], ["ours first, the kept journal deleted", false, true], ["theirs first, the kept journal there", true, false], ["theirs first, the kept journal deleted", true, true]] as const)("a unit under git whose journal was set aside in two copies that were then merged waits for a person, who is told what to do, and works when it is done: %s", LONG, async (_how, isTheirsFirst, isDeleted) => {
+  const u = unit("an episode"), dir = gateway.at(u.at);
+  const pay = () => reserveSpend(dir, { root: gateway.at(), episode: u.ref, capability: "image.generate", provider: "one", estimate: { currency: "USD", micros: 10 } });
+  const spent = async () => (await u.ask("person", "GET", "budget")).body;
   mkdirSync(gateway.at("lessons/.git"));
   await u.done("plan");
+  await u.decide("plan", "reject");
+  await pay();
   u.fill();
-  const old = readFileSync(u.file);
+  const base = readFileSync(u.file);
+  const { body: first } = await u.ask("person", "POST", "journal/aside", {});
+  await pay();
+  const other = readFileSync(u.file);
+  writeFileSync(u.file, base);
   const { body } = await u.ask("person", "POST", "journal/aside", {});
-  expect(body.inGit).toBe(true);
-  const made = `${u.file}.made`;
-  writeFileSync(made, Buffer.concat([old, readFileSync(u.file)]));
-  renameSync(made, u.file);
+  expect([body.inGit, body.merged]).toEqual([true, false]);
+  await pay();
+  const own = readFileSync(u.file);
+  writeFileSync(`${u.file}.made`, isTheirsFirst ? unionOf(base, other, own) : unionOf(base, own, other));
+  renameSync(`${u.file}.made`, u.file);
+  if (isDeleted) for (const { aside } of [first, body]) rmSync(gateway.at(u.at, aside.file));
+  await again();
+  const before = await spent();
   for (const who of ["agent", "person"] as const) {
-    const merged = await u.ask(who, "GET", "status");
-    expect(JSON.stringify(merged.body)).toMatch(/JOURNAL_MERGED/);
-    expect(JSON.stringify(merged.body)).toContain(body.aside.file);
+    const { body: said } = await u.ask(who, "GET", "status");
+    expect(said).toMatchObject({ ok: false, error: { code: "JOURNAL_MERGED", message: expect.stringMatching(/two copies of the channel were merged.*`vpr journal <unit> aside`/) } });
   }
-  expect((await u.ask("person", "POST", "journal/aside", {})).body.error).toBe("JOURNAL_MERGED");
-  expect(existsSync(gateway.at(u.at, body.aside.file))).toBe(true);
+  const { body: would } = await u.ask("person", "POST", "journal/aside", { dryRun: true });
+  expect([validateJournalAnswer("JournalSetAside", would), would.merged, would.money]).toEqual([[], true, { currency: "USD", spentMicros: 0, reservedMicros: 30, open: 3 }]);
+  expect(would.carried.stages).toMatchObject([{ stageId: "plan", status: "completed", take: 1, decision: "rejected" }]);
+  expect((await u.ask("agent", "POST", "journal/aside", {})).status).toBe(403);
+  const { status, body: did } = await u.ask("person", "POST", "journal/aside", {});
+  expect([status, did.carried]).toEqual([200, would.carried]);
+  await again();
+  expect(await spent()).toEqual(before);
+  expect((await u.stages("agent")).find(({ stageId }) => stageId === "plan")!.state).toBe("awaiting_review");
+  await u.done("plan");
+  await u.decide("plan", "approve");
+  await u.done("media");
+});
+
+it("a unit that is one journal's is never held for a merge: after its kept journal is deleted, with lines from a clock that was behind, and with what another copy paid put at its end by hand", LONG, async () => {
+  const u = unit("a shot"), dir = gateway.at(u.at);
+  await u.done("plan");
+  u.fill();
+  const length = statSync(u.file).size;
+  await reserveSpend(dir, { root: gateway.at(), episode: u.ref, capability: "image.generate", provider: "one", estimate: { currency: "USD", micros: 10 } });
+  const theirs = readFileSync(u.file).subarray(length);
+  writeFileSync(u.file, readFileSync(u.file).subarray(0, length));
+  const { body } = await u.ask("person", "POST", "journal/aside", {});
+  appendFileSync(u.file, theirs);
+  appendFileSync(u.file, `${JSON.stringify({ ...buildJournalEvent({ type: "approval-requested", actor: "pi", episode: u.ref, data: { stageId: "plan" } }), id: `evt_0${"1".repeat(25)}` })}\n`);
+  rmSync(gateway.at(u.at, body.aside.file));
+  for (let round = 0; round < 2; round += 1) {
+    await u.decide("plan", round === 0 ? "reject" : "approve");
+    if (round === 0) await u.done("plan");
+    await again();
+  }
+  await u.done("media");
+  expect((await u.ask("person", "POST", "journal/aside", {})).body.error).toBe("JOURNAL_HAS_ROOM");
+});
+
+it("a kept journal with a line that has no end is not read to its end, and says so", LONG, async () => {
+  const u = unit("a shot");
+  u.fill();
+  const { body } = await u.ask("person", "POST", "journal/aside", {});
+  const at = gateway.at(u.at, body.aside.file);
+  for (const [bytes, why] of [[200 * MiB, /a line of more than \d+ bytes/], [2 ** 30 + 1, /read up to 1073741824/]] as const) {
+    truncateSync(at, 0);
+    truncateSync(at, bytes);
+    expect(await u.ask("person", "GET", `journal?aside=${encodeURIComponent(body.aside.file)}`)).toMatchObject({ status: 500, body: { error: "JOURNAL_UNREADABLE", message: expect.stringMatching(why) } });
+  }
 });

@@ -82,11 +82,12 @@
     "JournalSetAside": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["unit", "dryRun", "aside", "carried", "inGit"],
+      "required": ["unit", "dryRun", "merged", "aside", "carried", "inGit"],
       "description": "What was done of a unit's full journal, or would be: where the old one is kept, and what the new one began with. The operator's only. Refused 409, with nothing changed, as `JournalErrorCode` says.",
       "properties": {
         "unit": { "$ref": "agent-session.schema.json#/$defs/UnitKey" },
         "dryRun": { "type": "boolean" },
+        "merged": { "type": "boolean", "description": "Whether the journal was that of two copies of the channel, merged: the new one is one journal again, and `money` says what was spent." },
         "aside": { "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/KeptJournal", "description": "The old one, kept; of a dry run, what it would be called." },
         "carried": {
           "type": "object",
@@ -102,9 +103,13 @@
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["stageId", "attempts", "claimOpen", "takesLeft"],
+                "required": ["stageId", "status", "take", "decision", "attempts", "claimOpen", "takesLeft"],
                 "properties": {
                   "stageId": { "type": "string", "minLength": 1 },
+                  "status": { "enum": ["pending", "running", "completed", "failed"], "description": "How its last attempt stands." },
+                  "take": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }], "description": "The take it stands on, by its attempt's number." },
+                  "decision": { "enum": ["requested", "approved", "rejected", null], "description": "What the review that governs it says." },
+                  "again": { "const": true, "description": "Its lines told no one story, as two copies at work on it at once leave them: it begins again, with nothing accepted, and what was sent back stays sent back." },
                   "attempts": { "type": "integer", "minimum": 0, "description": "How many of its attempts were carried." },
                   "claimOpen": { "type": "boolean", "description": "Whether one of them is at work still: it ends in the new journal." },
                   "takesLeft": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "description": "The takes, by their attempts' numbers, that cannot be chosen once it is done: their files stay under `attempts/`. Choose first the one that is wanted." }
@@ -112,6 +117,13 @@
               }
             }
           }
+        },
+        "money": {
+          "oneOf": [
+            { "type": "object", "additionalProperties": false, "required": ["currency", "spentMicros", "reservedMicros", "open"], "properties": { "currency": { "type": "string", "pattern": "^[A-Z]{3}$" }, "spentMicros": { "type": "integer", "minimum": 0 }, "reservedMicros": { "type": "integer", "minimum": 0 }, "open": { "type": "integer", "minimum": 0 } } },
+            { "type": "null" }
+          ],
+          "description": "With `merged`: what the journal says was spent and put aside, every copy's counted once: the same before and after. Null where it cannot be read."
         },
         "inGit": { "type": "boolean", "description": "Whether the unit is in a folder of git. Another copy of the channel that goes on with the old journal and is then merged leaves one that nobody reads until a person mends it: take in what the others did before, and send this at once after." },
         "journal": { "type": "object", "additionalProperties": false, "required": ["bytes", "room"], "description": "How long the new one is, and the length at which work stops. Absent of a dry run.", "properties": { "bytes": { "type": "integer", "minimum": 0 }, "room": { "type": "integer", "minimum": 0 } } }
@@ -356,8 +368,8 @@
     },
     "JournalErrorCode": {
       "type": "string",
-      "enum": ["BAD_REQUEST", "UNIT_NOT_FOUND", "JOURNAL_UNREADABLE", "OPERATOR_REQUIRED", "JOURNAL_HAS_ROOM", "JOURNAL_TOO_LONG", "JOURNAL_TOO_MUCH_TO_CARRY", "JOURNAL_NOT_A_FILE", "JOURNAL_LINE_UNREADABLE", "JOURNAL_MERGED", "TURN_UNDER_WAY", "FILE_BUSY"],
-      "description": "Why a read of a journal refused: the query is not one it takes, or names an event or a journal set aside that the unit does not hold (400); the unit or the film is not in the library (404); the unit's journal cannot be read (500). Why one is not set aside, with nothing changed (409, but for the first): `OPERATOR_REQUIRED` (403), it is a person's; `JOURNAL_HAS_ROOM`, it is not long enough yet; `JOURNAL_TOO_LONG`, it is over what is read to set one aside; `JOURNAL_TOO_MUCH_TO_CARRY`, more than half a journal is still in force; `JOURNAL_NOT_A_FILE`, a link or no file is at its place; `JOURNAL_LINE_UNREADABLE`, a line of it, named, is no event; `JOURNAL_MERGED`, its lines do not say one thing; `TURN_UNDER_WAY`, the agent is at work on the unit, or in a film on a level above or below it; `FILE_BUSY`, the same may pass in a moment."
+      "enum": ["BAD_REQUEST", "UNIT_NOT_FOUND", "JOURNAL_UNREADABLE", "OPERATOR_REQUIRED", "JOURNAL_HAS_ROOM", "JOURNAL_TOO_LONG", "JOURNAL_TOO_MUCH_TO_CARRY", "JOURNAL_NOT_A_FILE", "JOURNAL_LINE_UNREADABLE", "JOURNAL_CARRIED_DIFFERS", "TURN_UNDER_WAY", "FILE_BUSY"],
+      "description": "Why a read of a journal refused: the query is not one it takes, or names an event or a journal set aside that the unit does not hold (400); the unit or the film is not in the library (404); the unit's journal cannot be read (500). Why one is not set aside, with nothing changed (409, but for the first): `OPERATOR_REQUIRED` (403), it is a person's; `JOURNAL_HAS_ROOM`, it is not long enough yet; `JOURNAL_TOO_LONG`, it is over what is read to set one aside; `JOURNAL_TOO_MUCH_TO_CARRY`, more than half a journal is still in force; `JOURNAL_NOT_A_FILE`, a link or no file is at its place; `JOURNAL_LINE_UNREADABLE`, a line of it, named, is no event; `JOURNAL_CARRIED_DIFFERS`, what would be carried says another thing of a stage than the journal does (`details.stageId`): its take is chosen again, or it is decided on again, first; `TURN_UNDER_WAY`, the agent is at work on the unit, or in a film on a level above or below it; `FILE_BUSY`, the same may pass in a moment."
     },
     "JournalRefusal": {
       "type": "object",

@@ -270,7 +270,7 @@ export interface TakesAnswer {
 }
 
 export interface ExecutionError {
-  /** `JOURNAL_MERGED`: the unit's journal took the place of one set aside, and was merged with another copy of it, so what is in force cannot be told: nothing goes on until a person mends it, and the message says where the other is (ADR-0142). `INPUT_INVALID`: a value not of the form it must have; a decision answers it 400 `VALIDATION` in the gateway's envelope instead (#215). */
+  /** `JOURNAL_MERGED`: the unit's journal took the place of one set aside, and was merged with another copy of it, so what is in force cannot be told: nothing goes on until a person sets the journal aside, whatever its length, which makes one of the two (ADR-0142). `INPUT_INVALID`: a value not of the form it must have; a decision answers it 400 `VALIDATION` in the gateway's envelope instead (#215). */
   code: "PIPELINE_UNRESOLVED" | "JOURNAL_UNREADABLE" | "JOURNAL_MERGED" | "REPLAY_INVALID" | "STAGE_UNKNOWN" | "MODE_UNSUPPORTED" | "EVIDENCE_UNREADABLE" | "INPUT_INVALID";
   message: string;
   /** What ran before a hard error stopped a rerun partway. */

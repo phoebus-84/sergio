@@ -75,6 +75,8 @@ export const DEFAULT_IDLE_MS = 60_000;
 /** How many journals' summaries are kept, by default. */
 export const DEFAULT_MAX_JOURNALS = 100_000;
 
+/** The longest line that is waited for the end of: some sixteen times what the engine writes. */
+const MOST_LINE = 16 * 1024 * 1024;
 /** How much of a file is read at a time while it is read whole. */
 const CHUNK_BYTES = 1 << 20;
 /** How much of a file is read at a time while it is read backwards for a page. */
@@ -718,6 +720,7 @@ export class JournalReader {
       if (held) last = { start: chunkStart + held.from, head: Buffer.from(chunk.subarray(held.from, Math.min(held.to, held.from + HEAD_BYTES))) };
       index.end = chunkStart + lineStart;
       carry = Buffer.from(chunk.subarray(lineStart));
+      if (carry.length > MOST_LINE) throw new JournalUnreadable(`it has a line of more than ${MOST_LINE} bytes`);
       carryStart = chunkStart + lineStart;
     }
     if (last) index.last = { start: last.start, length: last.head.length, digest: digestOf(last.head) };

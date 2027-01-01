@@ -37,7 +37,7 @@ export function registerJournalAsideRoute(app: FastifyInstance, { root, operator
       return await setJournalAside(root, dir, ref, { people: peopleOf(root, ref.channel, { key: operatorKey, warn: (message) => request.log.warn(message) }), dryRun: (body as JournalAsideRequest).dryRun === true }) satisfies JournalSetAside;
     } catch (error) {
       if (!(error instanceof NotSetAside)) throw error;
-      return refuse(reply, 409, error.code, `${error.message}.`, Object.keys(error.details).length > 0 ? error.details : undefined, { retryable: error.code === "FILE_BUSY" });
+      return refuse(reply, error.code === "UNIT_NOT_FOUND" ? 404 : 409, error.code, `${error.message}.`, Object.keys(error.details).length > 0 ? error.details : undefined, { retryable: error.code === "FILE_BUSY" });
     }
   });
 }

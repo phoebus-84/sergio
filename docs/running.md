@@ -2412,22 +2412,20 @@ force: what was spent, who is at work, the takes in use and what was decided.
   `attempts/<stage>/<attempt>/`; «Libera spazio» shows their earlier copies as
   kept, and you delete by hand those you do not want.
 - **In a channel shared by git**, take in what the others did, set the journal
-  aside, and send it at once. A copy that goes on with the old journal and
-  is merged later leaves one that no stage is read from, and the unit says so.
+  aside, and send it at once. Where two copies went on all the same and were
+  merged, the unit may say `JOURNAL_MERGED` and stop: **set its journal aside
+  again**, with the same command, whatever its length. That makes one journal of
+  the two. `--dry-run` says what will be in force: each stage's state, take and
+  decision, and what was spent, every payment once. A stage that both copies were
+  at work on at the same time may begin again, and it says so.
 - **A kept journal is yours to delete**, and nobody else's. It frees its own
   length, and lets «Libera spazio» free the copies of the older takes. What it
   alone said is then lost: the history before it, and how older assets were made.
 
-**To mend a journal by hand**, stop the gateway and every tool on the unit, and
-copy the file first.
-
-- *A line that cannot be read*: the refusal says its number. Put it right if you can
-  tell what it said, or take that one line out. Each line is one JSON object,
-  and a `spend-` line is money: take none of those out.
-- *Two journals merged*: the message names the one that was set aside. Put back
-  the journal of the copy it was set aside in (git has it: it begins with
-  `journal-set-aside`), and add at its end the `spend-` lines that are in neither it
-  nor the kept file, which the other copy paid for. What else the other copy did meanwhile is done again.
+**A line that cannot be read** is mended by hand: the refusal says its number.
+Stop the gateway and every tool on the unit, and copy the file first. Put the line
+right if you can tell what it said, or take that one line out. Each line is one JSON
+object, and a `spend-` line is money: take none of those out.
 
 **What the budget does not stop:** the ledger keeps Pi's *tools* honest. Pi's
 environment holds `FAL_KEY`, so a `curl` from its shell reaches fal with no

@@ -272,7 +272,7 @@
     "JournalSetAsideData": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["origin", "kept", "carried", "stages"],
+      "required": ["origin", "kept", "carried", "left", "stages"],
       "description": "`journal-set-aside` (ADR-0142): a person set the unit's full journal aside, and this one took its place. It is the first line of the new one, and nothing else writes it. The lines after it, as many as `carried` says, are those of the old one that are still in force, copied whole. Nothing puts it back.",
       "properties": {
         "origin": { "const": "human", "description": "Only a person sets one aside." },
@@ -283,6 +283,13 @@
           "required": ["lines", "ids"],
           "description": "How many lines were carried, and the SHA-256 of their events' ids in order, by which a journal merged with another is told.",
           "properties": { "lines": { "type": "integer", "minimum": 0 }, "ids": { "type": "string", "pattern": "^[0-9a-f]{64}$" } }
+        },
+        "left": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ids", "whole"],
+          "description": "The lines that a stage is told by and that are in the journals set aside alone, by the last 12 characters of their events' ids, one after another: one of them that comes back, of another copy of the channel merged, is told by it. `whole` false where they were too many to be named, and none is.",
+          "properties": { "ids": { "type": "string", "pattern": "^(.{12})*$", "maxLength": 60000 }, "whole": { "type": "boolean" } }
         },
         "stages": {
           "type": "object",

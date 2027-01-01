@@ -608,7 +608,7 @@ export class ExecutionService {
     try {
       const events = parseJournal(contents, { strict: true });
       // One that took the place of another and was merged with it says twice, or in no order, what is in force.
-      const merged = await whyMerged(episodeDir, events);
+      const merged = whyMerged(events, this.now());
       return merged === null ? ok(events) : err({ code: "JOURNAL_MERGED", message: merged });
     } catch (e) {
       return err({
@@ -2623,6 +2623,15 @@ export class ExecutionService {
         }
         const candidate = takes.candidates.find((c) => c.attemptNumber === input.attemptNumber);
         if (!candidate) {
+          // Its lines are in a journal that a person set aside (ADR-0142).
+          const { before } = derived.get(stageId)!;
+          const kept = events.value.find(({ type }) => type === SET_ASIDE)?.data as { kept?: { file: string }[] } | undefined;
+          if (before && before.takes > 0 && input.attemptNumber <= before.highest && !derived.get(stageId)!.attempts.some(({ number }) => number === input.attemptNumber)) {
+            return blocked(
+              `attempt ${input.attemptNumber} of "${stageId}" is in a journal that was set aside (${kept?.kept?.map(({ file }) => file).join(", ")}), and can be chosen no more: ` +
+              `what it made is under attempts/${stageId}/${input.attemptNumber}/, where its files can be taken from by hand`,
+            );
+          }
           return blocked(
             `"${stageId}" has no candidate from attempt ${input.attemptNumber}: it never completed, ` +
             `or it completed before candidates were kept`,

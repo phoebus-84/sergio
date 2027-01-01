@@ -98,6 +98,17 @@ function transition(instance, to, because) {
   instance.status = to;
 }
 
+/** How many of an instance's first attempts are known to have ended: none is opened again. */
+const ended = new WeakMap();
+/** The first attempt that has no end, or undefined. */
+function openOf(instance) {
+  const { attempts } = instance;
+  let i = ended.get(instance) ?? 0;
+  while (i < attempts.length && attempts[i].outcome !== undefined) i += 1;
+  ended.set(instance, i);
+  return attempts[i];
+}
+
 /**
  * If `instance` has an open attempt whose lease has expired at or before
  * `now`, close it: the holder is gone and is not coming back. Expiry is not
@@ -115,7 +126,7 @@ function transition(instance, to, because) {
  * its start, and now never will — see the marker below.
  */
 function closeIfExpired(instance, now) {
-  const open = instance.attempts.find((a) => a.outcome === undefined);
+  const open = openOf(instance);
   if (!open || !open.expiresAt) return;
   if (new Date(open.expiresAt).getTime() > now.getTime()) return;
   open.outcome = "timeout";
@@ -168,7 +179,7 @@ function noteMissingStart(instance, attempt) {
   // the open attempt is survivable evidence; a terminal event for a closed
   // one is a contradictory log, so let `transition` refuse it as it did
   // before this function existed. Same call the mirror case already makes.
-  if (instance.attempts.find((a) => a.outcome === undefined) !== attempt) return;
+  if (openOf(instance) !== attempt) return;
   attempt.startRecorded = false;
   transition(instance, "running", "the attempt started, unrecorded");
 }
@@ -180,7 +191,7 @@ function noteMissingStart(instance, attempt) {
  * of completed work `completed`, a retry of a failure `failed`.
  */
 function statusBefore(instance, attempt) {
-  const index = instance.attempts.indexOf(attempt);
+  const index = instance.attempts.lastIndexOf(attempt);
   for (let i = index - 1; i >= 0; i--) {
     const outcome = instance.attempts[i].outcome;
     if (outcome === "released" || outcome === undefined) continue;
@@ -214,6 +225,8 @@ export function deriveExecutionState(events, stageIds, now = new Date(), { peopl
     });
   }
 
+  /** Each stage's attempts by their lease: looked through at each line, thousands would take seconds. */
+  const opened = new Map();
   const named = (stageId) => {
     const instance = state.get(stageId);
     if (!instance) {
@@ -253,7 +266,7 @@ export function deriveExecutionState(events, stageIds, now = new Date(), { peopl
       // guess just because `now` has drifted past its expiry.
       closeIfExpired(instance, now);
 
-      if (instance.attempts.some((a) => a.leaseId === leaseId)) {
+      if (opened.get(instance)?.has(leaseId)) {
         throw new Error(
           `Journal leases attempt "${leaseId}" on stage "${stageId}" twice. ` +
           `A duplicate lease id describes something impossible, and inventing a ` +
@@ -272,10 +285,12 @@ export function deriveExecutionState(events, stageIds, now = new Date(), { peopl
         // the record says so: an attempt from an older lease is as it was.
         ...(data.forAgent === true && (!people?.shared || people.standingOf(leaseDecision(data, episode)).permits) ? { forAgent: true } : {}),
       });
+      if (!opened.has(instance)) opened.set(instance, new Map());
+      opened.get(instance).set(leaseId, instance.attempts.at(-1));
       continue;
     }
 
-    const attempt = instance.attempts.find((a) => a.leaseId === leaseId);
+    const attempt = opened.get(instance)?.get(leaseId);
     if (!attempt) {
       throw new Error(
         `Journal closes attempt "${leaseId}" on stage "${stageId}", which was never opened. ` +

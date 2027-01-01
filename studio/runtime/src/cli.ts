@@ -635,6 +635,8 @@ async function cmdJournal(ctx: CliContext, args: string[]): Promise<number> {
     emit(ctx, {
       message: [
         ctx.dryRun ? `[DRY RUN] The journal of ${positional[0]} would be kept as ${done.aside.file}, and a new one begun with ${done.carried.lines} of its ${done.aside.lines} lines` : `The journal of ${positional[0]} is kept as ${done.aside.file}, and a new one goes on with ${done.carried.lines} of its ${done.aside.lines} lines`,
+        ...(done.merged ? [`Two copies of it were merged, and the new one is one journal again${done.money ? `, with ${done.money.spentMicros / 1e6} ${done.money.currency} spent and ${done.money.open} payments open` : ""}`] : []),
+        ...done.carried.stages.filter(({ again }) => again).map(({ stageId }) => `${stageId} ${ctx.dryRun ? "would begin" : "begins"} again: its lines told no one story`),
         ...(left.length > 0 ? [`Takes that ${ctx.dryRun ? "could" : "can"} be chosen no more: ${left.join("; ")}${ctx.dryRun ? ". Choose first the one that is wanted" : ""}`] : []),
         ...(done.inGit ? [`The unit is in git: ${ctx.dryRun ? "take in what the others did before, and send this at once after" : "send this now, before anyone goes on with the old journal"}`] : []),
       ].join(". "),

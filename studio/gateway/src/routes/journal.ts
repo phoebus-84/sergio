@@ -69,6 +69,9 @@ export function queryOf(raw: Record<string, unknown>): Record<string, unknown> {
 export const problems = (found: Array<{ path: string; message: string }>) =>
   ({ problems: found.map(({ path, message }) => ({ path, message })) });
 
+/** The longest journal that is set aside, and read after. */
+const MOST_KEPT = 1024 ** 3;
+
 const segment = encodeURIComponent;
 
 /** The unit's own routes, as `/api/channels/…/episodes/…`. */
@@ -647,6 +650,8 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
       if (aside !== undefined && !kept.some(({ file, state }) => file === aside && (state === "kept" || state === "changed"))) {
         return refuse(reply, 400, "BAD_REQUEST", `${unitKeyOf(ref)} has no journal set aside as ${aside}${kept.some(({ file, state }) => file === aside && state === "unnamed") ? ": a file of that name is there, and the unit's journal does not say it was set aside, so nothing it says is taken for the unit's" : ""}.`);
       }
+      const long = aside === undefined ? undefined : kept.find(({ file, bytes }) => file === aside && (bytes ?? 0) > MOST_KEPT);
+      if (long) throw new JournalUnreadable(`it is ${long.bytes} bytes, and one that was set aside is read up to ${MOST_KEPT}`);
       const index = aside === undefined || !folder ? inUse : await reader.current(join(folder, ...aside.split("/")));
       const answer: UnitJournal = { unit: unitKeyOf(ref), events: [], undo: [], noLongerKept: [], cutStep: [], earlier: null, malformed: index?.malformed ?? 0, unfinished: await unfinishedOf(root, ref), ...(kept.length === 0 ? {} : { aside: kept }), ...(step === undefined ? {} : { elsewhere: await elsewhereOf(ref, step) }) };
       if (!index) {
