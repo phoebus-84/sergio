@@ -1,7 +1,7 @@
 // Who may change who decides (ADR-0136): the rule itself, as the judge that
 // every way of writing for the agent asks tells it. A person is never asked it.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, openSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -320,6 +320,78 @@ describe("what is under way", () => {
     expect(isUnderWay(join(root, UNITS.shot))).toBe(false);
     mkdirSync(join(root, UNITS.shot, "journal", "events.jsonl"), { recursive: true });
     expect(isUnderWay(join(root, UNITS.shot))).toBe(true);
+  });
+});
+
+describe("what cannot be read", () => {
+  const QUIET = `${JSON.stringify({ type: "file-changed", episodeRef: { channel: "a-film", series: "010-one", episode: "another" }, data: {} })}\n`;
+  const lax = "pipeline: film-shot-auto\n";
+
+  it("a journal is read to its first answer, however long it is; one with none as far as it is read may say any", () => {
+    const { root, put } = library();
+    const journal = `${UNITS.shot}/journal/events.jsonl`;
+    put(journal, QUIET.repeat(3000));
+    expect(isUnderWay(join(root, UNITS.shot))).toBe(false);
+    // Blank up to the longest that is read, and a byte past it; and with an answer near its beginning.
+    const longest = 64 * 1024 * 1024;
+    const blank = Buffer.alloc(longest + 1, " ");
+    for (const [first, bytes, is] of [["", longest, false], ["", longest + 1, true], [DONE, longest + 1, true]] as const) {
+      writeFileSync(join(root, journal), blank.subarray(0, bytes));
+      const file = openSync(join(root, journal), "r+");
+      writeSync(file, `${QUIET}${first}`);
+      closeSync(file);
+      expect(isUnderWay(join(root, UNITS.shot)), `${first}${bytes}`).toBe(is);
+    }
+  });
+
+  it("the journal of a unit set aside may be of any unit made beside it, when it cannot be read", () => {
+    const { root, put, judged } = library();
+    renameSync(join(root, UNITS.shot), join(root, "a-film/scenes/010-one/shots/_a"));
+    put("a-film/scenes/010-one/shots/_a/journal/events.jsonl", `${QUIET}${DONE}`);
+    expect(judged({ [`${UNITS.shot}/pipeline.yaml`]: lax })).toBeNull();
+    rmSync(join(root, "a-film/scenes/010-one/shots/_a/journal/events.jsonl"));
+    mkdirSync(join(root, "a-film/scenes/010-one/shots/_a/journal/events.jsonl"));
+    expect(judged({ [`${UNITS.shot}/pipeline.yaml`]: lax })).toMatchObject({ unit: "a-film/010-one/010-a", why: expect.stringContaining('asks nobody to review "media"') });
+  });
+
+  describe.each([["a shot", "a-film/scenes/010-one/shots", "a-film/drafts", "010-a", "a-film/010-one/010-a"], ["an episode", "a-channel/series/one/episodes", "a-channel/drafts", "010-a", "a-channel/one/010-a"]])("of two units set aside, %s made beside them is held to each", (_what, units, drafts, name, unit) => {
+    const says = { channel: unit.split("/")[0], series: unit.split("/")[1], episode: name };
+    const journal = (of: object) => `${JSON.stringify({ type: "stage-leased", episodeRef: of, data: {} })}\n`;
+    const less = manifest("less", stage("words", "") + stage("picture", "words"));
+    /** `_one`, which was the unit and asks a person; another set aside, which asks nobody; and a unit that asks nobody, to be put there. */
+    const two = (other: string) => {
+      const made = library({
+        "pipelines/own.yaml": OWN, "pipelines/less.yaml": less, [`${units}/_one/pipeline.yaml`]: "pipeline: own\n", [`${units}/_one/journal/events.jsonl`]: journal(says),
+        [`${units}/${other}/pipeline.yaml`]: "pipeline: less\n", [`${drafts}/x/pipeline.yaml`]: "pipeline: less\n", [`${units}/020-b/pipeline.yaml`]: "pipeline: less\n",
+      });
+      rmSync(join(made.root, units, name), { recursive: true, force: true });
+      return { ...made, other: `${units}/${other}/journal/events.jsonl` };
+    };
+    const refused = { unit, why: expect.stringContaining('asks nobody to review "words"') };
+
+    it.each(["_a", "_z"])("whichever is found first: %s", (other) => {
+      for (const [what, make] of [
+        ["says it was the unit", (file: string) => writeFileSync(file, journal(says))], ["is a folder", (file: string) => mkdirSync(file)], ["is of another", (file: string) => writeFileSync(file, journal({ ...says, episode: "another" }))],
+      ] as const) {
+        const { root, judged, moved, other: file } = two(other);
+        mkdirSync(dirname(join(root, file)));
+        make(join(root, file));
+        expect(moved(`${drafts}/x`, `${units}/${name}`), `brought there: ${what}`).toMatchObject(refused);
+        expect(judged({ [`${units}/${name}/pipeline.yaml`]: "pipeline: less\n" }), `made: ${what}`).toMatchObject(refused);
+        expect(moved(`${units}/020-b`, `${units}/${name}`), `another given its name: ${what}`).toMatchObject(refused);
+        expect(moved(`${units}/020-b`, `${units}/030-c`), `another name: ${what}`).toBeNull();
+      }
+    });
+  });
+
+  it("a pipeline file longer than any is one, as it is and as it would be", () => {
+    const file = `${UNITS.shot}/pipeline.yaml`;
+    const long = (bytes: number) => `pipeline: film-shot-directed\n#${"x".repeat(bytes - 31)}\n`;
+    const { judged } = library({}, ["shot"]);
+    expect(Buffer.byteLength(long(2 ** 20))).toBe(2 ** 20);
+    expect(judged({ [file]: long(2 ** 20) })).toBeNull();
+    expect(judged({ [file]: long(2 ** 20 + 1) })).toMatchObject({ why: expect.stringContaining("cannot be read") });
+    expect(library({ [file]: long(2 ** 20 + 1) }, ["shot"]).judged({ [file]: "pipeline: film-shot-directed\n" })).toMatchObject({ why: expect.stringContaining("cannot be read") });
   });
 });
 

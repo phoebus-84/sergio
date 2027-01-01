@@ -26,10 +26,11 @@ is of, or where the units under way are asked of as much as before. Anything els
 operator`, and nothing is written.**
 
 - **Under way**: a stage of the unit was claimed, done, asked a review of or decided on, whatever came of it,
-  as its journal says. A journal that cannot be read may say so.
+  as its journal says. A journal that cannot be read may say so: one that is no regular file, or that has no
+  such line in its first 64 MiB. It is read a line at a time, to the first that answers.
   A unit set aside, in a folder that is no level's or under a name that begins with `_` or a dot, is held
-  where it is kept; and one made again under the name of a unit set aside beside it, that is under way, is
-  held to what that one was asked.
+  where it is kept; and one made under the name of a unit set aside beside it, that is under way, or given that
+  name, is held to what that one was asked: to each, where more than one was, or may have been, the unit of that name.
 - **What a value is of**: a unit's own `pipeline`, that unit; a film's `scenes`, its scenes; `shots`, the
   shots under the level that says it. A unit that a nearer file speaks for is of that one, and not of the
   value above. Each unit is judged by what it runs before and after.
@@ -40,6 +41,8 @@ operator`, and nothing is written.**
   what it does cannot be told, so it is never done beside what a person has yet to see. It is told by what the two
   pipelines declare once inherited, and never by their names, so one of the library's is judged as the
   engine's are.
+- **What is no file is not read.** A `pipeline.yaml` or a manifest that is no regular file, or is longer than
+  1 MiB, cannot be read. Nothing is waited for to find it out.
 - **What cannot be told is not as much**: an id that names none, a
   file that cannot be read, a pipeline defined in the text of a `pipeline.yaml`, two manifests of one id in a
   folder, on either side.
@@ -97,6 +100,8 @@ be held, in a step of its own.
   run, and one the engine has for another level: a film told to run a shot's pipeline has none of its stages.
   Both were written before. So are they refused a change of a value that the file defines in its own text, or of
   a file that does not parse, which was replaced before. The file itself is theirs to write.
+- Beside a unit set aside whose journal cannot be read, the agent has no unit asked less than that one was, by
+  whatever name: which unit it was is not known. A person does, or mends the journal or takes it away.
 - The agent adds no stage beside one that a person is asked at, and drops none, on work under way, though it may
   mean no harm by it: a person makes that change.
 - `GET …/control` reads the manifests of every unit a value is of, and not only the declarations. Each
