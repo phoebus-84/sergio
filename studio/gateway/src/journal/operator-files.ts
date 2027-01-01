@@ -54,7 +54,7 @@
 // ---------------------------------------------------------------------------
 
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { constants, promises as fs, statSync } from "node:fs";
+import { constants, lstatSync, promises as fs, statSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml"; // what a film's mode is read with (film cut-record.ts): the two readers do not take the same texts
 import { EPISODES_CONTAINER, SCENES_CONTAINER, SERIES_CONTAINER, SHOTS_CONTAINER, channelPath, isLevelName, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
@@ -214,6 +214,31 @@ function freerMoved(before: GuardedLibrary, after: GuardedLibrary, from: string,
   return freer(held(from), modeOver(after, to, { origin }));
 }
 
+/** Whether the settings.yaml of a folder is a link, whatever it leads to: what it says is then in a file that nothing here holds. */
+const isLinked = (folder: string): boolean => lstatSync(path.join(folder, SETTINGS), { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
+
+/**
+ * Why the agent may not move the folder at `from` to `to`, for what is kept: a
+ * folder that is no level, and holds what is in it by its settings all the same.
+ * What is in one whose settings say a budget, or are a link, stays in it; and one
+ * whose own are a link, or that has a level in it whose are, is made a level by a person.
+ */
+function keptHeld(before: GuardedLibrary, after: GuardedLibrary, from: string, to: string): string | null {
+  if (!isFolder(from)) return null;
+  const ask = "a person moves it. Nothing was changed";
+  const inLibrary = (place: string): string => path.relative(before.root, place).split(path.sep).join("/");
+  const wasLevel = new Set([...before.levels.values()].map(({ real }) => before.disk.key(real)));
+  for (let kept = path.dirname(from); path.dirname(kept) !== before.root && kept !== before.root && before.disk.holds(before.root, kept); kept = path.dirname(kept)) {
+    if (wasLevel.has(before.disk.key(kept)) || before.disk.holds(kept, to)) continue;
+    if (isLinked(kept)) return `would be taken out of ${inLibrary(kept)}, whose settings are read through a link and hold what is in it (ADR-0140): ${ask}`;
+    if (budgetInSettings(textIn(path.join(kept, SETTINGS))) !== null) return `would be taken out of ${inLibrary(kept)}, whose settings say a budget for what is in it (ADR-0115): ${ask}`;
+  }
+  for (const { origin, place } of after.levels.values()) {
+    if (origin !== null && !wasLevel.has(after.disk.key(origin)) && isLinked(origin)) return `would be read as ${inLibrary(place)} with settings that are read through a link, and may say another thing than when it was set aside (ADR-0140): ${ask}`;
+  }
+  return null;
+}
+
 const isFolder = (place: string): boolean => {
   try {
     return statSync(place).isDirectory();
@@ -309,6 +334,7 @@ const refusals = {
   character: (named: string) => `${named} is the record of a character (ADR-0052): the agent makes and changes it with pva_create_character and pva_update_character, not by its file. Nothing was changed`,
   place: (named: string) => `${named} is where the operator's settings are read (ADR-0073): no folder is made there by the agent. Nothing was changed`,
   prices: (named: string) => `${named} is where a person says what is paid (ADR-0115): it is a person's to change, not the agent's. Nothing was changed`,
+  link: (named: string) => `${named} is a link that a person has the settings of a folder read through (ADR-0140): it is a person's to take away, not the agent's. Nothing was changed`,
   "no-settings": (named: string) => `${named} ${NO_SETTINGS}`,
 };
 
@@ -333,6 +359,8 @@ function refusedByName(root: string, change: FileChange, named: string): string 
     // Of any folder of a project, a level's or not: one set aside is a level's again when a person renames it.
     if (!isOfSettings(library, place)) continue;
     const isLevels = isSettingsPlace(library, place);
+    // The link that a folder's settings are read through, in one that is kept: what it leads to is told by it alone.
+    if (change.after === null && !change.folder && !change.moved && !isLevels && isLinked(path.dirname(place))) return refusals.link(named);
     if (change.folder) {
       if (isLevels) return refusals.place(named);
       continue;
@@ -452,6 +480,8 @@ export async function refusedMove(
   }
   const mode = to === null ? null : freerMoved(before, after, entryAt(from), entryAt(to), named(from));
   if (mode !== null) return { path: named(from), message: mode };
+  const kept = to === null ? null : keptHeld(before, after, entryAt(from), entryAt(to));
+  if (kept !== null) return { path: named(from), message: `${named(from)} ${kept}` };
   // Who decides in a film's units, as they would be read after it (ADR-0136).
   const decides = whoDecidesChange(before, named(from), { op: { taken: entryAt(from), put: to === null ? null : entryAt(to) } });
   if (decides !== null) return { path: named(from), message: decides };
