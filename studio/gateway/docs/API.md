@@ -1574,8 +1574,24 @@ whose ids are spread across its blocks costs more of them a page. A film read
 again is never read whole again: the lines kept are not dropped for another
 journal before they were left unread for a minute.
 
-`GET …/status` answers `{ ok, data: { pipeline, source, stages } }`, each
-stage as a claim by the caller would see it (#218): with the operator's key, a
+Where a person set an earlier journal of the unit aside, `aside` lists those, oldest first
+([ADR-0142](../../../docs/adr/0142-a-units-full-journal-is-set-aside-by-a-person.md)): `{ file, bytes, state }`, `state` being
+`kept`, `changed` (of another length), `gone`, or `unnamed` for a file that no journal says was set aside. What is older is
+there: asked with `aside=<file>`, the page is of that journal, by the same `limit`, `before`, `type` and `correlationId`, and every `undo` in it
+is null. `400 BAD_REQUEST` for one that is not among them, that is gone or that is `unnamed`. A film's, a series' and a channel's list have `aside` as
+`[{ unit, journals }]` and no line of theirs; `GET …/generations` has it as a unit's journal.
+
+`POST …/journal/aside` sets the unit's full journal aside, and work goes on in a new one: `JournalAsideRequest`, `{ dryRun? }`, answered
+`JournalSetAside`, `{ unit, dryRun, aside, carried, inGit, journal? }`. `aside` is the old one, kept; `carried.stages[].takesLeft` are the takes
+that can be chosen no more, so ask with `dryRun` first and show them; `inGit` says that the unit is in a folder of git, where the others' work is taken in before and this
+sent at once after. The operator's only: `403 OPERATOR_REQUIRED`. `409`, with nothing changed: `JOURNAL_HAS_ROOM`, `JOURNAL_TOO_LONG`, `JOURNAL_TOO_MUCH_TO_CARRY`,
+`JOURNAL_NOT_A_FILE`, `JOURNAL_LINE_UNREADABLE` (`details.line`), `JOURNAL_MERGED`, `TURN_UNDER_WAY` (`details.unit`), and `FILE_BUSY`, retryable.
+On the stream each line is said once across the change, the new journal's first, `journal-set-aside`, among them: on that one a client reads the unit's page again.
+
+`GET …/status` answers `{ ok, data: { pipeline, source, stages } }`, and `journals`, `[{ unit, bytes, room, state }]`, while the unit's journal, or that of the level it pays from, is
+past three quarters of its room (`near`), or has none (`full`: no new work is recorded until a person sets it aside). `JOURNAL_MERGED` in place of a status: two copies of the channel were
+merged, and a person mends the unit's journal. Each stage is
+as a claim by the caller would see it (#218): with the operator's key, a
 stage that declares `autopilot: false` and has nothing else holding it reads
 `runnable`; with the gateway's token (the agent's) it reads `blocked` by
 attendance. It used to answer for the agent whoever asked. Beside the

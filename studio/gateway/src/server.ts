@@ -40,6 +40,7 @@ import { registerMusicRoutes } from "./routes/music.js";
 import { registerAgentSessionRoutes } from "./routes/agent-session.js";
 import { registerAgentRunRoutes } from "./routes/agent-run.js";
 import { registerSectionRoutes } from "./routes/sections.js";
+import { registerJournalAsideRoute } from "./routes/journal-aside.js";
 import { registerSpaceRoutes } from "./routes/space.js";
 import { LOCK_TTL_MS } from "@studio/contracts/src/lock-file.mjs";
 import { sayLeftFreeing } from "@studio/contracts/src/unit-space.mjs";
@@ -647,6 +648,7 @@ export async function createGateway(
   // What a unit takes on disk, and freeing it (ADR-0094).
   registerSectionRoutes(app, { root: libraryRoot });
   const space = registerSpaceRoutes(app, { root: libraryRoot });
+  registerJournalAsideRoute(app, { root: libraryRoot, operatorKey });
   // The models the studio can reach, whoever runs them (ADR-0091).
   registerModelRoutes(app, { root: libraryRoot });
   // Who this copy's person is (ADR-0127).

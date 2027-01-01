@@ -8,7 +8,7 @@ import type { Money } from "./identity.js";
 import type { Origin, WaitsFor, AssetKind } from "./journal-event.js";
 import type { ToolName } from "./tool-runs.js";
 import type { UnitKey } from "./agent-session.js";
-import type { UnfinishedStep } from "./journal-answers.js";
+import type { JournalAside, UnfinishedStep } from "./journal-answers.js";
 import type { GatewayError } from "./gateway-error.js";
 
 export type AssetName = string;
@@ -188,6 +188,8 @@ export interface Generations {
   malformed: number;
   /** The units whose journal could not be read for what was spent (a shot pays on its film's ledger): `reserved` and `settled` may then be null for that alone. */
   unread: UnitKey[];
+  /** The unit's journals that a person set aside (ADR-0142): how an asset was made before is there, read at the unit's journal with `aside`, and is in no page of this list. Absent when there is none. */
+  aside?: JournalAside[];
   /** The steps of the unit a process was stopped in before they were made whole (ADR-0106), as the unit's journal says them: a picture may be in place beside the record of another until the step is finished. Empty when there is none. */
   unfinished: UnfinishedStep[];
 }

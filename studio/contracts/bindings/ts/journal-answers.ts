@@ -5,7 +5,7 @@
  */
 
 import type { UnitKey } from "./agent-session.js";
-import type { Origin, JournalEvent } from "./journal-event.js";
+import type { Origin, KeptJournal, JournalEvent } from "./journal-event.js";
 import type { GatewayError } from "./gateway-error.js";
 
 export type EventId = string;
@@ -22,6 +22,8 @@ export interface JournalQuery {
   "type"?: string;
   /** Only the events of this step: those whose `correlationId` it is (a `tool-run` line older than ADR-0088 has it in its data). A step the journal does not hold matches none. With `type`, both hold. */
   correlationId?: string;
+  /** Of a journal of the unit that a person set aside (ADR-0142), by the name `UnitJournal.aside` has, and not of the one in use: its pages are read the same way, and nothing of it is put back from there. */
+  aside?: AsideFile;
 }
 
 export interface FilmJournalQuery {
@@ -50,6 +52,54 @@ export interface UnitJournal {
   unfinished: UnfinishedStep[];
   /** With `correlationId`, and only then: the other journals of the film, or of the channel's episodes, that hold events of the step, and how many (a shot's run pays on its film's ledger; a film's render writes in each unit it goes through). Whatever `type` was asked. Empty when this journal has all of it there; a step can go on in another film or channel, or in a channel's or a series' own files, which this does not say. */
   elsewhere?: StepElsewhere[];
+  /** The journals of the unit that a person set aside (ADR-0142), oldest first, whatever the page: what came before this one's first line is in them, and is asked with `aside`. Absent when there is none. In an answer to `aside`, all of them still. */
+  aside?: JournalAside[];
+}
+
+export type AsideFile = string;
+
+export interface JournalAside {
+  file: AsideFile;
+  /** How long it is; null when it is not there. */
+  bytes: number | null;
+  /** `kept`: it is there as it was set aside. `changed`: what is there has another length. `gone`: nothing is there, and what it alone said is lost. `unnamed`: it is there, and no journal in use says that it was set aside: what it says is not taken for the unit's. */
+  state: "kept" | "changed" | "gone" | "unnamed";
+}
+
+export interface JournalAsideRequest {
+  /** Say what would be, and change nothing. */
+  dryRun?: boolean;
+}
+
+export interface JournalSetAside {
+  unit: UnitKey;
+  dryRun: boolean;
+  /** The old one, kept; of a dry run, what it would be called. */
+  aside: KeptJournal;
+  carried: {
+    lines: number;
+    bytes: number;
+    /** Of those, what was spent and put aside: always carried whole. */
+    spentBytes: number;
+    /** Runs of a tool that began and have no end in the journal: carried whole. */
+    runs: number;
+    stages: {
+    stageId: string;
+    /** How many of its attempts were carried. */
+    attempts: number;
+    /** Whether one of them is at work still: it ends in the new journal. */
+    claimOpen: boolean;
+    /** The takes, by their attempts' numbers, that cannot be chosen once it is done: their files stay under `attempts/`. Choose first the one that is wanted. */
+    takesLeft: number[];
+  }[];
+  };
+  /** Whether the unit is in a folder of git. Another copy of the channel that goes on with the old journal and is then merged leaves one that nobody reads until a person mends it: take in what the others did before, and send this at once after. */
+  inGit: boolean;
+  /** How long the new one is, and the length at which work stops. Absent of a dry run. */
+  journal?: {
+    bytes: number;
+    room: number;
+  };
 }
 
 export type JournalLevel = "episode" | "film" | "scene" | "shot" | "channel" | "series";
@@ -107,6 +157,11 @@ export interface UnitUnfinished {
 export interface UnitLines {
   unit: UnitKey;
   lines: number;
+}
+
+export interface UnitAside {
+  unit: UnitKey;
+  journals: JournalAside[];
 }
 
 export interface UnreadJournal {
@@ -186,11 +241,13 @@ export interface FilmJournal {
   unread: UnreadJournal[];
   /** The units whose journal holds lines that are not an event this version reads, and how many. */
   malformed: UnitLines[];
+  /** The units with journals set aside, whatever the page, whose events are not in this list: each is read at its unit's own journal, with `aside`. Absent when there is none. */
+  aside?: UnitAside[];
   /** The units with steps a process was stopped in before they were made whole (ADR-0106), as each unit's own journal says them, whatever the page. Empty when there is none. */
   unfinished: UnitUnfinished[];
 }
 
-export type JournalErrorCode = "BAD_REQUEST" | "UNIT_NOT_FOUND" | "JOURNAL_UNREADABLE";
+export type JournalErrorCode = "BAD_REQUEST" | "UNIT_NOT_FOUND" | "JOURNAL_UNREADABLE" | "OPERATOR_REQUIRED" | "JOURNAL_HAS_ROOM" | "JOURNAL_TOO_LONG" | "JOURNAL_TOO_MUCH_TO_CARRY" | "JOURNAL_NOT_A_FILE" | "JOURNAL_LINE_UNREADABLE" | "JOURNAL_MERGED" | "TURN_UNDER_WAY" | "FILE_BUSY";
 
 export type JournalRefusal = GatewayError & {
   error?: JournalErrorCode;

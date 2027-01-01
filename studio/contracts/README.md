@@ -362,6 +362,11 @@ always in what `GET` answers; what `PUT` answers may be without it. It only adds
 **What changes for a client**: a write, a move, a restore or a delete of a `settings.yaml`, or of what holds one, may be refused to the agent's credential, 403 `operator`, where it would
 take a person's review of a layout sheet away with an episode under way.
 
+**0.65.0** (ADR-0142) has a unit's full journal set aside: `JournalAsideRequest` and `JournalSetAside` (`journal-answers.schema.json`) of `POST …/journal/aside`, the event `journal-set-aside`, and `src/journal-aside.mjs`, which does it for
+the gateway and the command line alike. `UnitJournal`, `Generations` and, by unit, `FilmJournal`, `SeriesJournal` and `ChannelJournal` may have `aside`, the journals kept; `JournalQuery` takes `aside`, one of them. A `StatusAnswer`'s `data` may have `journals`, those near their end,
+and a stage of a `StageTakesReport` `left`, how many takes are in the kept ones alone.
+**What changes for a client**, the schemas being closed: an answer with one of those is refused by a validator of an earlier version, and there is a new event in a journal and on the stream. The refusals of a status have `JOURNAL_MERGED`, and those of a journal the codes of the new route. No document that was valid is refused.
+
 In `src/`: `settings-said.mjs`, what a change of a `settings.yaml` makes of the mode and of the budget; `readsSettings` (`budget-said.mjs`); `sheetApprovalOfFiles`
 (`sheet-reviews.mjs`), the policy by the files that say it. `saysWhoDecides` and `mayDecide` (`who-decides.mjs`) are true of a `settings.yaml`.
 

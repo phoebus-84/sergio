@@ -1086,6 +1086,14 @@
           },
           "description": "The episodes, or the series itself, whose journal holds lines that are not an event this version reads, and how many."
         },
+        "aside": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "journal-answers.schema.json#/$defs/UnitAside"
+          },
+          "description": "The episodes with journals set aside, as a film's journal says its units'."
+        },
         "unfinished": {
           "type": "array",
           "items": {
@@ -1143,6 +1151,14 @@
             "$ref": "journal-answers.schema.json#/$defs/UnitLines"
           },
           "description": "The episodes, the series, or the channel itself, whose journal holds lines that are not an event this version reads, and how many."
+        },
+        "aside": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "journal-answers.schema.json#/$defs/UnitAside"
+          },
+          "description": "The episodes with journals set aside, as a film's journal says its units'."
         },
         "unfinished": {
           "type": "array",

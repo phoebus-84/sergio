@@ -48,6 +48,8 @@ const validFixtures = [
   "fixtures/event/valid/space-freed.json",
   // A model a person's approval has proven in a stage (ADR-0102).
   "fixtures/event/valid/pairing-made.json",
+  // A full journal a person set aside (ADR-0142).
+  "fixtures/event/valid/journal-set-aside.json",
 ];
 
 for (const fixturePath of validFixtures) {
@@ -69,6 +71,7 @@ const invalidFixtures = [
   "fixtures/event/invalid/file-changed-renamed.json",
   "fixtures/event/invalid/space-freed-by-the-agent.json",
   "fixtures/event/invalid/pairing-made-by-the-agent.json",
+  "fixtures/event/invalid/journal-set-aside-by-the-agent.json",
   "fixtures/event/invalid/manifest-changed-no-keys.json",
   "fixtures/event/invalid/tool-run-failed-without-why.json",
   "fixtures/event/invalid/step-undone-in-no-step.json",

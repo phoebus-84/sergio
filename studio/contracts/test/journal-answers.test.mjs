@@ -13,9 +13,9 @@ const schema = read("../schemas/v1alpha1/journal-answers.schema.json");
 
 test("each route that reads a journal names its answer and its query (#228)", () => {
   const unit = "/api/channels/:channel/series/:series/episodes/:episode";
-  assert.deepEqual(JOURNAL_ROUTES, { [`GET ${unit}/journal`]: "UnitJournal", "GET /api/films/:film/journal": "FilmJournal" });
+  assert.deepEqual(JOURNAL_ROUTES, { [`GET ${unit}/journal`]: "UnitJournal", "GET /api/films/:film/journal": "FilmJournal", [`POST ${unit}/journal/aside`]: "JournalSetAside" });
   assert.deepEqual(JOURNAL_QUERIES, { [`GET ${unit}/journal`]: "JournalQuery", "GET /api/films/:film/journal": "FilmJournalQuery" });
-  assert.deepEqual([...JOURNAL_ANSWERS], ["UnitJournal", "FilmJournal", "JournalRefusal"]);
+  assert.deepEqual([...JOURNAL_ANSWERS], ["UnitJournal", "FilmJournal", "JournalSetAside", "JournalRefusal"]);
   for (const name of JOURNAL_DEFINITIONS) assert.ok(schema.$defs[name], `${name} is a definition of the schema`);
 });
 

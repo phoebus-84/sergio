@@ -34,7 +34,8 @@ export type JournalEventType =
   | "step-dropped"
   | "step-finished"
   | "turn-unrecorded"
-  | "pairing-made";
+  | "pairing-made"
+  | "journal-set-aside";
 
 export interface EpisodeRef {
   channel: string;
@@ -90,6 +91,13 @@ export type JournalNotAdded = "full" | "busy" | "failed";
 export declare const LEDGER_BUSY: string;
 /** Why a text given for a line is not taken, naming its field; null when it is. */
 export declare function textTooLong(field: string, text: unknown): string | null;
+/** Why a journal took no line: it has no room for it. */
+export declare const JOURNAL_FULL: string;
+export declare const SET_ASIDE: "journal-set-aside";
+/** Whether `name` is one that a journal set aside is given. */
+export declare const isAsideName: (name: string) => boolean;
+/** How much of its room a unit's journal has taken, once that is past three quarters; null before. */
+export declare function journalRoom(dir: string): Promise<{ bytes: number; room: number; state: "near" | "full" } | null>;
 /** Why the journal of the unit at `dir` takes no more lines but those that close a reservation and a person's decisions, or null. */
 export declare function journalFull(dir: string): Promise<string | null>;
 

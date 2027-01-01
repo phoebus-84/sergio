@@ -2,6 +2,7 @@
 // Stage state machine — transitions, guards, lease acquisition
 // ---------------------------------------------------------------------------
 
+import { nextAttempt } from "@studio/contracts/src/execution-state.mjs";
 import type { Lock, Lease } from "../ports/lock.js";
 import type {
   StageStatus,
@@ -102,7 +103,7 @@ export class StageStateMachine {
       stageId: instance.stageId,
       from,
       to,
-      attemptNumber: instance.attempts.length + 1,
+      attemptNumber: nextAttempt(instance),
     };
 
     // Acquire lease for running transitions
@@ -119,7 +120,7 @@ export class StageStateMachine {
       transition.leaseId = lease.token;
 
       const attempt: StageAttempt = {
-        number: instance.attempts.length + 1,
+        number: nextAttempt(instance),
         leaseId: lease.token,
         startedAt: new Date().toISOString(),
       };

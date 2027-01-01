@@ -29,6 +29,21 @@
 
 import { leaseDecision } from "./by-key.mjs";
 
+/** The first line of a journal that took the place of one set aside (ADR-0142, journal-aside.mjs). */
+const SET_ASIDE = "journal-set-aside";
+const whole = (value) => (Number.isSafeInteger(value) && value > 0 ? value : 0);
+/** What of a stage is in the journals set aside alone: how many `attempts` and `tries` (those not given back), the `highest` number one had, and how many `takes`. */
+const leftBehind = ({ attempts, tries, highest, takes } = {}) => ({ attempts: whole(attempts), tries: whole(tries), highest: whole(highest), takes: whole(takes) });
+
+/**
+ * The number of a stage's next attempt: one past the highest any has had, in
+ * this journal or in one set aside, and never how many there are. What an
+ * attempt made is kept by its number, and one used again would take the place
+ * of the copy of an older take.
+ */
+export const nextAttempt = ({ attempts, before }) =>
+  attempts.reduce((highest, { number }, i) => Math.max(highest, whole(number) || i + 1), before?.highest ?? 0) + 1;
+
 /** Journal event types this module interprets. Everything else is ignored. */
 const EXECUTION_EVENTS = Object.freeze([
   "stage-leased", "stage-started", "stage-completed", "stage-failed", "stage-released", "attempt-recorded",
@@ -199,11 +214,7 @@ export function deriveExecutionState(events, stageIds, now = new Date(), { peopl
     });
   }
 
-  for (const event of events) {
-    if (!EXECUTION_EVENTS.includes(event.type)) continue;
-
-    const data = event.data ?? {};
-    const { stageId, leaseId } = data;
+  const named = (stageId) => {
     const instance = state.get(stageId);
     if (!instance) {
       throw new Error(
@@ -211,6 +222,22 @@ export function deriveExecutionState(events, stageIds, now = new Date(), { peopl
         `The pipeline changed under a running episode.`,
       );
     }
+    return instance;
+  };
+  for (const event of events) {
+    if (event.type === SET_ASIDE) {
+      for (const [stageId, left] of Object.entries(event.data?.stages ?? {})) {
+        const instance = named(stageId), was = instance.before, more = leftBehind(left);
+        // Of two such lines, of journals merged, neither takes from the other.
+        instance.before = was ? Object.fromEntries(Object.entries(more).map(([key, n]) => [key, Math.max(n, was[key])])) : more;
+      }
+      continue;
+    }
+    if (!EXECUTION_EVENTS.includes(event.type)) continue;
+
+    const data = event.data ?? {};
+    const { stageId, leaseId } = data;
+    const instance = named(stageId);
     if (instance.createdAt === null) instance.createdAt = event.at;
 
     if (event.type === "stage-leased") {

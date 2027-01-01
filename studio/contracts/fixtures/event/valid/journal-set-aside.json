@@ -1,0 +1,35 @@
+{
+  "apiVersion": "studio.video/v1alpha1",
+  "kind": "JournalEvent",
+  "id": "evt_01KCAW2Q00000000000000000A",
+  "episodeRef": {
+    "channel": "lighthouse",
+    "series": "010-shore",
+    "episode": "020-close"
+  },
+  "at": "2026-12-15T10:03:00.000Z",
+  "actor": "human",
+  "type": "journal-set-aside",
+  "data": {
+    "origin": "human",
+    "kept": [
+      {
+        "file": "journal/events-20261215T100300000Z.jsonl",
+        "bytes": 62914560,
+        "lines": 90210
+      }
+    ],
+    "carried": {
+      "lines": 412,
+      "ids": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "stages": {
+      "media": {
+        "attempts": 4,
+        "tries": 3,
+        "highest": 5,
+        "takes": 2
+      }
+    }
+  }
+}

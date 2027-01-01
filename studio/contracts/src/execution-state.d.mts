@@ -48,7 +48,15 @@ export interface StageInstance {
   attempts: StageAttempt[];
   outputArtifacts: string[];
   createdAt: string | null;
+  /** What of it is in the journals set aside alone (ADR-0142). Absent where none was. */
+  before?: LeftBehind;
 }
+
+/** How many attempts, and tries (attempts not given back), the highest number one had, and how many takes. */
+export interface LeftBehind { attempts: number; tries: number; highest: number; takes: number }
+
+/** The number of a stage's next attempt: one past the highest any has had, in this journal or in one set aside. */
+export declare function nextAttempt(instance: { attempts: readonly { number?: number }[]; before?: LeftBehind }): number;
 
 /**
  * The transition table replay enforces.

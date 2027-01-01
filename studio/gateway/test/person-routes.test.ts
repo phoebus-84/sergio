@@ -9,7 +9,7 @@
 // the agent's credential, and all of it is.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import fsp from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { createHash } from "node:crypto";
@@ -487,6 +487,10 @@ const QUIET: Record<string, Quiet> = {
   "POST /api/films/:film/units/:scene/:shot/cut/frame": { unit: FILM, first: withCut, needs: hasFfmpeg, ask: (s) => s.ask("person", "POST", `${FILM_UNIT}/cut/frame`, { frame: 1, width: 160 }) },
   "POST /api/channels/:channel/series/:series/episodes/:episode/cut/frame": { first: episodeCut, needs: hasFfmpeg, ask: (s) => s.ask("person", "POST", `${CHANNELS}/cut/frame`, { frame: 1, width: 160 }) },
   "DELETE /api/channels/:channel/series/:series/episodes/:episode/cut/render": { first: async (s) => { episodeCut(s); await s.ask("person", "POST", `${CHANNELS}/cut/render`, { quality: "preview" }); }, needs: hasFfmpeg, ask: async (s) => { await s.ask("person", "DELETE", `${CHANNELS}/cut/render`); await pause(500); } },
+  "POST /api/channels/:channel/series/:series/episodes/:episode/journal/aside": {
+    first: (s) => { while (!existsSync(join(s.episode, JOURNAL_RELATIVE_PATH)) || statSync(join(s.episode, JOURNAL_RELATIVE_PATH)).size < 31 * 2 ** 20) s.put(s.episode, "journal/events.jsonl", `${JSON.stringify({ type: "file-changed", data: { path: "x".repeat(4_000) } })}\n`.repeat(8_200)); },
+    ask: async (s) => expect(await s.ask("person", "POST", `${CHANNELS}/journal/aside`, {}, 409)).toMatchObject({ error: "TURN_UNDER_WAY" }),
+  },
   "POST /api/channels/:channel/series/:series/episodes/:episode/space/free": {
     first: async (s) => { for (const content of ["1", "2"]) await s.ask("person", "PUT", `${CHANNELS}/files`, { path: "script.md", content }); s.put(s.episode, ".cache/previews/frame-000001-r1.jpg", "x"); },
     ask: (s) => s.ask("person", "POST", `${CHANNELS}/space/free`, { dryRun: false, previews: true }),

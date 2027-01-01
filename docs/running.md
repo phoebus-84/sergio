@@ -2391,6 +2391,44 @@ node studio/runtime/dist/src/cli.js budget my-channel/my-series/ep001 release rs
 Only the operator can release a reservation, because releasing frees budget.
 The gateway's `POST …/budget/reservations/:id/release` has the same rule.
 
+### A journal that is full
+
+A unit's journal is read up to 64 MiB, and work stops some 4 MiB before that.
+`vpr status` and the gateway's `GET …/status` say so from three quarters of it
+on, in `journals`: the unit's own, and in a film that of the level it pays from. Set it aside
+([ADR-0142](adr/0142-a-units-full-journal-is-set-aside-by-a-person.md)):
+
+```bash
+node studio/runtime/dist/src/cli.js journal my-channel/my-series/ep001 aside --dry-run --library "$PWD/library"
+node studio/runtime/dist/src/cli.js journal my-channel/my-series/ep001 aside --library "$PWD/library"
+```
+
+It is the operator's alone. The old journal stays beside the new one, as
+`journal/events-<when>.jsonl`, and the new one begins with what is still in
+force: what was spent, who is at work, the takes in use and what was decided.
+
+- **Ask with `--dry-run` first.** It names the takes that could be chosen no
+  more. Choose the one you want before. Their files stay under
+  `attempts/<stage>/<attempt>/`; «Libera spazio» shows their earlier copies as
+  kept, and you delete by hand those you do not want.
+- **In a channel shared by git**, take in what the others did, set the journal
+  aside, and send it at once. A copy that goes on with the old journal and
+  is merged later leaves one that no stage is read from, and the unit says so.
+- **A kept journal is yours to delete**, and nobody else's. It frees its own
+  length, and lets «Libera spazio» free the copies of the older takes. What it
+  alone said is then lost: the history before it, and how older assets were made.
+
+**To mend a journal by hand**, stop the gateway and every tool on the unit, and
+copy the file first.
+
+- *A line that cannot be read*: the refusal says its number. Put it right if you can
+  tell what it said, or take that one line out. Each line is one JSON object,
+  and a `spend-` line is money: take none of those out.
+- *Two journals merged*: the message names the one that was set aside. Put back
+  the journal of the copy it was set aside in (git has it: it begins with
+  `journal-set-aside`), and add at its end the `spend-` lines that are in neither it
+  nor the kept file, which the other copy paid for. What else the other copy did meanwhile is done again.
+
 **What the budget does not stop:** the ledger keeps Pi's *tools* honest. Pi's
 environment holds `FAL_KEY`, so a `curl` from its shell reaches fal with no
 reservation, and spend lines are not signed. This is the same same-user

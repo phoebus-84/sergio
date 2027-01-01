@@ -15,5 +15,8 @@
   {"name": "an undo that is a route of its own", "definition": "Undo", "base": 0, "code": "oneOf", "patch": [{"op": "replace", "path": "/kind", "value": "undo"}]},
   {"name": "an undo of a take with no guard", "definition": "Undo", "base": 1, "code": "oneOf", "patch": [{"op": "remove", "path": "/body/expected"}]},
   {"name": "an undo that deletes a file with no guard", "definition": "Undo", "base": 2, "code": "oneOf", "patch": [{"op": "replace", "path": "/path", "value": "/api/channels/lighthouse/series/010-shore/episodes/020-close/files?path=assets%2Fsky.png"}]},
-  {"name": "a refusal of a code the route does not give", "definition": "JournalRefusal", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/error", "value": "NOT_FOUND"}]}
+  {"name": "a refusal of a code the route does not give", "definition": "JournalRefusal", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/error", "value": "NOT_FOUND"}]},
+  {"name": "a journal set aside by a path out of its folder", "definition": "JournalQuery", "base": 3, "code": "pattern", "patch": [{"op": "replace", "path": "/aside", "value": "journal/../events-20270101T164146123Z.jsonl"}]},
+  {"name": "a set-aside that carries what it does not count", "definition": "JournalSetAside", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/carried/spentBytes"}]},
+  {"name": "a request to set one aside that says what to leave", "definition": "JournalAsideRequest", "base": 1, "code": "additionalProperties", "patch": [{"op": "add", "path": "/drop", "value": ["spend"]}]}
 ]

@@ -806,6 +806,14 @@
           },
           "description": "The units whose journal could not be read for what was spent (a shot pays on its film's ledger): `reserved` and `settled` may then be null for that alone."
         },
+        "aside": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "journal-answers.schema.json#/$defs/JournalAside"
+          },
+          "description": "The unit's journals that a person set aside (ADR-0142): how an asset was made before is there, read at the unit's journal with `aside`, and is in no page of this list. Absent when there is none."
+        },
         "unfinished": {
           "type": "array",
           "items": {

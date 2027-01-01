@@ -75,7 +75,8 @@ const complete = (stages: string[], leases: string[], files: number): Promise<(s
       const answer = await gateway.ask("agent", { method: "POST", url: `${SHOT.unit}/stages/${stage}/complete`, body: { leaseId: leases[i], outputs: Array.from({ length: files }, (_, n) => `${FOLDER}/${n}.txt`) } }, Math.max(1, until - Date.now()));
       if (answer === "no answer") return answer;
       working -= 1;
-      if (answer.body.outcome?.reasonCode !== "stage-held") return answer.body.outcome?.status ?? JSON.stringify(answer.body);
+      const { outcome } = answer.body;
+      if (outcome?.reasonCode !== "stage-held") return outcome?.status === "failed" ? /its journal is full/.exec(outcome.reason)?.[0] ?? JSON.stringify(outcome) : outcome?.status ?? JSON.stringify(answer.body);
     }
   }));
 };
@@ -92,7 +93,7 @@ it("near the end of a journal they leave what is counted for what is open, and w
   expect(64 * MiB - size, `${said}`).toBeGreaterThanOrEqual(KEPT);
   // Those told so are there, once each; every other was refused for want of room.
   expect(recorded(), `${said}`).toEqual(STAGES.filter((_, i) => said[i] === "completed").sort());
-  expect(new Set(said), `${said}`).toEqual(new Set(["completed", "failed"]));
+  expect(new Set(said), `${said}`).toEqual(new Set(["completed", "its journal is full"]));
 });
 
 it("in a short journal each line is there whole, as long as they are", { timeout: TEST_MS }, async () => {

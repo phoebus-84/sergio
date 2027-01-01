@@ -21,7 +21,7 @@ import { isNameHeld } from "./file-locks.mjs";
 import { ownerOf, placeIn } from "./file-place.mjs";
 import { keptIdsOf, revisionFile, revisionOfFile } from "./file-revisions.mjs";
 import { PROMPTS_DIR, assetOfFile, assetOfRecord, kindOfAsset, runName } from "./generation-assets.mjs";
-import { JOURNAL_RELATIVE_PATH, ulid } from "./journal.mjs";
+import { JOURNAL_RELATIVE_PATH, SET_ASIDE, ulid } from "./journal.mjs";
 import { episodePath } from "./layout.mjs";
 import { levelItself, levelJournal } from "./level-journal.mjs";
 import { guardPath } from "./path-guard.mjs";
@@ -62,13 +62,16 @@ const told = async (dir, refused) => (refused.outcome === "stale" ? { ...refused
 /** The step left undone that is over one of these files and can be finished; null when there is none. */
 const leftOver = async (root, dir, names) => (await unfinishedSteps(root, dir)).find((one) => one.finishable && one.files.some((file) => names.includes(file.path))) ?? null;
 
-/** The lines of a step in a unit's journal, in order, and the runs that began in it and have no end there. */
+/** The lines of a step in a unit's journal, in order, and the runs that began in it and have no end there; `aside` where it took the place of one set aside, whose lines are not in it (ADR-0142). */
 export async function readSteps(dir, step) {
   const lines = [];
   const open = new Map();
+  let aside = false, isFirst = true;
   const input = createReadStream(path.join(dir, JOURNAL_RELATIVE_PATH));
   try {
     for await (const line of createInterface({ input, crlfDelay: Infinity })) {
+      if (isFirst) aside = line.includes(`"type":"${SET_ASIDE}"`);
+      isFirst = false;
       // Only what may be asked for is parsed: a journal is long, and a step short.
       if (!line.includes(step) && !line.includes('"tool-run')) continue;
       let event;
@@ -88,7 +91,7 @@ export async function readSteps(dir, step) {
   } finally {
     input.destroy();
   }
-  return { lines, open };
+  return { lines, open, aside };
 }
 
 const PUT = new Set(["written", "uploaded", "created"]);
@@ -189,13 +192,13 @@ async function choose(history, { asset, run, result = 1, expected, makes, alongs
   if ((await stepsLock(dir)) === null) return { outcome: "outside", path: "journal" };
   // Asked before its folder is read (ADR-0104).
   if (!(await guardPath(dir, asset, "its unit")).allowed) return { outcome: "outside", path: asset };
-  const { lines, open } = await readSteps(dir, run);
+  const { lines, open, aside } = await readSteps(dir, run);
   for (const [id, { data }] of open) {
     if (makes(data) && await isNameHeld(root, runName(id))) return { outcome: "making", run: id };
   }
   const results = resultsOfRun(lines, asset);
   const chosen = results[result - 1];
-  if (!chosen) return { outcome: "no-result", results: results.length };
+  if (!chosen) return { outcome: "no-result", results: results.length, ...(aside ? { aside } : {}) };
 
   const states = new Map();
   const at = async (name) => {
@@ -284,8 +287,9 @@ export async function undoStep(history, step) {
   if (of === null || (await stepsLock(of.dir)) === null) return { outcome: "outside", path: "journal" };
   const { dir } = of;
   if ((await unfinishedSteps(root, dir)).some((one) => one.step === step && one.finishable)) return { outcome: "unfinished", step };
-  const { lines, open } = await readSteps(dir, step);
-  if (lines.length === 0) return { outcome: "no-step" };
+  const { lines, open, aside } = await readSteps(dir, step);
+  // What it spent goes with the money, and the files it changed do not: it is not that it changed none.
+  if (lines.length === 0 || (aside && !lines.some(({ type }) => type === "file-changed"))) return { outcome: "no-step", ...(aside ? { aside } : {}) };
   if (open.has(step) && await isNameHeld(root, runName(step))) return { outcome: "making", run: step };
   const files = new Map();
   for (const { type, data } of lines) {
@@ -366,13 +370,15 @@ function heldBefore({ change, previous, fromNothing }) {
   return fromNothing || change === "created" ? null : undefined;
 }
 
+const ASIDE = ": it took the place of one that a person set aside, and what was done before that is in the one kept beside it, where it can be read and no longer undone";
 /** Why a result was not put in place, or a step not undone, in words a person can be shown. Nothing was changed. */
 export function whyNot(refused) {
   const { outcome, path: at } = refused;
   switch (outcome) {
     case "no-unit": return "The unit is not in the library.";
-    case "no-result": return refused.results === 0 ? "That run made nothing of this asset that is known." : `That run made ${refused.results} result${refused.results > 1 ? "s" : ""} of this asset, and not that one.`;
-    case "no-step": return "The unit's history has no such step.";
+    case "no-result": if (refused.aside) return `The unit's journal has no such result of that run${ASIDE}. Nothing was changed.`;
+      return refused.results === 0 ? "That run made nothing of this asset that is known." : `That run made ${refused.results} result${refused.results > 1 ? "s" : ""} of this asset, and not that one.`;
+    case "no-step": return refused.aside ? `The unit's journal has no such step that changed a file${ASIDE}. Each file is put back from its own versions. Nothing was changed.` : "The unit's history has no such step.";
     case "nothing": return "There is nothing to undo: the step changed no file, or each is already as it was before it.";
     case "not-undoable": return `It cannot be undone as one step: ${refused.why}.`;
     case "making": return `The run ${refused.run} is at work on it: wait for it to end, or stop it.`;

@@ -55,6 +55,7 @@
         "turn-unrecorded",
         "space-freed",
         "pairing-made",
+        "journal-set-aside",
         "episode.created",
         "episode.status_changed",
         "stage.started",
@@ -257,6 +258,44 @@
       },
       "dependentRequired": { "rule": ["keptVersions"], "keptVersions": ["rule"] }
     },
+    "KeptJournal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "bytes", "lines"],
+      "description": "A journal a person set aside: where it is kept, by its path from the unit's folder, and how long it was.",
+      "properties": {
+        "file": { "type": "string", "pattern": "^journal/events-[0-9]{8}T[0-9]{9}Z(-[0-9]+)?\\.jsonl$" },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "lines": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "JournalSetAsideData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["origin", "kept", "carried", "stages"],
+      "description": "`journal-set-aside` (ADR-0142): a person set the unit's full journal aside, and this one took its place. It is the first line of the new one, and nothing else writes it. The lines after it, as many as `carried` says, are those of the old one that are still in force, copied whole. Nothing puts it back.",
+      "properties": {
+        "origin": { "const": "human", "description": "Only a person sets one aside." },
+        "kept": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/KeptJournal" }, "description": "Every journal of the unit that was set aside, oldest first: the last is the one this took the place of." },
+        "carried": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["lines", "ids"],
+          "description": "How many lines were carried, and the SHA-256 of their events' ids in order, by which a journal merged with another is told.",
+          "properties": { "lines": { "type": "integer", "minimum": 0 }, "ids": { "type": "string", "pattern": "^[0-9a-f]{64}$" } }
+        },
+        "stages": {
+          "type": "object",
+          "description": "Of each stage, by its id, what is in the journals set aside alone: how many `attempts`, how many of them were `tries` (not given back), how many left a take (`takes`), and the `highest` number any attempt had, which the next is numbered past.",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["attempts", "tries", "highest", "takes"],
+            "properties": { "attempts": { "type": "integer", "minimum": 0 }, "tries": { "type": "integer", "minimum": 0 }, "highest": { "type": "integer", "minimum": 0 }, "takes": { "type": "integer", "minimum": 0 } }
+          }
+        }
+      }
+    },
     "PairingMadeData": {
       "type": "object",
       "additionalProperties": false,
@@ -444,7 +483,8 @@
         { "if": { "properties": { "type": { "const": "step-finished" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/StepFinishedData" }, "correlationId": true }, "required": ["correlationId"] } },
         { "if": { "properties": { "type": { "const": "turn-unrecorded" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/TurnUnrecordedData" }, "correlationId": true }, "required": ["correlationId"] } },
         { "if": { "properties": { "type": { "const": "space-freed" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/SpaceFreedData" } } } },
-        { "if": { "properties": { "type": { "const": "pairing-made" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/PairingMadeData" } } } }
+        { "if": { "properties": { "type": { "const": "pairing-made" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/PairingMadeData" } } } },
+        { "if": { "properties": { "type": { "const": "journal-set-aside" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/JournalSetAsideData" } } } }
       ],
       "properties": {
         "apiVersion": {

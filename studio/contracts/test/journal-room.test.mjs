@@ -76,7 +76,7 @@ test("a journal at its end takes the lines that close a reservation, and no othe
   const refused = await reserve(dir, episode, 10);
   assert.equal(refused.code, "BUDGET_UNRECORDED");
   fill(dir, episode, MOST - JOURNAL_ROOM + 500);
-  assert.match((await reserve(dir, episode, 10)).reason, /its journal is full: it is read up to 64 MiB.*The engine cannot set it aside yet\. The call was not made/);
+  assert.match((await reserve(dir, episode, 10)).reason, /its journal is full: it is read up to 64 MiB.*A person sets a unit's aside, and work goes on in a new one; a channel's or a series' own cannot be yet\. The call was not made/);
   assert.match(await journalFull(dir), /is full/);
   assert.equal(await appendJournalEvent(dir, { type: "stage-failed", actor: "runtime", episode, data: { stageId: "a", leaseId: "l", attemptNumber: 1, error: "x" } }), null);
   // A provider that answers at length has its money recorded all the same.

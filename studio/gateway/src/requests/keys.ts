@@ -50,7 +50,7 @@ import { join } from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { EngineFolderRefused, engineFolder, makeEngineFolder } from "@studio/contracts/src/engine-folder.mjs";
 import { REQUESTS_DIR } from "@studio/contracts/src/engine-records.mjs";
-import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
+import { JOURNAL_RELATIVE_PATH, SET_ASIDE, parseJournal } from "@studio/contracts/src/journal.mjs";
 import { AGENT_SESSION_PATH, FILM_MANIFEST, SCENE_MANIFEST, SELF, SHOT_MANIFEST, UnitNameError, workspacePath } from "@studio/contracts/src/layout.mjs";
 import { REPLAYED_HEADER, REQUEST_KEY_HEADER, REQUEST_KEY_ROUTES, UNIT_MAKING_ROUTES, isRequestKey } from "@studio/contracts/src/request-key.mjs";
 import { isWriteTemporary, temporaryFor } from "@studio/contracts/src/write-temporary.mjs";
@@ -91,6 +91,7 @@ export const LEFT_OUT: Readonly<Record<string, string>> = {
   [`POST ${UNIT}/snapshot`]: "resolves a pipeline in moments and spends nothing",
   [`POST ${UNIT}/rerun-plan`]: "plans, and runs nothing",
   ...atEach("space/free", "drops what the same rule names: a second finds it gone"),
+  [`POST ${UNIT}/journal/aside`]: "begins a full journal again and spends nothing: a second finds that it has room, and is refused",
   [`POST ${UNIT}/generations/choose`]: "puts back what is kept, and makes nothing: a second finds the result in place, or, when the file moved on since, is refused by `expectedRevision`",
   ...atEach("generations/undo", "puts back what is kept, and makes nothing: a second finds the step undone, or its files changed since, and is refused"),
   ...atEach("generations/finish", "ends a step left undone from what it wrote down, and makes nothing: a second finds no such step"),
@@ -482,6 +483,8 @@ async function recordOfUnit(file: string): Promise<{ lines: Record<string, unkno
     return { lines: [], whole: (error as NodeJS.ErrnoException).code === "ENOENT" };
   }
   const lines = parseJournal(text) as unknown as Record<string, unknown>[];
+  // One that took the place of a journal set aside does not say what that one did (ADR-0142).
+  if (lines[0]?.type === SET_ASIDE) return { lines, whole: false };
   return { lines, whole: lines.length === text.split(/\r?\n/).filter((line) => line.trim() !== "").length };
 }
 

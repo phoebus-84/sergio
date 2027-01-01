@@ -3,12 +3,14 @@
 
 export type JournalDefinition =
   | "UnitJournal" | "FilmJournal" | "JournalRefusal"
+  | "JournalSetAside" | "JournalAsideRequest"
   | "JournalQuery" | "FilmJournalQuery" | "FilmJournalEntry" | "Undo";
 
 /** Each route's answer, by the definition of journal-answers.schema.json that describes it. */
 export declare const JOURNAL_ROUTES: Readonly<{
   "GET /api/channels/:channel/series/:series/episodes/:episode/journal": "UnitJournal";
   "GET /api/films/:film/journal": "FilmJournal";
+  "POST /api/channels/:channel/series/:series/episodes/:episode/journal/aside": "JournalSetAside";
 }>;
 
 /** The query each route takes, by its definition. */
