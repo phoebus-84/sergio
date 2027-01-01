@@ -84,6 +84,8 @@ export interface ReleaseFormInput {
   madeWith?: FormMaker[];
   licence?: FormLicence;
   note?: string;
+  /** The folder's tree, from whoever made it and has just read every file of it: it is not read again. */
+  tree?: ReleaseTree;
   /** Make it the form's current release. Default true. */
   current?: boolean;
 }
@@ -111,7 +113,7 @@ export function releaseForm(root: string, owner: Owner, id: string, input: Relea
     id: input.release,
     path,
     ...(input.entry ? { entry: input.entry, entrySha256: fileSha256(join(folder, ...input.entry.split("/"))) } : {}),
-    tree: hashTree(folder),
+    tree: input.tree ?? hashTree(folder),
     ...(input.madeWith?.length ? { madeWith: input.madeWith } : {}),
     ...(input.licence ? { licence: input.licence } : {}),
     ...(input.note ? { note: input.note } : {}),

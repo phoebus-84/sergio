@@ -75,7 +75,7 @@ export const GENERATING_TOOLS = Object.freeze(Object.keys(ASKED));
 /** The tools of a person's list that make or transform a file, and generate no asset by a name of theirs. */
 const OTHER_MAKING_TOOLS = Object.freeze([
   "pva_cut_frame", "pva_layout_sheet", "pva_location_views", "pva_render_graphics", "pva_render_vector_animation", "pva_compose_video", "pva_render_sections",
-  "pva_compose_multitrack_video", "pva_extend_episode", "pva_render_cut", "pva_stitch_video_clips", "pva_clean_voice", "pva_rig_sheet",
+  "pva_compose_multitrack_video", "pva_extend_episode", "pva_render_cut", "pva_stitch_video_clips", "pva_clean_voice", "pva_rig_sheet", "pva_release_model",
   "pva_retarget_clip", "pva_register_take", "pva_make_face", "pva_blender_render", "pva_location_set", "pva_location_splat", "pva_location_mesh", "pva_edit_audio",
 ]);
 

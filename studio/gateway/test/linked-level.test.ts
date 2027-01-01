@@ -1,9 +1,10 @@
 // A series or a scene kept elsewhere through a link, and the folder it is really
 // in moved: what the engine keeps in it, its journal, would be read by no door.
 // That is refused to either credential, whatever a person's records it has too.
-// And a move to a path that goes through a file, wherever that is kept.
+// And the paths that no file can have, or that go through what is no folder, which the file routes refuse in words.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -129,4 +130,73 @@ it.each(["agent", "person"] as const)("a folder is not made under a file, and th
     expect([answer.statusCode, answer.json().error], answer.body).toEqual([400, "BAD_REQUEST"]);
   }
   expect(readFileSync(at("lessons/notes.md"), "utf-8")).toBe("as it was");
+});
+
+describe.each(["agent", "person"] as const)("with the %s's credential", (who) => {
+  const long = "n".repeat(300);
+  const send = (method: "GET" | "POST" | "PUT" | "DELETE", url: string, payload?: object | string, headers = {}) =>
+    gateway.app.inject({ method, url: `/api/channels/lessons${url}`, headers: { authorization: `Bearer ${tokens[who]}`, ...headers }, ...(payload ? { payload } : {}) });
+  const upload = (dir: string, name: string) => send("POST", "/upload", ["--b", 'Content-Disposition: form-data; name="dir"', "", dir, "--b", `Content-Disposition: form-data; name="file"; filename="${name}"`, "Content-Type: text/plain", "", "x", "--b--", ""].join("\r\n"), { "content-type": "multipart/form-data; boundary=b" });
+  const names = () => (readdirSync(at("lessons"), { recursive: true }) as string[]).filter((name) => !/^\.(locks|cache)/.test(name)).sort();
+
+  it.each([
+    ["a character no name has", "a\0b"], ["one in a folder's name", "a\0b/c.md"], ["a name longer than one can be", long], ["a folder's", `${long}/c.md`], ["one in a folder that is not there", `newer/${long}`],
+    ["a path longer than one can be", Array(1100).fill("abcd").join("/")], ["a link that leads to itself on the way", "loop/c.md"],
+  ])("a path with %s is refused by every file route, in words, and nothing is changed", async (_what, path) => {
+    put("lessons/notes/a.md", "a note");
+    symlinkSync("loop", at("lessons/loop"));
+    const before = names();
+    const folder = dirname(path);
+    // An address with a NUL in it is no address, whatever is asked at it.
+    const made = [400, "BAD_REQUEST"], lookedFor = [404, "NOT_FOUND"];
+    for (const [what, answer, refusal = made] of [
+      ["a folder", await send("POST", "/files", { path, kind: "directory" })], ["a file", await send("POST", "/files", { path, content: "x" })], ["a write", await send("PUT", "/files", { path, content: "x" })],
+      ["a move there", await send("POST", "/move", { from: "notes/a.md", to: path })], ["a move from there", await send("POST", "/move", { from: path, to: "notes/b.md" }), lookedFor],
+      ["a restore", await send("POST", "/revisions/restore", { path, id: "1" }), lookedFor], ["a delete", await send("DELETE", `/files?path=${encodeURIComponent(path)}`), lookedFor], ["a read", await send("GET", `/file/${encodeURIComponent(path)}`), path.includes("\0") ? made : lookedFor],
+      ["an upload", await upload(folder === "." ? "" : folder, path.split("/").at(-1)!)],
+    ] as [string, Awaited<ReturnType<typeof send>>, [number, string]?][]) {
+      expect([what, answer.statusCode, answer.json().error], answer.body).toEqual([what, ...refusal]);
+      expect(answer.body).not.toContain(box);
+    }
+    expect(names()).toEqual(before);
+  });
+
+  it("a name as long as one can be is written, and a link that leads to itself is taken away", async () => {
+    for (const _again of [1, 2]) expect((await send("PUT", "/files", { path: `notes/${"n".repeat(255)}`, content: "x" })).statusCode).toBe(200);
+    symlinkSync("loop", at("lessons/loop"));
+    expect((await send("POST", "/move", { from: "loop", to: "notes/loop" })).statusCode).toBe(200);
+  });
+
+  it("such a path keeps the refusal it had where it is not to be asked for, and a long one is not said whole", async () => {
+    const all = (path: string) => Promise.all([send("PUT", "/files", { path, content: "x" }), send("POST", "/files", { path, kind: "directory" }), send("POST", "/move", { from: "channel.md", to: path }), send("DELETE", `/files?path=${encodeURIComponent(path)}`)]);
+    for (const [path, error] of [[`../other/${long}`, "FORBIDDEN"], [`.making/x/${long}`, "ENGINE_RECORD"], [`.revisions/x/${long}`, "ENGINE_RECORD"]] as const) {
+      expect((await all(path)).map((answer) => [answer.statusCode, answer.json().error]), path.slice(0, 30)).toEqual(Array(4).fill([403, error]));
+    }
+    const record = (await all(`cast.yaml/${long}`)).map((answer) => answer.json().error), inSeries = await send("PUT", "/files", { path: `series/physics/cast.yaml/${long}`, content: "x" });
+    expect(record).not.toContain("INTERNAL");
+    expect([inSeries.statusCode, inSeries.json().error]).toEqual(who === "agent" ? [403, "operator"] : [400, "BAD_REQUEST"]);
+    for (const answer of await all(Array(1100).fill("abcd").join("/"))) expect(answer.body.length).toBeLessThan(600);
+  });
+
+  it("such a path is told before the job of a 3D set in what would be moved there, and after a set's record", async () => {
+    put("lessons/locations/quay/sets/a/set.json", "{}");
+    put("lessons/.place-jobs/quay/a.json", JSON.stringify({ version: 1, step: "pose", by: { channel: "lessons", series: "physics", episode: "tides" }, over: null }));
+    const moved = async (to: string) => { const answer = await send("POST", "/move", { from: "locations/quay", to }); return [answer.statusCode, answer.json().error]; };
+    expect(await moved("elsewhere")).toEqual([409, "SET_JOB_UNDER_WAY"]);
+    expect(await moved(long)).toEqual([400, "BAD_REQUEST"]);
+    expect(await moved(`locations/pier/sets/b/jobs/${long}`)).toEqual([403, "ENGINE_RECORD"]);
+  });
+
+  it("a link that leads to itself is not there to be read, by its own name", async () => {
+    put("lessons/notes/a.md", "x");
+    symlinkSync("loop", at("lessons/loop"));
+    const answer = await send("GET", "/file/loop");
+    expect([answer.statusCode, answer.json().error]).toEqual([404, "NOT_FOUND"]);
+  });
+
+  it("a move is judged by regular files alone", async () => {
+    mkdirSync(at("lessons/notes"), { recursive: true });
+    execFileSync("mkfifo", [at("lessons/notes/pipe")]);
+    for (const [from, to] of [["notes/pipe", "notes/other"], ["notes", "aside"], ["aside/other", "pipe"]] as const) expect((await send("POST", "/move", { from, to })).statusCode, from).toBe(200);
+  });
 });

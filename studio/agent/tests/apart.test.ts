@@ -212,6 +212,7 @@ describe("a picture kept as a reference only (ADR-0095)", () => {
     const calls: [string, Record<string, unknown>][] = [
       ["pva_stitch_video_clips", { clipPaths: [named] }], ["pva_stitch_video_clips", { clipPaths: ["clips.txt"] }], ["pva_music_render", { path: named }],
       ["pva_render_graphics", { contentKind: "title-card", text: named }], ["pva_synthesize_sound", { soundId: named, kind: "whoosh", durationSeconds: 1 }],
+      ["pva_release_model", { modelPath: named, character: "guide" }],
     ];
     // Each that runs apart is tried: one added is added here.
     expect([...new Set(calls.map(([name]) => name))].sort()).toEqual((await registered()).filter((tool) => tool.apart).map(({ name }) => name).sort());
@@ -367,7 +368,7 @@ describe("its environment", () => {
 
   it("is asked of the studio's own tools by those that hold their process and no other, none of them with a key", async () => {
     const apart = (await registered()).filter((tool) => tool.apart);
-    expect(apart.map(({ name }) => name).sort()).toEqual(["pva_music_render", "pva_render_graphics", "pva_stitch_video_clips", "pva_synthesize_sound"]);
+    expect(apart.map(({ name }) => name).sort()).toEqual(["pva_music_render", "pva_release_model", "pva_render_graphics", "pva_stitch_video_clips", "pva_synthesize_sound"]);
     for (const { name, apart: how } of apart) {
       expect(how!.why.length, name).toBeGreaterThan(20);
       expect(how!.keys ?? [], name).toEqual([]);

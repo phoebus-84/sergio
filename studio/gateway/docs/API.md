@@ -1100,6 +1100,13 @@ unit then showed in the library (#200). Opening a review thread (`POST
 | `DELETE {level}/files?path=&recursive=&expectedRevision=` | Answered `{ path, deleted: true }`; with `expectedRevision`, refused with `409 CONFLICT` as a write is when the file moved on from it, is gone, or is a folder or a link now (one that is no revision: `400 BAD_REQUEST`); a folder not empty needs `recursive=true` (else `409`); `403 ENGINE_RECORD` for a record only the engine writes, or a folder that holds one without its owner (a unit deleted whole takes its journal with it); `409 SET_JOB_UNDER_WAY` for a folder with a 3D set that has a job (below). A link deleted is the link, never what it leads to |
 | `POST {level}/revisions/restore` | Put an earlier content back: `{ path, id, expectedRevision? }`, refused `403 ENGINE_RECORD` over a record only the engine writes, and with `409 CONFLICT` as the write is; `expectedRevision: null` asks that no file be at the path (the undo of a delete), refused with `409` and the file's revision when one is; `410 REVISION_NOT_KEPT` for one no longer kept |
 
+A path that no file can have is refused on each of these but the listings, with why, and nothing is read or changed: `400 BAD_REQUEST` where
+something would be made or written at it, and `404 NOT_FOUND` where it is looked for, to be read, moved, deleted or restored. It is one with a
+NUL in it (in an address, always `400`), one longer than the disk takes, and one through a symbolic link that leads to itself (they were a 500). What may not be changed at such a path is said first, as at any other.
+
+A `settings.yaml` that is no regular file, or is over 1 MiB, says nothing that can be told: the gateway's token is refused `403 operator` whatever it asks of
+it, of its folder or of the level around it. A person moves it or takes it away.
+
 **What a change replaces is kept, whatever its size and type**
 ([ADR-0084](../../../docs/adr/0084-what-replaces-a-file-keeps-what-it-replaced.md)):
 by a write, an upload, a restore and a delete of a file, each made by the one
@@ -2219,6 +2226,10 @@ other in `hides`. The level sees the copy from then on, and later changes of the
 release it pinned. Never over anything: `409 character-exists`. It is one step of the level's journal, whose line of `character.yaml` has
 `copiedFrom`. It takes the space of the releases again where the disk cannot share it, and one of over 2 GiB, texts and releases together, is refused.
 A channel and a film have no level above them: `400 BAD_REQUEST`.
+
+**A rig or a model of a unit, published as a form** of a character is a run of `pva_release_model` at the unit (`POST
+{unit}/tool-runs`), whose `character` is an id alone: `owner/id` is `400 BAD_PARAMS`. Its files are lines of the journal of the level
+whose the character is, and it is undone there. Asked for again as it was, it answers the release there is.
 
 **A cast**: each role with what it pins and its `state`: `ready`, `behind`, `on-paper`, `unpinned`
 or `broken` as `pva_cast` says them, with the released files read again and compared; or

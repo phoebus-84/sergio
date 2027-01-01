@@ -446,6 +446,16 @@ describe("a folder that would change who decides, and has a 3D set in it", () =>
     expect(await move("operator")).toEqual([200, undefined]);
   });
 
+  it("with settings in it that cannot be told is refused for the engine's record, for the set's job, for those settings, and only then for who decides", async () => {
+    const t = await tide({ ...FILES, "locations/quay/settings.yaml": `# ${"x".repeat(2 ** 21)}\n`, "stash/a/set.json": "{}", "stash/a/settings.yaml": `# ${"x".repeat(2 ** 21)}\n`, ".place-jobs/quay/a/pose.json": JOB });
+    const move = async (by: By, from: string, to: string) => { const said = await t.ask(by, "POST", `${FILM}/move`, { from, to }); return [said.statusCode, said.json().error, /is no regular file, or is larger than any settings/.test(said.json().message ?? "")]; };
+    expect(await move("agent", "stash/a", "locations/quay/sets/b")).toEqual([403, "ENGINE_RECORD", false]);
+    for (const by of ["agent", "operator"] as const) expect(await move(by, "locations/quay", "pipelines")).toEqual([409, "SET_JOB_UNDER_WAY", false]);
+    t.put(".place-jobs/quay/a/pose.json", JSON.stringify({ ...JSON.parse(JOB), over: { spent: true } }));
+    expect(await move("agent", "locations/quay", "pipelines")).toEqual([403, "operator", true]);
+    expect(await move("operator", "locations/quay", "pipelines")).toEqual([200, undefined, false]);
+  });
+
   it("is refused for the engine's record before either", async () => {
     const t = await tide({ ...FILES, "stash/a/set.json": "{}", ".place-jobs/quay/b/pose.json": JOB });
     const said = await t.ask("agent", "POST", `${FILM}/move`, { from: "stash/a", to: "locations/quay/sets/b" });
