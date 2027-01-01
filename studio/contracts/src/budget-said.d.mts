@@ -12,3 +12,9 @@ export declare function textHeld(content: string | ArrayBufferView): string;
 export declare function budgetChange(named: string, was: string | null, now: string | null | undefined, parse?: (text: string) => unknown): string | null;
 /** The text of a settings.yaml as it is now; null when there is none. */
 export declare function settingsNow(file: string): string | null;
+/** The text of a settings.yaml, of a regular file no longer than one is: throws for any other. */
+export declare function readSettingsSync(file: string): string;
+/** Whether what is at the place of a settings.yaml is there and is not one: no regular file, or longer than any. */
+export declare function isNoSettings(file: string): boolean;
+/** What is said of it to who may not change it. */
+export declare const NO_SETTINGS: string;

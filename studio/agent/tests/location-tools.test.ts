@@ -161,6 +161,9 @@ describe("a location's set", () => {
     }
   });
 
+  /** Where the job of a step is noted: beside the film's places, and not in the set (ADR-0138). */
+  const noteOf = (step: string) => join(filmDir, ".place-jobs", "yard", "a", `${step}.json`);
+  const noted = () => (existsSync(join(noteOf("a"), "..")) ? readdirSync(join(noteOf("a"), "..")).filter((name) => /^[^.]+\.json$/.test(name)) : []);
   const PICTURES = ["locations/yard/photos/gate.png", "locations/yard/photos/wall.png", "locations/yard/photos/lamp.png"];
   const budget = (limitUsd: number) => writeFileSync(join(filmDir, "settings.yaml"), `budget:\n  currency: USD\n  limitMicros: ${toMicros(limitUsd)}\n`);
   const account = (value: Record<string, unknown> = { plan: "paid", credits: OWN_CREDITS }) => {
@@ -298,7 +301,7 @@ describe("a location's set", () => {
     expect(text).toContain(`next: ${LOCATION_VIEWS_TOOL}`);
     // Posing has run against the service: its result is not told it might be wrong.
     expect(text).not.toContain("not yet run against the service");
-    expect(existsSync(join(setDir, "jobs"))).toBe(false);
+    expect(noted()).toEqual([]);
   });
 
   it("records an unpriced step as unpriced when the film has no budget, and marks an unstated plan as not for commercial use", async () => {
@@ -391,7 +394,10 @@ describe("a location's set", () => {
           expect(readdirSync(outside)).toEqual([]);
           rmSync(join(setDir, name), { recursive: true, force: true });
         };
-        await refusedWith("jobs", () => symlinkSync(outside, join(setDir, "jobs")));
+        symlinkSync(outside, join(filmDir, ".place-jobs-away"));
+        rmSync(join(filmDir, ".place-jobs"), { recursive: true });
+        await refusedWith("../../../../.place-jobs", () => symlinkSync(outside, join(filmDir, ".place-jobs")));
+        rmSync(join(filmDir, ".place-jobs-away"));
         rmSync(join(setDir, "provenance"), { recursive: true, force: true });
         await refusedWith("provenance", () => symlinkSync(outside, join(setDir, "provenance")));
         mkdirSync(join(setDir, "provenance"));
@@ -537,9 +543,9 @@ describe("a location's set", () => {
       const failure = await failed(run(LOCATION_SPLAT_TOOL));
       const operationId = only("posedImages2Splats").id;
       expect(failure.message).toContain(`Atlas operation ${operationId} did not finish within 60s: it is still running there, and may be charged`);
-      expect(failure.message).toContain("The job is written in locations/yard/sets/a/jobs/splat-draft.json: call this tool again with the same arguments to wait for it without paying twice");
-      const job = JSON.parse(readFileSync(join(setDir, "jobs", "splat-draft.json"), "utf-8"));
-      expect(job).toMatchObject({ step: "splat-draft", task: "posedImages2Splats", operationId, price: { credits: 500 }, request: { refine: false }, reserveId: expect.any(String) });
+      expect(failure.message).toContain("The job of locations/yard/sets/a is noted: call this tool again with the same arguments, for night-shift, to go on with it without paying twice");
+      const job = JSON.parse(readFileSync(noteOf("splat-draft"), "utf-8"));
+      expect(job).toMatchObject({ step: "splat-draft", task: "posedImages2Splats", operationId, price: { credits: 500 }, reserveId: expect.any(String) });
       // It left, and may be charged: the reservation was settled at the estimate, not released.
       expect(ledger().slice(-2)).toEqual(["spend-reserved", "spend-settled"]);
       expect(settled().at(-1)).toMatchObject({ cost: { micros: toMicros(0.5) }, basis: "estimate" });
@@ -552,13 +558,13 @@ describe("a location's set", () => {
       const events = ledger().length;
       const updates: string[] = [];
       const result = await run(LOCATION_SPLAT_TOOL, {}, (u) => updates.push((u as { content: { text: string }[] }).content[0]!.text));
-      expect(updates[0]).toContain(`Taking up Atlas operation ${operationId} again (splat-draft, submitted `);
+      expect(updates[0]).toContain(`Taking up Atlas operation ${operationId} again (splat-draft, begun `);
       expect(updates[0]).toContain("nothing is submitted, nothing more is reserved");
       expect(said(result)).toContain("(a job taken up again)");
       expect(readFileSync(join(setDir, "draft.spz"), "utf-8")).toBe("a draft splat");
       expect(fake.submitted("posedImages2Splats")).toHaveLength(1);
       expect(ledger().length).toBe(events);
-      expect(existsSync(join(setDir, "jobs"))).toBe(false);
+      expect(noted()).toEqual([]);
       expect(JSON.parse(readFileSync(join(setDir, "provenance", `${operationId}.json`), "utf-8"))).toMatchObject({ resumed: true, request: { refine: false } });
     });
 
@@ -568,7 +574,7 @@ describe("a location's set", () => {
       await run(LOCATION_SPLAT_TOOL).catch(() => undefined);
       const first = only("posedImages2Splats").id;
       // A session that died before it could write the job down, or a set restored from a copy without it.
-      rmSync(join(setDir, "jobs"), { recursive: true, force: true });
+      rmSync(noteOf("splat-draft"));
       const result = await run(LOCATION_SPLAT_TOOL);
       expect(said(result)).toContain("✅ locations/yard/sets/a/draft.spz");
       // Asked again, under the same key: Atlas answered with the operation it already had.
@@ -583,7 +589,7 @@ describe("a location's set", () => {
       Object.defineProperty(fake, "fetchBytes", { get: () => (async (url: string) => { if (broken) throw new Error("the connection dropped"); return fetchBytes(url); }) });
       atlasWith(fake);
       await expect(run(LOCATION_SPLAT_TOOL)).rejects.toThrow("the connection dropped");
-      expect(existsSync(join(setDir, "jobs", "splat-draft.json"))).toBe(true);
+      expect(existsSync(noteOf("splat-draft"))).toBe(true);
       expect(record().splats).toEqual({});
       // The job itself finished: it is settled, whatever became of the download.
       expect(settled().at(-1)).toMatchObject({ cost: { micros: toMicros(0.5) }, basis: "estimate" });
@@ -595,7 +601,7 @@ describe("a location's set", () => {
       expect(readFileSync(join(setDir, "draft.spz"), "utf-8")).toBe("a draft splat");
       expect(fake.submitted("posedImages2Splats")).toHaveLength(1);
       expect(ledger().length).toBe(events);
-      expect(existsSync(join(setDir, "jobs"))).toBe(false);
+      expect(noted()).toEqual([]);
     });
 
     it("leaves a job running when the call is interrupted, and does not stop it unasked", async () => {
@@ -610,16 +616,16 @@ describe("a location's set", () => {
       expect(failure.message).toContain("call this tool again with the same arguments");
       expect(operation.done).toBe(false);
       expect(fake.requests.some((r) => r.path.endsWith(":cancel"))).toBe(false);
-      expect(existsSync(join(setDir, "jobs", "splat-draft.json"))).toBe(true);
+      expect(existsSync(noteOf("splat-draft"))).toBe(true);
     });
 
     it("does not hand a running job to a call that asks for something else", async () => {
       account({ plan: "paid", credits: OWN_CREDITS, maxWaitMinutes: 1 });
       atlas({ looksUntilDone: 50 });
       await run(LOCATION_VIEWS_TOOL, { viewsId: "around", path: "orbit", count: 3 }).catch(() => undefined);
-      expect(existsSync(join(setDir, "jobs", "views-around.json"))).toBe(true);
+      expect(existsSync(noteOf("views-around"))).toBe(true);
       const failure = await failed(run(LOCATION_VIEWS_TOOL, { viewsId: "around", path: "orbit", count: 5 }));
-      expect(failure.message).toContain(`already has a job for this step (views-around, Atlas operation ${only("atlasGenerate").id}`);
+      expect(failure.message).toContain("has a job under way (views-around, begun ");
       expect(failure.message).toContain("it was asked for something else");
       expect(fake.submitted("atlasGenerate")).toHaveLength(1);
     });
@@ -628,7 +634,7 @@ describe("a location's set", () => {
       // What a session that died mid-wait leaves: a reservation nobody closed, and the job's note with its id.
       atlas({ looksUntilDone: 3 });
       const ref = { channel: FILM, series: "_", episode: "_" };
-      const open = await reserveSpend(filmDir, { episode: ref, capability: "world.reconstruct", provider: "worldlabs-atlas", profile: "worldlabs-atlas/posedImages2Splats.draft", purpose: "a draft, by a session that ended", estimate: { currency: "USD", micros: toMicros(0.5) } });
+      const open = await reserveSpend(filmDir, { episode: ref, capability: "world.reconstruct", provider: "worldlabs-atlas", profile: "worldlabs-atlas/posedImages2Splats.draft", purpose: "location yard, set a: draft splat from 3 frames", estimate: { currency: "USD", micros: toMicros(0.5) } });
       if (!open.ok) throw new Error(open.reason);
       const request = { posedFrames: JSON.parse(readFileSync(join(setDir, "posed.json"), "utf-8")).frames.map(({ centroidWorld: _centroid, ...frame }: Record<string, unknown>) => frame), refine: false };
       const operation = await new AtlasClient({ config: { apiKey: "k", baseUrl: FAKE_API_ROOT, maxRetries: 0 }, transport: fake.transport }).submit("posedImages2Splats", request);
@@ -655,7 +661,7 @@ describe("a location's set", () => {
         if (once) {
           once = false;
           const now = record();
-          now.splats.draft = { file: "draft.spz", written: "by another step, meanwhile" };
+          now.splats.draft = { operationId: "op_9", file: "draft.spz", written: "by another step, meanwhile" };
           writeFileSync(join(setDir, "set.json"), JSON.stringify(now));
         }
         return original(url);
@@ -663,7 +669,7 @@ describe("a location's set", () => {
       atlasWith(fake);
       await run(LOCATION_VIEWS_TOOL, { viewsId: "around", path: "orbit", count: 2 });
       expect(record().views.around).toMatchObject({ frames: 2 });
-      expect(record().splats.draft).toEqual({ file: "draft.spz", written: "by another step, meanwhile" });
+      expect(record().splats.draft).toEqual({ operationId: "op_9", file: "draft.spz", written: "by another step, meanwhile" });
     });
 
     it("spends nothing on what Atlas turns away — too many requests, no credits, a wrong request — or on a call interrupted before it left", async () => {
@@ -671,7 +677,7 @@ describe("a location's set", () => {
         atlas({ refusing: { posedImages2Splats: refusal } });
         await expect(run(LOCATION_SPLAT_TOOL)).rejects.toThrow(said_);
         expect(ledger().slice(-2)).toEqual(["spend-reserved", "spend-released"]);
-        expect(existsSync(join(setDir, "jobs"))).toBe(false);
+        expect(noted()).toEqual([]);
       }
 
       atlas();
@@ -687,7 +693,7 @@ describe("a location's set", () => {
       await expect(run(LOCATION_SPLAT_TOOL)).rejects.toThrow(/failed \(EXECUTION_FAILED\): The task failed during execution\./);
       expect(ledger().slice(-2)).toEqual(["spend-reserved", "spend-released"]);
       // It ended there: there is nothing to take up, and the step can be asked for again.
-      expect(existsSync(join(setDir, "jobs"))).toBe(false);
+      expect(noted()).toEqual([]);
       expect(record().splats).toEqual({});
 
       atlas({ failing: { atlasGenerate: { reason: "THROTTLED", message: "No capacity." } } });
@@ -695,7 +701,7 @@ describe("a location's set", () => {
       // Nothing says a failed render is free: the budget keeps counting it until someone looks at the account.
       expect(ledger().slice(-2)).toEqual(["spend-reserved", "spend-settled"]);
       expect(settled().at(-1)).toMatchObject({ basis: "estimate" });
-      expect(existsSync(join(setDir, "jobs"))).toBe(false);
+      expect(noted()).toEqual([]);
     });
 
     it("stops a job at Atlas when told to, and forgets it", async () => {
@@ -705,21 +711,23 @@ describe("a location's set", () => {
       const operation = only("posedImages2Splats");
       await expect(run(LOCATION_SETS_TOOL, { cancel: { location: "yard", set: "a", step: "mesh-draft" } })).rejects.toThrow("has no job named mesh-draft: its jobs are splat-draft");
       const text = said(await run(LOCATION_SETS_TOOL, { cancel: { location: "yard", set: "a", step: "splat-draft" } }));
-      expect(text).toContain(`🛑 asked Atlas to stop ${operation.id} (locations/yard/sets/a, splat-draft): it is now cancelled`);
+      expect(text).toContain(`🛑 Atlas stopped ${operation.id} (locations/yard/sets/a, splat-draft)`);
       expect(fake.requests.find((r) => r.path.endsWith(":cancel"))!.body).toMatchObject({ requestId: expect.stringMatching(/^cancel-op_/), reason: "stopped from the studio" });
       expect(operation.cancelled).toBe(true);
-      expect(existsSync(join(setDir, "jobs"))).toBe(false);
+      expect(noted()).toEqual([]);
       expect(text).not.toContain("⏳");
     });
 
-    it("drops the note of a job Atlas will not stop, so the step is not stuck behind it", async () => {
+    it("keeps the note of a job Atlas will not stop, which may be running, and forgets it when it is given up, so the step is not stuck behind it", async () => {
       account({ plan: "paid", credits: OWN_CREDITS, maxWaitMinutes: 1 });
       atlas({ looksUntilDone: 50 });
       await run(LOCATION_SPLAT_TOOL).catch(() => undefined);
       fake.interruptions.push({ status: 403, code: "FORBIDDEN" });
       const text = said(await run(LOCATION_SETS_TOOL, { cancel: { location: "yard", set: "a", step: "splat-draft" } }));
-      expect(text).toContain(`🛑 Atlas would not stop ${only("posedImages2Splats").id} (HTTP 403: the key lacks operations.cancel). Its note is dropped`);
-      expect(existsSync(join(setDir, "jobs"))).toBe(false);
+      expect(text).toMatch(new RegExp(`Atlas would not stop ${only("posedImages2Splats").id} \\(.*HTTP 403: the key lacks operations\\.cancel\\): it may be running`));
+      expect(noted()).toEqual(["splat-draft.json"]);
+      expect(said(await run(LOCATION_SETS_TOOL, { cancel: { location: "yard", set: "a", step: "splat-draft", giveUp: true } }))).toContain("is given up, and Atlas was not asked. Its price stays on the ledger of night-shift");
+      expect(noted()).toEqual([]);
     });
 
     it("lists what a film's sets hold, what they are taken to have cost, their licence, and what each step is priced at", async () => {
@@ -756,7 +764,7 @@ describe("a location's set", () => {
 
   it("asks for the place of a job's note before anything is sent: refused there, nothing was sent or spent", async () => {
     account();
-    symlinkSync(join(setDir, "jobs", "pose.json"), join(filmDir, "settings.yaml"));
+    symlinkSync(noteOf("pose"), join(filmDir, "settings.yaml"));
     await expect(askedThrough({ by: "agent", entry: "a test" }, () => atTheDoors(root, () => pose()))).rejects.toMatchObject({ code: "operator" });
     expect(submissions()).toEqual([]);
     expect(settled().map(({ cost }) => cost.micros)).toEqual([]);
@@ -771,17 +779,18 @@ describe("a location's set", () => {
       const answer = await transport.request(...asked);
       if (asked[0].url.includes("/tasks:") && !existsSync(join(filmDir, "journal", "linked"))) {
         writeFileSync(join(filmDir, "journal", "linked"), "");
-        symlinkSync(join(setDir, "jobs", "pose.json"), join(filmDir, "settings.yaml"));
+        symlinkSync(noteOf("pose"), join(filmDir, "settings.yaml"));
       }
       return answer;
     } } });
     atlasWith(fake);
     const updates: string[] = [];
     await askedThrough({ by: "agent", entry: "a test" }, () => atTheDoors(root, () => pose({}, (u) => updates.push((u as { content: { text: string }[] }).content[0]!.text))));
-    expect(updates.filter((line) => /has the job \(operation \S+\), but its note was not written: .*a person's/.test(line))).toHaveLength(1);
+    expect(updates.filter((line) => /has the job \(operation \S+\), but its note does not say so yet: .*a person's/.test(line))).toHaveLength(1);
     expect(submissions()).toHaveLength(1);
     expect(record().posed).toMatchObject({ frames: 3 });
     expect(settled()).toHaveLength(1);
-    expect(existsSync(join(filmDir, "settings.yaml"))).toBe(false);
+    // A person's file by then: it is as it was before.
+    expect(JSON.parse(readFileSync(noteOf("pose"), "utf-8"))).toMatchObject({ operationId: null, over: null });
   });
 });

@@ -77,8 +77,7 @@ it("every source of a tool that names a settings.yaml is known, and what it does
 
 /** Each source of a tool that has a folder moved or taken away, or a file by the history, and which: none a unit's, which guarded-write.mjs refuses the agent (ADR-0115). */
 const MOVERS: Record<string, string> = {
-  "studio/agent/src/location-tools.ts": "takeFolder: a location's, where nothing is in it",
-  "studio/agent/src/place-jobs.ts": "takeFolder: that of the jobs of a place's sets, where nothing is in it (ADR-0137)",
+  "studio/agent/src/place-jobs.ts": "takeFolder×2: that of the jobs of a place's sets, and that of a film's set in which they were, where nothing is in it (ADR-0137, ADR-0138)",
   "studio/agent/src/release-tools.ts": "takeFolder×2: a release of a character that was put there and is not on record",
   "studio/cast/src/kept.ts": "takeFolder: a character's, where nothing is in it nor in any folder of it",
   "studio/contracts/src/unit-outputs.mjs": "deleteFile: a file that a step no longer makes, in its unit",

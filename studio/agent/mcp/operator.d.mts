@@ -16,12 +16,14 @@ export interface OperatorTool {
   filmOrEpisode: boolean;
   /** The places its schema leaves open (`$.batch[].inputs`) that it hands on as data: any name may be there. */
   opaque: readonly string[];
+  /** The parameters that are an id alone: never another owner's. */
+  idsAlone: readonly string[];
   /** Its `tool` and `params` are another tool's call, held as that call would be. */
   asksOfAnother: boolean;
 }
 
 /** A tool as far as its parameters are held by it. */
-export type HeldTool = Pick<OperatorTool, "name" | "parameters"> & Partial<Pick<OperatorTool, "episodeOnly" | "filmOrEpisode" | "opaque" | "asksOfAnother">>;
+export type HeldTool = Pick<OperatorTool, "name" | "parameters"> & Partial<Pick<OperatorTool, "episodeOnly" | "filmOrEpisode" | "opaque" | "idsAlone" | "asksOfAnother">>;
 
 /** The unit a run is for, by its three positions (`_` for a film's level itself), and whether it is a film's. */
 export interface RunUnit {

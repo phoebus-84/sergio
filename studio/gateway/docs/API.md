@@ -1096,9 +1096,16 @@ unit then showed in the library (#200). Opening a review thread (`POST
 | `PUT {level}/file/*` | Write a file's text as `PUT {level}/files` does, refused `403 ENGINE_RECORD` as it is: `{ content }` (the channel's and the series' also take the text as a plain body). `content` not a string, or a path that names a folder or goes through a file: `400 BAD_REQUEST` (it was a 500). The revision read goes in `If-Match`: bare, quoted (`"…"`, an ETag's form) or weak and quoted (`W/"…"`), all one revision; a list (`"…", "…"`) of which any will do, refused with `details.expectedRevision` the list; one that names nothing (`""`, `W/""`, an empty item) is `400 BAD_REQUEST` and writes nothing (it wrote unguarded); `*` writes over whatever is there and is refused `409 CONFLICT` (`currentRevision: null`) when no file is; none writes or creates. Before, a quoted revision was refused 409 whatever the file held, and `*` created a missing file. In `PUT {level}/files`, an `expectedRevision` of `"*"` means the same. The episode's answers `{ path, revision, size, mtime, previousRevision }`, the channel's and the series' `{ ok, revision, path }` |
 | `POST {level}/files` | Create a file `{ path, kind?: "file", content? }`, answered `201 { path, kind, revision }`, or a folder `{ path, kind: "directory" }`; `409 CONFLICT` when something is at the path; `403 ENGINE_RECORD` for a record only the engine writes, or a folder in one |
 | `POST {level}/upload` | Files of any type, multipart, with an optional `dir` field first, answered `201 { level, uploaded }`. Every file is decided before any is written: one refused leaves none of the others written. A file whose path names a folder, or goes through a file: `400 BAD_REQUEST`, nothing written (it was a 500, after the files before it were written). One whose path leads out of the level through a link: `403 FORBIDDEN`, nothing written; it used to be written outside the level, which was a defect. What a file replaces is kept, as a write's is (ADR-0084). A record only the engine writes: `403 ENGINE_RECORD` |
-| `POST {level}/move` | `{ from, to }`, answered `{ from, to }`; `404` with no `from`, `409 CONFLICT` with something at `to`; `403 ENGINE_RECORD` moving a record only the engine writes, a folder that holds one without its owner, or a file onto one's place. A link moved is the link |
-| `DELETE {level}/files?path=&recursive=&expectedRevision=` | Answered `{ path, deleted: true }`; with `expectedRevision`, refused with `409 CONFLICT` as a write is when the file moved on from it, is gone, or is a folder or a link now (one that is no revision: `400 BAD_REQUEST`); a folder not empty needs `recursive=true` (else `409`); `403 ENGINE_RECORD` for a record only the engine writes, or a folder that holds one without its owner (a unit deleted whole takes its journal with it). A link deleted is the link, never what it leads to |
+| `POST {level}/move` | `{ from, to }`, answered `{ from, to }`; `404` with no `from`, `409 CONFLICT` with something at `to`; `403 ENGINE_RECORD` moving a record only the engine writes, a folder that holds one without its owner, or a file onto one's place; `409 SET_JOB_UNDER_WAY` a folder with a 3D set that has a job (below). A link moved is the link |
+| `DELETE {level}/files?path=&recursive=&expectedRevision=` | Answered `{ path, deleted: true }`; with `expectedRevision`, refused with `409 CONFLICT` as a write is when the file moved on from it, is gone, or is a folder or a link now (one that is no revision: `400 BAD_REQUEST`); a folder not empty needs `recursive=true` (else `409`); `403 ENGINE_RECORD` for a record only the engine writes, or a folder that holds one without its owner (a unit deleted whole takes its journal with it); `409 SET_JOB_UNDER_WAY` for a folder with a 3D set that has a job (below). A link deleted is the link, never what it leads to |
 | `POST {level}/revisions/restore` | Put an earlier content back: `{ path, id, expectedRevision? }`, refused `403 ENGINE_RECORD` over a record only the engine writes, and with `409 CONFLICT` as the write is; `expectedRevision: null` asks that no file be at the path (the undo of a delete), refused with `409` and the file's revision when one is; `410 REVISION_NOT_KEPT` for one no longer kept |
+
+A path that no file can have is refused on each of these but the listings, with why, and nothing is read or changed: `400 BAD_REQUEST` where
+something would be made or written at it, and `404 NOT_FOUND` where it is looked for, to be read, moved, deleted or restored. It is one with a
+NUL in it (in an address, always `400`), one longer than the disk takes, and one through a symbolic link that leads to itself (they were a 500). What may not be changed at such a path is said first, as at any other.
+
+A `settings.yaml` that is no regular file, or is over 1 MiB, says nothing that can be told: the gateway's token is refused `403 operator` whatever it asks of
+it, of its folder or of the level around it. A person moves it or takes it away.
 
 **What a change replaces is kept, whatever its size and type**
 ([ADR-0084](../../../docs/adr/0084-what-replaces-a-file-keeps-what-it-replaced.md)):
@@ -1234,6 +1241,11 @@ unit that holds a cut's record, or something guarded kept through a link, moved 
 another kind; and a folder moved to where a unit is read with one of these, or a record of the
 engine's, in it. The message says what to do instead.
 
+While a 3D set has a job at its provider, its folder is not moved, renamed or deleted, nor is its place's or any folder
+round it below the level, and no other is moved to where it is: `409 SET_JOB_UNDER_WAY` (`SetJobRefusal`, ADR-0138), to any
+credential, with `details: { path, set, step, askedBy }`. The job is noted by those names. It is collected, stopped or given up first
+(`pva_location_sets`). A level moved or deleted whole takes its notes with it, and is not refused.
+
 The records only the engine writes are refused to every route here that
 changes something, `403 ENGINE_RECORD` with `details: { path, record }`
 (`EngineRecordRefusal` of `level-files.schema.json`; #264), to any
@@ -1248,8 +1260,10 @@ withdrawn names (`reference-source`), anything in a `.revisions`
 stages and of its spend ledger, and the mark that what is kept of an episode's
 renders is the engine's, without which none of it is used and no section's record
 is believed, ADR-0117; the library's own hold the mark of each open
-turn too), anything in a `.place-jobs` (`place-jobs`: the job a 3D set of a
-channel's or a series' place has at a provider, ADR-0137), anything in a `.making` (`staging`: what its tools at work are
+turn too), the `set.json` of a 3D set, a film's or a place's, and anything in its
+`jobs` (`place-set`: what the set holds, ADR-0138; a set's folder is still moved or deleted whole,
+and none is made of a folder that was not one), anything in a `.place-jobs` (`place-jobs`: the jobs that 3D sets
+have at a provider, ADR-0137, ADR-0138), anything in a `.making` (`staging`: what its tools at work are
 making, which no listing shows), anything in a unit's `.cache/turns`
 (`turns`: there while the agent's turn is, ADR-0090; so `.cache` itself is not
 removed then) or `journal/turns` (`turns` too), anything in a unit's
@@ -2213,6 +2227,10 @@ release it pinned. Never over anything: `409 character-exists`. It is one step o
 `copiedFrom`. It takes the space of the releases again where the disk cannot share it, and one of over 2 GiB, texts and releases together, is refused.
 A channel and a film have no level above them: `400 BAD_REQUEST`.
 
+**A rig or a model of a unit, published as a form** of a character is a run of `pva_release_model` at the unit (`POST
+{unit}/tool-runs`), whose `character` is an id alone: `owner/id` is `400 BAD_PARAMS`. Its files are lines of the journal of the level
+whose the character is, and it is undone there. Asked for again as it was, it answers the release there is.
+
 **A cast**: each role with what it pins and its `state`: `ready`, `behind`, `on-paper`, `unpinned`
 or `broken` as `pva_cast` says them, with the released files read again and compared; or
 `not-checked`, when that could not be told, with why in `reason`: it is not to be shown as ready.
@@ -2710,6 +2728,7 @@ Uploads are multipart and capped on their own.
 | `REQUEST_KEY_UNANSWERED` | 409 | An `Idempotency-Key` whose gateway is gone and whose answer is not known, with `details.takenAt`, `details.started` and `details.work`; nothing was started again |
 | `REQUEST_KEY_ANSWER_NOT_KEPT` | 409 | An `Idempotency-Key` whose work was done and whose answer is not kept, with `details.status` and `details.read` |
 | `REQUEST_KEY_LET_GO` | 409 | An `Idempotency-Key` whose request was refused before anything was started, with `details.status`: nothing starts with it; a new key is safe (ADR-0124) |
+| `SET_JOB_UNDER_WAY` | 409 | A move, a rename or a delete of a folder that is or holds a 3D set with a job under way at its provider, with `details: { path, set, step, askedBy }`; collect the job, stop it or give it up first; nothing changed (ADR-0138) |
 | `operator` | 403 | The agent's credential asked, of any route that writes in the library, a change of what is a person's (a cut's record, a reference picture's, a `cast.yaml`, a `location.yaml` of a channel or a series, the settings that choose `agent.mode`, who decides in a film under way (ADR-0136), what makes a film, a unit that holds one of these), by whatever path or link leads there, with `details.path`; `message` says what to do; nothing changed. A film's routes answer it also for keeping a cut |
 | `ENGINE_RECORD` | 403 | Any route that writes in the library asked, by whatever path or link leads there, to change a record only the engine writes (a unit's journal, its session record, a signed review or reference, a reference's snapshot or the render it names, a `.revisions` store, a `.making`, a `.requests`, a `.cut/history`, a project's `.cache/media`), or to read or list a `.requests`, which no route does (ADR-0103), with `details.path` and `details.record`; nothing changed |
 | `FORBIDDEN` | 403 | A path the library mount will not serve (e.g. one with `..`); a library address whose signature does not open it, with `details.reason` (`SIGNATURE_INVALID`, `SIGNATURE_EXPIRED`, `SIGNATURE_TOO_LONG`); any request under a `Host` the gateway is not configured for, `details.reason: "UNKNOWN_HOST"` |

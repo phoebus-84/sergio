@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { engineRecordAt } from "../src/engine-records.mjs";
-import { placeJobPath, placePath, placeSetPath } from "../src/layout.mjs";
+import { engineRecordAt, engineRecordIn } from "../src/engine-records.mjs";
+import { filmSetJobPath, placeJobPath, placePath, placeSetPath } from "../src/layout.mjs";
 import { isPlaceId, placesNamed, validatePlace } from "../src/place.mjs";
 import { PLACE_ANSWERS, PLACE_REFUSALS, PLACE_REQUESTS, PLACE_ROUTES, validatePlaceAnswer } from "../src/place-answers.mjs";
 import { isWork, localPlaceOf } from "../src/travels.mjs";
@@ -72,7 +72,32 @@ test("where a 3D set of a place is, and the note of its job: by names, in the le
   }
   // The note stays on the machine and is the engine's; the set is the work.
   assert.deepEqual([engineRecordAt("series/physics/.place-jobs/harbour/a.json".split("/")), localPlaceOf(".place-jobs/harbour/a.json")], ["place-jobs", ".place-jobs/"]);
-  assert.deepEqual([engineRecordAt("locations/harbour/sets/a/set.json".split("/")), localPlaceOf("locations/harbour/sets/a/set.json")], [null, null]);
+  assert.deepEqual([engineRecordAt("locations/harbour/sets/a/set.json".split("/")), localPlaceOf("locations/harbour/sets/a/set.json")], ["place-set", null]);
+});
+
+test("the record of a 3D set, a film's and a place's, is the engine's, and goes with its set's folder", () => {
+  for (const level of ["", "tide/", "lessons/series/physics/"]) {
+    const set = `${level}locations/harbour/sets/a`;
+    const parts = (path) => path.split("/");
+    assert.deepEqual(engineRecordIn(parts(`${set}/set.json`)), { record: "place-set", owner: parts(set).length });
+    // What a film's set noted of its jobs before they were noted beside the places.
+    assert.deepEqual(engineRecordIn(parts(`${set}/jobs/pose.json`)), { record: "place-set", owner: parts(set).length });
+    for (const file of ["posed.json", "licence.json", "views/around/views.json", "views/set.json", "draft.glb"]) assert.equal(engineRecordAt(parts(`${set}/${file}`)), null, file);
+    assert.equal(engineRecordAt(parts(`${set}/Set.JSON.`), true), "place-set");
+    assert.deepEqual([localPlaceOf(`${set}/set.json`), isWork(`${set}/set.json`)], [null, true]);
+  }
+  assert.equal(engineRecordAt(["locations", "harbour", "set.json"]), null);
+});
+
+test("where the job of a film's set is noted: one for each step, by names, and of a film alone", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "contracts-film-set-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "tide"));
+  writeFileSync(join(root, "tide/film.yaml"), "title: Tide\n");
+  assert.equal(filmSetJobPath(root, "tide", "car_park", "a", "views-around"), join(root, "tide/.place-jobs/car_park/a/views-around.json"));
+  for (const names of [["..", "a", "pose"], ["yard", "..", "pose"], ["yard", "a", "../pose"], ["yard", "a", "pose.record"], ["yard", "a", undefined]]) assert.throws(() => filmSetJobPath(root, "tide", ...names), { code: "UNIT_NAME" }, names.join());
+  assert.throws(() => filmSetJobPath(root, "lessons", "yard", "a", "pose"), { code: "PLACE_OF_FILM" });
+  assert.equal(engineRecordAt("tide/.place-jobs/car_park/a/pose.json".split("/")), "place-jobs");
 });
 
 test("a place's record travels with its channel, and what it was before stays on the machine", () => {

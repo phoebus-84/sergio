@@ -80,6 +80,8 @@ export declare function placeSetPath(root: string, level: { channel: string; ser
 export declare const PLACE_JOBS_DIR: ".place-jobs";
 /** The note of the one job a set of such a place can have. */
 export declare function placeJobPath(root: string, level: { channel: string; series?: string | undefined }, id: string, set: string): string;
+/** The note of the job a step of a film's set can have (ADR-0138); of a channel, refused. */
+export declare function filmSetJobPath(root: string, film: string, location: string, set: string, step: string): string;
 export declare function sourcePath(root: string, channel: string, name: string): string;
 export declare function workspacePath(
   root: string,

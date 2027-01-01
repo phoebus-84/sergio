@@ -23,7 +23,7 @@ import { UiIgnore } from "../workspace/uiignore.js";
 import { isSessionRecord } from "../agent/session-record.js";
 import { engineRecordAt } from "@studio/contracts/src/engine-records.mjs";
 import type { Looks } from "@studio/contracts/src/guarded-names.mjs";
-import { placeIn, realPathOf, type RecordHit } from "@studio/contracts/src/file-place.mjs";
+import { recordTouched, placeIn, realPathOf, type RecordHit } from "@studio/contracts/src/file-place.mjs";
 import { EventBus, createEvent } from "../events/bus.js";
 import { GatewayError, ErrorCode, refuse, withoutLibraryPlace } from "../errors/index.js";
 import { isEngineOnly } from "@studio/contracts/src/path-guard.mjs";
@@ -38,6 +38,7 @@ import { listRevisions, noLongerKept, revisionFile } from "@studio/contracts/src
 import {
   deleteFile, makeFolder, moveFile, putBackLeft, restoreFile, revisionOf, writeFiles, type FileHistory, type FileRefusal, type FilesWritten, type Stale, type StepStopped, type WrittenFile,
 } from "@studio/contracts/src/file-history.mjs";
+import type { SetJobNoted } from "@studio/contracts/src/set-jobs.mjs";
 import type {
   FileCreated, FileDeleted, FileEntry, FileMoved, FilesUploaded, FileWritten, LevelListing, RevisionList, RevisionRestored,
 } from "@studio/contracts/bindings/ts/level-files.ts";
@@ -226,6 +227,28 @@ export function refuseRecord(reply: FastifyReply, hit: RecordHit): FastifyReply 
   return reply.status(error.statusCode).send(error.toJSON());
 }
 
+/** The routes that read or change a file by the path a request gives: a level's, whatever the level. */
+const BY_PATH = /\/(?:files|file\/\*|upload|move|revisions\/restore)$/;
+
+/** Why nothing can be at a path of a level, by the name it was asked by; null where something may be. Asked of the disk, which says how long a name of its own can be; `isRead`, of what is there and not of a link at it. */
+async function whyNoPath(level: string, name: string, isRead = false): Promise<string | null> {
+  if (name.includes("\0")) return "a name has a character in it that none can have";
+  const at = path.resolve(level, name.replace(/^\/+/, ""));
+  const said = async (place: string): Promise<string | undefined> => (isRead ? fs.stat(place) : fs.lstat(place)).then(() => undefined, (error: NodeJS.ErrnoException) => error.code);
+  const whole = await said(at);
+  if (whole === "ELOOP") return "it goes through a symbolic link that leads to itself";
+  // In a folder that is not there, a name too long is told only by itself.
+  const names = whole === "ENOENT" ? path.relative(level, at).split(path.sep) : [];
+  for (const code of [whole, ...await Promise.all(names.map((each) => said(path.join(level, each))))]) if (code === "ENAMETOOLONG") return "it is longer than a name, or a path, can be";
+  return null;
+}
+
+/** A name as it is said in a refusal: one that is too long is not said whole. */
+const inShort = (name: string): string => (name.length > 200 ? `${name.slice(0, 200)}…` : name).replaceAll("\0", "\uFFFD");
+
+/** Refuse a path where there can be nothing: to make something there is a wrong request, and what is looked for there is not there. */
+const refuseNoPath = (reply: FastifyReply, name: string, why: string, isLookedFor = false): FastifyReply => fail(reply, isLookedFor ? 404 : 400, isLookedFor ? "NOT_FOUND" : "BAD_REQUEST", `There can be no file at ${inShort(name)}: ${why}. Nothing was read or changed`);
+
 /**
  * Hold every path of a level that a request names, in its address, its query
  * or its body, out of the folders only the engine reads (ADR-0103): by where
@@ -250,11 +273,26 @@ export function registerUnreadGuard(app: FastifyInstance, root: string): void {
     }
     const isPath = (name: unknown): name is string => typeof name === "string" && name !== "" && !name.includes("\0");
     const places = [...inLevel.filter(isPath).map((name) => ({ name, at: path.resolve(level, name.replace(/^\/+/, "")) })), ...onMachine.filter(isPath).map((name) => ({ name, at: path.resolve(name) }))];
-    if (places.length === 0) return;
     const library = await realPathOf(path.resolve(root));
     for (const { name, at } of places) {
       if (!isEngineOnly(path.resolve(root), at) && !isEngineOnly(library, await realPathOf(at))) continue;
       return refuse(reply, 403, ErrorCode.ENGINE_RECORD, `${withoutLibraryPlace(name, root)} is ${RECORD_NAMES.requests}, which only the engine reads and writes. Nothing was read or changed`, { path: withoutLibraryPlace(name, root), record: "requests" });
+    }
+    const url = request.routeOptions.url ?? "", isRead = request.method === "GET";
+    if (!BY_PATH.test(url) || (isRead && params["*"] === undefined)) return;
+    const { from } = (request.body ?? {}) as { from?: unknown };
+    for (const name of inLevel) {
+      // A path out of the level is refused as that, by its route.
+      const at = typeof name === "string" ? resolveInside(level, name) : null;
+      if (at === null || typeof name !== "string") continue;
+      const why = await whyNoPath(level, name, isRead);
+      if (why === null) continue;
+      // What is not to be changed there is said first, as of any other path.
+      const hit = isRead ? null : await recordTouched(level, at, inShort(name)).catch(() => null);
+      if (hit) return refuseRecord(reply, hit);
+      const held = isRead ? null : await refusedToAgent(root, request, [{ absolute: at, after: "", named: inShort(name) }]).catch(() => null);
+      if (held) return refuseToAgent(reply, held);
+      return refuseNoPath(reply, name, why, isRead || request.method === "DELETE" || url.endsWith("/restore") || (url.endsWith("/move") && name === from));
     }
   });
 }
@@ -274,6 +312,7 @@ const RECORD_NAMES: Record<RecordHit["record"], string> = {
   pairings: "among the library's proven pairings, which a person's approval alone makes",
   rentals: "among what is kept of the library's rented machines: what runs, what was approved and what each cost",
   requests: "in the folder of the keys of the requests that started work here",
+  "place-set": "the record of a 3D set, which the tools that make its steps write",
   "place-jobs": "in the folder of the jobs that the 3D sets of places here have at a provider",
   "media-copies": "in the folder of what is measured of the files and of their light copies",
   "cut-history": "in the folder of the cuts that a unit's cut replaced, which an undo puts back",
@@ -328,6 +367,13 @@ export function refuseChange(reply: FastifyReply, refusal: FileRefusal, expected
     case "no-unit": return refuse(reply, 404, ErrorCode.UNIT_NOT_FOUND, "The unit is not in the library");
   }
 }
+
+/** A folder with the 3D set of a job that is noted by the folder's name (ADR-0138): said with what frees it. */
+const refuseSetJob = (reply: FastifyReply, relative: string, { set, step, by }: SetJobNoted) =>
+  refuse(reply, 409, ErrorCode.SET_JOB_UNDER_WAY, step === null
+    ? `Whether the 3D set ${set} has a job under way is not known, since the note of it cannot be read: ${relative} is not moved or deleted. A person looks at the provider's own list of jobs, and then takes the note away on the disk (.place-jobs). Nothing was changed`
+    : `The 3D set ${set} has a job under way (${step}${by ? `, asked for by ${by}` : ""}), noted by its name: ${relative} is not moved or deleted, or that step would be paid again. Collect it by asking for the step again, or stop it, or give it up (pva_location_sets { cancel }), and then ask for this again. Nothing was changed`,
+  { path: relative, set, step, askedBy: by });
 
 /** An earlier content that was kept and is not any more (ADR-0094): said with when, for a history to show it. */
 const refuseNotKept = (reply: FastifyReply, relative: string, id: string, droppedAt: string | null) =>
@@ -583,6 +629,8 @@ export function registerWorkspaceFileRoutes(
       if (!abs) {
         return fail(reply, 403, "FORBIDDEN", `Path escapes the workspace: ${rel}`);
       }
+      const why = await whyNoPath(levelDir, rel);
+      if (why !== null) return refuseNoPath(reply, rel, why);
       files.push({ rel, abs, buffer: await part.toBuffer() });
     }
     if (!files.length) return fail(reply, 400, "BAD_REQUEST", "No files in the request");
@@ -635,6 +683,7 @@ export function registerWorkspaceFileRoutes(
     if (result.outcome === "missing") return fail(reply, 404, "NOT_FOUND", `No such path: ${body.from}`);
     if (result.outcome === "exists") return fail(reply, 409, "CONFLICT", `Already exists: ${body.to}`);
     if (result.outcome === "refused") return refuseToAgent(reply, result.refusal);
+    if (result.outcome === "set-job") return refuseSetJob(reply, result.path, result.job);
     if (result.outcome !== "moved") return refuseChange(reply, result);
     const answer: FileMoved = { from: body.from, to: body.to };
     return reply.send(answer);
@@ -803,6 +852,7 @@ export function registerWorkspaceFileRoutes(
     switch (result.outcome) {
       case "deleted": return reply.send({ path: relative, deleted: true } satisfies FileDeleted);
       case "refused": return refuseToAgent(reply, result.refusal);
+      case "set-job": return refuseSetJob(reply, result.path, result.job);
       case "root": return fail(reply, 403, "FORBIDDEN", "Refusing to delete the workspace root");
       case "missing": return fail(reply, 404, "NOT_FOUND", `No such path: ${relative}`);
       case "not-empty":

@@ -8,8 +8,25 @@
 // history function.
 // ---------------------------------------------------------------------------
 
-import { readFileSync } from "node:fs";
+import { NotRegularFile } from "./disk.mjs";
 import { canonicalJson } from "./receipt.mjs";
+import { FileTooLarge, readRegularFileSync } from "./regular-file.mjs";
+
+/** The longest settings.yaml that is read to judge a change: any is a few lines. */
+const SETTINGS_LONGEST = 1024 * 1024;
+/** The text of a settings.yaml, for who judges a change by it: of a regular file no longer than one is, or it throws (regular-file.mjs). */
+export const readSettingsSync = (file) => readRegularFileSync(file, { maxBytes: SETTINGS_LONGEST }).toString("utf-8");
+/** Whether what is at the place of a settings.yaml is there and is not one: no regular file, or longer than any. */
+export function isNoSettings(file) {
+  try {
+    readSettingsSync(file);
+    return false;
+  } catch (error) {
+    return error instanceof NotRegularFile || error instanceof FileTooLarge;
+  }
+}
+/** What is said of it to who may not change it. */
+export const NO_SETTINGS = "is no regular file, or is larger than any settings: what it sets cannot be told, so it is a person's to put right, not the agent's (ADR-0073). Nothing was changed";
 
 /** Only blank lines and `#` comments (a BOM and CRLF allowed): settings that declare nothing. */
 export const declaresNothing = (text) => text.replace(/^\uFEFF/, "").split(/\r?\n/).every((line) => /^\s*(#.*)?$/.test(line));
@@ -65,7 +82,7 @@ export function budgetChange(named, was, now, parse = shared.parse) {
 /** The text of a settings.yaml as it is on the disk now; null when there is none, and what is no settings when it cannot be read. */
 export function settingsNow(file) {
   try {
-    return readFileSync(file, "utf-8");
+    return readSettingsSync(file);
   } catch (error) {
     return error.code === "ENOENT" || error.code === "ENOTDIR" ? null : ": unreadable: [";
   }

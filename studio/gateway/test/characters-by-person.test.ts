@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import fs, { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import fsp from "node:fs/promises";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -183,6 +183,13 @@ describe("a character made", () => {
     for (const [place, status, error] of [["tide/characters", 422, "not-read"], ["tide/characters/owl", 409, "character-exists"]] as const) {
       put(place, "a file");
       expect(await refused("POST", `${FILM}/characters`, { id: "owl", name: "Owl" }), place).toMatchObject({ status, error });
+      rmSync(at("tide/characters"), { recursive: true });
+      mkdirSync(dirname(at(place)), { recursive: true });
+      execFileSync("mkfifo", [at(place)]);
+      const answer = await ask("person", "POST", `${FILM}/characters`, { id: "owl", name: "Owl" });
+      expect([answer.status, answer.body.error], `a pipe at ${place}`).toEqual([status, error]);
+      held("CharacterRefusal", answer.body);
+      expect(lstatSync(at(place)).isFIFO()).toBe(true);
       rmSync(at("tide/characters"), { recursive: true });
     }
   });

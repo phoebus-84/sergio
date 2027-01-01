@@ -15,21 +15,24 @@ import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, delimiter, dirname, join, relative } from "node:path";
+import { basename, delimiter, dirname, join, relative, sep } from "node:path";
 import fsp from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { FAKE_API_ROOT } from "@av/worldlabs-atlas";
 import { editSpec, specEpisode } from "@studio/episode/testing";
 import { createFilm, createScene, createShot, editCut, unitOf } from "@studio/film";
+import { createCharacter, readCharacter } from "@studio/cast";
+import { undoStep } from "@studio/contracts/src/generation-results.mjs";
 import { deleteFile, restoreFile } from "@studio/contracts/src/file-history.mjs";
 import { UNIT_SPACE_TOOLS, validateUnitSpace } from "@studio/contracts/src/unit-space-answers.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal, type JournalEvent } from "@studio/contracts/src/journal.mjs";
+import { engineRecordAt } from "@studio/contracts/src/engine-records.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { reconcileTurn, takeBaseline } from "@studio/contracts/src/turn-files.mjs";
 import { promptPathOf } from "@studio/contracts/src/generation-assets.mjs";
 import { assetsAsked } from "../mcp/made-assets.mjs";
 import { filesOfTexts } from "../mcp/run-texts.mjs";
-import { OPERATOR_TOOLS, WRITES_UNJOURNALED, openOperatorTools, type OperatorTools } from "../mcp/operator-tools.js";
+import { OPERATOR_TOOLS, WRITES_AROUND, WRITES_UNJOURNALED, openOperatorTools, type OperatorTools } from "../mcp/operator-tools.js";
 import { COMFY, VOICES, fakeNetwork, motion, writePrograms, type FakeNetwork } from "./fixtures/fake-studio.js";
 import { writeFace, writeTake } from "./fixtures/face-episode.js";
 import { walkerGlb } from "./fixtures/walker.js";
@@ -241,8 +244,9 @@ const PAID = new Set([
   "pva_generate_model", "pva_rig_model", "pva_generate_motion", "pva_location_set", "pva_location_views", "pva_location_splat", "pva_location_mesh",
 ]);
 
-/** The machine's or the engine's own, in no history: caches, locks, the kept versions, the journal itself. */
-const OWN = new Set([".cache", ".cut", ".locks", ".making", ".revisions", "journal"]);
+/** The machine's or the engine's own, in no history: caches, locks, the kept versions, the jobs of the sets, the journal itself; and a set's record (ADR-0138). */
+const OWN = new Set([".cache", ".cut", ".locks", ".making", ".place-jobs", ".revisions", "journal"]);
+const isSetRecord = (file: string): boolean => engineRecordAt(file.split(sep)) === "place-set";
 const revisionOf = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex").slice(0, 16);
 /** The unit's files by their revision; a film's or a scene's leave out the units in it. */
 function tree(dir: string): Map<string, string> {
@@ -250,7 +254,7 @@ function tree(dir: string): Map<string, string> {
   const walk = (at: string) => {
     for (const entry of readdirSync(at, { withFileTypes: true })) {
       const file = join(at, entry.name);
-      if (OWN.has(entry.name) || (at === dir && ["scenes", "shots"].includes(entry.name))) continue;
+      if (OWN.has(entry.name) || isSetRecord(file) || (at === dir && ["scenes", "shots"].includes(entry.name))) continue;
       if (entry.isDirectory()) walk(file);
       else files.set(relative(dir, file), revisionOf(readFileSync(file)));
     }
@@ -371,7 +375,7 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
 
   it("is held here for every tool of a person's list that writes, or written down with why it is not", () => {
     const writing = Object.entries(OPERATOR_TOOLS).filter(([, tool]) => !tool.readOnly).map(([name]) => name).sort();
-    expect([...Object.keys(CASES), ...Object.keys(WRITES_UNJOURNALED)].sort()).toEqual(writing);
+    expect([...Object.keys(CASES), ...Object.keys(WRITES_UNJOURNALED), ...Object.keys(WRITES_AROUND)].sort()).toEqual(writing);
     for (const [name, why] of Object.entries(WRITES_UNJOURNALED)) {
       expect(why.length, name).toBeGreaterThan(20);
       // Only the tools that bring material in, or index it: what makes or transforms a file is never let off.
@@ -383,6 +387,50 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
       const on = Object.entries(CASES).filter(([name]) => OPERATOR_TOOLS[name]!.kind === kind).flatMap(([, one]) => one.on);
       expect([on.includes("episode"), on.includes("shot")], kind).toEqual([true, true]);
     }
+  });
+
+  describe.each(EVERY)("a release, which writes around the unit, on a unit that is a(n) %s", (on) => {
+    const asked = async () => {
+      const { ref, dir } = unitFor(on);
+      rig(dir);
+      expect((await run("pva_rig_sheet", { ...ref, rigPath: "assets/models/guide.glb" })).result.isError).toBe(false);
+      const level = join(library, ref.channel);
+      createCharacter(library, [ref.channel], { id: "guide", name: "The Guide" });
+      const [unit, folder] = [tree(dir), join(level, "characters")];
+      const before = tree(folder);
+      const release = () => run("pva_release_model", { ...ref, modelPath: "assets/models/guide.glb", character: "guide" });
+      // Run apart, as the gateway runs it.
+      return { ref, dir, level, folder, unit, before, release, first: await release() };
+    };
+    /** Asked for once, for the tests that look at it, in their order. */
+    let made: ReturnType<typeof asked> | undefined;
+    const released = () => (made ??= asked());
+
+    it("is in the history of the level it writes in, and in no unit's", async () => {
+      expect(Object.keys(WRITES_AROUND)).toEqual(["pva_release_model"]);
+      const { dir, level, folder, unit, before, first } = await released();
+      expect(first.result.isError, first.said).toBe(false);
+      expect(changed(unit, tree(dir))).toEqual([]);
+      const lines = madeBy(level, first.id);
+      expect(lines.map(({ data }) => (data as { path: string }).path.replace("characters/", "")).sort()).toEqual(changed(before, tree(folder)));
+      expect(lines.every(({ actor, data }) => actor === "human" && (data as { origin: string }).origin === "human")).toBe(true);
+      expect(readdirSync(level)).not.toContain(".making");
+    }, 60_000);
+
+    it("is not made again of the same", async () => {
+      const { ref, folder, release } = await released();
+      const [now, again] = [tree(folder), await release()];
+      expect([again.result.isError, again.said]).toEqual([false, expect.stringContaining("nothing was released again")]);
+      expect(changed(now, tree(folder))).toEqual([]);
+      expect(readCharacter(library, [ref.channel], "guide").manifest!.forms![0]!.releases).toHaveLength(1);
+    }, 60_000);
+
+    it("is undone there, whole", async () => {
+      const { ref, level, folder, before, first } = await released();
+      const as = { root: library, unit: { channel: ref.channel, series: "_", episode: "_" }, levelDir: level, origin: "human" as const, asked: true };
+      expect((await undoStep(as, first.id)).outcome).toBe("undone");
+      expect(changed(before, tree(folder))).toEqual([]);
+    }, 60_000);
   });
 
   it.each([...PAID])("%s, called by the agent in its turn: its files are said once, by its own lines, and the turn's end adds nothing", async (name) => {

@@ -51,10 +51,11 @@ async function said(root: string, asked: CastingLevel, id: string, { manifest, r
   return { character, problems: reading.problems, limits: reading.limits };
 }
 
-/** Refuse a file that is where the level has the folder of its characters. */
+/** Refuse what is no folder where the level has that of its characters. */
 async function refuseFileThere(level: HeldLevel, whatOfIt: string): Promise<void> {
-  if ((await level.look([CHARACTERS_DIR])).is !== "file") return;
-  throw new CharacterNotRead(level.problem("not-regular", CHARACTERS_DIR, `${CHARACTERS_DIR} is a file, where the folder of the characters goes`), whatOfIt);
+  const { is } = await level.look([CHARACTERS_DIR]);
+  if (is !== "file" && is !== "not-regular") return;
+  throw new CharacterNotRead(level.problem("not-regular", CHARACTERS_DIR, `${CHARACTERS_DIR} is ${is === "file" ? "a file" : "no folder"}, where the folder of the characters goes`), whatOfIt);
 }
 
 /** Make a character of the level asked, for a person. Throws CharacterNotRead, and a CastError. */

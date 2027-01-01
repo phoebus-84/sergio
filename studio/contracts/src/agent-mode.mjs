@@ -26,8 +26,8 @@
 // cannot stop a process that sets out to forge the record.
 // ---------------------------------------------------------------------------
 
-import { readFileSync } from "node:fs";
 import path from "node:path";
+import { readSettingsSync } from "./budget-said.mjs";
 import { channelPath, projectKind, seriesPath } from "./layout.mjs";
 
 export const AGENT_MODES = Object.freeze(["guarded", "free"]);
@@ -94,11 +94,11 @@ export function agentModeOfEpisode(episodeDir, parse) {
  * throws an error whose `code` is "ENOENT"). `files` nearest first, as
  * `agentModeSettingsFiles` lists them.
  */
-export function agentModeOfFiles(files, parse, read = (file) => readFileSync(file, "utf-8")) {
+export function agentModeOfFiles(files, parse, read = readSettingsSync) {
   return modeFrom(files, parse, read);
 }
 
-function modeFrom(files, parse, read = (file) => readFileSync(file, "utf-8")) {
+function modeFrom(files, parse, read = readSettingsSync) {
   for (const file of files) {
     const guarded = { mode: "guarded", from: file };
     let text;

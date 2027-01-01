@@ -26,7 +26,8 @@
 
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { readdir } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
+import { engineRecordAt } from "@studio/contracts/src/engine-records.mjs";
 import { JOURNAL_PAGE_LIMIT, validateJournalAnswer } from "@studio/contracts/src/journal-answers.mjs";
 import { ownerOf, placeAt, realPathOf } from "@studio/contracts/src/file-place.mjs";
 import { noLongerKept, revisionFile } from "@studio/contracts/src/file-revisions.mjs";
@@ -185,7 +186,8 @@ function cutStepNow(root: string, ref: UnitRef, event: JournalEvent, cuts: CutsN
  *
  * Nor has one whose earlier content is no longer kept (ADR-0094): that is
  * said in its place, so that a history shows why it cannot be undone rather
- * than offer what would be refused.
+ * than offer what would be refused. A record that only the engine writes, which
+ * a line of before it was one may say, is put back by nobody.
  */
 async function undoNow(root: string, ref: UnitRef, event: JournalEvent, asker: Origin, cuts: CutsNow = new Map()): Promise<{ undo: Undo | null; noLongerKept: NoLongerKept | null; cutStep: CutStepStanding | null }> {
   if (event.type === "cut-changed") return { noLongerKept: null, ...cutStepNow(root, ref, event, cuts, asker) };
@@ -198,7 +200,7 @@ async function undoNow(root: string, ref: UnitRef, event: JournalEvent, asker: O
   if (isOwnLevel(levelNamed(root, ref)) && (await ownerOf(root, folder, String((event.data as { path?: unknown }).path)))?.dir !== resolve(folder)) return as(null);
   const unit = await realPathOf(folder);
   const file = join(unit, String((event.data as { path?: unknown }).path));
-  if ((await realPathOf(file)) !== file) return as(null);
+  if ((await realPathOf(file)) !== file || engineRecordAt(file.split(sep)) !== null) return as(null);
   if (undo.kind !== "restore") return as(undo);
   const { id } = undo.body;
   try {
