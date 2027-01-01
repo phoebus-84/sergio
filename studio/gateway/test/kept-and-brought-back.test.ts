@@ -160,7 +160,7 @@ describe.each(LEVELS)("%s kept with a budget in its own settings", (_what, proje
 // What is kept inside a series or a scene that is read: its budget holds it there too.
 describe.each(LEVELS)("a unit set aside in %s that has a budget", (_what, project, outer, within) => {
   const unit = `${outer}/s/${within}/s1`;
-  const SAYS: [string, Record<string, string>][] = [["with a manifest", { [project === "tide" ? "shot.yaml" : "episode.yaml"]: "title: A\n" }], ["with a journal", { "journal/events.jsonl": "{}\n" }]];
+  const SAYS: [string, Record<string, string>][] = [["with a manifest", { [project === "tide" ? "shot.yaml" : "episode.yaml"]: "title: A\n" }], ["with its older record", { [project === "tide" ? "shot.yaml" : "episode.json"]: "{}\n" }], ["with a journal", { "journal/events.jsonl": "{}\n" }]];
   const lib = (more: Record<string, string>) => library({ [`${project}/${outer}/s/settings.yaml`]: BUDGET, ...Object.fromEntries(Object.entries(more).map(([file, text]) => [`${project}/${unit}/${file}`, text])) });
 
   it.each(SAYS)("stays under it, %s", async (says, more) => {
@@ -179,6 +179,15 @@ describe.each(LEVELS)("a unit set aside in %s that has a budget", (_what, projec
       t.ok(await t.move("operator", project, unit, aside));
       t.ok(await t.move("operator", project, aside, `${outer}/t/${within}/s1`), "by a person");
     }
+  });
+
+  it("is told from notes by nothing else: with neither, kept in a plain folder, it goes to another, and is then held by nothing", async () => {
+    const t = await lib({});
+    rmSync(t.at(`${project}/${unit}/shot.yaml`), { force: true });
+    t.ok(await t.move("operator", project, unit, `${outer}/s/drafts/s1`));
+    t.no(await t.move("agent", project, `${outer}/s/drafts/s1`, `${outer}/t/${within}/s1`), "at once");
+    t.ok(await t.move("agent", project, `${outer}/s/drafts/s1`, "drafts/s1"), "to be kept elsewhere");
+    t.ok(await t.move("agent", project, "drafts/s1", `${outer}/t/${within}/s1`), "and from there");
   });
 
   it("is told by its name, and by where it goes, with nothing in it that says it is a unit", async () => {

@@ -251,7 +251,7 @@ function keptHeld(before: GuardedLibrary, after: GuardedLibrary, from: string, t
   return null;
 }
 
-const UNITS_FILES = new Set(["episode.yaml", SCENE_MANIFEST, SHOT_MANIFEST]);
+const UNITS_FILES = new Set(["episode.yaml", "episode.json", SCENE_MANIFEST, SHOT_MANIFEST]);
 /** Whether a folder is one set aside where units are: by its name, in a folder of them. */
 const isAside = (folder: string): boolean => /^[._]/.test(path.basename(folder)) && ([EPISODES_CONTAINER, SHOTS_CONTAINER, SCENES_CONTAINER, SERIES_CONTAINER] as string[]).includes(guardedName(path.basename(path.dirname(folder))));
 /** Whether a unit, by its manifest or its journal, is in a folder, or is the folder; one that cannot be listed may have any. */

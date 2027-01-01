@@ -42,7 +42,8 @@ is written.**
   with `_` or a dot: the agent takes none out. What is a unit is told by its manifest or its journal, by its name where units are, or
   by what it would be.
 - **The file that kept settings are read from is held too**, where the folder is under such a name among the levels: to the agent
-  it says of the mode and of the budget what it did, whichever way it is changed, and the folder stays where that is seen.
+  it says of the mode and of the budget what it did, whichever way it is changed, and the folder stays where that is seen. Renamed in its place it is, by the agent, only where
+  they say no budget: a folder whose settings say one is a person's to move at all (ADR-0115).
 - **Who brings a folder back is told what its settings say by then**, where they are read through a link: the answer of the move
   has the mode, the budget and who reviews (`linkedSettings`).
 - **An episode's own settings say nothing of it**, and stay the agent's. A film has no layout sheet.
@@ -108,6 +109,7 @@ is written.**
 - A unit that a person moves alone out of its series, or its scene, to be kept is held by no settings where it then lies: where it
   came from is not kept.
 - A folder that is kept in a plain folder of a series or a scene with a budget, and has neither manifest nor journal nor the
-  name of one set aside, is told from notes only when it would be read as a unit.
+  name of one set aside, is told from notes only when it would be read as a unit. A manifest that the agent deletes, or gives another name, counts as none:
+  that unit is then told by its journal alone.
 - It holds who may change the choice. What a review binds, and what an agent's reading is worth, are as before.
 - What an agent with a shell can write is not held by this step, as ADR-0073 says of the studio's files.
