@@ -273,7 +273,8 @@ export class JournalFeed implements EventSubscriber {
         const now = await handle.stat();
         if (!now.isFile()) return;
         if (isFound) await this.sayFrom(key, handle, { ...now, offset: 0, tail: Buffer.alloc(0) }, now, (await firstLine(handle))?.carried, true);
-        else if (place.tail.length > 0 && now.size >= place.offset && (await stillThere(handle, place))) {
+        // Of one that had no line yet nothing but the file itself says it is the one.
+        else if (now.size >= place.offset && (place.tail.length > 0 ? await stillThere(handle, place) : place.dev === now.dev && place.ino === now.ino)) {
           isFound = true;
           await this.sayFrom(key, handle, place, now, undefined, true);
         }

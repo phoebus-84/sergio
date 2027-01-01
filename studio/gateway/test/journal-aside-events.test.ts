@@ -76,6 +76,17 @@ it.each(["by its second name", "by a copy, where the disk has no second names"])
   expect(said().at(-1)!.id).toBe(wanted.at(-1));
 }, 60_000);
 
+it("one that had no line when it was last looked at is said from its first", async () => {
+  const { fill, note, aside, said, feed, changed, root } = await library();
+  await feed.prime(unitsWithJournal(root));
+  const wanted = [await note()];
+  fill();
+  await aside();
+  wanted.push(await note());
+  await changed();
+  expect(said().filter(({ type }) => type === "approval-requested").map(({ id }) => id)).toEqual(wanted);
+}, 30_000);
+
 it("one whose kept journal is gone when it is looked at says nothing twice, and goes on from its end", async () => {
   const { dir, fill, note, aside, said, feed, changed, root } = await library();
   fill();
