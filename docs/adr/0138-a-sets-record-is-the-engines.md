@@ -47,8 +47,8 @@ their own for a job that failed, for two who ask at once and for a call cut off.
 11. **A person sees a set's jobs and closes them by the tool that Sergio has**, `pva_location_sets`, run at the film or at an episode by `POST {unit}/tool-runs`: the same functions, and no route beside them. Each job is said with its step, who
     asked for it, its price as the engine has it, and where it stands at the provider as it was asked then, with when. It is stopped at its provider, or given up without asking it. That is somebody's word, and is said as such, on the ledger too when its money was still open, and never as an
     end. A job is closed where it was asked for: what it set aside is of that film or that episode. When that episode is no more, any that sees the place closes it, and no ledger is touched.
-12. **A job that cannot be read is let go by a person alone** (`free`): its note, or what is known beside it, whatever is at that name. The engine says why it could not be read, asks nobody, and gives nothing back, since a job may run. The agent is refused, and told to ask.
-    What can be read is not let go so: it is stopped or given up. And a set is held by what has a note's name and place alone, so that nothing holds one that nobody could free.
+12. **A job that cannot be read is let go by a person alone** (`free`): its note, or what is known beside it. That is what was read and is no note, or is no regular file; when the disk does not give it now, nothing is changed and it is asked again. The engine says why it could not be read, asks nobody, and gives nothing back, since a job may run. The agent is refused, and told to ask.
+    What can be read is not let go so: it is collected, stopped or given up, and a job whose note is whole stays when only what is known beside it is let go. A set is held by a note of either form, a film's or a shared place's, at every level: no file of the folder decides whether it is.
 
 ## Consequences
 
@@ -70,4 +70,5 @@ their own for a job that failed, for two who ask at once and for a call cut off.
 - A set let go may have a job running. Asked for again with the very same request, its step gets that job by its name, and the ledger may count it twice, as it was set aside twice; with any other it is a second job.
 - The way of point 11 goes by a place that can be used. One whose own record is broken is mended first. A channel's place is closed at an episode of it: a channel with none has nobody to do it.
 - What the provider said of a job is not kept: it is asked for each time.
+- A letting go that is stopped after its last look, for longer than it holds the set, can take away the note of a job begun meanwhile. The ledger then counts a job more than once, and never too little.
 - Left open: a person's way to close money that stays open for a job not known on this machine; what a step costs in `pva_estimate_cost`; no tool deletes a set.

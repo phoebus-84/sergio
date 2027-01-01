@@ -1318,7 +1318,7 @@ A step whose call was cut off goes on when the tool is called again with the sam
 is a new job when it is asked for again. `cancel` stops a job, and with `giveUp` forgets one that can be neither collected nor stopped, at its full price; a job that was noted and never sent is let go for nothing.
 
 You do the same as Sergio from an application: it lists the tool with the others a person runs, at the film, or at the episode that asked for the job, which has its price on its ledger. A job given up is closed on your word: whether it ended at World Labs is
-not known, so look at the project's jobs at atlas.worldlabs.ai first. When the note of a job cannot be read, the set is held until you let it go, with `"cancel": { "location": …, "set": …, "free": true }`, which is yours alone: nothing is given back, and the step may be paid a second time.
+not known, so look at the project's jobs at atlas.worldlabs.ai first. When the note of a job cannot be read, and not because the disk fails for a moment, the set is held until you let it go, with `"cancel": { "location": …, "set": …, "free": true }`, which is yours alone: nothing is given back, and the step may be paid a second time.
 
 Collect a film's running jobs before you update Sergio from a version before ADR-0138: a request whose answer it never heard would be asked again as a new job.
 
