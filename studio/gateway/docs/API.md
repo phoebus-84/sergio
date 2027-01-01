@@ -1258,7 +1258,7 @@ engine's, in it. The message says what to do instead.
 While a 3D set has a job at its provider, its folder is not moved, renamed or deleted, nor is its place's or any folder
 round it below the level, and no other is moved to where it is: `409 SET_JOB_UNDER_WAY` (`SetJobRefusal`, ADR-0138), to any
 credential, with `details: { path, set, step, askedBy }`. The job is noted by those names. It is collected, stopped or given up first
-(`pva_location_sets`). A level moved or deleted whole takes its notes with it, and is not refused.
+(`pva_location_sets`, which a person runs by `POST {unit}/tool-runs`, below); `message` says the call. With `step: null` the note of the job cannot be read, and a person lets the set go (`free`). A level moved or deleted whole takes its notes with it, and is not refused.
 
 The records only the engine writes are refused to every route here that
 changes something, `403 ENGINE_RECORD` with `details: { path, record }`
@@ -2518,6 +2518,10 @@ film's unit as `<film>/<scene>/<shot>` with `_` for a level itself.
   `would-be-refused`. `tool` is one `GET /api/tools` lists; any other is
   `400 BAD_PARAMS` at `$.tool`. It reserves nothing: the unit's journal gets
   the run's own `tool-run` line and no other.
+- **The jobs of a 3D set** (ADR-0138) are seen and closed with `pva_location_sets`, at `<film>/_/_`, or at an episode, for the places its series sees. It is not
+  `readOnly`: the answer is `202`, and the run is read again. `result.details.sets` are `{ location, set, of?, record, jobs, unread }`. A job is `{ step, startedAt, askedBy, isYours, operationId, neverSent, price, provider }`: `askedBy` the film, or the episode at which it
+  is closed; `isYours` whether that is the unit asked; `price` as the engine has it (`usd`, and `priced: false` when none is known); `provider` is `{ state, done, askedAt, problem }`, asked as the list was made, or null when it was not (no key, or the provider was not heard to have the job). `unread` are `{ step, why }`: what
+  cannot be read of its jobs. `params.cancel` is `{ location, set, step }` to stop a job; with `giveUp: true` it is closed on the person's word and the provider is not asked; `{ location, set, free: true }`, a person's alone, lets a set go whose job cannot be read. What was spent stays spent. A refusal ends the run `failed`, with why.
 - **A run**: `{ id, unit, tool, kind, readOnly, origin, params, state,
   startedAt, endedAt, cancelRequestedAt, updates, updatesDropped, cut,
   result, error, reserved, settled }`. `params` as sent; `reserved` and `settled`

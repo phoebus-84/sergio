@@ -10,7 +10,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import Fastify from "fastify";
 import multipart from "@fastify/multipart";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createFilm, createScene, createShot } from "@studio/film";
@@ -467,5 +467,21 @@ describe("a folder that would change who decides, and has a 3D set in it", () =>
     const remove = async (by: By, path: string) => { const said = await t.ask(by, "DELETE", `${FILM}/files?path=${path}&recursive=true`); return [said.statusCode, said.json().error]; };
     expect(await remove("agent", "locations/quay")).toEqual([409, "SET_JOB_UNDER_WAY"]);
     expect(await remove("agent", "pipelines")).toEqual([403, "operator"]);
+  });
+
+  it("is not deleted, when two of them hold, for the first: the record, the job, and then who decides", async () => {
+    const t = await tide({
+      [`${UNIT}/pipeline.yaml`]: "pipeline: mine\n", "pipelines/mine.yaml": LAX.replace("id: film-shot", "id: mine").replace("review: none", "review: human"),
+      "pipelines/quay/sets/a/set.json": "{}", ".making/pier/sets/a/set.json": "{}", ".place-jobs/quay/a/pose.json": JOB, ".place-jobs/pier/a/pose.json": JOB,
+    });
+    // Two places kept elsewhere in the film, each through a link.
+    mkdirSync(t.at("locations"), { recursive: true });
+    symlinkSync("../pipelines/quay", t.at("locations/quay"));
+    symlinkSync("../.making/pier", t.at("locations/pier"));
+    const remove = async (path: string) => { const said = await t.ask("agent", "DELETE", `${FILM}/files?path=${path}&recursive=true`); return [said.statusCode, said.json().error]; };
+    expect(await remove(".making")).toEqual([403, "ENGINE_RECORD"]);
+    expect(await remove("pipelines")).toEqual([409, "SET_JOB_UNDER_WAY"]);
+    t.put(".place-jobs/quay/a/pose.json", JSON.stringify({ ...JSON.parse(JOB), over: { spent: true } }));
+    expect(await remove("pipelines")).toEqual([403, "operator"]);
   });
 });
