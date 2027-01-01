@@ -881,7 +881,7 @@ async function deleteOnce(history, { path: asked, named = asked, expected, recur
   if (!levelDir) return { outcome: "no-unit", path: named };
   const target = path.resolve(levelDir, asked);
   if (target === path.resolve(levelDir)) return { outcome: "root", path: named };
-  const own = await recordTouched(levelDir, target, named, { tree: true });
+  const own = await recordTouched(levelDir, target, named, { tree: true, mends: history.origin === "human" });
   if (own) return { outcome: "record", path: named, hit: own };
   const [place, entry] = [await placeIn(history.root, levelDir, target), await entryPathOf(target)];
   if (!place) return { outcome: "outside", path: named };
@@ -896,7 +896,7 @@ async function deleteOnce(history, { path: asked, named = asked, expected, recur
     const { refusal: no, make } = await judged(history, { alone: true, still, looks: () => looks }, async () => {
       looks = {};
       // A record only the engine writes, or a folder that holds one (#264).
-      const hit = await recordTouched(levelDir, target, named, { ...doorOf(history, looks), tree: true });
+      const hit = await recordTouched(levelDir, target, named, { ...doorOf(history, looks), tree: true, mends: history.origin === "human" });
       if (hit) return { outcome: "record", path: named, hit };
       const job = await jobNoted(history, levelDir, [target]);
       if (job) return { outcome: "set-job", path: named, job };
@@ -1589,7 +1589,7 @@ async function moveAsked(history, { from: source, to: destination, namedFrom = s
     let looks = {};
     const { refusal: no, make } = await judged(history, { alone: true, still, looks: () => looks }, async () => {
       looks = {};
-      const hit = await recordTouched(levelDir, from, namedFrom, { ...doorOf(history, looks), tree: true, to: { target: to, named: namedTo, file: stat.isFile() } });
+      const hit = await recordTouched(levelDir, from, namedFrom, { ...doorOf(history, looks), tree: true, mends: history.origin === "human", to: { target: to, named: namedTo, file: stat.isFile() } });
       if (hit) return { outcome: "record", path: hit.path, hit };
       const job = await jobNoted(history, levelDir, [from, to]);
       if (job) return { outcome: "set-job", path: namedFrom, job };

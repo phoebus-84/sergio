@@ -242,11 +242,11 @@ describe("a file changed through the gateway is journaled in the unit whose fold
     expect(own.json().error).toBe("ENGINE_RECORD");
     const note = await app.inject({ method: "POST", url: at("/files"), headers: OPERATOR, payload: { path: "journal/notes.md", content: "a note\n" } });
     expect(note.statusCode, note.body).toBe(201);
-    const moved = await app.inject({ method: "POST", url: at("/move"), payload: { from: "journal/notes.md", to: "notes.md" } });
+    const moved = await app.inject({ method: "POST", url: at("/move"), headers: OPERATOR, payload: { from: "journal/notes.md", to: "notes.md" } });
     expect(moved.statusCode, moved.body).toBe(200);
     const film = await app.inject({ method: "PUT", url: `${FILM_LEVEL}/file/scenes/010-shore/shots/010-sky/journal/notes.md`, headers: OPERATOR, payload: { content: "again\n" } });
     expect(film.statusCode, film.body).toBe(200);
-    const gone = await app.inject({ method: "DELETE", url: at("/files?path=journal/notes.md") });
+    const gone = await app.inject({ method: "DELETE", url: at("/files?path=journal/notes.md"), headers: OPERATOR });
     expect(gone.statusCode, gone.body).toBe(200);
     expect((await journal("shot")).length).toBe(lines);
     expect(await edits("film")).toEqual([]);
