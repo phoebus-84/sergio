@@ -45,6 +45,9 @@ export const isReadForIt = (file) => {
   return names.some((name, i) => /\.ya?ml$/i.test(guardedName(name)) && saysWhoDecides(names.slice(0, i + 1).join(path.sep)));
 };
 
+/** Whether what a file written at `real` would hold is to be known: by its name, or as a link has it read as a level's settings. */
+export const isReadAt = (look, real) => isReadForIt(real) || isLinkedSettings(look, real);
+
 const throughLinks = new WeakMap();
 /** Whether a level of the library, or the library, has its declaration or its manifests through a link: a file of any name may then be one. Told once of a look. */
 const anyKeptThroughLink = (look) => {

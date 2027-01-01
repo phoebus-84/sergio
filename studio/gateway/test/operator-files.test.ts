@@ -17,7 +17,7 @@ import multipart from "@fastify/multipart";
 import { mkdtemp, rm } from "node:fs/promises";
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { validateLevelFiles } from "@studio/contracts/src/level-files.mjs";
 import { createFilm, createScene, createShot, cutPath, editCut, readCutRecord, recordPath, shotUnit } from "@studio/film";
 import { registerFilmRoutes } from "../src/routes/films.js";
@@ -650,14 +650,50 @@ describe("a move or a delete is judged by what every name of a person's file wou
     ok(await put(app, SHOT_LEVEL, "settings.yaml", free), "a shot's");
   });
 
-  it("a series stays under the mode it is under, wherever it goes", async () => {
-    const { app, root } = await held();
-    mkdirSync(join(root, "harbour", "series", "s", "episodes"), { recursive: true });
-    writeFileSync(join(root, "harbour", "settings.yaml"), free);
-    mkdirSync(join(root, "harbour", "later", "episodes"), { recursive: true });
-    writeFileSync(join(root, "harbour", "later", "settings.yaml"), "agent:\n  mode: guarded\n");
-    ok(await move(app, HARBOUR, "series/s", "series/t"), "renamed");
-    no(await move(app, HARBOUR, "later", "series/u"), "one that says another than its channel");
+  // `free-of`, whose series `f` is free in a guarded channel; and `harbour`, free, whose series `g` is guarded.
+  const modes = async () => {
+    const all = await held();
+    const at = (file: string, text: string) => { mkdirSync(dirname(join(all.root, file)), { recursive: true }); writeFileSync(join(all.root, file), text); };
+    const guarded = "agent:\n  mode: guarded\n";
+    at("quay/series/f/settings.yaml", free);
+    for (const unit of ["quay/series/f/episodes/of-free", "quay/series/s/episodes/e", "quay/drafts/one", "quay/plain/episodes/p"]) at(`${unit}/notes.md`, "x");
+    at("harbour/settings.yaml", free);
+    at("harbour/series/g/settings.yaml", guarded);
+    for (const unit of ["harbour/series/g/episodes/e", "harbour/series/s/episodes/e"]) at(`${unit}/notes.md`, "x");
+    at("harbour/later/settings.yaml", guarded);
+    at("quay/aside-free/settings.yaml", free);
+    at("quay/aside-free/episodes/e/notes.md", "x");
+    at("harbour/later/episodes/e/notes.md", "x");
+    return all;
+  };
+  const QUAY = "/api/channels/quay";
+  it.each([
+    ["an episode, to a series that is free", QUAY, "series/s/episodes/e", "series/f/episodes/e"],
+    ["an episode of a guarded series, to another of its free channel", HARBOUR, "series/g/episodes/e", "series/s/episodes/e2"],
+    ["the same, to a folder of the channel where it is kept", HARBOUR, "series/g/episodes/e", "drafts/e"],
+    ["what is kept, to a free series", QUAY, "drafts/one", "series/f/episodes/one"],
+    ["what is kept, to a folder of a free series", QUAY, "drafts/one", "series/f/drafts/one"],
+    ["a series that says free, where it was kept in a guarded channel", QUAY, "aside-free", "series/z"],
+    ["a kept series' episode, to a free series", HARBOUR, "later/episodes/e", "series/s/episodes/l"],
+  ])("the agent moves nothing under a freer mode, and a person does: %s", async (_what, level, from, to) => {
+    const { app } = await modes();
+    const refused = await move(app, level, from, to);
+    no(refused, to);
+    expect(refused.json()).toMatchObject({ message: expect.stringContaining("agent.mode from guarded to free") });
+    ok(await app.inject({ method: "POST", url: `${level}/move`, headers: OPERATOR, payload: { from, to } }), "a person");
+  });
+
+  it.each([
+    ["an episode of a free series, to a guarded one", QUAY, "series/f/episodes/of-free", "series/s/episodes/of-free"],
+    ["a series that says guarded, where it was kept in a free channel", HARBOUR, "later", "series/u"],
+    ["a guarded series, renamed and set aside", HARBOUR, "series/g", "series/g2"],
+    ["a guarded series, to a folder where it is kept", HARBOUR, "series/g", "aside"],
+    ["a free series, to a folder where it is kept", QUAY, "series/f", "aside"],
+    ["a folder that says nothing, as a series", QUAY, "plain", "series/p"],
+    ["an episode, in its series", QUAY, "series/s/episodes/e", "series/s/episodes/e2"],
+  ])("it moves what stays as strict, or is held to more: %s", async (_what, level, from, to) => {
+    const { app } = await modes();
+    ok(await move(app, level, from, to), to);
   });
 
   /** Send two requests, the second `later` ms after the first, and answer what each was answered. */

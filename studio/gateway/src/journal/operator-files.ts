@@ -54,7 +54,7 @@
 // ---------------------------------------------------------------------------
 
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { constants, promises as fs } from "node:fs";
+import { constants, promises as fs, statSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml"; // what a film's mode is read with (film cut-record.ts): the two readers do not take the same texts
 import { EPISODES_CONTAINER, SCENES_CONTAINER, SERIES_CONTAINER, SHOTS_CONTAINER, channelPath, isLevelName, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
@@ -68,7 +68,7 @@ import { budgetInSettings } from "@studio/runtime";
 import { NO_SETTINGS, isNoSettings, readSettingsSync, textHeld } from "@studio/contracts/src/budget-said.mjs";
 import { modeChange, modeInForce, settingsChange } from "@studio/contracts/src/settings-said.mjs";
 import { readBudget } from "@studio/contracts/src/budget.mjs";
-import { isReadForIt, whoDecidesChange } from "@studio/contracts/src/who-decides.mjs";
+import { isReadAt, isReadForIt, whoDecidesChange } from "@studio/contracts/src/who-decides.mjs";
 import { carryMoved, carryTouched, saysSpend } from "@studio/contracts/src/older-spend.mjs";
 import { originOf } from "./edits.js";
 import { refuse } from "../errors/index.js";
@@ -85,6 +85,8 @@ export interface FileChange {
   folder?: true;
   /** The entry alone is taken away, a link: what it leads to stays. */
   entry?: true;
+  /** It goes, or comes, with the folder it is in: the mode that then holds is told of the folder (`freerMoved`). */
+  moved?: true;
   /** The path as the request named it, said in the refusal; `absolute` relative to the root when absent. */
   named?: string;
 }
@@ -93,6 +95,8 @@ export interface FileChange {
 export interface OperatorRefusal {
   message: string;
   path: string;
+  /** It is for who would then decide (ADR-0136, ADR-0140). */
+  decides?: true;
 }
 
 const SETTINGS = "settings.yaml";
@@ -172,23 +176,51 @@ function setsMode(names: GuardedLibrary, place: string): boolean {
 }
 
 /**
- * Why the agent may not have a series read where a move takes it: under another
- * mode. One that stays is held too, whose settings a move brings or takes, and one
- * that comes from no series' place is compared with what its channel has in force.
+ * The mode that a folder is held to, in the library as `look` has it: a level,
+ * by the settings that are read for it; any other, as one kept, by the nearest
+ * on its way up that say one, and then its project's. `origin`: where what is at
+ * a place is on the disk now; null for nothing.
  */
-function modeMoved(before: GuardedLibrary, after: GuardedLibrary, named: string): string | null {
-  const was = new Map<string, string>();
-  for (const { kind, real, place } of before.levels.values()) if (kind === "series" && !was.has(before.disk.key(real))) was.set(before.disk.key(real), place);
+function modeOver(look: GuardedLibrary, folder: string, { origin = (place) => place }: { origin?: (place: string) => string | null } = {}): string {
+  const level = look.levels.get(folder);
+  const parts = partsOf(look.root, folder)!;
+  const project = path.join(look.root, parts[0]!, SETTINGS);
+  if (level) return modeAt(look, level.kind === "series" || level.kind === "episode" ? path.join(look.root, ...parts.slice(0, 3), SETTINGS) : project);
+  const above = parts.slice(1).map((_, i) => origin(path.join(look.root, ...parts.slice(0, parts.length - i), SETTINGS)));
+  return modeInForce([...above.map((file) => (file === null ? null : textIn(file))), textAt(look, project)], parseYaml);
+}
+
+/**
+ * Why the agent may not move what is at `from` to `to`: the folder, or a level
+ * that is read in it or through a link, would then be under a freer mode than it
+ * is. To as strict a one, or a stricter, it may.
+ */
+function freerMoved(before: GuardedLibrary, after: GuardedLibrary, from: string, to: string, named: string): string | null {
+  const wasAt = new Map<string, string>();
+  for (const { kind, real, place } of before.levels.values()) if (kind !== "library" && !wasAt.has(before.disk.key(real))) wasAt.set(before.disk.key(real), place);
+  /** What holds of it where it is: nothing reads the settings of a folder that is kept, so those that say free free nothing by themselves. */
+  const held = (folder: string): string => (before.levels.has(folder) || modeOver(before, folder) !== "free" ? modeOver(before, folder) : modeAt(before, path.join(before.root, partsOf(before.root, folder)![0]!, SETTINGS)));
+  const freer = (was: string, would: string): string | null => (would === "free" ? modeChange(named, was, would) : null);
   for (const { kind, origin, place } of after.levels.values()) {
-    if (kind !== "series" || origin === null) continue;
-    const at = path.join(place, SETTINGS);
-    const from = before.levels.has(place) ? place : was.get(after.disk.key(origin));
-    const now = from === undefined ? modeAt(before, at, { real: at, text: null }) : modeAt(before, path.join(from, SETTINGS));
-    const why = modeChange(named, now, modeAt(after, at));
+    if (kind === "library" || origin === null) continue;
+    const there = before.levels.get(place);
+    const was = there && there.origin === origin ? place : wasAt.get(after.disk.key(origin)) ?? origin;
+    const why = freer(held(was), modeOver(after, place));
     if (why !== null) return why;
   }
-  return null;
+  if (!isFolder(from)) return null;
+  // Kept, and no level: it is one again when it is put back.
+  const origin = (place: string): string | null => (after.disk.holds(to, place) ? path.join(from, path.relative(to, place)) : after.disk.holds(from, place) ? null : place);
+  return freer(held(from), modeOver(after, to, { origin }));
 }
+
+const isFolder = (place: string): boolean => {
+  try {
+    return statSync(place).isDirectory();
+  } catch {
+    return false;
+  }
+};
 
 // ── What a place is ─────────────────────────────────────────────────────────
 
@@ -306,7 +338,7 @@ function refusedByName(root: string, change: FileChange, named: string): string 
       continue;
     }
     const files = modeSettingsAt(library, place);
-    const why = settingsChange(named, textIn(place), textOf(change), { above: files?.slice(1).map(textIn) ?? [], says: files !== null || !isLevels, modeBy: parseYaml });
+    const why = settingsChange(named, textIn(place), textOf(change), { above: files?.slice(1).map(textIn) ?? [], says: !change.moved && (files !== null || !isLevels), modeBy: parseYaml });
     if (why !== null) return why;
   }
   return null;
@@ -409,14 +441,16 @@ export async function refusedMove(
     const [then, now] = [before.names.get(place), after.names.get(place)];
     if (then?.origin === now?.origin) continue;
     if ([then, now].some((each) => each?.origin && isNoSettings(each.origin))) return { path: named(from), message: refusals["no-settings"](named(from)) };
-    if (setsMode(before, place)) {
+    // Of a level that stays, its settings taken or brought: any other mode. One that goes, or comes, is held below.
+    const levelAt = (look: GuardedLibrary) => look.levels.get(path.dirname(place))?.origin;
+    if (setsMode(before, place) && (to === null || levelAt(before) === levelAt(after))) {
       const why = modeChange(named(from), modeAt(before, place), modeAt(after, place));
       if (why !== null) return { path: named(from), message: why };
     }
     const why = settingsChange(named(from), textAt(before, place), textAt(after, place), { says: false });
     if (why !== null) return { path: named(from), message: why };
   }
-  const mode = modeMoved(before, after, named(from));
+  const mode = to === null ? null : freerMoved(before, after, entryAt(from), entryAt(to), named(from));
   if (mode !== null) return { path: named(from), message: mode };
   // Who decides in a film's units, as they would be read after it (ADR-0136).
   const decides = whoDecidesChange(before, named(from), { op: { taken: entryAt(from), put: to === null ? null : entryAt(to) } });
@@ -493,7 +527,7 @@ function whoDecidesRefused(look: GuardedLibrary, root: string, changes: readonly
   if (!first) return null;
   const writes = changes.flatMap((change) => {
     const real = realPathOfSync(path.resolve(change.absolute));
-    const judged = isReadForIt(real);
+    const judged = change.folder ? isReadForIt(real) : isReadAt(look, real);
     // A folder says nothing, but by a declaration's name or a manifest's, where none can then be read.
     if (change.folder) return judged ? [{ real, content: undefined }] : [];
     // A kept text is read only for a file that is judged by it.
@@ -501,7 +535,7 @@ function whoDecidesRefused(look: GuardedLibrary, root: string, changes: readonly
   });
   const named = namedIn(root, changes.find((change) => isReadForIt(realPathOfSync(path.resolve(change.absolute)))) ?? first);
   const message = whoDecidesChange(look, named, { writes });
-  return message === null ? null : { path: named, message };
+  return message === null ? null : { path: named, message, decides: true };
 }
 
 /** The refusal, as the file routes send it: 403 `operator` (level-files.schema.json: FileRefusal). */
@@ -556,11 +590,12 @@ async function changesOfTree(root: string, from: string, to: string | null): Pro
   const library = realPathOfSync(path.resolve(root));
   const add = async (file: string): Promise<void> => {
     const link = await fs.lstat(file).then((stat) => stat.isSymbolicLink(), () => false);
-    changes.push({ absolute: file, after: null, ...(link ? { entry: true as const } : {}) });
+    const moved = to !== null && path.resolve(file) !== path.resolve(from) ? { moved: true as const } : {};
+    changes.push({ absolute: file, after: null, ...(link ? { entry: true as const } : {}), ...moved });
     if (to !== null) {
       // A move is judged by regular files alone.
       const text = await bytesOf(file);
-      changes.push({ absolute: path.join(to, path.relative(from, file)), after: text });
+      changes.push({ absolute: path.join(to, path.relative(from, file)), after: text, ...moved });
     }
   };
   /** Whether `file` is at a unit's record place, and that unit's folder is `from` or inside it. */

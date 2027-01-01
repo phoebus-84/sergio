@@ -21,5 +21,7 @@ export declare function saysWhoDecides(file: string): boolean;
 export declare function mayDecide(look: GuardedLibrary, real: string): boolean;
 /** Whether what a file so named would hold is read before it is written there. */
 export declare function isReadForIt(file: string): boolean;
+/** The same of one written at `real`, also where a link has it read as a level's settings. */
+export declare function isReadAt(look: GuardedLibrary, real: string): boolean;
 /** Why the agent may not make a change, asked as `named`; null when it may. */
 export declare function whoDecidesChange(look: GuardedLibrary, named: string, change: WhoDecidesChange): string | null;
