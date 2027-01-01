@@ -71,7 +71,6 @@ const WAITED = {
   "gateway/src/routes/editor.ts": "createReadStream×2 open readFile",
   "gateway/src/routes/reviews.ts": "readFile×2",
   "gateway/src/routes/workspace-files.ts": "open",
-  "gateway/src/runtime/reviews.ts": "readFile",
   "gateway/src/runtime/series-waiting.ts": "readFile",
   "gateway/src/workspace/character-changes.ts": "createReadStream",
   "gateway/src/workspace/filesystem-service.ts": "readFile×4",

@@ -16,6 +16,8 @@ config.operatorKey.file = join(box, "operator-key");
 config.libraryRoots = [join(box, "library")];
 config.logging.level = "fatal";
 const agent = resolveToken(config.token);
-const { app } = await createGateway(config, agent);
-const url = await app.listen({ port: 0, host: "127.0.0.1" });
+config.host = "127.0.0.1";
+config.port = 0;
+// As the program itself starts one: with what watches the library, and what reads by itself what changed in it.
+const url = await (await createGateway(config, agent)).start();
 console.log(JSON.stringify({ url, agent, person: readFileSync(config.operatorKey.file, "utf-8").trim() }));

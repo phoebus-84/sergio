@@ -12,7 +12,7 @@
 // is (contracts people.mjs), and one that does not count hides no other.
 // ---------------------------------------------------------------------------
 
-import { readFile } from "node:fs/promises";
+import { readHeldText } from "@studio/contracts/src/held-files.mjs";
 import * as path from "node:path";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { parseJournal } from "@studio/contracts/src/journal.mjs";
@@ -74,7 +74,7 @@ export async function readEvents(libraryRoot: string, ref: EpisodeRef): Promise<
   const file = path.join(episodePath(libraryRoot, ref.channel, ref.series, ref.episode), "journal", "events.jsonl");
   let contents: string;
   try {
-    contents = await readFile(file, "utf-8");
+    contents = await readHeldText("journal", file);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw error;
