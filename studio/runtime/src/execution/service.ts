@@ -1768,13 +1768,13 @@ export class ExecutionService {
      * machine anyway. Letting the lease lapse on its own is what the journal
      * already describes.
      */
-    const unrecorded = (what: string): Result<StageOutcome, ExecutionError> => ok({
+    const unrecorded = async (what: string): Promise<Result<StageOutcome, ExecutionError>> => ok({
       stageId,
       status: "failed",
       reason:
         `"${stageId}" ${what}, but the journal write recording that did not land; ` +
         `nothing outside this process knows it happened, so the stage will re-run ` +
-        `once its lease lapses`,
+        `once its lease lapses${await journalFull(episodeDir).then((full) => (full ? `: ${full}` : ""))}`,
       outputs: [],
       attemptNumber: open?.number ?? 0,
       leaseId: open?.leaseId,
@@ -2419,7 +2419,10 @@ export class ExecutionService {
     } finally {
       await lock.release(lease.value);
     }
-    if (!written) return blocked(`the ${decision} decision for "${stageId}" could not be written to the journal`);
+    if (!written) {
+      const full = await journalFull(episodeDir);
+      return blocked(`the ${decision} decision for "${stageId}" could not be written to the journal${full ? `: ${full}` : ""}`);
+    }
 
     // What a person's approval proves of the models that made the files
     // (ADR-0102): here alone, so whoever asks for the approval makes the same.

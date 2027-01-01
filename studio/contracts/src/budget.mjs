@@ -28,7 +28,7 @@ import { mkdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { JOURNAL_LONGEST, readHeldText } from "./held-files.mjs";
 import { readLock, reclaimLock, releaseLock, takeLock } from "./lock-file.mjs";
-import { JOURNAL_FULL, appendJournalEvent, isJournalFull, parseJournal, JOURNAL_RELATIVE_PATH, textTooLong, ulid } from "./journal.mjs";
+import { JOURNAL_FULL, ROOM_TO_DECIDE, appendJournalEvent, isJournalFull, parseJournal, JOURNAL_RELATIVE_PATH, textTooLong, ulid } from "./journal.mjs";
 import { budgetSaid, declaresNothing, readSettingsSync } from "./budget-said.mjs";
 import { CURRENCY, MANIFEST, carryOlder, isMoney, legacyNow, olderIn } from "./older-spend.mjs";
 import { channelPath, seriesPath, episodePath, projectKind, SELF } from "./layout.mjs";
@@ -581,9 +581,9 @@ export async function reserveSpend(episodeDir, input) {
           `${formatMoney(budget.reservedMicros, cur)} reserved by calls still open. ` +
           "Raise budget.limitMicros in settings.yaml to continue");
       }
-      // Its settling has to fit as well, and that of each still open: nothing is paid that could not be recorded.
+      // Its settling has to fit as well, and that of each still open, beside what is kept for a person's decisions: nothing is paid that could not be recorded.
       const size = await stat(path.join(episodeDir, JOURNAL_RELATIVE_PATH)).then((there) => there.size, () => 0);
-      if (isJournalFull(size) || size + (budget.open.length + 1) * MOST_CLOSING > JOURNAL_LONGEST) return refuse("BUDGET_UNRECORDED", `The reservation could not be written: ${JOURNAL_FULL}. The call was not made`);
+      if (isJournalFull(size) || size + ROOM_TO_DECIDE + (budget.open.length + 1) * MOST_CLOSING > JOURNAL_LONGEST) return refuse("BUDGET_UNRECORDED", `The reservation could not be written: ${JOURNAL_FULL}. The call was not made`);
       const reserveId = newReserveId(now());
       const written = await appendJournalEvent(episodeDir, {
         type: "spend-reserved", actor, episode, correlationId,

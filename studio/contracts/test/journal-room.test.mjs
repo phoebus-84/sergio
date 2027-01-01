@@ -10,6 +10,7 @@ import { readBudget, releaseSpend, reserveSpend, settleSpend } from "../src/budg
 import { deleteFile, moveFile, writeFiles } from "../src/file-history.mjs";
 import { mostOf } from "../src/held-files.mjs";
 import { carryOlder } from "../src/older-spend.mjs";
+import { signReceipt } from "../src/receipt.mjs";
 import { JOURNAL_ROOM, MOST_LINE, MOST_TEXT, appendJournalEvent, buildJournalEvent, journalFull, parseJournal, textTooLong } from "../src/journal.mjs";
 
 const MOST = mostOf("journal");
@@ -83,12 +84,34 @@ test("a journal at its end takes the lines that close a reservation, and no othe
 test("nothing is put aside where its settling, and that of each still open, may not fit", async (t) => {
   const root = library(t), [at, episode] = UNITS["an episode"], dir = path.join(root, at);
   const open = [];
-  for (let i = 0; i < 128; i += 1) open.push((await reserve(dir, episode, 10)).reserveId);
+  for (let i = 0; i < 64; i += 1) open.push((await reserve(dir, episode, 10)).reserveId);
   fill(dir, episode, MOST - JOURNAL_ROOM - 5_000);
   const refused = await reserve(dir, episode, 10);
   assert.deepEqual([refused.code, /is full/.test(refused.reason)], ["BUDGET_UNRECORDED", true]);
   assert.deepEqual(await releaseSpend(dir, { episode, reserveId: open[0], reason: "stopped" }), { ok: true });
   assert.equal((await reserve(dir, episode, 10)).ok, true);
+});
+
+test("what is kept at the end takes a person's signed yes or no, and no line that anybody else writes", async (t) => {
+  const root = library(t), [at, episode] = UNITS["a shot"], dir = path.join(root, at);
+  const sign = (record) => signReceipt(record, "a-key-of-a-person-for-this-test");
+  const record = { stageId: "plan", decision: "approved", origin: "human", at: "2026-01-01T00:00:00.000Z", binding: { planHash: "a", outputs: [] } };
+  const put = (type, data) => appendJournalEvent(dir, { type, actor: "runtime", episode, data });
+  fill(dir, episode, MOST - 200_000);
+  for (const [type, data] of [
+    ["approval-granted", record], ["approval-granted", sign({ ...record, origin: "agent" })], ["approval-granted", { ...record, signature: "" }],
+    ["approval-rejected", { ...record, decision: "rejected" }], ["approval-requested", sign({ ...record, decision: "requested" })],
+    ["stage-leased", { stageId: "plan", leaseId: "l", attemptNumber: 1, ttlMs: 1, expiresAt: "2026-01-01T00:00:00.000Z", holder: "h" }],
+    ["stage-released", { stageId: "plan", leaseId: "l", attemptNumber: 1 }], ["stage-completed", { stageId: "plan", leaseId: "l", attemptNumber: 1, outputs: [] }],
+    ["tool-run", { tool: "t", origin: "human", outcome: "completed", correlationId: "c", params: {} }], ["take-selected", sign({ ...record, decision: "selected" })],
+  ]) assert.equal(await put(type, data), null, `${type} ${JSON.stringify(data).slice(0, 80)}`);
+  const size = statSync(journal(dir)).size;
+  assert.equal(size, MOST - 200_000);
+  assert.ok(await put("approval-granted", sign(record)));
+  assert.ok(await put("approval-rejected", sign({ ...record, decision: "rejected", note: "no" })));
+  // Nor past what is read of one.
+  fill(dir, episode, MOST - 200);
+  assert.equal(await put("approval-granted", sign(record)), null);
 });
 
 for (const [unit, [at, episode]] of Object.entries(UNITS)) {

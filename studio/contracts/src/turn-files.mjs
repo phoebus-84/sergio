@@ -840,7 +840,7 @@ function append(turn, type, data, last, warn, actor = "gateway") {
     mkdirSync(path.dirname(file), { recursive: true });
     last();
     const line = journalLine(event);
-    if (!takesLine(statSync(file, { throwIfNoEntry: false })?.size ?? 0, line, type)) throw new Error(JOURNAL_FULL);
+    if (!takesLine(statSync(file, { throwIfNoEntry: false })?.size ?? 0, line, event)) throw new Error(JOURNAL_FULL);
     appendFileSync(file, line, "utf-8");
     return true;
   } catch (error) {

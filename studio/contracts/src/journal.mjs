@@ -271,10 +271,15 @@ export const MOST_TEXT = 8 * 1024;
 const MOST_IN_LINE = 16 * 1024;
 /** The longest line. */
 export const MOST_LINE = 1024 * 1024;
-/** What is kept free at the end of a journal for the lines that close a reservation, which no other may take. */
+/** What is kept free at the end of a journal: for the lines that close a reservation, and for a person's decisions. No other may take it. */
 export const JOURNAL_ROOM = 4 * 1024 * 1024;
+/** How much of it is counted for a person's decisions before anything is reserved: a decision weighs one or two KiB. */
+export const ROOM_TO_DECIDE = 2 * 1024 * 1024;
 /** The lines that say what became of money put aside. */
 const CLOSES = new Set(["spend-settled", "spend-released", "spend-carried"]);
+/** Whether an event is a person's yes or no: theirs by its origin, and signed. What the agent decides, and a request, is neither. */
+const isPersonsDecision = ({ type, data }) => ((type === "approval-granted" && data?.decision === "approved") || (type === "approval-rejected" && data?.decision === "rejected"))
+  && data.origin === "human" && typeof data.signature === "string" && data.signature !== "";
 
 /** Why a text given for a line is not taken, naming its field; null when it is. */
 export function textTooLong(field, text) {
@@ -299,12 +304,12 @@ export function journalLine(event) {
   return line;
 }
 
-/** Whether a journal of `size` bytes takes no more lines but those that close a reservation. `of`, that it is to hold a line of so many bytes. */
+/** Whether a journal of `size` bytes takes no more lines but those that close a reservation, and a person's decisions. `of`, that it is to hold a line of so many bytes. */
 export const isJournalFull = (size, of = 0) => size + of > mostOf("journal") - JOURNAL_ROOM;
-/** Whether a journal of `size` bytes takes `line`, of an event of `type`. */
-export const takesLine = (size, line, type) => (CLOSES.has(type) ? size + Buffer.byteLength(line) <= mostOf("journal") : !isJournalFull(size, Buffer.byteLength(line)));
+/** Whether a journal of `size` bytes takes `line`, which is `event`'s. */
+export const takesLine = (size, line, event) => (CLOSES.has(event.type) || isPersonsDecision(event) ? size + Buffer.byteLength(line) <= mostOf("journal") : !isJournalFull(size, Buffer.byteLength(line)));
 /** What is said of a journal that takes no more. */
-export const JOURNAL_FULL = `its journal is full: it is read up to ${mostOf("journal") / 2 ** 20} MiB, and what is left is kept for what was already paid. The engine cannot set it aside yet`;
+export const JOURNAL_FULL = `its journal is full: it is read up to ${mostOf("journal") / 2 ** 20} MiB, and what is left is kept for what was already paid and for what a person decides. The engine cannot set it aside yet`;
 
 /** Why the journal of the unit at `dir` takes no more lines, or null. */
 export async function journalFull(dir) {
@@ -340,7 +345,7 @@ export async function appendJournalEvent(episodeDir, input) {
     await mkdir(path.dirname(target), { recursive: true });
     const line = journalLine(event);
     const size = await stat(target).then((there) => there.size, () => 0);
-    if (!takesLine(size, line, event.type)) return null;
+    if (!takesLine(size, line, event)) return null;
     await appendFile(target, line, "utf-8");
     return event;
   } catch {

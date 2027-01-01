@@ -53,7 +53,8 @@ no journal yet.
    agent's credential the whole `journal/` of a level is closed so, and no move of the agent's makes a level of a folder that holds something in its `journal/`; a person keeps the other files they have in it, and may move or delete it while it is empty.
    What stands at a journal's name and is no regular file is a person's to move aside, or to delete; a link to something that is no file, or to nothing, is one. A link to a file is the journal: one that can be read as a journal is moved, deleted or written over by nobody, however long it is.
 7. **A journal is read up to 64 MiB, and the engine does not write it past that.** A reason, an error or a note that is sent for a line is taken up to 8 KiB, and refused by its field's name when it is longer; any other text of a line is cut at 16 KiB;
-   a line is no longer than 1 MiB. The last 4 MiB are kept for the lines that settle or release what was put aside: with less than that left nothing is claimed or reserved, and the refusal says so. What closes a reservation always fits: what it says beside the money goes first.
+   a line is no longer than 1 MiB. The last 4 MiB are kept for the lines that settle or release what was put aside, and for a person's decisions. Past that point no new work is recorded: nothing is claimed, done, asked for
+   or reserved, and the refusal says so; a person's signed yes or no is. What closes a reservation is counted at 32 KiB each, and 2 MiB for what a person decides, before anything is reserved; what it says beside the money goes first.
 8. **A test holds the modules to the reader** (`level-files-readers.test.mjs`), by their source: each call that opens a file to read it, in every workspace whose code the gateway runs, goes
    through it or is in a list with its reason.
 
@@ -63,7 +64,7 @@ Its files, its series' and its channel's are read as a shot's, its scene's and i
 
 ## Costs, and limits
 
-- **A full journal is not set aside by the engine yet**; moved by hand, what was spent and what was decided in that unit is lost to the engine. It is that of some three times the longest film foreseen, and its unit says so when something is claimed or reserved, not before. A file changed while it is full is changed, and no line says it.
+- **A full journal is not set aside by the engine yet, and must not be moved by hand.** It is that of some three times the longest film foreseen, and its unit says so when something is claimed or reserved, not before. A file changed while it is full is changed, and no line says it.
 - A listing still names the default pipeline beside a unit that is blocked for its `pipeline.yaml`: the field must name one. `null` there is left to a later step, as it is a change for clients.
 - A list does not yet say what it could not read: a review, a title or a `.uiignore` that cannot be read is passed over.
 - What holds here is of the gateway's own modules, and of the packages it is built on. A tool that a person runs from the application runs in the gateway's process (ADR-0085), and still reads some of a unit's files as it did: the test names the modules.

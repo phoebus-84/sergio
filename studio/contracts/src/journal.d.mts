@@ -80,11 +80,11 @@ export declare function buildJournalEvent(input: JournalEventInput): JournalEven
 export declare const MOST_LINE: number;
 /** The longest text that whoever asks gives for a line: a reason, an error, a note. */
 export declare const MOST_TEXT: number;
-/** What is kept free at the end of a journal for the lines that close a reservation. */
+/** What is kept free at the end of a journal for the lines that close a reservation, and for a person's decisions. */
 export declare const JOURNAL_ROOM: number;
 /** Why a text given for a line is not taken, naming its field; null when it is. */
 export declare function textTooLong(field: string, text: unknown): string | null;
-/** Why the journal of the unit at `dir` takes no more lines but those that close a reservation, or null. */
+/** Why the journal of the unit at `dir` takes no more lines but those that close a reservation and a person's decisions, or null. */
 export declare function journalFull(dir: string): Promise<string | null>;
 
 /**
