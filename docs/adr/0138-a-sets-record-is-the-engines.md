@@ -43,7 +43,12 @@ their own for a job that failed, for two who ask at once and for a call cut off.
    now has too. One that ended with nothing made can be asked for again, as a new job.
 10. **Nothing is migrated.** A `set.json` of before has the same shape and no hash: it is taken as it is. A job noted in a set's `jobs/` is taken over by the next call at that step, for its
     operation alone: it is collected, and nothing is sent for it. The ledger is believed before the note: a reservation is closed only when it is of this very set, at the amount
-    the ledger has. A note that names no operation is refused in words, and is left there.
+    the ledger has. A note that names no operation is refused in words, and is left there until a person lets it go (point 12).
+11. **A person sees a set's jobs and closes them by the tool that Sergio has**, `pva_location_sets`, run at the film or at an episode by `POST {unit}/tool-runs`: the same functions, and no route beside them. Each job is said with its step, who
+    asked for it, its price as the engine has it, and where it stands at the provider as it was asked then, with when. It is stopped at its provider, or given up without asking it. That is somebody's word, and is said as such, on the ledger too when its money was still open, and never as an
+    end. A job is closed where it was asked for: what it set aside is of that film or that episode. When that episode is no more, any that sees the place closes it, and no ledger is touched.
+12. **A job that cannot be read is let go by a person alone** (`free`): its note, or what is known beside it, whatever is at that name. The engine says why it could not be read, asks nobody, and gives nothing back, since a job may run. The agent is refused, and told to ask.
+    What can be read is not let go so: it is stopped or given up. And a set is held by what has a note's name and place alone, so that nothing holds one that nobody could free.
 
 ## Consequences
 
@@ -62,4 +67,7 @@ their own for a job that failed, for two who ask at once and for a call cut off.
 - A folder with a `set.json` that was put aside elsewhere in the library, or copied in by the file routes, is not made a set again by them. Within the `sets/` of a place it is moved freely.
 - `set.json` travels with a channel, as it did. A film's jobs do not, now: they are collected on the machine whose ledger has their money, as a shared place's are.
 - An earlier version of the engine sees no film's job that this one noted, and asks for its step again: a job under way is collected before going back.
-- Left open: a person's own way to stop or give up a job (so a place or a set with one is freed for moving only by asking Sergio, and one whose note cannot be read only on the disk), and to close money that stays open; what a step costs in `pva_estimate_cost`; no tool deletes a set.
+- A set let go may have a job running. Asked for again with the very same request, its step gets that job by its name, and the ledger may count it twice, as it was set aside twice; with any other it is a second job.
+- The way of point 11 goes by a place that can be used. One whose own record is broken is mended first. A channel's place is closed at an episode of it: a channel with none has nobody to do it.
+- What the provider said of a job is not kept: it is asked for each time.
+- Left open: a person's way to close money that stays open for a job not known on this machine; what a step costs in `pva_estimate_cost`; no tool deletes a set.
