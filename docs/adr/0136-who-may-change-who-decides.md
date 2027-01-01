@@ -29,8 +29,8 @@ operator`, and nothing is written.**
   as its journal says. A journal that cannot be read may say so: one that is no regular file, or that has no
   such line in its first 64 MiB. It is read a line at a time, to the first that answers.
   A unit set aside, in a folder that is no level's or under a name that begins with `_` or a dot, is held
-  where it is kept; and one made again under the name of a unit set aside beside it, that is under way, is
-  held to what that one was asked.
+  where it is kept; and one made under the name of a unit set aside beside it, that is under way, or given that
+  name, is held to what that one was asked: to each, where more than one was, or may have been, the unit of that name.
 - **What a value is of**: a unit's own `pipeline`, that unit; a film's `scenes`, its scenes; `shots`, the
   shots under the level that says it. A unit that a nearer file speaks for is of that one, and not of the
   value above. Each unit is judged by what it runs before and after.

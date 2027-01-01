@@ -361,31 +361,33 @@ export function whoIsAskedLess(root: string, key: (file: string) => string, chan
   const now = new Reading(root, new LibraryView(key));
   const then = new Reading(root, new LibraryView(key, change));
   const [before, after] = [now.units(), then.units()];
-  // One set aside, under way, whose name another unit has now: that one is held to what it was asked.
-  const setAside = ({ chain }: Unit): Unit | undefined => {
-    const beside = (at: string): boolean => path.dirname(at) === path.dirname(chain[0]!) && at !== chain[0] && /^[._]/.test(path.basename(at));
-    for (const [folder, places] of before) {
-      const one = places.find((each) => beside(each.chain[0]!));
-      if (one && isUnderWay(folder) && wasAt(root, folder, chain[0]!)) return one;
+  const aside = [...before].flatMap(([folder, places]) => places.filter(({ chain }) => /^[._]/.test(path.basename(chain[0]!))).map((unit) => ({ folder, unit })));
+  // Those set aside, under way, whose name the unit in `itself` has now, or may have: that one is held to what each was asked.
+  const setAside = function* (itself: string, { chain }: Unit): Generator<Unit> {
+    for (const { folder, unit } of aside) {
+      const at = unit.chain[0]!;
+      if (folder !== itself && path.dirname(at) === path.dirname(chain[0]!) && at !== chain[0] && isUnderWay(folder) && wasAt(root, folder, chain[0]!)) yield unit;
     }
-    return undefined;
   };
   for (const [folder, places] of after) {
     const were = before.get(folder);
     for (const unit of places) {
-      if (!were) {
-        // It comes from where no unit is: what it was asked there is not known.
-        if (isUnderWay(folder)) return { unit: unit.name, why: "it is under way, and what it was asked is not known where it comes from" };
-        const aside = setAside(unit);
-        const less = aside === undefined ? null : lessOf({ reading: now, unit: aside }, { reading: then, unit });
-        if (less !== null) return { unit: unit.name, why: less };
-        continue;
+      // It comes from where no unit is: what it was asked there is not known.
+      if (!were && isUnderWay(folder)) return { unit: unit.name, why: "it is under way, and what it was asked is not known where it comes from" };
+      const kept = were?.find(({ chain }) => chain[0] === unit.chain[0]);
+      if (!kept) {
+        // New under this name, whatever it was under another.
+        for (const one of setAside(folder, unit)) {
+          const less = lessOf({ reading: now, unit: one }, { reading: then, unit });
+          if (less !== null) return { unit: unit.name, why: less };
+        }
+        if (!were) continue;
       }
       // Where it has more names than one, by the one it keeps.
-      const was = were.find(({ chain }) => chain[0] === unit.chain[0]) ?? were[0]!;
+      const was = kept ?? were![0]!;
       if (was.level === unit.level && now.signOf(was) === then.signOf(unit)) continue;
       const why = was.level !== unit.level ? `it was a ${was.level}, and would be a ${unit.level}` : lessOf({ reading: now, unit: was }, { reading: then, unit });
-      if (why !== null && (isUnderWay(folder) || setAside(unit) !== undefined)) return { unit: unit.name, why };
+      if (why !== null && (isUnderWay(folder) || !setAside(folder, unit).next().done)) return { unit: unit.name, why };
     }
   }
   // What is said in a folder that is no level's, where a unit under way is kept: it would say it when it is brought back.

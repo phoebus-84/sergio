@@ -354,6 +354,36 @@ describe("what cannot be read", () => {
     expect(judged({ [`${UNITS.shot}/pipeline.yaml`]: lax })).toMatchObject({ unit: "a-film/010-one/010-a", why: expect.stringContaining('asks nobody to review "media"') });
   });
 
+  describe.each([["a shot", "a-film/scenes/010-one/shots", "a-film/drafts", "010-a", "a-film/010-one/010-a"], ["an episode", "a-channel/series/one/episodes", "a-channel/drafts", "010-a", "a-channel/one/010-a"]])("of two units set aside, %s made beside them is held to each", (_what, units, drafts, name, unit) => {
+    const says = { channel: unit.split("/")[0], series: unit.split("/")[1], episode: name };
+    const journal = (of: object) => `${JSON.stringify({ type: "stage-leased", episodeRef: of, data: {} })}\n`;
+    const less = manifest("less", stage("words", "") + stage("picture", "words"));
+    /** `_one`, which was the unit and asks a person; another set aside, which asks nobody; and a unit that asks nobody, to be put there. */
+    const two = (other: string) => {
+      const made = library({
+        "pipelines/own.yaml": OWN, "pipelines/less.yaml": less, [`${units}/_one/pipeline.yaml`]: "pipeline: own\n", [`${units}/_one/journal/events.jsonl`]: journal(says),
+        [`${units}/${other}/pipeline.yaml`]: "pipeline: less\n", [`${drafts}/x/pipeline.yaml`]: "pipeline: less\n", [`${units}/020-b/pipeline.yaml`]: "pipeline: less\n",
+      });
+      rmSync(join(made.root, units, name), { recursive: true, force: true });
+      return { ...made, other: `${units}/${other}/journal/events.jsonl` };
+    };
+    const refused = { unit, why: expect.stringContaining('asks nobody to review "words"') };
+
+    it.each(["_a", "_z"])("whichever is found first: %s", (other) => {
+      for (const [what, make] of [
+        ["says it was the unit", (file: string) => writeFileSync(file, journal(says))], ["is a folder", (file: string) => mkdirSync(file)], ["is of another", (file: string) => writeFileSync(file, journal({ ...says, episode: "another" }))],
+      ] as const) {
+        const { root, judged, moved, other: file } = two(other);
+        mkdirSync(dirname(join(root, file)));
+        make(join(root, file));
+        expect(moved(`${drafts}/x`, `${units}/${name}`), `brought there: ${what}`).toMatchObject(refused);
+        expect(judged({ [`${units}/${name}/pipeline.yaml`]: "pipeline: less\n" }), `made: ${what}`).toMatchObject(refused);
+        expect(moved(`${units}/020-b`, `${units}/${name}`), `another given its name: ${what}`).toMatchObject(refused);
+        expect(moved(`${units}/020-b`, `${units}/030-c`), `another name: ${what}`).toBeNull();
+      }
+    });
+  });
+
   it("a pipeline file longer than any is one, as it is and as it would be", () => {
     const file = `${UNITS.shot}/pipeline.yaml`;
     const long = (bytes: number) => `pipeline: film-shot-directed\n#${"x".repeat(bytes - 31)}\n`;

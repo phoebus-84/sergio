@@ -5,7 +5,7 @@
 
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -98,6 +98,27 @@ it.each(EACH)("%s whose journal is %s is held as one under way, by whichever cha
     instead(make, `${folder}/journal/events.jsonl`);
     expect([what, await answered("agent", method, to, body)]).toMatchObject([what, { status: 403, alive: true, body: { error: "operator", message: expect.stringMatching(/where work is under way/) } }]);
   }
+}, 60_000);
+
+// Beside one whose journal says it was the unit, and that asks a person; the other, which asks nobody, is listed first.
+it.each(UNITS.flatMap(([unit, folder, url]) => ([
+  ...KINDS, ["a folder", (file) => mkdirSync(file)], ["longer than is read, with no answer", (file) => { writeFileSync(file, '{"type":"file-changed"}\n'); truncateSync(file, 65 * 1024 * 1024); }],
+  ["of the same unit", (file) => writeFileSync(file, readFileSync(join(dirname(file), "../../_one/journal/events.jsonl")))],
+] as [string, (file: string) => void][]).map(([kind, make]) => [unit, kind, folder, url, make] as const)))("%s is held to each unit set aside beside it, also where the journal of one is %s", async (_unit, _kind, folder, url, make) => {
+  const beside = dirname(folder);
+  const [project, , series, , episode] = folder.split("/");
+  library();
+  renameSync(at(folder), at(beside, "_one"));
+  mkdirSync(at(beside, "_one/journal"));
+  writeFileSync(at(beside, "_one/journal/events.jsonl"), `${JSON.stringify({ type: "stage-leased", episodeRef: { channel: project, series, episode }, data: {} })}\n`);
+  for (const unit of [`${beside}/_a`, `${project}/drafts/one`]) {
+    mkdirSync(at(unit), { recursive: true });
+    writeFileSync(at(unit, "pipeline.yaml"), "pipeline: less\n");
+  }
+  instead(make, `${beside}/_a/journal/events.jsonl`);
+  const move = (who: Who) => answered(who, "POST", `${url.split("/series/")[0]}/move`, { from: "drafts/one", to: folder.slice(project!.length + 1) });
+  expect(await move("agent")).toMatchObject({ status: 403, alive: true, body: { error: "operator", message: expect.stringMatching(/where work is under way/) } });
+  expect(existsSync(at(folder))).toBe(false);
 }, 60_000);
 
 it.each(KINDS)("the control is read by both where the shot's journal is %s, and says that work may be under way", async (_kind, make) => {
