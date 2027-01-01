@@ -52,13 +52,20 @@ export const isReadAt = (look, real) => isReadForIt(real) || isLinkedSettings(lo
 /** The levels that others are in. */
 const HOLDS_LEVELS = new Set(["library", "channel", "series", "film", "scene"]);
 const throughLinks = new WeakMap();
-/** Whether a level of the library, or the library, has its declaration or its manifests through a link, or one set aside has these or its settings, or a level's settings are read by no plain way: a file of any name may then be one. Told once of a look. */
+/**
+ * Whether a file of any name may be one that says who decides: a level of the
+ * library, or the library, has its declaration or its manifests through a link,
+ * or one set aside has these or its settings, or a level's settings are read by no
+ * plain way. The first is told of what the look itself listed, so it holds as long
+ * as the look does, and is told once of it. The others are of what no look holds: a
+ * look is used again whatever is changed there, so they are asked of the disk each time.
+ */
 const anyKeptThroughLink = (look) => {
   if (!throughLinks.has(look)) throughLinks.set(look, isAnyLinked(look));
-  return throughLinks.get(look);
+  return throughLinks.get(look) || goesRoundabout(look) || isAsideLinked(look);
 };
 const isAnyLinked = (look) => [{ real: look.root, disk: look.disk }, ...look.levels.values()].some(({ real, disk }) =>
-  [...(disk?.listed?.get(real) ?? [])].some(([name, is]) => is === "link" && [DECLARES, MANIFESTS].includes(guardedName(name)))) || isAsideLinked(look) || goesRoundabout(look);
+  [...(disk?.listed?.get(real) ?? [])].some(([name, is]) => is === "link" && [DECLARES, MANIFESTS].includes(guardedName(name))));
 
 /** What is in a folder, by kind; nothing where it cannot be listed: what is there is then not read either. */
 const listed = (folder) => {
@@ -82,7 +89,7 @@ const goesRoundabout = (look) => [...look.names.values()].some(({ record, linked
     return true;
   }
 }));
-const CONTAINER_NAMES = new Set(Object.values(CONTAINERS).flat());
+const CONTAINER_NAMES = [...new Set(Object.values(CONTAINERS).flat())];
 /**
  * Whether what is set aside where levels are (a name that begins with `_` or a
  * dot), which is no level of a look at the library and is judged as the unit it
@@ -90,7 +97,8 @@ const CONTAINER_NAMES = new Set(Object.values(CONTAINERS).flat());
  */
 const isAsideLinked = (look) => {
   const aside = (folder) => listed(folder).filter((entry) => /^[._]/.test(entry.name) && (entry.isDirectory() || entry.isSymbolicLink())).map((entry) => path.join(folder, entry.name));
-  const inLevel = (folder) => listed(folder).filter((entry) => CONTAINER_NAMES.has(guardedName(entry.name))).map((entry) => path.join(folder, entry.name));
+  // By its name, whatever else is beside it: a disk that folds case finds it by any spelling.
+  const inLevel = (folder) => CONTAINER_NAMES.map((name) => path.join(folder, name));
   const holdsLink = (folder) => listed(folder).some((entry) => (entry.isSymbolicLink() && [DECLARES, MANIFESTS, SETTINGS].includes(guardedName(entry.name))))
     || inLevel(folder).some((container) => listed(container).some((entry) => !entry.isFile() && holdsLink(path.join(container, entry.name))));
   const holding = [...look.levels.values()].filter(({ kind }) => HOLDS_LEVELS.has(kind));

@@ -74,6 +74,10 @@ is written.**
   | a person sets the channel, to whichever | under 0.01 s | under 0.01 s |
   | `GET` where `auto` is in force; a write that leaves this value alone | under 0.01 s | under 0.01 s |
 
+- Where what says who decides is read through some links, every change of a file by the agent is judged, whatever the
+  file: a pipeline or a manifest through any link, settings through one whose way is no plain one, and any of them of
+  a unit set aside. In the same channel the agent's write of a note then took 0.13 s, against 0.015 s in a library
+  without such links, where nothing is added. A slower machine takes twice as long.
 - `agent.mode` in a `settings.yaml` of any folder of a project, and a move to where the mode is freer, are a person's.
 
 ## Who has to act
@@ -84,5 +88,10 @@ is written.**
 
 ## Limits
 
+- A person who set aside a series whose settings are read through a link, and brings it back, is not told when the file
+  that the link leads to says something else by then.
+- In such a file, for what is set aside or kept in a plain folder, the rule holds who reviews the sheet and the pipeline
+  of what is set aside. It does not hold `agent.mode` or a budget in that file: a series brought back goes by what
+  the file says at that time.
 - It holds who may change the choice. What a review binds, and what an agent's reading is worth, are as before.
 - What an agent with a shell can write is not held by this step, as ADR-0073 says of the studio's files.

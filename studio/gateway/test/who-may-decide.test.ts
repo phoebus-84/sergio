@@ -186,9 +186,10 @@ describe("a unit under way taken where none is read", () => {
 });
 
 describe("a shot under way that is set aside, and declares its pipeline through a link", () => {
-  it("is held by what reads the file", async () => {
+  it.each([["before the gateway looks", 0], ["once it has looked for a while", 6]])("is held by what reads the file, the link made %s", async (_when, writes) => {
     const t = await tide({ "kept/one.txt": "pipeline: film-shot-directed\n" });
     renameSync(t.at(UNIT), t.at("scenes/010-shore/shots/_sky"));
+    for (let i = 0; i < writes; i += 1) expect((await t.ask("agent", "PUT", `${FILM}/files`, { path: "notes/a.md", content: `${i}` })).statusCode).toBe(200);
     symlinkSync("../../../../kept/one.txt", t.at("scenes/010-shore/shots/_sky/pipeline.yaml"));
     const put = (by: By) => t.ask(by, "PUT", `${FILM}/files`, { path: "kept/one.txt", content: AUTO });
     const refused = await put("agent");

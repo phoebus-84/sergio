@@ -247,6 +247,18 @@ describe("settings kept through a link", () => {
     }
   });
 
+  // What the gateway looked at is used again while nothing of it moved: a link made since, where it does not look, counts all the same.
+  it.each([["in a series set aside", "series/_a", "../../kept/all.yaml"], ["by a way that comes back", "series/010-pier", "../../kept/f/../all.yaml"]])("are held when a person makes the link after the agent has written for a while: %s", async (_what, place, to) => {
+    const t = await harbour({ "kept/all.yaml": REVIEW, "kept/f/x.md": "x" });
+    if (place !== "series/010-pier") renameSync(t.at("series/010-pier"), t.at(place));
+    for (let i = 0; i < 6; i += 1) expect((await write(t, "notes/a.md", `${i}`)).statusCode).toBe(200);
+    symlinkSync(to, t.at(`${place}/settings.yaml`));
+    refused(await write(t, "kept/all.yaml", AUTO));
+    expect(t.policy(`${place}/episodes/010-dawn`)).toBe("review");
+    for (let i = 0; i < 3; i += 1) expect((await write(t, "notes/a.md", `again ${i}`)).statusCode).toBe(200);
+    refused(await write(t, "kept/all.yaml", AUTO));
+  });
+
   it.each(["series/_a", "series/.a"])("are held also where it is a series set aside, at %s, that reads them", async (aside) => {
     const ways: [string, (t: Harbour) => Promise<Answer>][] = [
       ["written", (t) => write(t, "kept/all.yaml", AUTO)],
@@ -569,9 +581,15 @@ describe("whatever the agent asks for", () => {
     };
     const t = await harbour(Object.fromEntries(PLACES.filter(() => any([true, false])).map((file) => [file, any(TEXTS)])));
     const [link, to] = LINKS[seed % LINKS.length]!;
+    // At the start, or made by a person once the agent has asked for some.
+    const madeAt = seed % 2 === 0 ? 0 : 15;
     if (link.startsWith("series/_b")) t.put("series/_b/episodes/010-dusk/journal/events.jsonl", `${JSON.stringify({ type: "stage-claimed" })}\n`);
-    rmSync(t.at(link), { recursive: true, force: true });
-    symlinkSync(to, t.at(link));
+    const makeLink = () => {
+      rmSync(t.at(link), { recursive: true, force: true });
+      mkdirSync(dirname(t.at(link)), { recursive: true });
+      symlinkSync(to, t.at(link));
+    };
+    if (madeAt === 0) makeLink();
     const was = new Map<number, string>();
     /** The episodes that are read now, by what each is on the disk, with whose review counts. */
     const look = () => {
@@ -591,6 +609,11 @@ describe("whatever the agent asks for", () => {
     look();
     let made = 0;
     for (let i = 0; i < 60; i += 1) {
+      if (i > 0 && i === madeAt) {
+        makeLink();
+        was.clear();
+        look();
+      }
       const revised = any(PLACES);
       const [method, url, body] = any<() => [Method, string, object?]>([
         () => ["PUT", `${CHANNEL}/files`, { path: any(PLACES), content: any(TEXTS) }],
