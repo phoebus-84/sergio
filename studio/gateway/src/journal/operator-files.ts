@@ -85,7 +85,7 @@ export interface FileChange {
   folder?: true;
   /** The entry alone is taken away, a link: what it leads to stays. */
   entry?: true;
-  /** It goes, or comes, with the folder it is in: where that is no level, the mode that then holds is told of the folder (`freerMoved`). */
+  /** It goes, or comes, with the folder it is in: where no mode is read from it, the one that then holds is told of the folder (`freerMoved`). */
   moved?: true;
   /** The path as the request named it, said in the refusal; `absolute` relative to the root when absent. */
   named?: string;
@@ -337,8 +337,9 @@ function refusedByName(root: string, change: FileChange, named: string): string 
       if (isLevels) return refusals.place(named);
       continue;
     }
+    // In a unit, or a folder that is no level, no mode is read: it is held as it would be where one is, its project's where it says none.
     const files = modeSettingsAt(library, place);
-    const why = settingsChange(named, textIn(place), textOf(change), { above: (files?.slice(1) ?? (isLevels ? [] : [path.join(library, partsOf(library, place)![0]!, SETTINGS)])).map(textIn), says: files !== null || (!isLevels && !change.moved), modeBy: parseYaml });
+    const why = settingsChange(named, textIn(place), textOf(change), { above: (files?.slice(1) ?? [path.join(library, partsOf(library, place)![0]!, SETTINGS)]).map(textIn), says: files !== null || !change.moved, modeBy: parseYaml });
     if (why !== null) return why;
   }
   return null;
@@ -589,7 +590,7 @@ async function changesOfTree(root: string, from: string, to: string | null): Pro
   const library = realPathOfSync(path.resolve(root));
   const add = async (file: string): Promise<void> => {
     const link = await fs.lstat(file).then((stat) => stat.isSymbolicLink(), () => false);
-    const moved = to !== null && path.resolve(file) !== path.resolve(from) ? { moved: true as const } : {};
+    const moved = path.resolve(file) !== path.resolve(from) ? { moved: true as const } : {};
     changes.push({ absolute: file, after: null, ...(link ? { entry: true as const } : {}), ...moved });
     if (to !== null) {
       // A move is judged by regular files alone.

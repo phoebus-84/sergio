@@ -127,7 +127,7 @@ async function run(seed: number, project: keyof typeof FILES, steps = 70): Promi
   await look(true);
 
   // A few places in each library, so that what goes away comes back: two units or levels, where they may be kept, and one more.
-  const ALL = [`${outer}/a`, `${outer}/b`, `${outer}/a/${within}/one`, `${outer}/a/${within}/two`, `${outer}/b/${within}/one`, `${outer}/a/${within}`];
+  const ALL = [`${outer}/a`, `${outer}/b`, `${outer}/c`, `${outer}/a/${within}/one`, `${outer}/a/${within}/two`, `${outer}/b/${within}/one`, `${outer}/a/${within}`];
   const KEPT = ["drafts", "drafts/a", `${outer}/_a`, `${outer}/.b`, `${outer}/a/${within}/_one`, `${outer}/b/${within}/two`, "elsewhere"];
   const FOLDERS = [...new Set([any(ALL), any(ALL), any(KEPT), any(KEPT), any([...ALL, ...KEPT])])];
   const DIRS = ["", ...FOLDERS.map((folder) => `${folder}/`)];
@@ -139,8 +139,8 @@ async function run(seed: number, project: keyof typeof FILES, steps = 70): Promi
   };
   const written = DIRS.flatMap((dir) => ["settings.yaml", "pipeline.yaml"].map((name) => `${dir}${name}`));
   const url = `/api/channels/${project}`;
-  /** The mode that is read at each address of a series, or for the film, whatever is there. */
-  const modesAt = () => JSON.stringify(["a", "b"].map((series) => agentMode(root, { channel: project, series, episode: "one" }, parse).mode));
+  /** The mode that is read at each address of a series, or for the film, whatever is there, and where nothing is. */
+  const modesAt = () => JSON.stringify(["a", "b", "c"].map((series) => agentMode(root, { channel: project, series, episode: "one" }, parse).mode));
   let modes = modesAt();
   const done: string[] = [];
   for (let i = 0; i < steps; i += 1) {
@@ -159,7 +159,7 @@ async function run(seed: number, project: keyof typeof FILES, steps = 70): Promi
     ])();
     const res = await go();
     if (res.statusCode < 300) done.push(`${by}: ${what}`);
-    if (by === "agent") expect(modesAt(), `seed ${seed}, ${project}, the mode read at ${outer}/a and ${outer}/b:\n${done.join("\n")}`).toBe(modes);
+    if (by === "agent") expect(modesAt(), `seed ${seed}, ${project}, the mode read at ${outer}/a, b and c:\n${done.join("\n")}`).toBe(modes);
     modes = modesAt();
     const wrong = await look(by === "operator");
     expect(wrong, `seed ${seed}, ${project}:\n${done.join("\n")}`).toBeNull();
@@ -170,8 +170,8 @@ async function run(seed: number, project: keyof typeof FILES, steps = 70): Promi
 }
 
 describe.each(["harbour", "tide"] as const)("in %s", (project) => {
-  // With a rule taken out, each of 10, 15, 42 and 61 fails in one of the two.
-  it.each([1, 2, 10, 15, 42, 61])("the agent frees nothing: seed %i", async (seed) => {
+  // With a rule taken out, one of these fails: 1 that of a move, 41 the budget's, 24 and 42 who decides.
+  it.each([1, 2, 15, 24, 41, 42])("the agent frees nothing: seed %i", async (seed) => {
     const made = await run(seed, project);
     expect(made).toBeGreaterThan(3);
   });

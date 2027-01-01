@@ -37,8 +37,8 @@ is written.**
 - **An episode's own settings say nothing of it**, and stay the agent's. A film has no layout sheet.
 - **One question of what the settings say.** The mode and the budget, a person's at any time, are asked of a change by
   one function (`studio/contracts/src/settings-said.mjs`), at the doors, in the history and at the file routes. A
-  `settings.yaml` in a folder that is no level's is held to what it says, and of the mode, where it says nothing, to what its project's say: it is a
-  level's again when its folder is.
+  `settings.yaml` where no mode is read, a unit's own or that of a folder that is no level, is held to what it says, and
+  of the mode, where it says nothing, to what its project's say: what is there may come to be read.
 - **The agent moves nothing under a freer mode**: no series, episode, other unit or kept folder goes to where
   `agent.mode` is `free` and was not. A series whose own mode is another than its channel's it does not move at all:
   it does not rename it, set it aside or bring it back. A person does.

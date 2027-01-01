@@ -641,15 +641,34 @@ describe("a move or a delete is judged by what every name of a person's file wou
     } else no(aside, "set aside");
   });
 
-  it("a series' settings may say again the mode it is under, and a unit's own say none that is read", async () => {
+  it("a series' settings may say again the mode it is under", async () => {
     const { app, root } = await held();
     mkdirSync(join(root, "harbour", "series", "s", "episodes", "e"), { recursive: true });
     writeFileSync(join(root, "harbour", "settings.yaml"), free);
-    const SERIES_LEVEL = `${HARBOUR}/series/s`;
-    ok(await put(app, SERIES_LEVEL, "settings.yaml", free), "what its channel says");
-    no(await put(app, SERIES_LEVEL, "settings.yaml", "agent:\n  mode: guarded\n"), "another");
-    ok(await put(app, `${SERIES_LEVEL}/episodes/e`, "settings.yaml", "agent:\n  mode: guarded\n"), "an episode's");
-    ok(await put(app, SHOT_LEVEL, "settings.yaml", free), "a shot's");
+    ok(await put(app, `${HARBOUR}/series/s`, "settings.yaml", free), "what its channel says");
+    no(await put(app, `${HARBOUR}/series/s`, "settings.yaml", "agent:\n  mode: guarded\n"), "another");
+  });
+
+  it("a mode written in a unit's own settings, where none is read, is a person's too; the rest of them, and the unit, are not", async () => {
+    const { app, root } = await held();
+    mkdirSync(join(root, "harbour", "series", "s", "episodes", "e"), { recursive: true });
+    for (const [level, project, unit] of [[HARBOUR, "harbour", "series/s/episodes/e"], [CHANNEL_LEVEL, "tide", "scenes/010-shore"], [CHANNEL_LEVEL, "tide", "scenes/010-shore/shots/010-sky"]] as const) {
+      no(await put(app, level, `${unit}/settings.yaml`, free), unit);
+      no(await put(app, `/api/channels/${project}/series/${unit.split("/")[1]}`, `${unit.split("/").slice(2).join("/")}${unit.split("/").length > 2 ? "/" : ""}settings.yaml`, free), `${unit}, at the level above`);
+      ok(await put(app, level, `${unit}/settings.yaml`, "agent:\n  mode: guarded\nsheet:\n  columns: 4\n"), "what is in force, and the rest");
+    }
+    // One that a person wrote goes with its unit.
+    writeFileSync(join(root, "harbour/series/s/episodes/e/settings.yaml"), free);
+    ok(await app.inject({ method: "DELETE", url: `${HARBOUR}/files?path=series/s/episodes/e&recursive=true` }), "deleted with its unit");
+  });
+
+  it("no unit becomes a series of another mode than is read there", async () => {
+    for (const [from, to] of [["series/f/episodes/of-free", "series/c"], ["series/f/episodes/of-free", "series/a"], ["series/f/episodes", "series/c"]] as const) {
+      const { app, root } = await modes();
+      for (const folder of ["", "/of-free"]) writeFileSync(join(root, `quay/series/f/episodes${folder}/settings.yaml`), free);
+      no(await move(app, QUAY, from, to), `${from} ${to}`);
+      expect(agentMode(root, { channel: "quay", series: to.split("/")[1]!, episode: "x" }, parse).mode).toBe("guarded");
+    }
   });
 
   // `free-of`, whose series `f` is free in a guarded channel; and `harbour`, free, whose series `g` is guarded.
