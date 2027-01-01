@@ -119,6 +119,10 @@ class Reading {
     return path.relative(this.root, place).split(path.sep).filter((_, i) => i % 2 === 0 || i === 0).join("/");
   }
 
+  isUnitAway(at: string): boolean {
+    return isUnitAway(this.root, at);
+  }
+
   inLibrary(file: string): string {
     return path.relative(this.root, file).split(path.sep).join("/");
   }
@@ -332,10 +336,12 @@ function readIn(unitDir: string, says: (line: string) => boolean): boolean | "un
 }
 
 const isLink = (at: string): boolean => lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
-const CONTAINER_NAMES = new Set<string>(Object.values(CONTAINERS).flat());
-/** Whether a link stands where a unit would, or what holds units, and leads to nothing that can be looked at: which that is cannot be told. */
-function isUnitAway(at: string): boolean {
-  if (!CONTAINER_NAMES.has(guardedName(path.basename(path.dirname(at)))) || !isLink(at)) return false;
+/** Whether a link stands where a unit would, or what holds units, by its place in its project, and leads to nothing that can be looked at: which that is cannot be told. */
+function isUnitAway(root: string, at: string): boolean {
+  const [, outer, , inner, ...rest] = path.relative(root, at).split(path.sep).map(guardedName);
+  const holds = Object.values(CONTAINERS).some((of) => of[0] === outer && (inner === undefined || of[1] === inner));
+  // `<project>/<outer>`, `<outer>/<name>`, `<name>/<inner>`, `<inner>/<name>`.
+  if (!holds || rest.length > 1 || !isLink(at)) return false;
   try {
     return statSync(at, { throwIfNoEntry: false }) === undefined;
   } catch {
@@ -429,7 +435,7 @@ function heldBy({ taken }: { taken: string }, key: (file: string) => string, now
   };
   const unknown = (at: string): AskedLess => ({ unit: now.inLibrary(at), why: "it cannot be looked at", held: { record: false, unread: true } });
   if (record) return held(path.dirname(taken), places.get(key(path.dirname(taken))));
-  if (isUnitAway(taken)) return unknown(taken);
+  if (now.isUnitAway(taken)) return unknown(taken);
   // What a link leads to stays, and is asked of below.
   const left = lstatSync(taken, { throwIfNoEntry: false })?.isDirectory() ? [taken] : [];
   while (left.length > 0) {
@@ -445,7 +451,7 @@ function heldBy({ taken }: { taken: string }, key: (file: string) => string, now
     if (found !== null) return found;
     for (const entry of entries) {
       if (entry.isDirectory()) left.push(path.join(at, entry.name));
-      else if (entry.isSymbolicLink() && isUnitAway(path.join(at, entry.name))) return unknown(path.join(at, entry.name));
+      else if (entry.isSymbolicLink() && now.isUnitAway(path.join(at, entry.name))) return unknown(path.join(at, entry.name));
     }
   }
   // Read by a name that a link gives it: that name goes, or leads elsewhere.

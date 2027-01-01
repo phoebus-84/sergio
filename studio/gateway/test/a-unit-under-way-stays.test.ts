@@ -139,8 +139,9 @@ describe.each(PROJECTS)("in $project", (its) => {
   });
 
   it("a unit, or what holds units, that is a link to what is not there stays, and the folder it is in", async () => {
-    for (const [at, holds] of [[`${outer}/b/${inner}/two`, `${outer}/b`], [`${outer}/b/${inner}/_two`, `${outer}/b/${inner}`], [`${outer}/c`, outer]] as const) {
+    for (const [at, holds] of [[`${outer}/b/${inner}/two`, `${outer}/b`], [`${outer}/b/${inner}/_two`, `${outer}/b/${inner}`], [`${outer}/c`, outer], [`${outer}/c/${inner}`, `${outer}/c`]] as const) {
       const t = await library(its, { journal: null });
+      mkdirSync(dirname(t.at(at)), { recursive: true });
       symlinkSync(t.at("away"), t.at(at));
       for (const goes of [at, holds]) for (const go of [() => t.move("agent", goes, "elsewhere"), () => t.remove("agent", goes)]) {
         const res = await go();
@@ -148,6 +149,18 @@ describe.each(PROJECTS)("in $project", (its) => {
       }
       await t.no(() => t.move("agent", holds, "elsewhere"), new RegExp(`holds ${project}/${at}, whose journal cannot be read`));
       t.ok(await t.remove("operator", at), "by a person");
+    }
+    // Folders of such names in a unit are its own, whatever they hold.
+    for (const name of ["shots", "scenes", "series", "episodes"]) {
+      const t = await library(its);
+      mkdirSync(t.at(`${ONE}/assets/${name}`), { recursive: true });
+      symlinkSync(t.at("away"), t.at(`${ONE}/assets/${name}/b.png`));
+      t.ok(await t.move("agent", `${ONE}/assets/${name}`, `${ONE}/assets/old`), `${name}, moved`);
+      t.ok(await t.move("agent", `${ONE}/assets/old`, `${ONE}/assets/${name}`), `${name}, back`);
+      t.ok(await t.remove("agent", `${ONE}/assets/${name}`), name);
+      mkdirSync(t.at(`${ONE}/assets/${name}`), { recursive: true });
+      symlinkSync(t.at("away"), t.at(`${ONE}/assets/${name}/b.png`));
+      t.ok(await t.remove("agent", `${ONE}/assets`), "assets");
     }
     // One elsewhere is any link.
     const t = await library(its, { journal: null });

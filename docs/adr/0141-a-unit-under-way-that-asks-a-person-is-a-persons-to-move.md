@@ -70,6 +70,7 @@ address: where a person moved a unit, or took it away, what is made there next i
 - A unit whose every stage is done and approved counts as under way still, and is a person's to move.
 - Where a person set a whole scene, or a series, aside, the agent can make one of the old name, and in it a unit that asks less.
   The one set aside stays held.
+- A link to what is not there is held where units are, and what holds them; in a plain folder it is any link, as nothing says it was a unit.
 - The record of a scene where nothing is under way is the agent's, also while a shot in it is held: the shot and the folder stay.
 - A unit that the agent makes under a new name, whose pipeline asks less, is a new unit: the one under way stays, and says what it waits for.
 - What an agent with a shell moves is not held by this, as ADR-0073 says of the studio's files.
