@@ -6,8 +6,12 @@
 // wait. Links are followed as the disk does; nothing is written.
 // ---------------------------------------------------------------------------
 
-import { lstatSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
+import { lstatSync, readdirSync, readlinkSync } from "node:fs";
 import * as path from "node:path";
+import { readRegularFileSync } from "@studio/contracts/src/regular-file.mjs";
+
+/** The longest pipeline.yaml, or manifest, that is read: any is a few pages. */
+const PIPELINE_LONGEST = 1024 * 1024;
 
 /** A change: files that would hold a text, or be gone (null), or hold what is not known (undefined), each at its real place; and an entry taken away, or moved to `put`. */
 export interface LibraryChange {
@@ -98,15 +102,15 @@ export class LibraryView {
     return { real: at, kind: at === root ? "folder" : this.kind(at), linked: hops > 0 };
   }
 
-  /** What the file at `file` says. A link that leads to nothing is something that cannot be read. */
+  /** What the file at `file` says. A link that leads to nothing, what is no regular file, and one longer than any is something that cannot be read. */
   read(file: string): Text {
     const { real, kind, linked } = this.resolve(file);
     if (kind === null) return linked ? "unread" : "absent";
     if (kind !== "file") return "unread";
     const written = this.writes.get(this.key(real));
-    if (written) return typeof written.content === "string" ? { text: written.content } : "unread";
+    if (written) return typeof written.content === "string" && Buffer.byteLength(written.content) <= PIPELINE_LONGEST ? { text: written.content } : "unread";
     try {
-      return { text: readFileSync(this.origin(real)!, "utf-8") };
+      return { text: readRegularFileSync(this.origin(real)!, { maxBytes: PIPELINE_LONGEST }).toString("utf-8") };
     } catch {
       return "unread";
     }
