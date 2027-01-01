@@ -13,16 +13,19 @@
 // ---------------------------------------------------------------------------
 
 import * as path from "node:path";
-import { chmodSync, constants, copyFileSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
-import { askNoUnit, askTheDoors, askWhereFrom, mayDecideHere, movedHere } from "./doors.mjs";
+import { chmodSync, constants, linkSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import { DoorRefused, askNoUnit, askTheDoors, askWhereFrom, mayDecideHere, movedHere } from "./doors.mjs";
+import { NotRegularFile } from "./disk.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
+import { readHeldSync, readHeldTextSync } from "./held-files.mjs";
+import { FileTooLarge, copyRegularFileSync } from "./regular-file.mjs";
 import { reportWrite } from "./write-ledger.mjs";
 import { temporaryFor } from "./write-temporary.mjs";
 import { realPathOfSync } from "./write-place.mjs";
 import { engineRecordAt, guardedName } from "./engine-records.mjs";
 import { isPersons } from "./guarded-names.mjs";
 import { saysSpend } from "./older-spend.mjs";
-import { isReadForIt } from "./who-decides.mjs";
+import { isReadForIt, neverRead } from "./who-decides.mjs";
 
 /** File systems with no hard links: a new file is then made by its own name, exclusively. */
 const NO_HARD_LINKS = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EMLINK", "EXDEV"]);
@@ -53,14 +56,32 @@ const bringsSpendFrom = (made, file) => {
   const name = guardedName(path.basename(file));
   if (name !== MANIFEST && name !== "assets") return false;
   try {
-    return saysSpend(readFileSync(name === MANIFEST ? made : path.join(made, MANIFEST)));
+    return saysSpend(readHeldSync("assets", name === MANIFEST ? made : path.join(made, MANIFEST)));
   } catch (error) {
     return error.code !== "ENOENT"; // an empty folder brings none
   }
 };
 
 /** What `file` will hold, given what is at `from`: read of settings and of what says who decides, for the doors; not known of what is no file. */
-const heldFrom = (from, file) => ((guardedName(path.basename(file)) === "settings.yaml" || isReadForIt(file)) && lstatSync(from).isFile() ? readFileSync(from, "utf-8") : undefined);
+function heldFrom(from, file) {
+  const isSettings = guardedName(path.basename(file)) === "settings.yaml";
+  if (!(isSettings || isReadForIt(file)) || lstatSync(from).isSymbolicLink()) return undefined;
+  const text = textAt(isSettings ? "settings" : "pipeline", from);
+  // Nobody is given a pipeline's file that the engine would not read.
+  const unread = text === undefined && !isSettings ? neverRead(path.join(...file.split(path.sep).slice(-2)), statSync(from).size) : null;
+  if (unread !== null) throw new DoorRefused("FORBIDDEN", unread, { path: file });
+  return text;
+}
+
+/** What the file of `kind` at `file` says; undefined where what is there is no file, or is longer than one: nothing is known of it. */
+function textAt(kind, file) {
+  try {
+    return readHeldTextSync(kind, file);
+  } catch (error) {
+    if (error instanceof NotRegularFile || error instanceof FileTooLarge) return undefined;
+    throw error;
+  }
+}
 
 /** Give what is at `temporary` the name `real`, only where nothing is: EEXIST, as the disk says it. */
 export function nameFresh(temporary, real) {
@@ -68,7 +89,7 @@ export function nameFresh(temporary, real) {
     linkSync(temporary, real);
   } catch (error) {
     if (!NO_HARD_LINKS.has(error.code)) throw error;
-    copyFileSync(temporary, real, constants.COPYFILE_EXCL);
+    copyRegularFileSync(temporary, real, constants.COPYFILE_EXCL);
   }
 }
 
@@ -110,7 +131,7 @@ export function putFiles(files) {
   const made = files.map(({ file, content }) => {
     const real = realPathOfSync(path.resolve(file));
     askTheDoors(file, real, { brings: bringsSpend(file, content), content, file: true });
-    return { real, content, temporary: temporaryFor(real), was: statSync(real, { throwIfNoEntry: false }) ? readFileSync(real) : null };
+    return { real, content, temporary: temporaryFor(real), was: statSync(real, { throwIfNoEntry: false }) ? readHeldSync("media", real) : null };
   });
   try {
     for (const { real, content, temporary } of made) {
@@ -145,7 +166,7 @@ export function putCopy(from, file, { own } = {}) {
   const real = realPathOfSync(path.resolve(file));
   askWhereFrom(from, realPathOfSync(path.resolve(from)));
   askTheDoors(file, real, { own: ownAt(real, own), tells: tellsAll(file, false), brings: bringsSpendFrom(from, file), content: heldFrom(from, file), file: true });
-  told(file, real, () => putAt(real, (temporary) => copyFileSync(from, temporary, constants.COPYFILE_FICLONE)));
+  told(file, real, () => putAt(real, (temporary) => copyRegularFileSync(from, temporary, constants.COPYFILE_FICLONE)));
 }
 
 /** What a folder holds, by the names below it, links not followed; nothing for a file. */
@@ -167,7 +188,7 @@ function holdsAnything(entry) {
 }
 
 /** A settings file of a folder just made, that sets nothing, where none is yet. */
-const quietIn = (made, put) => guardedName(path.basename(made)) === "settings.yaml" && lstatSync(made).isFile() && makesQuiet(made, readFileSync(made, "utf-8"), put);
+const quietIn = (made, put) => guardedName(path.basename(made)) === "settings.yaml" && !lstatSync(made).isSymbolicLink() && makesQuiet(made, textAt("settings", made), put);
 
 /**
  * Give a file, or a folder, made beside its place, on the same disk, the name
@@ -221,8 +242,8 @@ export function placeAsked(file, { own, content, here = content !== undefined } 
  */
 export function takeAway(file, { own, quiet = false } = {}) {
   const entry = entryOf(file);
-  const there = quiet ? lstatSync(entry, { throwIfNoEntry: false }) : undefined;
-  askTheDoors(file, entry, { own: ownAt(entry, own), gone: true, quiet: Boolean(there?.isFile()) && isQuiet(file, readFileSync(entry, "utf-8")) });
+  const isSettings = quiet && guardedName(path.basename(file)) === "settings.yaml" && isFile(entry);
+  askTheDoors(file, entry, { own: ownAt(entry, own), gone: true, quiet: isSettings && isQuiet(file, textAt("settings", entry)) });
   if (lstatSync(entry, { throwIfNoEntry: false })) movedHere(file, () => reportWrite(entry, () => rmSync(entry, { force: true })));
 }
 
@@ -293,7 +314,7 @@ export function placeWithRecord(temporary, real, { named, fresh, keep }) {
   try {
     let bytes = null;
     try {
-      bytes = readFileSync(temporary);
+      bytes = readHeldSync("media", temporary);
     } catch { /* a link that leads to nothing there */ }
     return keep(bytes, {
       named,

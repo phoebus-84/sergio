@@ -45,13 +45,13 @@ export interface EpisodeSummary {
   /** An episode's title from its episode.json, a shot's from its shot.yaml; null when it has none, and a client shows the slug (#207). */
   title: string | null;
   status: EpisodeStatus;
-  /** The pipeline it runs: the one its library declares, else the default of what it is (an episode, a film's shot). */
+  /** The pipeline it runs: the one its library declares, else the default of what it is (an episode, a film's shot). Where the file that declares it cannot be read the unit is `blocked`, and this names the default all the same: nothing is run by it. */
   pipeline: string;
   /** When the gateway answered, not when the episode last changed. */
   updatedAt: string;
   /** A film's shot only: its final render is current. */
   currentDeliverable?: boolean;
-  /** A film's shot only: its cut is invalid or cannot be rendered. */
+  /** A film's shot only: its cut is invalid or cannot be rendered, or a file it is judged by cannot be read. */
   blocked?: boolean;
   /** A film's shot only: 1 when its final render is stale, else 0. */
   staleCount?: number;
@@ -169,9 +169,9 @@ export interface EpisodeDetail {
   render?: EpisodeRender | null;
   /** An episode's QA report as artifacts/qa-report.json (or the render's report beside it) holds it, unread; null when there is none, and always for a film's unit. Absent with `scenes`. */
   qaReport?: Record<string, unknown> | null;
-  /** A film's unit only: its cut is invalid or cannot be rendered. */
+  /** A film's unit: its cut is invalid or cannot be rendered, or a file it is judged by cannot be read. An episode: true where such a file cannot be read, else absent. */
   blocked?: boolean;
-  /** A film's unit only, when blocked: what is in the way, in a sentence. */
+  /** When blocked, of an episode as of a film's unit: what is in the way, in a sentence or two. */
   blockedReason?: string;
   /** A film's unit only: 1 when its final render is stale, else 0. */
   staleCount?: number;

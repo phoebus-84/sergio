@@ -19,8 +19,9 @@
 // ---------------------------------------------------------------------------
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import { lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
+import { lstatSync, readlinkSync, realpathSync } from "node:fs";
 import * as path from "node:path";
+import { readRegularFileSync } from "./regular-file.mjs";
 
 /** One for the process, however many copies of this module are loaded in it (built packages, and a test's own). */
 const shared = (globalThis[Symbol.for("@studio/contracts/write-ledger")] ??= {
@@ -63,7 +64,7 @@ function look(file, text) {
     if (stat.isSymbolicLink()) return { state: { link: readlinkSync(file), ctime: String(stat.ctimeNs) }, bytes: null };
     if (!stat.isFile()) return { state: null, bytes: null };
     const state = { size: Number(stat.size), ino: String(stat.ino), mtime: String(stat.mtimeNs), ctime: String(stat.ctimeNs) };
-    const bytes = state.size <= MOST && text(file, state.size) ? readFileSync(file) : null;
+    const bytes = state.size <= MOST && text(file, state.size) ? readRegularFileSync(file, { maxBytes: MOST }) : null;
     return { state, bytes: bytes?.length === state.size ? bytes : null };
   } catch {
     return { state: null, bytes: null };

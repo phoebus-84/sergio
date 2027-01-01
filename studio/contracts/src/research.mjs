@@ -21,13 +21,15 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { closeSync, existsSync, readSync, readdirSync, realpathSync, statSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import { basename, dirname, join, relative, sep } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import schema from "../schemas/v1alpha1/research.schema.json" with { type: "json" };
 import { REFERENCES_DIR, REFERENCE_SUFFIX, REVISIONS_DIR } from "./engine-records.mjs";
+import { readHeldSync, readHeldTextSync } from "./held-files.mjs";
+import { openRegularFileSync, whyNotRead } from "./regular-file.mjs";
 import { whereUnitIs } from "./unit-outputs.mjs";
 import { CONTAINERS, SELF, episodesContainerPath, projectKind, seriesContainerPath, workspacePath } from "./layout.mjs";
 
@@ -122,10 +124,10 @@ function recordsIn(level, folder, suffix, definition) {
     let text;
     let record;
     try {
-      text = readFileSync(join(dir, name), "utf-8");
+      text = readHeldTextSync("record", join(dir, name));
       record = JSON.parse(text);
     } catch (error) {
-      wrong(`cannot be read: ${error instanceof SyntaxError ? "it is not JSON" : error.code ?? error.message}`);
+      wrong(`cannot be read: ${error instanceof SyntaxError ? "it is not JSON" : whyNotRead(error)}`);
       continue;
     }
     const shape = validateResearch(definition, record);
@@ -450,9 +452,9 @@ function pictureRecords(level) {
     const path = `${REFERENCES_DIR}/${name}`;
     let text;
     try {
-      text = readFileSync(join(dir, name), "utf-8");
+      text = readHeldTextSync("record", join(dir, name));
     } catch (error) {
-      return { at: level.at, path, why: `cannot be read: ${error.code ?? error.message}` };
+      return { at: level.at, path, why: `cannot be read: ${whyNotRead(error)}` };
     }
     return { at: level.at, path, ...pictureRecord(text) };
   });
@@ -470,7 +472,7 @@ function earlierRecords(level) {
   };
   return list(store).filter((name) => name.toLowerCase().endsWith(REFERENCE_SUFFIX)).flatMap((name) => list(join(store, name)).filter((id) => !id.endsWith(".meta.json")).flatMap((id) => {
     try {
-      const { record } = pictureRecord(readFileSync(join(store, name, id), "utf-8"));
+      const { record } = pictureRecord(readHeldTextSync("record", join(store, name, id)));
       return record ? [{ at: level.at, record }] : [];
     } catch {
       return [];
@@ -501,7 +503,7 @@ function isPicture(file) {
   const head = Buffer.alloc(16);
   let fd;
   try {
-    fd = openSync(file, "r");
+    fd = openRegularFileSync(file);
     readSync(fd, head, 0, head.length, 0);
   } catch {
     return true; // nothing can be said of it
@@ -568,7 +570,7 @@ export function referenceLook(root, project) {
     const strict = naming.find((record) => record.use === "reference-only");
     if (strict) return { what: describeReference(strict), id: strict.id, at: levels.get(dirname(real)) };
     let hash;
-    const hashOf = () => (hash ??= `sha256:${createHash("sha256").update(readFileSync(real)).digest("hex")}`);
+    const hashOf = () => (hash ??= `sha256:${createHash("sha256").update(readHeldSync("media", real)).digest("hex")}`);
     const same = kept.get(size)?.find(({ record }) => record.file.hash === hashOf());
     if (same) return { what: describeReference(same.record), id: same.record.id, at: same.at };
     const wrong = [...beside.filter((one) => one.why && !levels.has(dirname(real))), ...broken][0];

@@ -14,8 +14,8 @@
 // ---------------------------------------------------------------------------
 
 import { open, readFile, stat, unlink, writeFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
+import { readHeldTextSync } from "./held-files.mjs";
 
 /** How long a lock holds from when it was taken, or last renewed. */
 export const LOCK_TTL_MS = 30_000;
@@ -50,7 +50,7 @@ const isSameFile = (a, b) => a !== undefined && b !== undefined && ["dev", "ino"
 /** `readLock`, with nothing of this process's between it and what is done next: for the last look before a change made at once. */
 export function readLockNow(file) {
   try {
-    return parseLock(readFileSync(file, "utf-8"));
+    return parseLock(readHeldTextSync("record", file));
   } catch {
     return null;
   }

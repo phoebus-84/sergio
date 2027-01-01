@@ -50,7 +50,7 @@
     "EpisodeStatus": {
       "type": "string",
       "enum": ["idle", "running", "awaiting_review", "blocked", "completed", "cancelled", "failed"],
-      "description": "Where an episode or a film's unit stands, in the listing's words. From a library: an episode is idle (nothing started), running (work on disk, no approved render) or completed; a film's unit is idle (no cut), running (a cut not rendered, stale or only previewed), blocked (its cut cannot be rendered) or completed (its final render is current). awaiting_review, cancelled and failed are in the vocabulary and sent by nothing that reads a library."
+      "description": "Where an episode or a film's unit stands, in the listing's words. From a library: an episode is idle (nothing started), running (work on disk, no approved render), blocked (a file it is judged by is there and cannot be read) or completed; a film's unit is idle (no cut), running (a cut not rendered, stale or only previewed), blocked (its cut cannot be rendered, or such a file cannot be read) or completed (its final render is current). awaiting_review, cancelled and failed are in the vocabulary and sent by nothing that reads a library."
     },
     "EpisodeSummary": {
       "type": "object",
@@ -60,10 +60,10 @@
         "slug": { "$ref": "#/$defs/Name" },
         "title": { "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }], "description": "An episode's title from its episode.json, a shot's from its shot.yaml; null when it has none, and a client shows the slug (#207)." },
         "status": { "$ref": "#/$defs/EpisodeStatus" },
-        "pipeline": { "type": "string", "minLength": 1, "description": "The pipeline it runs: the one its library declares, else the default of what it is (an episode, a film's shot)." },
+        "pipeline": { "type": "string", "minLength": 1, "description": "The pipeline it runs: the one its library declares, else the default of what it is (an episode, a film's shot). Where the file that declares it cannot be read the unit is `blocked`, and this names the default all the same: nothing is run by it." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "When the gateway answered, not when the episode last changed." },
         "currentDeliverable": { "type": "boolean", "description": "A film's shot only: its final render is current." },
-        "blocked": { "type": "boolean", "description": "A film's shot only: its cut is invalid or cannot be rendered." },
+        "blocked": { "type": "boolean", "description": "A film's shot only: its cut is invalid or cannot be rendered, or a file it is judged by cannot be read." },
         "staleCount": { "type": "integer", "minimum": 0, "description": "A film's shot only: 1 when its final render is stale, else 0." }
       }
     },
@@ -218,8 +218,8 @@
           "oneOf": [{ "type": "object", "additionalProperties": true }, { "type": "null" }],
           "description": "An episode's QA report as artifacts/qa-report.json (or the render's report beside it) holds it, unread; null when there is none, and always for a film's unit. Absent with `scenes`."
         },
-        "blocked": { "type": "boolean", "description": "A film's unit only: its cut is invalid or cannot be rendered." },
-        "blockedReason": { "type": "string", "minLength": 1, "description": "A film's unit only, when blocked: what is in the way, in a sentence." },
+        "blocked": { "type": "boolean", "description": "A film's unit: its cut is invalid or cannot be rendered, or a file it is judged by cannot be read. An episode: true where such a file cannot be read, else absent." },
+        "blockedReason": { "type": "string", "minLength": 1, "description": "When blocked, of an episode as of a film's unit: what is in the way, in a sentence or two." },
         "staleCount": { "type": "integer", "minimum": 0, "description": "A film's unit only: 1 when its final render is stale, else 0." }
       }
     },

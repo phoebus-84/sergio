@@ -23,7 +23,7 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { drawingCodeHash, EditTimelineSchema, NoBrowserError, type EditTimeline } from "@av/remotion-composer";
@@ -45,6 +45,7 @@ import { defaultRenderConcurrency, renderBrowsers, renderSegmentFrames } from ".
 import { isSpecDriven, loadEpisode, sharedRootsOf } from "./series-compile.js";
 import { openStretchDrawer, wrongPicture, type DrawOptions } from "./section-draw.js";
 import { madeFrom, MOST_NAME, ownSound, partsOf, whyStale, type MadeFrom, type MadeUnder, type Part, type PartInputs, type SectionReason } from "./section-parts.js";
+import { readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 export { partsOf, type Part, type SectionReason, type SectionReasonCode } from "./section-parts.js";
 
@@ -147,7 +148,7 @@ function readDoc(file: string): Record<string, unknown> | null | undefined {
     const stat = lstatSync(file, { throwIfNoEntry: false });
     if (!stat) return undefined;
     if (!stat.isFile() || stat.size > MOST_RECORD) return null;
-    const doc: unknown = JSON.parse(readFileSync(file, "utf-8"));
+    const doc: unknown = JSON.parse(readHeldTextSync("record", file));
     return typeof doc === "object" && doc !== null && !Array.isArray(doc) ? doc as Record<string, unknown> : null;
   } catch {
     return null;

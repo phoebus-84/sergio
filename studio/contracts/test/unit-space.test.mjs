@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, fork } from "node:child_process";
-import { readFileSync, readdir as list } from "node:fs";
+import fs, { readFileSync, readdir as list } from "node:fs";
 import fsp, { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { createHash } from "node:crypto";
@@ -620,11 +620,11 @@ test("stopped, it ends after the file it is at and says what went until then", a
 test("a line that cannot be written is written later, once", async (t) => {
   const at = await library(t);
   await at.write(EPISODE, "a.md", "1", "2", "3");
-  const real = fsp.appendFile;
-  fsp.appendFile = async () => { throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" }); };
+  const real = fs.writeSync;
+  fs.writeSync = () => { throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" }); };
   syncBuiltinESMExports();
   let freed;
-  try { freed = await at.free(EPISODE); } finally { fsp.appendFile = real; syncBuiltinESMExports(); }
+  try { freed = await at.free(EPISODE); } finally { fs.writeSync = real; syncBuiltinESMExports(); }
   assert.deepEqual([freed.journaled, freed.keptVersions.count, await at.lines(EPISODE)], [false, 1, []]);
   assert.equal(await sayLeftFreeing(at.root), 0);
   assert.equal(await sayLeftFreeing(at.root), 0);

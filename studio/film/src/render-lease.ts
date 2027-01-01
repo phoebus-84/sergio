@@ -29,8 +29,8 @@ import { join } from "node:path";
 import { engineFolderSync, makeEngineFolderSync } from "@studio/contracts/src/engine-folder-now.mjs";
 import { RENDER_LEASE_PATH } from "@studio/contracts/src/engine-records.mjs";
 import { filmPath, projectKind } from "@studio/contracts/src/layout.mjs";
-import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 import { FilmError, cutUnitDir, unitKey, unitLabel, type UnitRef } from "./units.js";
+import { readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 /** Where a film keeps what a render in progress needs, beside its units' own. */
 const [LEASE_DIR, LEASE_NAME] = RENDER_LEASE_PATH.split("/") as [string, string];
@@ -98,7 +98,7 @@ function held(file: string): Held | null {
     // A lease is a file: what else is there is nobody's.
     if (!stat.isFile()) return null;
     touched = stat.mtimeMs;
-    lease = JSON.parse(readRegularFileSync(file).toString("utf-8"));
+    lease = JSON.parse(readHeldTextSync("record", file));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     // Half a lease: its writer is between creating it and filling it, or crashed there.

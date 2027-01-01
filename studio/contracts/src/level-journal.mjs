@@ -19,7 +19,7 @@
 import * as path from "node:path";
 import * as fs from "./disk.mjs";
 import { projectKindOf } from "./file-place.mjs";
-import { JOURNAL_RELATIVE_PATH, buildJournalEvent } from "./journal.mjs";
+import { JOURNAL_RELATIVE_PATH, addApart, buildJournalEvent } from "./journal.mjs";
 import { historyPathAs, isLevelItself } from "./layout.mjs";
 
 /** The kinds of line a level's journal takes: a file changed, a step undone, dropped or finished, space freed. */
@@ -74,9 +74,7 @@ export async function appendLevelEvent(root, ref, { type, actor, data, correlati
     await fs.mkdir(path.dirname(file), { recursive: true });
     // Never through a link put there since, nor waiting for a pipe's other end.
     const { constants } = fs;
-    const flag = constants.O_APPEND | constants.O_CREAT | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
-    await fs.appendFile(file, `${JSON.stringify(event)}\n`, { encoding: "utf-8", flag });
-    return event;
+    return addApart(file, event, constants.O_NOFOLLOW ?? 0) === null ? event : null;
   } catch {
     return null;
   }

@@ -21,7 +21,7 @@
 // here names a place on the machine.
 // ---------------------------------------------------------------------------
 
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { lstat, readdir, realpath, rm } from "node:fs/promises";
 import { PathRefused, refuseLinkToNothing } from "@studio/contracts/src/write-place.mjs";
 import * as path from "node:path";
@@ -37,6 +37,7 @@ import { inWords } from "@studio/contracts/src/problems-said.mjs";
 import { FilmError, assertSlug } from "@studio/film";
 import { PipelineDeclarationError, modelsDeclaredIn, pipelineDeclaredIn } from "@studio/runtime";
 import { listedEntry, listedProject, listedSeries } from "./listed.js";
+import { readHeldSync } from "@studio/contracts/src/held-files.mjs";
 
 /** Why a unit was not made; `details` says which field, what holds the name, or what is not there. */
 export type UnitCreationCode = "bad-slug" | "bad-input" | "name-taken" | "no-channel" | "no-series" | "outside-library" | "write-failed";
@@ -337,7 +338,7 @@ export function isAsWritten(file: string, wrote: string | Buffer | undefined): b
   if (wrote === undefined) return false;
   try {
     const stat = lstatSync(file);
-    return stat.isFile() && stat.size === Buffer.byteLength(wrote) && readFileSync(file).equals(Buffer.from(wrote));
+    return stat.isFile() && stat.size === Buffer.byteLength(wrote) && readHeldSync("media", file).equals(Buffer.from(wrote));
   } catch {
     return false;
   }

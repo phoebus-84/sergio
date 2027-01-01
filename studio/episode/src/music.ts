@@ -11,7 +11,7 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import {
   analyzeAudio, encodeWav, findChrome, levelAudio, StrudelError, StrudelRenderer, strudelVersion,
@@ -19,6 +19,7 @@ import {
 } from "@av/strudel";
 import { placeOutputs, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 import { MUSIC_DIR, MUSIC_EXTENSION, MUSIC_RENDER_SUFFIX, validateMusicRender, type MusicRenderRecord, type MusicStem } from "@studio/contracts/src/music-renders.mjs";
+import { readHeldSync, readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 export type MusicErrorCode = "bad-request" | "no-such-piece" | "bad-code" | "no-browser" | "render-failed";
 
@@ -136,7 +137,7 @@ function readPiece(dir: string, path: string): { code: string; hash: string } {
   const full = resolve(dir, path);
   if (!existsSync(full) || !statSync(full).isFile()) throw new MusicError("no-such-piece", `there is no ${path} in this workspace: write the piece first`);
   if (!realpathSync(full).startsWith(realpathSync(dir) + sep)) throw new MusicError("bad-request", `${path} leads out of this workspace`);
-  const bytes = readFileSync(full);
+  const bytes = readHeldSync("record", full);
   return { code: bytes.toString("utf-8"), hash: sha256(bytes) };
 }
 
@@ -368,12 +369,12 @@ function walk(dir: string, root: string, keep: (name: string) => boolean, depth 
 export function listMusic(dir: string): { pieces: MusicPiece[]; orphans: MusicPiece["renders"]; invalid: string[] } {
   const invalid: string[] = [];
   const renders: MusicPiece["renders"] = [];
-  const sources = new Map(walk(join(dir, MUSIC_DIR), dir, (name) => name.endsWith(MUSIC_EXTENSION)).sort().map((path) => [path, sha256(readFileSync(join(dir, path)))]));
+  const sources = new Map(walk(join(dir, MUSIC_DIR), dir, (name) => name.endsWith(MUSIC_EXTENSION)).sort().map((path) => [path, sha256(readHeldSync("record", join(dir, path)))]));
   const records = ["assets", MUSIC_DIR, "artifacts"].flatMap((top) => walk(join(dir, top), dir, (name) => name.endsWith(MUSIC_RENDER_SUFFIX)));
   for (const recordPath of records) {
     let record: MusicRenderRecord;
     try {
-      record = JSON.parse(readFileSync(join(dir, recordPath), "utf-8")) as MusicRenderRecord;
+      record = JSON.parse(readHeldTextSync("record", join(dir, recordPath))) as MusicRenderRecord;
     } catch {
       invalid.push(recordPath);
       continue;
@@ -386,7 +387,7 @@ export function listMusic(dir: string): { pieces: MusicPiece[]; orphans: MusicPi
     renders.push({
       recordPath, record,
       current: sources.get(record.source.path) === record.source.hash,
-      missing: !existsSync(file) || sha256(readFileSync(file)) !== record.output.hash,
+      missing: !existsSync(file) || sha256(readHeldSync("media", file)) !== record.output.hash,
     });
   }
   renders.sort((a, b) => b.record.createdAt.localeCompare(a.record.createdAt));

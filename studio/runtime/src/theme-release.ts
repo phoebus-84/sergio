@@ -9,13 +9,15 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { movingIn } from "@studio/contracts/src/move-at-once.mjs";
 import { whereUnitIs } from "@studio/contracts/src/unit-outputs.mjs";
 import { THEME_FILE, themeFilePaths, themeReleasePath, validateChannelTheme } from "@studio/contracts/src/channel-themes.mjs";
 import { SERIES_TEMPLATE_MANIFEST } from "@studio/contracts/src/layout.mjs";
 import { SERIES_TEMPLATE_FILES, validateTemplateBundle } from "@studio/contracts/src/series-templates.mjs";
+import { readHeldSync, readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
+import { whyNotRead } from "@studio/contracts/src/regular-file.mjs";
 
 export type ThemeReleaseCode =
   | "missing-theme" | "bad-theme" | "sealed" | "pinned" | "missing-file" | "path-escape"
@@ -68,12 +70,13 @@ function readTheme(channelDir: string, id: string, version: string): { theme: an
   const releaseDir = join(channelDir, themeReleasePath(id, version));
   const themeFile = join(releaseDir, THEME_FILE);
   if (!existsSync(themeFile)) fail("missing-theme", `${themeReleasePath(id, version)}/${THEME_FILE} is not in this channel`);
-  const bytes = readFileSync(themeFile);
+  let bytes: Buffer;
   let theme: any;
   try {
+    bytes = readHeldSync("template", themeFile);
     theme = JSON.parse(bytes.toString("utf-8"));
   } catch (error) {
-    return fail("bad-theme", `${THEME_FILE} is not JSON: ${(error as Error).message}`);
+    return fail("bad-theme", error instanceof SyntaxError ? `${THEME_FILE} is not JSON: ${error.message}` : `${THEME_FILE} cannot be read: ${whyNotRead(error)}`);
   }
   const problems = validateChannelTheme(theme);
   if (problems.length > 0) fail("bad-theme", problems.map((p) => `${p.code} at ${p.path}: ${p.message}`).join("; "));
@@ -92,7 +95,7 @@ function hashFiles(releaseDir: string, theme: any, label: string): Record<string
     if (!existsSync(file)) fail("missing-file", `${path} is missing from ${label}`);
     const real = realpathSync(file);
     if (!real.startsWith(root + sep) || !statSync(real).isFile()) fail("path-escape", `${path} is not a file inside ${label}`);
-    files[path] = sha256(readFileSync(real));
+    files[path] = sha256(readHeldSync("media", real));
   }
   return files;
 }
@@ -112,7 +115,7 @@ function pinsOf(channelDir: string, id: string, version: string): string[] {
         const manifest = join(releases, release, SERIES_TEMPLATE_MANIFEST);
         if (!existsSync(manifest)) continue;
         try {
-          const theme = JSON.parse(readFileSync(manifest, "utf-8"))?.theme;
+          const theme = JSON.parse(readHeldTextSync("template", manifest))?.theme;
           if (theme?.id === id && theme?.version === version) pins.push(`${series}/${template}@${release}`);
         } catch {
           // A broken manifest pins nothing; its own loader reports it.
@@ -175,9 +178,9 @@ export function releaseTemplate(seriesDir: string, options: ReleaseTemplateOptio
 
   let manifest: any;
   try {
-    manifest = JSON.parse(readFileSync(join(source, SERIES_TEMPLATE_MANIFEST), "utf-8"));
+    manifest = JSON.parse(readHeldTextSync("template", join(source, SERIES_TEMPLATE_MANIFEST)));
   } catch (error) {
-    return fail("bad-template", `${id}@${from}'s ${SERIES_TEMPLATE_MANIFEST} is not JSON: ${(error as Error).message}`);
+    return fail("bad-template", `${id}@${from}'s ${SERIES_TEMPLATE_MANIFEST} ${error instanceof SyntaxError ? `is not JSON: ${error.message}` : `cannot be read: ${whyNotRead(error)}`}`);
   }
   if (manifest === null || typeof manifest !== "object" || Array.isArray(manifest)) fail("bad-template", `${id}@${from}'s ${SERIES_TEMPLATE_MANIFEST} is not a release manifest`);
   manifest.version = version;
@@ -208,7 +211,11 @@ export function releaseTemplate(seriesDir: string, options: ReleaseTemplateOptio
   for (const name of Object.values(SERIES_TEMPLATE_FILES)) {
     const file = join(source, name);
     if (!existsSync(file)) fail("missing-template", `${id}@${from} has no ${name}`);
-    files[name] = readFileSync(file, "utf-8");
+    try {
+      files[name] = readHeldTextSync("template", file);
+    } catch (error) {
+      fail("bad-template", `${id}@${from}'s ${name} cannot be read: ${whyNotRead(error)}`);
+    }
   }
   const problems = validateTemplateBundle({ manifest: manifestText, files });
   if (problems.length > 0) fail("bad-template", problems.map((p: { code: string; path: string; message: string }) => `${p.code} at ${p.path}: ${p.message}`).join("; "));

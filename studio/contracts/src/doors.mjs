@@ -27,7 +27,7 @@ import { settingsChange } from "./settings-said.mjs";
 import { takesKeptCut } from "./cut-kept.mjs";
 import { UNCOUNTED, isCounted, movesRead, whichLibrary, OVERTAKEN } from "./library-moves.mjs";
 import { movedAt, movesOf, movingIn, whichFolder } from "./move-at-once.mjs";
-import { isReadForIt, mayDecide, whoDecidesChange } from "./who-decides.mjs";
+import { isReadForIt, mayDecide, neverRead, whoDecidesChange } from "./who-decides.mjs";
 import { madeAtOnce, madeSoFar } from "./one-at-a-time.mjs";
 import { carryTouched, hasLedger } from "./older-spend.mjs";
 import { guardedAt, guardedNames, isInCacheWay, isPersons, keptThroughLinks, madeAt, refuseWhileUnknown } from "./guarded-names.mjs";
@@ -490,6 +490,8 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false, onl
   refuseWhereGone(look.root, here.folder);
   const named = path.relative(look.root, path.resolve(asked)).split(path.sep).join("/");
   if (here.store) askForStore(look, here.store, asked, real, named);
+  const unread = content === null || content === undefined ? null : neverRead(path.relative(look.root, real), Buffer.byteLength(content));
+  if (unread !== null) throw new DoorRefused("FORBIDDEN", unread, { path: named });
   // Moved since, by a request beside this one or another process: where paths lead is not what was looked at. Asked again, it is.
   if (by === "agent") refuseWhileUnknown(look);
   if (by === "agent" && !here.oneGo?.begun) {

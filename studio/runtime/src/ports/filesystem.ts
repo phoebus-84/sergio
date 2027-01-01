@@ -66,12 +66,13 @@ export interface FileSystem {
 
 // ---- Node.js implementation -----------------------------------------------
 
-import { lstatSync, readFileSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { lstatSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { readFile, mkdir, stat as fsStat, readdir } from "node:fs/promises";
 import { movingIn } from "@studio/contracts/src/move-at-once.mjs";
 import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { ok, err } from "../result.js";
+import { readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 function fsError(e: unknown, path: string, syscall?: string): FsError {
   const nodeErr = e as NodeJS.ErrnoException;
@@ -145,7 +146,7 @@ export class NodeFileSystem implements FileSystem {
         const folders = new Set([dir]);
         for (const [file, content] of files) {
           for (let at = dirname(file); at.length > dir.length; at = dirname(at)) folders.add(at);
-          if (lstatSync(file, { throwIfNoEntry: false })?.isFile() && content.startsWith(readFileSync(file, "utf-8"))) reportWrite(file, () => rmSync(file));
+          if (lstatSync(file, { throwIfNoEntry: false })?.isFile() && content.startsWith(readHeldTextSync("media", file))) reportWrite(file, () => rmSync(file));
         }
         for (const folder of [...folders].sort((a, b) => b.length - a.length)) {
           try {

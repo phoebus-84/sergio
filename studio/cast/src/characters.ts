@@ -7,7 +7,7 @@
 // can read.
 // ---------------------------------------------------------------------------
 
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { placeAsked, putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -18,6 +18,7 @@ import {
 } from "@studio/contracts/src/character.mjs";
 import { LONGEST } from "./record-reader.js";
 import { CastError, castWritePlace, characterDir, charactersDir, ownerLabel, assertSlug, type Owner } from "./owners.js";
+import { readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 export type Problem = ManifestProblem & { severity?: "error" | "warning" };
 
@@ -60,7 +61,7 @@ export function readCharacter(root: string, owner: Owner, id: string): StoredCha
   const dir = characterDir(root, owner, id);
   const file = join(dir, CHARACTER_MANIFEST);
   if (!existsSync(file)) return { manifest: null, exists: false, dir, problems: [] };
-  return characterFrom(dir, id, () => readFileSync(file, "utf-8"));
+  return characterFrom(dir, id, () => readHeldTextSync("who", file));
 }
 
 /** What the text of a manifest in the folder `id` says, for whoever read it in its own way; `read`, a reading of YAML that gives what `parse` does. */

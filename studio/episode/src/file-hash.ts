@@ -11,8 +11,9 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { hashHeld, NotHashed } from "@studio/film";
+import { readHeldSync } from "@studio/contracts/src/held-files.mjs";
 
 /** Longer than a tick of the coarsest clock of a disk (FAT, SMB: 2 s). */
 const SETTLED_NS = 3_000_000_000n;
@@ -42,7 +43,7 @@ export function hashOfFile(file: string, bytes?: Buffer): string {
   if (bytes) return sha256(bytes);
   const seen = known.get(file);
   if (seen?.identity === before.identity) return seen.hash;
-  return remember(file, before, sha256(readFileSync(file)));
+  return remember(file, before, sha256(readHeldSync("media", file)));
 }
 
 /**

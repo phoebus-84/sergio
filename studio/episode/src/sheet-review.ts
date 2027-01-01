@@ -14,7 +14,7 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { peopleOf } from "@studio/contracts/src/people.mjs";
 import { whereUnitIs } from "@studio/contracts/src/unit-outputs.mjs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
@@ -33,6 +33,7 @@ import type { BuildOptions } from "./edit-timeline-builder.js";
 import { layoutSheetStatusOf } from "./layout-sheet.js";
 import { isSpecDriven } from "./series-compile.js";
 import { notWritable } from "./inside.js";
+import { readHeldSync, readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 export type SheetReviewProblemCode = "sheet-missing" | "sheet-stale" | "review-missing" | "review-rejected" | "review-stale" | "review-invalid";
 
@@ -103,7 +104,7 @@ export function sheetReviewOf(
   if (!existsSync(file)) return { state: "missing", message: "nobody has reviewed the current layout sheet" };
   let review: unknown;
   try {
-    review = JSON.parse(readFileSync(file, "utf-8"));
+    review = JSON.parse(readHeldTextSync("record", file));
   } catch {
     review = null;
   }
@@ -115,7 +116,7 @@ export function sheetReviewOf(
     episode: `${channel}/${series}/${episode}`,
     inputsHash: status.inputsHash,
     sheetHash: status.sheetHash,
-    reportHash: sha256(readFileSync(join(episodeDir, LAYOUT_SHEET_REPORT))),
+    reportHash: sha256(readHeldSync("record", join(episodeDir, LAYOUT_SHEET_REPORT))),
     policy,
   });
   const at = typeof (review as { at?: unknown } | null)?.at === "string" ? (review as { at: string }).at : null;
@@ -153,7 +154,7 @@ export function recordSheetReading(episodeDir: string, options: BuildOptions, re
   if (status.state === "stale") {
     throw new SheetReviewError("sheet-stale", `the layout sheet no longer pictures the timeline (${status.reasons.join("; ")}): make it again and read that one`, LAYOUT_SHEET_REPORT);
   }
-  const reportBytes = readFileSync(join(episodeDir, LAYOUT_SHEET_REPORT));
+  const reportBytes = readHeldSync("record", join(episodeDir, LAYOUT_SHEET_REPORT));
   const report = JSON.parse(reportBytes.toString("utf-8")) as { sheet: { path: string } };
   const problems = reading.problems.map((p) => p.trim()).filter((p) => p.length > 0);
   const decision = problems.length === 0 ? "approved" as const : "rejected" as const;

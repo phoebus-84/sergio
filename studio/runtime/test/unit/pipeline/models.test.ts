@@ -145,7 +145,7 @@ describe("a file that cannot be read", () => {
     ["a link to nothing", "it is a link to nothing", () => { mkdirSync(dirname(join(root, series)), { recursive: true }); symlinkSync("nowhere.yaml", join(root, series)); }],
     ["a link to itself", "it is a link that leads back to itself", () => { mkdirSync(dirname(join(root, series)), { recursive: true }); symlinkSync("pipeline.yaml", join(root, series)); }],
     ["no file nor folder", "it is not a file", () => { mkdirSync(dirname(join(root, series)), { recursive: true }); symlinkSync("/dev/null", join(root, series)); }],
-    ["one too large", "it is larger than 4 MiB", () => { put(series, "models: {}\n"); truncateSync(join(root, series), 5 * 1024 * 1024); }],
+    ["one too large", "it is larger than 1 MiB", () => { put(series, "models: {}\n"); truncateSync(join(root, series), 5 * 1024 * 1024); }],
   ])("%s is said in the studio's own words, and nothing past it is taken", (_name, why, make) => {
     put("tides/pipeline.yaml", models({ [PICTURE]: "fal:far@v1" }));
     make();

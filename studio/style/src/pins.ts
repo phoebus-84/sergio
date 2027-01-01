@@ -18,7 +18,7 @@
 // it read is not what it would read now.
 // ---------------------------------------------------------------------------
 
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { PINS_DIR, inventory, validateSourcePin, type SourcePin, type SourceRef } from "@studio/contracts/src/source-pins.mjs";
@@ -28,6 +28,7 @@ import {
   nearestStyledTarget, sameTarget, styleDirOf, styleWritePlace, unitDirOf, unitLevel, unitsUnder,
   type StyleTarget, type UnitLevel, type UnitRef,
 } from "./levels.js";
+import { readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 /**
  * The stages that read a style, by the level of the unit. A pin names them;
@@ -58,7 +59,7 @@ export function readStylePin(root: string, ref: UnitRef): SourcePin | null {
   const file = stylePinPath(root, ref);
   if (!existsSync(file)) return null;
   try {
-    return JSON.parse(readFileSync(file, "utf-8")) as SourcePin;
+    return JSON.parse(readHeldTextSync("record", file)) as SourcePin;
   } catch {
     return null;
   }

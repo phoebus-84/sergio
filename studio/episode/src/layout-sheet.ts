@@ -11,7 +11,7 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { drawingCodeHash, renderLayoutSheet, timelineKits, type LockedKit } from "@av/remotion-composer";
 import { markCache } from "@studio/contracts/src/cache-mark.mjs";
@@ -26,6 +26,7 @@ import { requireNotSentBack } from "@studio/contracts/src/spec-hold.mjs";
 import { isSpecDriven, libraryKitsOf, loadEpisode, sharedRootsOf } from "./series-compile.js";
 import { sheetInstants, type SheetRules } from "./sheet-instants.js";
 import { renderCacheOf, requireSameCache } from "./render-cache.js";
+import { readHeldSync, readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 export const LAYOUT_SHEET_DIR = "artifacts/layout-sheet";
 export const LAYOUT_SHEET_REPORT = `${LAYOUT_SHEET_DIR}/sheet.json`;
@@ -172,7 +173,7 @@ function readReport(episodeDir: string): { ok: true; report: LayoutSheetReport }
   if (!existsSync(path)) return { ok: false, reason: `${LAYOUT_SHEET_REPORT} does not exist` };
   let report: unknown;
   try {
-    report = JSON.parse(readFileSync(path, "utf-8"));
+    report = JSON.parse(readHeldTextSync("record", path));
   } catch {
     return { ok: false, reason: `${LAYOUT_SHEET_REPORT} is not JSON` };
   }
@@ -186,11 +187,11 @@ function readReport(episodeDir: string): { ok: true; report: LayoutSheetReport }
   const dir = join(episodeDir, LAYOUT_SHEET_DIR);
   const image = join(dir, report.sheet.path);
   if (!existsSync(image)) return { ok: false, reason: "the sheet image is missing" };
-  if (sha256(readFileSync(image)) !== report.sheet.hash) return { ok: false, reason: "the sheet image is not the one rendered" };
+  if (sha256(readHeldSync("media", image)) !== report.sheet.hash) return { ok: false, reason: "the sheet image is not the one rendered" };
   for (const frame of report.frames) {
     const still = join(dir, frame.path);
     if (!existsSync(still)) return { ok: false, reason: `still ${frame.path} is missing` };
-    if (sha256(readFileSync(still)) !== frame.hash) return { ok: false, reason: `still ${frame.path} is not the one rendered` };
+    if (sha256(readHeldSync("media", still)) !== frame.hash) return { ok: false, reason: `still ${frame.path} is not the one rendered` };
   }
   return { ok: true, report: report as unknown as LayoutSheetReport };
 }

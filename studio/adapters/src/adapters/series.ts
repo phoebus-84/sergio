@@ -7,7 +7,7 @@
 // release names; nothing here chooses them.
 // ---------------------------------------------------------------------------
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
@@ -23,6 +23,7 @@ import {
   writeEditTimeline,
 } from "@studio/episode";
 import type { AdapterContext, StageAdapter } from "../descriptor.js";
+import { readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 export const SERIES_CHECK_PATH = "artifacts/series-check.json";
 
@@ -114,7 +115,7 @@ function requireCheckedTimeline(ctx: AdapterContext): void {
   }
   let checked: unknown;
   try {
-    checked = (JSON.parse(readFileSync(reportPath, "utf-8")) as { timeline?: { hash?: unknown } }).timeline?.hash;
+    checked = (JSON.parse(readHeldTextSync("record", reportPath)) as { timeline?: { hash?: unknown } }).timeline?.hash;
   } catch {
     checked = undefined;
   }

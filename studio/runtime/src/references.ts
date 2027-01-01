@@ -10,7 +10,7 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { episodePath, seriesPath, seriesReferencePath, seriesReferenceWithdrawalPath } from "@studio/contracts/src/layout.mjs";
 import type { GateReview } from "@studio/contracts/src/gate-review.mjs";
@@ -24,6 +24,8 @@ import {
   type ReferenceProblem,
   type ReferenceVerdict,
 } from "@studio/contracts/src/series-references.mjs";
+import { readHeldSync, readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
+import { whyNotRead } from "@studio/contracts/src/regular-file.mjs";
 
 const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 
@@ -59,9 +61,9 @@ export function approveReference(input: {
   }
   let proposal: Record<string, any>;
   try {
-    proposal = JSON.parse(readFileSync(proposalPath, "utf-8"));
+    proposal = JSON.parse(readHeldTextSync("record", proposalPath));
   } catch (error) {
-    return refuse("bad-proposal", `the proposal is not JSON: ${(error as Error).message}`);
+    return refuse("bad-proposal", `the proposal cannot be read: ${error instanceof SyntaxError ? `it is not JSON: ${error.message}` : whyNotRead(error)}`);
   }
 
   // The episode the operator names is the episode the proposal is about.
@@ -73,7 +75,11 @@ export function approveReference(input: {
   // What is approved is exactly what was proposed.
   const changed = ["spec", "timeline", "render", "report"].filter((field) => {
     const file = join(episodeDir, String(proposal[field]?.path));
-    return !existsSync(file) || `sha256:${sha256(readFileSync(file))}` !== proposal[field]?.hash;
+    try {
+      return `sha256:${sha256(readHeldSync("media", file))}` !== proposal[field]?.hash;
+    } catch {
+      return true;
+    }
   });
   if (changed.length > 0) {
     return refuse("proposal-changed", `${changed.map((f) => proposal[f]?.path).join(", ")} changed or disappeared since the proposal: propose again`);
@@ -143,12 +149,13 @@ export function withdrawReference(input: {
   if (existsSync(target)) return refuse("already-withdrawn", `${referenceId} is already withdrawn; a withdrawal is never undone or repeated`);
   if (!key) return refuse("no-operator-key", "only the operator can withdraw a reference, and no operator key was found");
 
-  const bytes = readFileSync(descriptorPath);
+  let bytes: Buffer;
   let reference: Record<string, any>;
   try {
+    bytes = readHeldSync("record", descriptorPath);
     reference = JSON.parse(bytes.toString("utf-8"));
   } catch (error) {
-    return refuse("bad-reference", `the descriptor is not JSON: ${(error as Error).message}`);
+    return refuse("bad-reference", `the descriptor cannot be read: ${error instanceof SyntaxError ? `it is not JSON: ${error.message}` : whyNotRead(error)}`);
   }
   const withdrawal = signReceipt(buildReferenceWithdrawal({
     reference: reference as never,

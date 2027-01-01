@@ -21,9 +21,10 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { readFileSync, existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { basename, join, isAbsolute, relative } from "node:path";
+import { readHeldSync, readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 /** Schema version of the document this module writes. */
 export const NARRATION_MANIFEST_SCHEMA = "narration-manifest/v1";
@@ -82,7 +83,7 @@ export interface NarrationManifestInput {
  * the render all inherit it.
  */
 export function readWavFacts(absolutePath: string, recordedPath: string): WavFacts {
-  const bytes = readFileSync(absolutePath);
+  const bytes = readHeldSync("media", absolutePath);
   if (bytes.length < 12 || bytes.toString("ascii", 0, 4) !== "RIFF" || bytes.toString("ascii", 8, 12) !== "WAVE") {
     throw new Error(`${basename(absolutePath)} is not a RIFF/WAVE file`);
   }
@@ -344,7 +345,7 @@ function textsFromScript(episodeDir: string): Map<string, string> {
   const out = new Map<string, string>();
   const scriptPath = join(episodeDir, "artifacts", "narration-script.json");
   try {
-    const rows = JSON.parse(readFileSync(scriptPath, "utf-8"));
+    const rows = JSON.parse(readHeldTextSync("record", scriptPath));
     for (const raw of Array.isArray(rows) ? rows : []) {
       const row = raw as { id?: string; segmentId?: string; text?: string };
       const id = row.segmentId ?? row.id;
@@ -371,7 +372,7 @@ export function assembleNarrationSegments(
   const manifestPath = join(narrationDir, "narration-manifest.json");
   if (existsSync(manifestPath)) {
     try {
-      const existing = JSON.parse(readFileSync(manifestPath, "utf-8"));
+      const existing = JSON.parse(readHeldTextSync("record", manifestPath));
       const recovered = segmentsFromLegacyManifest(existing).filter((s) => s.wavPath);
       if (recovered.length > 0) return recovered;
     } catch { /* unreadable; fall through to the files */ }

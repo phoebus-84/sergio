@@ -128,6 +128,7 @@ export {
   misplacedPipelines,
   misplacedPipelineWarnings,
   declaredPipeline,
+  pipelineTold,
   modelsDeclaredIn,
   modelsPassedOver,
   modelsSaidFor,
@@ -328,4 +329,5 @@ export const VERSION = "0.1.0";
 export { reviewSheet, sheetReviewStatus } from "./sheet-review.js";
 export { keyReplacedSaid, namePerson, noticeKey, personHere } from "./person.js";
 export type { SheetOutcome, SheetReviewStatus } from "./sheet-review.js";
+export type { FoldersSeen, PipelineTold } from "./pipeline/index.js";
 export type { PinActor, PinGuards, PinRefusal, PinReport } from "./execution/index.js";

@@ -14,6 +14,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, posix } from "node:path";
 import { revisionOf } from "@studio/contracts/src/file-history.mjs";
+import { readHeldSync, readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
 import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 import { PAIRINGS_DIR, heldBack, pairingId, readLibraryPairing, standingOf, type ModelChooser, type ModelStanding, type ProvenIn, type ShippedPairing } from "@studio/contracts/src/model-pairings.mjs";
@@ -87,13 +88,13 @@ function writerOf(libraryRoot: string, from: string): ModelChooser {
   if (posix.basename(file) !== PIPELINE_FILE) return "unknown";
   const dir = join(libraryRoot, ...posix.dirname(file).split("/"));
   try {
-    const last = parseJournal(readFileSync(join(dir, JOURNAL_RELATIVE_PATH), "utf-8"), { type: "file-changed" })
+    const last = parseJournal(readHeldTextSync("journal", join(dir, JOURNAL_RELATIVE_PATH)), { type: "file-changed" })
       .filter(({ data }) => (data.to ?? data.path) === PIPELINE_FILE).at(-1);
     // A file changed since, by a hand no line tells of, is nobody's known.
-    if (!last || last.data.revision !== revisionOf(readFileSync(join(dir, PIPELINE_FILE)))) return "unknown";
+    if (!last || last.data.revision !== revisionOf(readHeldSync("pipeline", join(dir, PIPELINE_FILE)))) return "unknown";
     return last.data.origin === "human" ? "person" : last.data.origin === "agent" ? "agent" : "unknown";
   } catch {
-    return "unknown"; // a channel's or a series' folder, which has no journal
+    return "unknown"; // a channel's or a series' folder, which has no journal; or one that cannot be read
   }
 }
 

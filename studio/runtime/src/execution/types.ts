@@ -419,6 +419,8 @@ export type StageState =
  * - `unfinished`, `stage-held`: on a decision, a selection or a retry refused:
  *   the stage has nothing whole to decide on, which its files have to change
  *   for; or a run holds it for a moment, and the same request may pass after.
+ *   `stage-held` on a claim, a completion or a decision too, when another
+ *   writer holds the unit's ledger: nothing was recorded, and a claim stays open.
  */
 export type StageReasonCode =
   | "dependencies" | "attendance" | "review" | "budget" | "stale" | "stale-upstream" | "completed" | "retry-limit"
@@ -775,6 +777,8 @@ export interface ExecutionServiceOptions {
   stageEvidence?: StageEvidence;
   /** Where the built-in pipeline manifests are, when not on the default path. */
   builtinPipelines?: string;
+  /** Whether who asks names the pipeline themselves: what the unit declares is then not what it is run by, and need not be read. */
+  isPipelineNamed?: boolean;
   dispatcher?: StageDispatcher;
   budget?: BudgetGuard;
   /**

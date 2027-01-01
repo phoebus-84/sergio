@@ -15,6 +15,7 @@ import { CONTAINERS, EPISODES_CONTAINER, FILM_MANIFEST, SELF, isLevelName, proje
 import { temporaryFor } from "./write-temporary.mjs";
 import { CUT_PIECES_DIR, engineRecordAt, engineRecordIn, foldName, guardedName } from "./engine-records.mjs";
 import { askForPerson } from "./doors.mjs";
+import { JOURNAL_RELATIVE_PATH } from "./journal.mjs";
 import { namedBy, standing } from "./named-renders.mjs";
 import { cacheWaysIn, changedNames, guardedAt, guardedNames, isInCacheWay, isPersons, keptThroughLinks, madeAt, refuseWhileUnknown } from "./guarded-names.mjs";
 
@@ -258,7 +259,8 @@ async function treeUnder(dir) {
  * links, at whatever level (guarded-names.mjs). `names` holds the library's
  * guarded names between the calls of one step, which is judged by one look.
  * `real`, where the caller has found the target to be, and writes: that place
- * is what is judged.
+ * is what is judged. `mends`: a person takes away or moves what is there, who
+ * may do it to what stands in a journal's place and is no file.
  */
 export async function recordTouched(levelDir, target, named, options = {}) {
   const hit = await recordIn(levelDir, target, named, options);
@@ -269,6 +271,30 @@ export async function recordTouched(levelDir, target, named, options = {}) {
   return isThere ? { ...hit, record: "render-cache", path: pieces.split(path.sep).join("/") } : hit;
 }
 
+const JOURNAL_DIR = path.dirname(JOURNAL_RELATIVE_PATH);
+
+/**
+ * Whether what is at the place of a journal is there and is none: a folder, a
+ * pipe or a device, or a link to one, or to nothing. A link to a file is the
+ * journal, as it is read: what was spent is in it.
+ */
+const isNoJournal = (target) => engineRecordAt([path.basename(path.dirname(target)), path.basename(target)], true) === "journal"
+  ? fs.stat(target).then((stat) => !stat.isFile(), () => fs.lstat(target).then(() => true, () => false)) : false;
+
+/** Whether a path of the library is the `journal/` of a level, or is in it: by its name, by where it really is, and, unless only the entry is asked of (a link that is taken away is the link), by where it leads. */
+async function isInLevelJournal(root, target, entryOnly) {
+  const library = path.resolve(root);
+  const real = await realPathOf(library);
+  for (const [base, at] of [[library, path.resolve(target)], [real, await entryPathOf(target)], ...(entryOnly ? [] : [[real, await realPathOf(target)]])]) {
+    const names = path.relative(base, at).split(path.sep);
+    if (!names[0] || names[0] === ".." || names.length < 2) continue;
+    const kind = await projectKindOf(base, names[0]);
+    const folded = names.map(guardedName);
+    if (levelsHolding(kind, names.map((name, i) => (i === 1 || i === 3 ? folded[i] : name)), false).some((depth) => folded[depth] === JOURNAL_DIR)) return true;
+  }
+  return false;
+}
+
 async function recordIn(levelDir, target, named, options) {
   // Where the disk cannot tell, case is folded: a spelling too many is refused, and none gets around a record.
   const dir = await realPathOf(path.resolve(levelDir));
@@ -277,11 +303,16 @@ async function recordIn(levelDir, target, named, options) {
   // its own place, and nothing under it is taken.
   const isLink = options.tree ? await fs.lstat(target).then((stat) => stat.isSymbolicLink(), () => false) : false;
   const own = await recordAtPath(level, target, isLink, options.real);
-  if (own) return { record: own, path: named };
+  const mended = own === "journal" && options.mends === true && options.tree === true && await isNoJournal(target);
+  if (own && !mended) return { record: own, path: named };
   const to = options.to;
   if (to) {
     const record = await recordAtPath(level, to.target);
     if (record) return { record, path: to.named };
+  }
+  if (mended) return null;
+  if (options.root !== undefined && options.origin !== "human" && options.own === undefined) {
+    for (const [at, called] of [[target, named], ...(to ? [[to.target, to.named]] : [])]) if (await isInLevelJournal(options.root, at, options.tree === true)) return { record: "journal", path: called };
   }
   const linked = options.root === undefined ? null : await recordThroughLinks(options, target, named);
   if (linked) return linked;
@@ -291,7 +322,8 @@ async function recordIn(levelDir, target, named, options) {
   if (!isFolder) return null;
   const from = namesIn(level, real);
   const into = to ? namesIn(level, await realPathOf(to.target)) : null;
-  for (const below of await treeUnder(real)) {
+  const tree = await treeUnder(real);
+  for (const below of tree) {
     for (const base of [from, into]) {
       if (!base) continue;
       const found = engineRecordIn([...base, ...below], level.folds);
@@ -302,6 +334,14 @@ async function recordIn(levelDir, target, named, options) {
     const all = from && [...from, ...below];
     if (all && all.length - 4 < from.length && (await namedByReference(path.join(real, ...below), level.folds))) {
       return { record: "reference-source", path: all.join("/") };
+    }
+  }
+  // What the agent keeps in a `journal/` that is no level's would be in one, were its folder made a level by this move.
+  if (to && options.root !== undefined && options.origin !== "human" && options.own === undefined) {
+    const isIn = (base, below) => isInLevelJournal(options.root, path.join(base, ...below), true);
+    for (const below of tree) {
+      if (!below.slice(0, -1).some((name) => guardedName(name) === JOURNAL_DIR) || engineRecordAt(below, true) !== null) continue;
+      if (await isIn(to.target, below) && !(await isIn(target, below))) return { record: "journal", path: [to.named, ...below].join("/") };
     }
   }
   return null;

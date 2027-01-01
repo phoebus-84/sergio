@@ -16,12 +16,12 @@ import type { CutFormat } from "@studio/contracts/src/cut-timeline.mjs";
 import { guardedName } from "@studio/contracts/src/engine-records.mjs";
 import { EPISODES_CONTAINER, EPISODE_SPEC_PATH, SERIES_CONTAINER, channelPath, filmPath, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { OUTPUT_PROFILES } from "@studio/contracts/src/output-profiles.mjs";
-import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 import { check } from "@studio/contracts/src/schema-lite.mjs";
 import { PINS_DIR, sourceDir, sourceLink } from "@studio/contracts/src/source-pins.mjs";
 import { realPathOfSync } from "@studio/contracts/src/write-place.mjs";
 import { leadsOut } from "./footage.js";
 import { FilmError, cutLevelOf, cutUnitDir, unitLabel, type UnitRef } from "./units.js";
+import { readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 /** Where an episode's compiled timeline is, relative to it (@studio/episode). */
 const TIMELINE = "artifacts/edit-timeline.json";
@@ -43,7 +43,7 @@ function timelineOf(root: string, ref: UnitRef): Timeline | null | undefined {
   if (!existsSync(file)) return null;
   try {
     if (leadsOut(root, ref, dir, TIMELINE)) return undefined;
-    const doc: unknown = JSON.parse(readRegularFileSync(file).toString("utf-8"));
+    const doc: unknown = JSON.parse(readHeldTextSync("cut", file));
     return doc !== null && typeof doc === "object" && !Array.isArray(doc) ? (doc as Timeline) : undefined;
   } catch {
     return undefined;
@@ -115,7 +115,7 @@ function pinnedAs(root: string, ref: UnitRef, asked: string[]): string | null {
   }
   for (const name of names) {
     try {
-      const pin = JSON.parse(readRegularFileSync(join(pins, name)).toString("utf-8")) as { kind?: unknown; source?: { kind: string; name?: string; series?: string; episode?: string }; files?: Record<string, { hash?: unknown } | null> };
+      const pin = JSON.parse(readHeldTextSync("record", join(pins, name))) as { kind?: unknown; source?: { kind: string; name?: string; series?: string; episode?: string }; files?: Record<string, { hash?: unknown } | null> };
       if (pin.kind !== "SourcePin" || !isAsked(pin.source) || !pin.files || !Object.hasOwn(pin.files, rest) || sourceLink(root, ref.channel, pin.source as never) !== null) continue;
       // What says no hash was made from no file.
       const hash = pin.files[rest]?.hash;

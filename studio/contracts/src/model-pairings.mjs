@@ -18,12 +18,13 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { engineFolderSync, makeEngineFolderSync } from "./engine-folder-now.mjs";
 import { PAIRINGS_DIR } from "./engine-records.mjs";
 import { validateModelProfile } from "./model-profile.mjs";
 import { canonicalJson } from "./receipt.mjs";
+import { readRegularFileSync } from "./regular-file.mjs";
 
 export { PAIRINGS_DIR };
 
@@ -45,7 +46,7 @@ function readOne(file, id) {
   if (stat.size > MOST_BYTES) return { problem: "it is larger than any pairing" };
   let pairing;
   try {
-    pairing = JSON.parse(readFileSync(file, "utf-8"));
+    pairing = JSON.parse(readRegularFileSync(file, { maxBytes: MOST_BYTES }).toString("utf-8"));
   } catch {
     return { problem: "it cannot be read, or is not JSON" };
   }
