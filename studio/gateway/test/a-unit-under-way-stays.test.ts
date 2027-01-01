@@ -9,15 +9,17 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import Fastify from "fastify";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
 import { deleteFile, moveFile } from "@studio/contracts/src/file-history.mjs";
 import { moveFolder, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
 import { validateLevelFiles } from "@studio/contracts/src/level-files.mjs";
+import { JournalReader } from "../src/journal/reader.js";
 import { registerErrorHandler } from "../src/errors/middleware.js";
 import { registerPersonWrites } from "../src/journal/person-writes.js";
+import { registerGenerationRoutes } from "../src/routes/generations.js";
 import { registerWorkspaceFileRoutes } from "../src/routes/workspace-files.js";
 
 const cleanups: (() => unknown)[] = [];
@@ -59,6 +61,7 @@ async function library({ project, outer, inner, record, keys }: Project, { runs 
   app.addHook("preHandler", async (request) => { request.principal = request.headers["x-test-principal"] === "operator" ? "operator" : "agent"; });
   registerErrorHandler(app, { libraryRoots: [root] });
   registerPersonWrites(app, root);
+  registerGenerationRoutes(app, { root, reader: new JournalReader(), hashOf: async () => "0".repeat(64), live: () => null });
   registerWorkspaceFileRoutes(app, { root, level: "channel", prefix: "/api/channels/:channel" });
   registerWorkspaceFileRoutes(app, { root, level: "series", prefix: "/api/channels/:channel/series/:series" });
   registerWorkspaceFileRoutes(app, { root, level: "episode", prefix: "/api/channels/:channel/series/:series/episodes/:episode" });
@@ -229,6 +232,35 @@ describe.each(PROJECTS)("in $project", (its) => {
     expect((await t.ask("agent", "POST", "files", { path: ONE, kind: "directory" })).statusCode).toBe(409);
     t.ok(await t.remove("operator", ONE));
     t.ok(await t.ask("agent", "POST", "files", { path: `${ONE}/${record}`, content: "title: New\n" }));
+  });
+
+  it("a step that made its record is a person's to undo, to do again, to finish and to drop, and a result a person's to choose, by the routes", async () => {
+    const t = await library(its, { journal: null });
+    rmSync(t.at(`${ONE}/${record}`));
+    t.ok(await t.ask("agent", "POST", "series/a/episodes/one/files", { path: record, content: "title: Made\n" }));
+    const last = () => JSON.parse(readFileSync(t.at(`${ONE}/journal/events.jsonl`), "utf-8").trim().split("\n").at(-1)!) as { type: string; correlationId: string };
+    const made = last().correlationId;
+    writeFileSync(t.at(`${ONE}/journal/events.jsonl`), line("stage-claimed"), { flag: "a" });
+    const route = (by: By, what: string, body: object) => t.ask(by, "POST", `series/a/episodes/one/generations/${what}`, body);
+    const refused = async (what: string, body: object) => {
+      const was = [readFileSync(t.at(`${ONE}/journal/events.jsonl`), "utf-8"), existsSync(t.at(`${ONE}/${record}`))];
+      const res = await route("agent", what, body);
+      expect([res.statusCode, (res.json() as { error: string }).error], `${what}: ${res.body}`).toEqual([403, "OPERATOR_REQUIRED"]);
+      expect([readFileSync(t.at(`${ONE}/journal/events.jsonl`), "utf-8"), existsSync(t.at(`${ONE}/${record}`))], what).toEqual(was);
+    };
+    await refused("undo", { step: made });
+    const undone = await route("operator", "undo", { step: made });
+    t.ok(undone, "undone by a person");
+    expect(existsSync(t.at(`${ONE}/${record}`))).toBe(false);
+    const { step } = undone.json() as { step: string };
+    await refused("undo", { step });
+    t.ok(await route("operator", "undo", { step }), "done again by a person");
+    expect(readFileSync(t.at(`${ONE}/${record}`), "utf-8")).toBe("title: Made\n");
+    // None was left undone and none made a picture: a person is told so, and the agent is refused before.
+    for (const [what, body] of [["finish", { step: made }], ["drop", { step: made }], ["choose", { asset: "assets/images/s1", run: "run_01KCAW2Q0000000000000000G1", expectedRevision: null }]] as const) {
+      await refused(what, body);
+      expect((await route("operator", what, body)).statusCode, what).toBe(404);
+    }
   });
 
   it("the history and the agent's tools say the same", async () => {
