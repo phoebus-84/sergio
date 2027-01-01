@@ -21,7 +21,7 @@ one. A person does.** Anything of the kind is refused to it, `403 operator`, wit
 
 - **A unit** is an episode, a shot, a scene or a film.
 - **Under way** is what it is in ADR-0136: something of it was claimed, done, requested, approved or sent back. A journal that
-  cannot be read counts.
+  cannot be read counts, and so does one that is a link to what is not there, as on a disk that is away.
 - **Asks a person**: at some stage its pipeline takes a person's review, or one that the engine can name nobody for, or keeps the stage
   for a person; or a person reviews its layout sheet, whatever the pipeline says. A pipeline that cannot be told asks. A film's units
   have no layout sheet.
@@ -30,7 +30,8 @@ one. A person does.** Anything of the kind is refused to it, `403 operator`, wit
 - **Its record stays with it**: the file that says what the folder is (`episode.yaml`, `episode.json`, `film.yaml`, `scene.yaml`,
   `shot.yaml`) is not moved, renamed or deleted by the agent while that holds. Its text is the agent's as before: without one, or
   with an empty one, the folder is held as it was.
-- **A name that a link gives** is held as the unit's own: the link does not go while it holds.
+- **A name that a link gives** is held as the unit's own: the link does not go while it holds. Where a unit, or what holds
+  units, is a link to what is not there, nothing can be told of it: the link, and a folder that holds it, are held.
 - **One question** for the file routes, the history and the agent's tools, in
   `studio/contracts/src/who-decides.mjs`, answered by the judge of ADR-0136.
 
@@ -59,7 +60,16 @@ address: where a person moved a unit, or took it away, what is made there next i
 
   A write of a file, and whatever a person does, costs what it did. A slower machine takes twice as long.
 
+- While the agent moves or deletes very many quiet units at once, the gateway answers nobody until their journals are read:
+  about a second with a thousand of them. They are read at once, as the tools that ask the same cannot wait.
+- Where an older rule refuses too, its words come first, but for one: that what was spent before the ledger cannot be told from
+  a journal that cannot be read.
+
 ## Limits
 
+- A unit whose every stage is done and approved counts as under way still, and is a person's to move.
+- Where a person set a whole scene, or a series, aside, the agent can make one of the old name, and in it a unit that asks less.
+  The one set aside stays held.
+- The record of a scene where nothing is under way is the agent's, also while a shot in it is held: the shot and the folder stay.
 - A unit that the agent makes under a new name, whose pipeline asks less, is a new unit: the one under way stays, and says what it waits for.
 - What an agent with a shell moves is not held by this, as ADR-0073 says of the studio's files.

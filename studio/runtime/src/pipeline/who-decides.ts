@@ -17,7 +17,7 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, realpathSync } from "node:fs";
+import { lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import * as path from "node:path";
 import { load as loadYaml } from "js-yaml";
 import { guardedName } from "@studio/contracts/src/engine-records.mjs";
@@ -305,8 +305,11 @@ function enginesManifests(): Map<string, PipelineDefinition> {
  * nothing of it as far as it is read, may say so. `unitDir`: where the unit is
  * on the disk now.
  */
-export function isUnderWay(unitDir: string): boolean {
-  return saysIn(unitDir, (line) => {
+export const isUnderWay = (unitDir: string): boolean => begunIn(unitDir) !== false;
+
+/** The same, with `unread` where its journal cannot be read. */
+function begunIn(unitDir: string): boolean | "unread" {
+  return readIn(unitDir, (line) => {
     try {
       const type = (JSON.parse(line) as { type?: unknown } | null)?.type;
       return typeof type !== "string" || /^(stage-|approval-|attempt-recorded$|take-selected$)/.test(type);
@@ -317,21 +320,26 @@ export function isUnderWay(unitDir: string): boolean {
 }
 
 /** Whether a line of a unit's journal answers `says`, the first that does ending the reading; true where the journal cannot be read, or goes on past what is read of one. */
-function saysIn(unitDir: string, says: (line: string) => boolean): boolean {
+const saysIn = (unitDir: string, says: (line: string) => boolean): boolean => readIn(unitDir, says) !== false;
+function readIn(unitDir: string, says: (line: string) => boolean): boolean | "unread" {
   try {
     return someLineSync(path.join(unitDir, JOURNAL_RELATIVE_PATH), (line) => line.trim() !== "" && says(line), { maxBytes: JOURNAL_LONGEST });
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== "ENOENT";
+    // A link to one that is away is no absence: what it says is not known.
+    const isAway = [path.dirname(JOURNAL_RELATIVE_PATH), JOURNAL_RELATIVE_PATH].some((at) => isLink(path.join(unitDir, at)));
+    return (error as NodeJS.ErrnoException).code !== "ENOENT" || isAway ? "unread" : false;
   }
 }
 
-/** Whether there is a journal of a unit that can be opened and read: no more of it is. */
-function canBeRead(unitDir: string): boolean {
+const isLink = (at: string): boolean => lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
+const CONTAINER_NAMES = new Set<string>(Object.values(CONTAINERS).flat());
+/** Whether a link stands where a unit would, or what holds units, and leads to nothing that can be looked at: which that is cannot be told. */
+function isUnitAway(at: string): boolean {
+  if (!CONTAINER_NAMES.has(guardedName(path.basename(path.dirname(at)))) || !isLink(at)) return false;
   try {
-    someLineSync(path.join(unitDir, JOURNAL_RELATIVE_PATH), () => true);
-    return true;
+    return statSync(at, { throwIfNoEntry: false }) === undefined;
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -411,15 +419,17 @@ export interface AskedLess { unit: string; why: string; aside?: { unit: string; 
  * of whose record alone it is, or read through a link that goes. One that is
  * kept where no level is asks, as what it asks there cannot be told.
  */
-function heldBy({ taken }: { taken: string }, key: (file: string) => string, now: Reading, then: Reading, before: Map<string, Unit[]>, underWay: (folder: string) => boolean): AskedLess | null {
+function heldBy({ taken }: { taken: string }, key: (file: string) => string, now: Reading, then: Reading, before: Map<string, Unit[]>, begun: (folder: string) => boolean | "unread"): AskedLess | null {
   const places = new Map([...before].map(([folder, units]) => [key(folder), units]));
   const record = isUnitRecord(taken);
   const held = (folder: string, units: Unit[] | undefined): AskedLess | null => {
     const asking = units === undefined ? { name: now.inLibrary(folder) } : units.find((unit) => now.asks(unit));
-    if (asking === undefined || !underWay(folder)) return null;
-    return { unit: asking.name, why: "a person is asked", held: { record, unread: !canBeRead(folder) } };
+    const is = asking !== undefined && begun(folder);
+    return is === false ? null : { unit: asking!.name, why: "a person is asked", held: { record, unread: is === "unread" } };
   };
+  const unknown = (at: string): AskedLess => ({ unit: now.inLibrary(at), why: "it cannot be looked at", held: { record: false, unread: true } });
   if (record) return held(path.dirname(taken), places.get(key(path.dirname(taken))));
+  if (isUnitAway(taken)) return unknown(taken);
   // What a link leads to stays, and is asked of below.
   const left = lstatSync(taken, { throwIfNoEntry: false })?.isDirectory() ? [taken] : [];
   while (left.length > 0) {
@@ -429,11 +439,14 @@ function heldBy({ taken }: { taken: string }, key: (file: string) => string, now
       entries = readdirSync(at, { withFileTypes: true });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
-      return { unit: now.inLibrary(at), why: "it cannot be looked in", held: { record, unread: true } };
+      return unknown(at);
     }
     const found = entries.some(({ name }) => guardedName(name) === path.dirname(JOURNAL_RELATIVE_PATH)) ? held(at, places.get(key(at))) : null;
     if (found !== null) return found;
-    for (const entry of entries) if (entry.isDirectory()) left.push(path.join(at, entry.name));
+    for (const entry of entries) {
+      if (entry.isDirectory()) left.push(path.join(at, entry.name));
+      else if (entry.isSymbolicLink() && isUnitAway(path.join(at, entry.name))) return unknown(path.join(at, entry.name));
+    }
   }
   // Read by a name that a link gives it: that name goes, or leads elsewhere.
   for (const [folder, units] of before) {
@@ -455,11 +468,12 @@ export function whoIsAskedLess(root: string, key: (file: string) => string, chan
   const then = new Reading(root, new LibraryView(key, change));
   const [before, after] = [now.units(), then.units()];
   // A journal is read once for a change, whoever asks of it.
-  const told = new Map<string, boolean>();
-  const underWay = (folder: string): boolean => {
-    if (!told.has(folder)) told.set(folder, isUnderWay(folder));
+  const told = new Map<string, boolean | "unread">();
+  const begun = (folder: string): boolean | "unread" => {
+    if (!told.has(folder)) told.set(folder, begunIn(folder));
     return told.get(folder)!;
   };
+  const underWay = (folder: string): boolean => begun(folder) !== false;
   const aside = [...before].flatMap(([folder, places]) => places.filter(({ chain }) => /^[._]/.test(path.basename(chain[0]!))).map((unit) => ({ folder, unit })));
   // Those set aside, under way, whose name the unit in `itself` has now, or may have: that one is held to what each was asked.
   const setAside = function* (itself: string, { chain }: Unit): Generator<{ one: Unit; folder: string }> {
@@ -503,7 +517,7 @@ export function whoIsAskedLess(root: string, key: (file: string) => string, chan
     if (now.signAt(folder) === then.signAt(folder) && sheetAsMuch) continue;
     if (holdsUnderWay(folder)) return { unit: now.inLibrary(folder), why: "it is kept there and is no unit now, and what it is asked when it is one again cannot be told" };
   }
-  return change.op ? heldBy(change.op, key, now, then, before, underWay) : null;
+  return change.op ? heldBy(change.op, key, now, then, before, begun) : null;
 }
 
 // Said where it is loaded: @studio/runtime, which the gateway's routes and `vpr` go by, and @studio/agent, whose tools do (run-context.ts).

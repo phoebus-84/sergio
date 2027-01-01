@@ -88,7 +88,7 @@ async function library({ project, outer, inner, record, keys }: Project, { runs 
 describe.each(PROJECTS)("in $project", (its) => {
   const { project, outer, inner, record } = its;
   const ONE = `${outer}/a/${inner}/one`;
-  const HELD = new RegExp(`was not (moved|deleted): it holds ${project}/a/one, where work is under way and a person is asked \\(ADR-0141\\)\\. A person does this, in the studio\\. Nothing was changed$`);
+  const HELD = new RegExp(`was not (moved|deleted): it holds ${project}/a/one, where work is under way and a person is asked \\(ADR-0141\\)\\. A person does this, with the operator's key\\. Nothing was changed$`);
   /** The unit, what it is in, and what that is in. */
   const GOES = [ONE, `${outer}/a/${inner}`, `${outer}/a`, outer];
 
@@ -120,6 +120,49 @@ describe.each(PROJECTS)("in $project", (its) => {
     for (const go of [() => t.move("agent", ONE, `${ONE}2`), () => t.remove("agent", outer)]) await t.no(go, new RegExp(`${project}/a/one, whose journal cannot be read`));
     const u = await library(its, { journal: "{ not a line\n" });
     await u.no(() => u.move("agent", ONE, `${ONE}2`), HELD);
+  });
+
+  it.each(["journal", "journal/events.jsonl"])("it is under way where its %s is a link to what is not there", async (link) => {
+    const t = await library(its, { journal: null });
+    if (link !== "journal") mkdirSync(t.at(`${ONE}/journal`));
+    symlinkSync(join(t.root, "away", link), t.at(`${ONE}/${link}`));
+    const SAYS = new RegExp(`${project}/a/one, whose journal cannot be read, so that work counts as under way`);
+    for (const goes of GOES) {
+      await t.no(() => t.move("agent", goes, "elsewhere"), SAYS, goes);
+      await t.no(() => t.remove("agent", goes), SAYS, goes);
+    }
+    await t.no(() => t.remove("agent", `${ONE}/${record}`), /is the record of/);
+    t.put("../pipelines/nobody.yaml", manifest("nobody", "autopilot: true, review: none"));
+    await t.no(() => t.ask("agent", "PUT", "files", { path: `${ONE}/pipeline.yaml`, content: "pipeline: nobody\n" }), /would change who decides/);
+    expect((await t.ask("agent", "POST", "files", { path: ONE, kind: "directory" })).statusCode).toBe(409);
+    t.ok(await t.remove("operator", ONE), "by a person");
+  });
+
+  it("a unit, or what holds units, that is a link to what is not there stays, and the folder it is in", async () => {
+    for (const [at, holds] of [[`${outer}/b/${inner}/two`, `${outer}/b`], [`${outer}/b/${inner}/_two`, `${outer}/b/${inner}`], [`${outer}/c`, outer]] as const) {
+      const t = await library(its, { journal: null });
+      symlinkSync(t.at("away"), t.at(at));
+      for (const goes of [at, holds]) for (const go of [() => t.move("agent", goes, "elsewhere"), () => t.remove("agent", goes)]) {
+        const res = await go();
+        expect([res.statusCode, (res.json() as { error: string }).error], `${goes}: ${res.body}`).toEqual([403, "operator"]);
+      }
+      await t.no(() => t.move("agent", holds, "elsewhere"), new RegExp(`holds ${project}/${at}, whose journal cannot be read`));
+      t.ok(await t.remove("operator", at), "by a person");
+    }
+    // One elsewhere is any link.
+    const t = await library(its, { journal: null });
+    symlinkSync(t.at("away"), t.at("notes"));
+    t.ok(await t.remove("agent", "notes"));
+  });
+
+  it("a second name that a link gives it, beside others, stays as it does", async () => {
+    const t = await library(its);
+    const second = `${outer}/b/${inner}/second`;
+    symlinkSync(t.at(ONE), t.at(second));
+    await t.no(() => t.remove("agent", second), new RegExp(`holds ${project}/b/second, where work is under way`));
+    // What it would be asked by another such name is said first (ADR-0136).
+    await t.no(() => t.move("agent", second, `${outer}/b/${inner}/third`), /would change who decides|holds .*second, where work is under way/);
+    t.ok(await t.remove("operator", second), "by a person");
   });
 
   it.each([["a review that is a person's", { runs: "asks" }], ["a review that nobody can name", { runs: "unknown" }], ["a stage kept for a person", { runs: "keeps" }], ["a pipeline that there is none of", { runs: "nowhere" }], ["a declaration that cannot be read", { runs: "nobody", files: { [`${ONE}/pipeline.yaml`]: "pipeline: [\n" } }]])("a person is asked by %s", async (_what, options) => {

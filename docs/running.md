@@ -2460,7 +2460,8 @@ folder renamed. Where nothing is under way, or nobody is asked, it moves them it
 
 To do it yourself:
 
-- **Delete one**: in the studio, among the files of its series, its scene or its channel.
+- **Delete one**: in the studio, signed in with [your key](#the-operator-key), among the
+  files of its series, its scene or its channel. With no key the studio asks as the agent does, and is refused.
 - **Move or rename one**: no button of the studio does it yet. With Sergio and every run
   stopped, rename the folder on the disk; or ask the gateway with
   [your key](#the-operator-key): `POST …/move` with `{ "from": …, "to": … }`, which the

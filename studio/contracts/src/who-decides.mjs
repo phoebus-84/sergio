@@ -283,7 +283,7 @@ export function whoDecidesChange(look, named, { writes = [], op }) {
   if (held) {
     const [what, done] = [held.record ? "is the record of" : "holds", op.put === null ? "deleted" : "moved"];
     const begun = held.unread ? "whose journal cannot be read, so that work counts as under way there, and a person is asked" : "where work is under way and a person is asked";
-    return `${named} was not ${done}: it ${what} ${unit}, ${begun} (ADR-0141). A person does this, in the studio. Nothing was changed`;
+    return `${named} was not ${done}: it ${what} ${unit}, ${begun} (ADR-0141). A person does this, with the operator's key. Nothing was changed`;
   }
   const where = !kept ? `${unit}, where work is under way` : kept.unread
     ? `${unit}, the name that ${kept.unit}, set aside, may have had, since its journal cannot be read; and as far as can be told that is where work is under way`
