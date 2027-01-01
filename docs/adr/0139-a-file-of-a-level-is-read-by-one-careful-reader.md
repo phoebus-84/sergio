@@ -1,0 +1,68 @@
+# ADR-0139: A file of a level is read by one careful reader, and a journal's place is the engine's
+
+## Status
+
+Proposed; accepted when the change that implements it is merged. The two decisions are the library's owner's. Builds on
+[ADR-0073](0073-the-operator-chooses-how-far-the-agent-is-held-to-the-tools.md) (the files only the engine writes),
+[ADR-0115](0115-what-a-person-pays-is-set-by-nothing-the-agent-can-write.md) (what cannot be read stops what is paid),
+[ADR-0118](0118-a-series-and-a-channel-have-a-history-of-their-own-files.md) (a channel's and a series' own journal) and
+[ADR-0135](0135-what-an-earlier-review-holds-where-nobody-is-asked-now.md) (what says who decides, read whole or not at all).
+
+## Context
+
+The engine reads many files that the levels of a library hold: journals, manifests, pipelines, records, looks. Anybody may put another
+thing by the name of one, and a library can come from others. Each module opened them in its own way. Some looked at the name first and then opened
+it, which judges what was there and not what was opened; some did not look; few said how long a file may be. And some took a file
+that could not be read for one that was not there: a unit whose `pipeline.yaml` could not be read ran the default pipeline, and said so
+as if nothing else had been declared.
+
+A journal is a record of the engine's, and its name was held only while it was the last of a path. Nothing said whose the place is while there is
+no journal yet.
+
+## Decision
+
+1. **One reader** (`studio/contracts/src/regular-file.mjs`), in three shapes: at once, waited for, and held open. Each opens without waiting,
+   and looks at what it opened and never at the name. A regular file is read, by its name or through a link; anything else is refused, and so is a file longer
+   than its kind may be, unread. The one waited for reads what the file held as it was opened, and no more.
+2. **One list** (`held-files.mjs`) of the kinds of file a level holds that the engine reads: what each is, where it is kept and how long it may be. A
+   number is changed there and nowhere else.
+
+   | Kind | The most it is read for | Measured, or why |
+   | --- | --- | --- |
+   | settings | 1 MiB | as it was |
+   | a pipeline, a level's manifest, a look and its brief | 4 MiB | the engine's longest pipeline is 6 KB; 4 MiB was the models' reading of the same file |
+   | a character, a cast, a place | 256 KiB | as it was |
+   | a small record: a reference, a source, a review, a pin, a title, a report, a pointer; an episode's spec | 8 MiB | as the engine's own steps have |
+   | a series' template, its texts and its code | 16 MiB | |
+   | the assets with their attempts; a cut, its history, a timeline | 64 MiB | as the older spend and the cut of an episode had |
+   | a journal | 64 MiB | its lines weigh 330 to 480 bytes: a film of a thousand shots with twenty paid steps in each has some 18 MiB in the journal it pays from |
+   | a picture, a sound, a film, a model | none | only a regular file |
+
+3. **What cannot be read is said, and is never taken for none.** Nothing stops and nobody waits for it. What the engine reads by itself goes past that unit and reads the rest.
+4. **Where something is judged by the file, the strict reading holds.** An episode whose `pipeline.yaml`, `artifacts/qa-report.json` or `output/current.json` is there and
+   cannot be read is `blocked`, and its detail says by what; so is a film's unit by its `pipeline.yaml`, and each unit under a level whose file it is. No route shows, claims,
+   runs, accepts or refuses a stage of a unit whose pipeline cannot be told, whoever asks. A person mends the file or takes it away. One that is read and does not
+   parse is as it was: the default's, with every review held (ADR-0135).
+5. **A journal's place is the engine's**, whether or not a journal is there: no route of files writes, makes, uploads, moves or puts back anything at `journal/events.jsonl` or below it, for anybody. To the
+   agent's credential the whole `journal/` of a level is closed so; a person keeps the other files they have in it, and may move or delete it while it is empty.
+6. **A person mends it.** What stands at a journal's name and is no regular file is a person's to move aside, or to delete; a link that leads outside is moved, as any is. Then the level can have a journal.
+7. **A test holds the modules to the reader** (`level-files-readers.test.mjs`), by their source: each call that opens a file to read it, in every workspace whose code the gateway runs, goes
+   through it or is in a list with its reason.
+
+## A series' episode
+
+Its files, its series' and its channel's are read as a shot's, its scene's and its film's. What is journalled of a channel or of a series is in a journal of its own, whose place is held the same.
+
+## Costs, and limits
+
+- **A journal longer than 64 MiB cannot be read**: its unit says so, and nothing is judged, run or paid there. That is over three times the longest film foreseen; nothing warns before it. Until the number in the list is raised, a person moves the journal
+  away by hand on the disk, and keeps it: the unit then begins a new one, and what was decided and spent before is not in it.
+- A listing still names the default pipeline beside a unit that is blocked for its `pipeline.yaml`: the field must name one. `null` there is left to a later step, as it is a change for clients.
+- A list does not yet say what it could not read: a review, a title or a `.uiignore` that cannot be read is passed over.
+- A module that waits for the disk takes the reader in the step after this one: those that do not yet are named in the test, and none of them reads at once. Who decides, and a budget in the settings, are taken by steps of their own.
+- What an agent with a shell does to the files it may write is not held by this (ADR-0073).
+- On macOS and Windows a copy is made of the file at the name, looked at just before; on Linux, of the file that was opened.
+- The reader costs a look at each file it opened, and a unit's pipeline is looked at once more to say what it cannot read: some hundredths of a millisecond for
+  each unit. Measured on a film of a thousand shots, listing a scene of fifty takes 9 ms where it took 6, and the film's tree some three to seven hundredths more; what the
+  gateway reads by itself as it starts, and a write that is judged, take what they took.
+- Somebody whose agent kept notes of its own in a level's `journal/` finds them closed to it. A person moves them.
