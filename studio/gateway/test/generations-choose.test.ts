@@ -706,6 +706,31 @@ describe.each(BOTH)("of %s", (_what, ref) => {
   });
 });
 
+it("a choice whose own result would say who decides is refused whole: nothing is changed, and nothing is said", async () => {
+  const SCENE = { channel: "tide", series: "010-shore", episode: "_" };
+  const scene = join(library, "tide/scenes/010-shore");
+  const [shot, asset] = [join(scene, "shots/010-sky"), "shots/010-sky/pipeline"];
+  const url = "/api/channels/tide/series/010-shore/files";
+  const put = async (who: Record<string, string>, step: string, path: string, content: string) => expect((await gateway.app.inject({ method: "PUT", url, headers: { ...who, "x-correlation-id": step }, payload: { path, content } })).statusCode).toBe(200);
+  const RUN = "run_01KCAW2Q0000000000000050G1";
+  try {
+    await put(token, RUN, `${asset}.yaml`, "pipeline: film-shot-auto\n");
+    await put(token, RUN, `${asset}.bin`, "one");
+    mkdirSync(join(shot, "journal"), { recursive: true });
+    writeFileSync(join(shot, "journal/events.jsonl"), `${JSON.stringify({ type: "stage-claimed", stage: "media", data: {} })}\n`);
+    await put(operator, "run_01KCAW2Q0000000000000051G1", `${asset}.yaml`, "pipeline: film-shot-directed\n");
+    await put(operator, "run_01KCAW2Q0000000000000051G1", `${asset}.bin`, "two");
+    const all = () => readdirSync(scene, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name)).sort().map((file) => [file, revisionOf(readFileSync(file))]);
+    const was = all();
+    const answer = await agents.call("pva_choose_generation", SCENE, { asset, run: RUN });
+    expect([answer.isError, answer.content[0]!.text]).toEqual([true, expect.stringMatching(/would change who decides/)]);
+    expect(all()).toEqual(was);
+  } finally {
+    for (const gone of ["pipeline.yaml", "pipeline.bin", "journal"]) rmSync(join(shot, gone), { recursive: true, force: true });
+    rmSync(join(scene, "journal"), { recursive: true, force: true });
+  }
+});
+
 it("an asset that is named as a file of a unit below, or as a pipeline's, takes none of them away when it is chosen", async () => {
   const [SCENE, FILM] = [{ channel: "tide", series: "010-shore", episode: "_" }, { channel: "tide", series: "_", episode: "_" }];
   const film = (path: string) => join(library, "tide", path);

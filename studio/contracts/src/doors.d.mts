@@ -35,6 +35,8 @@ export declare function askForCut(asked: string, entry: string): void;
 export declare function askForBudget(look: GuardedLibrary, asked: string, real: string, content: string | Uint8Array | null | undefined): void;
 /** Throw (DoorRefused) when the agent would have a person decide less in a film under way (ADR-0136). */
 export declare function askWhoDecides(look: GuardedLibrary, asked: string, change: WhoDecidesChange): void;
+/** The same of several files that one write puts, asked together once each was. */
+export declare function askTogether(files: readonly { file: string; real: string; content: string | Uint8Array }[]): void;
 /** Throw (DoorRefused) when the agent would move or take away the folder at `entry`, and a unit is in it (ADR-0115). */
 export declare function askNoUnit(asked: string, entry: string): void;
 /** Something of the library was moved since it was looked at: looked at again, the same may pass. */

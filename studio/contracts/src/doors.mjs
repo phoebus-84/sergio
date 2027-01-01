@@ -317,6 +317,13 @@ export function askWhoDecides(look, asked, change) {
   if (why !== null) throw new DoorRefused("operator", why, { path: named });
 }
 
+/** The same of several files that one write puts, once each was asked for: what two of them come to is said by neither. Each `{ file, real, content }`. */
+export function askTogether(files) {
+  const here = shared.here.getStore();
+  if ((here?.by ?? shared.by) !== "agent" || !here?.look || files.length < 2) return;
+  askWhoDecides(here.look, (files.find(({ real }) => isReadForIt(real)) ?? files[0]).file, { writes: files.map(({ real, content }) => ({ real, content })) });
+}
+
 /** What `real` is by its own name in the library: a record, a person's file, or null. */
 function byName(look, real) {
   const { disk, root } = look;

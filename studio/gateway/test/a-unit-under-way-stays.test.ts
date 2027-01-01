@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSy
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
-import { changeTogether, deleteFile, moveFile } from "@studio/contracts/src/file-history.mjs";
+import { changeTogether, deleteFile, moveFile, revisionOf } from "@studio/contracts/src/file-history.mjs";
 import { moveFolder, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
 import { changeOutputs } from "@studio/contracts/src/unit-outputs.mjs";
 import { validateLevelFiles } from "@studio/contracts/src/level-files.mjs";
@@ -326,6 +326,8 @@ describe.each(PROJECTS)("in $project", (its) => {
       expect((await changeTogether({ ...history, origin: "human" }, changes)).outcome, `${what}, by a person`).toBe("changed");
       for (const [i, { path }] of changes.entries()) t.put(path, was[i]!);
     }
+    // One that the step only counts on is no change of it.
+    expect((await changeTogether(history, [{ ...other, put: { content: Buffer.from("z") } }, { path: `${ONE}/${record}`, put: { as: revisionOf(Buffer.from(read(`${ONE}/${record}`)!)) } } as never])).outcome).toBe("changed");
     // What asks as much goes through, with the rest.
     expect((await changeTogether(history, [other, { path: DECLARES, put: { content: Buffer.from("pipeline: asks\nmodels: {}\n") } }])).outcome).toBe("changed");
   });

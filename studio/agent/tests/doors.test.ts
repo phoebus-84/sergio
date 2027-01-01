@@ -99,6 +99,22 @@ describe("who decides in a film under way is a person's to lower (ADR-0136)", ()
   });
   const putFileBeside = (file: string, text: string) => put(file, text);
 
+  it("several files written at once are asked of together: each alone would do, and both ask a person less", async () => {
+    const as = (by: "agent" | "human", files: Record<string, string>) => askedThrough({ by, entry: "a test" }, () => inOneGo(root, () => putFiles(Object.entries(files).map(([file, content]) => ({ file: at(file), content })))));
+    const own = `${SHOT}/pipeline.yaml`;
+    const both = { "f/pipeline.yaml": "shots: film-shot-auto\n", [own]: "# none\n" };
+    const reset = () => { put(own, "pipeline: film-shot\n"); rmSync(at("f/pipeline.yaml"), { force: true }); };
+    for (const alone of Object.entries(both)) {
+      reset();
+      await as("agent", Object.fromEntries([alone]));
+    }
+    reset();
+    await expect(as("agent", both)).rejects.toMatchObject({ code: "operator", message: expect.stringMatching(says) });
+    expect([readFileSync(at(own), "utf-8"), existsSync(at("f/pipeline.yaml"))]).toEqual(["pipeline: film-shot\n", false]);
+    await as("human", both);
+    for (const file of [own, "f/pipeline.yaml"]) rmSync(at(file));
+  });
+
   it("a declaration, or a folder of manifests, taken away", async () => {
     const as = (by: "agent" | "human", work: () => void) => askedThrough({ by, entry: "a test" }, () => inOneGo(root, work));
     put(`${SHOT}/pipeline.yaml`, "pipeline: film-shot-directed\n");

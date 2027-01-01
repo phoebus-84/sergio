@@ -14,7 +14,7 @@
 
 import * as path from "node:path";
 import { chmodSync, constants, linkSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
-import { DoorRefused, askNoUnit, askTheDoors, askWhereFrom, mayDecideHere, movedHere } from "./doors.mjs";
+import { DoorRefused, askNoUnit, askTheDoors, askWhereFrom, mayDecideHere, movedHere, askTogether } from "./doors.mjs";
 import { NotRegularFile } from "./disk.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
 import { readHeldSync, readHeldTextSync } from "./held-files.mjs";
@@ -123,7 +123,7 @@ export function putFile(file, content, { fresh, own } = {}) {
 }
 
 /**
- * Write several files, or none: the doors are asked for every one first, each
+ * Write several files, or none: the doors are asked for every one first, and who decides for all of them together, each
  * is made beside its place, and then all take their names; those that did are
  * put back when one cannot.
  */
@@ -131,8 +131,9 @@ export function putFiles(files) {
   const made = files.map(({ file, content }) => {
     const real = realPathOfSync(path.resolve(file));
     askTheDoors(file, real, { brings: bringsSpend(file, content), content, file: true });
-    return { real, content, temporary: temporaryFor(real), was: statSync(real, { throwIfNoEntry: false }) ? readHeldSync("media", real) : null };
+    return { file, real, content, temporary: temporaryFor(real), was: statSync(real, { throwIfNoEntry: false }) ? readHeldSync("media", real) : null };
   });
+  askTogether(made);
   try {
     for (const { real, content, temporary } of made) {
       mkdirSync(path.dirname(real), { recursive: true });
