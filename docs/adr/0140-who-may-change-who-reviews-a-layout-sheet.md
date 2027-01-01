@@ -49,7 +49,8 @@ is written.**
 
 - `GET` says what is in force, the level and the file that say it or that it is the default, what this level's own
   file says. `agent` says whether the agent may have `auto` in force there now and, if not, why: that work is under
-  way, and not where.
+  way, and not where. That is told by the episodes' journals, which `PUT` does not read to answer: its answer says
+  it only to the agent, where `auto` is in force.
 - `PUT` takes `approval`, null to take it away, and `expected`, the `revision` last read: `409 revision-conflict`,
   with what is there now, when it moved meanwhile, here or at the channel. It writes the file of this level alone and
   changes no other value of it; `409 unreadable` and `409 value-in-use` as `PUT …/control` answers them. The agent is
@@ -70,8 +71,7 @@ is written.**
   | the agent sets one series to `auto` | 0.15 s | 0.04 s |
   | `GET` of the channel where a person reviews | 0.52 s | 0.02 s |
   | `GET` of a series where a person reviews | 0.04 s | 0.02 s |
-  | a person sets the channel to `auto` | 0.007 s | 0.006 s |
-  | a person sets the channel to `review`: the answer says whether the agent may change it | 0.54 s | 0.02 s |
+  | a person sets the channel, to whichever | under 0.01 s | under 0.01 s |
   | `GET` where `auto` is in force; a write that leaves this value alone | under 0.01 s | under 0.01 s |
 
 - `agent.mode` in a `settings.yaml` of any folder of a project, and a move to where the mode is freer, are a person's.

@@ -11,7 +11,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import Fastify from "fastify";
 import multipart from "@fastify/multipart";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { sheetApprovalPolicy } from "@studio/episode";
@@ -251,6 +252,7 @@ describe("GET and PUT …/sheet-approval", () => {
     const res = await t.ask("agent", "GET", `${level}/sheet-approval`);
     expect(res.statusCode, res.body).toBe(200);
     expect(validateSeriesAnswer("SheetApproval", res.json())).toEqual([]);
+    expect(res.json()).toHaveProperty("agent.auto");
     return res.json() as SheetApproval;
   };
   const put = async (t: Harbour, by: By, level: string, body: object) => {
@@ -289,7 +291,7 @@ describe("GET and PUT …/sheet-approval", () => {
     const refused = await put(t, "agent", level, { approval: "auto" });
     expect(refused.statusCode, refused.body).toBe(403);
     // In the words that were said before it asked.
-    expect(refused.json()).toMatchObject({ error: "operator", message: expect.stringContaining((await get(t, level)).agent.why!) });
+    expect(refused.json()).toMatchObject({ error: "operator", message: expect.stringContaining((await get(t, level)).agent!.why!) });
     expect(text(t, file)).toBeNull();
     const done = await put(t, "operator", level, { approval: "auto" });
     expect(done.statusCode, done.body).toBe(200);
@@ -307,6 +309,39 @@ describe("GET and PUT …/sheet-approval", () => {
     const t = await harbour({ "settings.yaml": AUTO, [own]: REVIEW });
     expect((await put(t, "agent", SERIES, { approval: null })).statusCode).toBe(403);
     expect((await put(t, "operator", SERIES, { approval: null })).json()).toMatchObject({ approval: "auto", from: "channel" });
+  });
+
+  it("a change reads no episode's journal to answer: a person's none at all, the agent's each once, to be judged", async () => {
+    const quiet = Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`series/${100 + i % 20}-a/episodes/${100 + i}-b/journal/events.jsonl`, '{"type":"file-changed"}\n']));
+    const t = await harbour(quiet);
+    for (const series of ["010-pier", "020-cove"]) rmSync(t.at(`series/${series}`), { recursive: true });
+    const real = fs.openSync;
+    const opened: string[] = [];
+    const during = async <T,>(work: () => Promise<T>): Promise<[T, number]> => {
+      opened.length = 0;
+      const done = await work();
+      return [done, opened.filter((file) => /\/episodes\/[^/]+\/journal\//.test(file)).length];
+    };
+    fs.openSync = ((file: string, ...rest: [never]) => { opened.push(String(file)); return real(file, ...rest); }) as typeof fs.openSync;
+    syncBuiltinESMExports();
+    try {
+      // So it is seen when they are read.
+      expect((await during(() => get(t, CHANNEL)))[1]).toBe(1000);
+      for (const approval of ["review", null, "auto", "review", "review"]) {
+        const [res, reads] = await during(() => put(t, "operator", CHANNEL, { approval }));
+        expect([res.statusCode, reads], String(approval)).toEqual([200, 0]);
+        expect(res.json()).not.toHaveProperty("agent");
+      }
+      const [auto, judged] = await during(() => put(t, "agent", CHANNEL, { approval: "auto" }));
+      expect([auto.statusCode, judged]).toEqual([200, 1000]);
+      expect(auto.json()).toMatchObject({ approval: "auto", agent: { auto: true, why: null } });
+      const [review, none] = await during(() => put(t, "agent", CHANNEL, { approval: "review" }));
+      expect([review.statusCode, none]).toEqual([200, 0]);
+      expect(review.json()).not.toHaveProperty("agent");
+    } finally {
+      fs.openSync = real;
+      syncBuiltinESMExports();
+    }
   });
 
   it("where nothing is under way the agent sets it", async () => {
@@ -330,7 +365,8 @@ describe("GET and PUT …/sheet-approval", () => {
     expect((await put(t, "operator", CHANNEL, { approval: "auto" })).statusCode).toBe(200);
     const late = await put(t, "operator", SERIES, { approval: "review", expected: revision });
     expect(late.statusCode).toBe(409);
-    expect(late.json()).toMatchObject({ error: "revision-conflict", details: { sheetApproval: await get(t, SERIES) } });
+    const { agent: _agent, ...said } = await get(t, SERIES);
+    expect(late.json()).toMatchObject({ error: "revision-conflict", details: { sheetApproval: said } });
     expect(text(t, own)).toBeNull();
     const now = await get(t, SERIES);
     expect((await put(t, "operator", SERIES, { approval: "review", expected: now.revision })).statusCode).toBe(200);

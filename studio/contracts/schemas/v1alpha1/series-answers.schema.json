@@ -630,7 +630,6 @@
         "state",
         "problem",
         "declared",
-        "agent",
         "revision"
       ],
       "description": "GET and PUT /api/channels/{channel}/sheet-approval and …/series/{series}/sheet-approval: whose reading of an episode's layout sheet counts, as the `sheet.approval` of the settings.yaml says it (ADR-0140): a person's review, or the agent's own reading. A film has no layout sheet.",
@@ -731,7 +730,8 @@
               "minLength": 1,
               "description": "Why not, in the words of the refusal: work is under way in an episode that this is said of, and a person reviews. Null when it may."
             }
-          }
+          },
+          "description": "Whether the agent's credential may have `auto` in force here now. Always in a GET's answer. In a PUT's, and in `details.sheetApproval`, only to the agent and where `auto` is in force: a change does not read the episodes' journals to say it."
         },
         "revision": {
           "type": "string",

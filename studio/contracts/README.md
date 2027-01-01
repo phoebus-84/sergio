@@ -357,7 +357,8 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 reader at an earlier version refuses.
 
 **0.63.0** (ADR-0140) has who reviews the layout sheet of a series' episodes, as a route says it: `SheetApproval`, `SheetApprovalChange` and `SheetApprovalRefusal`
-(`series-answers.schema.json`), of `GET` and `PUT …/sheet-approval`, at a channel and at a series. It only adds to the schemas: no document that was valid is refused.
+(`series-answers.schema.json`), of `GET` and `PUT …/sheet-approval`, at a channel and at a series. `agent`, whether the agent may have its own reading count, is
+always in what `GET` answers; what `PUT` answers may be without it. It only adds to the schemas: no document that was valid is refused.
 **What changes for a client**: a write, a move, a restore or a delete of a `settings.yaml`, or of what holds one, may be refused to the agent's credential, 403 `operator`, where it would
 take a person's review of a layout sheet away with an episode under way.
 

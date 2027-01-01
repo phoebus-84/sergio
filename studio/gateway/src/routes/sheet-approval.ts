@@ -22,7 +22,7 @@ import { channelPath, projectKind, seriesPath } from "@studio/contracts/src/layo
 import { validateSeriesAnswer } from "@studio/contracts/src/series-answers.mjs";
 import type { SheetApproval, SheetApprovalChange } from "@studio/contracts/bindings/ts/series-answers.ts";
 import { ErrorCode, refuse } from "../errors/index.js";
-import { historyOf } from "../journal/edits.js";
+import { historyOf, originOf } from "../journal/edits.js";
 import { refuseToAgent, refusedToAgent } from "../journal/operator-files.js";
 import { missingIn } from "../workspace/filesystem-service.js";
 import { withSheetApproval } from "../workspace/sheet-approval-text.js";
@@ -64,8 +64,14 @@ export function registerSheetApprovalRoutes(app: FastifyInstance, options: { roo
 
   /** What is in force, by the settings alone. */
   const saidOf = (ref: Ref) => ({ unit: { channel: ref.channel, series: ref.series ?? null }, ...sheetApprovalIn(root, ref) });
-  /** The same with whether the agent may change it: that reads journals, so it is asked once, of what is answered. */
-  const viewOf = (ref: Ref, said = saidOf(ref)): SheetApproval => ({ ...said, agent: agentMayReadSheet(root, ref, said) });
+  /** The same with whether the agent may change it, which the journals of the episodes tell: a GET alone asks them. */
+  const viewOf = (ref: Ref): SheetApproval => {
+    const said = saidOf(ref);
+    return { ...said, agent: agentMayReadSheet(root, ref, said) };
+  };
+  /** What a PUT answers, at no reading of journals: to the agent, what its own change was judged by, where that tells it. */
+  const changedTo = (request: FastifyRequest, said: ReturnType<typeof saidOf>): SheetApproval =>
+    (originOf(request) === "human" || said.approval !== "auto" ? said : { ...said, agent: { auto: true, why: null } });
 
   /** Whether the level is there, and a channel's: refused as its other routes refuse it. */
   const isThere = async (ref: Ref, reply: FastifyReply): Promise<boolean> => {
@@ -92,17 +98,17 @@ export function registerSheetApprovalRoutes(app: FastifyInstance, options: { roo
       // The file first: one written since is found when it is written over, and one above it by `expected`.
       const at = settingsAt(absolute);
       const now = saidOf(ref);
-      if (expected !== undefined && expected !== now.revision) return refuse(reply, 409, "revision-conflict", "who reviews the layout sheet here changed since it was read: look at it again, and repeat the change on it. Nothing was written", { sheetApproval: viewOf(ref, now) });
+      if (expected !== undefined && expected !== now.revision) return refuse(reply, 409, "revision-conflict", "who reviews the layout sheet here changed since it was read: look at it again, and repeat the change on it. Nothing was written", { sheetApproval: changedTo(request, now) });
       if ("why" in at) return refuse(reply, 409, "unreadable", `${named} ${at.why}: it is not written over. Mend it, or take it away, first. Nothing was written`);
       const text = withSheetApproval(at.text, approval);
       if (text === null) return refuse(reply, 409, "value-in-use", `another value of ${named} is said by \`sheet.approval\`, and would go or change with it: say that one by itself in the file first. Nothing was written`);
-      if (text === at.text) return viewOf(ref, now);
+      if (text === at.text) return changedTo(request, now);
       const content = Buffer.from(text, "utf-8");
       const result = await writeFiles(historyOf(root, levelDir, null, request), [{ path: absolute, named: SETTINGS, content, ...(at.revision === null ? { create: true } : { expected: at.revision }) }], {
         allow: ({ looks, files }) => refusedToAgent(root, request, [absolute, files[0]!.real].map((one) => ({ absolute: one, after: content, named })), looks),
       });
       if (result.outcome === "refused") return refuseToAgent(reply, result.refusal.decides !== true ? result.refusal : { path: named, message: `${SHEET_IS_A_PERSONS}. Propose it, and they make the change. Nothing was written` });
-      if (result.outcome === "written") return viewOf(ref);
+      if (result.outcome === "written") return changedTo(request, saidOf(ref));
       // Another's change came between: it is read again, and this one made on it.
       if (result.outcome === "stale" || result.outcome === "exists") {
         if (left > 1) continue;
@@ -124,7 +130,7 @@ export function registerSheetApprovalRoutes(app: FastifyInstance, options: { roo
     }, async (request, reply) => ((await isThere(request.params, reply)) ? viewOf(request.params) : reply));
     app.put<{ Params: Ref }>(`${level}/sheet-approval`, {
       schema: {
-        description: `Say who reviews the layout sheet in ${of}, in this level's settings.yaml: SheetApprovalChange in series-answers.schema.json, { approval: "review" | "auto" | null, expected? }, null taking it away. The rest of the file stays. With \`expected\`, the \`revision\` last read, only when nothing moved since, else 409 revision-conflict with \`details.sheetApproval\`. A person may at any time; the agent's credential is refused 403 operator what has a person asked less with an episode under way (ADR-0140). What it replaces is kept, and the change is a line of the level's own journal with its undo. Answers SheetApproval.`,
+        description: `Say who reviews the layout sheet in ${of}, in this level's settings.yaml: SheetApprovalChange in series-answers.schema.json, { approval: "review" | "auto" | null, expected? }, null taking it away. The rest of the file stays. With \`expected\`, the \`revision\` last read, only when nothing moved since, else 409 revision-conflict with \`details.sheetApproval\`. A person may at any time; the agent's credential is refused 403 operator what has a person asked less with an episode under way (ADR-0140). What it replaces is kept, and the change is a line of the level's own journal with its undo. Answers SheetApproval, without \`agent\` but to the agent where \`auto\` is in force: GET says it.`,
         tags: ["library"],
       } as never,
     }, change);

@@ -201,7 +201,8 @@ export interface SheetApproval {
   problem: string | null;
   /** What this level's own file says; null for nothing, or for what cannot be taken at its word. */
   declared: "review" | "auto" | null;
-  agent: {
+  /** Whether the agent's credential may have `auto` in force here now. Always in a GET's answer. In a PUT's, and in `details.sheetApproval`, only to the agent and where `auto` is in force: a change does not read the episodes' journals to say it. */
+  agent?: {
     /** Whether the agent's credential may have `auto` in force here now. A person may at any time, and what has a person review is the agent's to set at any time. */
     auto: boolean;
     /** Why not, in the words of the refusal: work is under way in an episode that this is said of, and a person reviews. Null when it may. */
