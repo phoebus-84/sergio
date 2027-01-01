@@ -37,7 +37,7 @@ export function withSheetApproval(source: string, approval: Approval): string | 
       return false; // a name that nothing has any more
     }
   };
-  for (const way of [inPlace, anew, commentsAlone]) {
+  for (const way of [inPlace, anew]) {
     const text = way(source, approval);
     if (says(text)) return text;
   }
@@ -87,7 +87,3 @@ function anew(source: string, approval: Approval): string | null {
     return null;
   }
 }
-
-/** Where nothing else is said: the lines that are comments, so that the file declares nothing. */
-const commentsAlone = (source: string): string =>
-  source.split(/(?<=\n)/).filter((line) => /^\s*(#.*)?$/.test(line.replace(/\r?\n$/, ""))).join("");

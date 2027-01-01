@@ -27,7 +27,7 @@ is written.**
   a channel's `auto` is none for a series that says `review` itself.
 - **What is in force** is what the render goes by: the series' settings, else the channel's, else a person's review.
   A file that cannot be read, or a value that is neither of the two, has a person review. A link that leads to nothing
-  is no file. The render, the judge and the route read it by one function.
+  is no file; one that goes through a file as if it were a folder cannot be read. The render, the judge and the route read it by one function.
 - **What is not known is less.** Where it cannot be told what a file would say of it, it is taken as the agent's own
   reading.
 - **Each episode is compared with itself**, by the judge of ADR-0136, which reads the library as it is and as it

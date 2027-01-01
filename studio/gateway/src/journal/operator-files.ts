@@ -203,8 +203,7 @@ function freerMoved(before: GuardedLibrary, after: GuardedLibrary, from: string,
   const freer = (was: string, would: string): string | null => (would === "free" ? modeChange(named, was, would) : null);
   for (const { kind, origin, place } of after.levels.values()) {
     if (kind === "library" || origin === null) continue;
-    const there = before.levels.get(place);
-    const was = there && there.origin === origin ? place : wasAt.get(after.disk.key(origin)) ?? origin;
+    const was = before.levels.has(place) ? place : wasAt.get(after.disk.key(origin)) ?? origin;
     const why = freer(held(was), modeOver(after, place));
     if (why !== null) return why;
   }

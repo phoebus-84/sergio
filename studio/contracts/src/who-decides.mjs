@@ -13,10 +13,11 @@
 // function, and the gateway's file routes (operator-files.ts).
 // ---------------------------------------------------------------------------
 
-import { lstatSync } from "node:fs";
+import { lstatSync, readdirSync, readlinkSync } from "node:fs";
 import * as path from "node:path";
 import { declaresNothing, readsSettings, settingsNow, textHeld } from "./budget-said.mjs";
 import { guardedName } from "./engine-records.mjs";
+import { CONTAINERS } from "./layout.mjs";
 import { sheetApprovalOfFiles } from "./sheet-reviews.mjs";
 
 const DECLARES = "pipeline.yaml";
@@ -48,14 +49,53 @@ export const isReadForIt = (file) => {
 /** Whether what a file written at `real` would hold is to be known: by its name, or as a link has it read as a level's settings. */
 export const isReadAt = (look, real) => isReadForIt(real) || isLinkedSettings(look, real);
 
+/** The levels that others are in. */
+const HOLDS_LEVELS = new Set(["library", "channel", "series", "film", "scene"]);
 const throughLinks = new WeakMap();
-/** Whether a level of the library, or the library, has its declaration or its manifests through a link: a file of any name may then be one. Told once of a look. */
+/** Whether a level of the library, or the library, has its declaration or its manifests through a link, or one set aside has these or its settings, or a level's settings are read by no plain way: a file of any name may then be one. Told once of a look. */
 const anyKeptThroughLink = (look) => {
   if (!throughLinks.has(look)) throughLinks.set(look, isAnyLinked(look));
   return throughLinks.get(look);
 };
 const isAnyLinked = (look) => [{ real: look.root, disk: look.disk }, ...look.levels.values()].some(({ real, disk }) =>
-  [...(disk?.listed?.get(real) ?? [])].some(([name, is]) => is === "link" && [DECLARES, MANIFESTS].includes(guardedName(name))));
+  [...(disk?.listed?.get(real) ?? [])].some(([name, is]) => is === "link" && [DECLARES, MANIFESTS].includes(guardedName(name)))) || isAsideLinked(look) || goesRoundabout(look);
+
+/** What is in a folder, by kind; nothing where it cannot be listed: what is there is then not read either. */
+const listed = (folder) => {
+  try {
+    return readdirSync(folder, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+};
+/**
+ * Whether a level's settings are read through a link whose way is no plain one: it
+ * comes back from what it goes through, or asks for a folder. What is on that
+ * way then counts too, a file as well, and the looks at the library do not say it.
+ */
+const goesRoundabout = (look) => [...look.names.values()].some(({ record, linked, hops }) => record === "settings" && linked && (hops ?? []).some((hop) => {
+  try {
+    const names = readlinkSync(hop).split(path.sep === "\\" ? /[\\/]/ : "/");
+    while (names[0] === ".." || names[0] === ".") names.shift();
+    return names.length > 1 && (names.at(-1) === "" || names.includes("..") || names.includes("."));
+  } catch {
+    return true;
+  }
+}));
+const CONTAINER_NAMES = new Set(Object.values(CONTAINERS).flat());
+/**
+ * Whether what is set aside where levels are (a name that begins with `_` or a
+ * dot), which is no level of a look at the library and is judged as the unit it
+ * was, has through a link what says who decides; what is under it is looked at too.
+ */
+const isAsideLinked = (look) => {
+  const aside = (folder) => listed(folder).filter((entry) => /^[._]/.test(entry.name) && (entry.isDirectory() || entry.isSymbolicLink())).map((entry) => path.join(folder, entry.name));
+  const inLevel = (folder) => listed(folder).filter((entry) => CONTAINER_NAMES.has(guardedName(entry.name))).map((entry) => path.join(folder, entry.name));
+  const holdsLink = (folder) => listed(folder).some((entry) => (entry.isSymbolicLink() && [DECLARES, MANIFESTS, SETTINGS].includes(guardedName(entry.name))))
+    || inLevel(folder).some((container) => listed(container).some((entry) => !entry.isFile() && holdsLink(path.join(container, entry.name))));
+  const holding = [...look.levels.values()].filter(({ kind }) => HOLDS_LEVELS.has(kind));
+  return holding.some(({ kind, real }) => (kind === "library" ? [real] : inLevel(real)).some((container) => aside(container).some(holdsLink)));
+};
 /** Whether a level's settings are read at `place`, or in it, through a link: those are known one by one. */
 const isLinkedSettings = (look, place) => [...look.names.values()].some(({ record, linked, real, hops }) =>
   record === "settings" && linked && [real, ...(hops ?? [])].some((at) => look.disk.holds(place, at)));
