@@ -107,36 +107,34 @@ const WHOLE = {
   },
 };
 for (const [shape, read] of Object.entries(WHOLE)) {
-  test(`${shape}: one that grows once it is looked at is read as long as it was, and never past the most it may be`, async (t) => {
-    const file = path.join(box(t), "a");
-    writeFileSync(file, "first ten\n");
-    const { fstatSync } = fs, { open } = fsp;
-    t.after(() => { fs.fstatSync = fstatSync; fsp.open = open; syncBuiltinESMExports(); });
-    const grown = (stat) => { appendFileSync(file, "and a hundred more\n".repeat(6)); return stat; };
-    fs.fstatSync = (...given) => grown(fstatSync(...given));
-    fsp.open = async (...given) => {
-      const handle = await open(...given), { stat } = handle;
-      handle.stat = async (...rest) => grown(await stat.apply(handle, rest));
-      return handle;
-    };
-    syncBuiltinESMExports();
-    const bytes = String(await read(file, { maxBytes: 10 }));
-    // A copy is the system's own, and is of the file as it is then: no more than that.
-    if (shape === "by a copy") assert.ok(bytes.startsWith("first ten\n") && bytes.length <= 124, bytes);
-    else assert.equal(bytes, "first ten\n");
-  });
-
-  test(`${shape}: a file is read no further than it was when it was opened, whatever its length says`, { skip: process.platform !== "linux" }, async (t) => {
-    const file = path.join(box(t), "a");
-    symlinkSync("/proc/self/pagemap", file);
-    // In a process of its own, which is ended.
-    const code = `import * as r from ${JSON.stringify(new URL("../src/regular-file.mjs", import.meta.url).href)};
-      const at = ${JSON.stringify(file)}, by = { "at once": () => r.readRegularFileSync(at, { maxBytes: 64 }).length, "waited for": async () => (await r.readRegularFile(at, { maxBytes: 64 })).length,
-        "a line at a time": () => Number(r.someLineSync(at, () => false, { maxBytes: 64 })), "by a copy": () => { r.copyRegularFileSync(at, at + "-copy"); return (await0(at + "-copy")); } };
-      const await0 = (to) => process.getBuiltinModule("node:fs").statSync(to).size;
-      console.log(await by[${JSON.stringify(shape)}]());`;
-    assert.equal(execFileSync(process.execPath, ["--max-old-space-size=256", "--input-type=module", "-e", code], { encoding: "utf-8", timeout: 10_000, stdio: ["ignore", "pipe", "ignore"] }).trim(), "0");
-  });
+  for (const [what, was] of [["empty", ""], ["short", "first ten\n"]]) {
+    test(`${shape}: a file is read no further than it was when it was opened, whatever is added to it meanwhile: one that was ${what}`, async (t) => {
+      const file = path.join(box(t), "a");
+      writeFileSync(file, was);
+      const { fstatSync } = fs, { open } = fsp, { readSync: readNow } = fs;
+      t.after(() => { Object.assign(fs, { fstatSync, readSync: readNow }); fsp.open = open; syncBuiltinESMExports(); });
+      // Longer each time it is looked at, and each time it is read: whoever reads to its end never comes to it, and is stopped.
+      let times = 0;
+      const longer = () => {
+        if ((times += 1) > 100) throw new Error("it is read without end");
+        appendFileSync(file, "and more\n".repeat(20_000));
+      };
+      fs.fstatSync = (...given) => { const stat = fstatSync(...given); longer(); return stat; };
+      fs.readSync = (...given) => { const size = readNow(...given); longer(); return size; };
+      fsp.open = async (...given) => {
+        const handle = await open(...given), { stat, read: readOn } = handle;
+        handle.stat = async (...rest) => { const seen = await stat.apply(handle, rest); longer(); return seen; };
+        handle.read = async (...rest) => { const some = await readOn.apply(handle, rest); longer(); return some; };
+        return handle;
+      };
+      syncBuiltinESMExports();
+      const bytes = String(await read(file, { maxBytes: 10 }));
+      assert.ok(times > 0);
+      // A copy is the system's own, and is of the file as it is then.
+      if (shape === "by a copy") assert.ok(bytes.startsWith(was) && bytes.length <= was.length + 180_000);
+      else assert.equal(bytes, was);
+    });
+  }
 }
 
 test("a copy is of the file that was looked at, whatever has its name by then", { skip: process.platform !== "linux" }, (t) => {

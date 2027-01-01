@@ -583,6 +583,19 @@ describe("a declaration that cannot be read lets go of no review", () => {
     await refused(u, level, "pipelines/another.yaml");
   });
 
+  it("one that cannot be opened beside the unit's own, in one folder, may be of its id too: which of the two is read is not known", async () => {
+    const level: Level = { ref: SHOT, guided: "film-shot-auto", auto: "film-shot-auto", before: [["plan", "shot-plan.md"]], stage: "media", file: "shot-takes.json", next: "cut" };
+    const own = join("scenes", "010-one", "pipelines");
+    const text = (await readFile(join(BUILTIN, "film-shot.yaml"), "utf-8")).replace("id: film-shot", "id: film-shot-auto");
+    const u = await unit(level, { manifests: { [join(own, "film-shot-auto.yaml")]: text } });
+    expect(await u.report("media")).toMatchObject({ state: "awaiting_review" });
+    const other = join(u.root, "a-film", own, "another.yaml");
+    await mkdir(other);
+    await refused(u, level, `a-film/${own}/another.yaml`);
+    await rm(other, { recursive: true });
+    expect(await u.report("media")).toMatchObject({ state: "awaiting_review" });
+  });
+
   it.each<[string, (folder: string) => Promise<unknown>]>([
     ["is a file", (folder) => writeFile(folder, "not a folder")],
     ["is a link to nothing", (folder) => symlink("gone", folder)],

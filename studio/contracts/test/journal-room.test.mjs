@@ -80,6 +80,17 @@ test("a journal at its end takes the lines that close a reservation, and no othe
   assert.deepEqual([committedMicros, open.length], [310_000, 0]);
 });
 
+test("nothing is put aside where its settling, and that of each still open, may not fit", async (t) => {
+  const root = library(t), [at, episode] = UNITS["an episode"], dir = path.join(root, at);
+  const open = [];
+  for (let i = 0; i < 128; i += 1) open.push((await reserve(dir, episode, 10)).reserveId);
+  fill(dir, episode, MOST - JOURNAL_ROOM - 5_000);
+  const refused = await reserve(dir, episode, 10);
+  assert.deepEqual([refused.code, /is full/.test(refused.reason)], ["BUDGET_UNRECORDED", true]);
+  assert.deepEqual(await releaseSpend(dir, { episode, reserveId: open[0], reason: "stopped" }), { ok: true });
+  assert.equal((await reserve(dir, episode, 10)).ok, true);
+});
+
 for (const [unit, [at, episode]] of Object.entries(UNITS)) {
   for (const kept of ["a file", "a link to one"]) {
     test(`the journal of ${unit}, ${kept}, stays where it is whoever asks and however long it is, with what was spent in it`, async (t) => {
