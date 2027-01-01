@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { resolveToken } from "../src/auth/index.js";
 import { loadConfig } from "../src/config/index.js";
 import { createGateway } from "../src/server.js";
+import { reserveSpend, settleSpend } from "@studio/contracts/src/budget.mjs";
 
 const ends: (() => unknown)[] = [];
 afterEach(async () => { for (const end of ends.splice(0).reverse()) await end(); });
@@ -18,7 +19,7 @@ const UNIT = "/api/channels/tide/series/shore/episodes/one", AT = "tide/scenes/s
 const MiB = 2 ** 20;
 
 /** A film's shot whose plan waits for a person, its gateway, and its journal. */
-async function waiting() {
+async function waiting(more: string[] = []) {
   const box = realpathSync(mkdtempSync(join(tmpdir(), "gw-decides-")));
   ends.push(() => rmSync(box, { recursive: true, force: true }));
   const at = (...parts: string[]) => join(box, "library", ...parts);
@@ -36,7 +37,8 @@ async function waiting() {
   const ask = async (who: Who, method: "GET" | "POST", url: string, payload?: object) => (await app.inject({ method, url: `${UNIT}/${url}`, headers: { authorization: `Bearer ${keys[who]}` }, ...(payload ? { payload } : {}) })).json();
   const leaseId = (await ask("agent", "POST", "stages/plan/claim", {})).outcome.leaseId as string;
   put(`${AT}/artifacts/shot-plan.md`, "# Plan\n");
-  expect((await ask("agent", "POST", "stages/plan/complete", { leaseId, outputs: ["artifacts/shot-plan.md"] })).outcome.status).toBe("awaiting_review");
+  for (const file of more) put(`${AT}/${file}`, "x");
+  expect((await ask("agent", "POST", "stages/plan/complete", { leaseId, outputs: ["artifacts/shot-plan.md", ...more] })).outcome.status).toBe("awaiting_review");
   const plan = async () => ((await ask("person", "GET", "status")).data.stages as { stageId: string; state: string; stateReason?: string; reviewOf: string }[]).find(({ stageId }) => stageId === "plan")!;
   const journal = at(AT, "journal/events.jsonl");
   const grow = (bytes: number) => {
@@ -44,7 +46,7 @@ async function waiting() {
     const empty = line(0).length;
     for (let left = bytes - statSync(journal).size; left > empty; left = bytes - statSync(journal).size) appendFileSync(journal, line(Math.min(1_000_000, left - empty)));
   };
-  return { ask, plan, grow, journal };
+  return { ask, plan, grow, journal, root: at(), dir: at(AT) };
 }
 
 it.each([["approve", "approved", "completed"], ["reject", "rejected", "awaiting_review"]] as const)("a person's %s is recorded with the journal full, and the agent adds nothing to it", async (how, status, state) => {
@@ -89,4 +91,42 @@ it("a decision that not even what is kept would hold is refused, and says the jo
   const was = statSync(journal).size;
   for (const how of ["approve", "reject"]) expect((await ask("person", "POST", `stages/plan/${how}`, { note: "said", reviewOf })).outcome).toMatchObject({ status: "blocked", reason: expect.stringMatching(/its journal is full/) });
   expect(statSync(journal).size).toBe(was);
+}, 20_000);
+
+it.each([64, 3])("what was put aside is closed, %i reservations, after a person decided until the journal took no more", async (count) => {
+  const folder = `artifacts/${"d".repeat(120)}`;
+  const { ask, plan, grow, journal, root, dir } = await waiting(Array.from({ length: 1_500 }, (_, i) => `${folder}/${i}.txt`));
+  const episode = { channel: "tide", series: "shore", episode: "one" };
+  const open: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const reserved = await reserveSpend(dir, { root, episode, capability: "image", provider: "one", estimate: { currency: "USD", micros: 10 } });
+    if (reserved.ok) open.push(reserved.reserveId);
+  }
+  expect(open).toHaveLength(count);
+  const { reviewOf } = await plan();
+  grow(61 * MiB);
+  let landed = 0, last;
+  for (let i = 0; i < 20; i += 1) {
+    last = await ask("person", "POST", `stages/plan/${i % 2 === 0 ? "reject" : "approve"}`, { note: `said ${i}`, reviewOf });
+    if (last.outcome.status === "blocked") break;
+    landed += 1;
+  }
+  expect(landed).toBeGreaterThan(0);
+  expect(last.outcome).toMatchObject({ status: "blocked", reason: expect.stringMatching(/its journal is full/) });
+  expect(last.outcome, JSON.stringify(last)).toBeDefined();
+  for (const reserveId of open) expect(await settleSpend(dir, { root, episode, reserveId, cost: { currency: "USD", micros: 10 }, basis: "provider", detail: { said: "x".repeat(15_000) } })).toEqual({ ok: true });
+  expect(statSync(journal).size).toBeLessThanOrEqual(64 * MiB);
+}, 20_000);
+
+it("a decision said again, as it stands, adds no line and is answered as the first was; another is a decision of its own", async () => {
+  const { ask, plan, journal } = await waiting();
+  const { reviewOf } = await plan();
+  const say = async (how: string, note: string) => { const before = statSync(journal).size; const { outcome } = await ask("person", "POST", `stages/plan/${how}`, { note, reviewOf }); return [outcome.status, outcome.outputs, statSync(journal).size > before]; };
+  for (const [how, status] of [["reject", "rejected"], ["approve", "approved"]] as const) {
+    expect(await say(how, "said")).toEqual([status, ["artifacts/shot-plan.md"], true]);
+    for (let i = 0; i < 2; i += 1) expect(await say(how, "said")).toEqual([status, ["artifacts/shot-plan.md"], false]);
+    expect(await say(how, "said otherwise")).toEqual([status, ["artifacts/shot-plan.md"], true]);
+  }
+  // One that no longer stands is said anew.
+  expect(await say("reject", "said")).toEqual(["rejected", ["artifacts/shot-plan.md"], true]);
 }, 20_000);

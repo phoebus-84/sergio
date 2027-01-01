@@ -95,6 +95,8 @@ export declare function journalFull(dir: string): Promise<string | null>;
 export declare function appendJournalEvent(
   episodeDir: string,
   input: JournalEventInput,
+  /** Whether a journal near its end takes the line. */
+  options?: { takes?: (file: string, size: number, line: string, event: JournalEvent) => boolean },
 ): Promise<JournalEvent | null>;
 
 export declare function parseJournal(

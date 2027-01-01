@@ -21,9 +21,10 @@ import { parseJournal, JOURNAL_RELATIVE_PATH, MOST_LINE, appendJournalEvent, jou
 import type { JournalEvent } from "@studio/contracts/src/journal.mjs";
 import { deriveExecutionState, leaseState } from "@studio/contracts/src/execution-state.mjs";
 import type { StageAttempt, StageInstance } from "@studio/contracts/src/execution-state.mjs";
+import { appendDecision } from "@studio/contracts/src/budget.mjs";
 import { buildGateReview, deriveGateState, governingReview, hashArtifacts, reviewOfTake, REVIEW_EVENT_FOR, REVIEW_OF_PATTERN } from "@studio/contracts/src/gate-review.mjs";
 import { peopleOf, type People } from "@studio/contracts/src/people.mjs";
-import { signReceipt, planHashOf } from "@studio/contracts/src/receipt.mjs";
+import { canonicalJson, signReceipt, planHashOf } from "@studio/contracts/src/receipt.mjs";
 import { UNDECIDED, deriveTakes, buildTakeSelection } from "@studio/contracts/src/takes.mjs";
 import { realPlaceWithin } from "@studio/contracts/src/path-guard.mjs";
 import type { ArtifactHash, GateReview } from "@studio/contracts/src/gate-review.mjs";
@@ -62,6 +63,11 @@ import { readHeldText } from "@studio/contracts/src/held-files.mjs";
 import { whyNotRead } from "@studio/contracts/src/regular-file.mjs";
 
 /** A pipeline as resolved, with what of its folders is there and could not be read as a manifest. */
+/** What a decision says, as one text: all but when it was signed. Null for one that names nothing it was shown. */
+const saidOf = (decision: object): string | null => {
+  const { at: _at, signature: _signature, ...said } = decision as Record<string, unknown>;
+  return typeof said.reviewOf === "string" ? canonicalJson(said) : null;
+};
 type Resolved = ResolvedPipeline & { unread: readonly string[] };
 
 /** Why a stage may not run: the sentence, and its code (#218). */
@@ -2318,7 +2324,8 @@ export class ExecutionService {
     const lock = this.lock(episodeDir);
     const lease = await lock.acquire(`stage:${stageId}`, REVIEW_LOCK_TTL_MS);
     if (!lease.ok) return blocked(`"${stageId}" is held by a run; try again when it finishes`, "stage-held");
-    let written;
+    let written: JournalEvent | null;
+    let again = false;
     let signed: ArtifactHash[] = [];
     let instance: Pick<StageInstance, "attempts" | "outputArtifacts">;
     try {
@@ -2413,9 +2420,12 @@ export class ExecutionService {
       }
       if (decision !== "requested" && origin === "human") record = signReceipt(record, this.options.operatorKey!);
 
-      written = await appendJournalEvent(episodeDir, {
-        type: REVIEW_EVENT_FOR[decision], actor: "runtime", episode: ref, data: { ...record },
-      });
+      // The same said again, as it stands: it is recorded already, and one line says it.
+      const stands = decision !== "requested" && origin === "human" ? governingReview(fresh.events, stageId, { people: this.people(ref), episode: episodeSlug(ref) }).event : null;
+      again = stands !== null && this.people(ref).standingOf(stands.data).permits === true && saidOf(record) !== null && saidOf(stands.data as object) === saidOf(record);
+      const line = { type: REVIEW_EVENT_FOR[decision], actor: "runtime" as const, episode: ref, data: { ...record } };
+      if (again) written = stands as JournalEvent;
+      else written = decision !== "requested" && origin === "human" ? await appendDecision(episodeDir, line, { root: this.options.libraryRoot }) : await appendJournalEvent(episodeDir, line);
     } finally {
       await lock.release(lease.value);
     }
@@ -2437,7 +2447,7 @@ export class ExecutionService {
     // A request (`decision === "requested"`) is never signed and never
     // changes what a dependent accepted, so it triggers nothing here.
     // Nor on a stage of files: what its change makes stale is read from them.
-    if (decision !== "requested" && !ownFiles && !bySpec && resolved.ok) {
+    if (!again && decision !== "requested" && !ownFiles && !bySpec && resolved.ok) {
       await this.markStale(episodeDir, ref, resolved.value, stageId);
     }
 

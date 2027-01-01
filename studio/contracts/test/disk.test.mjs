@@ -44,6 +44,7 @@ const APART = {
   "sheet-reviews.mjs": ["of journal.mjs, which only its appendJournalEvent is used of: by regular-file.mjs", ""],
   "regular-file.mjs": ["of sheet-reviews.mjs and held-files.mjs, for who cannot wait; what it has for who can asks by the gate", "closeSync×4 copyFileSync fstatSync openSync readSync×2"],
   "held-files.mjs": ["of what reads a file of a level: by regular-file.mjs", ""],
+  "journal-open.mjs": ["of journal.mjs, of a journal near its end alone, which cannot wait between the count and the line", "closeSync fstatSync readSync"],
   "gate-review.mjs": ["of journal.mjs", "createReadStream stat"],
   "series-references.mjs": ["of journal.mjs", "existsSync×5 realpathSync×2 statSync"],
 };

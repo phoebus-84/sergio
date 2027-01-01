@@ -2,11 +2,12 @@
 // that one stays where it is, whoever asks and however long it is (ADR-0139).
 
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import fs, { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { readBudget, releaseSpend, reserveSpend, settleSpend } from "../src/budget.mjs";
+import { appendDecision, readBudget, releaseSpend, reserveSpend, settleSpend } from "../src/budget.mjs";
 import { deleteFile, moveFile, writeFiles } from "../src/file-history.mjs";
 import { mostOf } from "../src/held-files.mjs";
 import { carryOlder } from "../src/older-spend.mjs";
@@ -94,9 +95,9 @@ test("nothing is put aside where its settling, and that of each still open, may 
 
 test("what is kept at the end takes a person's signed yes or no, and no line that anybody else writes", async (t) => {
   const root = library(t), [at, episode] = UNITS["a shot"], dir = path.join(root, at);
-  const sign = (record) => signReceipt(record, "a-key-of-a-person-for-this-test");
+  const sign = (record) => signReceipt(record, KEY);
   const record = { stageId: "plan", decision: "approved", origin: "human", at: "2026-01-01T00:00:00.000Z", binding: { planHash: "a", outputs: [] } };
-  const put = (type, data) => appendJournalEvent(dir, { type, actor: "runtime", episode, data });
+  const put = (type, data) => appendDecision(dir, { type, actor: "runtime", episode, data }, { root });
   fill(dir, episode, MOST - 200_000);
   for (const [type, data] of [
     ["approval-granted", record], ["approval-granted", sign({ ...record, origin: "agent" })], ["approval-granted", { ...record, signature: "" }],
@@ -105,6 +106,7 @@ test("what is kept at the end takes a person's signed yes or no, and no line tha
     ["stage-released", { stageId: "plan", leaseId: "l", attemptNumber: 1 }], ["stage-completed", { stageId: "plan", leaseId: "l", attemptNumber: 1, outputs: [] }],
     ["tool-run", { tool: "t", origin: "human", outcome: "completed", correlationId: "c", params: {} }], ["take-selected", sign({ ...record, decision: "selected" })],
   ]) assert.equal(await put(type, data), null, `${type} ${JSON.stringify(data).slice(0, 80)}`);
+  assert.equal(await appendJournalEvent(dir, { type: "approval-granted", actor: "runtime", episode, data: sign(record) }), null, "but by its own road, which holds the ledger");
   const size = statSync(journal(dir)).size;
   assert.equal(size, MOST - 200_000);
   assert.ok(await put("approval-granted", sign(record)));
@@ -112,6 +114,66 @@ test("what is kept at the end takes a person's signed yes or no, and no line tha
   // Nor past what is read of one.
   fill(dir, episode, MOST - 200);
   assert.equal(await put("approval-granted", sign(record)), null);
+});
+
+const KEY = "a-key-of-a-person-for-this-test";
+/** A person's decision as long as the files it names make it. */
+const decision = (files) => signReceipt({ stageId: "plan", decision: "rejected", origin: "human", at: "2026-01-01T00:00:00.000Z", binding: { planHash: "a", outputs: Array.from({ length: files }, (_, i) => ({ path: `artifacts/${"n".repeat(200)}-${i}.png`, sha256: "a".repeat(64) })) }, note: "no" }, KEY);
+/** What a provider answered, as long as it may be. */
+const LONG_ANSWER = { providerRequestId: "r".repeat(100_000), detail: { said: Array.from({ length: 200 }, () => "x".repeat(9_000)) }, binding: { also: "y".repeat(100_000) } };
+
+for (const count of [3, 64, 200]) {
+  test(`what was put aside can always be closed: ${count} reservations, opened early, and everything else the journal takes`, { timeout: 60_000 }, async (t) => {
+    const root = library(t), [at, episode] = UNITS["an episode"], dir = path.join(root, at);
+    const open = [];
+    for (let i = 0; i < count; i += 1) open.push((await reserve(dir, episode, 10)).reserveId);
+    // The lines of any work, long ones and then short, until none is taken.
+    fill(dir, episode, 50 * 2 ** 20);
+    for (const files of [1_000, 10, 0]) {
+      for (;;) if (!(await appendJournalEvent(dir, { type: "stage-failed", actor: "runtime", episode, data: { stageId: "a", leaseId: "l", attemptNumber: 1, error: "x", files: Array.from({ length: files }, () => "y".repeat(900)) } }))) break;
+    }
+    const left = () => MOST - statSync(journal(dir)).size;
+    assert.ok(left() >= count * 32 * 1024, "by any work");
+    // And the decisions of a person, as long as the work makes them.
+    let decided = 0;
+    for (const files of [1_500, 0]) {
+      for (; decided < 10_000; decided += 1) if (!(await appendDecision(dir, { type: "approval-rejected", actor: "runtime", episode, data: decision(files) }, { root }))) break;
+    }
+    assert.ok(decided > 0);
+    assert.ok(left() >= count * 32 * 1024, "by what a person decides");
+    for (const [i, reserveId] of open.entries()) {
+      const before = statSync(journal(dir)).size;
+      assert.deepEqual(await settleSpend(dir, { episode, reserveId, cost: usd(10), basis: "provider", ...LONG_ANSWER }), { ok: true }, `${i} of ${count}`);
+      assert.ok(statSync(journal(dir)).size - before <= 32 * 1024, "a settling is no longer than what is counted for it");
+    }
+    const { open: still, committedMicros } = await readBudget(dir, { envelope });
+    assert.deepEqual([still.length, committedMicros], [0, count * 10]);
+  });
+}
+
+test("no more are open at a time than there is room to close", async (t) => {
+  const root = library(t), [at, episode] = UNITS["an episode"], dir = path.join(root, at);
+  const { reserveId } = await reserve(dir, episode, 10);
+  const line = readFileSync(journal(dir), "utf-8");
+  appendFileSync(journal(dir), Array.from({ length: 959 }, (_, i) => line.replaceAll(reserveId, `${reserveId.slice(0, -4)}${String(i).padStart(4, "0")}`)).join(""));
+  const refused = await reserve(dir, episode, 10);
+  assert.deepEqual([refused.code, /^960 reservations are open on this ledger/.test(refused.reason)], ["BUDGET_UNRECORDED", true]);
+  assert.deepEqual(await releaseSpend(dir, { episode, reserveId, reason: "stopped" }), { ok: true });
+  assert.equal((await reserve(dir, episode, 10)).ok, true);
+});
+
+test("far from the end of a journal a line asks nothing of it but its length", async (t) => {
+  const root = library(t), [at, episode] = UNITS["an episode"], dir = path.join(root, at);
+  fill(dir, episode, 20 * 2 ** 20);
+  const { openSync } = fs;
+  t.after(() => { fs.openSync = openSync; syncBuiltinESMExports(); });
+  let opened = 0;
+  fs.openSync = (...given) => { opened += 1; return openSync(...given); };
+  syncBuiltinESMExports();
+  const put = () => appendJournalEvent(dir, { type: "stage-failed", actor: "runtime", episode, data: { stageId: "a", leaseId: "l", attemptNumber: 1, error: "x" } });
+  assert.ok(await put());
+  assert.ok(await appendDecision(dir, { type: "approval-rejected", actor: "runtime", episode, data: decision(0) }, { root }));
+  assert.equal(opened, 0);
 });
 
 for (const [unit, [at, episode]] of Object.entries(UNITS)) {

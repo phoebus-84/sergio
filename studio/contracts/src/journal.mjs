@@ -21,6 +21,7 @@ import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { appendFile, mkdir, stat } from "./disk.mjs";
 import { mostOf } from "./held-files.mjs";
+import { openIn } from "./journal-open.mjs";
 
 /** Crockford base32 — the schema's id pattern is exactly this alphabet. */
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -271,12 +272,22 @@ export const MOST_TEXT = 8 * 1024;
 const MOST_IN_LINE = 16 * 1024;
 /** The longest line. */
 export const MOST_LINE = 1024 * 1024;
-/** What is kept free at the end of a journal: for the lines that close a reservation, and for a person's decisions. No other may take it. */
+/**
+ * What is kept at the end of a journal. What was put aside can always be
+ * closed: at every moment there is room for a line as long as `MOST_CLOSING`
+ * for each reservation still open, which only the line that closes one takes.
+ * Beside that, `ROOM_TO_DECIDE` is for a person's decisions, and
+ * `JOURNAL_ROOM` is the least that is left by any other work.
+ */
 export const JOURNAL_ROOM = 4 * 1024 * 1024;
-/** How much of it is counted for a person's decisions before anything is reserved: a decision weighs one or two KiB. */
 export const ROOM_TO_DECIDE = 2 * 1024 * 1024;
-/** The lines that say what became of money put aside. */
-const CLOSES = new Set(["spend-settled", "spend-released", "spend-carried"]);
+export const MOST_CLOSING = 32 * 1024;
+/** The most reservations that are open in one journal at a time. */
+export const MOST_OPEN = 960;
+/** Up to this length no line comes near what is kept, whatever is open: none is counted. */
+const UNCOUNTED = mostOf("journal") - ROOM_TO_DECIDE - MOST_OPEN * MOST_CLOSING - MOST_LINE;
+/** The lines that close a reservation. */
+const CLOSES = new Set(["spend-settled", "spend-released"]);
 /** Whether an event is a person's yes or no: theirs by its origin, and signed. What the agent decides, and a request, is neither. */
 const isPersonsDecision = ({ type, data }) => ((type === "approval-granted" && data?.decision === "approved") || (type === "approval-rejected" && data?.decision === "rejected"))
   && data.origin === "human" && typeof data.signature === "string" && data.signature !== "";
@@ -304,17 +315,24 @@ export function journalLine(event) {
   return line;
 }
 
-/** Whether a journal of `size` bytes takes no more lines but those that close a reservation, and a person's decisions. `of`, that it is to hold a line of so many bytes. */
-export const isJournalFull = (size, of = 0) => size + of > mostOf("journal") - JOURNAL_ROOM;
-/** Whether a journal of `size` bytes takes `line`, which is `event`'s. */
-export const takesLine = (size, line, event) => (CLOSES.has(event.type) || isPersonsDecision(event) ? size + Buffer.byteLength(line) <= mostOf("journal") : !isJournalFull(size, Buffer.byteLength(line)));
+/** How long the journal at `file`, of `size` bytes, may be after a line of any work: what is kept is counted only near the end. */
+const mostWorked = (file, size) => mostOf("journal") - (size <= UNCOUNTED ? JOURNAL_ROOM : Math.max(JOURNAL_ROOM, ROOM_TO_DECIDE + openIn(file) * MOST_CLOSING));
+/** The same after a person's decision, which leaves what is counted for the reservations still open. */
+const mostDecided = (file, size) => mostOf("journal") - (size <= UNCOUNTED ? JOURNAL_ROOM : openIn(file) * MOST_CLOSING);
+/** Whether the journal at `file`, of `size` bytes, takes `line`, which is `event`'s. */
+export const takesLine = (file, size, line, event) => size + Buffer.byteLength(line) <= (CLOSES.has(event.type) ? mostOf("journal") : mostWorked(file, size));
+/** Whether it takes the line of a person's decision: asked while the ledger is held (budget.mjs `appendDecision`), so that nothing is reserved meanwhile. */
+export const takesDecision = (file, size, line, event) => isPersonsDecision(event) && size + Buffer.byteLength(line) <= mostDecided(file, size);
+/** Whether a journal of `size` bytes is far enough from its end for any line, whoever adds it. */
+export const isFarFromFull = (size) => size <= UNCOUNTED;
 /** What is said of a journal that takes no more. */
 export const JOURNAL_FULL = `its journal is full: it is read up to ${mostOf("journal") / 2 ** 20} MiB, and what is left is kept for what was already paid and for what a person decides. The engine cannot set it aside yet`;
 
 /** Why the journal of the unit at `dir` takes no more lines, or null. */
 export async function journalFull(dir) {
-  const size = await stat(path.join(dir, JOURNAL_RELATIVE_PATH)).then((there) => (there.isFile() ? there.size : 0), () => 0);
-  return isJournalFull(size) ? JOURNAL_FULL : null;
+  const file = path.join(dir, JOURNAL_RELATIVE_PATH);
+  const size = await stat(file).then((there) => (there.isFile() ? there.size : 0), () => 0);
+  return size > mostWorked(file, size) ? JOURNAL_FULL : null;
 }
 
 /**
@@ -335,9 +353,10 @@ export async function journalFull(dir) {
  * A failed WRITE returns null. This is the promise that has always been here
  * and still holds: a stage that ran must not be reported as failed because its
  * bookkeeping could not be written. The return value says whether the record
- * landed, and every execution caller checks it.
+ * landed, and every execution caller checks it. So it is null for a line that a
+ * journal near its end does not take; `takes` says which, `takesLine` by default.
  */
-export async function appendJournalEvent(episodeDir, input) {
+export async function appendJournalEvent(episodeDir, input, { takes = takesLine } = {}) {
   // Not wrapped: see above. A malformed event is the caller's bug to fix.
   const event = buildJournalEvent(input);
   try {
@@ -345,7 +364,7 @@ export async function appendJournalEvent(episodeDir, input) {
     await mkdir(path.dirname(target), { recursive: true });
     const line = journalLine(event);
     const size = await stat(target).then((there) => there.size, () => 0);
-    if (!takesLine(size, line, event)) return null;
+    if (!takes(target, size, line, event)) return null;
     await appendFile(target, line, "utf-8");
     return event;
   } catch {

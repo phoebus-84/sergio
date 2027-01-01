@@ -28,7 +28,7 @@ import { mkdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { JOURNAL_LONGEST, readHeldText } from "./held-files.mjs";
 import { readLock, reclaimLock, releaseLock, takeLock } from "./lock-file.mjs";
-import { JOURNAL_FULL, ROOM_TO_DECIDE, appendJournalEvent, isJournalFull, parseJournal, JOURNAL_RELATIVE_PATH, textTooLong, ulid } from "./journal.mjs";
+import { JOURNAL_FULL, MOST_CLOSING, MOST_OPEN, ROOM_TO_DECIDE, appendJournalEvent, buildJournalEvent, isFarFromFull, journalFull, journalLine, parseJournal, takesDecision, JOURNAL_RELATIVE_PATH, textTooLong, ulid } from "./journal.mjs";
 import { budgetSaid, declaresNothing, readSettingsSync } from "./budget-said.mjs";
 import { CURRENCY, MANIFEST, carryOlder, isMoney, legacyNow, olderIn } from "./older-spend.mjs";
 import { channelPath, seriesPath, episodePath, projectKind, SELF } from "./layout.mjs";
@@ -491,9 +491,6 @@ async function underBudgetLock(episodeDir, root, now, fn) {
 
 const refuse = (code, reason, details) => ({ ok: false, code, reason, ...(details ? { details } : {}) });
 
-/** The most that the line closing a reservation weighs, said of what has to fit at the end of a journal. */
-const MOST_CLOSING = 32 * 1024;
-
 /** Another writer held the ledger for as long as this one waited. */
 class LedgerBusy extends Error {}
 
@@ -581,11 +578,8 @@ export async function reserveSpend(episodeDir, input) {
           `${formatMoney(budget.reservedMicros, cur)} reserved by calls still open. ` +
           "Raise budget.limitMicros in settings.yaml to continue");
       }
-      // Its settling has to fit as well, and that of each still open, beside what is kept for a person's decisions: nothing is paid that could not be recorded.
-      const size = await stat(path.join(episodeDir, JOURNAL_RELATIVE_PATH)).then((there) => there.size, () => 0);
-      if (isJournalFull(size) || size + ROOM_TO_DECIDE + (budget.open.length + 1) * MOST_CLOSING > JOURNAL_LONGEST) return refuse("BUDGET_UNRECORDED", `The reservation could not be written: ${JOURNAL_FULL}. The call was not made`);
       const reserveId = newReserveId(now());
-      const written = await appendJournalEvent(episodeDir, {
+      const event = {
         type: "spend-reserved", actor, episode, correlationId,
         data: {
           reserveId, capability, provider,
@@ -596,7 +590,13 @@ export async function reserveSpend(episodeDir, input) {
           ...(isAsked && !legacy ? { older: "none" } : {}),
           ...(isDetail(detail) ? { detail } : {}),
         },
-      });
+      };
+      if (budget.open.length >= MOST_OPEN) return refuse("BUDGET_UNRECORDED", `${budget.open.length} reservations are open on this ledger, as many as may be at a time: settle or release some of them first. The call was not made`);
+      // Its settling has to fit as well, and that of each still open, beside what is kept for a person's decisions: nothing is paid that could not be recorded.
+      const size = await stat(path.join(episodeDir, JOURNAL_RELATIVE_PATH)).then((there) => there.size, () => 0);
+      const after = size + Buffer.byteLength(journalLine(buildJournalEvent(event)));
+      if ((await journalFull(episodeDir)) || after + ROOM_TO_DECIDE + (budget.open.length + 1) * MOST_CLOSING > JOURNAL_LONGEST) return refuse("BUDGET_UNRECORDED", `The reservation could not be written: ${JOURNAL_FULL}. The call was not made`);
+      const written = await appendJournalEvent(episodeDir, event);
       if (!written) return refuse("BUDGET_UNRECORDED", "The reservation could not be written to the journal, so the call was not made");
       return { ok: true, reserveId };
     });
@@ -628,6 +628,23 @@ async function close(episodeDir, type, input, data) {
     });
   } catch (e) {
     return refusalOf(e, "Nothing was recorded");
+  }
+}
+
+/**
+ * Add a person's decision to the journal of the unit at `episodeDir`, as
+ * `appendJournalEvent` does: null when it did not land. Near the end of the
+ * journal it takes what is left beside the room that is counted for each
+ * reservation still open, and is added while nobody reserves.
+ */
+export async function appendDecision(episodeDir, event, { root, now = () => Date.now() } = {}) {
+  const size = await stat(path.join(episodeDir, JOURNAL_RELATIVE_PATH)).then((there) => there.size, () => 0);
+  if (isFarFromFull(size)) return appendJournalEvent(episodeDir, event);
+  try {
+    return await underBudgetLock(episodeDir, root, now, () => appendJournalEvent(episodeDir, event, { takes: takesDecision }));
+  } catch (error) {
+    if (error instanceof LedgerBusy || error instanceof BudgetUnreadable) return null;
+    throw error;
   }
 }
 

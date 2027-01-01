@@ -76,7 +76,7 @@ export async function appendLevelEvent(root, ref, { type, actor, data, correlati
     const { constants } = fs;
     const flag = constants.O_APPEND | constants.O_CREAT | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
     const line = journalLine(event);
-    if (!takesLine(await fs.stat(file).then(({ size }) => size, () => 0), line, event)) return null;
+    if (!takesLine(file, await fs.stat(file).then(({ size }) => size, () => 0), line, event)) return null;
     await fs.appendFile(file, line, { encoding: "utf-8", flag });
     return event;
   } catch {
