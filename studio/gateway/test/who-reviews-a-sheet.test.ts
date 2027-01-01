@@ -134,7 +134,7 @@ describe("what the agent's credential does", () => {
     const t = await harbour();
     ok(await set(t, QUIET, AUTO));
     expect(t.policy("series/020-cove/episodes/010-noon")).toBe("auto");
-    ok(await t.ask("agent", "DELETE", `${SERIES}/files?path=episodes&recursive=true`));
+    ok(await t.ask("operator", "DELETE", `${SERIES}/files?path=episodes&recursive=true`));
     ok(await set(t, CHANNEL, AUTO));
   });
 
@@ -170,7 +170,8 @@ describe("a series under way that is set aside", () => {
     const t = await harbour({ "series/010-pier/settings.yaml": REVIEW });
     const move = (by: By, from: string, to: string) => t.ask(by, "POST", `${CHANNEL}/move`, { from, to });
     const set = (content: string) => t.ask("agent", "PUT", `${CHANNEL}/files`, { path: "kept/settings.yaml", content });
-    expect((await move("agent", "series/010-pier", "kept")).statusCode).toBe(200);
+    expect((await move("agent", "series/010-pier", "kept")).statusCode).toBe(403);
+    expect((await move("operator", "series/010-pier", "kept")).statusCode).toBe(200);
     for (const text of [AUTO, "# none\n"]) expect((await set(text)).statusCode, text).toBe(403);
     expect((await t.ask("operator", "PUT", `${CHANNEL}/files`, { path: "kept/settings.yaml", content: AUTO })).statusCode).toBe(200);
     // Asking more is the agent's there too.
@@ -181,7 +182,7 @@ describe("a series under way that is set aside", () => {
 
   it("and under a name that is listed nowhere it is held as before", async () => {
     const t = await harbour({ "settings.yaml": REVIEW });
-    expect((await t.ask("agent", "POST", `${CHANNEL}/move`, { from: "series/010-pier", to: "series/_010-pier" })).statusCode).toBe(200);
+    for (const [by, code] of [["agent", 403], ["operator", 200]] as const) expect((await t.ask(by, "POST", `${CHANNEL}/move`, { from: "series/010-pier", to: "series/_010-pier" })).statusCode).toBe(code);
     expect((await t.ask("agent", "PUT", `${CHANNEL}/files`, { path: "series/_010-pier/settings.yaml", content: AUTO })).statusCode).toBe(403);
   });
 });

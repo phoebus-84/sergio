@@ -255,7 +255,8 @@ describe("a move or a delete that would change what holds a unit to a budget", (
     rmSync(at(`${unitDir("three")}`), { recursive: true, force: true });
     mkdirSync(at(`${unitDir("three")}/journal/events.jsonl`), { recursive: true });
     put(`${unitDir("three")}/episode.json`, "{}");
-    await refusedWhole(() => act("agent", "three"));
+    // That it cannot be told whether work is under way there is said first (ADR-0141).
+    await refusedWhole(() => act("agent", "three"), "whose journal cannot be read");
     put(`${unitDir("four")}/episode.json`, "{}");
     const { ledgerDir } = await resolveBudgetEnvelope(root, { channel: "harbour", series: "boats", episode: "four" }, parseYaml);
     expect(await reserveSpend(ledgerDir, { episode: { channel: "harbour", series: "boats", episode: "four" }, capability: "image.generate", provider: "fal", estimate: usd(0), priced: false, unpricedBecause: "no price is known", envelope: null })).toMatchObject({ ok: true });

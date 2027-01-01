@@ -12,7 +12,8 @@
 // link, changes nothing of it, and it is not freer when the agent brings it back.
 // Nor is the mode that is read at an address another after a request of the
 // agent's, whether or not something is there: a series with a mode of its own is
-// a person's to move.
+// a person's to move. And a unit under way that asks a person is where it was after
+// each request of the agent's (ADR-0141): nothing that asks less comes in its place.
 // ---------------------------------------------------------------------------
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -128,6 +129,17 @@ async function run(seed: number, project: keyof typeof FILES, steps = 70): Promi
     return null;
   };
   await look(true);
+  /** Where each unit under way is that asks a person: no request of the agent's has it elsewhere, or gone (ADR-0141). */
+  const standing = async (): Promise<string[]> => {
+    const found: string[] = [];
+    for (const series of names(outer)) for (const episode of names(`${outer}/${series}/${within}`)) {
+      const unit = at(`${outer}/${series}/${within}/${episode}`);
+      if (!existsSync(join(unit, "id.txt")) || !isUnderWay(unit)) continue;
+      const { pipeline: runs, sheet } = await inForce(series, episode);
+      if (runs !== "less" || sheet === "review") found.push(`${readFileSync(join(unit, "id.txt"), "utf-8")} at ${series}/${episode}`);
+    }
+    return found;
+  };
 
   // A few places in each library, so that what goes away comes back: two units or levels, where they may be kept, and one more.
   const ALL = [`${outer}/a`, `${outer}/b`, `${outer}/c`, `${outer}/a/${within}/one`, `${outer}/a/${within}/two`, `${outer}/b/${within}/one`, `${outer}/a/${within}`];
@@ -176,14 +188,17 @@ async function run(seed: number, project: keyof typeof FILES, steps = 70): Promi
       () => { const gone = among(written, true); return [`delete ${gone}`, () => ask("DELETE", `files?path=${gone}`)]; },
       () => { const [from, to] = [among(written, true), any([file(), "notes/old.yaml"])]; return [`move ${from} ${to}`, () => ask("POST", "move", { from, to })]; },
       ...[1, 2, 3].map(() => () => { const from = among(FOLDERS, true); const to = among([...FOLDERS.filter((each) => !`${each}/`.startsWith(`${from}/`)), "elsewhere"], false); return [`move ${from} ${to}`, () => ask("POST", "move", { from, to })] as [string, () => ReturnType<typeof ask>]; }),
+      () => { const gone = among(FOLDERS, true); return [`delete ${gone}`, () => ask("DELETE", `files?path=${gone}&recursive=true`)]; },
       () => [`restore ${path}`, async () => {
         const { revisions = [] } = (await ask("GET", `revisions?path=${path}`)).json() as { revisions?: { id: string }[] };
         return ask("POST", "revisions/restore", { path, id: revisions.length > 0 ? any(revisions).id : "none" });
       }],
     ])();
+    const stood = await standing();
     const res = await go();
     if (res.statusCode < 300) done.push(`${by}: ${what}`);
     if (by === "agent") expect(modesAt(), `seed ${seed}, ${project}, the mode read at ${outer}/a, b and c:\n${done.join("\n")}`).toBe(modes);
+    if (by === "agent") expect(await standing(), `seed ${seed}, ${project}, who stays where it is:\n${done.join("\n")}`).toEqual(expect.arrayContaining(stood));
     modes = modesAt();
     const wrong = await look(by === "operator");
     expect(wrong, `seed ${seed}, ${project}:\n${done.join("\n")}`).toBeNull();
@@ -194,8 +209,8 @@ async function run(seed: number, project: keyof typeof FILES, steps = 70): Promi
 }
 
 describe.each(["harbour", "tide"] as const)("in %s", (project) => {
-  // With a rule taken out, one of these fails: 4 that of a unit kept near, 7 the budget's, 8 that of what is kept, 13 and 40 who decides, 49 that of a move.
-  it.each([4, 7, 8, 13, 40, 49])("the agent frees nothing: seed %i", async (seed) => {
+  // With a rule taken out, one of these fails: 3 that of a unit under way, 17 that of a unit kept near, 19 that of a move, 110 who decides, 152 the budget's, 177 that of what is kept.
+  it.each([3, 17, 19, 110, 152, 177])("the agent frees nothing: seed %i", async (seed) => {
     const made = await run(seed, project);
     expect(made).toBeGreaterThan(3);
   });

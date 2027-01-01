@@ -338,6 +338,12 @@ Create parents in order: channel, series, then episode. Creation is intentionall
 non-destructive: revise existing metadata with reviewed file edits rather than
 using the create tools as overwrite operations.
 
+An episode, a scene or a shot where work is under way and the person is asked, or reads
+its layout sheet, stays where it is: you do not move, rename or delete it, nor a folder
+that holds it, nor its own record (`episode.yaml`, `shot.yaml`). Do not make another
+beside it to go on without what it waits for. Say what you would rename, regroup or
+clear away, and why: the person does it ("What Sergio does not move" in `docs/running.md`).
+
 The list above is not the whole set. Every tool the studio registers is listed, with
 what it does, in `docs/running.md` ("Tools the agent can call"); the tool's own
 description is the authority on its parameters.
