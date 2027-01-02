@@ -26,7 +26,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative } from "node:path";
 import { FORMS_DIR, type CharacterForm, type FormLicence, type FormMaker } from "@studio/contracts/src/character.mjs";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
@@ -207,6 +207,7 @@ async function releaseFace(
     // Read once: what is copied is what the record names.
     const bytes = needHeldSync("media", file, relative(libraryRoot, file));
     writeFileSync(join(work, to), bytes);
+    chmodSync(join(work, to), statSync(file).mode);
     files.push({ file: to, from: relative(libraryRoot, file), sha256: sha256(bytes) });
   };
   try {
@@ -433,6 +434,7 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
         mkdirSync(dirname(join(work, to)), { recursive: true });
         const bytes = needHeldSync("media", from, shown(from));
         writeFileSync(join(work, to), content ?? bytes);
+        if (!content) chmodSync(join(work, to), statSync(from).mode);
         files.push({ file: to, from: shown(from), sha256: sha256(bytes) });
       };
       try {

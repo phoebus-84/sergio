@@ -8,7 +8,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
@@ -163,6 +163,12 @@ describe("pva_release_model", () => {
     // It can be cast as it is: the role pins the release.
     await castRole(root, { channel: REF.channel, series: REF.series }, { role: "host", character: "guide" });
     expect(resolveCast(root, { channel: REF.channel, series: REF.series }, { verify: true })[0]).toMatchObject({ state: "ready", reason: 'The Guide as "rig" v1' });
+  });
+
+  it("leaves what it copies to whoever might use it where it was", async () => {
+    chmodSync(join(models, "..", "images", "boy.png"), 0o640);
+    await release();
+    expect(statSync(join(character(), "forms", "rig", "v1", "reference", "picture.png")).mode & 0o777).toBe(0o640);
   });
 
   it("is one step of the character's level, undone whole", async () => {
@@ -451,11 +457,13 @@ describe("pva_release_model", () => {
     pose(RIG, ["walking"]);
     await release();
     const first = join(character(), "forms", "rig", "v1");
+    chmodSync(join(first, "rig.glb"), 0o640);
     const result = await tool.execute("call", { ...REF, character: "guide", face: faceOf(readFileSync(join(first, "rig.glb"))) });
     const second = join(character(), "forms", "rig", "v2");
     expect(listed(second)).toEqual([...listed(first).filter((file) => file !== "form.json"), "face/base.png", "face/face.json", "face/landmark.png", "face/masks.png", "form.json", "sheets/face.json", "sheets/face.png"].sort());
     expect(readReleasedForm(second)!.clips.map((clip) => clip.name)).toEqual(["walking"]);
     expect(readFileSync(join(second, "rig.glb"))).toEqual(readFileSync(join(first, "rig.glb")));
+    expect(statSync(join(second, "rig.glb")).mode & 0o777).toBe(0o640);
     expect(result.content[0]!.text).toContain('"rig" v2 released from v1 with a face');
     const manifest = readCharacter(root, [REF.channel], "guide").manifest!;
     expect(manifest.forms![0]!.current).toBe("v2");
