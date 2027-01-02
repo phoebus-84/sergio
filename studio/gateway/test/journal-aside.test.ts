@@ -200,10 +200,10 @@ it.each((["an episode", "a shot"] as Unit[]).flatMap((what) => Object.keys(STAND
   const before = await answers();
   expect((await u.ask("person", "POST", "journal/aside", {})).status).toBe(200);
   const after = await answers();
-  // Nothing of a unit that no stage was begun in holds who decides there; once its journal is set aside it is work under way, and that is a person's to change.
+  // Nothing of a unit that no stage was begun in holds who decides there; once its journal is set aside it is work under way, and that is a person's to change, and the unit a person's to move or delete.
   const held = stands !== "with nothing but what was spent" ? [] : Object.keys(after).filter((one) => after[one] !== before[one]);
   for (const one of held) expect([before[one], after[one]], one).toEqual([expect.stringMatching(/^\[200/), expect.stringMatching(/^\[403,.*(work is under way|already under way)/)]);
-  expect(held.length).toBe(stands === "with nothing but what was spent" ? 2 : 0);
+  expect(held.length).toBe(stands === "with nothing but what was spent" ? 4 : 0);
   expect({ ...after, ...Object.fromEntries(held.map((one) => [one, before[one]])) }).toEqual(before);
 });
 

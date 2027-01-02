@@ -10,12 +10,13 @@
 // ---------------------------------------------------------------------------
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFilm, createScene, createShot, editCut, journalCutChange, shotUnit, unitDir } from "@studio/film";
 import { validateJournalAnswer } from "@studio/contracts/src/journal-answers.mjs";
 import { validateUnitSpace } from "@studio/contracts/src/unit-space-answers.mjs";
+import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { validateFilmCut } from "@studio/contracts/src/film-cut.mjs";
 import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
 import { loadConfig } from "../src/config/index.js";
@@ -249,6 +250,32 @@ describe("a cut's history, through the gateway", () => {
     expect(byAgent.history.undo[0]).toMatchObject({ by: "assemble", askedBy: "agent" });
     answered(await ask("POST", token, `${scene}/undo`, { expectedRevision: byAgent.cut.revision }));
     expect(readFileSync(join(unitDir(root, ref), "journal", "events.jsonl"), "utf-8")).toContain('"undo"');
+  });
+
+  it.each([["a shot", "shot.yaml"], ["an episode", "episode.yaml"]])("takes back and does again what is in the cut alone: the agent's steps leave the own record of %s as it was, and its journal with every line it had", async (_what, record) => {
+    const EPISODE = { channel: "harbour", series: "010-pier", episode: "010-dawn" };
+    const ofEpisode = () => {
+      mkdirSync(episodePath(root, EPISODE.channel, EPISODE.series, EPISODE.episode), { recursive: true });
+      writeFileSync(join(episodePath(root, EPISODE.channel, EPISODE.series, EPISODE.episode), record), "title: Dawn\n");
+      return { ref: EPISODE, cut: "/api/channels/harbour/series/010-pier/episodes/010-dawn/cut" };
+    };
+    const { ref, cut } = record === "shot.yaml" ? shotOf("044-gale") : ofEpisode();
+    const dir = episodePath(root, ref.channel, ref.series, ref.episode);
+    const journal = () => readFileSync(join(dir, "journal", "events.jsonl"), "utf-8");
+    // All there is in the shot, but what the cut is kept in and what its steps are said in.
+    const others = () => Object.fromEntries(readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
+      .map((entry) => join(entry.parentPath, entry.name)).filter((file) => !/\/(artifacts|\.cut|journal)\//.test(file.slice(dir.length))).map((file) => [file.slice(dir.length), readFileSync(file, "utf-8")]));
+    answered(await ask("PUT", token, cut, { expectedRevision: 0, ops: [clip("a", 0)] })); // 1
+    answered(await ask("PUT", token, cut, { expectedRevision: 1, ops: [clip("b", 24)] })); // 2
+    writeFileSync(join(dir, "journal", "events.jsonl"), `${JSON.stringify({ type: "stage-claimed", stage: "cut", data: {} })}\n`, { flag: "a" });
+    const was = others();
+    expect(Object.keys(was)).toContain(`/${record}`);
+    for (const [i, way] of (["undo", "redo", "undo"] as const).entries()) {
+      const before = journal();
+      answered(await ask("POST", token, `${cut}/${way}`, { expectedRevision: i + 2 }));
+      expect(others(), way).toEqual(was);
+      expect(journal().startsWith(before), way).toBe(true);
+    }
   });
 
   it("leaves a step of the agent's that a person took back to the person, and says the same change made anew as a new edit", async () => {

@@ -218,13 +218,16 @@ describe("a series' episode", () => {
   });
 });
 
+/** It is asked no less: what is told is that it is moved itself, which is a person's to do (ADR-0141). */
+const itself = (unit: string) => ({ unit, held: { record: false, unread: false } });
+
 describe("a unit set aside", () => {
   const lax = "pipeline: film-shot-auto\n";
 
   it("is held where it is kept, by whatever name", () => {
     for (const aside of ["a-film/scenes/010-one/shots/_a", "a-film/scenes/010-one/shots/.a", "a-film/scenes/.one/shots/010-a", "a-film/kept/a", "a-film/kept/one/shots/010-a", "a-film/.kept/a"]) {
       const { root, judged, moved } = library({}, ["shot"]);
-      expect(moved(UNITS.shot, aside), aside).toBeNull();
+      expect(moved(UNITS.shot, aside), aside).toMatchObject(itself("a-film/010-one/010-a"));
       mkdirSync(dirname(join(root, aside)), { recursive: true });
       renameSync(join(root, UNITS.shot), join(root, aside));
       expect(judged({ [`${aside}/pipeline.yaml`]: lax }), aside).toMatchObject({ unit: expect.any(String), why: expect.any(String) });
@@ -271,20 +274,21 @@ describe("a folder or a link moved, or taken away", () => {
   it("a shot is asked as much where it goes", () => {
     const { moved } = library(directed, ["shot"]);
     expect(moved(UNITS.shot, "a-film/scenes/020-two/shots/090-z")).toMatchObject({ unit: "a-film/020-two/090-z" });
-    expect(moved(UNITS.shot, "a-film/scenes/010-one/shots/090-z")).toBeNull();
+    expect(moved(UNITS.shot, "a-film/scenes/020-two/shots/090-z")?.held).toBeUndefined();
+    expect(moved(UNITS.shot, "a-film/scenes/010-one/shots/090-z")).toMatchObject(itself("a-film/010-one/010-a"));
     expect(moved(UNITS.next, "a-film/scenes/020-two/shots/090-z")).toBeNull();
-    expect(library(directed, ["far"]).moved(UNITS.far, "a-film/scenes/010-one/shots/090-z")).toBeNull();
-    expect(moved(UNITS.scene, "a-film/scenes/090-z")).toBeNull();
-    expect(moved(UNITS.shot, null)).toBeNull();
+    expect(library(directed, ["far"]).moved(UNITS.far, "a-film/scenes/010-one/shots/090-z")).toMatchObject(itself("a-film/020-two/010-a"));
+    expect(moved(UNITS.scene, "a-film/scenes/090-z")).toMatchObject(itself("a-film/010-one/010-a"));
+    expect(moved(UNITS.shot, null)).toMatchObject(itself("a-film/010-one/010-a"));
   });
 
   it("one set aside is a unit still, and one that comes from no unit's place is not known", () => {
     const { root, judged, moved } = library(directed, ["shot"]);
     const aside = "a-film/scenes/010-one/shots/_a";
-    expect(moved(UNITS.shot, aside)).toBeNull();
+    expect(moved(UNITS.shot, aside)).toMatchObject(itself("a-film/010-one/010-a"));
     renameSync(join(root, UNITS.shot), join(root, aside));
     expect(judged({ [`${UNITS.scene}/pipeline.yaml`]: null })).toMatchObject({ unit: "a-film/010-one/_a" });
-    expect(moved(aside, UNITS.shot)).toBeNull();
+    expect(moved(aside, UNITS.shot)).toMatchObject(itself("a-film/010-one/_a"));
     mkdirSync(join(root, "a-film/kept"));
     renameSync(join(root, aside), join(root, "a-film/kept/a"));
     expect(moved("a-film/kept/a", UNITS.shot)).toMatchObject({ why: expect.stringContaining("not known where it comes from") });

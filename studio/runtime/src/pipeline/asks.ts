@@ -18,6 +18,8 @@ const weightOf = ({ gates }: StageDefinition): 0 | 1 | 2 | 3 => {
   const { by } = acceptanceOf(gates.review);
   return by === "nobody" ? 0 : by === "agent" ? 1 : by === "unknown" ? 2 : 3;
 };
+/** Whether a person is asked at some stage: for a review that is theirs, or that nobody can name, or as it is kept for one. */
+export const asksPerson = (stages: readonly StageDefinition[]): boolean => stages.some((stage) => weightOf(stage) > 1 || !stage.gates.autopilot);
 const LESS = { 0: "asks nobody to review", 1: "takes the agent's own review of", 2: "takes no person's review of" } as const;
 
 /** The stages that wait for `id`, one after another. */

@@ -52,7 +52,8 @@ import { entryLockIn, entryPathOf, inUnitJournal, ownerOf, placeIn, realLevelOf,
 import { NotRegularFile } from "./disk.mjs";
 import { isSettings, isUntouchedBy } from "./guarded-names.mjs";
 import { DoorRefused, askForBudget, askForCut, askWhoDecides, askedFirst, refuseWhereGone } from "./doors.mjs";
-import { isReadForIt, mayDecide, neverRead, neverReadMoved } from "./who-decides.mjs";
+import { isReadAt, isReadForIt, isUnitRecord, mayDecide, neverRead, neverReadMoved } from "./who-decides.mjs";
+import { readHeldText } from "./held-files.mjs";
 import { guardedName } from "./engine-records.mjs";
 import { RecordNotKept, nameFresh, placeWithRecord } from "./guarded-write.mjs";
 import { movedAt } from "./move-at-once.mjs";
@@ -1181,11 +1182,38 @@ export class StepNotPutBack extends Error {
 /** Those of a step's files that it takes away. */
 const goneOf = (todo) => todo.filter(({ revision }) => revision === null).map(({ place }) => ({ target: place.real, real: place.real }));
 
-/** The judgement of a step's files, under their locks: each is where it is named, through no link, so that it leads there still is asked with the rest. */
-const judgedStep = (history, levelDir, changes) => judged(history, {}, async () => {
-  const asked = await placesOf(history, levelDir, changes, {});
-  return Array.isArray(asked) ? null : asked;
-});
+/** Whether a file of a step is taken away by it, as it is asked for (`put`), or as it was written down (`to`). */
+const isGone = ({ put, to }) => put === null || (put === undefined && to === null);
+
+/**
+ * The judgement of a step's files, under their locks: each is where it is named, through no link, so that it leads there still is asked with the rest.
+ * Who decides is asked for the agent of all of them at once, as of any change of files: what each would hold, and each that goes.
+ */
+function judgedStep(history, levelDir, changes) {
+  // One that says who decides, or what a folder is, is told of as a move is: nothing else was judged by it meanwhile.
+  const alone = persons(history) && changes.some((one) => one.put?.as === undefined && (isReadForIt(one.path) || (isGone(one) && isUnitRecord(one.path))));
+  return judged(history, { alone }, async () => {
+    const looks = {};
+    const asked = await placesOf(history, levelDir, changes, looks);
+    if (!Array.isArray(asked)) return asked;
+    if (!persons(history)) return null;
+    const look = await looks.library;
+    const changed = asked.filter(({ put }) => put?.as === undefined);
+    if (changed.length === 0) return null;
+    const writes = await Promise.all(changed.map(async (one) => ({ real: one.place.real, content: isGone(one) ? null : await textToBe(look, one) })));
+    askWhoDecides(look, (changed.find(({ place }) => isReadForIt(place.real)) ?? changed[0]).target, { writes });
+    for (const one of changed) if (isGone(one)) askWhoDecides(look, one.target, { op: { taken: one.place.real, put: null } });
+    return null;
+  });
+}
+
+/** What a file of a step is to hold, where it is to be known before it does: undefined for what cannot be told, and for any other file. */
+async function textToBe(look, { put, place }) {
+  if (put?.content !== undefined) return put.content;
+  if (put?.id === undefined || !isReadAt(look, place.real)) return undefined;
+  const kept = await revisionFile(place.store, put.id);
+  return kept ? readHeldText("pipeline", kept.file).catch(() => undefined) : undefined;
+}
 
 /** Where each file of a step is, by the names of its path and, with `looks`, by the library, or why the step is refused: one not in the unit, reached through a link, a record of the engine's, or named twice. */
 async function placesOf(history, levelDir, changes, looks) {

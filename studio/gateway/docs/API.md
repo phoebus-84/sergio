@@ -1215,6 +1215,13 @@ what takes a person's review away, by any route that writes, uploads, moves, res
 What has a person review is its own to set at any time. Whether it may set `auto` is told by the episodes' journals:
 where none is under way each is read, and the gateway answers nothing else meanwhile, half a second in a channel of 1000 episodes.
 
+<a id="a-unit-under-way-stays"></a>
+**A unit under way that asks a person is a person's to move** ([ADR-0141](../../../docs/adr/0141-a-unit-under-way-that-asks-a-person-is-a-persons-to-move.md)).
+`POST {level}/move` and `DELETE {level}/files` of an episode, a shot or a scene where work is under way and a person is asked at some
+stage, or reads its layout sheet, are refused to the agent's credential, `403 operator`, with the unit's name in the message; so are those of a folder
+that holds one, of one that is set aside, and of its own record (`episode.yaml`, `episode.json`, `scene.yaml`, `shot.yaml`). A journal that cannot be read counts as work under way, and a pipeline
+that cannot be told as one that asks. What is in such a unit is the agent's to move and delete as before, and with the operator's key none of it is refused.
+
 <a id="the-mode-of-what-is-moved"></a>
 **What the agent moves stays under as strict a mode** ([ADR-0140](../../../docs/adr/0140-who-may-change-who-reviews-a-layout-sheet.md)):
 `POST {level}/move` of a series, an episode or any folder to where `agent.mode` would be `free`, and was not, is

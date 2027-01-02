@@ -129,3 +129,28 @@ it("the tools that make a unit make it settings that say nothing", async () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+/** Each source of a tool that changes several files of a unit as one step, and which: each asks who decides of them all at once (ADR-0136, ADR-0141). */
+const STEPS: Record<string, string> = {
+  "studio/agent/src/capability-tools.ts": "putKept: the first of several results of a run, under the asset's name",
+  "studio/agent/src/choose-tools.ts": "chooseResult: a result put back as its asset's",
+  "studio/contracts/src/generation-results.mjs": "changeTogether×2: what chooseResult and undoStep put back",
+  "studio/contracts/src/unit-outputs.mjs": "changeOutputs changeTogether: what putKept puts, and what changeOutputs does",
+  "studio/episode/src/take-register.ts": "changeOutputs: the takes, and a take's files",
+};
+it("every source of a tool that changes several files as one step is known, and what it changes", () => {
+  const found: Record<string, string> = {};
+  for (const [file, text] of reached()) {
+    const calls = new Map<string, number>();
+    const walk = (node: ts.Node): void => {
+      const by = ts.isCallExpression(node) ? node.expression.getText().split(".").at(-1)! : "";
+      if (/^(changeTogether|changeOutputs|putKept|chooseResult|undoStep|finishStep)$/.test(by)) calls.set(by, (calls.get(by) ?? 0) + 1);
+      ts.forEachChild(node, walk);
+    };
+    walk(ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, file.endsWith(".mjs") ? ts.ScriptKind.JS : ts.ScriptKind.TS));
+    if (calls.size > 0) found[file] = [...calls].map(([name, n]) => (n > 1 ? `${name}×${n}` : name)).join(" ");
+  }
+  // By the name they have: none is called by another.
+  expect([...reached()].filter(([, text]) => /\b(?:changeTogether|changeOutputs|putKept|chooseResult|undoStep|finishStep)\s+as\s+(?!finish\b)\w/.test(text)).map(([file]) => file)).toEqual([]);
+  expect(found).toEqual(Object.fromEntries(Object.entries(STEPS).map(([file, what]) => [file, what.split(":")[0]])));
+}, 60_000);

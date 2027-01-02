@@ -152,6 +152,12 @@ Once a stage of a unit is under way, who decides there is only yours to raise:
   refusal that says it is a person's to choose is the end of it, and you repeat
   it to them.
 
+A shot or a scene under way at which the person is asked also stays where it
+is: you do not move, rename or delete it, nor a folder that holds it. The order
+things are cut in is `order` of `pva_update_unit`, and needs no folder renamed.
+To renumber, regroup or clear away such units, say what you would change, and
+the person does it.
+
 Whatever the pipeline, two things are always the person's:
 
 - **Approvals.** A gate is asked with `pva_request_approval`. You never

@@ -58,7 +58,7 @@ import { constants, existsSync, lstatSync, promises as fs, readdirSync, statSync
 import path from "node:path";
 import { parse as parseYaml } from "yaml"; // what a film's mode is read with (film cut-record.ts): the two readers do not take the same texts
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
-import { EPISODES_CONTAINER, SCENES_CONTAINER, SCENE_MANIFEST, SERIES_CONTAINER, SHOTS_CONTAINER, SHOT_MANIFEST, channelPath, isLevelName, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
+import { EPISODES_CONTAINER, SCENES_CONTAINER, SERIES_CONTAINER, SHOTS_CONTAINER, channelPath, isLevelName, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { REVIEWS_DIR, REVISIONS_DIR, guardedName, isPeoplePlace, isPersonsName, isThreadName, isThreadPlace, personsRecordAt, personsRecordOn } from "@studio/contracts/src/engine-records.mjs";
 import { REFERENCES_DIR, REFERENCE_SUFFIX } from "@studio/contracts/src/research.mjs";
 import { changedNames, guardedAt, guardedNames, type GuardedLibrary, type Looks } from "@studio/contracts/src/guarded-names.mjs";
@@ -71,7 +71,7 @@ import { modeChange, modeInForce, settingsChange } from "@studio/contracts/src/s
 import { envelopeFromSettings, readBudget } from "@studio/contracts/src/budget.mjs";
 import { agentModeOfFiles } from "@studio/contracts/src/agent-mode.mjs";
 import { sheetApprovalOfFiles } from "@studio/contracts/src/sheet-reviews.mjs";
-import { isReadAt, isReadForIt, whoDecidesChange } from "@studio/contracts/src/who-decides.mjs";
+import { isReadAt, isReadForIt, isUnitRecord, whoDecidesChange } from "@studio/contracts/src/who-decides.mjs";
 import { carryMoved, carryTouched, saysSpend } from "@studio/contracts/src/older-spend.mjs";
 import type { LinkedSettings } from "@studio/contracts/bindings/ts/level-files.js";
 import { originOf } from "./edits.js";
@@ -251,7 +251,6 @@ function keptHeld(before: GuardedLibrary, after: GuardedLibrary, from: string, t
   return null;
 }
 
-const UNITS_FILES = new Set(["episode.yaml", "episode.json", SCENE_MANIFEST, SHOT_MANIFEST]);
 /** Whether a folder is one set aside where units are: by its name, in a folder of them. */
 const isAside = (folder: string): boolean => /^[._]/.test(path.basename(folder)) && ([EPISODES_CONTAINER, SHOTS_CONTAINER, SCENES_CONTAINER, SERIES_CONTAINER] as string[]).includes(guardedName(path.basename(path.dirname(folder))));
 /** Whether a unit, by its manifest or its journal, is in a folder, or is the folder; one that cannot be listed may have any. */
@@ -261,7 +260,7 @@ function holdsUnit(folder: string): boolean {
     const at = left.pop()!;
     try {
       for (const entry of readdirSync(at, { withFileTypes: true })) {
-        if (UNITS_FILES.has(guardedName(entry.name)) || (guardedName(entry.name) === path.basename(JOURNAL_RELATIVE_PATH) && guardedName(path.basename(at)) === path.dirname(JOURNAL_RELATIVE_PATH))) return true;
+        if (isUnitRecord(entry.name) || (guardedName(entry.name) === path.basename(JOURNAL_RELATIVE_PATH) && guardedName(path.basename(at)) === path.dirname(JOURNAL_RELATIVE_PATH))) return true;
         if (entry.isDirectory()) left.push(path.join(at, entry.name));
       }
     } catch {
