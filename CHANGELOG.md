@@ -5,6 +5,43 @@ cut and what its number promises: [contributing](docs/contributing.md#releases).
 From 0.3.1 on, each line is the title of the pull request that made the
 change, and a release is the merge of the release pull request.
 
+## [0.14.0](https://github.com/phoebus-84/sergio/compare/v0.13.0...v0.14.0) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* a film's 3D sets are paid once whatever stops a call, and a set's record is the engine's ([#497](https://github.com/phoebus-84/sergio/issues/497))
+* who decides in a film can change while it is under way, and only a person can lower it ([#495](https://github.com/phoebus-84/sergio/issues/495))
+* **gateway:** a place of a channel or of a series has 3D sets, paid once by the episode that asks ([#494](https://github.com/phoebus-84/sergio/issues/494))
+* **gateway:** a series can have its own copy of its channel's character ([#493](https://github.com/phoebus-84/sergio/issues/493))
+* **gateway:** a person makes and changes a character ([#492](https://github.com/phoebus-84/sergio/issues/492))
+* **gateway:** a channel and a series have places of their own ([#490](https://github.com/phoebus-84/sergio/issues/490))
+
+### Added
+
+* a film's 3D sets are paid once whatever stops a call, and a set's record is the engine's ([#497](https://github.com/phoebus-84/sergio/issues/497)) ([f9f4ebd](https://github.com/phoebus-84/sergio/commit/f9f4ebd8ff412d9f774838292a1592bb1cc8fd1f))
+* **agent:** a person publishes a release of a character ([#498](https://github.com/phoebus-84/sergio/issues/498)) ([e69bbf4](https://github.com/phoebus-84/sergio/commit/e69bbf42b0fb15a178e61c32e0ebed4ecfcb4de7))
+* **agent:** a person sees and closes the jobs of a 3D set ([#500](https://github.com/phoebus-84/sergio/issues/500)) ([35a6834](https://github.com/phoebus-84/sergio/commit/35a683496328bedf1e1b2efc593844af5514dc50))
+* **gateway:** a channel and a series have places of their own ([#490](https://github.com/phoebus-84/sergio/issues/490)) ([511b115](https://github.com/phoebus-84/sergio/commit/511b115ae6b1d58bacdeb9da5c7e443f67e06510))
+* **gateway:** a person makes and changes a character ([#492](https://github.com/phoebus-84/sergio/issues/492)) ([f4e2f3e](https://github.com/phoebus-84/sergio/commit/f4e2f3e57971f5a8cb1977fbdab571fbdcfcbb5f))
+* **gateway:** a person sets a unit's full journal aside, and work goes on in a new one ([#506](https://github.com/phoebus-84/sergio/issues/506)) ([42e7082](https://github.com/phoebus-84/sergio/commit/42e70825bf3cc4bf460ccacdc2f468b1b17a21ae))
+* **gateway:** a place of a channel or of a series has 3D sets, paid once by the episode that asks ([#494](https://github.com/phoebus-84/sergio/issues/494)) ([9d33a15](https://github.com/phoebus-84/sergio/commit/9d33a153d9720bb70594d89f1d7e7c0914681baf))
+* **gateway:** a series can have its own copy of its channel's character ([#493](https://github.com/phoebus-84/sergio/issues/493)) ([286b9b6](https://github.com/phoebus-84/sergio/commit/286b9b6e497f9bc46f404f21d0044b3dcc9bee67))
+* **gateway:** a unit under way that asks a person is a person's to move ([#505](https://github.com/phoebus-84/sergio/issues/505)) ([bff0f30](https://github.com/phoebus-84/sergio/commit/bff0f300a4f87ecc43552e0f6813e2021c922e37))
+* **gateway:** who reviews a layout sheet is a person's to lower, and can be set from the application ([#502](https://github.com/phoebus-84/sergio/issues/502)) ([fc0cd1b](https://github.com/phoebus-84/sergio/commit/fc0cd1b9c5c3816d7eff334700b9bca9f7295fab))
+* who decides in a film can change while it is under way, and only a person can lower it ([#495](https://github.com/phoebus-84/sergio/issues/495)) ([8bf6365](https://github.com/phoebus-84/sergio/commit/8bf6365c62622c5a790c31f68d3b9de913cd7455))
+
+
+### Fixed
+
+* **agent:** a tool says which file it cannot read, and is not held up by it ([#507](https://github.com/phoebus-84/sergio/issues/507)) ([f9baba8](https://github.com/phoebus-84/sergio/commit/f9baba8c7f1526c14abd865f05fde0c148eb0bf7))
+* **gateway:** a .uiignore that is too long is not applied ([#508](https://github.com/phoebus-84/sergio/issues/508)) ([6d0ae1a](https://github.com/phoebus-84/sergio/commit/6d0ae1ac65d5b246c698cfe87e8caaa9aac52175))
+* **gateway:** a file of a level that is not a regular file is said so and stops nothing ([#503](https://github.com/phoebus-84/sergio/issues/503)) ([7916fe1](https://github.com/phoebus-84/sergio/commit/7916fe1e8739866840bc72eeeedbc47eea4b73ce))
+* **gateway:** a file that cannot be read is answered with an error that says why ([#509](https://github.com/phoebus-84/sergio/issues/509)) ([db1b0e0](https://github.com/phoebus-84/sergio/commit/db1b0e0dc104780493acacf9a6361011705fba0a))
+* **gateway:** an upload that ends before its file does is refused with an error ([#510](https://github.com/phoebus-84/sergio/issues/510)) ([5cf5a26](https://github.com/phoebus-84/sergio/commit/5cf5a2612d7539fa13515acb923d2f083907e77d))
+* **gateway:** what a person set aside is held by the settings it is kept with, and a folder is not moved into itself ([#504](https://github.com/phoebus-84/sergio/issues/504)) ([deab1b4](https://github.com/phoebus-84/sergio/commit/deab1b45c5b9b89e99232ac73367bcbae213784e))
+* **runtime:** who decides, and a budget, are told by regular files alone ([#499](https://github.com/phoebus-84/sergio/issues/499)) ([bdfb634](https://github.com/phoebus-84/sergio/commit/bdfb6346773dec4aa9d400b57e2d8adf1cd3a877))
+
 ## [0.13.0](https://github.com/phoebus-84/sergio/compare/v0.12.0...v0.13.0) (2026-12-29)
 
 
