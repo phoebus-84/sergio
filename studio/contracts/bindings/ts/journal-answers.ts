@@ -93,8 +93,10 @@ export interface JournalSetAside {
     take: number | null;
     /** What the review that governs it says. */
     decision: "requested" | "approved" | "rejected" | null;
-    /** Its lines told no one story, as two copies at work on it at once leave them: it begins again, with nothing accepted, and what was sent back stays sent back. */
+    /** Its lines told no one story, as two copies at work on it at once leave them: it begins again, with nothing accepted. What was sent back stays sent back, and its tries since it was last done stay tries. */
     again?: true;
+    /** It was done on what a stage that begins again had made: it reads stale from then on. */
+    stale?: true;
     /** How many of its attempts were carried. */
     attempts: number;
     /** Whether one of them is at work still: it ends in the new journal. */

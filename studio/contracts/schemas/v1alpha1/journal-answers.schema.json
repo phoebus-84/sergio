@@ -109,7 +109,8 @@
                   "status": { "enum": ["pending", "running", "completed", "failed"], "description": "How its last attempt stands." },
                   "take": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }], "description": "The take it stands on, by its attempt's number." },
                   "decision": { "enum": ["requested", "approved", "rejected", null], "description": "What the review that governs it says." },
-                  "again": { "const": true, "description": "Its lines told no one story, as two copies at work on it at once leave them: it begins again, with nothing accepted, and what was sent back stays sent back." },
+                  "again": { "const": true, "description": "Its lines told no one story, as two copies at work on it at once leave them: it begins again, with nothing accepted. What was sent back stays sent back, and its tries since it was last done stay tries." },
+                  "stale": { "const": true, "description": "It was done on what a stage that begins again had made: it reads stale from then on." },
                   "attempts": { "type": "integer", "minimum": 0, "description": "How many of its attempts were carried." },
                   "claimOpen": { "type": "boolean", "description": "Whether one of them is at work still: it ends in the new journal." },
                   "takesLeft": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "description": "The takes, by their attempts' numbers, that cannot be chosen once it is done: their files stay under `attempts/`. Choose first the one that is wanted." }

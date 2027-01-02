@@ -317,6 +317,28 @@ test("a stage that two copies were at work on at once begins again: nothing of i
   assert.equal(nextAttempt(deriveExecutionState(eventsOf(dir), ["plan"], new Date()).get("plan")), 5);
 });
 
+test("what was spent reads the same after copies are made one, line by line, whatever a clock said", async (t) => {
+  const root = library(t), dir = dirOf(root, REF);
+  await spent(dir);
+  fill(dir, REF);
+  const base = readFileSync(journal(dir), "utf-8");
+  const copy = async () => {
+    writeFileSync(journal(dir), base);
+    await aside(root, REF);
+    const { reserveId } = await spent(dir);
+    await settleSpend(dir, { root, episode: REF, reserveId, cost: usd(7), basis: "provider" });
+    // The clock was put back between the two: what closed it is older, by its id.
+    const lines = readFileSync(journal(dir), "utf-8").trimEnd().split("\n"), closed = JSON.parse(lines.pop());
+    return `${[...lines, JSON.stringify({ ...closed, id: `evt_0${closed.id.slice(5)}` })].join("\n")}\n`;
+  };
+  const [a, b] = [await copy(), await copy()];
+  writeFileSync(journal(dir), unionOf(root, base, a, b));
+  const before = await readBudget(dir, { root });
+  assert.deepEqual([before.counts.open, before.counts.settled], [1, 2]);
+  assert.equal((await aside(root, REF)).merged, true);
+  assert.deepEqual(await readBudget(dir, { root }), before);
+});
+
 test("two people who set one journal aside at once: it is done once, and the other is told that there is room", async (t) => {
   const root = library(t), dir = dirOf(root, REF);
   await spent(dir);

@@ -11,10 +11,12 @@
 import type { FastifyInstance } from "fastify";
 import { NotSetAside, setJournalAside } from "@studio/contracts/src/journal-aside.mjs";
 import { validateJournalAnswer } from "@studio/contracts/src/journal-answers.mjs";
+import { pipelineOf } from "@studio/runtime";
 import { peopleOf } from "@studio/contracts/src/people.mjs";
 import type { JournalAsideRequest, JournalSetAside } from "@studio/contracts/bindings/ts/journal-answers.ts";
 import { isName, unitFolder, unitKeyOf } from "../agent/session-record.js";
 import { refuse } from "../errors/index.js";
+import { makeExecutionService } from "../runtime/service.js";
 
 export function registerJournalAsideRoute(app: FastifyInstance, { root, operatorKey }: { root: string; operatorKey: string | null }): void {
   app.post<{ Params: { channel: string; series: string; episode: string } }>("/api/channels/:channel/series/:series/episodes/:episode/journal/aside", {
@@ -33,8 +35,18 @@ export function registerJournalAsideRoute(app: FastifyInstance, { root, operator
     if (problems.length > 0) return refuse(reply, 400, "BAD_REQUEST", "This is no request to set a journal aside: { dryRun? }. Nothing was changed.", { problems: problems.map(({ path, message }) => ({ path, message })) });
     const dir = unitFolder(root, ref);
     if (dir === null) return refuse(reply, 404, "UNIT_NOT_FOUND", `There is no unit ${unitKeyOf(ref)} in the library.`);
+    /** What is built on a stage, by the unit's pipeline as its status reads it. */
+    const after = async (stageIds: string[]): Promise<string[] | null> => {
+      let pipeline: string;
+      try {
+        pipeline = pipelineOf(root, ref);
+      } catch {
+        return null;
+      }
+      return makeExecutionService((message) => request.log.info(message), root, operatorKey).stagesAfter(ref, pipeline, stageIds);
+    };
     try {
-      return await setJournalAside(root, dir, ref, { people: peopleOf(root, ref.channel, { key: operatorKey, warn: (message) => request.log.warn(message) }), dryRun: (body as JournalAsideRequest).dryRun === true }) satisfies JournalSetAside;
+      return await setJournalAside(root, dir, ref, { people: peopleOf(root, ref.channel, { key: operatorKey, warn: (message) => request.log.warn(message) }), dryRun: (body as JournalAsideRequest).dryRun === true, after }) satisfies JournalSetAside;
     } catch (error) {
       if (!(error instanceof NotSetAside)) throw error;
       return refuse(reply, error.code === "UNIT_NOT_FOUND" ? 404 : 409, error.code, `${error.message}.`, Object.keys(error.details).length > 0 ? error.details : undefined, { retryable: error.code === "FILE_BUSY" });

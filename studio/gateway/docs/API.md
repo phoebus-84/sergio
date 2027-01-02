@@ -1590,7 +1590,7 @@ is null. `400 BAD_REQUEST` for one that is not among them, that is gone or that 
 
 `POST …/journal/aside` sets the unit's full journal aside, and work goes on in a new one: `JournalAsideRequest`, `{ dryRun? }`, answered
 `JournalSetAside`, `{ unit, dryRun, merged, aside, carried, inGit, money?, journal? }`. `aside` is the old one, kept; `carried.stages[].takesLeft` are the takes
-that can be chosen no more, so ask with `dryRun` first and show them, with the `status`, `take` and `decision` each stage will have, and `again` for one that begins again; `inGit` says that the unit is in a folder of git, where the others' work is taken in before and this
+that can be chosen no more, so ask with `dryRun` first and show them, with the `status`, `take` and `decision` each stage will have, `again` for one that begins again and `stale` for one that was done on what that had made; `inGit` says that the unit is in a folder of git, where the others' work is taken in before and this
 sent at once after. The operator's only: `403 OPERATOR_REQUIRED`. `409`, with nothing changed: `JOURNAL_HAS_ROOM`, `JOURNAL_TOO_LONG`, `JOURNAL_TOO_MUCH_TO_CARRY`,
 `JOURNAL_NOT_A_FILE`, `JOURNAL_LINE_UNREADABLE` (`details.line`), `JOURNAL_CARRIED_DIFFERS` (`details.stageId`), `TURN_UNDER_WAY` (`details.unit`), and `FILE_BUSY`, retryable; `404 UNIT_NOT_FOUND`, also of a unit that goes meanwhile.
 On the stream each line is said once across the change, the new journal's first, `journal-set-aside`, among them: on that one a client reads the unit's page again.

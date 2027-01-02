@@ -2421,8 +2421,9 @@ force: what was spent, who is at work, the takes in use and what was decided.
 - **A stage that begins again** had lines that tell no one story: you were
   making the script on your machine while a colleague made it on theirs, and
   neither copy knew of the other. The command says "script would begin again",
-  and after it the stage reads `pending`, with no take and nothing approved; a
-  rejection stays. The command deletes nothing: the files in place are as they
+  and after it the stage reads `pending`, or `failed` with the tries it had, with no
+  take and nothing approved; a rejection stays. What was made from it, the media
+  and the cut, reads `stale` until it is run again or you approve it as it stands. The command deletes nothing: the files in place are as they
   were, and what was made is under `attempts/<stage>/<attempt>/`. Where both
   copies gave an attempt the same number, only one of the two may have come
   through git's merge. Put in place by hand the work you want, then have the stage run

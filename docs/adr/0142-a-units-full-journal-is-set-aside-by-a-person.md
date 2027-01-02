@@ -36,10 +36,10 @@ further, so a unit that reached it took no more work, and nothing but the journa
 9. **Two copies merged are made one journal by the same act.** Whether a journal is one is told by its own lines alone, and never by a file that a person may delete: the first line is first and alone, what it says was carried follows it, no line is there twice,
    none that was left behind is back, and what it says of each stage can be told. Lines that are only older are in force: a clock that was behind makes them, and a copy that was paid for something meanwhile.
    As git merges a journal, one copy that went on with the old one most often leaves a journal that is one, and nothing is to be done. Otherwise the unit is `blocked` with `JOURNAL_MERGED`, whose sentence names the way on: **a person sets the journal
-   aside, whatever its length.** What was carried goes first, what was left behind is left, a line that is there twice byte for byte is taken once, and the rest is in force after them in its order, as in any journal that two copies were merged in
-   ([ADR-0045](0045-a-channel-is-its-own-repository.md)). The dry run says what will be: each stage's state, its take and its decision, and what was spent, which is the same before and after.
-10. **A stage whose lines tell no one story begins again.** Two copies at work at once on one stage may leave lines that cannot be put in one order. Nothing of such a stage is accepted, what was sent back stays sent back, its attempts are numbered past them all,
-   and the answer says so (`again`). Everything it had is in the journal that is kept.
+   aside, whatever its length.** The lines are then taken in the order of their ids, which is when each was written, and never in that of the merged file; one that is there twice byte for byte is taken once. So no stage is freer after it than one journal
+   with every copy's lines would have it, had nobody set one aside. The dry run says what will be: each stage's state, its take and its decision, and what was spent, which is the same before and after.
+10. **A stage whose lines tell no one story begins again.** Two copies at work at once on one stage may leave lines that cannot be put in one order. Nothing of such a stage is accepted, what was sent back stays sent back, its tries since it was last done stay tries,
+   and it is numbered past them all. What was done on what it had made is stale from then on, by the unit's pipeline, or everything that was ever done where that cannot be told. The answer says both (`again`, `stale`). Everything it had is in the journal that is kept.
 11. **A status says that a journal is near its end**, from three quarters of its room, and then that it is full: the unit's own, and in a film that of the level it pays from.
 
 ## When it is refused
@@ -55,8 +55,10 @@ Its journal is its own, and is set aside as a shot's is. What is said of a stage
 
 - **Money has an end.** What was spent is always carried whole, so a ledger with more than 32 MiB of it, some 40,000 paid steps, cannot be set aside, and the refusal says so.
 - **A channel's and a series' own journals, and the library's own ledger, are not set aside yet.** When a channel's or a series' own is full, its files still change and no line says so; when the library's ledger is, nothing more is put aside on it.
-- **A channel shared by git.** What is in force after a merge is told by the order of its lines, as of any merged journal: where both copies did work on a stage, the lines that stand later hold. A person's decisions are told by when they were signed.
+- **A channel shared by git.** In a journal that was merged and is one, the order of the file says what is in force, as it always did
+  ([ADR-0045](0045-a-channel-is-its-own-repository.md)); in one that a person made one of copies, when each line was written does, by the clocks of the machines that wrote them.
   The dry run and the answer say when the unit is in a folder of git: take in what the others did before, and send the change at once after, and nothing of this is met.
+- **The first line is believed.** A person who edits it by hand, and names a line there as left behind, may have that line told nothing of after. No route writes it, and the agent's credential does not reach it.
 - **A note that an attempt has no recorded start** (`gaps`) is not said any more of an attempt left behind.
 - The files of takes left behind stay under `attempts/`, and freeing space keeps their earlier copies while the kept journal names them. Nothing deletes a kept journal by itself. A person may, and what it alone said is then lost.
 - Lines signed with an operator key that was replaced since are signed again in the journal in use, and not in those kept.

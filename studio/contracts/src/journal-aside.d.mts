@@ -19,7 +19,7 @@ export interface JournalSetAside {
   aside: KeptJournal;
   carried: {
     lines: number; bytes: number; spentBytes: number; runs: number;
-    stages: { stageId: string; status: "pending" | "running" | "completed" | "failed"; take: number | null; decision: "requested" | "approved" | "rejected" | null; again?: true; attempts: number; claimOpen: boolean; takesLeft: number[] }[];
+    stages: { stageId: string; status: "pending" | "running" | "completed" | "failed"; take: number | null; decision: "requested" | "approved" | "rejected" | null; again?: true; stale?: true; attempts: number; claimOpen: boolean; takesLeft: number[] }[];
   };
   inGit: boolean;
   /** Of copies merged: what was spent, which is the same before and after; null where it cannot be read. */
@@ -31,7 +31,11 @@ export interface JournalSetAside {
 /** Set aside the journal of the unit at `dir`; with `dryRun`, say what would be. Throws NotSetAside. Who may ask is the caller's to hold. */
 export declare function setJournalAside(
   root: string, dir: string, ref: { channel: string; series: string; episode: string },
-  options: { people: People; dryRun?: boolean; now?: () => Date },
+  options: {
+    people: People; dryRun?: boolean; now?: () => Date;
+    /** The stages that are built on what these make, by the unit's pipeline; null where it cannot be told, and every other is taken for one. */
+    after?: (stageIds: string[]) => Promise<string[] | null>;
+  },
 ): Promise<JournalSetAside>;
 
 /** Why the events of a journal that took the place of one are not one journal's, as a sentence with the way on; null when they are. */
