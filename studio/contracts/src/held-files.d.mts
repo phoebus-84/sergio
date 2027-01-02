@@ -1,6 +1,6 @@
 // Type declarations for the kinds of file a level holds (held-files.mjs).
 
-export type HeldKind = "settings" | "pipeline" | "manifest" | "style" | "template" | "who" | "record" | "spec" | "assets" | "cut" | "journal" | "media";
+export type HeldKind = "settings" | "ignore" | "pipeline" | "manifest" | "style" | "template" | "who" | "record" | "spec" | "assets" | "cut" | "journal" | "media";
 
 /** Each kind of file: what it is, where it is kept in its level, and the most bytes it is read for. */
 export declare const HELD_FILES: Readonly<Record<HeldKind, { what: string; at: readonly string[]; most: number }>>;

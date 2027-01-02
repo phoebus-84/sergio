@@ -17,13 +17,25 @@
 //
 // Only the listing reads this. Nothing is hidden from the agent, the runtime
 // or a file route: a path still opens when asked for by name.
+//
+// A .uiignore is read up to MOST_FILE and a line of one up to MOST_RULE
+// (ignore-rules.ts), and those in force together up to MOST_IN_FORCE and MOST_LAYERS: one that is
+// longer, or is no regular file, is not applied, and the rest is. Nor is any but
+// the defaults once they cost a listing more than MOST_STEPS. Whoever else
+// asks the gateway something is answered while the rules are gone through.
 // ---------------------------------------------------------------------------
 
-import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import ignore, { type Ignore } from "ignore";
+import { mostOf, readHeldText } from "@studio/contracts/src/held-files.mjs";
+import { IgnoreRules, type Cost } from "./ignore-rules.js";
 
 export const UIIGNORE_FILE = ".uiignore";
+/** How long the files in force in a folder may be together, in bytes: those of the folders above it come first. */
+const MOST_IN_FORCE = 2 * mostOf("ignore");
+/** How many of them may be: each is asked of each file below it. */
+export const MOST_LAYERS = 32;
+/** How many steps are made before the clock is looked at, and how long they may go on with nobody else answered. */
+const STEPS = 50_000, HELD_MS = 10;
 
 /** What every listing leaves out unless a .uiignore brings it back. */
 export const DEFAULT_UIIGNORE: readonly string[] = [
@@ -51,24 +63,41 @@ export const DEFAULT_UIIGNORE: readonly string[] = [
 interface Layer {
   /** Absolute folder the patterns are relative to. */
   base: string;
-  matcher: Ignore;
+  rules: IgnoreRules;
 }
 
 /** Forward-slashed path of `abs` relative to `base`, or null when outside it. */
 function relativeTo(base: string, abs: string): string | null {
-  const rel = path.relative(base, abs);
-  if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel)) return null;
-  return rel.split(path.sep).join("/");
+  if (!abs.startsWith(base + path.sep)) return null;
+  const rel = abs.slice(base.length + path.sep.length);
+  return path.sep === "/" ? rel : rel.split(path.sep).join("/");
 }
 
-async function readLayer(dir: string): Promise<Layer | null> {
-  let text: string;
+/** The rules of the .uiignore in `dir`, with its length; null when none is there that is read. */
+async function readLayer(dir: string): Promise<(Layer & { bytes: number }) | null> {
   try {
-    text = await fs.readFile(path.join(dir, UIIGNORE_FILE), "utf-8");
+    const text = await readHeldText("ignore", path.join(dir, UIIGNORE_FILE));
+    const rules = new IgnoreRules(text.replace(/^\uFEFF/, "").split(/\r?\n/));
+    return rules.isEmpty ? null : { base: dir, rules, bytes: Buffer.byteLength(text) };
   } catch {
     return null;
   }
-  return { base: dir, matcher: ignore().add(text) };
+}
+
+/** Gives way to whoever waits for the gateway, once the steps counted took long enough. */
+class Pace {
+  readonly cost: Cost = { steps: 0 };
+  private since = performance.now();
+  private looked = 0;
+  readonly rest = (): Promise<void> | null => {
+    if (this.cost.steps - this.looked < STEPS) return null;
+    this.looked = this.cost.steps;
+    if (performance.now() - this.since < HELD_MS) return null;
+    return new Promise((done) => setImmediate(() => {
+      this.since = performance.now();
+      done();
+    }));
+  };
 }
 
 export class UiIgnore {
@@ -76,6 +105,8 @@ export class UiIgnore {
     private readonly layers: readonly Layer[],
     /** Set when a folder above this one is itself left out. */
     readonly inherited: boolean,
+    private readonly bytes = 0,
+    private readonly pace = new Pace(),
   ) {}
 
   /**
@@ -84,14 +115,14 @@ export class UiIgnore {
    * inside it.
    */
   static async forDirectory(channelDir: string, dir: string): Promise<UiIgnore> {
-    let rules = new UiIgnore([{ base: channelDir, matcher: ignore().add([...DEFAULT_UIIGNORE]) }], false);
+    let rules = new UiIgnore([{ base: channelDir, rules: new IgnoreRules(DEFAULT_UIIGNORE) }], false);
     rules = await rules.enter(channelDir);
     const rel = relativeTo(channelDir, dir);
     if (rel === null) return rules;
     let current = channelDir;
     for (const segment of rel.split("/")) {
       current = path.join(current, segment);
-      rules = await rules.enter(current, rules.isIgnored(current, true));
+      rules = await rules.enter(current, await rules.isIgnored(current, true));
     }
     return rules;
   }
@@ -100,19 +131,24 @@ export class UiIgnore {
   async enter(dir: string, ignoredHere = false): Promise<UiIgnore> {
     const layer = await readLayer(dir);
     const inherited = this.inherited || ignoredHere;
-    return layer ? new UiIgnore([...this.layers, layer], inherited) : new UiIgnore(this.layers, inherited);
+    return layer && this.bytes + layer.bytes <= MOST_IN_FORCE && this.layers.length <= MOST_LAYERS
+      ? new UiIgnore([...this.layers, layer], inherited, this.bytes + layer.bytes, this.pace)
+      : new UiIgnore(this.layers, inherited, this.bytes, this.pace);
   }
 
   /** Whether the listing leaves `abs` out. */
-  isIgnored(abs: string, isDirectory: boolean): boolean {
+  async isIgnored(abs: string, isDirectory: boolean): Promise<boolean> {
     if (this.inherited) return true;
     let ignored = false;
     for (const layer of this.layers) {
+      // To ask one costs the length of the path, whatever it says of it.
+      if (layer !== this.layers[0]) this.pace.cost.steps += abs.length;
       const rel = relativeTo(layer.base, abs);
       if (rel === null) continue;
-      const verdict = layer.matcher.test(isDirectory ? `${rel}/` : rel);
-      if (verdict.ignored) ignored = true;
-      else if (verdict.unignored) ignored = false;
+      const verdict = layer === this.layers[0]
+        ? await layer.rules.of(rel, isDirectory, { steps: 0 }, () => null)
+        : await layer.rules.of(rel, isDirectory, this.pace.cost, this.pace.rest);
+      if (verdict !== null) ignored = verdict === "left out";
     }
     return ignored;
   }
