@@ -356,6 +356,11 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
+**0.65.0** (ADR-0142) has a unit's full journal set aside: `JournalAsideRequest` and `JournalSetAside` (`journal-answers.schema.json`) of `POST …/journal/aside`, the event `journal-set-aside`, and `src/journal-aside.mjs`, which does it for
+the gateway and the command line alike. `UnitJournal`, `Generations` and, by unit, `FilmJournal`, `SeriesJournal` and `ChannelJournal` may have `aside`, the journals kept; `JournalQuery` takes `aside`, one of them. A `StatusAnswer`'s `data` may have `journals`, those near their end,
+and a stage of a `StageTakesReport` `left`, how many takes are in the kept ones alone.
+**What changes for a client**, the schemas being closed: an answer with one of those is refused by a validator of an earlier version, and there is a new event in a journal and on the stream. `src/journal-aside.mjs` has `whyMerged`, which tells by its events whether a journal is that of two copies merged. The refusals of a status have `JOURNAL_MERGED`, and those of a journal the codes of the new route. No document that was valid is refused.
+
 **0.64.0** (ADR-0140) has what the settings say of a folder that a person brought back, where they are read through a link: `linkedSettings` of `FileMoved`, and `LinkedSettings`
 (`level-files.schema.json`). It only adds, but the answers of this file are closed: a reader at an earlier version refuses a move that has it.
 In `src/`: a move through a link that leads to nothing is `leads-nowhere` (`file-history.mjs`); `whoDecidesChange` also holds the file that the settings of what is set aside are read from.

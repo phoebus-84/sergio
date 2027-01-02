@@ -11,7 +11,7 @@ import type { GatewayError } from "./gateway-error.js";
 import type { Slug } from "./place.js";
 import type { UnitKey } from "./agent-session.js";
 import type { StageStatusReport } from "./production-answers.js";
-import type { Cursor, Limit, UnitUnfinished, UnitLines, UnreadJournal, FilmJournalEntry } from "./journal-answers.js";
+import type { Cursor, Limit, UnitUnfinished, UnitLines, UnitAside, UnreadJournal, FilmJournalEntry } from "./journal-answers.js";
 
 export interface EpisodeCreation {
   /** What the episode is called, trimmed; not blank. */
@@ -305,6 +305,8 @@ export interface SeriesJournal {
   unread: UnreadJournal[];
   /** The episodes, or the series itself, whose journal holds lines that are not an event this version reads, and how many. */
   malformed: UnitLines[];
+  /** The episodes with journals set aside, as a film's journal says its units'. */
+  aside?: UnitAside[];
   /** The episodes, or the series itself, with steps a process was stopped in before they were made whole (ADR-0106), as a film's journal says its units'. */
   unfinished: UnitUnfinished[];
 }
@@ -319,6 +321,8 @@ export interface ChannelJournal {
   unread: UnreadJournal[];
   /** The episodes, the series, or the channel itself, whose journal holds lines that are not an event this version reads, and how many. */
   malformed: UnitLines[];
+  /** The episodes with journals set aside, as a film's journal says its units'. */
+  aside?: UnitAside[];
   /** The episodes, the series, or the channel itself, with steps a process was stopped in before they were made whole (ADR-0106), as a film's journal says its units'. */
   unfinished: UnitUnfinished[];
 }

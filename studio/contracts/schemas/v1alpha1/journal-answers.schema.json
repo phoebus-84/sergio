@@ -29,7 +29,8 @@
         "limit": { "$ref": "#/$defs/Limit" },
         "before": { "$ref": "#/$defs/Cursor", "description": "The page that ends just before this event of the unit's journal: what `earlier` named (`<id>#<offset>`), or an id (its last line). An event the journal does not hold is refused." },
         "type": { "type": "string", "minLength": 1, "description": "Only the events of this kind; a kind the journal does not hold matches none." },
-        "correlationId": { "type": "string", "minLength": 1, "description": "Only the events of this step: those whose `correlationId` it is (a `tool-run` line older than ADR-0088 has it in its data). A step the journal does not hold matches none. With `type`, both hold." }
+        "correlationId": { "type": "string", "minLength": 1, "description": "Only the events of this step: those whose `correlationId` it is (a `tool-run` line older than ADR-0088 has it in its data). A step the journal does not hold matches none. With `type`, both hold." },
+        "aside": { "$ref": "#/$defs/AsideFile", "description": "Of a journal of the unit that a person set aside (ADR-0142), by the name `UnitJournal.aside` has, and not of the one in use: its pages are read the same way, and nothing of it is put back from there." }
       }
     },
     "FilmJournalQuery": {
@@ -56,7 +57,64 @@
         "earlier": { "oneOf": [{ "$ref": "#/$defs/Cursor" }, { "type": "null" }], "description": "This page's oldest event when the journal holds older ones (of `type`), as `<id>#<offset>`: ask `before` with it for the page before. Null when the page starts at the journal's start, and for a page with no event." },
         "malformed": { "type": "integer", "minimum": 0, "description": "How many lines of the whole journal are not an event this version reads (not JSON, or not held by journal-event.schema.json): left out of every page, and counted here." },
         "unfinished": { "type": "array", "items": { "$ref": "#/$defs/UnfinishedStep" }, "description": "The steps of the unit a process was stopped in before they were made whole (ADR-0106), oldest first, whatever the page: no line, or not every line, says them. Empty when there is none." },
-        "elsewhere": { "type": "array", "items": { "$ref": "#/$defs/StepElsewhere" }, "description": "With `correlationId`, and only then: the other journals of the film, or of the channel's episodes, that hold events of the step, and how many (a shot's run pays on its film's ledger; a film's render writes in each unit it goes through). Whatever `type` was asked. Empty when this journal has all of it there; a step can go on in another film or channel, or in a channel's or a series' own files, which this does not say." }
+        "elsewhere": { "type": "array", "items": { "$ref": "#/$defs/StepElsewhere" }, "description": "With `correlationId`, and only then: the other journals of the film, or of the channel's episodes, that hold events of the step, and how many (a shot's run pays on its film's ledger; a film's render writes in each unit it goes through). Whatever `type` was asked. Empty when this journal has all of it there; a step can go on in another film or channel, or in a channel's or a series' own files, which this does not say." },
+        "aside": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/JournalAside" }, "description": "The journals of the unit that a person set aside (ADR-0142), oldest first, whatever the page: what came before this one's first line is in them, and is asked with `aside`. Absent when there is none. In an answer to `aside`, all of them still." }
+      }
+    },
+    "AsideFile": { "type": "string", "pattern": "^journal/events-[0-9]{8}T[0-9]{9}Z(-[0-9]+)?\\.jsonl$", "description": "A journal set aside, by its path from the unit's folder." },
+    "JournalAside": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "bytes", "state"],
+      "description": "A journal that was set aside, by what the first line of the one in use says and by what is in its folder.",
+      "properties": {
+        "file": { "$ref": "#/$defs/AsideFile" },
+        "bytes": { "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }], "description": "How long it is; null when it is not there." },
+        "state": { "enum": ["kept", "changed", "gone", "unnamed"], "description": "`kept`: it is there as it was set aside. `changed`: what is there has another length. `gone`: nothing is there, and what it alone said is lost. `unnamed`: it is there, and no journal in use says that it was set aside: what it says is not taken for the unit's." }
+      }
+    },
+    "JournalAsideRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What `POST …/episodes/:episode/journal/aside` takes (ADR-0142).",
+      "properties": { "dryRun": { "type": "boolean", "description": "Say what would be, and change nothing." } }
+    },
+    "JournalSetAside": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unit", "dryRun", "aside", "carried", "inGit"],
+      "description": "What was done of a unit's full journal, or would be: where the old one is kept, and what the new one began with. The operator's only. Refused 409, with nothing changed, as `JournalErrorCode` says.",
+      "properties": {
+        "unit": { "$ref": "agent-session.schema.json#/$defs/UnitKey" },
+        "dryRun": { "type": "boolean" },
+        "aside": { "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/KeptJournal", "description": "The old one, kept; of a dry run, what it would be called." },
+        "carried": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["lines", "bytes", "spentBytes", "runs", "stages"],
+          "properties": {
+            "lines": { "type": "integer", "minimum": 0 },
+            "bytes": { "type": "integer", "minimum": 0 },
+            "spentBytes": { "type": "integer", "minimum": 0, "description": "Of those, what was spent and put aside: always carried whole." },
+            "runs": { "type": "integer", "minimum": 0, "description": "Runs of a tool that began and have no end in the journal: carried whole." },
+            "stages": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["stageId", "attempts", "claimOpen", "takesLeft"],
+                "properties": {
+                  "stageId": { "type": "string", "minLength": 1 },
+                  "attempts": { "type": "integer", "minimum": 0, "description": "How many of its attempts were carried." },
+                  "claimOpen": { "type": "boolean", "description": "Whether one of them is at work still: it ends in the new journal." },
+                  "takesLeft": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "description": "The takes, by their attempts' numbers, that cannot be chosen once it is done: their files stay under `attempts/`. Choose first the one that is wanted." }
+                }
+              }
+            }
+          }
+        },
+        "inGit": { "type": "boolean", "description": "Whether the unit is in a folder of git. Another copy of the channel that goes on with the old journal and is then merged leaves one that nobody reads until a person mends it: take in what the others did before, and send this at once after." },
+        "journal": { "type": "object", "additionalProperties": false, "required": ["bytes", "room"], "description": "How long the new one is, and the length at which work stops. Absent of a dry run.", "properties": { "bytes": { "type": "integer", "minimum": 0 }, "room": { "type": "integer", "minimum": 0 } } }
       }
     },
     "JournalLevel": {
@@ -146,6 +204,16 @@
       "properties": {
         "unit": { "$ref": "agent-session.schema.json#/$defs/UnitKey" },
         "lines": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "UnitAside": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unit", "journals"],
+      "description": "A unit whose journal took the place of one or more that a person set aside (ADR-0142).",
+      "properties": {
+        "unit": { "$ref": "agent-session.schema.json#/$defs/UnitKey" },
+        "journals": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/JournalAside" } }
       }
     },
     "UnreadJournal": {
@@ -277,13 +345,19 @@
         "earlier": { "oneOf": [{ "$ref": "#/$defs/Cursor" }, { "type": "null" }], "description": "This page's oldest entry when there are older ones, as `<id>@<unit>#<offset>`: ask `before` with it. Null when the page holds the oldest." },
         "unread": { "type": "array", "items": { "$ref": "#/$defs/UnreadJournal" }, "description": "The units whose journal could not be read, and why: their events are in no page." },
         "malformed": { "type": "array", "items": { "$ref": "#/$defs/UnitLines" }, "description": "The units whose journal holds lines that are not an event this version reads, and how many." },
+        "aside": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/UnitAside" },
+          "description": "The units with journals set aside, whatever the page, whose events are not in this list: each is read at its unit's own journal, with `aside`. Absent when there is none."
+        },
         "unfinished": { "type": "array", "items": { "$ref": "#/$defs/UnitUnfinished" }, "description": "The units with steps a process was stopped in before they were made whole (ADR-0106), as each unit's own journal says them, whatever the page. Empty when there is none." }
       }
     },
     "JournalErrorCode": {
       "type": "string",
-      "enum": ["BAD_REQUEST", "UNIT_NOT_FOUND", "JOURNAL_UNREADABLE"],
-      "description": "Why a read of a journal refused: the query is not one it takes, or names an event the unit's journal does not hold (400); the unit or the film is not in the library (404); the unit's journal cannot be read (500)."
+      "enum": ["BAD_REQUEST", "UNIT_NOT_FOUND", "JOURNAL_UNREADABLE", "OPERATOR_REQUIRED", "JOURNAL_HAS_ROOM", "JOURNAL_TOO_LONG", "JOURNAL_TOO_MUCH_TO_CARRY", "JOURNAL_NOT_A_FILE", "JOURNAL_LINE_UNREADABLE", "JOURNAL_CARRIED_DIFFERS", "JOURNAL_STAGE_UNTOLD", "JOURNAL_MERGED", "TURN_UNDER_WAY", "FILE_BUSY"],
+      "description": "Why a read of a journal refused: the query is not one it takes, or names an event or a journal set aside that the unit does not hold (400); the unit or the film is not in the library (404); the unit's journal cannot be read (500). Why one is not set aside, with nothing changed (409, but for the first): `OPERATOR_REQUIRED` (403), it is a person's; `JOURNAL_HAS_ROOM`, it is not long enough yet; `JOURNAL_TOO_LONG`, it is over what is read to set one aside; `JOURNAL_TOO_MUCH_TO_CARRY`, more than half a journal is still in force; `JOURNAL_NOT_A_FILE`, a link or no file is at its place; `JOURNAL_LINE_UNREADABLE`, a line of it, named, is no event; `JOURNAL_CARRIED_DIFFERS`, what would be carried says another thing of a stage than the journal does (`details.stageId`): its take is chosen again, or it is decided on again, first; `JOURNAL_STAGE_UNTOLD`, its lines of a stage (`details.stageId`) tell no one story by this machine's clock, which is set right, or a person mends them in the file, first; `JOURNAL_MERGED`, it took the place of one and two copies were merged in it, at any length; `TURN_UNDER_WAY`, the agent is at work on the unit, or in a film on a level above or below it; `FILE_BUSY`, the same may pass in a moment."
     },
     "JournalRefusal": {
       "type": "object",

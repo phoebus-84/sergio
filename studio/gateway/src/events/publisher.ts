@@ -132,8 +132,8 @@ export class EventPublisher {
   private readStatus: NonNullable<EventPublisherOptions["readStatus"]>;
   private knownStages = new Map<string, StageState[]>();
   private readReviews: NonNullable<EventPublisherOptions["readReviews"]>;
-  /** By unit: how many review records its journal held at the last reading (#209). */
-  private knownReviews = new Map<string, number>();
+  /** By unit: the review records its journal held at the last reading, each by what it says (#209). */
+  private knownReviews = new Map<string, string[]>();
   private watched = new Map<string, { ref: EpisodeRef; pipeline?: string; touched: number }>();
   private interval: ReturnType<typeof setInterval> | null = null;
   /** Whether `prime` was called: from then on, a unit read for the first time outside priming says its stages. */
@@ -340,7 +340,9 @@ export class EventPublisher {
 
   /**
    * Say the review records added since the unit's last reading (#209). The
-   * journal is only appended to: one that holds fewer than were read is
+   * journal is only appended to, but for one that took the place of another
+   * that a person set aside (ADR-0142): it begins with some of the other's, and
+   * those after the last of them are new. One that holds none of what was read is
    * another file (restored, rewritten), and is kept as it is, unsaid. A
    * unit read for the first time says the last record of each stage when its
    * stages are said, and nothing when they are not.
@@ -353,7 +355,8 @@ export class EventPublisher {
       return; // unread: the next reading compares with what was read before.
     }
     const known = this.knownReviews.get(key);
-    this.knownReviews.set(key, records.length);
+    const now = records.map(({ stageId, decision, at, origin }) => `${at} ${decision} ${origin} ${stageId}`);
+    this.knownReviews.set(key, now);
     if (!announce) return;
     let added: UnitReviewRecord[];
     if (known === undefined) {
@@ -361,7 +364,10 @@ export class EventPublisher {
       for (const record of records) last.set(record.stageId, record);
       added = records.filter((record) => last.get(record.stageId) === record);
     } else {
-      added = records.length > known ? records.slice(known) : [];
+      const isLonger = known.every((one, i) => now[i] === one);
+      const read = new Set(isLonger ? [] : known);
+      const last = isLonger ? known.length - 1 : now.map((one) => read.has(one)).lastIndexOf(true);
+      added = isLonger || last >= 0 ? records.slice(last + 1) : [];
     }
     for (const record of added) {
       const common = { unit: key, stageId: record.stageId };

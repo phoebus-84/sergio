@@ -45,7 +45,7 @@ const CHANGE = {
   "file-history.mjs": "its functions, above", "guarded-write.mjs": "asks the doors, which ask",
   // What the engine keeps for itself, which no tool names.
   "cache-mark.mjs": "the mark of its caches", "engine-folder-now.mjs": "a folder of its own", "engine-folder.mjs": "the same", "file-locks.mjs": "its locks", "lock-file.mjs": "the same", "ledger-lock.mjs": "the same",
-  "file-place.mjs": "a probe of how the disk folds names", "file-revisions-now.mjs": "what is kept of a file", "file-revisions.mjs": "the same", "journal.mjs": "a journal's folder", "level-journal.mjs": "the same",
+  "file-place.mjs": "a probe of how the disk folds names", "file-revisions-now.mjs": "what is kept of a file", "file-revisions.mjs": "the same", "journal.mjs": "a journal's folder", "journal-aside.mjs": "a unit's full journal, kept under another name: a person asks it, and no tool does", "level-journal.mjs": "the same",
   "library-moves.mjs": "the count of what moved", "move-at-once.mjs": "the same", "older-spend.mjs": "the ledger", "recovered.mjs": "what could not be put in place, in its cache", "step-record.mjs": "a step written down", "turn-files.mjs": "what it knows of a turn",
   "unit-outputs.mjs": "where a step makes its files; what it puts in the unit goes by the history", "unit-space.mjs": "kept versions and caches, freed by a person",
   // The library's own, of no level.

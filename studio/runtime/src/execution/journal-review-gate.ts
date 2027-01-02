@@ -10,6 +10,7 @@
 import { readFile } from "node:fs/promises";
 import * as path from "node:path";
 import { parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
+import { whyMerged } from "@studio/contracts/src/journal-aside.mjs";
 import { deriveGateState } from "@studio/contracts/src/gate-review.mjs";
 import { peopleOf } from "@studio/contracts/src/people.mjs";
 import { whereUnitIs } from "@studio/contracts/src/unit-outputs.mjs";
@@ -83,6 +84,9 @@ export class JournalReviewGate implements ReviewGate {
         reason: `has a review that cannot be read: ${e instanceof Error ? e.message : String(e)}`,
       };
     }
+
+    const merged = whyMerged(events);
+    if (merged !== null) return { state: "outstanding", reason: `has a review that cannot be told: ${merged}` };
 
     const people = peopleOf(whereUnitIs(episodeDir).root, ctx.episode.split("/")[0]!, { key: this.key });
 

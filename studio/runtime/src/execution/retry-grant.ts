@@ -11,7 +11,8 @@ import type { ResolvedStage } from "../pipeline/types.js";
  *
  * A claim given back (#237) is not a try: it is passed over, so it neither
  * moves the binding nor uses the grant up. `nextAttempt` counts tries, which
- * is the attempt number itself in a journal with no claim given back.
+ * is the attempt number itself in a journal with no claim given back. Those of
+ * the journals set aside count as they did (ADR-0142).
  */
 export function retryBinding(stage: ResolvedStage, instance: StageInstance) {
   const tries = instance.attempts.filter((a) => a.outcome !== "released");
@@ -20,7 +21,7 @@ export function retryBinding(stage: ResolvedStage, instance: StageInstance) {
     planHash: planHashOf(stage.definition),
     afterAttempt: last.number,
     afterLeaseId: last.leaseId,
-    nextAttempt: tries.length + 1,
+    nextAttempt: (instance.before?.tries ?? 0) + tries.length + 1,
   };
 }
 

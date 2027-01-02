@@ -2391,6 +2391,72 @@ node studio/runtime/dist/src/cli.js budget my-channel/my-series/ep001 release rs
 Only the operator can release a reservation, because releasing frees budget.
 The gateway's `POST …/budget/reservations/:id/release` has the same rule.
 
+### A journal that is full
+
+A unit's journal is read up to 64 MiB, and work stops some 4 MiB before that.
+`vpr status` and the gateway's `GET …/status` say so from three quarters of it
+on, in `journals`: the unit's own, and in a film that of the level it pays from. Set it aside
+([ADR-0142](adr/0142-a-units-full-journal-is-set-aside-by-a-person.md)):
+
+```bash
+node studio/runtime/dist/src/cli.js journal my-channel/my-series/ep001 aside --dry-run --library "$PWD/library"
+node studio/runtime/dist/src/cli.js journal my-channel/my-series/ep001 aside --library "$PWD/library"
+```
+
+It is the operator's alone. The old journal stays beside the new one, as
+`journal/events-<when>.jsonl`, and the new one begins with what is still in
+force: what was spent, who is at work, the takes in use and what was decided.
+
+- **Ask with `--dry-run` first.** It names the takes that could be chosen no
+  more. Choose the one you want before. Their files stay under
+  `attempts/<stage>/<attempt>/`; «Libera spazio» shows their earlier copies as
+  kept, and you delete by hand those you do not want.
+- **In a channel shared by git**, take in what the others did, set the journal
+  aside, and send it at once. Where two copies went on all the same and were
+  merged, see [below](#a-journal-that-two-copies-were-merged-in).
+- **A kept journal is yours to delete**, and nobody else's. It frees its own
+  length, and lets «Libera spazio» free the copies of the older takes. What it
+  alone said is then lost: the history before it, and how older assets were made.
+
+**A line that cannot be read** is mended by hand: the refusal says its number.
+Stop the gateway and every tool on the unit, and copy the file first. Put the line
+right if you can tell what it said, or take that one line out. Each line is one JSON
+object, and a `spend-` line is money: take none of those out.
+
+### A journal that two copies were merged in
+
+A journal that took the place of one set aside, and that git then merged with
+another copy's, may say `JOURNAL_MERGED`: its lines no longer tell which work came
+last, so the unit is held, and its journal is not set aside. Nothing is lost, both
+copies' journals are whole in git, and what was spent is counted whole meanwhile.
+The engine does not make one journal of the two yet. You keep one copy's, and add
+what the other one spent, and what was paid since the merge.
+
+**What it costs:** everything else the other copy did on that unit is not in force.
+Its takes are made again, or put in place by hand from `attempts/`; an approval is
+given again, and **so is a rejection**: before you go on, look at what was sent
+back in the other copy.
+
+Stop the gateway and every tool on the channel first. Then, in the channel's folder:
+
+```sh
+J=series/my-series/episodes/ep001/journal/events.jsonl
+KEEP=HEAD^1 OTHER=HEAD^2   # the two copies, when the last commit is the merge
+git show "$KEEP:./$J" > keep.jsonl
+git show "$OTHER:./$J" > other.jsonl
+cp "$J" now.jsonl          # as it is now: what was paid since the merge is in it alone
+grep '"type":"approval-rejected"' other.jsonl                       # what was sent back there
+awk 'FILENAME == ARGV[1] { had[$0]; next } /"type":"spend-/ && !($0 in had) { had[$0]; print }' keep.jsonl other.jsonl now.jsonl > spent.jsonl
+cat keep.jsonl spent.jsonl > "$J" && rm keep.jsonl other.jsonl now.jsonl spent.jsonl
+```
+
+Keep the copy whose journal begins with `journal-set-aside`; where both do, the one
+in which more was decided. After a rebase there is no merge: `git log` and
+`git reflog` say which commits the two copies were. Leave none of the
+`spend-` lines out, of the other copy or of the journal as it is now, or money
+that was paid is not counted. Start the gateway again,
+see that `vpr status` says the unit's stages, and send the change to the others.
+
 **What the budget does not stop:** the ledger keeps Pi's *tools* honest. Pi's
 environment holds `FAL_KEY`, so a `curl` from its shell reaches fal with no
 reservation, and spend lines are not signed. This is the same same-user

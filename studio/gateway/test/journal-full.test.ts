@@ -66,7 +66,7 @@ it.each([["full", FULL], ["longer than is read", OVER]])("a journal that is %s s
   grow(bytes);
   await staysAtEachDoor();
   const { body } = await gateway.answered("a claim", gateway.ask("person", post(`${SHOT.unit}/stages/plan/claim`, {})));
-  expect(JSON.stringify(body)).toMatch(bytes === FULL ? /its journal is full: it is read up to 64 MiB.*The engine cannot set it aside yet/ : /could not be read: it is \d+ bytes, over the 67108864 that are read/);
+  expect(JSON.stringify(body)).toMatch(bytes === FULL ? /its journal is full: it is read up to 64 MiB.*A person sets a unit's aside, and work goes on in a new one; a channel's or a series' own cannot be yet/ : /could not be read: it is \d+ bytes, over the 67108864 that are read/);
 });
 
 /** A film's shots asked of a person at every stage, and what their plan stands at. */

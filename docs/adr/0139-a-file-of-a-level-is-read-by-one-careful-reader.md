@@ -6,7 +6,8 @@ Proposed; accepted when the change that implements it is merged. The two decisio
 [ADR-0073](0073-the-operator-chooses-how-far-the-agent-is-held-to-the-tools.md) (the files only the engine writes),
 [ADR-0115](0115-what-a-person-pays-is-set-by-nothing-the-agent-can-write.md) (what cannot be read stops what is paid),
 [ADR-0118](0118-a-series-and-a-channel-have-a-history-of-their-own-files.md) (a channel's and a series' own journal) and
-[ADR-0135](0135-what-an-earlier-review-holds-where-nobody-is-asked-now.md) (what says who decides, read whole or not at all).
+[ADR-0135](0135-what-an-earlier-review-holds-where-nobody-is-asked-now.md) (what says who decides, read whole or not at all). Amended by
+[ADR-0142](0142-a-units-full-journal-is-set-aside-by-a-person.md): a person sets a unit's full journal aside.
 
 ## Context
 
@@ -72,7 +73,7 @@ Its files, its series' and its channel's are read as a shot's, its scene's and i
 
 ## Costs, and limits
 
-- **A full journal is not set aside by the engine yet, and must not be moved by hand.** What is left at its end is for the money first: a person's decision may be refused there too, when it would take what is counted for that. It is that of some three times the longest film foreseen, and its unit says so when something is claimed or reserved, not before. A file changed while it is full is changed, and no line says it.
+- **A full journal must not be moved by hand.** A person sets a unit's aside (ADR-0142). What is left at its end is for the money first: a person's decision may be refused there too, when it would take what is counted for that. It is that of some three times the longest film foreseen, and its unit says so when something is claimed or reserved, not before. A file changed while it is full is changed, and no line says it.
 - A listing still names the default pipeline beside a unit that is blocked for its `pipeline.yaml`: the field must name one. `null` there is left to a later step, as it is a change for clients.
 - A list does not yet say what it could not read: a review, a title or a `.uiignore` that cannot be read is passed over.
 - What holds here is of the gateway's own modules, and of the packages it is built on. A tool that a person runs from the application runs in the gateway's process (ADR-0085), and still reads some of a unit's files as it did: the test names the modules.

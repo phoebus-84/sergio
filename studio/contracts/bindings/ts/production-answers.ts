@@ -158,6 +158,17 @@ export interface StageStatusReport {
   take?: TakeSummary;
 }
 
+export interface JournalRoom {
+  /** Whose it is, `<channel>/<series>/<episode>`. */
+  unit: string;
+  /** How long it is. */
+  bytes: number;
+  /** The length at which work stops: what is past it is kept for what was already paid and for what a person decides. */
+  room: number;
+  /** `full`: nothing new is claimed, done or reserved until it is set aside. */
+  state: "near" | "full";
+}
+
 export interface StatusAnswer {
   ok: true;
   data: {
@@ -167,6 +178,8 @@ export interface StatusAnswer {
     /** Whether the stages follow the unit's journal or its files (a spec-driven series episode). */
     source: "journal" | "files";
     stages: StageStatusReport[];
+    /** The journals this unit's work is written in that have taken three quarters of their room (ADR-0142): its own, and, in a film, the one of the level it pays from. Absent while none has. */
+    journals?: JournalRoom[];
   };
 }
 
@@ -233,6 +246,8 @@ export interface StageTakesReport {
   stageId: string;
   selected: SelectedTake | null;
   candidates: CandidateReport[];
+  /** How many takes more the stage had that are in a journal set aside (ADR-0142): they can no longer be chosen, and their files are still under `attempts/`. Absent when there is none. */
+  left?: number;
   /** The selected take's files not as recorded; `drift` says how each is not. */
   drifted: string[];
   drift: TakeDriftEntry[];
@@ -255,8 +270,8 @@ export interface TakesAnswer {
 }
 
 export interface ExecutionError {
-  /** `INPUT_INVALID`: a value not of the form it must have; a decision answers it 400 `VALIDATION` in the gateway's envelope instead (#215). */
-  code: "PIPELINE_UNRESOLVED" | "JOURNAL_UNREADABLE" | "REPLAY_INVALID" | "STAGE_UNKNOWN" | "MODE_UNSUPPORTED" | "EVIDENCE_UNREADABLE" | "INPUT_INVALID";
+  /** `JOURNAL_MERGED`: the unit's journal took the place of one set aside, and was merged with another copy of it, so what is in force cannot be told: nothing goes on until a person sets the journal aside, whatever its length, which makes one of the two (ADR-0142). `INPUT_INVALID`: a value not of the form it must have; a decision answers it 400 `VALIDATION` in the gateway's envelope instead (#215). */
+  code: "PIPELINE_UNRESOLVED" | "JOURNAL_UNREADABLE" | "JOURNAL_MERGED" | "REPLAY_INVALID" | "STAGE_UNKNOWN" | "MODE_UNSUPPORTED" | "EVIDENCE_UNREADABLE" | "INPUT_INVALID";
   message: string;
   /** What ran before a hard error stopped a rerun partway. */
   partialOutcomes?: StageOutcome[];

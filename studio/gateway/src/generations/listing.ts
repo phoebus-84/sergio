@@ -40,6 +40,7 @@ import { revisionOf } from "@studio/contracts/src/file-history.mjs";
 import { isNameHeld } from "@studio/contracts/src/file-locks.mjs";
 import { assetOfFile, assetOfPrompt, assetOfRecord, boundedParams, isAsset, kindOfAsset, moneyOfSpends, promptPathOf } from "@studio/contracts/src/generation-assets.mjs";
 import { resultsOfRun } from "@studio/contracts/src/generation-results.mjs";
+import { journalsAside } from "@studio/contracts/src/journal-aside.mjs";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { stepsLock } from "@studio/contracts/src/step-record.mjs";
 import { unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
@@ -461,6 +462,7 @@ async function listOnce(options: ListingOptions, ref: UnitRef, { asset, kind, li
   const index = await reader.current(join(dir, JOURNAL_RELATIVE_PATH));
   if (!index && unitFolder(root, ref) === null) throw new NoSuchUnit();
   answer.malformed = index?.malformed ?? 0;
+  if (index?.tookPlace) answer.aside = await journalsAside(dir, (await reader.lineAt(index, 0))?.event() ?? null);
   const ledgers: JournalIndex[] = [];
   for (const { unit, file } of above) {
     try {

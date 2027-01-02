@@ -31,10 +31,11 @@ import { engineRecordAt } from "@studio/contracts/src/engine-records.mjs";
 import { JOURNAL_PAGE_LIMIT, validateJournalAnswer } from "@studio/contracts/src/journal-answers.mjs";
 import { ownerOf, placeAt, realPathOf } from "@studio/contracts/src/file-place.mjs";
 import { noLongerKept, revisionFile } from "@studio/contracts/src/file-revisions.mjs";
+import { journalsAside } from "@studio/contracts/src/journal-aside.mjs";
 import { EngineFolderRefused } from "@studio/contracts/src/engine-folder.mjs";
 import { EPISODES_CONTAINER, SERIES_CONTAINER, unitLevel } from "@studio/contracts/src/layout.mjs";
 import type {
-  CutStepStanding, FilmJournal, FilmJournalEntry, FilmJournalQuery, JournalErrorCode, JournalQuery, NoLongerKept, StepElsewhere, Undo, UnitJournal,
+  CutStepStanding, FilmJournal, FilmJournalEntry, FilmJournalQuery, JournalAside, JournalErrorCode, JournalQuery, NoLongerKept, StepElsewhere, Undo, UnitJournal,
 } from "@studio/contracts/bindings/ts/journal-answers.ts";
 import { CUT_HISTORY_KEPT, FilmError, cutHistory, isAgentsToTake, existingUnitDir, filmUnit, listScenes, listShots, readCut, revisionOf, sceneUnit, shotUnit, unitOf, type CutHistory } from "@studio/film";
 import { isName, unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
@@ -67,6 +68,9 @@ export function queryOf(raw: Record<string, unknown>): Record<string, unknown> {
 
 export const problems = (found: Array<{ path: string; message: string }>) =>
   ({ problems: found.map(({ path, message }) => ({ path, message })) });
+
+/** The longest journal that is set aside, and read after. */
+const MOST_KEPT = 1024 ** 3;
 
 const segment = encodeURIComponent;
 
@@ -456,8 +460,14 @@ async function journalNow(reader: JournalReader, root: string, ref: UnitRef): Pr
   return file === null ? null : reader.current(file);
 }
 
+/** The journals of a unit that were set aside, as its own says them and as they are there now. */
+const asideOf = async (reader: JournalReader, root: string, ref: UnitRef, index: JournalIndex | null): Promise<JournalAside[]> => {
+  const folder = unitFolder(root, ref);
+  return folder === null ? [] : journalsAside(folder, index?.tookPlace ? (await reader.lineAt(index, 0))?.event() ?? null : null);
+};
+
 /** The journals of several units as one list: a film's, its scenes' and its shots' (#189), or a channel's or a series' own with those below it (ADR-0098). */
-export type MergedJournal = Pick<FilmJournal, "entries" | "earlier" | "unread" | "malformed" | "unfinished">;
+export type MergedJournal = Pick<FilmJournal, "entries" | "earlier" | "unread" | "malformed" | "unfinished" | "aside">;
 
 /**
  * A page of the units' journals as one list, newest first by event id, each
@@ -492,6 +502,7 @@ async function mergeOnce(
       if (!index) continue;
       if (index.malformed > 0) answer.malformed.push({ unit: unitKeyOf(ref), lines: index.malformed });
       const key = unitKeyOf(ref);
+      if (index.tookPlace) (answer.aside ??= []).push({ unit: key, journals: await asideOf(reader, root, ref, index) });
       if (index.indexed && (step !== undefined || type !== undefined)) read.push({ ref, key, index, ...(await topOf(reader, index, key, limit, cursor, { step, type })), taken: 0 });
       else if (index.indexed) read.push({ ref, key, index, below: belowCursor(index, key, cursor), taken: 0 });
       else read.push({ ref, key, index, ...(await topFromFile(reader, index, key, limit, cursor, { step, type })), taken: 0 });
@@ -576,8 +587,9 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
   const { root } = options;
   const reader = options.reader ?? new JournalReader();
 
-  /** For each of a page's events, what puts it back, and what no longer can. */
-  const undosOf = async (ref: UnitRef, events: UnitJournal["events"], asker: Origin): Promise<Pick<UnitJournal, "undo" | "noLongerKept" | "cutStep">> => {
+  /** For each of a page's events, what puts it back, and what no longer can. Nothing is put back from a journal set aside. */
+  const undosOf = async (ref: UnitRef, events: UnitJournal["events"], asker: Origin, isAside: boolean): Promise<Pick<UnitJournal, "undo" | "noLongerKept" | "cutStep">> => {
+    if (isAside) return { undo: events.map(() => null), noLongerKept: events.map(() => null), cutStep: events.map(() => null) };
     const cuts: CutsNow = new Map();
     const each = await Promise.all(events.map((event) => undoNow(root, ref, event as JournalEvent, asker, cuts)));
     return { undo: each.map((one) => one.undo), noLongerKept: each.map((one) => one.noLongerKept), cutStep: each.map((one) => one.cutStep) };
@@ -607,7 +619,7 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
     schema: {
       description:
         "A page of a unit's journal, oldest first in the order of its lines: the last `limit` events (1 to 200, 50 by default), " +
-        "or those just before the event `before`, and in `undo`, for each, what puts it back where the engine can; `earlier` names the page before; `type` and `correlationId` (a step) keep only theirs, and with a step `elsewhere` says which other journals of the film or the channel hold more of it. UnitJournal in journal-answers.schema.json.",
+        "or those just before the event `before`, and in `undo`, for each, what puts it back where the engine can; `earlier` names the page before; `aside` names the journals a person set aside and, asked, is one of them, read the same way; `type` and `correlationId` (a step) keep only theirs, and with a step `elsewhere` says which other journals of the film or the channel hold more of it. UnitJournal in journal-answers.schema.json.",
       tags: ["production"],
     } as never,
   }, async (request, reply) => {
@@ -620,27 +632,38 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
     const query = queryOf(request.query ?? {});
     const found = validateJournalAnswer("JournalQuery", query);
     if (found.length > 0) return refuse(reply, 400, "BAD_REQUEST", "The query is not one this route takes.", problems(found));
-    const { limit = JOURNAL_PAGE_LIMIT.default, before, type, correlationId: step } = query as JournalQuery;
+    const { limit = JOURNAL_PAGE_LIMIT.default, before, type, correlationId: step, aside } = query as JournalQuery;
     const cursor = cursorOf(before);
     if (cursor?.unit !== undefined && cursor.unit !== unitKeyOf(ref)) {
       return refuse(reply, 400, "BAD_REQUEST", `${before} names an event of ${cursor.unit}, not of ${unitKeyOf(ref)}.`);
     }
 
+    /** A place a page named, which the journal does not have: the older page may be in one set aside since. */
+    const notHeld = (answer: UnitJournal, why = "") => refuse(reply, 400, "BAD_REQUEST", `The journal of ${unitKeyOf(ref)} does not hold ${before}${why}.${answer.aside && aside === undefined ? " A person set an earlier one aside: read from the newest event again, and what is older with `aside`." : ""}`);
+
     const page = async () => {
-      const index = await journalNow(reader, root, ref);
+      const inUse = await journalNow(reader, root, ref);
       // Its folder may have gone with it, since it was looked for.
-      if (!index && !unitFolder(root, ref)) return noUnit();
-      const answer: UnitJournal = { unit: unitKeyOf(ref), events: [], undo: [], noLongerKept: [], cutStep: [], earlier: null, malformed: index?.malformed ?? 0, unfinished: await unfinishedOf(root, ref), ...(step === undefined ? {} : { elsewhere: await elsewhereOf(ref, step) }) };
+      const folder = unitFolder(root, ref);
+      if (!inUse && !folder) return noUnit();
+      const kept = await asideOf(reader, root, ref, inUse);
+      if (aside !== undefined && !kept.some(({ file, state }) => file === aside && (state === "kept" || state === "changed"))) {
+        return refuse(reply, 400, "BAD_REQUEST", `${unitKeyOf(ref)} has no journal set aside as ${aside}${kept.some(({ file, state }) => file === aside && state === "unnamed") ? ": a file of that name is there, and the unit's journal does not say it was set aside, so nothing it says is taken for the unit's" : ""}.`);
+      }
+      const long = aside === undefined ? undefined : kept.find(({ file, bytes }) => file === aside && (bytes ?? 0) > MOST_KEPT);
+      if (long) throw new JournalUnreadable(`it is ${long.bytes} bytes, and one that was set aside is read up to ${MOST_KEPT}`);
+      const index = aside === undefined || !folder ? inUse : await reader.current(join(folder, ...aside.split("/")));
+      const answer: UnitJournal = { unit: unitKeyOf(ref), events: [], undo: [], noLongerKept: [], cutStep: [], earlier: null, malformed: index?.malformed ?? 0, unfinished: await unfinishedOf(root, ref), ...(kept.length === 0 ? {} : { aside: kept }), ...(step === undefined ? {} : { elsewhere: await elsewhereOf(ref, step) }) };
       if (!index) {
-        if (before) return refuse(reply, 400, "BAD_REQUEST", `The journal of ${unitKeyOf(ref)} does not hold ${before}: it has no event.`);
+        if (before) return notHeld(answer, ": it has no event");
         return answer;
       }
       if (!index.indexed) {
         // Its lines are not kept (the reader's bound): the page is read from the file's end.
         const read = await unitPageFromFile(reader, index, limit, cursor, type, step);
-        if (!read.found) return refuse(reply, 400, "BAD_REQUEST", `The journal of ${unitKeyOf(ref)} does not hold ${before}.`);
+        if (!read.found) return notHeld(answer);
         answer.events = read.events.map(({ event }) => event);
-        Object.assign(answer, await undosOf(ref, answer.events, originOf(request)));
+        Object.assign(answer, await undosOf(ref, answer.events, originOf(request), aside !== undefined));
         const oldest = read.events[0];
         answer.earlier = read.older && oldest ? `${oldest.event.id}#${oldest.offset}` : null;
         return answer;
@@ -648,7 +671,7 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
       let end = index.count;
       if (cursor) {
         end = index.placeOf(cursor.id, cursor.offset);
-        if (end < 0) return refuse(reply, 400, "BAD_REQUEST", `The journal of ${unitKeyOf(ref)} does not hold ${before}.`);
+        if (end < 0) return notHeld(answer);
       }
       const wanted = function* () {
         for (let at = end - 1; at >= 0; at -= 1) if (!type || index.kindAt(at) === type) yield at;
@@ -672,7 +695,7 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
         }
         answer.events = await reader.events(index, places.reverse());
       }
-      Object.assign(answer, await undosOf(ref, answer.events, originOf(request)));
+      Object.assign(answer, await undosOf(ref, answer.events, originOf(request), aside !== undefined));
       answer.earlier = older && places.length > 0 ? `${index.idAt(places[0]!)}#${index.offsetAt(places[0]!)}` : null;
       return answer;
     };

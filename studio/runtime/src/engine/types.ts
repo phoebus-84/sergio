@@ -2,6 +2,7 @@
 // Stage engine types
 // ---------------------------------------------------------------------------
 
+import type { LeftBehind } from "@studio/contracts/src/execution-state.mjs";
 import type { ResolvedPipeline } from "../pipeline/types.js";
 
 /** The states a stage can be in. */
@@ -43,6 +44,8 @@ export interface StageInstance {
   outputArtifacts: string[];
   /** When this stage instance was first created. */
   createdAt: string;
+  /** What of it is in the journals set aside alone (ADR-0142). */
+  before?: LeftBehind;
 }
 
 /** Execution context for the stage engine. */

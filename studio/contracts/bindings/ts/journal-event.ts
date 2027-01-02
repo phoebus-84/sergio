@@ -12,7 +12,7 @@ export interface EpisodeRef {
 
 export type Actor = "pi" | "gateway" | "runtime" | "human" | "system";
 
-export type EventType = "stage-leased" | "stage-started" | "stage-completed" | "stage-failed" | "stage-released" | "stage-retry-granted" | "attempt-recorded" | "approval-granted" | "approval-requested" | "approval-rejected" | "comment-added" | "artifact-written" | "staleness-marked" | "take-selected" | "spend-reserved" | "spend-settled" | "spend-released" | "spend-carried" | "supersession-recorded" | "deliverable-current-changed" | "cut-changed" | "file-changed" | "manifest-changed" | "unit-created" | "tool-run" | "tool-run-started" | "result-chosen" | "step-undone" | "step-dropped" | "step-finished" | "turn-unrecorded" | "space-freed" | "pairing-made" | "episode.created" | "episode.status_changed" | "stage.started" | "stage.completed" | "stage.failed" | "artifact.created" | "artifact.updated" | "budget.updated" | "review.created" | "review.resolved" | "settings.changed" | "snapshot.created";
+export type EventType = "stage-leased" | "stage-started" | "stage-completed" | "stage-failed" | "stage-released" | "stage-retry-granted" | "attempt-recorded" | "approval-granted" | "approval-requested" | "approval-rejected" | "comment-added" | "artifact-written" | "staleness-marked" | "take-selected" | "spend-reserved" | "spend-settled" | "spend-released" | "spend-carried" | "supersession-recorded" | "deliverable-current-changed" | "cut-changed" | "file-changed" | "manifest-changed" | "unit-created" | "tool-run" | "tool-run-started" | "result-chosen" | "step-undone" | "step-dropped" | "step-finished" | "turn-unrecorded" | "space-freed" | "pairing-made" | "journal-set-aside" | "episode.created" | "episode.status_changed" | "stage.started" | "stage.completed" | "stage.failed" | "artifact.created" | "artifact.updated" | "budget.updated" | "review.created" | "review.resolved" | "settings.changed" | "snapshot.created";
 
 export type EventData = Record<string, unknown>;
 
@@ -137,6 +137,36 @@ export interface SpaceFreedData {
   unconfirmed?: string;
   /** That it cannot be undone, in a sentence a person reads. */
   note: string;
+}
+
+export interface KeptJournal {
+  file: string;
+  bytes: number;
+  lines: number;
+}
+
+export interface JournalSetAsideData {
+  /** Only a person sets one aside. */
+  origin: "human";
+  /** Every journal of the unit that was set aside, oldest first: the last is the one this took the place of. */
+  kept: KeptJournal[];
+  /** How many lines were carried, and the SHA-256 of their events' ids in order, by which a journal merged with another is told. */
+  carried: {
+    lines: number;
+    ids: string;
+  };
+  /** The lines that a stage is told by and that are in the journals set aside alone, by the last 12 characters of their events' ids, one after another: one of them that comes back, of another copy of the channel merged, is told by it. `whole` false where they were too many to be named, and none is. */
+  left: {
+    ids: string;
+    whole: boolean;
+  };
+  /** Of each stage, by its id, what is in the journals set aside alone: how many `attempts`, how many of them were `tries` (not given back), how many left a take (`takes`), and the `highest` number any attempt had, which the next is numbered past. */
+  stages: Record<string, {
+    attempts: number;
+    tries: number;
+    highest: number;
+    takes: number;
+  }>;
 }
 
 export interface PairingMadeData {

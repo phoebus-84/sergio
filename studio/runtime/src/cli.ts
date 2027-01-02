@@ -401,6 +401,7 @@ async function cmdStatus(ctx: CliContext, args: string[]): Promise<number> {
     ...(status.value.hold ? { hold: status.value.hold } : {}),
     stages: status.value.stages,
     budget,
+    ...(status.value.journals ? { journals: status.value.journals } : {}),
   });
   return EX_OK;
 }
@@ -592,6 +593,59 @@ async function cmdBudget(ctx: CliContext, args: string[]): Promise<number> {
   }
   emit(ctx, { message: `Reservation ${reserveId} is released for ${positional[0]}`, reserveId });
   return EX_OK;
+}
+
+// ── journal (ADR-0142) ──────────────────────────────────────────────────────
+
+/**
+ * `vpr journal <unit> aside` sets a unit's full journal aside and goes on with
+ * a new one, as the gateway's `POST …/journal/aside` does: the operator's only,
+ * for what it leaves behind, the takes not in use, cannot be chosen again.
+ * With `--dry-run` it says which those are, and changes nothing.
+ */
+async function cmdJournal(ctx: CliContext, args: string[]): Promise<number> {
+  const positional = args.filter((a, i) => !a.startsWith("--") && !(i > 0 && args[i - 1] === "--library"));
+  const parsed = positional[0] ? parsePath(positional[0]) : null;
+  if (!parsed || positional[1] !== "aside" || positional.length > 2) {
+    emit(ctx, { error: "Usage: vpr journal <channel>/<series>/<episode> aside [--dry-run]" });
+    return EX_USAGE;
+  }
+  let credential;
+  try {
+    credential = resolveCliCredential();
+  } catch (e) {
+    emit(ctx, { error: `${e instanceof Error ? e.message : String(e)}. Nothing was changed.` });
+    return EX_RUNTIME;
+  }
+  if (credential.principal !== "operator") {
+    emit(ctx, { error: "Only the operator sets a journal aside. Nothing was changed.", code: "OPERATOR_REQUIRED" });
+    return EX_RUNTIME;
+  }
+  const root = libraryFrom(args) || ".";
+  const dir = episodePath(root, parsed.channel, parsed.series, parsed.episode);
+  if (!existsSync(dir)) {
+    emit(ctx, { error: `There is no unit ${positional[0]} in the library.`, code: "UNIT_NOT_FOUND" });
+    return EX_RUNTIME;
+  }
+  const { NotSetAside, setJournalAside } = await import("@studio/contracts/src/journal-aside.mjs");
+  try {
+    const people = peopleOf(root, parsed.channel, { key: credential.operatorKey, warn: (message) => ctx.logger.warn(message) });
+    const done = await setJournalAside(root, dir, parsed, { people, dryRun: ctx.dryRun });
+    const left = done.carried.stages.flatMap(({ stageId, takesLeft }) => (takesLeft.length > 0 ? [`${stageId} (${takesLeft.join(", ")})`] : []));
+    emit(ctx, {
+      message: [
+        ctx.dryRun ? `[DRY RUN] The journal of ${positional[0]} would be kept as ${done.aside.file}, and a new one begun with ${done.carried.lines} of its ${done.aside.lines} lines` : `The journal of ${positional[0]} is kept as ${done.aside.file}, and a new one goes on with ${done.carried.lines} of its ${done.aside.lines} lines`,
+        ...(left.length > 0 ? [`Takes that ${ctx.dryRun ? "could" : "can"} be chosen no more: ${left.join("; ")}${ctx.dryRun ? ". Choose first the one that is wanted" : ""}`] : []),
+        ...(done.inGit ? [`The unit is in git: ${ctx.dryRun ? "take in what the others did before, and send this at once after" : "send this now, before anyone goes on with the old journal"}`] : []),
+      ].join(". "),
+      ...done,
+    });
+    return EX_OK;
+  } catch (error) {
+    if (!(error instanceof NotSetAside)) throw error;
+    emit(ctx, { error: `${error.message}.`, code: error.code, ...(Object.keys(error.details).length > 0 ? { details: error.details } : {}) });
+    return EX_RUNTIME;
+  }
 }
 
 // ── validate ────────────────────────────────────────────────────────────────
@@ -2320,6 +2374,7 @@ const COMMANDS: Record<string, CliCommand> = {
   reject: { name: "reject", description: "Reject a stage's output, with a reason", usage: "vpr reject <channel>/<series>/<episode> <stage-id> --note <text> [--review-of <reviewOf>] [--json] [--dry-run]", examples: ["vpr reject my-channel/my-series/ep001 script --note 'the wolf is too frightening'"], run: cmdReject },
   pairing: { name: "pairing", description: "The models a person's approvals have proven in a pipeline's stage: list this library's, or (a maintainer) add one to those Sergio ships", usage: "vpr pairing list | vpr pairing ship <id> [--library <path>] [--json] [--dry-run]", examples: ["vpr pairing list --library ./library --json", "vpr pairing ship 0123456789abcdef --library ./library --dry-run"], run: cmdPairing },
   pin: { name: "pin", description: "Pin shared material (a channel source or another episode), verify it, or renew it to accept a new version", usage: "vpr pin add <channel>/<series>/<episode> <id> --source channel:<name>|episode:<series>/<episode> --used-by <stage>[,<stage>...] [--path <p>]... | vpr pin verify <channel>/<series>/<episode> | vpr pin renew <channel>/<series>/<episode> <id> [--pipeline <name>] [--json] [--dry-run]", examples: ["vpr pin add my-channel/my-series/ep001 source --source channel:my-source --used-by narration", "vpr pin verify my-channel/my-series/ep001", "vpr pin renew my-channel/my-series/ep001 source"], run: cmdPin },
+  journal: { name: "journal", description: "Set a unit's full journal aside and go on with a new one (the operator's only)", usage: "vpr journal <channel>/<series>/<episode> aside [--dry-run] [--json]", examples: ["vpr journal my-channel/my-series/ep001 aside --dry-run", "vpr journal my-channel/my-series/ep001 aside"], run: cmdJournal },
   budget: { name: "budget", description: "Show the episode's spend ledger; the operator can release an open reservation", usage: "vpr budget <channel>/<series>/<episode> [release <reservation-id> [--note <why>]] [--json] [--dry-run]", examples: ["vpr budget my-channel/my-series/ep001", "vpr budget my-channel/my-series/ep001 release rsv_01J9Z… --note 'fal dashboard shows no charge'"], run: cmdBudget },
   person: { name: "person", description: "Who this copy's person is, by their operator key, and what they are called; replace that key, with what they decided carried over to the new one", usage: PERSON_USAGE, examples: ["vpr person", "vpr person name 'Ada'", "vpr person replace-key --library ./library --dry-run", "vpr person replace-key --old-key-file ./operator-key.before --library ./library"], run: cmdPerson },
   sheet: { name: "sheet", description: "Review an episode's layout sheet: approve it, reject it with a note, or see its review; a spec-driven episode renders only with an approval of its current sheet", usage: "vpr sheet approve <channel>/<series>/<episode> [--note <text>] [--dry-run] | vpr sheet reject <channel>/<series>/<episode> --note <text> | vpr sheet status <channel>/<series>/<episode>", examples: ["vpr sheet approve my-channel/my-series/ep001", "vpr sheet reject my-channel/my-series/ep001 --note 'the verse bar covers the hand at 0:12'", "vpr sheet status my-channel/my-series/ep001"], run: cmdSheet },

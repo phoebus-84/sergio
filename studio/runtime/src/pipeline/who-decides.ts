@@ -306,7 +306,8 @@ function enginesManifests(): Map<string, PipelineDefinition> {
 /**
  * Whether anything of a unit was claimed, done, asked a review of or decided on,
  * as its journal says it, whatever came of it. One that cannot be read, or says
- * nothing of it as far as it is read, may say so. `unitDir`: where the unit is
+ * nothing of it as far as it is read, may say so; one that took the place of
+ * another, set aside, was (ADR-0142). `unitDir`: where the unit is
  * on the disk now.
  */
 export const isUnderWay = (unitDir: string): boolean => begunIn(unitDir) !== false;
@@ -316,7 +317,7 @@ function begunIn(unitDir: string): boolean | "unread" {
   return readIn(unitDir, (line) => {
     try {
       const type = (JSON.parse(line) as { type?: unknown } | null)?.type;
-      return typeof type !== "string" || /^(stage-|approval-|attempt-recorded$|take-selected$)/.test(type);
+      return typeof type !== "string" || /^(stage-|approval-|attempt-recorded$|take-selected$|journal-set-aside$)/.test(type);
     } catch {
       return true;
     }

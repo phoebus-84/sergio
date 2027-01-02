@@ -341,6 +341,195 @@
         null
       ],
       "unfinished": []
+    },
+    {
+      "unit": "lighthouse/010-shore/020-close",
+      "events": [
+        {
+          "apiVersion": "studio.video/v1alpha1",
+          "kind": "JournalEvent",
+          "id": "evt_01KCAW2Q000000000000000001",
+          "episodeRef": {
+            "channel": "lighthouse",
+            "series": "010-shore",
+            "episode": "020-close"
+          },
+          "at": "2026-12-15T10:00:00.000Z",
+          "actor": "runtime",
+          "type": "stage-leased",
+          "data": {
+            "stageId": "shot-direction",
+            "leaseId": "L1",
+            "attemptNumber": 1,
+            "ttlMs": 900000,
+            "expiresAt": "2026-12-15T10:15:00.000Z",
+            "holder": "runtime/1"
+          }
+        },
+        {
+          "apiVersion": "studio.video/v1alpha1",
+          "kind": "JournalEvent",
+          "id": "evt_01KCAW2Q000000000000000002",
+          "episodeRef": {
+            "channel": "lighthouse",
+            "series": "010-shore",
+            "episode": "020-close"
+          },
+          "at": "2026-12-15T10:01:00.000Z",
+          "actor": "human",
+          "type": "file-changed",
+          "data": {
+            "change": "written",
+            "path": "artifacts/shot-direction.md",
+            "kind": "file",
+            "revision": "0123456789abcdef",
+            "previous": "2026-12-15T10-00-30-000Z__fedcba9876543210",
+            "origin": "human"
+          }
+        },
+        {
+          "apiVersion": "studio.video/v1alpha1",
+          "kind": "JournalEvent",
+          "id": "evt_01KCAW2Q000000000000000004",
+          "episodeRef": {
+            "channel": "lighthouse",
+            "series": "010-shore",
+            "episode": "020-close"
+          },
+          "at": "2026-12-15T10:03:00.000Z",
+          "actor": "runtime",
+          "type": "take-selected",
+          "data": {
+            "stageId": "media",
+            "decision": "selected",
+            "origin": "agent",
+            "actor": "runtime",
+            "at": "2026-12-15T10:03:00.000Z",
+            "episode": "lighthouse/010-shore/020-close",
+            "binding": {
+              "attemptNumber": 2,
+              "leaseId": "lease-2",
+              "outputs": [
+                {
+                  "path": "artifacts/shot-takes.json",
+                  "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                }
+              ]
+            },
+            "previous": 1
+          }
+        }
+      ],
+      "undo": [
+        null,
+        {
+          "kind": "restore",
+          "method": "POST",
+          "path": "/api/channels/lighthouse/series/010-shore/episodes/020-close/revisions/restore",
+          "body": {
+            "path": "artifacts/shot-direction.md",
+            "id": "2026-12-15T10-00-30-000Z__fedcba9876543210",
+            "expectedRevision": "0123456789abcdef"
+          }
+        },
+        {
+          "kind": "select",
+          "method": "POST",
+          "path": "/api/channels/lighthouse/series/010-shore/episodes/020-close/stages/media/select",
+          "body": {
+            "attempt": 1,
+            "expected": 2
+          }
+        }
+      ],
+      "earlier": null,
+      "malformed": 0,
+      "noLongerKept": [
+        null,
+        null,
+        null
+      ],
+      "cutStep": [
+        null,
+        null,
+        null
+      ],
+      "unfinished": [
+        {
+          "step": "undo_01K6000000000000000000000D",
+          "what": "undo",
+          "by": "human",
+          "at": "2026-12-24T10:00:00.000Z",
+          "files": [
+            {
+              "path": "assets/images/s1.jpg",
+              "state": "done"
+            },
+            {
+              "path": "assets/images/s1.provenance.json",
+              "state": "owed"
+            }
+          ],
+          "message": "The undo of a step was stopped before it was made whole. Its files stand so: as it was to leave them: assets/images/s1.jpg; as they were before it: assets/images/s1.provenance.json. It can be finished; until then no other result is chosen, and no step undone, over these files.",
+          "finish": {
+            "method": "POST",
+            "path": "/api/channels/kitchen/series/basics/episodes/one/generations/finish",
+            "body": {
+              "step": "undo_01K6000000000000000000000D"
+            }
+          },
+          "drop": null
+        },
+        {
+          "step": "choice_01K6000000000000000000000E",
+          "what": "choice",
+          "by": "human",
+          "at": "2026-12-24T10:00:00.000Z",
+          "files": [
+            {
+              "path": "assets/images/s1.jpg",
+              "state": "changed"
+            }
+          ],
+          "message": "The choice of a result was stopped before it was made whole. Its files stand so: changed by something else since: assets/images/s1.jpg. It can be finished no more, and nothing is put back by itself: the step is dropped by the next result chosen, or step undone, over one of these files.",
+          "finish": null,
+          "drop": {
+            "method": "POST",
+            "path": "/api/channels/kitchen/series/basics/episodes/one/generations/drop",
+            "body": {
+              "step": "choice_01K6000000000000000000000E"
+            }
+          }
+        },
+        {
+          "step": "0123456789abcdef0123456789abcdef",
+          "what": "unreadable",
+          "by": null,
+          "at": null,
+          "files": [],
+          "message": "The record 0123456789abcdef0123456789abcdef of a step that was stopped cannot be read: which files it was to change is not known, and it can be finished no more.",
+          "finish": null,
+          "drop": {
+            "method": "POST",
+            "path": "/api/channels/kitchen/series/basics/episodes/one/generations/drop",
+            "body": {
+              "step": "0123456789abcdef0123456789abcdef"
+            }
+          }
+        }
+      ],
+      "aside": [
+        {
+          "file": "journal/events-20270101T164146123Z.jsonl",
+          "bytes": 62914560,
+          "state": "kept"
+        },
+        {
+          "file": "journal/events-20260601T080000000Z-2.jsonl",
+          "bytes": null,
+          "state": "gone"
+        }
+      ]
     }
   ],
   "FilmJournal": [
@@ -643,6 +832,56 @@
       "unfinished": []
     }
   ],
+  "JournalSetAside": [
+    {
+      "unit": "lighthouse/010-shore/020-close",
+      "dryRun": false,
+      "aside": {
+        "file": "journal/events-20270101T164146123Z.jsonl",
+        "bytes": 62914560,
+        "lines": 90210
+      },
+      "carried": {
+        "lines": 412,
+        "bytes": 301122,
+        "spentBytes": 290000,
+        "runs": 1,
+        "stages": [
+          {
+            "stageId": "media",
+            "attempts": 1,
+            "claimOpen": false,
+            "takesLeft": [
+              1,
+              2
+            ]
+          }
+        ]
+      },
+      "inGit": true,
+      "journal": {
+        "bytes": 302000,
+        "room": 62914560
+      }
+    },
+    {
+      "unit": "lighthouse/_/_",
+      "dryRun": true,
+      "aside": {
+        "file": "journal/events-20270101T164146123Z.jsonl",
+        "bytes": 62914560,
+        "lines": 90210
+      },
+      "carried": {
+        "lines": 0,
+        "bytes": 0,
+        "spentBytes": 0,
+        "runs": 0,
+        "stages": []
+      },
+      "inGit": false
+    }
+  ],
   "JournalRefusal": [
     {
       "error": "UNIT_NOT_FOUND",
@@ -666,6 +905,11 @@
       "error": "JOURNAL_UNREADABLE",
       "message": "The journal of lighthouse/010-shore/020-close cannot be read: EACCES.",
       "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e13"
+    },
+    {
+      "error": "JOURNAL_HAS_ROOM",
+      "message": "There is no film nowhere in the library.",
+      "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e11"
     }
   ],
   "JournalQuery": [
@@ -678,6 +922,10 @@
     {
       "correlationId": "run_01KCAW2Q000000000000000001",
       "type": "file-changed"
+    },
+    {
+      "aside": "journal/events-20270101T164146123Z.jsonl",
+      "limit": 20
     }
   ],
   "FilmJournalQuery": [
@@ -688,6 +936,12 @@
     },
     {
       "correlationId": "run_01KCAW2Q000000000000000001"
+    }
+  ],
+  "JournalAsideRequest": [
+    {},
+    {
+      "dryRun": true
     }
   ],
   "FilmJournalEntry": [

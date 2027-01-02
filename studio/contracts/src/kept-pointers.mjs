@@ -48,7 +48,7 @@ import { AT_ONCE } from "./disk-gate.mjs";
 import * as fs from "./disk.mjs";
 import { LOCKS_DIR, REQUESTS_DIR, REVISIONS_DIR, STAGING_DIR } from "./engine-records.mjs";
 import { ATTEMPTS_DIR } from "./takes.mjs";
-import { JOURNAL_RELATIVE_PATH } from "./journal.mjs";
+import { JOURNAL_RELATIVE_PATH, isAsideName } from "./journal.mjs";
 import { CONTAINERS } from "./layout.mjs";
 import { projectKindOf } from "./file-place.mjs";
 import { isWithin, realPathOf } from "./path-guard.mjs";
@@ -470,7 +470,8 @@ async function readPointers(root, projects, { parseYaml, most = MOST_OUTSIDE, mo
     }
   };
   const file = async (names, at, folder, within, far) => {
-    const isJournal = names.slice(-2).join(path.sep) === JOURNAL_RELATIVE_PATH;
+    // One that was set aside holds what it held: the copies of older takes, and what was approved then (ADR-0142).
+    const isJournal = names.slice(-2).join(path.sep) === JOURNAL_RELATIVE_PATH || (names.at(-2) === path.dirname(JOURNAL_RELATIVE_PATH) && isAsideName(names.at(-1)));
     if (!isJournal && !RECORD.test(names.at(-1)) && !RECORD.test(at)) return;
     looked(within.outside);
     if (far && ((await read(names, () => fs.stat(at)))?.size ?? 0) > mostBytes) throw new RecordUnreadable(names.join("/"), `is out of the library, and more than ${mostBytes} bytes`);

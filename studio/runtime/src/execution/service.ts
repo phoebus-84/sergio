@@ -17,10 +17,12 @@
 import { stat } from "node:fs/promises";
 import * as path from "node:path";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
-import { parseJournal, JOURNAL_RELATIVE_PATH, LEDGER_BUSY, MOST_LINE, appendJournalEvent, journalFull, textTooLong } from "@studio/contracts/src/journal.mjs";
+import { parseJournal, JOURNAL_FULL, JOURNAL_RELATIVE_PATH, LEDGER_BUSY, MOST_LINE, SET_ASIDE, appendJournalEvent, journalFull, textTooLong } from "@studio/contracts/src/journal.mjs";
 import type { JournalEvent, JournalNotAdded } from "@studio/contracts/src/journal.mjs";
-import { deriveExecutionState, leaseState } from "@studio/contracts/src/execution-state.mjs";
-import type { StageAttempt, StageInstance } from "@studio/contracts/src/execution-state.mjs";
+import { whyMerged } from "@studio/contracts/src/journal-aside.mjs";
+import type { JournalSetAsideData } from "@studio/contracts/bindings/ts/journal-event.ts";
+import { deriveExecutionState, leaseState, nextAttempt } from "@studio/contracts/src/execution-state.mjs";
+import type { LeftBehind, StageAttempt, StageInstance } from "@studio/contracts/src/execution-state.mjs";
 import { appendDecision } from "@studio/contracts/src/budget.mjs";
 import { buildGateReview, deriveGateState, governingReview, hashArtifacts, reviewOfTake, REVIEW_EVENT_FOR, REVIEW_OF_PATTERN } from "@studio/contracts/src/gate-review.mjs";
 import { peopleOf, type People } from "@studio/contracts/src/people.mjs";
@@ -45,6 +47,7 @@ import { provenBy } from "./pairings.js";
 import { acceptanceOf, REVIEW_SATISFIED_BY } from "./journal-review-gate.js";
 import { decisionTime, isSpecSentBack, journalLines, personsRejection } from "@studio/contracts/src/spec-hold.mjs";
 import { attemptDecided, SPEC_STAGE, specHold, specUnderReview, type SpecHold } from "./spec-hold.js";
+import { journalsNear } from "./journal-room.js";
 import { stalenessOf } from "./staleness-report.js";
 import { wasEverRejected } from "./unasked-review.js";
 import { pipelineSurelyOf, unreadDeclaration } from "../pipeline/declared.js";
@@ -407,7 +410,7 @@ export class ExecutionService {
       };
     });
     const hold = await this.reviewsOfFiles(ref, stages, reports, episodeDir);
-    return ok({ ref, pipeline, stages: reports, source: "files", ...(hold ? { hold } : {}) });
+    return ok({ ref, pipeline, stages: reports, source: "files", ...(hold ? { hold } : {}), ...(await journalsNear(this.options.libraryRoot, ref, episodeDir)) });
   }
 
   /**
@@ -603,7 +606,10 @@ export class ExecutionService {
       });
     }
     try {
-      return ok(parseJournal(contents, { strict: true }));
+      const events = parseJournal(contents, { strict: true });
+      // One that took the place of another and was merged with it says twice, or in no order, what is in force.
+      const merged = whyMerged(events);
+      return merged === null ? ok(events) : err({ code: "JOURNAL_MERGED", message: merged });
     } catch (e) {
       return err({
         code: "JOURNAL_UNREADABLE",
@@ -727,7 +733,7 @@ export class ExecutionService {
         // read: the spend is reserved by the paid call itself, so a polled
         // status no longer mints anything by asking.
         if (!stateReason) {
-          const refused = await budgetRefusalOf(stage, instance.attempts.length + 1);
+          const refused = await budgetRefusalOf(stage, nextAttempt(instance));
           if (refused) ({ reason: stateReason, code: stateReasonCode, budget: refusedBudget } = refused);
         }
       }
@@ -803,7 +809,7 @@ export class ExecutionService {
         } catch {
           refusal = null;
         }
-        refusal ??= await budgetRefusalOf(stage, instance.attempts.length + 1);
+        refusal ??= await budgetRefusalOf(stage, nextAttempt(instance));
         const engine = this.toEngineInstance(instance, stage);
         const failures = attemptsSinceLastSuccess(engine).length;
         if (refusal) {
@@ -856,7 +862,7 @@ export class ExecutionService {
         stageId: stage.definition.id,
         name: stage.definition.name,
         status: instance.status,
-        attempts: instance.attempts.length,
+        attempts: (instance.before?.attempts ?? 0) + instance.attempts.length,
         outputArtifacts: instance.outputArtifacts,
         lease,
         dependenciesMet: depsMet,
@@ -891,7 +897,7 @@ export class ExecutionService {
       if (holds[report.stageId]) report.holds = holds[report.stageId];
     }
 
-    return ok({ ref, pipeline, stages: reports, ...(hold ? { hold } : {}) });
+    return ok({ ref, pipeline, stages: reports, ...(hold ? { hold } : {}), ...(await journalsNear(this.options.libraryRoot, ref, episodeDir)) });
   }
 
   /** Pin shared material for this episode (avg-7zp.5): inventory it and write source/pins/<id>.json. */
@@ -944,7 +950,7 @@ export class ExecutionService {
    * no history is created now.
    */
   private toEngineInstance(
-    derived: { stageId: string; status: string; attempts: unknown[]; outputArtifacts: string[]; createdAt: string | null },
+    derived: { stageId: string; status: string; attempts: unknown[]; outputArtifacts: string[]; createdAt: string | null; before?: LeftBehind },
     stage: ResolvedStage,
   ): EngineStageInstance {
     return {
@@ -954,6 +960,7 @@ export class ExecutionService {
       attempts: derived.attempts.map((a) => ({ ...(a as object) })) as EngineStageInstance["attempts"],
       outputArtifacts: [...derived.outputArtifacts],
       createdAt: derived.createdAt ?? this.now().toISOString(),
+      ...(derived.before ? { before: derived.before } : {}),
     };
   }
 
@@ -1373,7 +1380,7 @@ export class ExecutionService {
 
     const ctx: DispatchContext = {
       episodeDir, ref,
-      attemptNumber: derived.get(stageId)!.attempts.length + 1,
+      attemptNumber: nextAttempt(derived.get(stageId)!),
       log,
     };
 
@@ -1529,7 +1536,7 @@ export class ExecutionService {
     let leased: JournalEvent | null;
     let isBusy = false;
     try {
-      attemptNumber = instance.attempts.length;
+      attemptNumber = instance.attempts.at(-1)!.number;
       expiresAt = new Date(this.now().getTime() + ttlMs).toISOString();
       const holder = this.options.holder ?? `runtime/pid-${process.pid}`;
       leased = await appendJournalEvent(episodeDir, {
@@ -1778,9 +1785,9 @@ export class ExecutionService {
      */
     // But one that only waited for the unit's ledger is asked again: nothing was
     // recorded, and the claim is open as it was.
-    let isBusy = false;
-    const told = (why: JournalNotAdded): void => { isBusy = why === "busy"; };
-    const unrecorded = async (what: string): Promise<Result<StageOutcome, ExecutionError>> => isBusy ? ok({
+    let notAdded: JournalNotAdded | null = null;
+    const told = (why: JournalNotAdded): void => { notAdded = why; };
+    const unrecorded = (what: string): Result<StageOutcome, ExecutionError> => notAdded === "busy" ? ok({
       stageId, status: "blocked", reasonCode: "stage-held",
       reason: `nothing was recorded of "${stageId}", and its claim is still open: ${LEDGER_BUSY}`,
       outputs: [], attemptNumber: open?.number ?? 0, leaseId: open?.leaseId, durationMs: Date.now() - startedAt,
@@ -1790,7 +1797,7 @@ export class ExecutionService {
       reason:
         `"${stageId}" ${what}, but the journal write recording that did not land; ` +
         `nothing outside this process knows it happened, so the stage will re-run ` +
-        `once its lease lapses${await journalFull(episodeDir).then((full) => (full ? `: ${full}` : ""))}`,
+        `once its lease lapses${notAdded === "full" ? `: ${JOURNAL_FULL}` : ""}`,
       outputs: [],
       attemptNumber: open?.number ?? 0,
       leaseId: open?.leaseId,
@@ -2616,6 +2623,15 @@ export class ExecutionService {
         }
         const candidate = takes.candidates.find((c) => c.attemptNumber === input.attemptNumber);
         if (!candidate) {
+          // Its lines are in a journal that a person set aside (ADR-0142).
+          const { before } = derived.get(stageId)!;
+          const kept = events.value.find(({ type }) => type === SET_ASIDE)?.data as { kept?: { file: string }[] } | undefined;
+          if (before && before.takes > 0 && input.attemptNumber <= before.highest && !derived.get(stageId)!.attempts.some(({ number }) => number === input.attemptNumber)) {
+            return blocked(
+              `attempt ${input.attemptNumber} of "${stageId}" is in a journal that was set aside (${kept?.kept?.map(({ file }) => file).join(", ")}), and can be chosen no more: ` +
+              `what it made is under attempts/${stageId}/${input.attemptNumber}/, where its files can be taken from by hand`,
+            );
+          }
           return blocked(
             `"${stageId}" has no candidate from attempt ${input.attemptNumber}: it never completed, ` +
             `or it completed before candidates were kept`,
@@ -2746,6 +2762,8 @@ export class ExecutionService {
     });
     const stageIds = resolved.value.stages.map((s) => s.definition.id);
     const stages: StageTakesReport[] = [];
+    const [first] = events.value;
+    const leftOf = (id: string): number => (first?.type === SET_ASIDE ? (first.data as Partial<JournalSetAsideData>).stages?.[id]?.takes ?? 0 : 0);
     for (const stage of resolved.value.stages) {
       const entry = takes.get(stage.definition.id)!;
       const selected = entry.selected;
@@ -2771,6 +2789,7 @@ export class ExecutionService {
             ...(selected.who ? { who: selected.who } : {}),
           }
           : null,
+        ...(leftOf(entry.stageId) > 0 ? { left: leftOf(entry.stageId) } : {}),
         candidates: entry.candidates.map((c) => ({
           attemptNumber: c.attemptNumber, at: c.at, outputs: c.outputs,
           selected: selected?.attemptNumber === c.attemptNumber,

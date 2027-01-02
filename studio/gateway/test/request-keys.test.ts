@@ -7,7 +7,7 @@
 // ---------------------------------------------------------------------------
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { connect } from "node:net";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
@@ -16,7 +16,7 @@ import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
-import { JOURNAL_RELATIVE_PATH, appendJournalEvent, parseJournal } from "@studio/contracts/src/journal.mjs";
+import { JOURNAL_RELATIVE_PATH, appendJournalEvent, buildJournalEvent, parseJournal } from "@studio/contracts/src/journal.mjs";
 import { REPLAYED_HEADER, REQUEST_KEY_HEADER, REQUEST_KEY_ROUTES, UNIT_MAKING_ROUTES, newRequestKey } from "@studio/contracts/src/request-key.mjs";
 import { createFilm, createScene, createShot, editCut, shotUnit } from "@studio/film";
 import { journalChange } from "@studio/contracts/src/file-history.mjs";
@@ -734,6 +734,48 @@ describe("where the keys are kept", () => {
     const refused = await unanswered(`${EPISODE}/agent/messages`, { text: "Refused." });
     expect(await refused.ask()).toEqual([{ what: "message", id: refused.first.json.entry.id, state: "failed" }]);
     expect(journal("stage-leased")).toBe(attempts + 1);
+  });
+
+  it("sent again once the unit's journal was set aside, a request starts nothing and spends nothing: it is given its answer, or told that what became of it is not known here", { timeout: 60_000 }, async () => {
+    const unit = join(library, "kitchen/series/basics/episodes/ep-aside"), ref = { ...REF, episode: "ep-aside" };
+    mkdirSync(join(unit, "journal"), { recursive: true });
+    const url = "/api/channels/kitchen/series/basics/episodes/ep-aside/tool-runs", body = { tool: "pva_generate_image", params: { prompt: "a tern", sceneId: "tern" } };
+    const journals = () => readdirSync(join(unit, "journal")).filter((name) => /^events.*\.jsonl$/.test(name)).map((name) => parseJournal(readFileSync(join(unit, "journal", name), "utf-8")));
+    /** Of one kind, in the journal in use and in those set aside. */
+    const all = (type: string) => new Set(journals().flat().filter((event) => event.type === type).map(({ id }) => id)).size;
+    const [answered, cut] = [newRequestKey(), newRequestKey()], ids: string[] = [], texts: string[] = [];
+    for (const key of [answered, cut]) {
+      const before = new Set(keysAt(unit));
+      const first = await post(url, body, { key });
+      expect(first.status, first.text).toBe(202);
+      await ended(first.json.id);
+      ids.push(first.json.id);
+      texts.push(first.text);
+      if (key === answered) continue;
+      const file = join(unit, ".requests", keysAt(unit).find((name) => !before.has(name))!);
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf-8")), answer: null, by: { host: hostname(), pid: process.pid, id: "gone" } }));
+    }
+    // A stage's request, cut short before it was answered: no line in force says what it had begun.
+    const [staged, earlier] = [newRequestKey(), new Set(keysAt(unit))], stageUrl = url.replace("tool-runs", "stages/brief/execute");
+    await post(stageUrl, {}, { key: staged });
+    const stageFile = join(unit, ".requests", keysAt(unit).find((name) => !earlier.has(name))!);
+    writeFileSync(stageFile, JSON.stringify({ ...JSON.parse(readFileSync(stageFile, "utf-8")), answer: null, done: null, started: [{ what: "stage", id: "brief" }], by: { host: hostname(), pid: process.pid, id: "gone" } }));
+    const at = join(unit, JOURNAL_RELATIVE_PATH);
+    while (statSync(at).size <= 31 * 2 ** 20) appendFileSync(at, Array.from({ length: 240 }, () => `${JSON.stringify(buildJournalEvent({ type: "file-changed", actor: "human", episode: ref, data: { change: "written", path: "x".repeat(4_000), kind: "file", previous: null, origin: "human" } }))}\n`).join(""));
+    const counts = () => ["tool-run-started", "tool-run", "spend-reserved", "spend-settled"].map(all);
+    const before = counts();
+    expect(before[2]).toBe(2);
+    expect((await post(url.replace("tool-runs", "journal/aside"), {})).status).toBe(200);
+    // What was spent is in the one in use; the runs, which are over, in the one that is kept.
+    expect(journals().length).toBe(2);
+    const again = await post(url, body, { key: answered });
+    expect([again.status, again.text, again.replayed]).toEqual([202, texts[0], "true"]);
+    const { status, json } = await post(url, body, { key: cut });
+    expect([status, json.error, json.details.work, json.details.requestKey, json.details.started]).toEqual([409, "REQUEST_KEY_UNANSWERED", "not-known", "kept", [{ what: "run", id: ids[1], state: "not-known" }]]);
+    refusal(json);
+    const stage = await post(stageUrl, {}, { key: staged });
+    expect([stage.status, stage.json.details.work, stage.json.details.requestKey, stage.json.details.started[0].state]).toEqual([409, "not-known", "kept", "not-known"]);
+    expect(counts()).toEqual(before);
   });
 
   it("where the work is known never to have begun, it is said, and a new key is safe", async () => {

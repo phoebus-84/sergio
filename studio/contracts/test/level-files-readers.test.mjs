@@ -28,6 +28,7 @@ const APART = {
   "contracts/src/people.mjs": ["who decides: through no link", "openSync"],
   "runtime/src/channel-files.ts": ["a file of a channel that travels: through no link, and the folder it is in", "openSync×2 readFileSync"],
   "film/src/held-hash.ts": ["a hash of a file held to be the one that was opened", "open"],
+  "contracts/src/journal-aside.mjs": ["a unit's full journal, held open and read a piece at a time while another is made of it: through no link", "copyFileSync open×3"],
   "contracts/src/journal-put.mjs": ["who adds a line to a journal, and looks at what it ends with", "openSync×2"],
   // What no level holds.
   "contracts/src/file-locks.mjs": ["the system's own /proc", "readFileSync"],
@@ -63,7 +64,7 @@ const APART = {
  */
 const WAITED = {
   "gateway/src/agent/session-record.ts": "open×2",
-  "gateway/src/events/journal-feed.ts": "open×3",
+  "gateway/src/events/journal-feed.ts": "open",
   "gateway/src/generations/unit-files.ts": "readFile×2",
   "gateway/src/journal/operator-files.ts": "open",
   "gateway/src/journal/reader.ts": "open",
@@ -168,6 +169,8 @@ const TOOLS = {
 /** Modules that add to a file as it is, and how often. What adds a line to a journal is not here: journal-put.mjs does, for journal.mjs alone. */
 const ADDS = {
   "agent/mcp/state.ts": 1,
+  // The new journal as it is made, before it has its name.
+  "contracts/src/journal-aside.mjs": 1,
   "contracts/src/library-moves.mjs": 1,
   "contracts/src/move-at-once.mjs": 2,
   "contracts/src/recovered.mjs": 1,

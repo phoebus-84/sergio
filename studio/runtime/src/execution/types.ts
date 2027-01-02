@@ -656,6 +656,8 @@ export interface StageTakesReport {
   who?: Decider;
   }) | null;
   candidates: CandidateReport[];
+  /** How many takes more it had that are in a journal set aside, and can be chosen no more (ADR-0142). */
+  left?: number;
   /**
    * Files of the selected take whose bytes on disk differ from its record,
    * or are missing. Selecting the same attempt again restores them.
@@ -691,12 +693,19 @@ export interface EpisodeStatus {
   source?: "journal" | "files";
   /** While a person's rejection of the unit's spec stands (ADR-0107), whatever stages the pipeline has. */
   hold?: SpecHold;
+  /** The journals its work is written in that have taken three quarters of their room (ADR-0142). Absent while none has. */
+  journals?: JournalRoom[];
 }
+
+/** A journal near its end, or at it: a person sets it aside. */
+export interface JournalRoom { unit: string; bytes: number; room: number; state: "near" | "full" }
 
 export interface ExecutionError {
   code:
     | "PIPELINE_UNRESOLVED"
     | "JOURNAL_UNREADABLE"
+    /** It took the place of one set aside, and was merged with another copy of it (ADR-0142). */
+    | "JOURNAL_MERGED"
     /**
      * The journal parsed cleanly but replay rejected it: an event names a
      * stage the pipeline does not declare, a lease id repeats, or a terminal

@@ -139,6 +139,7 @@ const WRITES_NOTHING: Record<string, string> = {
   [`POST ${CHANNEL}/space/free`]: "as an episode's",
   [`POST ${SERIES}/space/free`]: "as an episode's",
   [`POST ${UNIT}/space/free`]: "drops what the engine kept in its own folders, and writes a line of the journal",
+  [`POST ${UNIT}/journal/aside`]: "begins the unit's journal again, and waits for no turn: it is refused while one is open there",
   [`POST ${FILM_UNIT}/cut/frame`]: "draws a preview, in the engine's own cache",
   [`POST ${UNIT}/cut/frame`]: "draws a preview, in the engine's own cache",
   [`DELETE ${UNIT}/cut/render`]: "stops a render",

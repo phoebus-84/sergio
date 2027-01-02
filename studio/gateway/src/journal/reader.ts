@@ -57,6 +57,7 @@ import { createHash } from "node:crypto";
 import { open, stat, type FileHandle } from "node:fs/promises";
 import type { Stats } from "node:fs";
 import { isJournalEvent } from "@studio/contracts/src/journal-answers.mjs";
+import { SET_ASIDE } from "@studio/contracts/src/journal.mjs";
 import type { JournalEvent } from "@studio/contracts/bindings/ts/journal-event.ts";
 
 export type { JournalEvent };
@@ -74,6 +75,8 @@ export const DEFAULT_IDLE_MS = 60_000;
 /** How many journals' summaries are kept, by default. */
 export const DEFAULT_MAX_JOURNALS = 100_000;
 
+/** The longest line that is waited for the end of: some sixteen times what the engine writes. */
+const MOST_LINE = 16 * 1024 * 1024;
 /** How much of a file is read at a time while it is read whole. */
 const CHUNK_BYTES = 1 << 20;
 /** How much of a file is read at a time while it is read backwards for a page. */
@@ -271,6 +274,8 @@ export class JournalIndex {
   tail = false;
   /** Lines counted in `malformed` from a last line with no end of line, read again when the file grows. */
   tailMalformed = 0;
+  /** Whether its first line says that it took the place of one that was set aside (ADR-0142). */
+  tookPlace = false;
   /** How many events. */
   count = 0;
   /** Lines that are not an event this version reads. */
@@ -633,7 +638,7 @@ export class JournalReader {
   private drop(index: JournalIndex): JournalIndex {
     const summary = new JournalIndex(index.file, index.key);
     Object.assign(summary, {
-      origin: index.origin, end: index.end, last: index.last, tail: index.tail, tailMalformed: index.tailMalformed, count: index.count,
+      origin: index.origin, tookPlace: index.tookPlace, end: index.end, last: index.last, tail: index.tail, tailMalformed: index.tailMalformed, count: index.count,
       malformed: index.malformed, cost: index.cost, used: index.used, marks: index.marks, nextMark: index.nextMark,
     });
     if (index.table) this.bytes -= index.table.bytes;
@@ -715,6 +720,7 @@ export class JournalReader {
       if (held) last = { start: chunkStart + held.from, head: Buffer.from(chunk.subarray(held.from, Math.min(held.to, held.from + HEAD_BYTES))) };
       index.end = chunkStart + lineStart;
       carry = Buffer.from(chunk.subarray(lineStart));
+      if (carry.length > MOST_LINE) throw new JournalUnreadable(`it has a line of more than ${MOST_LINE} bytes`);
       carryStart = chunkStart + lineStart;
     }
     if (last) index.last = { start: last.start, length: last.head.length, digest: digestOf(last.head) };
@@ -741,6 +747,7 @@ export class JournalReader {
       if (!(last && read === UNPARSED)) index.malformed += 1;
       return false;
     }
+    if (start === 0) index.tookPlace = read.type === SET_ASIDE;
     index.count += 1;
     index.table?.add(read.id, start, to - from, read.type, stepOfEvent(read));
     const { marks } = index;

@@ -21,6 +21,8 @@ const UNIT = "/api/channels/:channel/series/:series/episodes/:episode";
 export const JOURNAL_ROUTES = Object.freeze({
   [`GET ${UNIT}/journal`]: "UnitJournal",
   "GET /api/films/:film/journal": "FilmJournal",
+  // A full journal set aside by a person (ADR-0142).
+  [`POST ${UNIT}/journal/aside`]: "JournalSetAside",
 });
 
 /** The query each route takes, by its definition. */
@@ -33,7 +35,7 @@ export const JOURNAL_QUERIES = Object.freeze({
 export const JOURNAL_ANSWERS = Object.freeze([...Object.values(JOURNAL_ROUTES), "JournalRefusal"]);
 
 /** Every definition a document can be held to: the answers, the queries, and the parts a client keeps on their own. */
-export const JOURNAL_DEFINITIONS = Object.freeze([...JOURNAL_ANSWERS, ...Object.values(JOURNAL_QUERIES), "FilmJournalEntry", "Undo"]);
+export const JOURNAL_DEFINITIONS = Object.freeze([...JOURNAL_ANSWERS, ...Object.values(JOURNAL_QUERIES), "JournalAsideRequest", "FilmJournalEntry", "Undo"]);
 
 /** How many events a page holds: at least, at most, and when the query says nothing. */
 export const JOURNAL_PAGE_LIMIT = Object.freeze({

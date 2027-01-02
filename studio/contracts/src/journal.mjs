@@ -134,6 +134,8 @@ export const JOURNAL_EVENTS = Object.freeze([
   "space-freed",
   // A model proven in a stage by a person's approval of what it made (ADR-0102).
   "pairing-made",
+  // The first line of a journal that took the place of one a person set aside, and of no other (ADR-0142).
+  "journal-set-aside",
 ]);
 
 /**
@@ -193,6 +195,7 @@ const REQUIRED_EXECUTION_FIELDS = Object.freeze({
   "turn-unrecorded": ["scope", "reason", "origin"],
   "space-freed": ["origin", "run", "bytes", "note"],
   "pairing-made": ["origin", "stageId", "pairing", "pipeline", "role", "model", "revision"],
+  "journal-set-aside": ["origin", "kept", "carried", "stages"],
 });
 
 /** Where an episode's journal lives, relative to the episode directory. */
@@ -346,7 +349,31 @@ export const takesReservation = ({ after, open }) => after <= UNCOUNTED || after
 /** What is said of a line that waited for the unit's ledger, and did not have it. */
 export const LEDGER_BUSY = "another writer holds the unit's ledger for a moment. The same request can be sent again";
 /** What is said of a journal that takes no more. */
-export const JOURNAL_FULL = `its journal is full: it is read up to ${mostOf("journal") / 2 ** 20} MiB, and what is left is kept for what was already paid and for what a person decides. The engine cannot set it aside yet`;
+export const JOURNAL_FULL = `its journal is full: it is read up to ${mostOf("journal") / 2 ** 20} MiB, and what is left is kept for what was already paid and for what a person decides. A person sets a unit's aside, and work goes on in a new one; a channel's or a series' own cannot be yet`;
+
+/** The first line of a journal that took the place of one a person set aside (ADR-0142, journal-aside.mjs). */
+export const SET_ASIDE = "journal-set-aside";
+/** Whether `name` is one that a journal set aside is given, beside the one in use: by when it was. */
+export const isAsideName = (name) => /^events-\d{8}T\d{9}Z(?:-\d+)?\.jsonl$/.test(name);
+/** A journal is set aside once every line added to it holds the ledger (`least`), which `most` is how long one may be (journal-aside.mjs). */
+export const CARRIED_FROM = Object.freeze({ least: HELD_FROM, most: mostOf("journal") });
+/** The share of its room past which a journal is said to be near its end. */
+const NEAR = 0.75;
+/**
+ * How much of its room the journal of the unit at `dir` has taken, once that is
+ * past three quarters: its length, the length at which work stops, and whether it
+ * is there (`full`) or not yet (`near`). Else null, at no more than a look at its
+ * length; `always` answers the two lengths of any.
+ */
+export async function journalRoom(dir, { always = false } = {}) {
+  const file = path.join(dir, JOURNAL_RELATIVE_PATH);
+  const bytes = await stat(file).then((there) => (there.isFile() ? there.size : 0), () => 0);
+  const most = mostWorked(0);
+  if (bytes <= UNCOUNTED) return always ? { bytes, room: most } : null;
+  const room = bytes > mostOf("journal") ? most : mostWorked(openIn(file));
+  if (always) return { bytes, room };
+  return bytes > room * NEAR ? { bytes, room, state: bytes > room ? "full" : "near" } : null;
+}
 
 /** Why the journal of the unit at `dir` takes no more lines, or null. */
 export async function journalFull(dir) {
@@ -377,7 +404,7 @@ const asked = (file, line, event, takes, isHeld) => {
  */
 export async function addLine(dir, event, { takes = takesLine, held = null, last, now = Date.now } = {}) {
   const file = path.join(dir, JOURNAL_RELATIVE_PATH);
-  const line = journalLine(event);
+  let line = journalLine(event);
   await mkdir(path.dirname(file), { recursive: true });
   const put = (lock) => putLine(file, line, asked(file, line, event, takes, lock !== null), {
     last: () => {
@@ -386,7 +413,13 @@ export async function addLine(dir, event, { takes = takesLine, held = null, last
     },
   });
   const why = put(held);
-  return why === "held" ? underLedgerLock(dir, now, put) : why;
+  if (why !== "held") return why;
+  return underLedgerLock(dir, now, (lock) => {
+    // It may have waited while the journal was set aside: its line is of the one there now, and its id says so.
+    event.id = `evt_${ulid()}`;
+    line = journalLine(event);
+    return put(lock);
+  });
 }
 
 /**

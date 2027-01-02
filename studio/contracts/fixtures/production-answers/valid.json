@@ -206,6 +206,146 @@
           "message": "the spec of sample/poetry/morning was sent back (\"Shorter.\"), so nothing is built from it"
         }
       }
+    },
+    {
+      "ok": true,
+      "data": {
+        "pipeline": "default",
+        "source": "journal",
+        "stages": [
+          {
+            "stageId": "brief",
+            "name": "Brief",
+            "status": "completed",
+            "attempts": 1,
+            "outputArtifacts": [
+              "artifacts/brief.md"
+            ],
+            "lease": {
+              "state": "none"
+            },
+            "dependenciesMet": true,
+            "state": "completed",
+            "acceptance": {
+              "by": "nobody"
+            },
+            "dependsOn": [],
+            "produces": [
+              "brief"
+            ],
+            "take": {
+              "attemptNumber": 1,
+              "origin": "policy",
+              "locked": false
+            }
+          },
+          {
+            "stageId": "script",
+            "name": "Script",
+            "status": "completed",
+            "attempts": 2,
+            "outputArtifacts": [
+              "artifacts/script.md"
+            ],
+            "lease": {
+              "state": "none"
+            },
+            "dependenciesMet": true,
+            "state": "awaiting_review",
+            "acceptance": {
+              "by": "person"
+            },
+            "stateReason": "script waits for its review",
+            "stateReasonCode": "review",
+            "claimKind": "rerun",
+            "reviewOf": "2:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "dependsOn": [
+              "brief"
+            ],
+            "produces": [
+              "script"
+            ],
+            "gaps": [
+              "attempt 1 has no recorded start"
+            ],
+            "take": {
+              "attemptNumber": 2,
+              "origin": "human",
+              "locked": true,
+              "drift": [
+                {
+                  "path": "artifacts/script.md",
+                  "kind": "changed"
+                }
+              ]
+            }
+          },
+          {
+            "stageId": "art-direction",
+            "name": "Art direction",
+            "status": "running",
+            "attempts": 1,
+            "outputArtifacts": [],
+            "lease": {
+              "state": "live",
+              "holder": "operator",
+              "expiresAt": "2026-08-01T12:00:00.000Z",
+              "forAgent": true,
+              "leaseId": "lease-1"
+            },
+            "dependenciesMet": true,
+            "state": "running",
+            "acceptance": {
+              "by": "nobody"
+            },
+            "attended": true,
+            "dependsOn": [
+              "script"
+            ],
+            "produces": [
+              "art-direction"
+            ]
+          },
+          {
+            "stageId": "illustrations",
+            "name": "Illustrations",
+            "status": "pending",
+            "attempts": 0,
+            "outputArtifacts": [],
+            "lease": {
+              "state": "none"
+            },
+            "dependenciesMet": false,
+            "state": "pending",
+            "acceptance": {
+              "by": "nobody"
+            },
+            "stateReason": "waits for art-direction",
+            "stateReasonCode": "dependencies",
+            "claimKind": "first",
+            "dependsOn": [
+              "art-direction"
+            ],
+            "produces": [
+              "frames"
+            ]
+          }
+        ],
+        "journals": [
+          {
+            "unit": "lighthouse/010-shore/020-close",
+            "bytes": 48000000,
+            "room": 62914560,
+            "state": "near"
+          },
+          {
+            "unit": "lighthouse/_/_",
+            "bytes": 62914561,
+            "room": 62914560,
+            "state": "full"
+          }
+        ]
+      }
     }
   ],
   "OutcomeAnswer": [
@@ -1010,6 +1150,55 @@
           "reason": "not signed by the operator; the operator selected attempt 2, and only the operator can change it"
         }
       ]
+    },
+    {
+      "stageId": "illustrations",
+      "selected": {
+        "attemptNumber": 2,
+        "origin": "policy",
+        "locked": false,
+        "at": "2026-08-01T10:00:00.000Z",
+        "paths": [
+          "artifacts/frames/s1.png"
+        ],
+        "verified": null,
+        "legacy": false
+      },
+      "candidates": [
+        {
+          "attemptNumber": 1,
+          "at": "2026-08-01T09:00:00.000Z",
+          "outputs": [
+            {
+              "path": "artifacts/frames/s1.png",
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "selected": false
+        },
+        {
+          "attemptNumber": 2,
+          "at": "2026-08-01T10:00:00.000Z",
+          "outputs": [
+            {
+              "path": "artifacts/frames/s1.png",
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          ],
+          "selected": true
+        }
+      ],
+      "drifted": [
+        "artifacts/frames/s1.png"
+      ],
+      "drift": [
+        {
+          "path": "artifacts/frames/s1.png",
+          "kind": "missing"
+        }
+      ],
+      "reviewOf": "2:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "left": 3
     }
   ],
   "ExecutionError": [
@@ -1024,6 +1213,10 @@
     {
       "code": "INPUT_INVALID",
       "message": "reviewOf \"garbage\" is not of the form <attempt>:<64 hex digits>"
+    },
+    {
+      "code": "JOURNAL_MERGED",
+      "message": "Two copies of the channel were merged."
     }
   ],
   "SpecHold": [

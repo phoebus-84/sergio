@@ -546,7 +546,8 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
       "Read a page of a unit's event journal: its last events, oldest first, at most `limit` (1 to " +
       `${JOURNAL_PAGE_LIMIT.most}, ${JOURNAL_PAGE_LIMIT.default} when not given). The answer's \`earlier\` names the oldest event ` +
       "when there are older ones: pass it as `before` for the page before. `malformed` counts the lines that are no event. " +
-      "Optionally filter by event type. A journal that cannot be read is an error, not an empty page.",
+      "`aside`, where the answer has it, names the unit's journals that a person set aside when they were full: what is older is there, " +
+      "and is read by passing one's `file` as `aside`. Optionally filter by event type. A journal that cannot be read is an error, not an empty page.",
     parameters: Type.Object({
       channel: Type.String({ description: "Channel slug" }),
       series: Type.String({ description: "Series slug" }),
@@ -559,6 +560,7 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
         default: JOURNAL_PAGE_LIMIT.default,
       })),
       before: Type.Optional(Type.String({ description: "A page's `earlier`, as it is: the page of events just before it" })),
+      aside: Type.Optional(Type.String({ description: "A `file` of the answer's `aside`: read that journal, which was set aside, and not the one in use" })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
       try {
@@ -567,6 +569,7 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
         if (params.eventType) queryParams.set("type", params.eventType);
         if (params.limit !== undefined) queryParams.set("limit", String(params.limit));
         if (params.before) queryParams.set("before", params.before);
+        if (params.aside) queryParams.set("aside", params.aside);
 
         const result = await client.fetch(
           `/api/channels/${encodeURIComponent(params.channel)}/series/${encodeURIComponent(params.series)}` +

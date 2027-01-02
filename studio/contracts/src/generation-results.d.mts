@@ -34,7 +34,7 @@ export type ResultChosen<S = never> =
   /** It was in place, with its record: nothing changed. */
   | { outcome: "in-place" }
   /** The run has no such result of the asset: it has `results`. */
-  | { outcome: "no-result"; results: number }
+  | { outcome: "no-result"; results: number; aside?: boolean }
   /** A file of it is neither in place nor kept. */
   | { outcome: "not-kept"; path: string }
   /** `run` is at work, and makes the asset. */
@@ -58,7 +58,7 @@ export declare function chooseResult<S = never>(history: Unit, choice: {
 export type StepUndone =
   | { outcome: "undone"; step: string; files: ChangedFile[] }
   /** The unit's journal has no such step. */
-  | { outcome: "no-step" }
+  | { outcome: "no-step"; aside?: boolean }
   /** It changed no file, or each holds already what it held before. */
   | { outcome: "nothing" }
   /** Something it changed was not kept, or is no file. */
