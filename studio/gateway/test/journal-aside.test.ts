@@ -207,6 +207,29 @@ it.each((["an episode", "a shot"] as Unit[]).flatMap((what) => Object.keys(STAND
   expect({ ...after, ...Object.fromEntries(held.map((one) => [one, before[one]])) }).toEqual(before);
 });
 
+it.each(["an episode", "a shot"] as Unit[])("%s that asks a person, under way before its journal was set aside, is not the agent's to move or delete after: by the new journal alone, with what was carried or none of it", LONG, async (what) => {
+  const u = unit(what), { url, path } = u.parent!;
+  const taken = async (when: string) => {
+    for (const [method, at, body] of [["DELETE", `${url}/files?path=${encodeURIComponent(path)}&recursive=true`], ["POST", `${url}/move`, { from: path, to: `${path}-b` }]] as const) {
+      expect(await u.ask("agent", method, at, body), `${method}, ${when}`).toMatchObject({ status: 403, body: { message: expect.stringMatching(/under way/) } });
+    }
+    expect(statSync(u.file).isFile()).toBe(true);
+  };
+  await u.done("plan");
+  await taken("before");
+  u.fill();
+  const { body: { aside } } = await u.ask("person", "POST", "journal/aside", {});
+  await taken("after");
+  // What is kept says nothing of it: not even that it cannot be read.
+  rmSync(gateway.at(u.at, aside.file));
+  mkdirSync(gateway.at(u.at, aside.file));
+  await taken("with the kept journal no file");
+  rmSync(gateway.at(u.at, aside.file), { recursive: true });
+  const text = readFileSync(u.file, "utf-8");
+  writeFileSync(u.file, text.slice(0, text.indexOf("\n") + 1));
+  await taken("with its first line alone");
+});
+
 const SHA = (text: string) => `sha256:${createHash("sha256").update(text).digest("hex")}`;
 it.each((["nobody", "a person, who approved it", "a person, who sent it back"]).flatMap((by) => ["nothing said of it", "the channel lets the agent's own count, and the series does not", "the agent's own counts"].map((says) => [by, says] as const)))("a layout sheet read by %s, with %s: who may read it, and what its review is, are answered the same after", LONG, async (by, says) => {
   const u = unit("an episode"), [channel, series] = ["/api/channels/lessons", "/api/channels/lessons/series/physics"];
