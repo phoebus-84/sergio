@@ -10,6 +10,8 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import * as fs from "node:fs/promises";
 import { parseRange } from "../lib/range.js";
 import { createReadStream } from "node:fs";
+import { whyNotRead } from "@studio/contracts/src/regular-file.mjs";
+import { forgetFile } from "../errors/middleware.js";
 import * as path from "node:path";
 import {
   levelRoot,
@@ -185,11 +187,12 @@ export function refuseOutsideLevel(reply: FastifyReply, filePath: string, level:
  */
 export function refuseRead(request: FastifyRequest, reply: FastifyReply, error: unknown, filePath: string): FastifyReply {
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  forgetFile(reply);
   if (code === "ENOENT" || code === "ENOTDIR") {
     return refuse(reply, 404, ErrorCode.NOT_FOUND, `No such file: ${filePath}`, { path: filePath });
   }
   request.log.error({ err: error }, "file read failed");
-  return refuse(reply, 500, ErrorCode.INTERNAL, `${filePath} could not be read.`, { path: filePath });
+  return refuse(reply, 500, ErrorCode.INTERNAL, `${filePath} could not be read${code === undefined ? "" : `: ${whyNotRead(error)}`}.`, { path: filePath });
 }
 
 // ── Routes ───────────────────────────────────────────────────────────────────

@@ -1,7 +1,8 @@
 import { StepNotPutBack } from "@studio/contracts/src/file-history.mjs";
 import { RecordNotKept } from "@studio/contracts/src/guarded-write.mjs";
+import { whyNotRead } from "@studio/contracts/src/regular-file.mjs";
 import { FilesBusyError } from "@studio/contracts/src/file-locks.mjs";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import { UnitNameError } from "@studio/contracts/src/layout.mjs";
 import { EngineFolderRefused } from "@studio/contracts/src/engine-folder.mjs";
 import { DoorRefused } from "@studio/contracts/src/doors.mjs";
@@ -18,6 +19,20 @@ const CODE_FOR_STATUS: Record<number, ErrorCodeType> = {
   429: ErrorCode.TOO_MANY_REQUESTS,
 };
 
+/** What a route says of the file it is about to send, by header. */
+const OF_THE_FILE = ["content-type", "content-length", "content-encoding", "content-disposition", "content-range", "accept-ranges", "etag", "last-modified", "x-last-modified", "cache-control"];
+
+/** Take back what was said of a file that is not sent: none of it is true of the answer in its place. Whether anything was. */
+export function forgetFile(reply: FastifyReply): boolean {
+  // Fastify gives a stream's headers to the answer under it before the first byte, and does not take them back itself.
+  const said = OF_THE_FILE.filter((name) => reply.hasHeader(name) || reply.raw.hasHeader(name));
+  for (const name of said) {
+    reply.removeHeader(name);
+    reply.raw.removeHeader(name);
+  }
+  return said.length > 0;
+}
+
 /**
  * Register global error handler on the Fastify instance.
  *
@@ -29,6 +44,9 @@ const CODE_FOR_STATUS: Record<number, ErrorCodeType> = {
  *   fault (#243, #198).
  * - A unit the layout cannot place (a film's shot named without its scene)
  *   is the caller's mistake too, wherever a route resolved it: 400 (#233).
+ * - A file whose bytes could not be read, once its route had said what it is
+ *   sending: none of that is true of the answer in its place, which says why.
+ *   One that fails after some bytes were sent is cut there.
  * - Unknown errors are wrapped and logged; the client sees a generic
  *   INTERNAL error to avoid leaking internals.
  * - Whatever message it passes on, the library roots' places are taken out
@@ -39,6 +57,17 @@ export function registerErrorHandler(app: FastifyInstance, options: { libraryRoo
   /** A body as it is sent: no message or detail passed on says where the library is on the machine (#255). */
   const placeless = <T>(body: T): T => roots.reduce((out, root) => withoutLibraryPlace(out, root), body);
   app.setErrorHandler((error, request, reply) => {
+    // Some of its bytes were sent: what is left of the answer is to be cut, and nothing said in its place.
+    if (reply.raw.headersSent) {
+      request.log.warn({ err: error }, "A file could not be read to its end");
+      reply.hijack();
+      reply.raw.destroy();
+      return;
+    }
+    const isRefused = typeof error.statusCode === "number" && error.statusCode >= 400 && error.statusCode < 500;
+    // A refusal keeps what its route says of the file with it, as the length of one a range is past the end of.
+    const wasFile = (!isRefused || reply.raw.hasHeader("content-type")) && forgetFile(reply);
+
     // Fastify validation errors
     if (error.validation) {
       const gwErr = new GatewayError({
@@ -89,6 +118,12 @@ export function registerErrorHandler(app: FastifyInstance, options: { libraryRoo
       return refuse(reply, 500, ErrorCode.INTERNAL, error.message, error instanceof RecordNotKept ? { path: error.path } : undefined);
     }
 
+    // Taken away between the look at it and the reading of it.
+    if (wasFile && error.code === "ENOENT") {
+      const gwErr = new GatewayError({ code: ErrorCode.NOT_FOUND, message: "The file is not there any more.", correlationId });
+      return reply.status(gwErr.statusCode).send(gwErr.toJSON());
+    }
+
     const status = error.statusCode;
     if (typeof status === "number" && status >= 400 && status < 500) {
       request.log.info({ err: { message: error.message, code: error.code, statusCode: status }, correlationId }, "Request refused");
@@ -111,7 +146,7 @@ export function registerErrorHandler(app: FastifyInstance, options: { libraryRoo
 
     const gwErr = new GatewayError({
       code: ErrorCode.INTERNAL,
-      message: "An unexpected internal error occurred.",
+      message: wasFile && typeof (error as { syscall?: unknown }).syscall === "string" ? `The file could not be read: ${whyNotRead(error)}.` : "An unexpected internal error occurred.",
       correlationId,
     });
 

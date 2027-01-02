@@ -35,6 +35,8 @@ export class GatewayApart {
   overHeld = false;
   /** The most it held beyond what it held once started, in bytes; 0 where the system does not say. */
   most = 0;
+  /** With a disk that fails as `fails` says. */
+  constructor(private readonly mayFail = false) {}
   readonly box = realpathSync(mkdtempSync(join(tmpdir(), "gw-apart-")));
 
   at(...parts: string[]): string {
@@ -44,6 +46,28 @@ export class GatewayApart {
   put(file: string, text: string | Buffer | object): void {
     mkdirSync(dirname(this.at(file)), { recursive: true });
     writeFileSync(this.at(file), typeof text === "string" || Buffer.isBuffer(text) ? text : JSON.stringify(text));
+  }
+
+  /** Have the disk fail on the file whose path ends with `name`, as disk-that-fails.cjs has it; null: on none. */
+  fails(how: { name: string; at: "open" | "first" | "midway"; code: string } | null): void {
+    writeFileSync(join(this.box, "fails.json"), JSON.stringify(how));
+  }
+
+  /** The bytes a route sends, as they come: `cut`, when they end before all that was said came. */
+  async bytes(who: Who | null, url: string, headers: Record<string, string> = {}): Promise<{ status: number; headers: Headers; text: string; cut: boolean } | "no answer"> {
+    try {
+      const answer = await fetch(this.said.url + url, { signal: AbortSignal.timeout(GUARD_MS), headers: { ...(who ? { authorization: `Bearer ${this.said[who]}` } : {}), ...headers } });
+      let text = "";
+      try {
+        for await (const chunk of answer.body ?? []) text += Buffer.from(chunk).toString("latin1");
+      } catch (error) {
+        if ((error as Error).name === "TimeoutError") return "no answer";
+        return { status: answer.status, headers: answer.headers, text, cut: true };
+      }
+      return { status: answer.status, headers: answer.headers, text, cut: false };
+    } catch {
+      return "no answer";
+    }
   }
 
   /** What was at `file` gone, `make` what stands there. */
@@ -85,7 +109,7 @@ export class GatewayApart {
   }
 
   async start(): Promise<void> {
-    this.child = spawn(process.execPath, ["--import", "tsx", fileURLToPath(new URL("../gateway-alone.worker.ts", import.meta.url)), this.box], { stdio: ["ignore", "pipe", "inherit"] });
+    this.child = spawn(process.execPath, [...(this.mayFail ? ["--require", fileURLToPath(new URL("./disk-that-fails.cjs", import.meta.url))] : []), "--import", "tsx", fileURLToPath(new URL("../gateway-alone.worker.ts", import.meta.url)), this.box], { stdio: ["ignore", "pipe", "inherit"] });
     const { child } = this;
     this.said = JSON.parse(await new Promise<string>((resolve, reject) => {
       const late = setTimeout(() => {

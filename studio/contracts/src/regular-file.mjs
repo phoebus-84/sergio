@@ -177,4 +177,6 @@ export const whyNotRead = (error) =>
       // Said of what is there: its name leads to nothing.
       : error?.code === "ENOENT" ? "it is a link to nothing"
       : error?.code === "ENOTDIR" ? "it is in no folder: a part of its path is a file"
+      : error?.code === "EACCES" || error?.code === "EPERM" ? "it may not be read"
+      : error?.code === "ELOOP" ? "its path leads back to itself"
       : error?.code ?? "the machine could not read it");

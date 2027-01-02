@@ -26,6 +26,7 @@ import type { Looks } from "@studio/contracts/src/guarded-names.mjs";
 import { recordTouched, placeIn, realPathOf, type RecordHit } from "@studio/contracts/src/file-place.mjs";
 import { EventBus, createEvent } from "../events/bus.js";
 import { GatewayError, ErrorCode, refuse, withoutLibraryPlace } from "../errors/index.js";
+import { refuseRead } from "./editor.js";
 import { isEngineOnly } from "@studio/contracts/src/path-guard.mjs";
 import { missingIn } from "../workspace/filesystem-service.js";
 import { FILE_BODY_LIMIT, TEXT_LIMIT } from "../lib/text-limit.js";
@@ -773,11 +774,13 @@ export function registerWorkspaceFileRoutes(
     if (query.id) {
       // Opened at once: a version dropped after is read to its end all the same.
       const stored = await revisionFile(store, query.id);
-      const bytes = stored && await fs.open(stored.file, "r").catch((error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") return null;
-        throw error;
-      });
-      if (!bytes) {
+      let bytes: fs.FileHandle | null = null;
+      try {
+        bytes = stored && await fs.open(stored.file, "r");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") return refuseRead(request, reply, error, query.path);
+      }
+      if (!stored || !bytes) {
         const dropped = await noLongerKept(store, query.id);
         if (dropped) return refuseNotKept(reply, query.path, query.id, dropped.droppedAt);
         return fail(reply, 404, "NOT_FOUND", `No such revision: ${query.id}`);
