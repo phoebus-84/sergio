@@ -504,10 +504,12 @@ describe("only a person's approval ends a person's rejection (ADR-0107)", () => 
     await approve(s, (await held(s, "renamed", "evening")).reviewOf, "evening");
   });
 
-  it.each(["agent", "person"] as const)("holds under the name the %s gives the episode, and under its own again; a person approves it under the new one", async (who) => {
+  it.each(["agent", "person"] as const)("holds under the name a person gives the episode, and under its own again, the %s having its spec say so; a person approves it under the new one", async (who) => {
     const s = await sentBack();
     const move = async (from: string, to: string) => {
-      const moved = await send(s, who, "POST", `${SERIES}/move`, { from: `episodes/${from}`, to: `episodes/${to}` });
+      // The agent does not move it (ADR-0141).
+      if (who === "agent") expect((await send(s, who, "POST", `${SERIES}/move`, { from: `episodes/${from}`, to: `episodes/${to}` })).status).toBe(403);
+      const moved = await send(s, "person", "POST", `${SERIES}/move`, { from: `episodes/${from}`, to: `episodes/${to}` });
       expect(moved.status, JSON.stringify(moved.body)).toBe(200);
       const file = join(s.root, REF.channel, "series", REF.series, "episodes", to, "episode-spec.json");
       const content = JSON.stringify({ ...JSON.parse(readFileSync(file, "utf-8")), episodeRef: { ...REF, episode: to } });

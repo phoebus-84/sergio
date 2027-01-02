@@ -18,7 +18,7 @@ import * as path from "node:path";
 import { declaresNothing, readsSettings, settingsNow, textHeld } from "./budget-said.mjs";
 import { guardedName } from "./engine-records.mjs";
 import { mostOf } from "./held-files.mjs";
-import { CONTAINERS } from "./layout.mjs";
+import { CONTAINERS, FILM_MANIFEST, SCENE_MANIFEST, SHOT_MANIFEST } from "./layout.mjs";
 import { settingsChange } from "./settings-said.mjs";
 import { sheetApprovalOfFiles } from "./sheet-reviews.mjs";
 
@@ -230,6 +230,10 @@ const mayHoldMore = (entry) => {
   }
 };
 
+const RECORDS = new Set(["episode.yaml", "episode.json", FILM_MANIFEST, SCENE_MANIFEST, SHOT_MANIFEST]);
+/** Whether a file so named says of the folder it is in that it is a unit. */
+export const isUnitRecord = (file) => RECORDS.has(guardedName(path.basename(file)));
+
 /** What runs a pipeline: a film's levels, and an episode. */
 const UNITS = new Set(["film", "scene", "shot", "episode"]);
 
@@ -255,14 +259,15 @@ const saysAsBefore = (look, { real, content }) => {
 
 /**
  * Why the agent may not make a change, asked as `named`: it would have a person
- * asked less on work under way, or it cannot be shown not to. Null when it may.
+ * asked less on work under way, or it cannot be shown not to; or it moves or
+ * takes away a unit under way that asks a person (ADR-0141). Null when it may.
  * `writes`: the files it writes, each at its real place with what it would hold
  * (null for gone, undefined for not known); `op`: the entry it takes away, or
  * moves to `put`, their folders' links followed.
  */
 export function whoDecidesChange(look, named, { writes = [], op }) {
   const touches = (file) => saysWhoDecides(path.relative(look.root, file)) || isLinkedSettings(look, file);
-  const asked = writes.some((one) => touches(one.real) && !saysAsBefore(look, one)) || (op !== undefined && (touches(op.taken) || (op.put !== null && touches(op.put)) || mayHoldMore(op.taken)))
+  const asked = writes.some((one) => touches(one.real) && !saysAsBefore(look, one)) || (op !== undefined && (touches(op.taken) || (op.put !== null && touches(op.put)) || isUnitRecord(op.taken) || mayHoldMore(op.taken)))
     || (writes.length > 0 || op !== undefined) && anyKeptThroughLink(look);
   if (!asked) return null;
   const aside = asideChange(look, named, { writes, op });
@@ -274,7 +279,12 @@ export function whoDecidesChange(look, named, { writes = [], op }) {
     writes: writes.map(({ real, content }) => ({ real, content: content === null || content === undefined ? content : textHeld(content) })), op,
   });
   if (less === null) return null;
-  const { unit, why, aside: kept } = less;
+  const { unit, why, aside: kept, held } = less;
+  if (held) {
+    const [what, done] = [held.record ? "is the record of" : "holds", op.put === null ? "deleted" : "moved"];
+    const begun = held.unread ? "whose journal cannot be read, so that work counts as under way there, and a person is asked" : "where work is under way and a person is asked";
+    return `${named} was not ${done}: it ${what} ${unit}, ${begun} (ADR-0141). A person does this, with the operator's key. Nothing was changed`;
+  }
   const where = !kept ? `${unit}, where work is under way` : kept.unread
     ? `${unit}, the name that ${kept.unit}, set aside, may have had, since its journal cannot be read; and as far as can be told that is where work is under way`
     : `${unit}, the name that ${kept.unit}, set aside, had, where work is under way`;

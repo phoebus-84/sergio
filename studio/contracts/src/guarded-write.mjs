@@ -14,7 +14,7 @@
 
 import * as path from "node:path";
 import { chmodSync, constants, linkSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
-import { DoorRefused, askNoUnit, askTheDoors, askWhereFrom, mayDecideHere, movedHere } from "./doors.mjs";
+import { DoorRefused, askNoUnit, askTheDoors, askWhereFrom, mayDecideHere, movedHere, askTogether } from "./doors.mjs";
 import { NotRegularFile } from "./disk.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
 import { readHeldSync, readHeldTextSync } from "./held-files.mjs";
@@ -123,7 +123,7 @@ export function putFile(file, content, { fresh, own } = {}) {
 }
 
 /**
- * Write several files, or none: the doors are asked for every one first, each
+ * Write several files, or none: the doors are asked for every one first, and who decides for all of them together, each
  * is made beside its place, and then all take their names; those that did are
  * put back when one cannot.
  */
@@ -131,8 +131,9 @@ export function putFiles(files) {
   const made = files.map(({ file, content }) => {
     const real = realPathOfSync(path.resolve(file));
     askTheDoors(file, real, { brings: bringsSpend(file, content), content, file: true });
-    return { real, content, temporary: temporaryFor(real), was: statSync(real, { throwIfNoEntry: false }) ? readHeldSync("media", real) : null };
+    return { file, real, content, temporary: temporaryFor(real), was: statSync(real, { throwIfNoEntry: false }) ? readHeldSync("media", real) : null };
   });
+  askTogether(made);
   try {
     for (const { real, content, temporary } of made) {
       mkdirSync(path.dirname(real), { recursive: true });
@@ -204,11 +205,13 @@ export function putMade(temporary, file, { fresh = false, own } = {}) {
   const isLink = (at) => lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
   const alone = !fresh && (holdsAnything(entry) || [temporary, ...held.map((each) => path.join(temporary, each))].some(isLink));
   askTheDoors(file, entry, { own: ownAt(entry, own), gone: !fresh, alone, tells: tellsAll(file, false), brings: bringsSpendFrom(temporary, file), content: heldFrom(temporary, file), file: isFile(temporary) });
-  for (const each of held) {
-    const put = path.join(entry, each);
+  const puts = held.map((each) => ({ each, file: path.join(file, each), real: path.join(entry, each), content: heldFrom(path.join(temporary, each), path.join(entry, each)) }));
+  for (const { each, file: named, real: put, content } of puts) {
     const quiet = quietIn(path.join(temporary, each), put);
-    askTheDoors(path.join(file, each), put, { own: ownAt(put, own), quiet, tells: tellsAll(put, quiet), brings: bringsSpendFrom(path.join(temporary, each), put), content: heldFrom(path.join(temporary, each), put), file: isFile(path.join(temporary, each)) });
+    askTheDoors(named, put, { own: ownAt(put, own), quiet, tells: tellsAll(put, quiet), brings: bringsSpendFrom(path.join(temporary, each), put), content, file: isFile(path.join(temporary, each)) });
   }
+  // A folder among them is none of its files.
+  askTogether(puts.filter(({ each }) => isFile(path.join(temporary, each))));
   mkdirSync(path.dirname(entry), { recursive: true });
   if (fresh) reportWrite(entry, () => nameFresh(temporary, entry));
   // Each file under it is written by the rename too: whose it is, is told of it by its own name.
@@ -280,6 +283,7 @@ export function moveFolder(from, to, files) {
     askTheDoors(path.join(from, each), path.join(taken, each), { brings: false, content: null });
     askTheDoors(path.join(to, each), path.join(put, each), { content: heldFrom(path.join(taken, each), path.join(to, each)), file: isFile(path.join(taken, each)) });
   }
+  askTogether([], { op: { file: from, taken, put } });
   mkdirSync(path.dirname(put), { recursive: true });
   movedHere(to, () => reportWrite(files.flatMap((each) => [path.join(taken, each), path.join(put, each)]), () => renameSync(taken, put)));
 }

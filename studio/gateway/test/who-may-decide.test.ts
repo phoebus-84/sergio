@@ -177,7 +177,8 @@ describe("a unit under way taken where none is read", () => {
   it("is brought back by a person, and not by the agent", async () => {
     const t = await tide();
     const move = (by: By, from: string, to: string) => t.ask(by, "POST", `${FILM}/move`, { from, to });
-    expect((await move("agent", UNIT, "kept/a")).statusCode).toBe(200);
+    expect((await move("agent", UNIT, "kept/a")).statusCode).toBe(403);
+    expect((await move("operator", UNIT, "kept/a")).statusCode).toBe(200);
     // Where it is kept it is not told to ask less either.
     expect((await t.ask("agent", "PUT", `${FILM}/files`, { path: "kept/a/pipeline.yaml", content: AUTO })).statusCode).toBe(403);
     expect((await move("agent", "kept/a", UNIT)).statusCode).toBe(403);

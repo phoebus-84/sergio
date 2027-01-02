@@ -345,7 +345,7 @@ those of the levels above it; of two with one id, the nearest.
   its record says later. What Sergio saves is so too: only a person, from the
   application, says a picture of their own is `free`, and only a person changes
   or deletes a record there (Sergio may rename the scene or the episode it is
-  in). Claude Code and Pi are refused a write of these records by hand too; Codex
+  in, where that is [its to rename](#what-sergio-does-not-move)). Claude Code and Pi are refused a write of these records by hand too; Codex
   is not, and no shell is. While a record cannot be read, no picture passes:
   the refusal says which to mend. A copy encoded
   again or cropped is not recognised.
@@ -2487,9 +2487,32 @@ agent:
 - A series' setting wins over its channel's. An episode's, a scene's or a
   shot's own `settings.yaml` cannot set the mode. Settings that cannot be read,
   or another word, are `guarded`.
+- What `free` leaves as it is: what you are asked, and [what Sergio does not
+  move](#what-sergio-does-not-move).
 - This is not a sandbox: the agent runs as your user. Guarded mode makes
   outside work visible and stops the studio building on it. To contain an
   agent, use your harness's permissions.
+
+### What Sergio does not move
+
+An episode, a shot or a scene where work is under way, and where you are asked at
+some stage or read its layout sheet, stays where it is until you move it
+([ADR-0141](adr/0141-a-unit-under-way-that-asks-a-person-is-a-persons-to-move.md)).
+Sergio neither moves, renames nor deletes it, nor a folder that holds it, nor its
+own record (`episode.yaml`, `shot.yaml`, …), whether it is in its place or set
+aside. So Sergio does not renumber, regroup or tidy such units by itself: it
+says what it would change, and you do it. What is in them it works on as always,
+and the order scenes and shots are cut in is in the film's own files, with no
+folder renamed. Where nothing is under way, or nobody is asked, it moves them itself.
+
+To do it yourself:
+
+- **Delete one**: in the studio, signed in with [your key](#the-operator-key), among the
+  files of its series, its scene or its channel. With no key the studio asks as the agent does, and is refused.
+- **Move or rename one**: no button of the studio does it yet. With Sergio and every run
+  stopped, rename the folder on the disk; or ask the gateway with
+  [your key](#the-operator-key): `POST …/move` with `{ "from": …, "to": … }`, which the
+  history then says.
 
 ## The operator key
 
