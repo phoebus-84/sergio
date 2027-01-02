@@ -608,7 +608,7 @@ export class ExecutionService {
     try {
       const events = parseJournal(contents, { strict: true });
       // One that took the place of another and was merged with it says twice, or in no order, what is in force.
-      const merged = whyMerged(events, this.now());
+      const merged = whyMerged(events);
       return merged === null ? ok(events) : err({ code: "JOURNAL_MERGED", message: merged });
     } catch (e) {
       return err({
@@ -2154,9 +2154,7 @@ export class ExecutionService {
     // anyone downstream, and a take from before candidates were kept has no
     // hashes to compare, so it counts as changed.
     const replacedTake = current !== null && (current.outputs === null || !sameFiles(current.outputs, digests));
-    // Or of one that begins again since its journal was set aside (ADR-0142): what it had made before is not here to be told from this.
-    const isAgain = (instanceState.before?.takes ?? 0) > 0 && !events.value.some((e) => e.type === "stage-completed" && (e.data as { stageId?: string })?.stageId === stageId);
-    if (hadApproval || replacedTake || isAgain) {
+    if (hadApproval || replacedTake) {
       await this.markStale(episodeDir, ref, resolved.value, stageId);
     }
 
@@ -2174,13 +2172,6 @@ export class ExecutionService {
       ...(base || left.length > 0 || kept.length > 0 || stayed.length > 0
         ? { reason: [base, requestNote, left.length > 0 ? leftAsTheyWere(left) : undefined, saidKept(kept), ...stayed].filter(Boolean).join("; ") } : {}),
     });
-  }
-
-  /** The stages that are built, directly or not, on what these make; null where the unit's pipeline cannot be told, or declares none of them. */
-  async stagesAfter(ref: EpisodeRef, pipeline: string, stageIds: string[]): Promise<string[] | null> {
-    const resolved = await this.resolve(pipeline, ref);
-    if (!resolved.ok || !stageIds.every((id) => resolved.value.stages.some(({ definition }) => definition.id === id))) return null;
-    return propagate(resolved.value, stageIds, episodeSlug(ref)).stages.filter(({ stale, stageId }) => stale && !stageIds.includes(stageId)).map(({ stageId }) => stageId);
   }
 
   /**

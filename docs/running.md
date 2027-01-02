@@ -2413,22 +2413,7 @@ force: what was spent, who is at work, the takes in use and what was decided.
   kept, and you delete by hand those you do not want.
 - **In a channel shared by git**, take in what the others did, set the journal
   aside, and send it at once. Where two copies went on all the same and were
-  merged, the unit may say `JOURNAL_MERGED` and stop: **set its journal aside
-  again**, with the same command, whatever its length. That makes one journal of
-  the two. `--dry-run` says what will be in force: each stage's state, take and
-  decision, and what was spent, every payment once. A stage that both copies were
-  at work on at the same time may begin again, and it says so.
-- **A stage that begins again** had lines that tell no one story: you were
-  making the script on your machine while a colleague made it on theirs, and
-  neither copy knew of the other. The command says "script would begin again",
-  and after it the stage reads `pending`, or `failed` with the tries it had, with no
-  take and nothing approved; a rejection stays. What was made from it, the media
-  and the cut, reads `stale` until it is run again or you approve it as it stands. The command deletes nothing: the files in place are as they
-  were, and what was made is under `attempts/<stage>/<attempt>/`. Where both
-  copies gave an attempt the same number, only one of the two may have come
-  through git's merge. Put in place by hand the work you want, then have the stage run
-  again and approve it. What was paid for stays counted, and a stage that pays
-  is paid again if it makes its work again.
+  merged, see [below](#a-journal-that-two-copies-were-merged-in).
 - **A kept journal is yours to delete**, and nobody else's. It frees its own
   length, and lets «Libera spazio» free the copies of the older takes. What it
   alone said is then lost: the history before it, and how older assets were made.
@@ -2437,6 +2422,38 @@ force: what was spent, who is at work, the takes in use and what was decided.
 Stop the gateway and every tool on the unit, and copy the file first. Put the line
 right if you can tell what it said, or take that one line out. Each line is one JSON
 object, and a `spend-` line is money: take none of those out.
+
+### A journal that two copies were merged in
+
+A journal that took the place of one set aside, and that git then merged with
+another copy's, may say `JOURNAL_MERGED`: its lines no longer tell which work came
+last, so the unit is held, and its journal is not set aside. Nothing is lost, both
+copies' journals are whole in git, and what was spent is counted whole meanwhile.
+The engine does not make one journal of the two yet. You keep one copy's, and add
+what the other one spent.
+
+**What it costs:** everything else the other copy did on that unit is not in force.
+Its takes are made again, or put in place by hand from `attempts/`; an approval is
+given again, and **so is a rejection**: before you go on, look at what was sent
+back in the other copy.
+
+Stop the gateway and every tool on the channel first. Then, in the channel's folder:
+
+```sh
+J=series/my-series/episodes/ep001/journal/events.jsonl
+KEEP=HEAD^1 OTHER=HEAD^2   # the two copies, when the last commit is the merge
+git show "$KEEP:./$J" > keep.jsonl
+git show "$OTHER:./$J" > other.jsonl
+grep '"type":"approval-rejected"' other.jsonl                       # what was sent back there
+awk 'NR == FNR { had[$0]; next } /"type":"spend-/ && !($0 in had)' keep.jsonl other.jsonl > spent.jsonl
+cat keep.jsonl spent.jsonl > "$J" && rm keep.jsonl other.jsonl spent.jsonl
+```
+
+Keep the copy whose journal begins with `journal-set-aside`; where both do, the one
+in which more was decided. After a rebase there is no merge: `git log` and
+`git reflog` say which commits the two copies were. Leave none of the other copy's
+`spend-` lines out, or money that was paid is not counted. Start the gateway again,
+see that `vpr status` says the unit's stages, and send the change to the others.
 
 **What the budget does not stop:** the ledger keeps Pi's *tools* honest. Pi's
 environment holds `FAL_KEY`, so a `curl` from its shell reaches fal with no

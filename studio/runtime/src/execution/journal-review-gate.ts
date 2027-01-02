@@ -85,8 +85,7 @@ export class JournalReviewGate implements ReviewGate {
       };
     }
 
-    // Which claims have lapsed is told by the clock of whoever asks for the stage, who has asked this of it.
-    const merged = whyMerged(events, new Date(8.64e15));
+    const merged = whyMerged(events);
     if (merged !== null) return { state: "outstanding", reason: `has a review that cannot be told: ${merged}` };
 
     const people = peopleOf(whereUnitIs(episodeDir).root, ctx.episode.split("/")[0]!, { key: this.key });

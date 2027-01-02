@@ -3,7 +3,7 @@
 // every one there was, and nothing is freer for the agent (ADR-0142).
 
 import { afterEach, describe, expect, it } from "vitest";
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -154,6 +154,13 @@ describe.each(Object.keys(UNITS) as (keyof typeof UNITS)[])("%s", (what) => {
       const { keyless, person } = await u.told();
       expect([keyless, person].map((stages) => stages.find(({ stageId }) => stageId === "media")!.stateReason ?? null)).toEqual([expect.stringMatching(/was rejected: no/), null]);
     },
+    "sent back by the agent, approved by it and then by a person, where nobody is asked now": async (u) => {
+      await u.done("spec"); await u.review("spec", "approved"); await u.done("media");
+      await u.review("media", "rejected", "agent"); await u.review("media", "approved", "agent"); await u.review("media", "approved");
+      u.put(`pipelines/${CHAIN}.yaml`, pipeline({ media: "none" }));
+      writeFileSync(join(u.dir, "pipeline.yaml"), `pipeline: ${CHAIN}\n`);
+      expect((await u.told()).keyless.find(({ stageId }) => stageId === "media")!.stateReason).toBeUndefined();
+    },
     "a take chosen with one key and another with the next: each key is shown its own": async (u) => {
       for (let i = 0; i < 2; i += 1) await u.done("spec");
       value(await u.withKey(OTHER_KEY).select(u.ref, CHAIN, "spec", { attemptNumber: 1, principal: "operator" }));
@@ -238,6 +245,22 @@ describe.each(Object.keys(UNITS) as (keyof typeof UNITS)[])("%s", (what) => {
     expect(await course(true)).toEqual(left);
   }, 60_000);
 
+  /** Nothing goes on in `u`, by whoever asks, and its journal is not set aside, whatever its length: each says why, and changes nothing. */
+  const held = async (u: Unit) => {
+    const was = readFileSync(u.journal), there = readdirSync(join(u.dir, "journal"));
+    const error = { code: "JOURNAL_MERGED", message: expect.stringMatching(/two copies of the channel were merged.*"A journal that two copies were merged in", in docs\/running.md/) };
+    for (const principal of ["agent", "operator"] as const) {
+      expect(await u.svc.status(u.ref, CHAIN, { principal })).toMatchObject({ ok: false, error });
+      for (const of of ["spec", "media"]) expect(await u.svc.claim(u.ref, CHAIN, { stage: of, rerun: true, principal })).toMatchObject({ ok: false, error });
+      // Of a stage that declares no review there is nothing to decide, and that is said first.
+      const decided = await u.svc.review(u.ref, CHAIN, "spec", { decision: "approved", principal });
+      expect(decided).toMatchObject(decided.ok ? { value: { status: "blocked", reason: expect.stringMatching(/declares no review/) } } : { error });
+    }
+    for (const dryRun of [true, false]) await expect(u.setAside({ dryRun })).rejects.toMatchObject(error);
+    expect(readFileSync(u.journal).equals(was)).toBe(true);
+    expect(readdirSync(join(u.dir, "journal"))).toEqual(there);
+  };
+
   /** What two copies of the unit do, each on its own, once one of them has set its journal aside: by `seed`, or as it is said. */
   const COPIES: Record<string, { ours: (u: Unit) => Promise<unknown>; theirs: (u: Unit) => Promise<unknown>; isBoth?: boolean }> = {
     "neither doing more": { ours: async () => {}, theirs: async () => {} },
@@ -266,10 +289,10 @@ describe.each(Object.keys(UNITS) as (keyof typeof UNITS)[])("%s", (what) => {
       }
     };
   };
-  for (const seed of [1, 2]) COPIES[`${seed % 2 ? "both set aside, " : ""}each on a walk of its own (${seed})`] = { ours: walked(seed), theirs: walked(seed + 100), isBoth: seed % 2 === 1 };
+  for (const seed of [1, 2, 3, 4, 5, 6]) COPIES[`${seed % 2 ? "both set aside, " : ""}each on a walk of its own (${seed})`] = { ours: walked(seed), theirs: walked(seed + 100), isBoth: seed % 2 === 1 };
 
   // 31 MiB of a journal are written, and read, some thirty times here.
-  it.each(Object.entries(COPIES))("two copies merged by git, %s: what is told is what one journal with both their lines would say; where it is not told, a person sets it aside, and the unit goes on", async (_copies, { ours, theirs, isBoth }) => {
+  it.each(Object.entries(COPIES))("two copies merged by git, %s: what is told is what one journal with both their lines would say; where that cannot be, the unit is held, and its journal not set aside", async (_copies, { ours, theirs, isBoth }) => {
     const u = unit(what), line = (text: string) => text.split("\n").filter((one) => one !== "");
     for (let i = 0; i < 2; i += 1) { await u.done("spec", `first ${i}`); await u.review("spec", i === 0 ? "rejected" : "approved"); }
     u.fill();
@@ -287,36 +310,20 @@ describe.each(Object.keys(UNITS) as (keyof typeof UNITS)[])("%s", (what) => {
       const texts = { ours: own, theirs: other };
       for (const [name, text] of [["a", texts[first]], ["base", base], ["b", texts[second]]] as const) writeFileSync(join(files, name), text);
       const merged = execFileSync("git", ["merge-file", "-p", "--union", "a", "base", "b"], { cwd: files, maxBuffer: 2 ** 28, encoding: "utf-8" });
-      // As it would be had nobody set one aside: the old journal, and what each added.
-      // In the order of the file, where nothing is to be made of it; and in that they were written in, once a person made one of it.
-      const added_ = [...added[first], ...added[second]], written = [...added_].sort((a, b) => ((JSON.parse(a) as { id: string }).id < (JSON.parse(b) as { id: string }).id ? -1 : 1));
-      const toldOf = async (lines: string[]) => {
-        writeFileSync(u.journal, `${base}${lines.map((one) => `${one}\n`).join("")}`);
-        return (await u.svc.status(u.ref, CHAIN)).ok ? u.told() : null;
-      };
-      const asItStands = await toldOf(added_), asWritten = await toldOf(written);
+      // As it would be had nobody set one aside: the old journal, and what each added, in the order of the file.
+      writeFileSync(u.journal, `${base}${[...added[first], ...added[second]].map((one) => `${one}\n`).join("")}`);
+      const asItStands = (await u.svc.status(u.ref, CHAIN)).ok ? await u.told() : null;
       for (const isKept of [true, false]) {
         writeFileSync(u.journal, merged);
         const kept = join(u.dir, aside.file), text = readFileSync(kept);
         if (!isKept) rmSync(kept);
         const now = await u.svc.status(u.ref, CHAIN);
-        let again: string[] = [];
         if (!now.ok) {
-          expect(now.error, JSON.stringify(now.error)).toMatchObject({ code: "JOURNAL_MERGED", message: expect.stringMatching(/`vpr journal <unit> aside`/) });
-          for (const principal of ["agent", "operator"] as const) expect(await u.svc.claim(u.ref, CHAIN, { stage: "spec", rerun: true, principal })).toEqual(now);
-          const done = await setJournalAside(u.root, u.dir, u.ref, { people: peopleOf(u.root, u.ref.channel, { key: KEY }) });
-          expect(done.merged).toBe(true);
-          again = done.carried.stages.filter((one) => one.again).map(({ stageId }) => stageId);
+          await held(u);
+          writeFileSync(kept, text);
+          continue;
         }
-        const after = await u.told();
-        if (again.length > 0) {
-          for (const { stageId, status } of after.agent.filter((one) => again.includes(one.stageId))) expect(["pending", "failed"], stageId).toContain(status);
-          expect(after.takes.filter((one) => again.includes(one.stageId)).every(({ selected }) => selected === null)).toBe(true);
-        } else {
-          // One that would not have been told at all says nothing to be held against.
-          const wanted = now.ok ? asItStands : asWritten;
-          if (wanted) expect(after).toEqual(wanted);
-        }
+        if (asItStands) expect(await u.told()).toEqual(asItStands);
         // And it goes on: the next claim is taken, and numbered past all there were.
         const highest = Math.max(...[...line(base), ...added.ours, ...added.theirs].map((one) => JSON.parse(one) as { type: string; data: { stageId?: string; attemptNumber?: number } }).filter(({ type, data }) => type === "stage-leased" && data.stageId === "spec").map(({ data }) => data.attemptNumber!));
         u.later(3 * 60 * 60_000);
@@ -343,7 +350,6 @@ describe.each(Object.keys(UNITS) as (keyof typeof UNITS)[])("%s", (what) => {
     return { base, texts };
   };
   const stageOf = async (u: Unit, id: string) => value(await u.svc.status(u.ref, CHAIN)).stages.find(({ stageId }) => stageId === id)!;
-  const mend = (u: Unit) => u.setAside();
   const git = (u: Unit, base: string, ours: string, theirs: string) => {
     for (const [name, text] of Object.entries({ ours, base, theirs })) writeFileSync(join(u.root, name), text);
     return execFileSync("git", ["merge-file", "-p", "--union", "ours", "base", "theirs"], { cwd: u.root, maxBuffer: 2 ** 28, encoding: "utf-8" });
@@ -363,71 +369,70 @@ describe.each(Object.keys(UNITS) as (keyof typeof UNITS)[])("%s", (what) => {
     expect(JSON.parse(ours!.slice(0, ours!.indexOf("\n"))).data.left).toEqual({ ids: "", whole: false });
     const late = theirs!.slice(base.length);
     writeFileSync(u.journal, `${ours}${late}`);
-    for (const round of ["as it is merged", "once it is mended"]) {
-      if (round === "once it is mended") { writeFileSync(u.journal, `${ours}${late}${many[3]}`); expect((await mend(u)).merged).toBe(true); }
-      expect((await stageOf(u, "spec")).stateReason, round).toMatch(/was rejected: no/);
-      expect((await stageOf(u, "media")).state, round).toBe("blocked");
-    }
+    // Nothing is guessed of a line that is not named: what a person decided is in force, however old it looks.
+    expect((await stageOf(u, "spec")).stateReason).toMatch(/was rejected: no/);
+    expect((await stageOf(u, "media")).state).toBe("blocked");
+    // But a line of an attempt that was left behind is known by its number.
+    appendFileSync(u.journal, many[3]!);
+    await held(u);
   }, 30_000);
 
-  it("where both copies set theirs aside, an approval from before what a person sent back does not come after it, whichever is first in the file", async () => {
+  it("what was left behind and is back is told by its number where it has no name, though the clock of who set the journal aside was behind", async () => {
+    const u = unit(what, pipeline({ spec: "none" }));
+    await u.done("spec"); await u.done("spec", "again"); await u.review("spec", "rejected");
+    const { base, texts: [ours] } = await copiesOf(u, () => u.aside());
+    const [first, ...rest] = ours!.trimEnd().split("\n"), data = { ...(JSON.parse(first!) as { data: object }).data, left: { ids: "", whole: false } };
+    const behind = [JSON.stringify({ ...JSON.parse(first!) as object, id: `evt_0${"0".repeat(25)}`, data }), ...rest];
+    writeFileSync(u.journal, `${behind.join("\n")}\n`);
+    expect((await u.svc.status(u.ref, CHAIN)).ok).toBe(true);
+    writeFileSync(u.journal, `${[...behind, ...base.trimEnd().split("\n").filter((one) => !rest.includes(one))].join("\n")}\n`);
+    await held(u);
+  });
+
+  it("where both copies set theirs aside, and an approval from before meets what a person sent back, the unit is held, whichever is first in the file", async () => {
     const u = unit(what);
     await u.done("spec"); await u.review("spec", "approved"); await u.done("media"); await u.review("media", "approved", "agent");
-    const { base, texts: [a, b] } = await copiesOf(u, async () => { await u.review("media", "approved", "agent"); await u.review("media", "rejected"); await u.aside(); }, () => u.aside());
-    for (const [first, second] of [[a!, b!], [b!, a!]] as const) for (const text of [git(u, base, first, second), `${first}${second}`]) {
-      writeFileSync(u.journal, text);
-      expect((await mend(u)).merged).toBe(true);
-      expect((await stageOf(u, "media")).state).toBe("awaiting_review");
-      expect((await stageOf(u, "cut")).state).toBe("blocked");
-      // A line that was in both is there once.
-      const ids = u.events().map(({ id }) => id);
-      expect(new Set(ids).size).toBe(ids.length);
+    const approve = () => u.review("media", "approved", "agent"), reject = () => u.review("media", "rejected");
+    for (const [ours, theirs] of [[[approve, reject], []], [[reject], [approve]]] as const) {
+      const { base, texts: [a, b] } = await copiesOf(u, async () => { for (const work of ours) await work(); await u.aside(); }, async () => { for (const work of theirs) await work(); await u.aside(); });
+      for (const [first, second] of [[a!, b!], [b!, a!]] as const) for (const text of [git(u, base, first, second), `${first}${second}`]) {
+        writeFileSync(u.journal, text);
+        await held(u);
+      }
+      writeFileSync(u.journal, base);
     }
   }, 30_000);
 
-  it("what was built on a stage that begins again is stale at once, and after it gives something else, and its tries are not given back", async () => {
+  it("where both copies were at work on a stage nobody reviews, and what was built on it was done, the unit is held, whichever is first in the file", async () => {
     const u = unit(what, pipeline({ spec: "none", media: "skill" }));
     for (const of of ["spec", "media", "cut"]) { await u.done(of); if (of === "media") await u.review(of, "approved", "agent"); }
-    const failing = async () => { for (let i = 0; i < 2; i += 1) await u.failed("spec"); };
-    const both = async (ours: () => Promise<unknown>, theirs: () => Promise<unknown>, left: number) => {
-      const { base, texts: [a, b] } = await copiesOf(u, async () => { await u.aside(); await ours(); }, theirs);
-      writeFileSync(u.journal, git(u, base, a!, b!));
-      const { carried: { stages } } = await u.setAside({ after: (ids: string[]) => u.svc.stagesAfter(u.ref, CHAIN, ids) });
-      expect(stages.find(({ stageId }) => stageId === "spec")).toMatchObject({ again: true, take: null, attempts: left });
-      expect(stages.filter(({ stale }) => stale).map(({ stageId }) => stageId)).toEqual(["media", "cut"]);
+    const { base, texts: [a, b] } = await copiesOf(u, async () => { await u.aside(); await u.claim("spec"); }, async () => { await u.aside(); await u.done("spec", "theirs"); });
+    for (const [first, second] of [[a!, b!], [b!, a!]] as const) {
+      writeFileSync(u.journal, git(u, base, first, second));
+      await held(u);
+    }
+  }, 30_000);
+
+  it("with the clock put back before a claim that was taken once another had lapsed, nothing is told and nothing set aside, and it is the clock that is named; put right, all goes on", async () => {
+    const u = unit(what, pipeline({ spec: "none" })), hours = 6 * 60 * 60_000;
+    const lapsed = async () => { await u.claim("spec"); u.later(hours); await u.done("spec"); };
+    const isBehind = async () => {
+      u.later(-hours);
+      const was = readFileSync(u.journal);
+      expect(await u.svc.status(u.ref, CHAIN)).toMatchObject({ ok: false, error: { code: "REPLAY_INVALID" } });
+      u.fill();
+      for (const dryRun of [true, false]) await expect(u.setAside({ dryRun })).rejects.toMatchObject({ code: "JOURNAL_STAGE_UNTOLD", details: { stageId: "spec" }, message: expect.stringMatching(/the clock is behind them, set it right and ask again/) });
+      writeFileSync(u.journal, was);
+      u.later(hours);
+      return u.told();
     };
-    const was = readFileSync(u.journal, "utf-8");
-    await both(() => u.claim("spec"), () => u.claim("spec"), 0);
-    for (const of of ["media", "cut"]) expect((await stageOf(u, of)).state).toBe("stale");
-    // Taken as it stands by a person meanwhile, it is stale again once what it was built on is another thing.
-    expect(await u.review("media", "approved")).toMatchObject({ status: "approved" });
-    expect((await stageOf(u, "media")).state).not.toBe("stale");
-    await u.done("spec", "something else");
-    for (const of of ["media", "cut"]) expect((await stageOf(u, of)).state).toBe("stale");
-
-    writeFileSync(u.journal, was);
-    await both(async () => { await failing(); await u.claim("spec"); }, async () => { await failing(); await u.claim("spec"); }, 4);
-    expect(await stageOf(u, "spec")).toMatchObject({ state: "failed", stateReasonCode: "retry-limit" });
-    expect(value(await u.svc.claim(u.ref, CHAIN, { stage: "spec", principal: "agent" })).reasonCode).toBe("retry-limit");
-  }, 30_000);
-
-  it("where the unit's pipeline cannot be told, every stage that was done is stale when another begins again", async () => {
-    const u = unit(what, pipeline({ spec: "none", media: "none" }));
-    for (const of of ["spec", "media", "cut"]) await u.done(of);
-    const { base, texts: [a, b] } = await copiesOf(u, async () => { await u.aside(); await u.claim("media"); }, () => u.claim("media"));
-    writeFileSync(u.journal, git(u, base, a!, b!));
-    expect((await u.setAside()).carried.stages.filter(({ stale }) => stale).map(({ stageId }) => stageId)).toEqual(["spec", "cut"]);
-  }, 30_000);
-
-  it("a claim that lapsed and was taken again is finished work still when the clock is then put back", async () => {
-    const u = unit(what, pipeline({ spec: "none" }));
-    await u.claim("spec");
-    u.later(6 * 60 * 60_000);
-    await u.done("spec");
-    u.later(-6 * 60 * 60_000);
-    const before = await u.told();
-    expect(before.agent.find(({ stageId }) => stageId === "spec")!.state).toBe("completed");
-    expect((await u.aside()).carried.stages).toMatchObject([{ stageId: "spec", status: "completed", take: 2 }]);
+    await lapsed();
+    await isBehind();
+    // The same once it was set aside: it is no merge.
+    await u.aside();
+    await lapsed();
+    const before = await isBehind();
+    await u.aside();
     expect(await u.told()).toEqual(before);
   });
 
@@ -442,17 +447,24 @@ describe.each(Object.keys(UNITS) as (keyof typeof UNITS)[])("%s", (what) => {
     expect(await u.told()).toEqual(before);
   });
 
-  it("a line that was left behind and is back without its claim tells nothing, and its stage goes on", async () => {
+  it("a stage that was stale before it ever ran is so after as before, once an earlier engine ends it", async () => {
+    const u = unit(what, pipeline({ spec: "none", media: "none" }));
+    await u.done("spec"); await u.done("spec", "changed");
+    const of = { stageId: "media", leaseId: "old", attemptNumber: 1 };
+    const ended = line("stage-leased", u, { ...of, ttlMs: 1, expiresAt: "2099-01-01T00:00:00.000Z", holder: "h" }) + line("stage-started", u, of) + line("attempt-recorded", u, { ...of, outcome: "success", outputs: [] });
+    const { texts: [left, aside] } = await copiesOf(u, async () => {}, () => u.aside());
+    const [was, is] = [await (async () => { writeFileSync(u.journal, left! + ended); return u.told(); })(), await (async () => { writeFileSync(u.journal, aside! + ended); return u.told(); })()];
+    expect(was.agent.find(({ stageId }) => stageId === "media")!.state).toBe("stale");
+    expect(is.agent).toEqual(was.agent);
+  });
+
+  it("a line that was left behind and is back without its claim holds the unit", async () => {
     const u = unit(what, pipeline({ spec: "none" }));
     await u.done("spec"); await u.done("spec");
     const end = u.events().find(({ type }) => type === "stage-completed");
     await u.aside();
-    const before = await u.told();
     appendFileSync(u.journal, `${JSON.stringify(end)}\n`);
-    expect((await u.svc.status(u.ref, CHAIN)).ok).toBe(false);
-    const { merged, carried } = await mend(u);
-    expect([merged, carried.stages.map(({ again }) => again)]).toEqual([true, [undefined]]);
-    expect(await u.told()).toEqual(before);
+    await held(u);
   });
 
   it("a take that is in a journal set aside alone is not chosen, and that is what is said of it", async () => {

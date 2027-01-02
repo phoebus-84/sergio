@@ -343,7 +343,8 @@ const again = async () => { gateway.end(); await gateway.start(); };
 it.each([["ours first, the kept journal there", false, false], ["ours first, the kept journal deleted", false, true], ["theirs first, the kept journal there", true, false], ["theirs first, the kept journal deleted", true, true]] as const)("a unit under git whose journal was set aside in two copies that were then merged waits for a person, who is told what to do, and works when it is done: %s", LONG, async (_how, isTheirsFirst, isDeleted) => {
   const u = unit("an episode"), dir = gateway.at(u.at);
   const pay = () => reserveSpend(dir, { root: gateway.at(), episode: u.ref, capability: "image.generate", provider: "one", estimate: { currency: "USD", micros: 10 } });
-  const spent = async () => (await u.ask("person", "GET", "budget")).body;
+  /** Whatever the order of the file. */
+  const spent = async () => { const { open, ...sums } = (await u.ask("person", "GET", "budget")).body; return { ...sums, open: open.map((one: { reserveId: string }) => one.reserveId).sort() }; };
   mkdirSync(gateway.at("lessons/.git"));
   await u.done("plan");
   await u.decide("plan", "reject");
@@ -355,7 +356,7 @@ it.each([["ours first, the kept journal there", false, false], ["ours first, the
   const other = readFileSync(u.file);
   writeFileSync(u.file, base);
   const { body } = await u.ask("person", "POST", "journal/aside", {});
-  expect([body.inGit, body.merged]).toEqual([true, false]);
+  expect(body.inGit).toBe(true);
   await pay();
   const own = readFileSync(u.file);
   writeFileSync(`${u.file}.made`, isTheirsFirst ? unionOf(base, other, own) : unionOf(base, own, other));
@@ -365,14 +366,18 @@ it.each([["ours first, the kept journal there", false, false], ["ours first, the
   const before = await spent();
   for (const who of ["agent", "person"] as const) {
     const { body: said } = await u.ask(who, "GET", "status");
-    expect(said).toMatchObject({ ok: false, error: { code: "JOURNAL_MERGED", message: expect.stringMatching(/two copies of the channel were merged.*`vpr journal <unit> aside`/) } });
+    expect(said).toMatchObject({ ok: false, error: { code: "JOURNAL_MERGED", message: expect.stringMatching(/two copies of the channel were merged.*"A journal that two copies were merged in", in docs\/running.md/) } });
   }
-  const { body: would } = await u.ask("person", "POST", "journal/aside", { dryRun: true });
-  expect([validateJournalAnswer("JournalSetAside", would), would.merged, would.money]).toEqual([[], true, { currency: "USD", spentMicros: 0, reservedMicros: 30, open: 3 }]);
-  expect(would.carried.stages).toMatchObject([{ stageId: "plan", status: "completed", take: 1, decision: "rejected" }]);
+  const merged = readFileSync(u.file);
+  for (const body of [{ dryRun: true }, {}]) {
+    const refused = await u.ask("person", "POST", "journal/aside", body);
+    expect([refused.status, refused.body.error, validateJournalAnswer("JournalRefusal", refused.body)]).toEqual([409, "JOURNAL_MERGED", []]);
+  }
   expect((await u.ask("agent", "POST", "journal/aside", {})).status).toBe(403);
-  const { status, body: did } = await u.ask("person", "POST", "journal/aside", {});
-  expect([status, did.carried]).toEqual([200, would.carried]);
+  expect(readFileSync(u.file).equals(merged)).toBe(true);
+  // What docs/running.md has a person do: one copy's journal, and what the other one spent.
+  const has = new Set(own.toString("utf-8").split("\n"));
+  writeFileSync(u.file, `${own.toString("utf-8")}${other.toString("utf-8").split("\n").filter((line) => line.includes('"type":"spend-') && !has.has(line)).map((line) => `${line}\n`).join("")}`);
   await again();
   expect(await spent()).toEqual(before);
   expect((await u.stages("agent")).find(({ stageId }) => stageId === "plan")!.state).toBe("awaiting_review");

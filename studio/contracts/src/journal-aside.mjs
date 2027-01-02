@@ -20,11 +20,9 @@
 //
 // The old one is read a line at a time, whatever its length.
 //
-// Two copies of one journal, merged, are made one by the same change. Their lines
-// are taken in the order of their ids, which is when each was written, and never
-// of the merged file; one that is there twice is taken once. So what is in force is
-// what one journal would say with both copies' lines and nobody having set one
-// aside: what either left behind was answered by a line that is there.
+// A journal that took the place of one and was then merged with another copy's is
+// told by its own lines (`whyMerged`). Nothing goes on in it, and it is not set
+// aside: what is in force cannot be told from it.
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
@@ -33,8 +31,7 @@ import { lstat, open, readdir, realpath, rm } from "node:fs/promises";
 import path from "node:path";
 import { deriveExecutionState } from "./execution-state.mjs";
 import { governingReview } from "./gate-review.mjs";
-import { readBudget } from "./budget.mjs";
-import { CARRIED_FROM, JOURNAL_RELATIVE_PATH, LEDGER_BUSY, SET_ASIDE, addLine, buildJournalEvent, isAsideName, journalRoom } from "./journal.mjs";
+import { CARRIED_FROM, JOURNAL_RELATIVE_PATH, LEDGER_BUSY, SET_ASIDE, buildJournalEvent, isAsideName, journalRoom } from "./journal.mjs";
 import { LedgerBusy, stillHeld, underLedgerLock } from "./ledger-lock.mjs";
 import { renewLock } from "./lock-file.mjs";
 import { peopleOf } from "./people.mjs";
@@ -48,8 +45,6 @@ import { isTemporaryOf, temporaryFor } from "./write-temporary.mjs";
 const MOST_READ = 1024 ** 3;
 /** The most that is carried: half of what a journal is read to. More would be full again at once. */
 export const MOST_CARRIED = CARRIED_FROM.most / 2;
-/** The same of a journal that is not one: it holds what each of its copies was paid for, and waits for nothing else. */
-const MOST_OF_MERGED = (CARRIED_FROM.most / 16) * 15;
 /** How many lines left behind are named, one by one. */
 const MOST_LEFT = 5_000;
 /** The longest line that is read: twice what the engine writes. */
@@ -117,64 +112,21 @@ async function namesAside(handle, size) {
   return false;
 }
 
-/**
- * Each line of an open journal once, in the order it is in force: as they stand,
- * or as `places` says, of copies merged. First lines are none of them. A line that
- * is there twice is taken the first time; two with one id that say two things are
- * two.
- */
-async function* inForce(handle, size, places, tick) {
-  const seen = new Map();
-  let seq = 0;
-  for await (const line of places ? placed(handle, places, tick) : linesOf(handle, size, tick)) {
-    const event = parsed(line), before = typeof event.id === "string" ? seen.get(event.id) : undefined;
-    if (event.type === SET_ASIDE) continue;
-    if (before && (await Promise.all(before.map(async (place) => (await textAt(handle, place)).trim() === line.text.trim()))).includes(true)) continue;
-    if (typeof event.id === "string") seen.set(event.id, [...(before ?? []), { from: line.from, to: line.to }]);
-    yield { ...line, seq: (seq += 1), event };
-  }
-}
-async function* placed(handle, places, tick) {
-  for (const place of places) {
-    yield { ...place, text: await textAt(handle, place) };
-    await tick();
-  }
-}
-async function textAt(handle, { from, to }) {
-  const text = Buffer.allocUnsafe(to - from);
-  await handle.read(text, 0, text.length, from);
-  return text.toString("utf-8");
-}
-
-/** In the order of their ids; but those of money among themselves as they stand, so that what was spent reads the same before and after. */
-function asWritten(places) {
-  const money = places.filter(({ isMoney }) => isMoney)[Symbol.iterator]();
-  return places.sort((a, b) => (a.after < b.after ? -1 : a.after > b.after ? 1 : a.from - b.from)).map((place) => (place.isMoney ? money.next().value : place));
-}
-
-/** Of a journal that took the place of one: what its first lines say, and, when it is that of copies merged, each line's place in the order of their ids. One with no such id stays after the one it follows. */
-async function arranged(handle, size, tick) {
-  const events = [], places = [];
-  let after = "";
+/** What the first line of an open journal that took the place of one says. Refused where the journal is that of copies merged. */
+async function firstOf(handle, size, tick) {
+  const events = [];
   for await (const line of linesOf(handle, size, tick)) {
     const event = parsed(line), { id, type } = event;
     events.push({ id, ...(event.data && typeof event.data === "object" && type !== SET_ASIDE ? shortOf(event) : { type, data: event.data ?? {} }) });
-    if (typeof id === "string" && /^evt_[0-9A-Z]{26}$/.test(id)) after = id;
-    places.push({ from: line.from, to: line.to, number: line.number, after, isMoney: String(type).startsWith("spend-") });
   }
-  const firsts = events.filter(({ type }) => type === SET_ASIDE);
-  const stages = {};
-  for (const { data } of firsts) for (const [id, left] of Object.entries(data?.stages ?? {})) {
-    stages[id] = Object.fromEntries(["attempts", "tries", "highest", "takes"].map((key) => [key, Math.max(whole(left?.[key]), stages[id]?.[key] ?? 0)]));
-  }
-  const kept = firsts.flatMap(({ data }) => (Array.isArray(data?.kept) ? data.kept : [])).filter((one, i, all) => typeof one?.file === "string" && all.findIndex(({ file }) => file === one.file) === i);
-  const isMerged = whyMerged(events) !== null;
-  // Of what was left behind, by its name, a line may be back without its claim: nothing is told by it.
-  const left = new Set(firsts.flatMap(({ data }) => String(data?.left?.ids ?? "").match(NAMES) ?? []));
-  return { first: { stages, kept, left }, isMerged, places: isMerged ? asWritten(places) : null };
+  const merged = whyMerged(events);
+  if (merged !== null) throw new NotSetAside("JOURNAL_MERGED", `${merged} Nothing was changed`);
+  return events[0].type === SET_ASIDE ? events[0].data : null;
 }
 
 const unread = (number, why) => new NotSetAside("JOURNAL_LINE_UNREADABLE", `Line ${number} of the journal ${why}, so what it says would be lost: a person mends that line in the file, or takes it out, first. Nothing was changed`, { line: number });
+
+const untold = (stageId) => new NotSetAside("JOURNAL_STAGE_UNTOLD", `The journal's lines of the stage ${stageId} tell no one story by this machine's clock. Where the clock is behind them, set it right and ask again; otherwise a person mends them in the file first. Nothing was changed`, { stageId });
 
 const parsed = ({ text, number }) => {
   let event = null;
@@ -247,7 +199,7 @@ class Held {
       if (short.data.origin === "human" || event.actor === "human") this.standing.set(short.data, this.asked.map((people) => ({ is: people.standingOf(data), mayHold: people.mayHold?.(data) ?? false })));
       return short;
     };
-    const keep = (more = {}) => { this.lines.push({ from: line.from, to: line.to, seq: line.seq, id: event.id, ...more }); return place; };
+    const keep = (more = {}) => { this.lines.push({ from: line.from, to: line.to, id: event.id, ...more }); return place; };
     if (!data || typeof data !== "object") return;
     if (BEARS.test(type)) this.bearing.push({ id: event.id, place });
     if (type.startsWith("spend-")) {
@@ -267,19 +219,15 @@ class Held {
     const stage = this.stage(data.stageId);
     if (type === "stage-leased") {
       stage.isRun = true;
-      stage.attempts.set(data.leaseId, { leaseId: data.leaseId, number: whole(data.attemptNumber) || stage.attempts.size + 1, lines: [keep({ event: said() })], ends: [], outcome: undefined, isTake: false, expiresAt: Date.parse(data.expiresAt), isCounted: this.first?.left.has(endOf(String(event.id))) ?? false });
+      stage.attempts.set(data.leaseId, { leaseId: data.leaseId, number: whole(data.attemptNumber) || stage.attempts.size + 1, lines: [keep({ event: said() })], outcome: undefined, isTake: false });
     } else if (type === "stage-started" || ENDS.has(type)) {
       stage.isRun = true;
       const attempt = stage.attempts.get(data.leaseId);
-      if (!attempt) {
-        if (!this.first?.left.has(endOf(String(event.id)))) stage.isBroken = true;
-        return;
-      }
+      if (!attempt) throw untold(data.stageId);
       attempt.lines.push(keep({ event: said() }));
       if (!ENDS.has(type)) return;
       attempt.outcome = ENDS.get(type) ?? data.outcome;
       attempt.ended = place;
-      attempt.ends.push({ place, outcome: attempt.outcome });
       if (type === "stage-completed") stage.completed = place;
       attempt.choseItself ||= type === "stage-completed" && data.selected !== false;
       attempt.isTake ||= type === "stage-completed" && Array.isArray(data.digests);
@@ -300,60 +248,21 @@ class Held {
 /** Of some, the last by their line, and the last by when they were signed. */
 const lastOf = (some) => some.length === 0 ? [] : [some.at(-1), some.reduce((found, one) => (one.at >= found.at ? one : found))];
 
-/**
- * The stages whose lines tell no one story, as two copies at work at once leave
- * them: each begins again, with nothing accepted. What was sent back stays sent
- * back, its tries since it was last done stay tries, one after another as they
- * began, and every take is in the journal that is kept.
- */
-function beginAgain(held, now) {
-  for (const [id, stage] of held.stages) {
-    if (!stage.isRun) continue;
-    const replays = (events) => {
-      try {
-        deriveExecutionState(events, [id], now, { people: held.judges[0], episode: held.unit });
-        return true;
-      } catch {
-        return false;
-      }
-    };
-    stage.isBroken ||= !replays(held.lines.filter(({ event }) => event?.data.stageId === id && !REVIEWS.has(event.type)).map(({ event }) => event));
-    if (!stage.isBroken) continue;
-    const attempts = [...stage.attempts.values()], isDone = ({ ends }) => ends.some(({ outcome }) => outcome === "success");
-    const done = Math.max(-1, ...attempts.filter(isDone).map(({ ends }) => ends.at(-1).place));
-    const tries = attempts.filter((one) => one.lines[0] > done && !isDone(one) && (one.ends.some(({ outcome }) => outcome !== "released") || (one.ends.length === 0 && !(one.expiresAt > now.getTime()))));
-    for (const attempt of tries) {
-      const [leased, ...more] = attempt.lines, end = attempt.ends.find(({ outcome }) => outcome !== "released")?.place;
-      const started = more.find((place) => held.lines[place].event.type === "stage-started");
-      attempt.lines = [leased, ...[started, end].filter((place) => place !== undefined)];
-      attempt.lines.forEach((place, i) => { held.lines[place].seq = held.lines[leased].seq + i / 4; });
-    }
-    const said = tries.flatMap(({ lines }) => lines);
-    if (replays(said.map((place) => held.lines[place].event))) for (const attempt of tries) stage.stands.add(attempt);
-    stage.said = new Set([...stage.stands].flatMap(({ lines }) => lines));
-  }
-}
-const inOrder = (some) => some.sort((a, b) => a.seq - b.seq);
-/** What `held` says, line by line: of a stage that begins again, its tries and what was sent back alone. */
-const saidBy = (held) => inOrder(held.lines.filter(({ event }, place) => {
-  const stage = event && held.stages.get(event.data.stageId);
-  return event && (!stage?.isBroken || stage.said.has(place) || event.type === "approval-rejected" || event.data.decision === "rejected");
-}));
-
 /** Add to `kept`, by its places, what of `held` is in force to one judge. */
 function keepInForce(held, kept, which, now) {
   const people = held.judges[which], episode = held.unit;
   const ids = [...held.stages.keys()];
-  const short = saidBy(held).map((line) => line.event);
-  const state = deriveExecutionState(short, ids.filter((id) => held.stages.get(id).isRun), now, { people, episode });
+  const short = held.lines.filter(({ event }) => event).map(({ event }) => event);
+  const state = new Map(ids.filter((id) => held.stages.get(id).isRun).map((id) => {
+    try {
+      return [id, deriveExecutionState(short.filter(({ data }) => data.stageId === id), [id], now, { people, episode }).get(id)];
+    } catch {
+      throw untold(id);
+    }
+  }));
   const takes = deriveTakes(short, ids, { people, episode });
   for (const [id, stage] of held.stages) {
     const attempts = [...stage.attempts.values()], { stands, reviews } = stage;
-    if (stage.isBroken) {
-      for (const one of reviews) if (one.isRejected) kept.add(one.place);
-      stage.cleared = Infinity;
-      continue;
-    }
     const taken = takes.get(id);
     // The last success and all since, which the retry limit counts; a claim given back is none of them, but for the last of all.
     const success = attempts.findLastIndex(({ outcome }) => outcome === "success");
@@ -384,7 +293,7 @@ function keepInForce(held, kept, which, now) {
     const isAnswered = (rejection) => (rejection.isHuman ? latestAfter(rejection.place) > rejection.at : counts > rejection.place);
     const governs = governingReview(short, id, { people, episode });
     for (const one of [
-      ...lastOf(approvals), ...lastOf(approvals.filter((one) => one.provenTo[which])), ...lastOf(rejections), ...rejections.filter((one) => !isAnswered(one)),
+      ...lastOf(approvals), ...lastOf(approvals.filter((one) => one.provenTo[which])), ...approvals.filter(({ place }) => place === counts), ...lastOf(rejections), ...rejections.filter((one) => !isAnswered(one)),
       ...lastOf(reviews.filter(({ type }) => type === "approval-requested")), ...lastOf(reviews.filter((one) => one.isHuman && one.isSigned)), ...lastOf(proven),
       ...reviews.filter(({ place }) => [governs.event, governs.passed?.event].includes(held.lines[place].event)),
     ]) kept.add(one.place);
@@ -409,7 +318,7 @@ function leftOf(held) {
   const stages = new Map(Object.entries(held.first?.stages ?? {}));
   for (const [id, { isRun, attempts, stands }] of held.stages) {
     if (!isRun) continue;
-    const before = held.first?.stages?.[id] ?? {}, all = [...attempts.values()], gone = all.filter((one) => !stands.has(one) && !one.isCounted);
+    const before = held.first?.stages?.[id] ?? {}, all = [...attempts.values()], gone = all.filter((one) => !stands.has(one));
     stages.set(id, {
       attempts: whole(before.attempts) + gone.length,
       tries: whole(before.tries) + gone.filter(({ outcome }) => outcome !== "released").length,
@@ -436,11 +345,11 @@ const endOf = (id) => (/^evt_[0-9A-Z]{26}$/.test(id) ? id.slice(-END) : hashOf([
  */
 function notTheSame(held, kept, which, { state, takes, short }, now) {
   const people = held.judges[which], episode = held.unit;
-  const carried = inOrder(held.lines.filter((line, place) => line.event && kept.has(place))).map((line) => line.event);
+  const carried = held.lines.filter((line, place) => line.event && kept.has(place)).map((line) => line.event);
   const isStale = (id, among) => {
     const last = (some) => some.filter(among).at(-1) ?? -1;
     const stage = held.stages.get(id);
-    return !stage.isBroken && last(held.marked.filter(({ affected }) => affected.includes(id)).map(({ place }) => place)) > Math.max(stage.completed !== undefined && among(stage.completed) ? stage.completed : -1, last(stage.reviews.filter((one) => one.isApproved && (!one.isHuman || one.provenTo[which])).map(({ place }) => place)));
+    return last(held.marked.filter(({ affected }) => affected.includes(id)).map(({ place }) => place)) > Math.max(stage.completed !== undefined && among(stage.completed) ? stage.completed : -1, last(stage.reviews.filter((one) => one.isApproved && (!one.isHuman || one.provenTo[which])).map(({ place }) => place)));
   };
   const differ = [];
   const again = deriveExecutionState(carried, [...state.keys()], now, { people, episode });
@@ -497,7 +406,7 @@ async function clearUnfinished(folder) {
  * old one is kept; throws NotSetAside. `people` says whose each decision is
  * (people.mjs). Who may ask it is the caller's to hold: it is a person's.
  */
-export async function setJournalAside(root, dir, ref, { people, dryRun = false, now = () => new Date(), after = async () => null }) {
+export async function setJournalAside(root, dir, ref, { people, dryRun = false, now = () => new Date() }) {
   const folder = await folderOf(dir);
   const file = path.join(folder, path.basename(JOURNAL_RELATIVE_PATH));
   const there = await lstat(file).catch((error) => { if (error.code === "ENOENT") return null; throw error; });
@@ -507,7 +416,7 @@ export async function setJournalAside(root, dir, ref, { people, dryRun = false, 
   if (there.size > MOST_READ) throw new NotSetAside("JOURNAL_TOO_LONG", `The journal is ${there.size} bytes, over the ${MOST_READ} that are read to set one aside. Nothing was changed`, { bytes: there.size });
   const turn = (await unitsWithTurns(root)).find((unit) => isBeside(unit, ref));
   if (turn) throw new NotSetAside("TURN_UNDER_WAY", `The agent is at work in ${turn.channel}/${turn.series}/${turn.episode}, and what it changed is told by this journal: wait until its turn ends, or stop it. A turn that a gateway left is ended when one starts. Nothing was changed`, { unit: `${turn.channel}/${turn.series}/${turn.episode}` });
-  const work = (lock) => make({ root, dir, folder, file, ref, people, dryRun, now, after, lock });
+  const work = (lock) => make({ root, dir, folder, file, ref, people, dryRun, now, lock });
   if (dryRun) return work(null);
   try {
     return await underLedgerLock(dir, Date.now, work);
@@ -532,7 +441,7 @@ async function readingIt(file, work) {
 const isBeside = (unit, ref) => unit.channel === ref.channel
   && (unit.series === ref.series || unit.series === "_" || ref.series === "_") && (unit.episode === ref.episode || unit.episode === "_" || ref.episode === "_");
 
-async function make({ root, dir, folder, file, ref, people, dryRun, now, after, lock }) {
+async function make({ root, dir, folder, file, ref, people, dryRun, now, lock }) {
   let renewed = Date.now();
   const tick = async () => {
     if (!lock || Date.now() - renewed < RENEW_MS) return;
@@ -547,17 +456,14 @@ async function make({ root, dir, folder, file, ref, people, dryRun, now, after, 
     const unit = `${ref.channel}/${ref.series}/${ref.episode}`;
     const held = new Held([people, peopleOf(root, ref.channel, { warn: () => {} })], unit);
     const at = now();
-    const { places: order, first, isMerged } = (await namesAside(handle, was.size)) ? await arranged(handle, was.size, tick) : { places: null, first: null, isMerged: false };
+    held.first = (await namesAside(handle, was.size)) ? await firstOf(handle, was.size, tick) : null;
     // Asked again here, where nobody else sets it aside.
-    if (!isMerged && was.size <= CARRIED_FROM.least) throw hasRoom(was.size);
-    held.first = first;
-    const lines = () => inForce(handle, was.size, order, tick);
+    if (was.size <= CARRIED_FROM.least) throw hasRoom(was.size);
     let count = 0;
-    for await (const { event, ...line } of lines()) {
+    for await (const line of linesOf(handle, was.size, tick)) {
       count += 1;
-      held.add(line, event);
+      held.add(line, parsed(line));
     }
-    beginAgain(held, at);
     const kept = new Set(held.spends);
     // The last of what came over each stage goes, of one that was never run too: an older way of ending a stage does not answer it.
     const lastOver = new Map(held.marked.flatMap(({ place, affected }) => affected.map((id) => [id, place])));
@@ -586,45 +492,40 @@ async function make({ root, dir, folder, file, ref, people, dryRun, now, after, 
       const asked = new Set(runs);
       // Whole runs, which end in the new journal, one that nobody is at any more as well; and the steps a process was stopped in, which are finished by their lines.
       const places = new Set(found.map(({ from }) => from));
-      for await (const { event, ...line } of lines()) {
-        if (asked.has(event.correlationId ?? event.data?.correlationId) && !places.has(line.from)) found.push({ from: line.from, to: line.to, seq: line.seq, id: event.id });
+      for await (const line of linesOf(handle, was.size, tick)) {
+        const event = parsed(line);
+        if (asked.has(event.correlationId ?? event.data?.correlationId) && !places.has(line.from)) found.push({ from: line.from, to: line.to, id: event.id });
       }
     }
-    const ranges = found.sort((a, b) => a.seq - b.seq);
+    const ranges = found.sort((a, b) => a.from - b.from);
     const bytes = ranges.reduce((sum, { from, to }) => sum + to - from + 1, 0);
-    const most = isMerged ? MOST_OF_MERGED : MOST_CARRIED;
-    if (bytes > most) {
+    if (bytes > MOST_CARRIED) {
       const money = held.spendBytes;
-      throw new NotSetAside("JOURNAL_TOO_MUCH_TO_CARRY", `${bytes} bytes of the journal are still in force, over the ${most} that a new one begins with: ${money} of what was spent, and ${bytes - money} of stages and runs. ${
-        money > most ? "What was spent is always carried whole, and the engine has no way yet to set such a journal aside" : "Close the claims that are open, and answer what was rejected, first"}. Nothing was changed`, { bytes, money });
+      throw new NotSetAside("JOURNAL_TOO_MUCH_TO_CARRY", `${bytes} bytes of the journal are still in force, over the ${MOST_CARRIED} that a new one begins with: ${money} of what was spent, and ${bytes - money} of stages and runs. ${
+        money > MOST_CARRIED ? "What was spent is always carried whole, and the engine has no way yet to set such a journal aside" : "Close the claims that are open, and answer what was rejected, first"}. Nothing was changed`, { bytes, money });
     }
     const name = await freeName(folder, at);
     const keptFile = { file: path.posix.join("journal", name), bytes: was.size, lines: count };
     const earlier = (Array.isArray(held.first?.kept) ? held.first.kept : []).filter((one) => typeof one?.file === "string");
     const ids = ranges.map(({ id }) => String(id));
-    const stale = await outrun(held, after);
     const line = `${JSON.stringify(buildJournalEvent({ type: SET_ASIDE, actor: "human", episode: ref, at: at.toISOString(), data: {
       origin: "human", kept: [...earlier, keptFile], carried: { lines: ranges.length, ids: hashOf(ids) }, left: leftIds(held, kept), stages: Object.fromEntries(leftOf(held)),
     } }))}\n`;
     const answer = {
-      unit, dryRun, merged: isMerged, aside: keptFile,
+      unit, dryRun, aside: keptFile,
       carried: {
         lines: ranges.length, bytes, spentBytes: held.spendBytes, runs: held.running.size,
         stages: [...held.stages].filter(([, { isRun }]) => isRun).map(([stageId, stage]) => ({
-          stageId, ...standsOf(toldBy[0], stageId, stage, held), ...(stale.some(({ stages }) => stages.includes(stageId)) ? { stale: true } : {}), attempts: stage.stands.size, claimOpen: [...stage.attempts.values()].some(({ outcome }) => outcome === undefined),
+          stageId, attempts: stage.stands.size, claimOpen: [...stage.attempts.values()].some(({ outcome }) => outcome === undefined),
           takesLeft: [...stage.attempts.values()].filter((one) => one.isTake && !stage.stands.has(one)).map(({ number }) => number),
         })),
       },
       inGit: await isInGit(folder),
-      ...(isMerged ? { money: await moneyOf(dir, root) } : {}),
     };
     if (dryRun) return answer;
 
     made = temporaryFor(file);
-    const marks = stale.map(({ trigger, stages }) => `${JSON.stringify(buildJournalEvent({ type: "staleness-marked", actor: "runtime", episode: ref, at: at.toISOString(), data: {
-      stageId: trigger, trigger, affected: stages.map((stageId) => ({ stageId, path: [trigger, stageId] })),
-    } }))}\n`);
-    await writeNew(made, line, handle, ranges, marks, tick, was.mode);
+    await writeNew(made, line, handle, ranges, tick, was.mode);
     // The last look, and the change, with nothing between: what can add a line without the ledger is seen here.
     const last = statSync(file);
     if (last.ino !== was.ino || last.dev !== was.dev || last.size !== was.size) throw new NotSetAside("FILE_BUSY", "A line was added to the journal meanwhile, and it was not set aside. The same can be asked again. Nothing was changed");
@@ -632,52 +533,14 @@ async function make({ root, dir, folder, file, ref, people, dryRun, now, after, 
     secondName(file, path.join(folder, name));
     renameSync(made, file);
     made = null;
-    // What is added next has a later id than this line, by whoever adds it. To a short journal, whoever had opened it may still add a line to the one that is kept: it is in force too.
-    let end = was.size;
-    for (let look = 0; look < 2; look += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 2));
-      const { size } = await handle.stat();
-      if (size <= end) continue;
-      const more = Buffer.alloc(size - end);
-      await handle.read(more, 0, more.length, end);
-      for (const text of more.toString("utf-8").split("\n")) if (text.trim() !== "") await addLine(dir, JSON.parse(text), { held: lock });
-      end = size;
-    }
+    // What is added next has a later id than this line, by whoever adds it.
+    await new Promise((resolve) => setTimeout(resolve, 2));
     return { ...answer, journal: await journalRoom(dir, { always: true }) };
   } finally {
     await handle.close();
     if (made !== null) await rm(made, { force: true });
   }
 }
-
-/**
- * Of each stage that begins again, those that were done on what it had made: they
- * are stale from then on, as they are when it gives something else, which nothing
- * would tell once it has no take. By the unit's pipeline, which `after` knows;
- * where it does not, every other that was ever done.
- */
-async function outrun(held, after) {
-  const again = [...held.stages].filter(([, { isBroken }]) => isBroken).map(([id]) => id);
-  const done = [...held.stages].filter(([, { isRun, isBroken, attempts }]) => isRun && !isBroken && [...attempts.values()].some(({ outcome }) => outcome === "success")).map(([id]) => id);
-  const found = [];
-  for (const trigger of again) {
-    const known = await after([trigger]);
-    const stages = done.filter((id) => known === null || known.includes(id));
-    if (stages.length > 0) found.push({ trigger, stages });
-  }
-  return found;
-}
-
-/** What a stage stands on once it is done: of its takes, and of its reviews the last that says anything. */
-function standsOf({ state, takes, short }, stageId, stage, held) {
-  const review = governingReview(short, stageId, { people: held.judges[0], episode: held.unit }).event;
-  return {
-    status: state.get(stageId)?.status ?? "pending", take: takes.get(stageId)?.selected?.attemptNumber ?? null, decision: review?.data?.decision ?? null,
-    ...(stage.isBroken ? { again: true } : {}),
-  };
-}
-/** What the journal says was spent: the same before and after. Null where it cannot be read. */
-const moneyOf = (dir, root) => readBudget(dir, { root }).then(({ counts, currency, spentMicros, reservedMicros }) => ({ currency, spentMicros, reservedMicros, open: counts.open }), () => null);
 
 /** Give the old journal its second name: a link, or where the disk has none a copy. */
 function secondName(file, to) {
@@ -715,7 +578,7 @@ async function keepEdits(handle, held, kept) {
   }
 }
 
-async function writeNew(to, line, from, ranges, more, tick, mode) {
+async function writeNew(to, line, from, ranges, tick, mode) {
   const handle = await open(to, "wx", mode & 0o777);
   try {
     let waiting = [Buffer.from(line)], weight = 0;
@@ -729,7 +592,6 @@ async function writeNew(to, line, from, ranges, more, tick, mode) {
       weight += bytes.length;
       if (weight >= PIECE || waiting.length >= 512) await flush();
     }
-    waiting.push(...more.map((text) => Buffer.from(text)));
     await flush();
     await handle.sync();
   } finally {
@@ -739,23 +601,27 @@ async function writeNew(to, line, from, ranges, more, tick, mode) {
 
 // ── A journal that took the place of one ────────────────────────────────────
 
-const MERGED = "This journal took the place of one that was set aside, and has lines beside it that are not its own: two copies of the channel were merged. What was spent is counted whole, and no stage goes on until a person sets the journal aside, which makes one of it whatever its length: `vpr journal <unit> aside`, or the same in the application, asked with --dry-run first to see what will be in force.";
+const MERGED = "This journal took the place of one that was set aside, and has lines beside it that are not its own: two copies of the channel were merged. What was spent is counted whole, and no stage goes on until a person puts one copy's journal back with what the other one spent: \"A journal that two copies were merged in\", in docs/running.md, says how, and what it costs.";
+
+/** When every claim has lapsed. */
+const NEVER = new Date(8.64e15);
 
 /** Whether `events` are the lines that the first line `data` says were carried. */
 const isCarried = (events, data) => events.length === whole(data?.carried?.lines) && hashOf(events.map(({ id }) => String(id))) === data?.carried?.ids;
 
 /**
  * Whether a line is one that `first` left behind, by its name there. Where they
- * were too many to be named, an older line of an attempt tells it, by a claim that
- * was not carried and a number that is not past the highest; any other line is
- * taken for what it says.
+ * were too many to be named, a line of an attempt tells it, by a claim that was not
+ * carried and a number that is not past the highest, which no later one has; any
+ * other line is taken for what it says. How old a line looks is not asked: the
+ * clock of who set the journal aside may have been behind.
  */
 function leftBy(first, carried) {
   const { ids = "", whole: isWhole = true } = first.data?.left ?? {};
   const names = new Set(String(ids).match(NAMES));
   const leases = new Set(carried.map(({ data }) => data?.leaseId));
   return ({ id, type, data }) => BEARS.test(type) && (isWhole ? names.has(endOf(String(id)))
-    : String(id) < String(first.id) && ATTEMPTS.test(type) && !leases.has(data?.leaseId) && whole(data?.attemptNumber) <= whole(first.data?.stages?.[data?.stageId]?.highest));
+    : ATTEMPTS.test(type) && !leases.has(data?.leaseId) && whole(data?.attemptNumber) <= whole(first.data?.stages?.[data?.stageId]?.highest));
 }
 
 /**
@@ -765,10 +631,11 @@ function leftBy(first, carried) {
  * follow it, as they were; no line is there twice; none that was left behind is back; and
  * what it says of each stage can be told from its lines in their order. Lines
  * that are only older than the change are in force: a clock that was behind
- * makes them, and a copy that was paid for something meanwhile. `now` says which claims have
- * lapsed.
+ * makes them, and a copy that was paid for something meanwhile. Every claim is
+ * taken for lapsed: whether one is by now is the replay's to say, and a clock that
+ * is behind is no merge.
  */
-export function whyMerged(events, now = new Date()) {
+export function whyMerged(events) {
   const at = events.findIndex(({ type }) => type === SET_ASIDE);
   if (at < 0) return null;
   const first = events[at], lines = whole(first.data?.carried?.lines);
@@ -780,7 +647,7 @@ export function whyMerged(events, now = new Date()) {
     if (event.id !== undefined) ids.add(event.id);
   }
   try {
-    deriveExecutionState(events, new Set([...Object.keys(first.data?.stages ?? {}), ...events.flatMap(({ data }) => (typeof data?.stageId === "string" ? [data.stageId] : []))]), now, { people: null }); // only whether it can be: whose a decision is changes nothing of that
+    deriveExecutionState(events, new Set([...Object.keys(first.data?.stages ?? {}), ...events.flatMap(({ data }) => (typeof data?.stageId === "string" ? [data.stageId] : []))]), NEVER, { people: null }); // only whether it can be: whose a decision is changes nothing of that
   } catch {
     return MERGED;
   }

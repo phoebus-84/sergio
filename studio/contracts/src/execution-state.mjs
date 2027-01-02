@@ -264,10 +264,7 @@ export function deriveExecutionState(events, stageIds, now = new Date(), { peopl
       // stage-completed, ...) is itself the authoritative account of what
       // happened to that attempt, and must not be preempted by a timeout
       // guess just because `now` has drifted past its expiry.
-      // By the clock the new lease was taken on, where that is later: one put
-      // back since does not have the claim before it at work again.
-      const taken = Date.parse(data.expiresAt) - data.ttlMs;
-      closeIfExpired(instance, taken > now.getTime() ? new Date(taken) : now);
+      closeIfExpired(instance, now);
 
       if (opened.get(instance)?.has(leaseId)) {
         throw new Error(
