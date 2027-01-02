@@ -22,7 +22,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { DIRECTIONS } from "@av/face";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { RIG_SHOT_DEFAULTS, RIG_SHOT_LIMITS, SHOT_CAMERAS, SHOT_FRAMINGS, rigShot, shotSettings, type ShotCamera, type ShotFraming } from "@av/blender/rig-shot";
 import { RIG_FACINGS, type RigFacing } from "@av/blender/rig-sheet";
@@ -34,6 +34,7 @@ import { rigShotFrames } from "./shot-frames.js";
 import { directionOf, faceOf, feelingAfter, lineOf, noFace, restOf, speechTrack, syncOf, syncWords, turnedWords } from "./face-shots.js";
 import { needsFfmpeg } from "./media-programs.js";
 import { jsonText, putInUnit, type Output, withStaging } from "./unit-writes.js";
+import { needHeld, needHeldHash } from "@studio/contracts/src/held-files.mjs";
 
 export const RIG_SHOT_TOOL = "pva_rig_shot";
 
@@ -131,7 +132,7 @@ export function registerRigShotTools(pi: ExtensionAPI): void {
           key: blenderKey(params.channel, params.series, params.episode), allowedRoots: [join(LIBRARY_ROOT, params.channel)], libraryRoot: LIBRARY_ROOT, unit: { channel: params.channel, series: params.series, episode: params.episode }, ...(signal ? { signal } : {}), onLog: say,
           ...(frames !== undefined ? { frames, approvedUsd: params.approvedUsd } : {}),
         });
-        const bytes = readFileSync(mediaPath);
+        const bytes = await needHeld("media", mediaPath, "the shot as it was drawn");
         const outputs: Output[] = [{ path: videoFull, temporary: mediaPath }];
         const provenancePath = join(videoDir, `${params.shotId}.provenance.json`);
         // The take, as long as the shot, beside it; and how the mouth followed it.
@@ -144,8 +145,8 @@ export function registerRigShotTools(pi: ExtensionAPI): void {
         const provenance = {
           version: 1, tool: RIG_SHOT_TOOL, file: `${params.shotId}.mp4`, sha256: sha256(bytes), bytes: bytes.length,
           ...(cast ? { cast } : {}),
-          rig: rigShown, rigSha256: sha256(readFileSync(rigFull)),
-          ...(params.clip !== undefined ? { clip: params.clip, clipFile: filmedShown, clipSha256: sha256(readFileSync(filmed)) } : {}),
+          rig: rigShown, rigSha256: await needHeldHash("media", rigFull, rigShown),
+          ...(params.clip !== undefined ? { clip: params.clip, clipFile: filmedShown, clipSha256: await needHeldHash("media", filmed, filmedShown) } : {}),
           settings, ...report,
           ...(face ? { face: { dir: face.shown, ...(line ? { says: line.take, timeline: line.timeline, timelineSha256: line.timelineSha256, speech, sync } : {}) } } : {}),
           ...(machine ? { machine } : {}), madeAt: new Date().toISOString(),

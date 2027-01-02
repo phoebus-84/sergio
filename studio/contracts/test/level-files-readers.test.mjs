@@ -56,6 +56,14 @@ const APART = {
   "agent/mcp/credentials.ts": ["the operator's credentials, outside every library", "readFileSync"],
   "agent/mcp/process-tree.mjs": ["the system's own /proc", "readFileSync"],
   "agent/mcp/run.ts": ["a command's own parameters", "readFileSync"],
+  "agent/extensions/index.ts": ["the engine's own manifest", "readFile"],
+  "agent/src/blender-place.ts": ["the engine's own recipe of the worker", "readFileSync×2"],
+  "agent/src/blender-tools.ts": ["what the engine was composed of", "readFile"],
+  "agent/src/issue-report.ts": ["the engine's own manifest", "readFileSync×2"],
+  "agent/src/qwen-rented.ts": ["the voices, the limits and the runner the engine ships", "readFileSync×4"],
+  "agent/src/rented-estimates.ts": ["the prices the engine ships", "readFileSync"],
+  "agent/src/config.ts": ["a person's keys beside the environment: a person may give it from a shell", "readFile"],
+  "agent/src/resolve-handoff.mjs": ["a command that a person runs in a process of its own, of the files they name", "createReadStream readFile"],
 };
 /**
  * Modules that still open, for code that waits, what they read: no more than
@@ -114,58 +122,6 @@ const WAITED = {
   "episode/src/speech-align.ts": "open×3",
 };
 
-/**
- * Modules of the tools, which the agent runs in a process of its own and a
- * person in the gateway's (ADR-0085): not done yet, counted as they are. Each
- * leaves this list as it takes the reader.
- */
-const TOOLS = {
-  "agent/src/archive-tools.ts": "readFileSync",
-  "agent/src/atlas-settings.ts": "readFileSync",
-  "agent/src/avatar-tools.ts": "readFileSync",
-  "agent/src/blender-place.ts": "readFileSync×2",
-  "agent/src/blender-tools.ts": "readFile×2 readFileSync",
-  "agent/src/capability-tools.ts": "readFileSync×5",
-  "agent/src/comfyui-speech.ts": "readFileSync×4",
-  "agent/src/comfyui-workflows.ts": "readFileSync×2",
-  "agent/src/config.ts": "readFile×2",
-  "agent/src/context.ts": "readFileSync",
-  "agent/src/face-shots.ts": "readFileSync×2",
-  "agent/src/face-tools.ts": "readFileSync×2",
-  "agent/src/issue-report.ts": "readFileSync×2",
-  "agent/src/job-tools.ts": "copyFile readFileSync×2",
-  "agent/src/long-extend-tools.ts": "readFileSync×3",
-  "agent/src/media-meaning.ts": "createReadStream readFileSync",
-  "agent/src/motion-tools.ts": "readFileSync×2",
-  "agent/src/multitrack-compose.ts": "readFile",
-  "agent/src/narration-put.ts": "readFileSync",
-  "agent/src/qwen-rented.ts": "readFileSync×6",
-  "agent/src/reference-door.ts": "openSync readFileSync",
-  "agent/src/release-tools.ts": "copyFileSync×2 readFileSync×8",
-  "agent/src/rented-estimates.ts": "readFileSync×2",
-  "agent/src/rented-records.ts": "readFileSync",
-  "agent/src/research-tools.ts": "readFile×3",
-  "agent/src/resolve-handoff.mjs": "createReadStream readFile",
-  "agent/src/rig-sheet-tools.ts": "readFileSync×3",
-  "agent/src/rig-shot-tools.ts": "readFileSync×3",
-  "agent/src/rig-tools.ts": "readFileSync",
-  "agent/src/rpc-hardening.ts": "readFileSync",
-  "agent/src/shot-frames.ts": "readFileSync",
-  "agent/src/skills.ts": "readFile×2",
-  "agent/src/stage-shot-tools.ts": "readFileSync×2",
-  "agent/src/vector-animation.ts": "readFile",
-  "agent/src/workspace-authoring.ts": "readFile",
-  "agent/extensions/index.ts": "readFile",
-  "episode/src/local-media.ts": "readFileSync",
-  "episode/src/mapillary-produce.ts": "readFileSync",
-  "episode/src/media-derivatives.ts": "readFileSync",
-  "episode/src/media-output.ts": "readFileSync×4",
-  "episode/src/references.ts": "readFileSync×6",
-  "episode/src/spec-init.ts": "readFileSync×3",
-  "episode/src/take-verify.ts": "readFileSync×3",
-  "episode/src/version-compare.ts": "createReadStream readFileSync×5",
-};
-
 /** Modules that add to a file as it is, and how often. What adds a line to a journal is not here: journal-put.mjs does, for journal.mjs alone. */
 const ADDS = {
   "agent/mcp/state.ts": 1,
@@ -193,7 +149,7 @@ function opensOf(text) {
 const modules = ROOTS.flatMap((root) => readdirSync(path.join(STUDIO, root), { recursive: true }).map(String)
   .filter((name) => /\.(ts|mjs)$/.test(name) && !/\.d\.m?ts$/.test(name) && !/(^|\/)testing\.ts$/.test(name)).map((name) => path.posix.join(root, name.split(path.sep).join("/")))).sort();
 
-const listed = (name) => APART[name]?.[1] ?? WAITED[name] ?? TOOLS[name] ?? "";
+const listed = (name) => APART[name]?.[1] ?? WAITED[name] ?? "";
 
 test("no module that reads a library opens a file of a level but by the careful reader", () => {
   const found = modules.flatMap((name) => {
@@ -214,7 +170,7 @@ test("whoever reads at once says how long the file may be", () => {
 });
 
 test("each module in the lists is there, and in one of them", () => {
-  const all = [APART, WAITED, TOOLS].flatMap((list) => Object.keys(list));
+  const all = [APART, WAITED].flatMap((list) => Object.keys(list));
   for (const name of all) assert.ok(modules.includes(name), name);
   assert.equal(new Set(all).size, all.length);
 });

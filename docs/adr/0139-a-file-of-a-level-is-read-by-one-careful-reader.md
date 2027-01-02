@@ -66,6 +66,8 @@ no journal yet.
    What adds to the same file by other means than the engine is held to none of this.
 8. **A test holds the modules to the reader** (`level-files-readers.test.mjs`), by their source: each call that opens a file to read it, in every workspace whose code the gateway runs, goes
    through it or is in a list with its reason.
+9. **The agent's tools read by it too**, in whatever process they run: a person runs them in the gateway's own (ADR-0085). A file that is there and cannot be read stops the tool, which names it, says why, and says what a person does;
+   it is not taken for one that is not there, and nothing is written over it. What only lists goes past it, and says so where it lists. A path that a call names is held to its unit first, as before. A hash of a long file is made a piece at a time, and waited for, where the tool can wait.
 
 ## A series' episode
 
@@ -76,7 +78,7 @@ Its files, its series' and its channel's are read as a shot's, its scene's and i
 - **A full journal must not be moved by hand.** A person sets a unit's aside (ADR-0142). What is left at its end is for the money first: a person's decision may be refused there too, when it would take what is counted for that. It is that of some three times the longest film foreseen, and its unit says so when something is claimed or reserved, not before. A file changed while it is full is changed, and no line says it.
 - A listing still names the default pipeline beside a unit that is blocked for its `pipeline.yaml`: the field must name one. `null` there is left to a later step, as it is a change for clients.
 - A list does not yet say what it could not read: a review, a title or a `.uiignore` that cannot be read is passed over.
-- What holds here is of the gateway's own modules, and of the packages it is built on. A tool that a person runs from the application runs in the gateway's process (ADR-0085), and still reads some of a unit's files as it did: the test names the modules.
+- What a tool hands to another program, FFmpeg or Blender, is opened by that program, and is not held by this. A tool that needs a file's bytes at once, to send them or to put them in what it makes, still reads it whole.
 - A module that waits for the disk takes the reader in a later step, and so does what adds a line to a journal: those that do not yet are named in the test, and none of the first reads at once.
 - What an agent with a shell does to the files it may write is not held by this (ADR-0073).
 - On macOS and Windows a copy is made of the file at the name, looked at just before; on Linux, of the file that was opened.

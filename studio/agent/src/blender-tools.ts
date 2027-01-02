@@ -4,7 +4,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { mkdir, realpath, readFile, stat } from "node:fs/promises";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ffmpegOf } from "@av/media-input/programs";
 import { runBlender, probe } from "@av/blender";
@@ -17,6 +17,7 @@ import { blenderApprovalAnswer, blenderKey, MACHINE_PARAM, placeBlender, placeLi
 import { APPROVED_USD_PARAM } from "./rented.js";
 import { guardWorkspacePath, WORKSPACE_PARAMS, workspaceOf, type WorkspaceParams } from "./workspace-target.js";
 import { jsonText, putInUnit, stagedFiles, withStaging, type Output } from "./unit-writes.js";
+import { readHeldText, readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 const identity = {
   channel: Type.String(), series: Type.String(), episode: Type.String(),
@@ -123,7 +124,7 @@ function movedTo<T>(value: T, from: string, to: string): T {
 async function attemptFiles(made: string, final: string): Promise<Output[]> {
   return Promise.all((await stagedFiles(made, final)).map(async (file) => {
     if (!["manifest.json", "request.json"].includes(basename(file.path))) return file;
-    return { path: file.path, content: jsonText(movedTo(JSON.parse(await readFile(file.temporary, "utf8")), made, final)) };
+    return { path: file.path, content: jsonText(movedTo(JSON.parse(await readHeldText("record", file.temporary)), made, final)) };
   }));
 }
 
@@ -139,7 +140,7 @@ function allDrawn(made: string, frames: number): boolean {
 /** A failed attempt's error with the end of what Blender or FFmpeg said: the attempt goes, with its logs, unless its frames are all drawn (`keptAt`). */
 function failedAttempt(error: Error, made: string, keptAt?: string): Error {
   const said = ["encode.log", "blender.log"].map((name) => {
-    try { return readFileSync(join(made, name), "utf8").trim().split("\n").slice(-8).join("\n"); } catch { return ""; }
+    try { return readHeldTextSync("record", join(made, name)).trim().split("\n").slice(-8).join("\n"); } catch { return ""; }
   }).find(Boolean);
   const why = error.message.replace(/; attempt: .*$/s, "").replace(/; see \S+$/, "");
   const left = keptAt ? `every frame was drawn and is kept in ${keptAt}/frames: join them into the video rather than render again` : "nothing was kept";

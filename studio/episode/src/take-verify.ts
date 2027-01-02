@@ -15,13 +15,14 @@
 
 import { shownAddress } from "@av/start-environment";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { folderNow } from "@studio/contracts/src/folder-now.mjs";
 import { orKept } from "./or-kept.js";
 import { TAKES_PATH } from "./take-align.js";
 import { notWritable } from "./inside.js";
+import { HeldUnread, askHeldTextSync, needHeld, needHeldHash } from "@studio/contracts/src/held-files.mjs";
 
 export const verificationPathFor = (takeId: string) => `artifacts/takes/${takeId}.verification.json`;
 
@@ -380,6 +381,11 @@ export function workerTranscriber(workerUrl: string): Transcribe {
   };
 }
 
+/** What a take names and cannot be read is said as the take's fault, by its file. */
+const unlessUnread = <T,>(read: Promise<T>): Promise<T> => read.catch((error) => {
+  throw error instanceof HeldUnread ? new VerifyError("no-such-take", error.message) : error;
+});
+
 /**
  * Verify one take of artifacts/narration/takes.json in a workspace and write
  * artifacts/takes/<take>.verification.json. The audio must be the one the
@@ -390,8 +396,9 @@ export async function verifyTake(workspaceDir: string, takeId: string, options: 
   const here = folderNow(dir);
   let doc: any;
   try {
-    doc = JSON.parse(readFileSync(join(dir, TAKES_PATH), "utf-8"));
-  } catch {
+    doc = JSON.parse(askHeldTextSync("record", join(dir, TAKES_PATH), TAKES_PATH) ?? "");
+  } catch (error) {
+    if (error instanceof HeldUnread) throw new VerifyError("no-such-take", error.message);
     throw new VerifyError("no-such-take", `${TAKES_PATH} is missing or not JSON: register the take first (pva_register_take)`);
   }
   const take = (doc?.takes ?? []).find((t: any) => t?.id === takeId);
@@ -400,7 +407,10 @@ export async function verifyTake(workspaceDir: string, takeId: string, options: 
   /** A file the take names, inside the workspace once links are followed; null when it is not there. */
   const inside = (path: string): string | null => {
     const full = resolve(dir, path);
-    if (!existsSync(full)) return null;
+    if (!existsSync(full)) {
+      if (lstatSync(full, { throwIfNoEntry: false })) throw new VerifyError("no-such-take", new HeldUnread(path, { code: "ENOENT" }).message);
+      return null;
+    }
     const real = realpathSync(full);
     const root = realpathSync(dir);
     return real.startsWith(root + sep) ? real : null;
@@ -412,11 +422,11 @@ export async function verifyTake(workspaceDir: string, takeId: string, options: 
   if (refused) throw new VerifyError("no-such-take", refused);
   const audioPath = inside(take.audio.path);
   if (!audioPath) throw new VerifyError("no-such-take", `take "${takeId}": its audio ${take.audio.path} is not in this workspace`);
-  if (sha256(readFileSync(audioPath)) !== take.audio.hash) throw new VerifyError("audio-changed", `take "${takeId}": ${take.audio.path} is not the audio the take recorded`);
+  if (`sha256:${await unlessUnread(needHeldHash("media", audioPath, take.audio.path))}` !== take.audio.hash) throw new VerifyError("audio-changed", `take "${takeId}": ${take.audio.path} is not the audio the take recorded`);
   let timing: CompareInput["timing"] = null;
   const timingPath = typeof take.timing?.path === "string" ? inside(take.timing.path) : null;
   if (timingPath) {
-    const bytes = readFileSync(timingPath);
+    const bytes = await unlessUnread(needHeld("record", timingPath, take.timing.path));
     // A timing changed since, or made for another audio, measures nothing of this one.
     if (sha256(bytes) === take.timing.hash) {
       try {

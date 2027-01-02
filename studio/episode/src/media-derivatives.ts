@@ -1,12 +1,13 @@
 // Local derivatives keep the original AND a portable verified provenance chain.
 import { fileInput, withoutWhitelists } from "@av/media-input";
 import { ffmpegOf } from "@av/media-input/programs";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { PROVENANCE_SUFFIX } from "@studio/contracts/src/media-provenance.mjs";
 import { assertMediaAllowed, derivationEvidence, mediaHash, mediaPath, verifiedMedia, type MediaRules } from "./media-integrity.js";
 import { mediaCommand, mediaFfmpeg, measureProducedMedia } from "./media-process.js";
 import { newMediaName, producedRecord, publishMedia } from "./media-output.js";
+import { needHeld } from "@studio/contracts/src/held-files.mjs";
 
 export interface DerivativeOptions extends MediaRules { startSeconds?: number; durationSeconds?: number; vertical?: boolean; width?: number; height?: number; signal?: AbortSignal }
 export async function deriveMedia(workspace: string, inputPath: string, outputName: string, options: DerivativeOptions) {
@@ -33,7 +34,7 @@ export async function deriveMedia(workspace: string, inputPath: string, outputNa
   return publishMedia(workspace, folder, outputName, ext, options, async (file, scratch) => {
     // FFmpeg reads a private verified snapshot; editing the original while the
     // worker runs cannot silently change which bytes the evidence describes.
-    const bytes = readFileSync(source);
+    const bytes = await needHeld("media", source, inputPath);
     if (mediaHash(bytes) !== upstream.file.hash) throw new Error("input changed before rendering");
     const snapshot = join(scratch, `input${extname(inputPath)}`); writeFileSync(snapshot, bytes);
     const args = fileInput(snapshot);

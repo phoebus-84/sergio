@@ -54,8 +54,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { copyFile } from "node:fs/promises";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -82,6 +81,8 @@ import { chooseExecutor, type ExecutorSource } from "./executors.js";
 import { jobReferences } from "./job-references.js";
 import { machineDeps, studioMachines } from "./machines.js";
 import { estimateLine, estimateRented, readLibraryLeases, rentedApproval, runRented, stopCommand, type RentedEstimate, type RentedOutcome, type RentedUnit } from "./rented.js";
+import { askHeldTextSync, readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
+import { copyRegularFile, whyNotRead } from "@studio/contracts/src/regular-file.mjs";
 
 export const RUN_JOB_TOOL = "pva_run_job";
 export const JOB_RUNS_RELATIVE = join(".render", "job-runs");
@@ -141,10 +142,10 @@ function inside(root: string, file: string): boolean {
 export function readJobFile(file: string): JobDeclaration {
   let value: unknown;
   try {
-    const text = readFileSync(file, "utf-8");
+    const text = readHeldTextSync("record", file);
     value = file.endsWith(".json") ? JSON.parse(text) : loadYaml(text);
   } catch (e) {
-    throw new Error(`${file} cannot be read: ${e instanceof Error ? e.message : String(e)}`);
+    throw new Error(`${file} cannot be read: ${["NOT_A_REGULAR_FILE", "FILE_TOO_LARGE", "ENOENT"].includes((e as { code?: string }).code ?? "") ? whyNotRead(e) : e instanceof Error ? e.message : String(e)}`);
   }
   return parseJob(value, file);
 }
@@ -174,7 +175,7 @@ export function findJob(libraryRoot: string, name: string, channel?: string): Fo
   if (wanted.includes("/") || wanted.includes("\\") || SUFFIXES.some((s) => wanted.endsWith(s))) {
     const file = resolve(libraryRoot, wanted);
     if (!inside(libraryRoot, file)) throw new Error(`${wanted} is outside the library`);
-    if (!existsSync(file)) throw new Error(`there is no job declaration at ${wanted}`);
+    if (!lstatSync(file, { throwIfNoEntry: false })) throw new Error(`there is no job declaration at ${wanted}`);
     const boundary = defaultKitBoundary(dirname(file));
     return { job: readJobFile(file), file, dir: dirname(file), from: "path", boundary: inside(libraryRoot, boundary) ? boundary : resolve(libraryRoot) };
   }
@@ -510,7 +511,7 @@ export async function runJobBatch(options: {
         await here(() => placeAsked(file));
         mkdirSync(dirname(file), { recursive: true });
         beside = temporaryFor(file);
-        await copyFile(made, beside);
+        await copyRegularFile(made, beside);
       }
       await here(() => putMade(beside, file, { fresh: true }));
       return file;
@@ -697,8 +698,9 @@ export function jobRunStatus(libraryRoot: string, runId: string): JobRunRecord {
   const file = recordFile(libraryRoot, runId);
   const live = active.get(runId);
   if (live) return live.record;
-  if (!existsSync(file)) throw new Error(`no job run ${runId} in ${join(libraryRoot, JOB_RUNS_RELATIVE)}`);
-  const record = JSON.parse(readFileSync(file, "utf-8")) as JobRunRecord;
+  const text = askHeldTextSync("record", file, posix(relative(libraryRoot, file)));
+  if (text === null) throw new Error(`no job run ${runId} in ${join(libraryRoot, JOB_RUNS_RELATIVE)}`);
+  const record = JSON.parse(text) as JobRunRecord;
   if (record.state !== "running") return record;
   const p = record.process;
   const silent = Math.max(0, Math.round((Date.now() - Date.parse(record.heartbeat ?? record.started)) / 1000));

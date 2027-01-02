@@ -13,13 +13,14 @@ import { fileInput, regularFile } from "@av/media-input";
 import { ffmpegOf } from "@av/media-input/programs";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { DIRECTIONS, measureSync, parseFeels, restFrame, sampleFace, type FaceFrame, type SyncReport } from "@av/face";
 import { faceFiles, type FaceFiles } from "@av/blender/face-make";
 import { guardEpisodePath } from "./trust-guards.js";
 import { buildFaceTimeline, type BuiltFaceTimeline } from "./face-tools.js";
 import type { RigSource } from "./rig-source.js";
+import { askHeldTextSync, needHeldHash } from "@studio/contracts/src/held-files.mjs";
 
 export interface FaceRef { channel: string; series: string; episode: string }
 
@@ -32,20 +33,22 @@ export async function faceOf(libraryRoot: string, ref: FaceRef, dir: string, rig
     const full = guard.resolved!;
     if (!existsSync(join(full, "face.json"))) throw new Error(`${face} holds no face: make one with pva_make_face`);
     // A face is placed on the head it was made on: another rig's lands where that head was.
-    const sheet = readJson(join(full, "sheet.json"));
-    const rigSha = createHash("sha256").update(readFileSync(rig.rigFull)).digest("hex");
+    const sheet = readJson(join(full, "sheet.json"), `${face}/sheet.json`);
+    const rigSha = await needHeldHash("media", rig.rigFull, rig.rigShown);
     if (typeof sheet?.rigSha256 === "string" && sheet.rigSha256 !== rigSha) throw new Error(`${face} was made on another rig: make the face on this one (pva_make_face)`);
     return { files: faceFiles(full), shown: face, ...(typeof sheet?.holdsTo === "number" ? { holdsTo: sheet.holdsTo } : {}) };
   }
   if (rig.face) {
-    const sheet = readJson(join(rig.face, "..", "sheets", "face.json"));
+    const sheet = readJson(join(rig.face, "..", "sheets", "face.json"), `${rig.rigShown.replace(/[^/]+$/, "")}sheets/face.json`);
     return { files: faceFiles(rig.face), shown: `${rig.rigShown.replace(/[^/]+$/, "")}face`, ...(typeof sheet?.holdsTo === "number" ? { holdsTo: sheet.holdsTo } : {}) };
   }
   return null;
 }
 
-function readJson(path: string): Record<string, unknown> | null {
-  try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
+/** What a record says; null where there is none, or it is no JSON. */
+function readJson(path: string, shown: string): Record<string, unknown> | null {
+  const text = askHeldTextSync("record", path, shown);
+  try { return text === null ? null : JSON.parse(text); } catch { return null; }
 }
 
 /** The refusal for a face asked of a character that has none. */

@@ -9,10 +9,10 @@ import { ownAddress } from "@av/start-environment";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { WebSocket } from "ws";
-import { readFileSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { studioEnvironment } from "./config.js";
+import { readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -204,7 +204,7 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
 
     for (const p of candidates) {
       try {
-        const tok = readFileSync(p, "utf-8").trim();
+        const tok = readHeldTextSync("settings", p).trim();
         if (tok) return tok;
       } catch { /* not found */ }
     }

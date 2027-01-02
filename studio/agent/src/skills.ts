@@ -10,6 +10,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { load as parseYaml } from "js-yaml";
 import { resolveConfig } from "../src/config.js";
+import { needHeld, readHeldText } from "@studio/contracts/src/held-files.mjs";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -118,7 +119,7 @@ export async function discoverSkills(options: { libraryRoot?: string; builtInPat
       if (matches.length > 1) throw new Error(`Ambiguous skill: ${skillId}`);
       const skill = matches[0];
       if (!skill) throw new Error(`Skill not found: ${skillId}`);
-      return fs.readFile(skill.path, "utf-8");
+      return (await needHeld("record", skill.path, `the skill ${skillId}`)).toString("utf-8");
     },
   };
 }
@@ -178,7 +179,7 @@ async function describeSkill(
   let tokenEstimate: number | undefined;
 
   try {
-    const raw = await fs.readFile(skillPath, "utf-8");
+    const raw = await readHeldText("record", skillPath);
 
     // Estimate tokens (rough: ~4 chars per token)
     tokenEstimate = Math.ceil(raw.length / 4);

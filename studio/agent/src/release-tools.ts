@@ -26,7 +26,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative } from "node:path";
 import { FORMS_DIR, type CharacterForm, type FormLicence, type FormMaker } from "@studio/contracts/src/character.mjs";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
@@ -41,6 +41,7 @@ import { examineRig } from "./rig-exam.js";
 import { RIG_STRAIN_MARKS } from "./rig-sheet-tools.js";
 import { applyStand, standFigure, type Stand } from "./stand.js";
 import { guardEpisodePath, writePlace, writePlaceSync } from "./trust-guards.js";
+import { askHeldTextSync, needHeld, needHeldHash, needHeldSync } from "@studio/contracts/src/held-files.mjs";
 
 export const RELEASE_TOOL = "pva_release_model";
 
@@ -125,8 +126,10 @@ const faceLine = (face: FaceKept) => `   face: ${face.sheet.mouths?.length ?? 0}
 
 /** A released model's own record, or null when the folder is not one this tool made. */
 export function readReleasedForm(folder: string): ReleasedForm | null {
+  const text = askHeldTextSync("record", join(folder, RELEASED_FORM_FILE), `${basename(folder)}/${RELEASED_FORM_FILE}`);
+  if (text === null) return null;
   try {
-    const record = JSON.parse(readFileSync(join(folder, RELEASED_FORM_FILE), "utf8")) as ReleasedForm;
+    const record = JSON.parse(text) as ReleasedForm;
     return record && record.version === 1 && typeof record.entry === "string" && Array.isArray(record.clips) ? record : null;
   } catch {
     return null;
@@ -141,9 +144,11 @@ interface SheetRecord {
   clips?: { name: string; from?: string; sheet?: string; seconds?: number; travel?: number; sha256?: string }[];
 }
 
+/** What a record says; null where there is none, or it is no JSON. */
 const readJson = <T,>(path: string): T | null => {
+  const text = askHeldTextSync("record", path, basename(path));
   try {
-    return JSON.parse(readFileSync(path, "utf8")) as T;
+    return text === null ? null : JSON.parse(text) as T;
   } catch {
     return null;
   }
@@ -177,10 +182,13 @@ async function releaseFace(
   const form = found.manifest.forms?.find((entry) => entry.id === formId);
   if (!form || form.medium !== "rig-3d") throw new Error(`${id} has no rig form "${formId}" to give a face: release the rig first, or give modelPath`);
   // Several releases may hold the same rig (a later one added clips): the newest is the one to carry on.
-  const source = [...(form.releases ?? [])].reverse().find((release) => {
+  let source: NonNullable<CharacterForm["releases"]>[number] | undefined;
+  for (const release of [...(form.releases ?? [])].reverse()) {
     const entry = join(found.dir, ...release.path.split("/"), release.entry ?? "rig.glb");
-    return existsSync(entry) && sha256(readFileSync(entry)) === face.sheet.rigSha256;
-  });
+    if (!existsSync(entry) || await needHeldHash("media", entry, `${release.path}/${release.entry ?? "rig.glb"}`) !== face.sheet.rigSha256) continue;
+    source = release;
+    break;
+  }
   if (!source) throw new Error(`no release of ${id}'s form "${formId}" is the rig the face was made on: make the face on a released rig (pva_make_face { role }), or release the rig with its face (modelPath, face)`);
   const from = join(found.dir, ...source.path.split("/"));
   const sourceRecord = readReleasedForm(from);
@@ -196,8 +204,10 @@ async function releaseFace(
   const files: ReleasedForm["files"] = [];
   const keep = (file: string, to: string) => {
     mkdirSync(dirname(join(work, to)), { recursive: true });
-    copyFileSync(file, join(work, to));
-    files.push({ file: to, from: relative(libraryRoot, file), sha256: sha256(readFileSync(file)) });
+    // Read once: what is copied is what the record names.
+    const bytes = needHeldSync("media", file, relative(libraryRoot, file));
+    writeFileSync(join(work, to), bytes);
+    files.push({ file: to, from: relative(libraryRoot, file), sha256: sha256(bytes) });
   };
   try {
     mkdirSync(work);
@@ -325,7 +335,7 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
       const modelFull = guard.resolved!;
       if (!existsSync(modelFull) || !statSync(modelFull).isFile()) throw new Error(`Model not found: ${params.modelPath}`);
       if (!/\.glb$/i.test(modelFull)) throw new Error(`a model is released from a binary glTF (.glb): ${params.modelPath}`);
-      const bytes = readFileSync(modelFull);
+      const bytes = await needHeld("media", modelFull, params.modelPath);
       if (!readGlb(bytes)) throw new Error(`${params.modelPath} could not be read as a binary glTF`);
       const home = dirname(modelFull);
       const base = basename(modelFull).replace(/\.glb$/i, "");
@@ -395,7 +405,7 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
       // to the rig again since, or another file of that name played, was never seen as it is now.
       const changed = (name: string) => {
         const was = played.get(name)?.sha256;
-        return typeof was === "string" && was !== sha256(readFileSync(join(home, `${clipPrefix}${name}.glb`)));
+        return typeof was === "string" && was !== sha256(needHeldSync("media", join(home, `${clipPrefix}${name}.glb`), `${clipPrefix}${name}.glb`));
       };
       const asked = params.clips ?? beside.filter((name) => wasPlayed(name) && !changed(name));
       const leftOut: { name: string; why: string }[] = [];
@@ -421,9 +431,9 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
       const makers: FormMaker[] = [];
       const keep = (from: string, to: string, content?: Uint8Array): void => {
         mkdirSync(dirname(join(work, to)), { recursive: true });
-        if (content) writeFileSync(join(work, to), content);
-        else copyFileSync(from, join(work, to));
-        files.push({ file: to, from: shown(from), sha256: sha256(readFileSync(from)) });
+        const bytes = needHeldSync("media", from, shown(from));
+        writeFileSync(join(work, to), content ?? bytes);
+        files.push({ file: to, from: shown(from), sha256: sha256(bytes) });
       };
       try {
         mkdirSync(work);
@@ -433,7 +443,7 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
         const clips: ReleasedClip[] = [];
         for (const name of [...new Set(asked)].sort()) {
           const clipFull = join(home, `${clipPrefix}${name}.glb`);
-          const clipBytes = readFileSync(clipFull);
+          const clipBytes = needHeldSync("media", clipFull, shown(clipFull));
           if (jointNames(clipBytes).join("\n") !== rigJoints) {
             if (params.clips !== undefined) throw new Error(`the clip ${name} is not of this rig: its skeleton has other bones. Carry it to the rig with pva_retarget_clip`);
             leftOut.push({ name, why: "its skeleton is not this rig's" });

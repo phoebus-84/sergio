@@ -33,7 +33,7 @@ import { execFile } from "node:child_process";
 import { fileInput, refusedAsList, regularFile } from "@av/media-input";
 import { ffprobeOf } from "@av/media-input/programs";
 import { createHash, randomInt } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import {
   createFalClient, madeNothing,
@@ -52,6 +52,7 @@ import { jsonText, putInUnit } from "./unit-writes.js";
 import { modelFor, notHere, unitOf, type Chosen } from "./model-choice.js";
 import { falId, runsOnly } from "./model-runs.js";
 import type { ToolRoles } from "./tool-roles.js";
+import { needHeldSync } from "@studio/contracts/src/held-files.mjs";
 
 export const AVATAR_SPEECH_TOOL = "pva_generate_avatar_speech";
 export const AVATAR_PROFILE = minimaxH3MaxLipSync;
@@ -324,7 +325,7 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
       const imageSha256 = createHash("sha256").update(imageBytes).digest("hex");
       const audioSha256 = createHash("sha256").update(audioBytes).digest("hex");
       // Before anything is uploaded: whose face this is, and what allows making it speak.
-      const consent = likenessConsent(readFileSync(consentFull), params.likenessConsentPath, imageSha256);
+      const consent = likenessConsent(needHeldSync("settings", consentFull, params.likenessConsentPath), params.likenessConsentPath, imageSha256);
       // fal does not report the seed through the client's result, so pick it
       // here: the provenance then always says how to make the same clip again.
       const seed = params.seed ?? randomInt(0, 2 ** 31 - 1);

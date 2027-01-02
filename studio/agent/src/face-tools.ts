@@ -14,7 +14,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import { faceSheetCells, makeFace, type MakeFaceReport } from "@av/blender/face-make";
 import { RIG_FACINGS, type RigFacing } from "@av/blender/rig-sheet";
@@ -27,6 +27,7 @@ import { validateWordTiming } from "@studio/contracts/src/word-timing.mjs";
 import { validateFaceTimeline } from "@studio/contracts/src/face-timeline.mjs";
 import { writePlaceSync } from "./trust-guards.js";
 import { jsonText, putInUnit, withStaging } from "./unit-writes.js";
+import { askHeldSync, askHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 export const FACE_TIMELINE_TOOL = "pva_face_timeline";
 export const MAKE_FACE_TOOL = "pva_make_face";
@@ -73,14 +74,15 @@ const sha = (bytes: Uint8Array | string) => `sha256:${createHash("sha256").updat
 export function buildFaceTimeline(episodeDir: string, takeId: string, options: FaceTimelineOptions = {}): BuiltFaceTimeline {
   if (!TAKE_ID.test(takeId)) throw new Error(`a take's id is letters, digits, dots, dashes and underscores: ${JSON.stringify(takeId)}`);
   const takesPath = join(episodeDir, TAKES_PATH);
-  if (!existsSync(takesPath)) throw new Error(`${TAKES_PATH} does not exist: register the take first (pva_register_take)`);
-  const takes = JSON.parse(readFileSync(takesPath, "utf8"));
+  const kept = askHeldTextSync("record", takesPath, TAKES_PATH);
+  if (kept === null) throw new Error(`${TAKES_PATH} does not exist: register the take first (pva_register_take)`);
+  const takes = JSON.parse(kept);
   const take = (takes.takes ?? []).find((t: { id?: string }) => t?.id === takeId);
   if (!take) throw new Error(`${TAKES_PATH} has no take "${takeId}"`);
   // Files the takes document names: inside the episode, links followed (ADR-0104).
   for (const path of [take.timing?.path, take.audio?.path]) if (typeof path === "string") writePlaceSync(episodeDir, episodeDir, join(episodeDir, path));
-  if (!take.timing?.path || !existsSync(join(episodeDir, take.timing.path))) throw new Error(`take "${takeId}" has no timing: align it first (pva_align_take)`);
-  const timingText = readFileSync(join(episodeDir, take.timing.path));
+  const timingText = take.timing?.path ? askHeldSync("record", join(episodeDir, take.timing.path), take.timing.path) : null;
+  if (timingText === null) throw new Error(`take "${takeId}" has no timing: align it first (pva_align_take)`);
   if (take.timing.hash && sha(timingText) !== take.timing.hash) throw new Error(`the timing of take "${takeId}" is not the one ${TAKES_PATH} records: align it again (pva_align_take)`);
   const timing = JSON.parse(timingText.toString("utf8"));
   const problems = validateWordTiming(timing, { audioHash: take.audio.hash });

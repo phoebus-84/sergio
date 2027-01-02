@@ -8,10 +8,11 @@ import { registerReleaseTools } from "../src/release-tools.js";
 
 const [root, when, params] = process.argv.slice(2) as [string, string, string];
 const die = () => process.kill(process.pid, "SIGKILL");
-const { copyFileSync, renameSync } = fs;
-fs.copyFileSync = (...args: Parameters<typeof copyFileSync>) => {
-  copyFileSync(...args);
-  if (when === "making") die();
+const { writeFileSync, renameSync } = fs;
+fs.writeFileSync = (...args: Parameters<typeof writeFileSync>) => {
+  writeFileSync(...args);
+  // The first file of the release, in the folder it is made in.
+  if (when === "making" && /\.making[/\\]/.test(String(args[0]))) die();
 };
 fs.renameSync = (from, to) => {
   const isPlace = /forms[/\\]rig[/\\]v\d+$/.test(String(to));

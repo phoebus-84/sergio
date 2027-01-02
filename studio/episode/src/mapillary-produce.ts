@@ -3,13 +3,14 @@
 // derivation evidence embeds those snapshots so reuse is portable.
 import { fileInput } from "@av/media-input";
 import { ffmpegOf } from "@av/media-input/programs";
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { angleDiff, bearing, creatorOf, distance, heading, imageSize, MAPILLARY_LICENCE, MAPILLARY_RESTRICTIONS, runs, type Mapillary, type MapillaryImage } from "@av/archive-media";
 import type { MediaProvenance } from "@studio/contracts/src/media-provenance.mjs";
 import { assertMediaAllowed, derivationEvidence, mediaSource, type MediaRules, type MediaSource } from "./media-integrity.js";
 import { newMediaName, producedRecord, publishMedia } from "./media-output.js";
 import { mediaCommand, mediaFfmpeg, measureProducedMedia } from "./media-process.js";
+import { needHeld } from "@studio/contracts/src/held-files.mjs";
 
 const viewFilter = (pano: boolean, yaw: number, pitch: number, vfov: number, w = 1080, h = 1920) => {
   if (!pano) return `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h}`;
@@ -69,7 +70,7 @@ export async function saveMapillaryStill(map: Mapillary, workspace: string, imag
   return publishMedia(workspace, "assets/images", name, ".jpg", options, async (file, scratch) => {
     const { file: src, source } = await downloadSource(map, image, !!image.is_pano, scratch, "source", options.signal);
     if (options.vertical) await mediaFfmpeg([...fileInput(src), "-vf", viewFilter(!!image.is_pano, view.yaw, view.pitch, view.fov), "-q:v", "2", file], options.signal);
-    else writeFileSync(file, readFileSync(src));
+    else writeFileSync(file, await needHeld("media", src, "the picture that was fetched"));
     const rendition = options.vertical ? image.is_pano ? "360°→9:16 reprojection" : "centre-crop 9:16" : "best still";
     return finish(file, `assets/images/${name}.jpg`, { ...source.record.item, rendition }, [image], { kind: "mapillary-still", vertical: !!options.vertical, ...view }, [source], options.signal);
   });

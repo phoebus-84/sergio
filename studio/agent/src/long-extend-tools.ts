@@ -24,7 +24,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
 import { basename, extname, join } from "node:path";
 import { audioDuration, loudness, silences } from "@av/audio-edit";
@@ -46,6 +46,7 @@ import {
 } from "./long-extend-plan.js";
 import { runBy } from "./run-context.js";
 import { putInUnit, withStaging } from "./unit-writes.js";
+import { askHeldTextSync, needHeldHash } from "@studio/contracts/src/held-files.mjs";
 
 const AUDIO = new Set([".ogg", ".oga", ".opus", ".mp3", ".wav", ".flac", ".m4a", ".aac"]);
 /** Head room the chunks keep, so a crossfade's sum never clips the 24-bit FLAC; the master gives it back. */
@@ -185,13 +186,13 @@ interface SoundtrackMeta {
 }
 
 /** The cache key of a soundtrack: the music's bytes and trims, the seed, the length, and how it is mixed and mastered. */
-function soundtrackKey(ws: Workspace, entries: MusicEntry[], seed: number, durationSeconds: number): string {
-  const music = entries.map((e) => ({
+async function soundtrackKey(ws: Workspace, entries: MusicEntry[], seed: number, durationSeconds: number): Promise<string> {
+  const music = await Promise.all(entries.map(async (e) => ({
     path: e.path.replace(/\\/g, "/"),
     in: e.in ?? null,
     out: e.out ?? null,
-    sha256: createHash("sha256").update(readFileSync(join(ws.dir, e.path))).digest("hex"),
-  }));
+    sha256: await needHeldHash("media", join(ws.dir, e.path), e.path),
+  })));
   return createHash("sha256")
     .update(JSON.stringify({ v: SOUNDTRACK_VERSION, music, seed, durationSeconds, MASTER, PIECE_TARGET_LUFS, CHUNK_SECONDS, HEADROOM_DB, SAMPLE_RATE }))
     .digest("hex");
@@ -268,8 +269,9 @@ export function registerLongExtendTools(pi: ExtensionAPI): void {
         if (!params.soundtrackOnly) {
           if (masterPath === undefined) {
             const currentFile = join(ws.dir, "output", "current.json");
-            if (!existsSync(currentFile)) throw new Error("the episode has no output/current.json: render it with pva_compose_video, or name the master");
-            masterPath = `output/${(JSON.parse(readFileSync(currentFile, "utf8")) as { path: string }).path}`;
+            const current = askHeldTextSync("record", currentFile, "output/current.json");
+            if (current === null) throw new Error("the episode has no output/current.json: render it with pva_compose_video, or name the master");
+            masterPath = `output/${(JSON.parse(current) as { path: string }).path}`;
           }
           await guard(masterPath);
           master = await probe(join(ws.dir, masterPath));
@@ -309,7 +311,7 @@ export function registerLongExtendTools(pi: ExtensionAPI): void {
         return await withStaging(ws.dir, async (staging): Promise<{ content: { type: "text"; text: string }[]; details: Record<string, unknown> }> => {
           // 1–3. The soundtrack: found in the cache, or measured, planned, mixed chunk by chunk and mastered once.
           const seed = params.seed ?? seedFrom(params.episode);
-          const key = soundtrackKey(ws, entries, seed, durationSeconds);
+          const key = await soundtrackKey(ws, entries, seed, durationSeconds);
           const soundtrackRel = `assets/audio/soundtracks/${key.slice(0, 16)}.m4a`;
           const metaRel = soundtrackRel.replace(/\.m4a$/, ".json");
           const soundtrack = await place(soundtrackRel);
@@ -319,9 +321,10 @@ export function registerLongExtendTools(pi: ExtensionAPI): void {
           const outputRels = { video: `output/${base}.mp4`, plan: `output/${base}.plan.json`, report: `output/${base}.report.json` };
           if (!params.soundtrackOnly && master && masterPath) for (const rel of Object.values(outputRels)) await place(rel);
           let meta: SoundtrackMeta | null = null;
-          if (existsSync(soundtrack) && statSync(soundtrack).size > 0 && existsSync(metaFile)) {
-            const cached = JSON.parse(readFileSync(metaFile, "utf8")) as SoundtrackMeta;
-            if (cached.key === key) meta = cached;
+          if (existsSync(soundtrack) && statSync(soundtrack).size > 0) {
+            const text = askHeldTextSync("record", metaFile, metaRel);
+            const cached = text === null ? null : JSON.parse(text) as SoundtrackMeta;
+            if (cached?.key === key) meta = cached;
           }
           const soundtrackReused = meta !== null;
           const soundtrackShare = params.soundtrackOnly ? 1 : 0.55;

@@ -1,5 +1,5 @@
 // Preventive lookup and immutable reuse of already-fetched licensed media.
-import { readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { PROVENANCE_SUFFIX } from "@studio/contracts/src/media-provenance.mjs";
 import type { MediaProvenance } from "@studio/contracts/src/media-provenance.mjs";
@@ -7,6 +7,7 @@ import { readProvenance } from "./archive-media.js";
 import { assertMediaAllowed, assertMediaQuality, mediaHash, mediaPath, hashingAsItReads, hashingAtOnce, verifiedMedia, verifyingMedia, type MediaRules } from "./media-integrity.js";
 import { newMediaName, publishMedia } from "./media-output.js";
 import { lookOf } from "./reference-pictures.js";
+import { needHeld } from "@studio/contracts/src/held-files.mjs";
 
 export interface LocalMediaHit { workspace: string; recordPath: string; record: MediaProvenance }
 /** Search canonical records, never following symlinks or advertising broken provenance. */
@@ -64,7 +65,7 @@ export async function reuseLocalMedia(channelDir: string, sourceRecordPath: stri
   const folder = record.file.path.split("/").slice(0, 2).join("/");
   const ext = record.file.path.slice(record.file.path.lastIndexOf("."));
   const got = await publishMedia(target, folder, name, ext, rules, async (file) => {
-    const bytes = readFileSync(mediaPath(sourceWorkspace, record.file.path));
+    const bytes = await needHeld("media", mediaPath(sourceWorkspace, record.file.path), record.file.path);
     if (mediaHash(bytes) !== record.file.hash) throw new Error("source asset changed before copying");
     writeFileSync(file, bytes);
     return { record: { ...record, file: { ...record.file, path: `${folder}/${name}${ext}` } }, evidenceText: parent.evidenceText };

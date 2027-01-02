@@ -7,7 +7,7 @@
 // existing spec is never replaced.
 // ---------------------------------------------------------------------------
 
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep, basename } from "node:path";
 import { EPISODE_SPEC_PATH, SERIES_TEMPLATE_MANIFEST, seriesTemplatePath } from "@studio/contracts/src/layout.mjs";
 import {
@@ -20,6 +20,7 @@ import {
 } from "@studio/contracts/src/series-templates.mjs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { notWritable } from "./inside.js";
+import { HeldUnread, needHeldSync } from "@studio/contracts/src/held-files.mjs";
 
 export interface SpecInitProblem {
   code: string;
@@ -79,7 +80,11 @@ export function initEpisodeSpec(
     if (!real.startsWith(root + sep) || !statSync(real).isFile()) {
       return fail("path-escape", `${releaseKey}/${name}`, `${releaseKey}/${name} is not a file inside the series`);
     }
-    return readFileSync(real, "utf-8");
+    try {
+      return needHeldSync("template", real, `${releaseKey}/${name}`).toString("utf-8");
+    } catch (error) {
+      return fail("unreadable", `${releaseKey}/${name}`, (error as Error).message);
+    }
   };
   const texts: Record<string, string> = {};
   for (const name of [SERIES_TEMPLATE_MANIFEST, ...Object.values(SERIES_TEMPLATE_FILES)]) {
@@ -140,8 +145,9 @@ export function upgradeEpisodeSpec(
   if (!existsSync(target)) return fail("missing-spec", EPISODE_SPEC_PATH, `${EPISODE_SPEC_PATH} is missing: draft one with pva_init_spec`) as SpecUpgradeResult;
   let spec: EpisodeSpec;
   try {
-    spec = JSON.parse(readFileSync(target, "utf-8"));
+    spec = JSON.parse(needHeldSync("spec", target, EPISODE_SPEC_PATH).toString("utf-8"));
   } catch (error) {
+    if (error instanceof HeldUnread) return fail("unreadable", EPISODE_SPEC_PATH, error.message) as SpecUpgradeResult;
     return fail("bad-spec", EPISODE_SPEC_PATH, `${EPISODE_SPEC_PATH} is not JSON: ${(error as Error).message}`) as SpecUpgradeResult;
   }
   const owner = spec.episodeRef;
@@ -171,7 +177,11 @@ export function upgradeEpisodeSpec(
     if (!real.startsWith(root + sep) || !statSync(real).isFile()) {
       return fail("path-escape", `${releaseKey}/${name}`, `${releaseKey}/${name} is not a file inside the series`) as SpecUpgradeResult;
     }
-    texts[name] = readFileSync(real, "utf-8");
+    try {
+      texts[name] = needHeldSync("template", real, `${releaseKey}/${name}`).toString("utf-8");
+    } catch (error) {
+      return fail("unreadable", `${releaseKey}/${name}`, (error as Error).message) as SpecUpgradeResult;
+    }
   }
   const { [SERIES_TEMPLATE_MANIFEST]: manifest, ...files } = texts;
   const bundle = { manifest: manifest!, files };

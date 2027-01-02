@@ -15,7 +15,6 @@
 // ---------------------------------------------------------------------------
 
 import { existsSync, mkdirSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { DoorRefused, inOneGo } from "@studio/contracts/src/doors.mjs";
 import { keptInOneGo } from "@studio/contracts/src/kept-in-one-go.mjs";
 import { placeAsked, putFile } from "@studio/contracts/src/guarded-write.mjs";
@@ -34,6 +33,7 @@ import { newEpisodeLayout } from "@studio/episode";
 import { approachMade } from "./approach-tools.js";
 import { resolveConfig } from "./config.js";
 import { refuseLinkToNothing, writePlace } from "./trust-guards.js";
+import { stat } from "node:fs/promises";
 
 const SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 
@@ -101,14 +101,10 @@ function assertContained(root: string, target: string): void {
 }
 
 async function pathExists(target: string): Promise<boolean> {
-  try {
-    await readFile(target);
-    return true;
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "EISDIR") return code === "EISDIR";
+  return stat(target).then(() => true, (error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return false;
     throw error;
-  }
+  });
 }
 
 /**

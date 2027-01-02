@@ -35,7 +35,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, writeFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, writeFileSync, statSync } from "node:fs";
 import { basename, extname, join, relative } from "node:path";
 import {
   BUILT_IN, ComfyUiError, createComfyUiClient, describeProbe, isFileInput, probeWorkflow, requiredModels, runWorkflow, serverInfo,
@@ -62,6 +62,7 @@ import { runActor, runStep } from "./run-context.js";
 import { jsonText, putInUnit, withStaging, type Output } from "./unit-writes.js";
 import { modelFor, ranOn, type ModelBinding } from "./model-choice.js";
 import type { ToolRoles } from "./tool-roles.js";
+import { HeldUnread, askHeldTextSync, readHeldSync } from "@studio/contracts/src/held-files.mjs";
 
 export { LIBRARY_WORKFLOWS_RELATIVE, PROJECT_WORKFLOWS_RELATIVE, comfyUiWorkflows, workflowDefaults, workflowFolders, type WorkflowReading };
 export const COMFYUI_WORKFLOW_PROVIDER = "comfyui";
@@ -216,8 +217,18 @@ export interface GeneratedMusic {
 
 const sha256 = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
 
+/** Whether the file is there, and is what its receipt says; one that cannot be read is not. */
+const isAsMade = (file: string, hash?: string): boolean => {
+  try {
+    return sha256(readHeldSync("media", file)) === hash;
+  } catch {
+    return false;
+  }
+};
+
 /** The music a workspace generated with ComfyUI: every receipt of a music workflow under music/ or assets/. */
-export function listGeneratedMusic(dir: string): GeneratedMusic[] {
+/** `unread` is given a line for each receipt that is there and cannot be read. */
+export function listGeneratedMusic(dir: string, unread: string[] = []): GeneratedMusic[] {
   const found: GeneratedMusic[] = [];
   const walk = (folder: string, depth: number) => {
     let entries;
@@ -228,14 +239,19 @@ export function listGeneratedMusic(dir: string): GeneratedMusic[] {
       if (entry.isDirectory()) { if (depth > 0) walk(rel, depth - 1); continue; }
       if (!entry.name.endsWith(RECEIPT_SUFFIX)) continue;
       let receipt: { workflow?: { name?: string; kind?: string }; seeds?: Record<string, number>; output?: { path?: string; sha256?: string; durationSeconds?: number | null }; createdAt?: string };
-      try { receipt = JSON.parse(readFileSync(join(dir, rel), "utf-8")); } catch { continue; }
+      try {
+        receipt = JSON.parse(askHeldTextSync("record", join(dir, rel), rel) ?? "");
+      } catch (error) {
+        if (error instanceof HeldUnread) unread.push(error.message);
+        continue;
+      }
       if (receipt.workflow?.kind !== "music" || typeof receipt.output?.path !== "string") continue;
       const file = join(dir, receipt.output.path);
       const seeds = Object.values(receipt.seeds ?? {});
       found.push({
         path: receipt.output.path, receiptPath: rel, workflow: receipt.workflow.name ?? "?",
         seed: seeds.length === 1 ? seeds[0]! : null, durationSeconds: receipt.output.durationSeconds ?? null,
-        missing: !existsSync(file) || sha256(readFileSync(file)) !== receipt.output.sha256, createdAt: receipt.createdAt ?? "",
+        missing: !isAsMade(file, receipt.output.sha256), createdAt: receipt.createdAt ?? "",
       });
     }
   };

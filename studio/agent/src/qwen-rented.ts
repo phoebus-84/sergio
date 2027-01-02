@@ -38,6 +38,7 @@ import { VOICE_MODELS, VOICE_PACKAGE } from "./voice-package.js";
 import { writePlace } from "./trust-guards.js";
 import { putNarration, type SpokenLine } from "./narration-put.js";
 import { jsonText, withStaging } from "./unit-writes.js";
+import { needHeld, needHeldHash } from "@studio/contracts/src/held-files.mjs";
 
 export const QWEN_RENTED_PROVIDER = "qwen";
 /** The job type of the executor estimates this is measured as: one second of speech. */
@@ -181,7 +182,7 @@ export async function checkQwenLines(dir: string, lines: readonly QwenLine[], sp
         }
         const abs = join(dir, line.referenceAudioPath);
         if (!existsSync(abs)) throw new Error(`there is no ${line.referenceAudioPath}`);
-        const bytes = readFileSync(abs);
+        const bytes = await needHeld("media", abs, line.referenceAudioPath);
         const consent = checkVoiceConsent({ absolutePath: join(dir, line.voiceConsentPath), relativePath: line.voiceConsentPath }, { referenceBytes: bytes });
         await holdRecording(line.referenceAudioPath, abs, limits("reference_audio_path").seconds);
         checked.push({ line, mode: "clone", reference: { bytes, sha256: sha256(bytes) }, consent });
@@ -347,7 +348,7 @@ export async function runQwenBatchRented(o: QwenBatchOptions): Promise<QwenBatch
         const got = await session.exec(`cat ${remoteOut}/${c.line.sceneId}.wav`, { stdout: sink, signal: session.signal });
         if (!sink.writableFinished) await finished(sink).catch(() => undefined);
         if (got.code !== 0) throw new Error(`${c.line.sceneId}.wav could not be fetched from ${machine.name} (exit ${got.code})`);
-        if (sha256(readFileSync(part)) !== file.sha256) throw new Error(`${c.line.sceneId}.wav changed between the machine and the workspace`);
+        if (await needHeldHash("media", part, `${c.line.sceneId}.wav`) !== file.sha256) throw new Error(`${c.line.sceneId}.wav changed between the machine and the workspace`);
         // Said by a machine that is paid for, and gone with it: owed from here (paid-work.ts).
         oweFiles(o.dir, `speech ${c.line.sceneId}`, [{ path: `${c.line.sceneId}.wav`, temporary: part }]);
       }

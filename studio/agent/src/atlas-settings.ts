@@ -2,9 +2,9 @@
 // make a place, and by the list of models for its prices, which loads none of
 // them for it.
 
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PRICE_KEYS, type OperatorCredits, type PriceKey } from "@av/worldlabs-atlas";
+import { HeldUnread, askHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 /** The operator's account, as far as it is not a secret: beside the other providers' files. */
 export const ATLAS_SETTINGS_RELATIVE = join(".render", "worldlabs-atlas.json");
@@ -37,12 +37,13 @@ export function readAtlasSettings(libraryRoot: string): AtlasSettings {
   };
   let raw: Record<string, unknown>;
   try {
-    raw = JSON.parse(readFileSync(file, "utf-8")) as Record<string, unknown>;
+    const text = askHeldTextSync("settings", file, ATLAS_SETTINGS_RELATIVE);
+    // Only a file that is not there says nothing.
+    if (text === null) return settings;
+    raw = JSON.parse(text) as Record<string, unknown>;
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Error("it is not an object");
   } catch (e) {
-    // Only a file that is not there says nothing.
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return settings;
-    broken(`${ATLAS_SETTINGS_RELATIVE} could not be read: ${e instanceof Error ? e.message : String(e)}`);
+    broken(e instanceof HeldUnread ? e.message : `${ATLAS_SETTINGS_RELATIVE} could not be read: ${e instanceof Error ? e.message : String(e)}`);
     return settings;
   }
   if (raw.plan === "paid" || raw.plan === "free") settings.plan = raw.plan;

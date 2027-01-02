@@ -9,12 +9,13 @@
 import { climbs } from "@studio/contracts/src/path-guard.mjs";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import * as path from "node:path";
 import { fileInput, regularFile } from "@av/media-input";
 import { ffmpegOf, ffprobeOf } from "@av/media-input/programs";
 import { guardPath, writePlace } from "./trust-guards.js";
 import { jsonText, putInUnit, withStaging } from "./unit-writes.js";
+import { needHeld } from "@studio/contracts/src/held-files.mjs";
 
 export interface AudioCue {
   id: string;
@@ -267,5 +268,5 @@ export async function composeMultitrackVideo(options: {
 }
 
 export async function loadSoundCueSheet(filePath: string): Promise<SoundCueSheet> {
-  return parseSoundCueSheet(JSON.parse(await readFile(filePath, "utf-8")));
+  return parseSoundCueSheet(JSON.parse((await needHeld("record", filePath, path.basename(filePath))).toString("utf-8")));
 }

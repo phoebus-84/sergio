@@ -17,7 +17,7 @@
 // ---------------------------------------------------------------------------
 
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream, existsSync, lstatSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, renameSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { licenceAllowed, licenceFromName, licenceFromUrl, unknownLicence, type LicencePolicy } from "@av/archive-media";
@@ -31,6 +31,8 @@ import { SCENES_CONTAINER, SELF, SHOTS_CONTAINER, channelPath, episodePath, proj
 import { findLocalMediaAsItReads } from "@studio/episode";
 import { readFootage, type FootageClip, type FootageOrigin } from "@studio/film";
 import { writePlaceSync } from "./trust-guards.js";
+import { readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
+import { hashRegularFile } from "@studio/contracts/src/regular-file.mjs";
 
 /** Relative to the project, beside the gateway's measures (ADR-0081). */
 const MEANING_PLACE = [".cache", "media-index"] as const;
@@ -174,9 +176,7 @@ function seenNow(file: string): Seen {
 const sameAs = (a: Seen, b: Seen | undefined): boolean => a.size === b?.size && a.mtimeMs === b.mtimeMs;
 
 async function hashOf(file: string, signal?: AbortSignal): Promise<string> {
-  const hash = createHash("sha256");
-  for await (const chunk of createReadStream(file, signal ? { signal } : {})) hash.update(chunk as Buffer);
-  return `sha256:${hash.digest("hex")}`;
+  return `sha256:${await hashRegularFile(file, signal ? { signal } : {})}`;
 }
 
 /**
@@ -555,7 +555,7 @@ async function ask(root: string, unit: MediaUnit, embedder: Embedder, { policy, 
       yield;
       const recordPath = item.id.slice("held:".length);
       try {
-        const record = JSON.parse(readFileSync(inside(root, base, recordPath), "utf-8")) as MediaProvenance;
+        const record = JSON.parse(readHeldTextSync("record", inside(root, base, recordPath))) as MediaProvenance;
         const source = heldSource(root, base, recordPath, record, film, policy);
         if (source?.hash === item.meta.hash && sameAs(source.seen, item.meta)) now.set(item.id, source);
         else behind++;

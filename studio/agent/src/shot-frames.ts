@@ -11,9 +11,9 @@
 // the long side, within the shot's limits.
 // ---------------------------------------------------------------------------
 
-import { readFileSync } from "node:fs";
 import { RIG_SHOT_DEFAULTS, RIG_SHOT_LIMITS } from "@av/blender/rig-shot";
 import { readGlb } from "./glb.js";
+import { readHeldSync } from "@studio/contracts/src/held-files.mjs";
 
 /** A clip whose length cannot be read is counted as this long. */
 export const UNKNOWN_CLIP_SECONDS = 10;
@@ -34,7 +34,7 @@ export const SET_FPS_GUESS = 30;
 export function glbClipSeconds(file: string): number | null {
   let glb;
   try {
-    glb = readGlb(readFileSync(file));
+    glb = readGlb(readHeldSync("media", file));
   } catch {
     return null;
   }
