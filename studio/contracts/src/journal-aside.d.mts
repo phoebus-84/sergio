@@ -5,7 +5,7 @@ export declare const MOST_CARRIED: number;
 
 /** Why a journal is not set aside: `message` says what a person does about it. */
 export declare class NotSetAside extends Error {
-  readonly code: "JOURNAL_HAS_ROOM" | "JOURNAL_TOO_LONG" | "JOURNAL_TOO_MUCH_TO_CARRY" | "JOURNAL_NOT_A_FILE" | "JOURNAL_LINE_UNREADABLE" | "JOURNAL_CARRIED_DIFFERS" | "UNIT_NOT_FOUND" | "TURN_UNDER_WAY" | "FILE_BUSY";
+  readonly code: "JOURNAL_HAS_ROOM" | "JOURNAL_TOO_LONG" | "JOURNAL_TOO_MUCH_TO_CARRY" | "JOURNAL_NOT_A_FILE" | "JOURNAL_LINE_UNREADABLE" | "JOURNAL_CARRIED_DIFFERS" | "JOURNAL_STAGE_UNTOLD" | "UNIT_NOT_FOUND" | "TURN_UNDER_WAY" | "FILE_BUSY";
   readonly details: Record<string, unknown>;
 }
 

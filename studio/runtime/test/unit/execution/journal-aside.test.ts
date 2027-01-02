@@ -363,22 +363,38 @@ describe.each(Object.keys(UNITS) as (keyof typeof UNITS)[])("%s", (what) => {
     expect(JSON.parse(ours!.slice(0, ours!.indexOf("\n"))).data.left).toEqual({ ids: "", whole: false });
     const late = theirs!.slice(base.length);
     writeFileSync(u.journal, `${ours}${late}`);
-    for (const round of ["as it is merged", "once it is mended"]) {
-      if (round === "once it is mended") { writeFileSync(u.journal, `${ours}${late}${many[3]}`); expect((await mend(u)).merged).toBe(true); }
-      expect((await stageOf(u, "spec")).stateReason, round).toMatch(/was rejected: no/);
-      expect((await stageOf(u, "media")).state, round).toBe("blocked");
+    const ways = { "as it is merged": `${ours}${late}`, "once it is mended": `${ours}${late}${many[3]}`, "by git": git(u, base, ours!, theirs!), "by git, the other first": git(u, base, theirs!, ours!), "one after the other": `${ours}${theirs}`, "the other first": `${theirs}${ours}` };
+    for (const [round, text] of Object.entries(ways)) {
+      writeFileSync(u.journal, text);
+      const isHeld = !(await u.svc.status(u.ref, CHAIN)).ok;
+      expect(isHeld, round).toBe(!/^(as it is|by git)/.test(round));
+      const again = isHeld && (await mend(u)).carried.stages.some((one) => one.stageId === "spec" && one.again);
+      // Nothing is guessed of a line that is not named: where its place in the file says another thing, the stage begins again.
+      if (again) expect(await stageOf(u, "spec"), round).toMatchObject({ state: "runnable", status: "pending" });
+      else expect((await stageOf(u, "spec")).stateReason, round).toMatch(/was rejected: no/);
+      expect(u.events().filter(({ type }) => type === "approval-rejected"), round).toHaveLength(1);
+      expect(["blocked", "pending"], round).toContain((await stageOf(u, "media")).state);
     }
   }, 30_000);
 
   it("where both copies set theirs aside, an approval from before what a person sent back does not come after it, whichever is first in the file", async () => {
     const u = unit(what);
     await u.done("spec"); await u.review("spec", "approved"); await u.done("media"); await u.review("media", "approved", "agent");
-    const { base, texts: [a, b] } = await copiesOf(u, async () => { await u.review("media", "approved", "agent"); await u.review("media", "rejected"); await u.aside(); }, () => u.aside());
-    for (const [first, second] of [[a!, b!], [b!, a!]] as const) for (const text of [git(u, base, first, second), `${first}${second}`]) {
+    const approve = async () => { u.later(1_000); await u.review("media", "approved", "agent"); }, reject = async () => { u.later(1_000); await u.review("media", "rejected"); };
+    const merges: string[] = [];
+    // The agent's approval said again once the copies parted, in the one that a person sent it back in or in the other, before or after.
+    for (const [ours, theirs] of [[[approve, reject], []], [[reject], [approve]], [[approve], [reject]]] as const) {
+      const { base, texts: [a, b] } = await copiesOf(u, async () => { for (const work of ours) await work(); await u.aside(); }, async () => { for (const work of theirs) await work(); await u.aside(); });
+      for (const [first, second] of [[a!, b!], [b!, a!]] as const) merges.push(git(u, base, first, second), `${first}${second}`);
+      writeFileSync(u.journal, base);
+    }
+    expect(merges).toHaveLength(12);
+    for (const text of merges) {
       writeFileSync(u.journal, text);
       expect((await mend(u)).merged).toBe(true);
-      expect((await stageOf(u, "media")).state).toBe("awaiting_review");
-      expect((await stageOf(u, "cut")).state).toBe("blocked");
+      expect(["completed", "stale"]).not.toContain((await stageOf(u, "media")).state);
+      expect(["blocked", "pending"]).toContain((await stageOf(u, "cut")).state);
+      expect(u.events().filter(({ type }) => type === "approval-rejected")).toHaveLength(1);
       // A line that was in both is there once.
       const ids = u.events().map(({ id }) => id);
       expect(new Set(ids).size).toBe(ids.length);
@@ -389,15 +405,17 @@ describe.each(Object.keys(UNITS) as (keyof typeof UNITS)[])("%s", (what) => {
     const u = unit(what, pipeline({ spec: "none", media: "skill" }));
     for (const of of ["spec", "media", "cut"]) { await u.done(of); if (of === "media") await u.review(of, "approved", "agent"); }
     const failing = async () => { for (let i = 0; i < 2; i += 1) await u.failed("spec"); };
-    const both = async (ours: () => Promise<unknown>, theirs: () => Promise<unknown>, left: number) => {
+    const both = async (ours: () => Promise<unknown>, theirs: () => Promise<unknown>, left: number, isBack = false) => {
       const { base, texts: [a, b] } = await copiesOf(u, async () => { await u.aside(); await ours(); }, theirs);
-      writeFileSync(u.journal, git(u, base, a!, b!));
+      writeFileSync(u.journal, isBack ? git(u, base, b!, a!) : git(u, base, a!, b!));
       const { carried: { stages } } = await u.setAside({ after: (ids: string[]) => u.svc.stagesAfter(u.ref, CHAIN, ids) });
       expect(stages.find(({ stageId }) => stageId === "spec")).toMatchObject({ again: true, take: null, attempts: left });
       expect(stages.filter(({ stale }) => stale).map(({ stageId }) => stageId)).toEqual(["media", "cut"]);
     };
     const was = readFileSync(u.journal, "utf-8");
-    await both(() => u.claim("spec"), () => u.claim("spec"), 0);
+    // Each claim is over, and is a try, as it would be once it lapsed.
+    await both(() => u.claim("spec"), () => u.claim("spec"), 2);
+    expect(u.events().filter(({ type, actor }) => type === "stage-failed" && actor === "runtime")).toHaveLength(2);
     for (const of of ["media", "cut"]) expect((await stageOf(u, of)).state).toBe("stale");
     // Taken as it stands by a person meanwhile, it is stale again once what it was built on is another thing.
     expect(await u.review("media", "approved")).toMatchObject({ status: "approved" });
@@ -405,10 +423,37 @@ describe.each(Object.keys(UNITS) as (keyof typeof UNITS)[])("%s", (what) => {
     await u.done("spec", "something else");
     for (const of of ["media", "cut"]) expect((await stageOf(u, of)).state).toBe("stale");
 
+    // And where one copy finished it with other bytes while the other was at work on it, both set aside, whichever is first in the file.
+    for (const isBack of [false, true]) {
+      writeFileSync(u.journal, was);
+      await both(async () => { await u.claim("spec"); u.later(1_000); }, async () => { await u.done("spec", "theirs"); await u.aside(); }, isBack ? 1 : 0, isBack);
+      await u.done("spec", "something else again");
+      for (const of of ["media", "cut"]) expect((await stageOf(u, of)).state).toBe("stale");
+    }
+
     writeFileSync(u.journal, was);
-    await both(async () => { await failing(); await u.claim("spec"); }, async () => { await failing(); await u.claim("spec"); }, 4);
+    await both(async () => { await failing(); await u.claim("spec"); }, async () => { await failing(); await u.claim("spec"); }, 6);
     expect(await stageOf(u, "spec")).toMatchObject({ state: "failed", stateReasonCode: "retry-limit" });
     expect(value(await u.svc.claim(u.ref, CHAIN, { stage: "spec", principal: "agent" })).reasonCode).toBe("retry-limit");
+  }, 30_000);
+
+  it("a stage that began again does so once more, with its tries, when another copy brings back what it had", async () => {
+    const u = unit(what, pipeline({ spec: "none", media: "skill" }));
+    await u.done("spec");
+    // One copy finished it and the other failed since: which was last is another thing by the file than by when it was.
+    const { base, texts: [a, b] } = await copiesOf(u, async () => { u.later(1_000); await u.done("spec", "ours"); await u.aside(); }, async () => { u.later(1_000); await u.failed("spec"); await u.aside(); });
+    const spec = async (text: string) => {
+      writeFileSync(u.journal, text);
+      expect((await u.svc.status(u.ref, CHAIN)).ok).toBe(false);
+      expect((await mend(u)).carried.stages.find(({ stageId }) => stageId === "spec")).toMatchObject({ again: true, take: null, attempts: 1 });
+      return readFileSync(u.journal, "utf-8");
+    };
+    const mended = await spec(git(u, base, b!, a!));
+    expect(u.events()[0]!.data).toMatchObject({ stages: { spec: { again: true } } });
+    for (const text of [`${mended}${a}`, `${a}${mended}`]) {
+      await spec(text);
+      expect((await stageOf(u, "spec")).status).toBe("failed");
+    }
   }, 30_000);
 
   it("where the unit's pipeline cannot be told, every stage that was done is stale when another begins again", async () => {
@@ -471,6 +516,11 @@ describe.each(Object.keys(UNITS) as (keyof typeof UNITS)[])("%s", (what) => {
     await u.aside();
     expect(u.events()).toHaveLength(1);
     expect(isUnderWay(u.dir)).toBe(true);
+    // Told by the journal in use alone: what one that is kept beside it says is not asked.
+    const other = unit(what);
+    writeFileSync(other.journal, "");
+    writeFileSync(join(other.dir, "journal/events-20270101T000000000Z.jsonl"), line("stage-leased", other, { stageId: "spec", leaseId: "l", attemptNumber: 1, ttlMs: 1, expiresAt: "2099-01-01T00:00:00.000Z", holder: "h" }));
+    expect(isUnderWay(other.dir)).toBe(false);
   });
 
   /** Steps taken at random, the same at each run of the test: what nobody thought to list. */

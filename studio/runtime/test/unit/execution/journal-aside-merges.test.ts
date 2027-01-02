@@ -1,15 +1,17 @@
 // Copies of one unit, each worked on by itself, its journal set aside or not, and
 // then merged in whatever order: once a person has made one journal of it, no
-// stage is freer than one journal with all their lines, in the order they were
-// written and with nobody having set one aside, would have it (ADR-0142).
+// stage is freer than one journal with all their lines and with nobody having set
+// one aside would have it: neither in the order they were written, nor merged the
+// same way (ADR-0142).
 
 import { afterEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setJournalAside } from "@studio/contracts/src/journal-aside.mjs";
 import { buildJournalEvent } from "@studio/contracts/src/journal.mjs";
+import { deriveExecutionState } from "@studio/contracts/src/execution-state.mjs";
 import { peopleOf } from "@studio/contracts/src/people.mjs";
 import { JournalReviewGate } from "../../../src/execution/journal-review-gate.js";
 import { ExecutionService } from "../../../src/execution/service.js";
@@ -18,6 +20,7 @@ import { ok } from "../../../src/result.js";
 
 const KEY = "isolated-test-key-not-a-real-credential", CHAIN = "merge-chain", MiB = 2 ** 20;
 const REF = { channel: "lessons", series: "physics", episode: "one" }, AT = "lessons/series/physics/episodes/one";
+const STAGES = ["script", "media", "cut"];
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
@@ -52,7 +55,12 @@ function world(reviews: string[], tries: number) {
     const all = [await svc.status(REF, CHAIN, { principal: "agent" }), await svc.status(REF, CHAIN, { principal: "operator" }), await keyless.status(REF, CHAIN, { principal: "agent" })];
     return all.map((one) => (one.ok ? one.value.stages : null));
   };
-  return { root, dir, journal, svc, put, aside, told, now, later: (ms: number) => { clock += ms; }, set: (text: string) => { writeFileSync(journal, text); rmSync(join(dir, ".locks"), { recursive: true, force: true }); }, text: () => readFileSync(journal, "utf-8") };
+  return { root, dir, journal, svc, put, aside, told, now, later: (ms: number) => { clock += ms; },
+    /** What puts back the clock, and what the stages made, as they are now. */
+    asNow: () => {
+      const at = clock, made = STAGES.map((id) => `${AT}/artifacts/${id}.md`).filter((file) => existsSync(join(root, file))).map((file) => [file, readFileSync(join(root, file), "utf-8")] as const);
+      return () => { clock = at; rmSync(join(dir, "artifacts"), { recursive: true, force: true }); for (const [file, text] of made) put(file, text); };
+    }, set: (text: string) => { writeFileSync(journal, text); rmSync(join(dir, ".locks"), { recursive: true, force: true }); }, text: () => readFileSync(journal, "utf-8") };
 }
 type World = ReturnType<typeof world>;
 
@@ -91,17 +99,37 @@ const ORDERS: Record<string, (w: World, base: string, copies: string[], pick: (n
   },
 };
 
-const drawn = { merges: 0, whole: 0, mended: 0, again: 0, held: 0 };
+const NO_ORDER = "no order at all";
+/** What a journal that was never set aside says: to each reader, or of which stages it tells no one story; and how often each has failed since it was last done. */
+async function truthOf(w: World, lines: string[]) {
+  w.set(textOf(lines));
+  const events = lines.map(read), of = (id: string) => events.filter(({ type, data }) => data.stageId === id && /^(stage-(leased|started|completed|failed|released)|attempt-recorded)$/.test(type));
+  const untold = STAGES.filter((id) => {
+    try { deriveExecutionState(of(id) as never, [id], w.now()); return false; } catch { return true; }
+  });
+  const failed = new Map(STAGES.map((id) => {
+    const ends = of(id).filter(({ type, data }) => type === "stage-completed" || type === "stage-failed" || data.outcome !== undefined).map(({ type, data }) => type === "stage-completed" || data.outcome === "success");
+    return [id, ends.length - 1 - ends.lastIndexOf(true)];
+  }));
+  return { told: untold.length > 0 ? null : await w.told(), untold, failed };
+}
+
+const drawn = { merges: 0, whole: 0, mended: 0, again: 0, held: 0, untold: 0, both: 0, unnamed: 0, rerun: 0, twice: 0 };
 
 /** One history of two or three copies, by its number; every order of merging them held to the truth. */
 async function history(seed: number): Promise<void> {
   let state = seed * 48_271;
   const below = (n: number): number => { state = (state * 1103515245 + 12345) % 2 ** 31; return (state >> 8) % n; };
   const pick = <T>(some: readonly T[]): T => some[below(some.length)]!;
-  const w = world([pick(["human", "skill", "none"]), pick(["human", "skill", "none"]), pick(["skill", "none"])], pick([0, 1, 2]));
+  const tries = pick([0, 1, 2]), w = world([pick(["human", "skill", "none"]), pick(["human", "skill", "none"]), pick(["skill", "none"])], tries);
   const all = new Map<string, string>();
-  const note = (text: string) => { for (const line of linesOf(text)) { const { id, type } = read(line); if (type !== "journal-set-aside") all.set(id, line); } };
+  /** What the copy at hand would have, had nobody set its journal aside. */
+  let raw = new Map<string, string>();
+  const note = (text: string) => { for (const line of linesOf(text)) { const { id, type } = read(line); if (type !== "journal-set-aside") { all.set(id, line); raw.set(id, line); } } };
   let old = 0;
+  // A third of them: every copy is set aside, the agent's approval is said again in one after they part, and a person sends it back in another.
+  const isBoth = seed % 3 === 0, isUnnamed = pick([true, false, false]);
+  const review = async (of: string, decision: "approved" | "rejected", principal: "agent" | "operator") => { w.later(60_000); await w.svc.review(REF, CHAIN, of, { decision, principal, note: "said" }); note(w.text()); };
   const step = async () => {
     w.later(pick([0, 1_000, 60_000, 60_000, 3 * 60 * 60_000]));
     const of = pick(["script", "script", "media", "media", "cut"]), principal = pick(["agent", "operator"] as const);
@@ -131,7 +159,8 @@ async function history(seed: number): Promise<void> {
   const setAside = async () => {
     appendFileSync(w.journal, FILLER);
     await w.aside();
-    if (pick([true, false, false])) {
+    if (isUnnamed || pick([true, false, false, false])) {
+      drawn.unnamed += 1;
       // As where more were left behind than are named.
       const [first, ...rest] = linesOf(w.text());
       const event = read(first!);
@@ -141,38 +170,99 @@ async function history(seed: number): Promise<void> {
 
   for (let i = 0; i < 6 + below(12); i += 1) await step();
   if (pick([true, false, false, false])) await setAside();
-  const base = w.text(), copies = Array.from({ length: pick([2, 2, 3]) }, () => ({ text: base }));
-  const isSet = copies.map(() => pick([true, true, false]));
+  const base = w.text(), rawBase = new Map(raw), copies = Array.from({ length: pick([2, 2, 3]) }, () => ({ text: base, raw: new Map(rawBase) }));
+  const isSet = copies.map(() => isBoth || pick([true, true, false]));
+  if (isBoth) drawn.both += 1;
+  const at = isBoth ? pick(["script", "media"]) : null, says = at === null ? [] : [[0, "approved", "agent"], [1, "rejected", "operator"]] as const;
   for (let i = 0; i < 6 * copies.length; i += 1) {
     const which = below(copies.length), copy = copies[which]!;
     w.set(copy.text);
-    if (isSet[which] && pick([true, false, false, false, false])) { await setAside(); isSet[which] = false; } else await step();
+    raw = copy.raw;
+    for (const [of, decision, principal] of says) if (of === which && i >= copies.length && pick([true, false])) await review(at!, decision, principal);
+    if (isSet[which] && pick([true, false, false, false, false])) { await setAside(); isSet[which] = pick([true, false]); } else await step();
     copy.text = w.text();
   }
   for (const [which, copy] of copies.entries()) if (isSet[which]) { w.set(copy.text); await setAside(); copy.text = w.text(); }
 
-  const rejected = [...all.values()].map(read).filter(({ type, data }) => type === "approval-rejected" && data.origin === "human").map(({ id }) => id);
-  w.set(textOf(byId([...all.values()])));
-  const truth = await w.told();
-  for (const [name, order] of Object.entries(ORDERS)) {
+  /** One way of merging them: made one by a person where it is held, and then held to each of `truths`; whether it was. */
+  const mended = async (name: string, merged: string, truths: Awaited<ReturnType<typeof truthOf>>[], redo = true): Promise<boolean> => {
     drawn.merges += 1;
-    w.set(order(w, base, copies.map(({ text }) => text), below));
+    w.set(merged);
     const now = await w.svc.status(REF, CHAIN);
-    if (now.ok || now.error.code !== "JOURNAL_MERGED") { drawn.whole += 1; continue; }
+    if (now.ok || now.error.code !== "JOURNAL_MERGED") {
+      drawn.whole += 1;
+      // It is one journal, and says what the same merge would have with nobody having set one aside. Of copies of which none was, it may be told nothing of, as ever.
+      if (!now.ok) expect(linesOf(merged).map(read).some(({ type }) => type === "journal-set-aside"), `${seed}, ${name}: ${now.error.message}`).toBe(false);
+      const merges = now.ok && truths[1]?.told;
+      if (merges) for (const [reader, stages] of (await w.told()).entries()) for (const [i, one] of stages!.entries()) expect(freerIn(merges[reader]![i]!, one), `${seed}, ${name}, not held, reader ${reader}, ${one.stageId}`).toBeNull();
+      return false;
+    }
+    const rejected = [...all.values()].map(read).filter(({ type, data }) => type === "approval-rejected" && data.origin === "human").map(({ id }) => id);
     const { carried } = await w.aside();
     const again = carried.stages.filter((one) => one.again).map(({ stageId }) => stageId);
     drawn.mended += 1;
     if (again.length > 0) drawn.again += 1;
-    if (truth[0]) drawn.held += 1;
     const is = await w.told();
     expect(is, `${seed}, ${name}: a journal that was made one is told`).not.toContain(null);
     const there = new Set(linesOf(w.text()).map((line) => read(line).id));
     expect(rejected.filter((id) => !there.has(id)), `${seed}, ${name}: what a person sent back`).toEqual([]);
-    for (const [reader, stages] of is.entries()) for (const [i, one] of stages!.entries()) {
-      if (again.includes(one.stageId)) expect(["completed", "stale"], `${seed}, ${name}`).not.toContain(one.state);
-      const true_ = truth[reader]?.[i];
-      if (true_) expect(freerIn(true_, one), `${seed}, ${name}, reader ${reader}, ${one.stageId}${again.length > 0 ? ` (again: ${again.join()})` : ""}`).toBeNull();
+    const isDone = (id: string) => [...all.values()].map(read).some(({ type, data }) => data.stageId === id && (type === "stage-completed" || data.outcome === "success"));
+    /** Nothing that was done on one of `ids` is done still. */
+    const isStaleAfter = (ids: string[], stages: StageStatusReport[], what: string) => {
+      const from = Math.min(...ids.map((id) => STAGES.indexOf(id)));
+      for (const one of stages.slice(from + 1)) if (isDone(one.stageId)) expect(one.state, `${seed}, ${name}: ${one.stageId}, ${what} ${STAGES[from]}`).not.toBe("completed");
+    };
+    for (const [which, truth] of truths.entries()) {
+      const where = `${seed}, ${name}, ${which === 0 ? "as written" : "as merged"}`;
+      if (truth.told) drawn.held += 1; else drawn.untold += 1;
+      expect(truth.untold.filter((id) => !again.includes(id)), `${where}: told of no one story, and it goes on`).toEqual([]);
+      for (const [reader, stages] of is.entries()) {
+        if (again.length > 0) isStaleAfter(again, stages!, "built on");
+        for (const [i, one] of stages!.entries()) {
+          if (again.includes(one.stageId)) {
+            expect(["completed", "stale"], where).not.toContain(one.state);
+            if (truth.failed.get(one.stageId)! > tries) expect(one.state, `${where}: the tries of ${one.stageId}`).not.toBe("runnable");
+          }
+          const true_ = truth.told?.[reader]?.[i];
+          if (true_) expect(freerIn(true_, one), `${where}, reader ${reader}, ${one.stageId}${again.length > 0 ? ` (again: ${again.join()})` : ""}`).toBeNull();
+        }
+      }
     }
+    // What begins again gives something else: what was built on it is not done by that.
+    for (const id of redo ? again : []) {
+      const claimed = await w.svc.claim(REF, CHAIN, { stage: id, rerun: true, principal: "operator" });
+      if (!claimed.ok || !claimed.value.leaseId) continue;
+      w.put(`${AT}/artifacts/${id}.md`, `${id} something else, ${seed}`);
+      if (!(await w.svc.complete(REF, CHAIN, id, { leaseId: claimed.value.leaseId, principal: "operator", outputs: [`artifacts/${id}.md`] })).ok) continue;
+      drawn.rerun += 1;
+      for (const stages of await w.told()) isStaleAfter([id], stages!, "after something else of");
+    }
+    return true;
+  };
+
+  const written = await truthOf(w, byId([...all.values()])), known = new Map(all), back = w.asNow(), once = (text: string) => [...new Set(linesOf(text))];
+  for (const [name, order] of Object.entries(ORDERS)) {
+    back();
+    all.clear();
+    for (const [id, line] of known) all.set(id, line);
+    const merged = order(w, base, copies.map(({ text }) => text), below);
+    if (name === NO_ORDER) { await mended(name, merged, [written]); continue; }
+    // The same merge, of the same copies with nobody having set one aside.
+    const plain = once(order(w, textOf([...rawBase.values()]), copies.map((copy) => textOf([...copy.raw.values()])), below));
+    const isTwice = pick([true, false, false]);
+    if (!(await mended(name, merged, [written, await truthOf(w, plain)], !isTwice)) || !isTwice) continue;
+    // Then merged again, with one of the copies that went on as it was.
+    const from = pick(copies), goOn = async (text: string, lines: string[]) => {
+      w.set(text);
+      raw = new Map(lines.map((line) => [read(line).id, line]));
+      for (let i = 0; i < 1 + below(3); i += 1) await step();
+      if (pick([true, false, false])) await setAside();
+      return { text: w.text(), raw: textOf([...raw.values()]) };
+    };
+    const ours = await goOn(w.text(), plain), theirs = await goOn(from.text, [...from.raw.values()]);
+    const both = order(w, from.text, [ours.text, theirs.text], below);
+    drawn.twice += 1;
+    await mended(`${name}, and then with one of them again`, both, [await truthOf(w, byId([...all.values()])), await truthOf(w, once(order(w, textOf([...from.raw.values()]), [ours.raw, theirs.raw], below)))]);
   }
 }
 
@@ -187,6 +277,6 @@ describe("copies merged, and made one journal by a person", () => {
 
   it("drew merges of every sort", () => {
     expect(drawn.merges).toBeGreaterThan(300);
-    for (const some of [drawn.whole, drawn.mended, drawn.again, drawn.held]) expect(some, JSON.stringify(drawn)).toBeGreaterThan(5);
+    for (const some of Object.values(drawn)) expect(some, JSON.stringify(drawn)).toBeGreaterThan(5);
   });
 });

@@ -167,6 +167,13 @@ test("it is refused where it could not be whole, each time with what a person do
   const whole = readFileSync(journal(dir));
   appendFileSync(journal(dir), '{"type":"spend-reserved","da\n');
   await refused("JOURNAL_LINE_UNREADABLE", new RegExp(`^Line ${whole.toString("utf-8").trimEnd().split("\n").length + 1} of the journal is no event that can be read, .*a person mends that line in the file`));
+  // One that nobody set aside before, whose lines of a stage are not in an order that can be: with a claim that is not there, and with two at once.
+  const [first, second] = [doneOf(1), doneOf(2)];
+  for (const lines of [first.slice(1), [first[0], first[1], ...second, first[2]]]) {
+    writeFileSync(journal(dir), whole);
+    put(dir, ...lines);
+    await refused("JOURNAL_STAGE_UNTOLD", /of the stage plan tell no one story, .*a person mends them in the file first/);
+  }
   writeFileSync(journal(dir), whole);
   const mark = await takeBaseline(root, REF, "turn_1");
   await refused("TURN_UNDER_WAY", /wait until its turn ends, or stop it/);

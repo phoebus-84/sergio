@@ -33,6 +33,13 @@
         "tries": 3,
         "highest": 5,
         "takes": 2
+      },
+      "script": {
+        "attempts": 1,
+        "tries": 1,
+        "highest": 2,
+        "takes": 0,
+        "again": true
       }
     }
   }

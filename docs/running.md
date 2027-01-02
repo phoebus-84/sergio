@@ -2416,18 +2416,21 @@ force: what was spent, who is at work, the takes in use and what was decided.
   merged, the unit may say `JOURNAL_MERGED` and stop: **set its journal aside
   again**, with the same command, whatever its length. That makes one journal of
   the two. `--dry-run` says what will be in force: each stage's state, take and
-  decision, and what was spent, every payment once. A stage that both copies were
-  at work on at the same time may begin again, and it says so.
+  decision, and what was spent, every payment once. A stage that both copies
+  worked on may begin again, and it says so.
 - **A stage that begins again** had lines that tell no one story: you were
   making the script on your machine while a colleague made it on theirs, and
-  neither copy knew of the other. The command says "script would begin again",
-  and after it the stage reads `pending`, or `failed` with the tries it had, with no
-  take and nothing approved; a rejection stays. What was made from it, the media
-  and the cut, reads `stale` until it is run again or you approve it as it stands. The command deletes nothing: the files in place are as they
-  were, and what was made is under `attempts/<stage>/<attempt>/`. Where both
-  copies gave an attempt the same number, only one of the two may have come
-  through git's merge. Put in place by hand the work you want, then have the stage run
-  again and approve it. What was paid for stays counted, and a stage that pays
+  neither copy knew of the other. So does one of which the merge does not tell
+  whose work, or whose approval, came last: it is never taken for done by guess.
+  The command says "script would begin again", and after it the stage reads
+  `pending`, or `failed` with the tries it had, with no take and nothing
+  approved; a rejection stays. Work that was still going on there cannot be
+  finished any more, and counts as a try. What was made from it, the media and
+  the cut, reads `stale` until it is run again or you approve it as it stands.
+  The command deletes nothing: the files in place are as they were, and what was
+  made is under `attempts/<stage>/<attempt>/`. Where both copies gave an attempt
+  the same number, only one of the two may have come through git's merge. Put in
+  place by hand the work you want, then have the stage run again and approve it. What was paid for stays counted, and a stage that pays
   is paid again if it makes its work again.
 - **A kept journal is yours to delete**, and nobody else's. It frees its own
   length, and lets «Libera spazio» free the copies of the older takes. What it

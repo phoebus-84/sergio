@@ -293,12 +293,12 @@
         },
         "stages": {
           "type": "object",
-          "description": "Of each stage, by its id, what is in the journals set aside alone: how many `attempts`, how many of them were `tries` (not given back), how many left a take (`takes`), and the `highest` number any attempt had, which the next is numbered past.",
+          "description": "Of each stage, by its id, what is in the journals set aside alone: how many `attempts`, how many of them were `tries` (not given back), how many left a take (`takes`), and the `highest` number any attempt had, which the next is numbered past. `again` of one that began again when copies merged were made one: it does so whenever this journal is merged and made one once more.",
           "additionalProperties": {
             "type": "object",
             "additionalProperties": false,
             "required": ["attempts", "tries", "highest", "takes"],
-            "properties": { "attempts": { "type": "integer", "minimum": 0 }, "tries": { "type": "integer", "minimum": 0 }, "highest": { "type": "integer", "minimum": 0 }, "takes": { "type": "integer", "minimum": 0 } }
+            "properties": { "attempts": { "type": "integer", "minimum": 0 }, "tries": { "type": "integer", "minimum": 0 }, "highest": { "type": "integer", "minimum": 0 }, "takes": { "type": "integer", "minimum": 0 }, "again": { "type": "boolean" } }
           }
         }
       }

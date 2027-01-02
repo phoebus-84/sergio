@@ -160,12 +160,13 @@ export interface JournalSetAsideData {
     ids: string;
     whole: boolean;
   };
-  /** Of each stage, by its id, what is in the journals set aside alone: how many `attempts`, how many of them were `tries` (not given back), how many left a take (`takes`), and the `highest` number any attempt had, which the next is numbered past. */
+  /** Of each stage, by its id, what is in the journals set aside alone: how many `attempts`, how many of them were `tries` (not given back), how many left a take (`takes`), and the `highest` number any attempt had, which the next is numbered past. `again` of one that began again when copies merged were made one: it does so whenever this journal is merged and made one once more. */
   stages: Record<string, {
     attempts: number;
     tries: number;
     highest: number;
     takes: number;
+    again?: boolean;
   }>;
 }
 

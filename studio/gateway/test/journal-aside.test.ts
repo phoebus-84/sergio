@@ -203,8 +203,31 @@ it.each((["an episode", "a shot"] as Unit[]).flatMap((what) => Object.keys(STAND
   // Nothing of a unit that no stage was begun in holds who decides there; once its journal is set aside it is work under way, and that is a person's to change.
   const held = stands !== "with nothing but what was spent" ? [] : Object.keys(after).filter((one) => after[one] !== before[one]);
   for (const one of held) expect([before[one], after[one]], one).toEqual([expect.stringMatching(/^\[200/), expect.stringMatching(/^\[403,.*(work is under way|already under way)/)]);
-  expect(held.length).toBe(stands === "with nothing but what was spent" ? 2 : 0);
+  expect(held.length).toBe(stands === "with nothing but what was spent" ? 4 : 0);
   expect({ ...after, ...Object.fromEntries(held.map((one) => [one, before[one]])) }).toEqual(before);
+});
+
+it.each(["an episode", "a shot"] as Unit[])("%s that asks a person, under way before its journal was set aside, is not the agent's to move or delete after: by the new journal alone, with what was carried or none of it", LONG, async (what) => {
+  const u = unit(what), { url, path } = u.parent!;
+  const taken = async (when: string) => {
+    for (const [method, at, body] of [["DELETE", `${url}/files?path=${encodeURIComponent(path)}&recursive=true`], ["POST", `${url}/move`, { from: path, to: `${path}-b` }]] as const) {
+      expect(await u.ask("agent", method, at, body), `${method}, ${when}`).toMatchObject({ status: 403, body: { message: expect.stringMatching(/under way/) } });
+    }
+    expect(statSync(u.file).isFile()).toBe(true);
+  };
+  await u.done("plan");
+  await taken("before");
+  u.fill();
+  const { body: { aside } } = await u.ask("person", "POST", "journal/aside", {});
+  await taken("after");
+  // What is kept says nothing of it: not even that it cannot be read.
+  rmSync(gateway.at(u.at, aside.file));
+  mkdirSync(gateway.at(u.at, aside.file));
+  await taken("with the kept journal no file");
+  rmSync(gateway.at(u.at, aside.file), { recursive: true });
+  const text = readFileSync(u.file, "utf-8");
+  writeFileSync(u.file, text.slice(0, text.indexOf("\n") + 1));
+  await taken("with its first line alone");
 });
 
 const SHA = (text: string) => `sha256:${createHash("sha256").update(text).digest("hex")}`;
