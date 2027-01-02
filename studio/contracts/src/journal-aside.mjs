@@ -297,6 +297,9 @@ function keepInForce(held, kept, which, now) {
       ...lastOf(reviews.filter(({ type }) => type === "approval-requested")), ...lastOf(reviews.filter((one) => one.isHuman && one.isSigned)), ...lastOf(proven),
       ...reviews.filter(({ place }) => [governs.event, governs.passed?.event].includes(held.lines[place].event)),
     ]) kept.add(one.place);
+    // A person's approval counts for who can tell whose it is, and another reader, who holds another key, goes by the agent's: its last one, and what it sent back after that, which that person's answers for the first alone.
+    const agents = approvals.findLast((one) => !one.isHuman)?.place ?? -1;
+    for (const { place, isHuman } of reviews) if (place === agents || (place > agents && !isHuman)) kept.add(place);
 
     const ended = success < 0 ? -1 : attempts[success].ended;
     for (const place of stage.grants) if (place > ended) kept.add(place);

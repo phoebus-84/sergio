@@ -12,7 +12,7 @@ import { buildJournalEvent, parseJournal } from "@studio/contracts/src/journal.m
 import { peopleOf } from "@studio/contracts/src/people.mjs";
 import { sentBack } from "@studio/contracts/src/spec-hold.mjs";
 import { verifyReceipt } from "@studio/contracts/src/receipt.mjs";
-import { accept, listBy, newKey, putList } from "../../../../contracts/test/lib/shared-channel.mjs";
+import { accept, decidedBy, listBy, newKey, putList } from "../../../../contracts/test/lib/shared-channel.mjs";
 import { JournalReviewGate } from "../../../src/execution/journal-review-gate.js";
 import { ExecutionService } from "../../../src/execution/service.js";
 import type { ExecutionServiceOptions } from "../../../src/execution/types.js";
@@ -488,7 +488,7 @@ describe.each(Object.keys(UNITS) as (keyof typeof UNITS)[])("%s", (what) => {
   /** Steps taken at random, the same at each run of the test: what nobody thought to list. */
   it.each([1, 2, 3, 4, 5, 6, 7, 8])("whatever a person and the agent did of it, in any order: told as it was (%i)", async (seed) => {
     let state = seed * 7919;
-    const pick = <T>(some: readonly T[]): T => { state = (state * 1103515245 + 12345) % 2 ** 31; return some[state % some.length]!; };
+    const pick = <T>(some: readonly T[]): T => { state = (state * 1103515245 + 12345) % 2 ** 31; return some[(state >> 8) % some.length]!; };
     const u = unit(what, pipeline({ spec: pick(["human", "skill", "none"]), media: pick(["human", "skill", "none"]) }));
     const other = u.withKey(OTHER_KEY); // the key there was before, or the one there is now
     const any = (of: string) => u.svc.claim(u.ref, CHAIN, { stage: of, rerun: true, principal: "operator" }).then((answer) => (answer.ok ? answer.value.leaseId : undefined));
@@ -510,7 +510,8 @@ describe.each(Object.keys(UNITS) as (keyof typeof UNITS)[])("%s", (what) => {
       ])();
     }
     u.fill();
-    const before = await u.told();
+    // One where nothing was begun is under way from then on, by the first line alone.
+    const before = { ...await u.told(), underWay: true };
     await u.aside();
     expect(await u.told()).toEqual(before);
     const carried = u.events().length;
@@ -521,10 +522,67 @@ describe.each(Object.keys(UNITS) as (keyof typeof UNITS)[])("%s", (what) => {
 });
 
 describe("a channel that several people decide in", () => {
-  it.each([1, 2, 3, 4, 5, 6, 7, 8])("whoever of them sets it aside: told as it was to each, and to who holds no key (%i)", async (seed) => {
+  /** The last line, a decision by who holds `key`, signed so that whoever has the list can check it, and not by their receipt alone. */
+  const openly = (u: Pick<Unit, "journal">, key: string, list: Parameters<typeof decidedBy>[2]) => {
+    const lines = readFileSync(u.journal, "utf-8").trimEnd().split("\n"), at = lines.findIndex((_, i) => lines.slice(i).every((one) => !/"type":"approval-/.test(one)));
+    const index = at < 0 ? lines.length - 1 : at - 1, event = JSON.parse(lines[index]!) as { data: Record<string, unknown> };
+    const { signature: _own, ...said } = event.data;
+    lines[index] = JSON.stringify({ ...event, data: decidedBy(said, key, list) });
+    writeFileSync(u.journal, `${lines.join("\n")}\n`);
+  };
+  /** A unit, and who reads it: Ada, who made the channel's list; Bea and Cal, who are in it; Eve, who holds a key of their own and has accepted no list; who holds no key; and the agent. */
+  const shared = (what: keyof typeof UNITS, text?: string) => {
+    const u = unit(what, text), keys = mkdtempSync(join(tmpdir(), "runtime-aside-keys-"));
+    roots.push(keys);
+    const [ada, bea, cal, eve] = [newKey(keys), newKey(keys), newKey(keys), newKey(keys)];
+    const list = listBy(ada, [{ key: ada, name: "Ada" }, { key: bea, name: "Bea" }, { key: cal, name: "Cal" }]);
+    putList(u.root, u.ref.channel, list);
+    for (const key of [ada, bea, cal]) accept(u.root, key, [[u.ref.channel, list]]);
+    const of = (key: string | null) => u.service({ operatorKey: key, review: new JournalReviewGate(key), log: () => {} });
+    const told = async () => Object.fromEntries(await Promise.all(Object.entries({ ada, bea, cal, eve, nobody: null, agent: ada }).map(async ([who, key]) => {
+      const [status, takes] = [await of(key).status(u.ref, CHAIN, { principal: key && who !== "agent" ? "operator" : "agent" }), await of(key).takes(u.ref, CHAIN)];
+      return [who, [status, value(takes).stages.map(({ stageId, selected, drift, reviewOf }) => ({ stageId, selected, drift, reviewOf }))]];
+    })));
+    const aside = (key: string) => { u.fill(); return u.setAside({ people: peopleOf(u.root, u.ref.channel, { key, warn: () => {} }) }); };
+    /** Cal approves it, as whoever has the list can check. */
+    const approvedByCal = async (stageId: string) => {
+      value(await of(cal).review(u.ref, CHAIN, stageId, { decision: "approved", principal: "operator" }));
+      openly(u, cal, list);
+    };
+    return { ...u, ada, bea, cal, eve, of, told, aside, approvedByCal };
+  };
+  type Told = Record<string, [{ ok: true; value: { stages: { stageId: string; state: string; stateReason?: string }[] } }, unknown]>;
+  const mediaOf = (told: unknown, who: string) => (told as Told)[who]![0].value.stages.find(({ stageId }) => stageId === "media")!;
+
+  it.each(Object.keys(UNITS) as (keyof typeof UNITS)[])("%s: who does not know whose an approval is goes by the agent's before it, after its journal is set aside by another as before", async (what) => {
+    const u = shared(what, pipeline({ spec: "none" }));
+    await u.done("spec"); await u.done("media"); await u.review("media", "approved", "agent");
+    await u.approvedByCal("media");
+    const before = await u.told();
+    expect([mediaOf(before, "ada").state, mediaOf(before, "eve").state]).toEqual(["completed", "completed"]);
+    await u.aside(u.ada);
+    expect(await u.told()).toEqual(before);
+  }, 30_000);
+
+  it.each(Object.keys(UNITS) as (keyof typeof UNITS)[])("%s: and what the agent sent back, which that approval answers for the others alone, is sent back still", async (what) => {
+    const u = shared(what, pipeline({ spec: "none" }));
+    await u.done("spec");
+    for (const text of ["one", "two"]) { await u.done("media", text); await u.review("media", "rejected", "agent"); }
+    await u.approvedByCal("media");
+    await u.done("media", "one");
+    u.put(`pipelines/${CHAIN}.yaml`, pipeline({ spec: "none", media: "none" }));
+    writeFileSync(join(u.dir, "pipeline.yaml"), `pipeline: ${CHAIN}\n`);
+    const before = await u.told();
+    expect([mediaOf(before, "ada").stateReason ?? null, mediaOf(before, "eve").stateReason]).toEqual([null, expect.stringMatching(/was rejected/)]);
+    await u.aside(u.ada);
+    expect(await u.told()).toEqual(before);
+  }, 30_000);
+
+  // The last three found something: what a reader with a key of their own went by was left behind.
+  it.each([1, 2, 3, 4, 5, 13, 36, 54])("whoever of them sets it aside: told as it was to each, and to who holds no key (%i)", async (seed) => {
     let state = seed * 104_729;
-    const pick = <T>(some: readonly T[]): T => { state = (state * 1103515245 + 12345) % 2 ** 31; return some[state % some.length]!; };
-    const u = unit("an episode");
+    const pick = <T>(some: readonly T[]): T => { state = (state * 1103515245 + 12345) % 2 ** 31; return some[(state >> 8) % some.length]!; };
+    const u = unit("an episode", pipeline({ spec: pick(["human", "skill", "none"]), media: pick(["human", "skill", "none"]) }));
     const keys = mkdtempSync(join(tmpdir(), "runtime-aside-keys-"));
     roots.push(keys);
     const [ada, bea, eve] = [newKey(keys), newKey(keys), newKey(keys)];
@@ -533,7 +591,7 @@ describe("a channel that several people decide in", () => {
     const isSharedAt = pick([0, 12, 24]);
     for (let step = 0; step < 36; step += 1) {
       if (step === isSharedAt) { putList(u.root, "lessons", list); accept(u.root, bea, [["lessons", list]]); }
-      const svc = of(pick([ada, ada, bea, eve])), stageId = pick(["spec", "spec", "media"]);
+      const key = pick([ada, ada, bea, eve]), svc = of(key), stageId = pick(["spec", "spec", "media"]);
       u.later(pick([0, 1_000, 60_000]));
       await pick([
         async () => {
@@ -542,7 +600,11 @@ describe("a channel that several people decide in", () => {
           u.put(`${FOLDERS["an episode"]}/artifacts/${stageId}.md`, `${stageId} ${step}`);
           await svc.complete(u.ref, CHAIN, stageId, { leaseId: claimed.value.leaseId, principal: "operator", outputs: [`artifacts/${stageId}.md`] });
         },
-        () => svc.review(u.ref, CHAIN, stageId, { decision: pick(["approved", "rejected"] as const), principal: "operator" }),
+        () => svc.review(u.ref, CHAIN, stageId, { decision: pick(["approved", "rejected"] as const), principal: "agent" }),
+        async () => {
+          const said = await svc.review(u.ref, CHAIN, stageId, { decision: pick(["approved", "rejected"] as const), principal: "operator" });
+          if (said.ok && ["approved", "rejected"].includes(said.value.status) && step >= isSharedAt && pick([true, false])) openly(u, key, list);
+        },
         () => svc.select(u.ref, CHAIN, stageId, { attemptNumber: pick([1, 2, 3, 4]), principal: pick(["operator", "operator", "agent"] as const) }),
       ])();
     }
