@@ -5,7 +5,7 @@
 Proposed; accepted when the change that implements it is merged. Builds on
 [ADR-0139](0139-a-file-of-a-level-is-read-by-one-careful-reader.md) (a journal is read up to 64 MiB, and the engine does not write it past that), whose first limit it lifts for a unit's journal,
 [ADR-0136](0136-who-may-change-who-decides.md) (work under way) and
-[ADR-0103](0103-a-request-that-starts-work-may-carry-a-key.md) (a request sent again).
+[ADR-0103](0103-a-request-that-starts-paid-work-is-made-once.md) (a request sent again).
 
 ## Context
 
