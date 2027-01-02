@@ -29,6 +29,7 @@ import { GatewayError, ErrorCode, refuse, withoutLibraryPlace } from "../errors/
 import { refuseRead } from "./editor.js";
 import { isEngineOnly } from "@studio/contracts/src/path-guard.mjs";
 import { missingIn } from "../workspace/filesystem-service.js";
+import { filesSent } from "../lib/multipart-files.js";
 import { FILE_BODY_LIMIT, TEXT_LIMIT } from "../lib/text-limit.js";
 import { parseRange } from "../lib/range.js";
 import { historyOf, originOf, unitOfLevel } from "../journal/edits.js";
@@ -633,23 +634,16 @@ export function registerWorkspaceFileRoutes(
     // A `dir` field may precede the files to place them in a subdirectory.
     // Every file is read before any is written, so that one refused (a
     // person's file, ADR-0073) leaves none of the others written.
-    let targetDir = "";
     const files: Array<{ rel: string; abs: string; buffer: Buffer }> = [];
-    for await (const part of (request as any).parts()) {
-      if (part.type === "field" && part.fieldname === "dir") {
-        targetDir = String(part.value);
-        continue;
-      }
-      if (part.type !== "file") continue;
-
-      const rel = path.posix.join(targetDir, path.basename(part.filename));
+    for (const { dir, name, bytes } of await filesSent(request)) {
+      const rel = path.posix.join(dir, path.basename(name));
       const abs = resolveInside(levelDir, rel);
       if (!abs) {
         return fail(reply, 403, "FORBIDDEN", `Path escapes the workspace: ${rel}`);
       }
       const why = await whyNoPath(levelDir, rel);
       if (why !== null) return refuseNoPath(reply, rel, why);
-      files.push({ rel, abs, buffer: await part.toBuffer() });
+      files.push({ rel, abs, buffer: bytes });
     }
     if (!files.length) return fail(reply, 400, "BAD_REQUEST", "No files in the request");
     // One step: every file decided before any is written, under all their

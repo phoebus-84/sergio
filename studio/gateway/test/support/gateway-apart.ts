@@ -5,6 +5,7 @@
 
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -163,6 +164,22 @@ export class GatewayApart {
     } catch {
       return "no answer";
     }
+  }
+
+  /** Post a body as it is. */
+  async send(who: Who, url: string, body: string, headers: Record<string, string>): Promise<Answer> {
+    const answer = await fetch(this.said.url + url, { method: "POST", signal: AbortSignal.timeout(GUARD_MS), headers: { authorization: `Bearer ${this.said[who]}`, ...headers }, body }).catch(() => null);
+    return answer === null ? "no answer" : { status: answer.status, body: await answer.json().catch(() => null) };
+  }
+
+  /** Post the beginning of a body, and go. */
+  async leave(who: Who, url: string, body: string, headers: Record<string, string>): Promise<void> {
+    const { hostname, port } = new URL(this.said.url);
+    const socket = connect(Number(port), hostname);
+    socket.on("error", () => { /* it is left all the same */ });
+    await new Promise<void>((resolve) => socket.write(`POST ${url} HTTP/1.1\r\nhost: ${hostname}:${port}\r\nauthorization: Bearer ${this.said[who]}\r\n${Object.entries(headers).map(([name, value]) => `${name}: ${value}\r\n`).join("")}\r\n${body}`, () => resolve()));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    socket.destroy();
   }
 
   /** Upload one file named `name` into `dir`. */

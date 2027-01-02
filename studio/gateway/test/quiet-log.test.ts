@@ -81,9 +81,9 @@ describe("the gateway's log at its lowest level", () => {
     const res = await fetch(`${base}${unit}/upload`, { method: "POST", headers: operator(), body: form });
     expect(res.status, await res.text()).toBe(201);
     await written(from, "request completed");
-    // The plugin says what it reads the request with: the line is there, its headers' names too.
-    expect(lines.slice(from).join("")).toContain("busboyOptions");
-    expect(lines.slice(from).join("")).toContain("multipart/form-data");
+    // The gateway reads the body itself, and not by the plugin, whose line at this level holds every header's name.
+    expect(lines.slice(from).join("")).toContain("/upload");
+    expect(lines.slice(from).join("")).not.toMatch(/busboyOptions|multipart\/form-data/);
     expect(saying(from)).toEqual([]);
   });
 
