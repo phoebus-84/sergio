@@ -21,13 +21,14 @@
 
 import { holdStartFolder } from "./start-folder.js";
 import { createRequire } from "node:module";
-import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { ownRuntime } from "@av/start-environment/runtime";
 import type { EffortLevel, ModelInfo, Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { codeDenials, recordDenials } from "@studio/agent/cli/code-denials.mjs";
 import type { ComponentHealth } from "../health/index.js";
+import { removeOwnFolder } from "../lib/own-folder.js";
 import { createEvent, isAgents, type EventBus, type EventSubscriber, type GatewayEvent } from "../events/bus.js";
 import type { AgentSessionManager, LiveSessionView } from "./agent-sessions.js";
 import { piSpawnEnv, type AgentGateway } from "./client.js";
@@ -454,7 +455,7 @@ class ClaudeSession {
     this.alive = false;
     this.input.close();
     this.abort.abort();
-    rmSync(this.stateDir, { recursive: true, force: true });
+    removeOwnFolder(this.stateDir, this.stderr);
     this.turns.close(atMost(this.consumed, CLOSE_WAIT_MS));
   }
 
@@ -710,7 +711,7 @@ export class ClaudeSessionManager implements AgentSessionManager {
     } finally {
       input.close();
       abort.abort();
-      rmSync(stateDir, { recursive: true, force: true });
+      removeOwnFolder(stateDir, () => { /* only its models were asked */ });
     }
   }
 

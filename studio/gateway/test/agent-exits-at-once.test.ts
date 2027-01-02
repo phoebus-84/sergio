@@ -2,16 +2,19 @@
 // is said is what the agent said last, not that a pipe was closed. The agents
 // are scripts of this test's; an error nobody hears fails the run by itself.
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { PassThrough } from "node:stream";
 import { join } from "node:path";
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway } from "../src/server.js";
 import { EventBus } from "../src/events/bus.js";
+import { AgentChooser } from "../src/rpc/agent-choice.js";
 import { ClaudeSessionManager } from "../src/rpc/claude-manager.js";
 import { CodexSessionManager } from "../src/rpc/codex-manager.js";
+import { eachLine, hearPipes } from "../src/lib/pipes.js";
 import { PiRpcClient } from "../src/rpc/client.js";
 import { PiProcessManager } from "../src/rpc/process-manager.js";
 
@@ -23,6 +26,7 @@ let dir: string;
 let library: string;
 beforeAll(() => {
   process.on("uncaughtException", hear);
+  process.on("unhandledRejection", hear);
   dir = mkdtempSync(join(tmpdir(), "exits-at-once-"));
   library = join(dir, "library");
   mkdirSync(join(library, "kitchen", "series", "basics", "episodes", "ep-one"), { recursive: true });
@@ -34,6 +38,7 @@ beforeAll(() => {
 });
 afterAll(() => {
   process.off("uncaughtException", hear);
+  process.off("unhandledRejection", hear);
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -101,4 +106,71 @@ it("a Claude Code that does not answer is given up after a minute, not before", 
   } finally {
     vi.useRealTimers();
   }
+});
+
+describe("a session whose own temporary folder cannot be removed", () => {
+  let box: string;
+  const closed = (bus: EventBus): { closed: number; said: string[] } => {
+    const seen = { closed: 0, said: [] as string[] };
+    bus.subscribe({ isAlive: () => true, close: () => {}, send: (event) => {
+      if (event.type === "session-closed") seen.closed += 1;
+      if (event.type === "pi-stderr") seen.said.push(String((event.data as { line?: unknown }).line));
+    } });
+    return seen;
+  };
+  /** A file where the folder is: nothing in it can be removed. */
+  const spoil = (): void => {
+    rmSync(box, { recursive: true, force: true });
+    writeFileSync(box, "");
+  };
+  beforeEach(() => {
+    box = mkdtempSync(join(dir, "box-"));
+    vi.stubEnv("TMPDIR", box);
+  });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it.each(["by itself", "asked to"])("Claude Code's ends all the same, %s, and it is said", async (how) => {
+    const bus = new EventBus();
+    const seen = closed(bus);
+    let end!: () => void;
+    const over = new Promise<void>((resolve) => { end = resolve; });
+    const manager = new ClaudeSessionManager({ libraryRoot: library, bus, repoRoot: "/repo", env: {}, queryFn: () => Object.assign((async function* () { await over; })() as never, { interrupt: async () => undefined, initializationResult: async () => ({}) }) });
+    await manager.session("kitchen/basics/ep-one");
+    spoil();
+    if (how === "asked to") await manager.shutdownSession("kitchen/basics/ep-one");
+    end();
+    await vi.waitFor(() => expect(seen.closed).toBe(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect([seen.said, manager.activeSessions, unheard]).toEqual([[expect.stringMatching(/could not be removed, and stays: ENOTDIR/)], 0, []]);
+  });
+
+  it("Codex's ends all the same, and it is said", async () => {
+    const bus = new EventBus();
+    const seen = closed(bus);
+    writeFileSync(join(dir, "spoiling-codex"), `#!/bin/sh\ncase "$*" in *--version*) echo codex-cli 0.179.0;; *) rm -rf "${box}"; : > "${box}"; echo "${SAID}" >&2; exit 1;; esac\n`, { mode: 0o755 });
+    const manager = new CodexSessionManager({ libraryRoot: library, bus, codexCommand: join(dir, "spoiling-codex"), repoRoot: "/repo", env: { PATH: process.env.PATH ?? "", HOME: dir } });
+    await expect(manager.session("kitchen/basics/ep-one")).rejects.toThrow(SAID);
+    expect(seen.said).toContainEqual(expect.stringMatching(/could not be removed, and stays: ENOTDIR/));
+    expect([manager.activeSessions, unheard]).toEqual([0, []]);
+  });
+});
+
+it("what reads the lines of a child's pipe hears that it broke", async () => {
+  const pipe = new PassThrough();
+  const lines: string[] = [];
+  hearPipes({ stdin: null, stdout: pipe, stderr: null });
+  eachLine(pipe, (line) => { lines.push(line); });
+  pipe.write("one\n");
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  pipe.destroy(new Error("broken"));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  expect([lines, unheard]).toEqual([["one"], []]);
+});
+
+it("a choice of binary that fails is told to whoever waits for it, and read by who does not as none", async () => {
+  const chooser = new AgentChooser(async () => { throw new Error("no memory"); });
+  expect(chooser.last).toBeNull();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  expect(unheard).toEqual([]);
+  await expect(chooser.choose()).rejects.toThrow("no memory");
 });
