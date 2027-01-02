@@ -147,10 +147,12 @@ describe("a session whose own temporary folder cannot be removed", () => {
   it("Codex's ends all the same, and it is said", async () => {
     const bus = new EventBus();
     const seen = closed(bus);
-    writeFileSync(join(dir, "spoiling-codex"), `#!/bin/sh\ncase "$*" in *--version*) echo codex-cli 0.179.0;; *) rm -rf "${box}"; : > "${box}"; echo "${SAID}" >&2; exit 1;; esac\n`, { mode: 0o755 });
+    // Of a session's alone: one is started before it to be asked whether it is logged in, and has no folder.
+    writeFileSync(join(dir, "spoiling-codex"), `#!/bin/sh\ncase "$*" in *--version*) echo codex-cli 0.179.0;; *) if [ -n "$AVG_CLAUDE_STATE_DIR" ]; then rm -rf "${box}"; : > "${box}"; fi; echo "${SAID}" >&2; exit 1;; esac\n`, { mode: 0o755 });
     const manager = new CodexSessionManager({ libraryRoot: library, bus, codexCommand: join(dir, "spoiling-codex"), repoRoot: "/repo", env: { PATH: process.env.PATH ?? "", HOME: dir } });
     await expect(manager.session("kitchen/basics/ep-one")).rejects.toThrow(SAID);
-    expect(seen.said).toContainEqual(expect.stringMatching(/could not be removed, and stays: ENOTDIR/));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(seen.said.filter((line) => line.includes("could not be removed"))).toEqual([expect.stringMatching(/, and stays: ENOTDIR/)]);
     expect([manager.activeSessions, unheard]).toEqual([0, []]);
   });
 });
