@@ -18,7 +18,6 @@ export declare function readHeldText(kind: HeldKind, file: string): Promise<stri
 /** A file that is there and cannot be read: `message` names it, says why, and what a person does. */
 export declare class HeldUnread extends Error {
   constructor(shown: string, cause: unknown);
-  readonly code: "HELD_UNREAD";
   /** What the file is called in `message`. */
   readonly shown: string;
 }

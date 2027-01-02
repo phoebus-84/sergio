@@ -62,7 +62,7 @@ import { runActor, runStep } from "./run-context.js";
 import { jsonText, putInUnit, withStaging, type Output } from "./unit-writes.js";
 import { modelFor, ranOn, type ModelBinding } from "./model-choice.js";
 import type { ToolRoles } from "./tool-roles.js";
-import { HeldUnread, askHeldTextSync, readHeldSync } from "@studio/contracts/src/held-files.mjs";
+import { HeldUnread, askHeldTextSync, needHeldSync } from "@studio/contracts/src/held-files.mjs";
 
 export { LIBRARY_WORKFLOWS_RELATIVE, PROJECT_WORKFLOWS_RELATIVE, comfyUiWorkflows, workflowDefaults, workflowFolders, type WorkflowReading };
 export const COMFYUI_WORKFLOW_PROVIDER = "comfyui";
@@ -217,15 +217,6 @@ export interface GeneratedMusic {
 
 const sha256 = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
 
-/** Whether the file is there, and is what its receipt says; one that cannot be read is not. */
-const isAsMade = (file: string, hash?: string): boolean => {
-  try {
-    return sha256(readHeldSync("media", file)) === hash;
-  } catch {
-    return false;
-  }
-};
-
 /** The music a workspace generated with ComfyUI: every receipt of a music workflow under music/ or assets/. */
 /** `unread` is given a line for each receipt that is there and cannot be read. */
 export function listGeneratedMusic(dir: string, unread: string[] = []): GeneratedMusic[] {
@@ -251,7 +242,7 @@ export function listGeneratedMusic(dir: string, unread: string[] = []): Generate
       found.push({
         path: receipt.output.path, receiptPath: rel, workflow: receipt.workflow.name ?? "?",
         seed: seeds.length === 1 ? seeds[0]! : null, durationSeconds: receipt.output.durationSeconds ?? null,
-        missing: !isAsMade(file, receipt.output.sha256), createdAt: receipt.createdAt ?? "",
+        missing: !existsSync(file) || sha256(needHeldSync("media", file, receipt.output.path)) !== receipt.output.sha256, createdAt: receipt.createdAt ?? "",
       });
     }
   };

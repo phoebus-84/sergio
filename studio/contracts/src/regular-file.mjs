@@ -176,4 +176,5 @@ export const whyNotRead = (error) =>
     : error?.code === "FILE_TOO_LARGE" ? error.message
       // Said of what is there: its name leads to nothing.
       : error?.code === "ENOENT" ? "it is a link to nothing"
+      : error?.code === "ENOTDIR" ? "it is in no folder: a part of its path is a file"
       : error?.code ?? "the machine could not read it");

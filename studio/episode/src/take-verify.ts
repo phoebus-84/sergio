@@ -15,7 +15,7 @@
 
 import { shownAddress } from "@av/start-environment";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { folderNow } from "@studio/contracts/src/folder-now.mjs";
@@ -407,11 +407,13 @@ export async function verifyTake(workspaceDir: string, takeId: string, options: 
   /** A file the take names, inside the workspace once links are followed; null when it is not there. */
   const inside = (path: string): string | null => {
     const full = resolve(dir, path);
-    if (!existsSync(full)) {
-      if (lstatSync(full, { throwIfNoEntry: false })) throw new VerifyError("no-such-take", new HeldUnread(path, { code: "ENOENT" }).message);
-      return null;
+    let real: string;
+    try {
+      real = realpathSync(full);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT" && !lstatSync(full, { throwIfNoEntry: false })) return null;
+      throw new VerifyError("no-such-take", new HeldUnread(path, error).message);
     }
-    const real = realpathSync(full);
     const root = realpathSync(dir);
     return real.startsWith(root + sep) ? real : null;
   };

@@ -61,14 +61,13 @@ export class HeldUnread extends Error {
   constructor(shown, cause) {
     super(cause === null ? `${shown} is not there` : `${shown} cannot be read: ${whyNotRead(cause)}. A person puts the file right, or takes it away, and the same can be asked again`, { cause });
     this.name = "HeldUnread";
-    this.code = "HELD_UNREAD";
     this.shown = shown;
   }
 }
 
-/** Null where nothing is at `file`; where something is, `error` as it is said. A link to nothing is something. */
+/** Null where nothing is at `file`; where something is, `error` as it is said. A link to nothing is something, and so is a file where a folder of its path would be. */
 function unreadAt(file, shown, error) {
-  if (error?.code === "ENOTDIR" || (error?.code === "ENOENT" && !lstatSync(file, { throwIfNoEntry: false }))) return null;
+  if (error?.code === "ENOENT" && !lstatSync(file, { throwIfNoEntry: false })) return null;
   throw new HeldUnread(shown, error);
 }
 /** What the file of `kind` at `file` holds, for whoever says what it could not read: null where there is none, and HeldUnread, which calls it `shown`, where there is one that cannot be read. */

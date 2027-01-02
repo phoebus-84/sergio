@@ -23,7 +23,7 @@ import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { AtlasClient, FAKE_API_ROOT, FakeAtlas, NoopSleeper, estimate, type FakeAtlasOptions } from "@av/worldlabs-atlas";
 import { readBudget, releaseSpend, reserveSpend, toMicros } from "@studio/contracts/src/budget.mjs";
 import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
@@ -530,20 +530,22 @@ describe("a person, at the sets of a place that several episodes share", () => {
 
 describe("the money of a shared set", () => {
   /** What an episode has said of its budget, what the operator has of the prices, and what a step then does. */
-  const TABLE: [string, { limit?: number | "unreadable"; credits?: Params; settings?: string }, "paid" | "unpriced" | RegExp][] = [
+  const TABLE: [string, { limit?: number | "unreadable"; credits?: Params; settings?: string | null }, "paid" | "unpriced" | RegExp][] = [
     ["no budget, a known price", {}, "paid"],
     ["no budget, no price known", { credits: {} }, "unpriced"],
     ["a budget with room", { limit: 1 }, "paid"],
     ["a budget without room", { limit: 0.01 }, /would take the episode past its/],
     ["a budget, and no price known", { limit: 1, credits: {} }, /No price is known for .*Atlas publishes no price for images2PosedRGBD/s],
     ["a budget that cannot be read", { limit: "unreadable" }, /settings\.yaml/],
+    ["prices in a folder that is a file", { settings: null }, /worldlabs-atlas\.json cannot be read: .*nothing was submitted or reserved/s],
     ["prices that cannot be read", { settings: "{ not json" }, /nothing was submitted or reserved/],
   ];
   it.each(TABLE)("%s", async (_name, { limit, credits, settings }, then) => {
     if (limit === "unreadable") writeFileSync(join(episodeDir(ONE), "settings.yaml"), "budget: [");
     else if (limit !== undefined) budget(ONE, limit);
     if (credits) account({ plan: "paid", credits });
-    if (settings !== undefined) writeFileSync(join(root, ATLAS_SETTINGS_RELATIVE), settings);
+    if (settings === null) { rmSync(dirname(join(root, ATLAS_SETTINGS_RELATIVE)), { recursive: true, force: true }); writeFileSync(dirname(join(root, ATLAS_SETTINGS_RELATIVE)), ""); }
+    else if (settings !== undefined) writeFileSync(join(root, ATLAS_SETTINGS_RELATIVE), settings);
     if (then instanceof RegExp) {
       expect((await failed(pose())).message).toMatch(then);
       expect([fake.requests.length, spent(ONE), existsSync(note()), existsSync(join(channelDir(), "locations/kitchen/sets"))]).toEqual([0, [], false, false]);

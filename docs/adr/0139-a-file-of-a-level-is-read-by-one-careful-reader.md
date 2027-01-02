@@ -67,7 +67,7 @@ no journal yet.
 8. **A test holds the modules to the reader** (`level-files-readers.test.mjs`), by their source: each call that opens a file to read it, in every workspace whose code the gateway runs, goes
    through it or is in a list with its reason.
 9. **The agent's tools read by it too**, in whatever process they run: a person runs them in the gateway's own (ADR-0085). A file that is there and cannot be read stops the tool, which names it, says why, and says what a person does;
-   it is not taken for one that is not there, and nothing is written over it. What only lists goes past it, and says so where it lists. A path that a call names is held to its unit first, as before. A hash of a long file is made a piece at a time, and waited for, where the tool can wait.
+   it is not taken for one that is not there, and nothing is written over it. So is one whose folder is a file, or whose path goes through one. What only lists goes past it, and says so where it lists. A path that a call names is held to its unit first, as before. A hash of a long file is made a piece at a time, and waited for, where the tool can wait.
 
 ## A series' episode
 

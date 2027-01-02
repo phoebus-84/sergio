@@ -54,7 +54,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -81,7 +81,7 @@ import { chooseExecutor, type ExecutorSource } from "./executors.js";
 import { jobReferences } from "./job-references.js";
 import { machineDeps, studioMachines } from "./machines.js";
 import { estimateLine, estimateRented, readLibraryLeases, rentedApproval, runRented, stopCommand, type RentedEstimate, type RentedOutcome, type RentedUnit } from "./rented.js";
-import { askHeldTextSync, readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
+import { askHeldSync, askHeldTextSync, readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 import { copyRegularFile, whyNotRead } from "@studio/contracts/src/regular-file.mjs";
 
 export const RUN_JOB_TOOL = "pva_run_job";
@@ -175,7 +175,7 @@ export function findJob(libraryRoot: string, name: string, channel?: string): Fo
   if (wanted.includes("/") || wanted.includes("\\") || SUFFIXES.some((s) => wanted.endsWith(s))) {
     const file = resolve(libraryRoot, wanted);
     if (!inside(libraryRoot, file)) throw new Error(`${wanted} is outside the library`);
-    if (!lstatSync(file, { throwIfNoEntry: false })) throw new Error(`there is no job declaration at ${wanted}`);
+    if (askHeldSync("record", file, wanted) === null) throw new Error(`there is no job declaration at ${wanted}`);
     const boundary = defaultKitBoundary(dirname(file));
     return { job: readJobFile(file), file, dir: dirname(file), from: "path", boundary: inside(libraryRoot, boundary) ? boundary : resolve(libraryRoot) };
   }

@@ -1,12 +1,13 @@
 // What a tool reads of a unit and of the levels above it is read by the one careful
 // reader (ADR-0139): a pipe, a folder, a link to nothing or a file longer than its
 // kind may be, in the place of one, is said by its name and not waited for, and is
-// never taken for a file that is not there. For an episode, and for a film's shot.
+// never taken for a file that is not there; nor is one whose path goes through a file.
+// For an episode, and for a film's shot.
 
 import { afterEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, rmdirSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { mostOf, type HeldKind } from "@studio/contracts/src/held-files.mjs";
@@ -22,10 +23,12 @@ import { buildFaceTimeline } from "../src/face-tools.js";
 import { JOB_RUNS_RELATIVE, findJob, jobRunStatus } from "../src/job-tools.js";
 import { loadSoundCueSheet } from "../src/multitrack-compose.js";
 import { readReleasedForm } from "../src/release-tools.js";
-import { readRecords } from "../src/rented-records.js";
+import { rentedApproval } from "../src/rented-approval.js";
+import { APPROVALS_RELATIVE, readRecords } from "../src/rented-records.js";
 import { glbClipSeconds } from "../src/shot-frames.js";
 import { discoverSkills } from "../src/skills.js";
 import { loadVectorAnimationSpec } from "../src/vector-animation.js";
+import { createEpisodeWorkspace, createSeriesWorkspace } from "../src/workspace-authoring.js";
 
 const UNITS = {
   "an episode": { ref: { channel: "lessons", series: "physics", episode: "one" }, at: "lessons/series/physics/episodes/one", above: "lessons/series/physics" },
@@ -40,6 +43,13 @@ const BAD: Record<string, (at: string, kind: HeldKind) => void> = {
   "a link to nothing": (at) => symlinkSync(`${at}-gone`, at),
   "too long": (at, kind) => { writeFileSync(at, ""); truncateSync(at, mostOf(kind) + 1); },
   ...(process.platform === "win32" ? {} : { "a pipe": (at: string) => execFileSync("mkfifo", [at]) }),
+};
+/** A part of the path to it is a file: its folder, or what its name leads through where the folder holds something else. */
+const THROUGH = "under a file";
+BAD[THROUGH] = (at) => {
+  if (readdirSync(dirname(at)).length > 0) { writeFileSync(`${at}-file`, ""); symlinkSync(`${at}-file/under`, at); return; }
+  rmdirSync(dirname(at));
+  writeFileSync(dirname(at), "");
 };
 const sha = (text: string) => `sha256:${createHash("sha256").update(text).digest("hex")}`;
 
@@ -115,12 +125,14 @@ describe.each(Object.keys(UNITS) as (keyof typeof UNITS)[])("%s", (what) => {
     // A folder of that name is a folder, and looked into.
     expect(unread).toEqual(bad === "a folder" ? [] : [expect.stringMatching(/^music\/bad\.comfyui\.json cannot be read: it is /)]);
 
+    l.put(`${l.at}/source/pins/README.md`, "pins\n");
     make(`${l.at}/source/pins/bad.json`);
     expect(await libraryInstructions(l.root, l.ref.channel, l.ref.series, l.ref.episode)).toEqual([]);
 
     make(`${l.ref.channel}/skills/draw/SKILL.md`);
     expect((await discoverSkills({ libraryRoot: l.root, builtInPath: join(l.root, "none") })).skills.map(({ id }) => id)).toEqual(bad === "too long" ? ["draw"] : []);
 
+    l.put(".render/asked/README.md", "asked\n");
     make(".render/asked/one.json");
     expect(readRecords(l.root, ".render/asked", () => true)).toEqual({ found: [], problems: [expect.stringMatching(/asked\/one\.json cannot be read: /)] });
     if (bad !== "too long") { make(`${l.at}/clip.glb`); expect(glbClipSeconds(join(l.dir, "clip.glb"))).toBeNull(); }
@@ -134,6 +146,33 @@ describe.each(Object.keys(BAD))("what is %s", (bad) => {
     const l = library("an episode");
     at(l, ".render/worldlabs-atlas.json", "settings");
     expect(readAtlasSettings(l.root).unusable).toMatch(/worldlabs-atlas\.json cannot be read: it is .*A person puts the file right/);
+  });
+
+  it("in the place of what was asked of a person about a machine approves nothing", () => {
+    const l = library("an episode"), sent = { machine: "gpu", job: "draw", units: 1, startSeconds: 1, overheadSeconds: 0, workSeconds: 1, seconds: 2, pricePerHour: 1, usd: 0.01, basis: "assumed", terms: "t" } as const;
+    expect(rentedApproval(l.root, [sent], 1)).toBeNull();
+    at(l, join(APPROVALS_RELATIVE, "gpu.json"), "record");
+    expect(() => rentedApproval(l.root, [sent], 1)).toThrow(/approvals\/gpu\.json cannot be read: it is /);
+  });
+
+  // Music has no length past which it is not read.
+  if (bad !== "too long") it("in the place of music stops the list that would name it", () => {
+    const l = library("an episode");
+    l.put(`${l.at}/music/good.comfyui.json`, JSON.stringify({ workflow: { name: "w", kind: "music" }, output: { path: "sound/good.flac", sha256: "0" } }));
+    mkdirSync(join(l.dir, "sound"));
+    at(l, `${l.at}/sound/good.flac`, "media");
+    // What leads to nothing is missing, and the list says so.
+    if (bad === "a link to nothing" || bad === THROUGH) expect(listGeneratedMusic(l.dir)[0]!.missing).toBe(true);
+    else expect(() => listGeneratedMusic(l.dir)).toThrow(/sound\/good\.flac cannot be read: it is /);
+  });
+
+  it("in the place of a channel's or a series' own file stops what would be made under it", async () => {
+    const l = library("an episode");
+    l.put("lessons/series/physics/series.json", "{}");
+    at(l, "lessons/series/physics/series.json", "record");
+    await expect(createEpisodeWorkspace({ channel: "lessons", series: "physics", slug: "two", title: "Two", description: "Another" } as never, l.root)).rejects.toThrow(/physics\/series\.json cannot be read: it is /);
+    at(l, "lessons/channel.json", "record");
+    await expect(createSeriesWorkspace({ channel: "lessons", slug: "two", title: "Two", description: "Another" } as never, l.root)).rejects.toThrow(/lessons\/channel\.json cannot be read: it is /);
   });
 
   it("in the place of a run's record is said", () => {
@@ -151,11 +190,11 @@ describe.each(Object.keys(BAD))("what is %s", (bad) => {
   });
 
   it("in the place of an episode's spec, its render, or its series' template is refused by its path", () => {
-    const l = library("an episode"), ref = l.ref, spec = `${l.at}/episode-spec.json`;
+    const l = library("an episode"), ref = l.ref, spec = `${l.at}/episode-spec.json`, nowhere = bad === "a link to nothing" || bad === THROUGH;
     const problem = (result: unknown) => (result as { problems: { code: string; path: string; message: string }[] }).problems[0];
     at(l, spec, "spec");
     const said = (path: string) => ({ code: "unreadable", path, message: expect.stringMatching(/cannot be read: it is /) });
-    expect(problem(upgradeEpisodeSpec(l.dir, { episodeRef: ref, version: "1.1.0" }))).toEqual(bad === "a link to nothing" ? expect.objectContaining({ code: "missing-spec" }) : said("episode-spec.json"));
+    expect(problem(upgradeEpisodeSpec(l.dir, { episodeRef: ref, version: "1.1.0" }))).toEqual(nowhere ? expect.objectContaining({ code: "missing-spec" }) : said("episode-spec.json"));
     rmSync(join(l.root, spec), { recursive: true, force: true });
     l.put(spec, "{}");
     at(l, `${l.at}/output/current.json`, "record");
@@ -164,7 +203,7 @@ describe.each(Object.keys(BAD))("what is %s", (bad) => {
     rmSync(join(l.root, spec));
     for (const name of ["series-template.json", "episode-spec.schema.json", "episode-spec.template.json"]) l.put(`lessons/series/physics/templates/t/1.0.0/${name}`, "{}");
     at(l, "lessons/series/physics/templates/t/1.0.0/FORMAT.md", "template");
-    const code = bad === "too long" ? "unreadable" : bad === "a link to nothing" ? "missing-template" : "path-escape";
+    const code = bad === "too long" ? "unreadable" : nowhere ? "missing-template" : "path-escape";
     expect(problem(initEpisodeSpec(l.dir, { episodeRef: ref, template: { id: "t", version: "1.0.0" } }))).toMatchObject({ code, path: expect.stringMatching(/templates\/t\/1\.0\.0\/FORMAT\.md$/) });
   });
 });
