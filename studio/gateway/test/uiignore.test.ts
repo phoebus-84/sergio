@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mostOf } from "@studio/contracts/src/held-files.mjs";
 import { MOST_STEPS, type Cost } from "../src/workspace/ignore-rules.js";
-import { DEFAULT_UIIGNORE, UiIgnore } from "../src/workspace/uiignore.js";
+import { DEFAULT_UIIGNORE, MOST_LAYERS, UiIgnore } from "../src/workspace/uiignore.js";
 
 let ch: string;
 
@@ -87,9 +87,40 @@ describe("UiIgnore", () => {
     await fs.writeFile(join(ch, ".uiignore"), "b.md\na.md\n");
     const rules = await UiIgnore.forDirectory(ch, ch);
     expect([await rules.isIgnored(join(ch, "b.md"), false), await rules.isIgnored(join(ch, "x.tmp"), false)]).toEqual([true, true]);
+    // One count for a listing, whatever folder of it has a file of its own.
+    await fs.writeFile(join(ch, "series", ".uiignore"), "c.md\n");
+    const before = await rules.enter(join(ch, "series"));
     (rules as unknown as { pace: { cost: Cost } }).pace.cost.steps = MOST_STEPS;
+    expect(await before.isIgnored(join(ch, "series", "c.md"), false)).toBe(false);
     const below = await rules.enter(join(ch, "series"));
     expect([await rules.isIgnored(join(ch, "b.md"), false), await below.isIgnored(join(ch, "series", "b.md"), false), await below.isIgnored(join(ch, "series", "x.tmp"), false)]).toEqual([false, false, true]);
+  });
+
+  it("applies the files of so many folders on the way and no more, and counts none that says nothing", async () => {
+    let dir = ch;
+    const at: string[] = [];
+    for (let i = 0; i <= MOST_LAYERS + 1; i += 1) {
+      // Every other one says nothing.
+      await fs.writeFile(join(dir, ".uiignore"), `${i}.md\n`);
+      dir = join(dir, "d");
+      await fs.mkdir(dir);
+      await fs.writeFile(join(dir, ".uiignore"), "# nothing\n");
+      at.push(dir = join(dir, "d"));
+      await fs.mkdir(dir);
+    }
+    const rules = await UiIgnore.forDirectory(ch, dir);
+    const said = await Promise.all(at.map((_dir, i) => rules.isIgnored(join(dir, `${i}.md`), false)));
+    expect(said).toEqual(at.map((_dir, i) => i < MOST_LAYERS));
+  });
+
+  it("counts what it costs to ask each file of each folder on the way", async () => {
+    const one = async (files: number): Promise<number> => {
+      const rules = await UiIgnore.forDirectory(ch, join(ch, "series", "s1", "episodes", "e1"));
+      for (let i = 0; i < files; i += 1) await rules.isIgnored(join(ch, "series", "s1", "episodes", "e1", `${i}.md`), false);
+      return (rules as unknown as { pace: { cost: Cost } }).pace.cost.steps;
+    };
+    for (const dir of [[], ["series"], ["series", "s1"]]) await fs.writeFile(join(ch, ...dir, ".uiignore"), "q");
+    expect(await one(100)).toBeGreaterThan(100 * 3 * ch.length);
   });
 
   it("lets whoever else asks be answered while its lines are gone through", async () => {

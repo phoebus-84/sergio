@@ -362,11 +362,28 @@ As in `.gitignore`, a comment takes a line of its own.
 A `.uiignore` is read up to 32 KiB, and a line of one up to 1 KiB: a file that is
 longer, or is no regular file, is not applied, and a line that is longer is passed
 over alone. Those of a folder and of the folders above it are applied up to 64 KiB
-together, the channel's first. Where holding the files against the lines would be
-some seconds of work, the lines are not applied to what is left of the listing, and
-it shows that. The studio's defaults always are.
+together and up to 32 files, the channel's first. Holding names against lines is
+counted, a letter of a name against a sign of a line being one step: past 400 million
+of them in one listing no line is applied to what is left of it, and it shows that.
+The studio's defaults always are. A `!` line that is not applied brings nothing back.
+
+The lines mean what they mean to git, but for these:
+
+- letters are the same in either case, those outside ASCII too;
+- blanks at the end of a line are taken off, a tab as a space is;
+- a bracket has no negation and no classes: `[!a]` and `[^a]` are any of the signs
+  in them, and `[[:alpha:]]` is no letter of the alphabet;
+- a line whose bracket holds a slash, `[a/b]`, matches nothing.
+
+Where an older Sergio read a line otherwise, it is now as git has it: `drafts/`
+with spaces after it is applied, `\*` is a star and `a\b` is `ab`, `[\]]` is a
+closing bracket, `**/**` and `/**` are everything, and a bracket that is never
+closed, as in `[a/`, makes its line one that is passed over.
 
 A folder that is left out is not opened, so nothing inside it can be brought
 back, as with git. A `.uiignore` is a text file like any other: open it in the
 studio, edit it, save, and the tree follows. Only the listing reads these
-rules; the agent, the runtime and the file routes still reach every file.
+rules; the agent, the runtime and the file routes still reach every file. What a
+listing leaves out is left out wherever the application offers a unit's files, and
+not in the browser alone: the takes of a shot, the sources offered to a cut, the
+command palette.

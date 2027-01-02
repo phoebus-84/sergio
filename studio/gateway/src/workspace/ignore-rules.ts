@@ -33,7 +33,7 @@ interface Rule {
 /**
  * What the lines of somebody's files cost together in one listing, counted as
  * they are asked: a letter of a name held against a sign is a step. Past
- * MOST_STEPS, some seconds of work, no more of them are applied. Ten thousand
+ * MOST_STEPS no more of them are applied. Ten thousand
  * files held against a hundred lines with a star in each are some thirty million.
  */
 export interface Cost { steps: number }
@@ -169,6 +169,10 @@ export class IgnoreRules {
 
   constructor(lines: readonly string[]) {
     this.rules = lines.map(ruleOf).filter((rule) => rule !== null);
+  }
+
+  get isEmpty(): boolean {
+    return this.rules.length === 0;
   }
 
   /**

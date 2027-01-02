@@ -86,6 +86,12 @@ describe("the lines of a .uiignore", () => {
     }
   });
 
+  it("count each sign of a bracket", async () => {
+    const cost: Cost = { steps: 0 };
+    await ask([`*[${"bcdefgh".repeat(20)}]x`], "a".repeat(100), false, cost);
+    expect(cost.steps).toBeGreaterThan(100 * 140);
+  });
+
   it("are applied no more once they have cost what they may", async () => {
     expect([await ask(["b", "a"], "b", false, { steps: MOST_STEPS - 1 }), await ask(["b", "a"], "b", false, { steps: MOST_STEPS })]).toEqual(["left out", null]);
   });

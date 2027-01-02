@@ -32,7 +32,7 @@ no journal yet.
    | Kind | The most it is read for | Measured, or why |
    | --- | --- | --- |
    | settings | 1 MiB | as it was |
-   | what a listing leaves out (`.uiignore`) | 32 KiB | each file listed is held against each line, so a line is no longer than 1 KiB, and those of the folders above count together up to 64 KiB |
+   | what a listing leaves out (`.uiignore`) | 32 KiB | each file listed is held against each line, so a line is no longer than 1 KiB, and those of the folders above count together up to 64 KiB and 32 files. One listing holds names against lines for 400 million steps at the most, a letter against a sign being one |
    | a pipeline | 1 MiB | the engine's longest is 6 KB; one number for the loader, and for what says who decides |
    | a level's manifest, a look and its brief | 4 MiB | some hundreds of times what the engine writes |
    | a character, a cast, a place | 256 KiB | as it was |

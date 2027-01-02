@@ -19,7 +19,7 @@
 // or a file route: a path still opens when asked for by name.
 //
 // A .uiignore is read up to MOST_FILE and a line of one up to MOST_RULE
-// (ignore-rules.ts), and those in force together up to MOST_IN_FORCE: one that is
+// (ignore-rules.ts), and those in force together up to MOST_IN_FORCE and MOST_LAYERS: one that is
 // longer, or is no regular file, is not applied, and the rest is. Nor is any but
 // the defaults once they cost a listing more than MOST_STEPS. Whoever else
 // asks the gateway something is answered while the rules are gone through.
@@ -32,6 +32,8 @@ import { IgnoreRules, type Cost } from "./ignore-rules.js";
 export const UIIGNORE_FILE = ".uiignore";
 /** How long the files in force in a folder may be together, in bytes: those of the folders above it come first. */
 const MOST_IN_FORCE = 2 * mostOf("ignore");
+/** How many of them may be: each is asked of each file below it. */
+export const MOST_LAYERS = 32;
 /** How many steps are made before the clock is looked at, and how long they may go on with nobody else answered. */
 const STEPS = 50_000, HELD_MS = 10;
 
@@ -66,16 +68,17 @@ interface Layer {
 
 /** Forward-slashed path of `abs` relative to `base`, or null when outside it. */
 function relativeTo(base: string, abs: string): string | null {
-  const rel = path.relative(base, abs);
-  if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel)) return null;
-  return rel.split(path.sep).join("/");
+  if (!abs.startsWith(base + path.sep)) return null;
+  const rel = abs.slice(base.length + path.sep.length);
+  return path.sep === "/" ? rel : rel.split(path.sep).join("/");
 }
 
 /** The rules of the .uiignore in `dir`, with its length; null when none is there that is read. */
 async function readLayer(dir: string): Promise<(Layer & { bytes: number }) | null> {
   try {
     const text = await readHeldText("ignore", path.join(dir, UIIGNORE_FILE));
-    return { base: dir, rules: new IgnoreRules(text.replace(/^\uFEFF/, "").split(/\r?\n/)), bytes: Buffer.byteLength(text) };
+    const rules = new IgnoreRules(text.replace(/^\uFEFF/, "").split(/\r?\n/));
+    return rules.isEmpty ? null : { base: dir, rules, bytes: Buffer.byteLength(text) };
   } catch {
     return null;
   }
@@ -128,7 +131,7 @@ export class UiIgnore {
   async enter(dir: string, ignoredHere = false): Promise<UiIgnore> {
     const layer = await readLayer(dir);
     const inherited = this.inherited || ignoredHere;
-    return layer && this.bytes + layer.bytes <= MOST_IN_FORCE
+    return layer && this.bytes + layer.bytes <= MOST_IN_FORCE && this.layers.length <= MOST_LAYERS
       ? new UiIgnore([...this.layers, layer], inherited, this.bytes + layer.bytes, this.pace)
       : new UiIgnore(this.layers, inherited, this.bytes, this.pace);
   }
@@ -138,6 +141,8 @@ export class UiIgnore {
     if (this.inherited) return true;
     let ignored = false;
     for (const layer of this.layers) {
+      // To ask one costs the length of the path, whatever it says of it.
+      if (layer !== this.layers[0]) this.pace.cost.steps += abs.length;
       const rel = relativeTo(layer.base, abs);
       if (rel === null) continue;
       const verdict = layer === this.layers[0]
