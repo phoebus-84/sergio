@@ -372,8 +372,13 @@ const refusals = {
 /** Whether a path is that of settings in a project, in a level's folder or in any other. */
 const isOfSettings = (root: string, place: string): boolean => guardedName(path.basename(place)) === SETTINGS && (partsOf(root, place) ?? []).length > 1;
 
-const textOf = (change: FileChange): string | null =>
-  (change.after === null ? null : typeof change.after === "function" ? change.after() : textHeld(change.after));
+/** What a change would have a file hold: null for gone. Bytes are made a text by whoever reads what they say, and by nobody else. */
+const heldBy = (change: FileChange): Buffer | string | null => (typeof change.after === "function" ? change.after() : change.after);
+/** The same, as the text that settings are read by. */
+const textOf = (change: FileChange): string | null => {
+  const held = heldBy(change);
+  return held === null ? null : textHeld(held);
+};
 
 /** Refused by the names of the changes' own paths. */
 function refusedByName(root: string, change: FileChange, named: string): string | null {
@@ -450,7 +455,7 @@ export async function refusedToAgent(
   const decides = whoDecidesRefused(await (looks.library ??= guardedNames(root)), root, changes);
   if (decides) return decides;
   for (const change of changes) {
-    const kept = carried(await (looks.library ??= guardedNames(root)), [entryAt(change.absolute), realPathOfSync(path.resolve(change.absolute))], namedIn(root, change), { brings: !change.folder && change.after !== null && saysSpend(textOf(change)!) });
+    const kept = carried(await (looks.library ??= guardedNames(root)), [entryAt(change.absolute), realPathOfSync(path.resolve(change.absolute))], namedIn(root, change), { brings: () => !change.folder && change.after !== null && saysSpend(heldBy(change)!) });
     if (kept) return kept;
   }
   return null;
@@ -621,7 +626,7 @@ const hasSpent = (dir: string): Promise<boolean> =>
   readBudget(dir).then(({ committedMicros, otherCurrencies, counts }) => committedMicros > 0 || otherCurrencies !== undefined || counts.unpriced > 0, () => true);
 
 /** What was spent before the ledger, taken in before a change of the file it is in, or a move (`moved`) of its unit; refused where it cannot be read. */
-function carried(names: GuardedLibrary, places: readonly string[], named: string, { brings, moved }: { brings: boolean; moved?: string }): OperatorRefusal | null {
+function carried(names: GuardedLibrary, places: readonly string[], named: string, { brings, moved }: { brings: boolean | (() => boolean); moved?: string }): OperatorRefusal | null {
   try {
     for (const place of places) carryTouched(names, place, { brings });
     if (moved !== undefined) carryMoved(names, moved);
@@ -640,7 +645,7 @@ function whoDecidesRefused(look: GuardedLibrary, root: string, changes: readonly
     // A folder says nothing, but by a declaration's name or a manifest's, where none can then be read.
     if (change.folder) return isReadForIt(real) ? [{ real, content: undefined }] : [];
     // A kept text is read only for a file that is judged by it.
-    return [{ real, content: typeof change.after === "function" && !isReadAt(look, real) ? undefined : textOf(change) }];
+    return [{ real, content: typeof change.after === "function" && !isReadAt(look, real) ? undefined : heldBy(change) }];
   });
   const named = namedIn(root, changes.find((change) => isReadForIt(realPathOfSync(path.resolve(change.absolute)))) ?? first);
   const message = whoDecidesChange(look, named, { writes });
@@ -702,9 +707,10 @@ async function changesOfTree(root: string, from: string, to: string | null): Pro
     const moved = path.resolve(file) !== path.resolve(from) ? { moved: true as const } : {};
     changes.push({ absolute: file, after: null, ...(link ? { entry: true as const } : {}), ...moved });
     if (to !== null) {
-      // A move is judged by regular files alone.
-      const text = await bytesOf(file);
-      changes.push({ absolute: path.join(to, path.relative(from, file)), after: text, ...moved });
+      const put = path.join(to, path.relative(from, file));
+      // What it holds is asked only where settings are read, and of a regular file alone: elsewhere its place says all.
+      const isRead = placesOf(library, root, { absolute: put, after: null }).some((place) => isOfSettings(library, place));
+      changes.push({ absolute: put, after: isRead ? await bytesOf(file) : "", ...moved });
     }
   };
   /** Whether `file` is at a unit's record place, and that unit's folder is `from` or inside it. */

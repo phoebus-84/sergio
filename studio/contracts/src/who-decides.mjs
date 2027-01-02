@@ -276,7 +276,7 @@ export function whoDecidesChange(look, named, { writes = [], op }) {
   if (!shared.judge && ![...look.levels.values()].some(({ kind }) => UNITS.has(kind))) return null;
   if (!shared.judge) return `${named} was not changed: whether it has a person asked less could not be told, as the engine was given nothing here to tell it by (a fault of the engine's, to be reported). ${ask}`;
   const less = shared.judge(look.root, (file) => look.disk.key(file), {
-    writes: writes.map(({ real, content }) => ({ real, content: content === null || content === undefined ? content : textHeld(content) })), op,
+    writes: writes.map(({ real, content }) => ({ real, content })), op,
   });
   if (less === null) return null;
   const { unit, why, aside: kept, held } = less;

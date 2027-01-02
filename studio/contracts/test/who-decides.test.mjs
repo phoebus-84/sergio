@@ -48,10 +48,10 @@ test("a declaration, a manifest, a folder and a link are judged; any other file 
   assert.deepEqual([isReadForIt(join(root, "tide/pipelines/a.mp4")), isReadForIt(join(root, "tide/pipelines/a.yaml"))], [false, true]);
 });
 
-test("a file of any name is judged where a declaration is kept through a link, and its text is told as it is read", async () => {
+test("a file of any name is judged where a declaration is kept through a link, and is told by its bytes, which whoever reads it makes a text", async () => {
   const { root, look } = await film((at) => symlinkSync("notes.md", join(at, "tide", "pipeline.yaml")));
   const [change] = asked(look, { writes: [{ real: join(root, "tide", "notes.md"), content: Buffer.from("shots: a\n") }] });
-  assert.deepEqual(change.writes, [{ real: join(root, "tide", "notes.md"), content: "shots: a\n" }]);
+  assert.deepEqual(change.writes, [{ real: join(root, "tide", "notes.md"), content: Buffer.from("shots: a\n") }]);
 });
 
 test("what the judge answers is said with who may do it; with no judge, none of it is the agent's", async () => {

@@ -735,7 +735,7 @@ test("what says who decides is taken away, moved and put back for the agent only
   await assert.rejects(restoreFile(history, { path: "pipeline.yaml", id: previous.id }), refused);
   assert.equal(await readFile(declares, "utf-8"), "pipeline: two\n");
   assert.equal(existsSync(aside), false);
-  assert.deepEqual(asked.at(-1).writes, [{ real: declares, content: "pipeline: one\n" }]);
+  assert.deepEqual(asked.at(-1).writes, [{ real: declares, content: Buffer.from("pipeline: one\n") }]);
   less = null;
   assert.equal((await restoreFile(history, { path: "pipeline.yaml", id: previous.id })).outcome, "restored");
   await placeOutputs(dir, [], undefined, { remove: ["pipeline.yaml"] });

@@ -8,11 +8,14 @@
 
 import { lstatSync, readdirSync, readlinkSync } from "node:fs";
 import * as path from "node:path";
+import { textHeld } from "@studio/contracts/src/budget-said.mjs";
 import { mostOf, readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
-/** A change: files that would hold a text, or be gone (null), or hold what is not known (undefined), each at its real place; and an entry taken away, or moved to `put`. */
+/** What a file would hold: a text, or its bytes, which are made a text where what it says is read; null for gone, undefined for not known. */
+type Content = string | NodeJS.ArrayBufferView | null | undefined;
+/** A change: files that would hold something, each at its real place; and an entry taken away, or moved to `put`. */
 export interface LibraryChange {
-  writes?: readonly { real: string; content: string | null | undefined }[];
+  writes?: readonly { real: string; content: Content }[];
   op?: { taken: string; put: string | null } | undefined;
 }
 
@@ -23,7 +26,7 @@ export type Text = { text: string } | "absent" | "unread";
 const MOST_LINKS = 40;
 
 export class LibraryView {
-  private readonly writes: Map<string, { real: string; content: string | null | undefined }>;
+  private readonly writes: Map<string, { real: string; content: Content }>;
   private readonly op: { taken: string; put: string | null } | undefined;
 
   /** `key`, a path as the library's disk compares it. */
@@ -111,7 +114,7 @@ export class LibraryView {
     if (kind === null) return linked ? "unread" : "absent";
     if (kind !== "file") return "unread";
     const written = this.writes.get(this.key(real));
-    if (written) return typeof written.content === "string" && Buffer.byteLength(written.content) <= mostOf("pipeline") ? { text: written.content } : "unread";
+    if (written) return written.content !== null && written.content !== undefined && Buffer.byteLength(written.content) <= mostOf("pipeline") ? { text: textHeld(written.content) } : "unread";
     try {
       return { text: readHeldTextSync("pipeline", this.origin(real)!) };
     } catch {

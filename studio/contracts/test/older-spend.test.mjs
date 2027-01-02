@@ -10,7 +10,10 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { carryOlder, readBudget, reserveSpend, resolveBudgetEnvelope } from "../src/budget.mjs";
+import { guardedNames } from "../src/guarded-names.mjs";
+import { mostOf } from "../src/held-files.mjs";
 import { JOURNAL_RELATIVE_PATH } from "../src/journal.mjs";
+import { carryTouched, saysSpend } from "../src/older-spend.mjs";
 
 const REF = { channel: "chan", series: "ser", episode: "ep1" };
 const usd = (micros) => ({ currency: "USD", micros });
@@ -153,4 +156,22 @@ test("a file that is a link is not read: nothing is reserved, nor taken in", { s
   assert.match(refused.reason, /manifest\.json.*it is a link/);
   assert.throws(() => carryOlder(u.dir, REF), /it is a link/);
   assert.deepEqual(u.lines(), []);
+});
+
+test("what a file brings is asked of a change that touches a unit's assets alone, and one longer than is read for it cannot be told to bring nothing", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "older-asked-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const unit = join(root, "chan", "series", "ser", "episodes", "ep1");
+  mkdirSync(join(unit, "assets"), { recursive: true });
+  writeFileSync(join(unit, "episode.json"), "{}");
+  const look = await guardedNames(root);
+  let asked = 0;
+  const brings = () => { asked += 1; return false; };
+  for (const name of ["clip.mp4", "assets/clip.mp4", "manifest.json"]) carryTouched(look, join(unit, name), { brings });
+  assert.equal(asked, 0);
+  carryTouched(look, join(unit, "assets", "manifest.json"), { brings });
+  assert.equal(asked, 1);
+
+  const none = JSON.stringify({ assets: [] });
+  assert.deepEqual([none, Buffer.from(none), none.padEnd(mostOf("assets")), none.padEnd(mostOf("assets") + 1)].map(saysSpend), [false, false, false, true]);
 });

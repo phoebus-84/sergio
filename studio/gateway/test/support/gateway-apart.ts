@@ -36,8 +36,8 @@ export class GatewayApart {
   overHeld = false;
   /** The most it held beyond what it held once started, in bytes; 0 where the system does not say. */
   most = 0;
-  /** With a disk that fails as `fails` says. */
-  constructor(private readonly mayFail = false) {}
+  /** With a file of this folder loaded before it: a disk that fails as `fails` says, or what says what it read. */
+  constructor(private readonly loaded: "disk-that-fails.cjs" | "what-is-read.cjs" | null = null) {}
   readonly box = realpathSync(mkdtempSync(join(tmpdir(), "gw-apart-")));
 
   at(...parts: string[]): string {
@@ -110,7 +110,7 @@ export class GatewayApart {
   }
 
   async start(): Promise<void> {
-    this.child = spawn(process.execPath, [...(this.mayFail ? ["--require", fileURLToPath(new URL("./disk-that-fails.cjs", import.meta.url))] : []), "--import", "tsx", fileURLToPath(new URL("../gateway-alone.worker.ts", import.meta.url)), this.box], { stdio: ["ignore", "pipe", "inherit"] });
+    this.child = spawn(process.execPath, [...(this.loaded ? ["--require", fileURLToPath(new URL(`./${this.loaded}`, import.meta.url))] : []), "--import", "tsx", fileURLToPath(new URL("../gateway-alone.worker.ts", import.meta.url)), this.box], { stdio: ["ignore", "pipe", "inherit"] });
     const { child } = this;
     this.said = JSON.parse(await new Promise<string>((resolve, reject) => {
       const late = setTimeout(() => {
@@ -166,8 +166,13 @@ export class GatewayApart {
     }
   }
 
+  /** The same of bytes. */
+  sendBytes(who: Who, url: string, body: Buffer, headers: Record<string, string>): Promise<Answer> {
+    return this.send(who, url, body, headers);
+  }
+
   /** Post a body as it is. */
-  async send(who: Who, url: string, body: string, headers: Record<string, string>): Promise<Answer> {
+  async send(who: Who, url: string, body: string | Buffer, headers: Record<string, string>): Promise<Answer> {
     const answer = await fetch(this.said.url + url, { method: "POST", signal: AbortSignal.timeout(GUARD_MS), headers: { authorization: `Bearer ${this.said[who]}`, ...headers }, body }).catch(() => null);
     return answer === null ? "no answer" : { status: answer.status, body: await answer.json().catch(() => null) };
   }

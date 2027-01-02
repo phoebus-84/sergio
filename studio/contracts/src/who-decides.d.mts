@@ -4,13 +4,13 @@ import type { GuardedLibrary } from "./guarded-names.mjs";
 
 /** A change of the library's files: those written, at their real places, null for gone and undefined for a content not known; and an entry taken away, or moved to `put`. */
 export interface WhoDecidesChange {
-  writes?: readonly { real: string; content: string | ArrayBufferView | null | undefined }[];
+  writes?: readonly { real: string; content: string | NodeJS.ArrayBufferView | null | undefined }[];
   op?: { taken: string; put: string | null } | undefined;
 }
 /** The first unit under way that a change has a person asked less of, with why, or null. `aside`: the unit set aside that had its name, or may have had it, its journal not read. */
 export type WhoDecidesJudge = (
   root: string, key: (file: string) => string,
-  change: { writes: { real: string; content: string | null | undefined }[]; op?: { taken: string; put: string | null } | undefined },
+  change: { writes: { real: string; content: string | NodeJS.ArrayBufferView | null | undefined }[]; op?: { taken: string; put: string | null } | undefined },
 ) => { unit: string; why: string; aside?: { unit: string; unread: boolean }; /** The unit itself is moved or taken away, or, `record`, the file that says it is one; `unread`, its journal cannot be read. */ held?: { record: boolean; unread: boolean } } | null;
 
 /** The judge that the process has: @studio/runtime's. With none, no file that says who decides is the agent's to change in a library that has a film or an episode. */

@@ -47,7 +47,7 @@ const FAULTS: Fault[] = [
 ];
 
 describe.skipIf(process.platform !== "linux").each(Object.entries(LEVELS))("%s", (_level, { at, files }) => {
-  const gateway = new GatewayApart(true);
+  const gateway = new GatewayApart("disk-that-fails.cjs");
   const signed = async (address: string): Promise<string> => {
     const { body } = await gateway.answered("a signature", gateway.ask("person", { method: "POST", url: "/api/library/signatures", body: { paths: [address] } })) as { body: { signed: { url: string }[] } };
     return body.signed[0]!.url;

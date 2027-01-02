@@ -18,7 +18,7 @@ import { lstatSync, mkdirSync } from "node:fs";
 import * as path from "node:path";
 import { textHeld } from "./budget-said.mjs";
 import { guardedName } from "./engine-records.mjs";
-import { JOURNAL_LONGEST, readHeldTextSync } from "./held-files.mjs";
+import { JOURNAL_LONGEST, mostOf, readHeldTextSync } from "./held-files.mjs";
 import { JOURNAL_FULL, JOURNAL_RELATIVE_PATH, addLineNow, buildJournalEvent, parseJournal } from "./journal.mjs";
 import { SELF } from "./layout.mjs";
 import { someLineSync, whyNotRead } from "./regular-file.mjs";
@@ -84,8 +84,9 @@ function spendOf(manifest) {
   return costed + uncosted === 0 ? null : { byCurrency, costed, uncosted };
 }
 
-/** Whether what is about to be written as such a file says that something was spent, or cannot be told to say nothing. */
+/** Whether what is about to be written as such a file says that something was spent, or cannot be told to say nothing: longer than one is read for, it cannot. */
 export function saysSpend(content) {
+  if (Buffer.byteLength(content) > mostOf("assets")) return true;
   try {
     return spendOf(JSON.parse(textHeld(content))) !== null;
   } catch {
@@ -157,8 +158,9 @@ function refOf(look, { place }) {
  * brings no spend (`brings` false: what goes, an empty folder, a file that says
  * nothing was spent), only what is there: nothing it leaves could be taken for
  * older spend, and a unit that is being made, which a look may see half made, is
- * given no journal by what its making writes. Throws, and the
- * change is not to be made, when what is there cannot be read.
+ * given no journal by what its making writes. Where `brings` is asked, it is of
+ * a change that touches a unit alone. Throws, and the change is not to be made,
+ * when what is there cannot be read.
  */
 export function carryTouched(look, real, { brings = true } = {}) {
   const { byReal, linked } = unitsOf(look);
@@ -166,7 +168,10 @@ export function carryTouched(look, real, { brings = true } = {}) {
   const folder = path.dirname(real);
   const unit = name === "assets" ? folder : name === "manifest.json" && guardedName(path.basename(folder)) === "assets" ? path.dirname(folder) : null;
   const touched = unit === null ? undefined : byReal.get(look.disk.key(unit));
-  for (const each of touched ? [...linked, touched] : linked) carryOlder(each.real, refOf(look, each), { always: brings });
+  const units = touched ? [...linked, touched] : linked;
+  if (units.length === 0) return;
+  const always = typeof brings === "function" ? brings() : brings;
+  for (const each of units) carryOlder(each.real, refOf(look, each), { always });
 }
 
 /** Take in the older spend of every unit the folder at the real place `real` is, or holds, before it is moved: at its new place a unit may be none for a while, and its file any other. Throws as `carryTouched` does. */
