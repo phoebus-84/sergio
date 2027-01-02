@@ -71,12 +71,20 @@ it.each([["both set aside, the one that is here kept", true, false], ["both set 
   await pay(3);
   commit();
   git("merge", "-q", "-m", "both", "theirs");
+  // A unit that is held is still paid for: a call that was under way ends, and another is paid.
+  const { open: [late] } = await readBudget(dir, { root });
+  await settleSpend(dir, { root, episode: REF, reserveId: late!.reserveId, cost: { currency: "USD", micros: 7 }, basis: "provider" });
+  await pay(5_000);
+  await pay(9, false);
   const whole = await readBudget(dir, { root });
-  expect([whole.spentMicros, whole.reservedMicros, whole.counts.open]).toEqual([1_118, 7, 1]);
+  expect([whole.spentMicros, whole.reservedMicros, whole.counts.open]).toEqual([6_125, 9, 1]);
 
   const told = await spec();
   // What git makes of one set aside and one that is not is most often one journal already.
   if (isBoth) expect(told).toMatchObject({ code: "JOURNAL_MERGED", message: expect.stringContaining(`"A journal that two copies were merged in", in docs/running.md`) });
+  // Nothing is paid between the copy of the journal and the one written anew.
+  expect(SECTION.indexOf("Stop the gateway and every tool on the channel first")).toBeGreaterThan(-1);
+  expect(SECTION.indexOf("Stop the gateway and every tool on the channel first")).toBeLessThan(SECTION.indexOf("```sh"));
   const run = COMMANDS.replace(/^J=.*$/m, `J=${J}`).replace("KEEP=HEAD^1 OTHER=HEAD^2", isOther ? "KEEP=HEAD^2 OTHER=HEAD^1" : "KEEP=HEAD^1 OTHER=HEAD^2");
   expect(run).toContain(`J=${J}\nKEEP=HEAD^${isOther ? 2 : 1}`);
   // What a person sent back in the copy that is not kept is shown by them.
@@ -86,7 +94,7 @@ it.each([["both set aside, the one that is here kept", true, false], ["both set 
   for (const isKept of [true, false]) {
     if (!isKept) for (const name of readdirSync(dirname(journal))) if (name.startsWith("events-")) rmSync(join(dirname(journal), name));
     const { spentMicros, reservedMicros, counts } = await readBudget(dir, { root });
-    expect([spentMicros, reservedMicros, counts.open]).toEqual([1_118, 7, 1]);
+    expect([spentMicros, reservedMicros, counts.open]).toEqual([6_125, 9, 1]);
     // Of the copy that is kept, what was decided holds; what the other one sent back does not, and is given again.
     expect(await spec()).toMatchObject(isOther ? { stateReason: expect.stringMatching(/was rejected/) } : { state: "completed" });
   }
@@ -98,5 +106,5 @@ it.each([["both set aside, the one that is here kept", true, false], ["both set 
     expect(await spec()).toMatchObject({ stateReason: expect.stringMatching(/was rejected/) });
   }
   await done("once more");
-  expect(existsSync(join(channel, "keep.jsonl"))).toBe(false);
+  for (const name of ["keep", "other", "now", "spent"]) expect(existsSync(join(channel, `${name}.jsonl`)), name).toBe(false);
 }, 30_000);

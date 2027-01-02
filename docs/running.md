@@ -2430,7 +2430,7 @@ another copy's, may say `JOURNAL_MERGED`: its lines no longer tell which work ca
 last, so the unit is held, and its journal is not set aside. Nothing is lost, both
 copies' journals are whole in git, and what was spent is counted whole meanwhile.
 The engine does not make one journal of the two yet. You keep one copy's, and add
-what the other one spent.
+what the other one spent, and what was paid since the merge.
 
 **What it costs:** everything else the other copy did on that unit is not in force.
 Its takes are made again, or put in place by hand from `attempts/`; an approval is
@@ -2444,15 +2444,17 @@ J=series/my-series/episodes/ep001/journal/events.jsonl
 KEEP=HEAD^1 OTHER=HEAD^2   # the two copies, when the last commit is the merge
 git show "$KEEP:./$J" > keep.jsonl
 git show "$OTHER:./$J" > other.jsonl
+cp "$J" now.jsonl          # as it is now: what was paid since the merge is in it alone
 grep '"type":"approval-rejected"' other.jsonl                       # what was sent back there
-awk 'NR == FNR { had[$0]; next } /"type":"spend-/ && !($0 in had)' keep.jsonl other.jsonl > spent.jsonl
-cat keep.jsonl spent.jsonl > "$J" && rm keep.jsonl other.jsonl spent.jsonl
+awk 'FILENAME == ARGV[1] { had[$0]; next } /"type":"spend-/ && !($0 in had) { had[$0]; print }' keep.jsonl other.jsonl now.jsonl > spent.jsonl
+cat keep.jsonl spent.jsonl > "$J" && rm keep.jsonl other.jsonl now.jsonl spent.jsonl
 ```
 
 Keep the copy whose journal begins with `journal-set-aside`; where both do, the one
 in which more was decided. After a rebase there is no merge: `git log` and
-`git reflog` say which commits the two copies were. Leave none of the other copy's
-`spend-` lines out, or money that was paid is not counted. Start the gateway again,
+`git reflog` say which commits the two copies were. Leave none of the
+`spend-` lines out, of the other copy or of the journal as it is now, or money
+that was paid is not counted. Start the gateway again,
 see that `vpr status` says the unit's stages, and send the change to the others.
 
 **What the budget does not stop:** the ledger keeps Pi's *tools* honest. Pi's
