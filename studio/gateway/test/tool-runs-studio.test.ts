@@ -131,6 +131,28 @@ const tree = (): Record<string, string> => Object.fromEntries((readdirSync(libra
   .map((entry) => join(entry.parentPath, entry.name)).sort()
   .map((file) => [file, createHash("sha256").update(readFileSync(file)).digest("hex")]));
 
+describe.skipIf(process.platform === "win32")("a tool that a person runs reads a unit's files as the gateway does", () => {
+  beforeAll(() => {
+    createFilm(library, { slug: "strand", title: "Strand" });
+    createScene(library, { film: "strand", slug: "010-pier", title: "The pier" });
+    createShot(library, { film: "strand", scene: "010-pier", slug: "010-gull", title: "The gull", source: "generated" });
+  });
+  afterAll(() => rmSync(join(library, "strand"), { recursive: true }));
+  it.each([["an episode", () => EPISODE, () => episode], ["a film's shot", () => "/api/channels/strand/series/010-pier/episodes/010-gull", () => join(library, "strand", "scenes", "010-pier", "shots", "010-gull")]] as const)("%s: a record that is a pipe is said and not waited for, and the gateway answers meanwhile", async (_what, unit, at) => {
+    const music = join(at(), "music");
+    mkdirSync(music, { recursive: true });
+    execFileSync("mkfifo", [join(music, "tune.comfyui.json")]);
+    try {
+      const ran = finished(unit(), "pva_music", {});
+      expect((await gateway.app.inject({ method: "GET", url: "/api/tools", headers: operator })).statusCode).toBe(200);
+      const said = await ran;
+      expect([said.state, JSON.stringify(said)]).toEqual(["completed", expect.stringMatching(/music\/tune\.comfyui\.json cannot be read: it is not a file: .*A person puts the file right, or takes it away/)]);
+    } finally {
+      rmSync(music, { recursive: true });
+    }
+  });
+});
+
 describe("a still of a film a person looks for (ADR-0095)", () => {
   // The tool keeps a site's answers in the home folder: this one's own.
   const home = process.env.HOME;

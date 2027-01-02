@@ -33,7 +33,7 @@ const APART: Record<string, readonly [string, string]> = {
   "agent/src/comfyui-speech.ts": ["in a temporary folder", "rmSync writeFileSync"],
   "agent/src/comfyui-workflows.ts": ["in a run's staging", "writeFileSync"],
   "agent/src/issue-report.ts": ["a draft beside the studio's folder, not in a level", "writeFileSync"],
-  "agent/src/job-tools.ts": ["the run's own folder in the library's .render: its staging, its record, and a result that may not have its place", "copyFile renameSync×2 rmSync×3 writeFileSync×2"],
+  "agent/src/job-tools.ts": ["the run's own folder in the library's .render: its staging, its record, and a result that may not have its place", "copyRegularFile renameSync×2 rmSync×3 writeFileSync×2"],
   "agent/src/location-tools.ts": ["in a run's staging", "writeFile"],
   "agent/src/long-extend-tools.ts": ["in a run's staging", "writeFileSync×3"],
   "agent/src/media-meaning.ts": ["the cache of an index", "renameSync rmSync"],
@@ -42,7 +42,7 @@ const APART: Record<string, readonly [string, string]> = {
   "agent/src/qwen-rented.ts": ["in a run's staging", "createWriteStream"],
   "agent/src/rented-ledger.ts": ["the library's own .render", "rmSync"],
   "agent/src/rented-records.ts": ["the library's own .render: the engine's records of rented machines", "renameSync writeFileSync"],
-  "agent/src/release-tools.ts": ["in a release's staging, until it is whole and is asked for (putMade)", "copyFileSync×2 writeFileSync×3"],
+  "agent/src/release-tools.ts": ["in a release's staging, until it is whole and is asked for (putMade)", "writeFileSync×4"],
   "agent/src/resolve-handoff.mjs": ["a file the person who runs it names", "link rm writeFile"],
   "agent/src/rig-tools.ts": ["a temporary folder", "rmSync"],
   "agent/src/vector-animation.ts": ["in a run's staging", "rm×3 writeFile"],
@@ -60,7 +60,7 @@ const APART: Record<string, readonly [string, string]> = {
   "contracts/src/model-pairings.mjs": ["the engine's record of proven pairings", "renameSync rmSync×2 writeFileSync"],
   "contracts/src/move-at-once.mjs": ["the same, for what cannot wait", "appendFileSync×2"],
   "contracts/src/people.mjs": ["the lists this copy's person accepted, beside the operator key, and their copy in the library's own .people", "renameSync rmSync×3 writeFileSync"],
-  "contracts/src/regular-file.mjs": ["the copy of a regular file: a write of whoever calls it, and counted there", "copyFileSync"],
+  "contracts/src/regular-file.mjs": ["the copy of a regular file: a write of whoever calls it, and counted there", "copyFile copyFileSync"],
   "contracts/src/read-checked.mjs": ["opens to read, by flags it is given", "open"],
   "contracts/src/recovered.mjs": ["what could not be put in place, kept in the cache", "appendFile copyFile rename rm rmdir writeFile×2"],
   "contracts/src/step-record.mjs": ["the engine's record of a step", "copyFile rename rm×2 writeFile"],
@@ -214,7 +214,7 @@ const TELLS = /\b(movingIn|movedHere|movedLater)\(/;
 
 // ── What a source does ──────────────────────────────────────────────────────
 
-const WRITES = new Set("writeFile appendFile rename rm rmdir unlink copyFile cp link symlink truncate ftruncate write writev".split(" ").flatMap((name) => [name, `${name}Sync`]).concat("createWriteStream", "copyRegularFileSync"));
+const WRITES = new Set("writeFile appendFile rename rm rmdir unlink copyFile cp link symlink truncate ftruncate write writev".split(" ").flatMap((name) => [name, `${name}Sync`]).concat("createWriteStream", "copyRegularFile", "copyRegularFileSync"));
 const OPENS = new Set(["open", "openSync"]);
 /** What an open file, or a module of the file system under a name not known, is asked by. */
 const OF_A_VALUE = new Set(["writeFile", "appendFile", "truncate", "createWriteStream"]);
