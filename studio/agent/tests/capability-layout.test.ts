@@ -1,5 +1,6 @@
 import { describe, expect, it, beforeAll, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
+import { mostOf } from "@studio/contracts/src/held-files.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { guardEpisodePath } from "../src/trust-guards.js";
@@ -89,6 +90,17 @@ describe("capability tools write into the episode", () => {
     expect(existsSync(join(episode, "artifacts", "narration", "narration-manifest.json"))).toBe(true);
     // The path the tools used before the migration.
     expect(existsSync(join(root, PRE_MIGRATION, "artifacts"))).toBe(false);
+  });
+
+  it("does not write over a manifest that is there and cannot be read", async () => {
+    const episode = join(root, CANONICAL), manifest = join(episode, "artifacts", "narration", "narration-manifest.json"), long = mostOf("record") + 1;
+    mkdirSync(join(episode, "artifacts", "narration"), { recursive: true });
+    wav(join(episode, "artifacts", "narration", "s1.wav"), 2);
+    writeFileSync(manifest, "");
+    truncateSync(manifest, long);
+    const result = await (await tools()).get("pva_write_narration_manifest")!.execute("call-1", { channel: CHANNEL, series: SERIES, episode: EPISODE }, undefined, undefined, undefined);
+    expect([result.isError, JSON.stringify(result)]).toEqual([true, expect.stringMatching(/narration-manifest\.json cannot be read: it is \d+ bytes, over the \d+ that are read\. A person puts the file right/)]);
+    expect(statSync(manifest).size).toBe(long);
   });
 
   it("guards the path the tools actually write to", async () => {
