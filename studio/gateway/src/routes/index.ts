@@ -4,6 +4,7 @@ import type { WorkspaceService } from "../workspace/service.js";
 import type { RuntimeClient } from "../runtime/client.js";
 import { collectHealth, gatewayHealth } from "../health/index.js";
 import { ErrorCode, GatewayError, refuse } from "../errors/index.js";
+import { forgetFile } from "../errors/middleware.js";
 import { guardUnitNames } from "@studio/contracts/src/unit-address.mjs";
 import { canonicalizeRoots } from "../lib/roots.js";
 import { engineVersions } from "../lib/versions.js";
@@ -226,6 +227,7 @@ export function registerRoutes(
 
   // ── 404 catch-all ─────────────────────────────────────────────────────────
   app.setNotFoundHandler((_request, reply) => {
+    forgetFile(reply);
     const err = new GatewayError({
       code: ErrorCode.NOT_FOUND,
       message: "The requested resource was not found.",
