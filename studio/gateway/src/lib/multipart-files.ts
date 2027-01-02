@@ -2,27 +2,38 @@ import { Busboy, type BusboyInstance } from "@fastify/busboy";
 import type { FastifyRequest } from "fastify";
 import { ErrorCode, GatewayError } from "../errors/index.js";
 
-/** What an upload may hold, so that a stray request cannot fill the library's disk: the longest file, and how many. */
-export const UPLOAD_LIMITS = { fileSize: 512 * 1024 * 1024, files: 20 } as const;
+/**
+ * What an upload may hold, so that a stray request fills neither the library's
+ * disk nor the gateway's memory: how long a file may be and how many there may
+ * be; and of any part, a field among them, how many, how long a field's value
+ * and a part's head.
+ */
+export const UPLOAD_LIMITS = { fileSize: 512 * 1024 * 1024, files: 20, parts: 1000, fieldSize: 1024 * 1024, headerPairs: 2000, headerSize: 80 * 1024 } as const;
 
-/** A file as a body holds it: with the `dir` said last before it, and the name it is sent by. */
-export interface SentFile { dir: string; name: string; bytes: Buffer }
+/** A file as a body holds it, and what was said of the place it is for. */
+export interface SentFile<T> { place: T; bytes: Buffer }
 
-const notWhole = (why: string): GatewayError => new GatewayError({ code: ErrorCode.BAD_REQUEST, message: `The upload is not whole: ${why}. Nothing of it was written.`, statusCode: 400 });
+const refusal = (why: string): GatewayError => new GatewayError({ code: ErrorCode.BAD_REQUEST, message: `${why}. Nothing of it was written.`, statusCode: 400 });
+const notWhole = (why: string): GatewayError => refusal(`The upload is not whole: ${why}`);
 
 /**
- * The files of a multipart body, once all of it is read; else it rejects, with
- * a 400 for a body that is not whole. The body is read to its end before
- * anything else is waited for, and each of its parts is heard from the moment
- * it is there: a part that is cut says so by itself, whoever is listening.
+ * The files of a multipart body, once all of it is read; else it rejects: with
+ * a 400 for a body that is not whole, a 413 for one past its limits. The body
+ * is read to its end before anything else is waited for, and each of its parts
+ * is heard from the moment it is there: a part that is cut says so by itself,
+ * whoever is listening.
+ *
+ * `placeOf` is asked of each file as its part begins, with the `dir` said last
+ * before it and the name it is sent by. What it rejects with is the answer, and
+ * nothing more of the body is read for it.
  */
-export function filesSent(request: FastifyRequest, limits: { fileSize: number; files: number } = UPLOAD_LIMITS): Promise<SentFile[]> {
+export function filesSent<T>(request: FastifyRequest, placeOf: (dir: string, name: string) => Promise<T>, limits: Partial<Record<keyof typeof UPLOAD_LIMITS, number>> = UPLOAD_LIMITS): Promise<SentFile<T>[]> {
   const { raw } = request;
-  const { FilesLimitError, RequestFileTooLargeError } = request.server.multipartErrors;
+  const { FilesLimitError, PartsLimitError, RequestFileTooLargeError } = request.server.multipartErrors;
   return new Promise((resolve, reject) => {
-    const files: { dir: string; name: string; chunks: Buffer[] }[] = [];
+    const files: { place: Promise<T>; bytes: Buffer }[] = [];
     let dir = "";
-    const refuse = (error: Error): void => {
+    const refuse = (error: unknown): void => {
       raw.unpipe();
       files.length = 0;
       reject(error);
@@ -39,17 +50,25 @@ export function filesSent(request: FastifyRequest, limits: { fileSize: number; f
       part.on("error", () => { /* said of the body, below */ });
       if (!name) {
         part.resume();
-        refuse(notWhole("one of its files has no name"));
+        refuse(refusal("One of the upload's files has no name"));
         return;
       }
-      const file = { dir, name, chunks: [] as Buffer[] };
+      const file = { place: placeOf(dir, name), bytes: Buffer.alloc(0) };
       files.push(file);
-      part.on("data", (chunk: Buffer) => { file.chunks.push(chunk); });
+      file.place.catch(refuse);
+      // Made one as its part ends, and its pieces let go: no more than one file is held twice.
+      const pieces: Buffer[] = [];
+      part.on("data", (piece: Buffer) => { pieces.push(piece); });
+      part.on("end", () => {
+        file.bytes = Buffer.concat(pieces);
+        pieces.length = 0;
+      });
       part.on("limit", () => refuse(new RequestFileTooLargeError()));
     });
     body.on("filesLimit", () => refuse(new FilesLimitError()));
+    body.on("partsLimit", () => refuse(new PartsLimitError()));
     body.on("error", (error) => refuse(notWhole((error as Error).message)));
-    body.on("finish", () => resolve(files.map(({ chunks, ...file }) => ({ ...file, bytes: Buffer.concat(chunks) }))));
+    body.on("finish", () => resolve(Promise.all(files.map(async ({ place, bytes }) => ({ place: await place, bytes })))));
     // All of it is given to the parser, which waits for nothing but itself: a part whose head has no end is never said, nor is the end of the body.
     raw.on("end", () => {
       const look = (): void => {

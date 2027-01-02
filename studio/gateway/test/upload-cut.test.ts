@@ -4,10 +4,11 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { connect } from "node:net";
 import multipart from "@fastify/multipart";
-import Fastify from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import Fastify, { type FastifyRequest } from "fastify";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerErrorHandler } from "../src/errors/middleware.js";
-import { filesSent } from "../src/lib/multipart-files.js";
+import { ErrorCode, GatewayError } from "../src/errors/index.js";
+import { UPLOAD_LIMITS, filesSent } from "../src/lib/multipart-files.js";
 import { GatewayApart, LEVELS, type Who } from "./support/gateway-apart.js";
 
 const gateway = new GatewayApart();
@@ -16,6 +17,7 @@ beforeEach(() => gateway.library());
 afterAll(() => gateway.close());
 
 const HEAD = (name: string, type = "text/plain"): string => `--b\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: ${type}\r\n\r\n`;
+const DIR = (name: string): string => `--b\r\nContent-Disposition: form-data; name="dir"\r\n\r\n${name}\r\n`;
 const WHOLE = `${HEAD("whole.txt")}all of it\r\n`;
 /** Each body, which ends where it is said to end. */
 const BODIES: Record<string, string> = {
@@ -77,27 +79,96 @@ describe.each(Object.entries(LEVELS))("%s", (_level, { at, files }) => {
   });
 });
 
-describe("the files of a body", () => {
-  const ask = async (body: string): Promise<{ status: number; body: any }> => {
-    const app = Fastify();
-    registerErrorHandler(app);
-    await app.register(multipart);
-    app.post("/", async (request) => (await filesSent(request, { fileSize: 10, files: 2 })).map(({ dir, name, bytes }) => [dir, name, bytes.toString()]));
-    const answer = await app.inject({ method: "POST", url: "/", headers: { "content-type": "multipart/form-data; boundary=b" }, payload: body });
-    await app.close();
-    return { status: answer.statusCode, body: answer.json() };
-  };
-  const DIR = (name: string): string => `--b\r\nContent-Disposition: form-data; name="dir"\r\n\r\n${name}\r\n`;
+describe.each(Object.entries(LEVELS))("%s, of an upload that is whole", (_level, { at, files }) => {
+  const url = `${files}/upload`;
+  it("puts each file in the folder said last before it", async () => {
+    for (const who of ["agent", "person"] as const) {
+      gateway.library();
+      const { status, body } = await sent(who, url, `${DIR("a")}${HEAD("one")}1\r\n${HEAD("two")}2\r\n${DIR("b")}${HEAD("three")}3\r\n--b--\r\n`);
+      expect([status, body.uploaded.map((file: { path: string }) => file.path)]).toEqual([201, ["a/one", "a/two", "b/three"]]);
+      expect(readFileSync(gateway.at(at, "a/two"), "utf-8")).toBe("2");
+    }
+  });
 
-  it("are each in the folder said last before it", async () => {
-    expect(await ask(`${HEAD("one")}1\r\n${DIR("a")}${HEAD("two")}2\r\n--b--\r\n`)).toEqual({ status: 200, body: [["", "one", "1"], ["a", "two", "2"]] });
+  it.each(["", "..", "."])("a file whose name is %j is refused for that", async (name) => {
+    for (const who of ["agent", "person"] as const) {
+      expect(await sent(who, url, `${HEAD(name)}some\r\n--b--\r\n`)).toMatchObject({ status: 400, body: { error: "BAD_REQUEST", message: "One of the upload's files has no name. Nothing of it was written." } });
+    }
+  });
+
+  it("of more parts, or more files, than there may be is refused", async () => {
+    const field = '--b\r\nContent-Disposition: form-data; name="a"\r\n\r\nx\r\n';
+    for (const who of ["agent", "person"] as const) {
+      for (const [body, message] of [[field.repeat(1_000), "reach parts limit"], [Array.from({ length: 20 }, (_, i) => `${HEAD(`f${i}`)}x\r\n`).join(""), "reach files limit"]] as const) {
+        expect(await sent(who, url, `${body}${WHOLE}--b--\r\n`)).toMatchObject({ status: 413, body: { error: "PAYLOAD_TOO_LARGE", message } });
+        expect(existsSync(gateway.at(at, "whole.txt"))).toBe(false);
+      }
+      expect((await sent(who, url, `${field.repeat(999)}${WHOLE}--b--\r\n`)).status).toBe(201);
+      gateway.library();
+    }
+  });
+});
+
+describe("the files of a body", () => {
+  const files = (request: FastifyRequest, limits?: Parameters<typeof filesSent>[2]) => filesSent(request, async (dir, name) => {
+    if (dir === "..") throw new GatewayError({ code: ErrorCode.FORBIDDEN, message: "not there" });
+    return [dir, name];
+  }, limits);
+
+  /** An app that listens, and a body sent to it a piece at a time: what came of its files, and how much of it was read by a little after. */
+  const overTime = async (pieces: (string | Buffer)[], between: (index: number) => void | Promise<void> = () => {}): Promise<{ came: unknown; read: number }> => {
+    const app = Fastify({ forceCloseConnections: true });
+    await app.register(multipart);
+    const became = new Promise<{ came: unknown; read: number }>((resolve) => {
+      app.post("/", async (request) => {
+        const came = await files(request).then((sent) => sent.map(({ place, bytes }) => [place, bytes.length]), (error: Error) => error.message);
+        await new Promise((wait) => setTimeout(wait, 100));
+        resolve({ came, read: request.raw.socket.bytesRead });
+        return "";
+      });
+    });
+    const { port } = new URL(await app.listen({ port: 0, host: "127.0.0.1" }));
+    const socket = connect(Number(port), "127.0.0.1");
+    socket.on("error", () => { /* it is not read to its end */ });
+    socket.write(`POST / HTTP/1.1\r\nhost: a\r\ncontent-type: multipart/form-data; boundary=b\r\ncontent-length: ${pieces.reduce((sum, piece) => sum + piece.length, 0)}\r\n\r\n`);
+    for (const [i, piece] of pieces.entries()) {
+      socket.write(piece);
+      await between(i);
+    }
+    const answer = await became;
+    socket.destroy();
+    await app.close();
+    return answer;
+  };
+
+  it("are made one each as its own part ends, and its pieces are let go", async () => {
+    const concat = vi.spyOn(Buffer, "concat");
+    try {
+      const ours = () => concat.mock.calls.filter((_call, i) => (concat.mock.results[i]!.value as Buffer).length === 200_000);
+      const size = "x".repeat(200_000);
+      const { came } = await overTime([`${HEAD("one")}${size}\r\n--b`, `${HEAD("two").slice(3)}${size}`, "\r\n--b--\r\n"], async (i) => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        // The second is still being sent when the first is whole.
+        expect(ours().map(([pieces]) => pieces.length)).toEqual(i === 2 ? [0, 0] : [0]);
+      });
+      expect(came).toEqual([[["", "one"], 200_000], [["", "two"], 200_000]]);
+    } finally {
+      concat.mockRestore();
+    }
+  });
+
+  it("are asked of where they go as they begin: what is refused there is not read to its end", async () => {
+    const long = Buffer.alloc(64 * 2 ** 20, "x");
+    const { came, read } = await overTime([`${DIR("..")}${HEAD("one")}`, long, "\r\n--b--\r\n"]);
+    expect(came).toBe("not there");
+    expect(read).toBeLessThan(long.length / 8);
   });
 
   it("are none once whoever sent them has gone", async () => {
     const app = Fastify();
     await app.register(multipart);
     const became = new Promise((resolve) => {
-      app.post("/", async (request) => { await filesSent(request).then(() => resolve("files"), () => resolve("none")); return ""; });
+      app.post("/", async (request) => { await files(request).then(() => resolve("files"), () => resolve("none")); return ""; });
     });
     const { port } = new URL(await app.listen({ port: 0, host: "127.0.0.1" }));
     const socket = connect(Number(port), "127.0.0.1");
@@ -108,10 +179,18 @@ describe("the files of a body", () => {
     await app.close();
   });
 
-  it("are no longer, and no more, than they may be", async () => {
-    expect(await ask(`${HEAD("one")}${"x".repeat(10)}\r\n--b--\r\n`)).toMatchObject({ status: 200 });
-    for (const body of [`${HEAD("one")}${"x".repeat(11)}\r\n--b--\r\n`, `${HEAD("one")}1\r\n${HEAD("two")}2\r\n${HEAD("three")}3\r\n--b--\r\n`]) {
-      expect(await ask(body)).toMatchObject({ status: 413, body: { error: "PAYLOAD_TOO_LARGE" } });
-    }
+  it("are no longer than they may be", async () => {
+    const app = Fastify();
+    registerErrorHandler(app);
+    await app.register(multipart);
+    app.post("/", async (request) => (await files(request, { fileSize: 10 })).length);
+    const ask = (body: string) => app.inject({ method: "POST", url: "/", headers: { "content-type": "multipart/form-data; boundary=b" }, payload: body });
+    expect((await ask(`${HEAD("one")}${"x".repeat(10)}\r\n--b--\r\n`)).statusCode).toBe(200);
+    expect((await ask(`${HEAD("one")}${"x".repeat(11)}\r\n--b--\r\n`)).json()).toMatchObject({ error: "PAYLOAD_TOO_LARGE", message: "request file too large" });
+    await app.close();
+  });
+
+  it("are held to the limits the plugin set, and to those of its parser", () => {
+    expect(UPLOAD_LIMITS).toEqual({ fileSize: 512 * 2 ** 20, files: 20, parts: 1_000, fieldSize: 2 ** 20, headerPairs: 2_000, headerSize: 80 * 2 ** 10 });
   });
 });

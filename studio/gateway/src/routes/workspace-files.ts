@@ -25,7 +25,7 @@ import { engineRecordAt } from "@studio/contracts/src/engine-records.mjs";
 import type { Looks } from "@studio/contracts/src/guarded-names.mjs";
 import { recordTouched, placeIn, realPathOf, type RecordHit } from "@studio/contracts/src/file-place.mjs";
 import { EventBus, createEvent } from "../events/bus.js";
-import { GatewayError, ErrorCode, refuse, withoutLibraryPlace } from "../errors/index.js";
+import { GatewayError, ErrorCode, correlationFor, refuse, withoutLibraryPlace } from "../errors/index.js";
 import { refuseRead } from "./editor.js";
 import { isEngineOnly } from "@studio/contracts/src/path-guard.mjs";
 import { missingIn } from "../workspace/filesystem-service.js";
@@ -250,7 +250,8 @@ async function whyNoPath(level: string, name: string, isRead = false): Promise<s
 const inShort = (name: string): string => (name.length > 200 ? `${name.slice(0, 200)}…` : name).replaceAll("\0", "\uFFFD");
 
 /** Refuse a path where there can be nothing: to make something there is a wrong request, and what is looked for there is not there. */
-const refuseNoPath = (reply: FastifyReply, name: string, why: string, isLookedFor = false): FastifyReply => fail(reply, isLookedFor ? 404 : 400, isLookedFor ? "NOT_FOUND" : "BAD_REQUEST", `There can be no file at ${inShort(name)}: ${why}. Nothing was read or changed`);
+const refuseNoPath = (reply: FastifyReply, name: string, why: string, isLookedFor = false): FastifyReply => fail(reply, isLookedFor ? 404 : 400, isLookedFor ? "NOT_FOUND" : "BAD_REQUEST", noPathSaid(name, why));
+const noPathSaid = (name: string, why: string): string => `There can be no file at ${inShort(name)}: ${why}. Nothing was read or changed`;
 
 /**
  * Hold every path of a level that a request names, in its address, its query
@@ -634,17 +635,15 @@ export function registerWorkspaceFileRoutes(
     // A `dir` field may precede the files to place them in a subdirectory.
     // Every file is read before any is written, so that one refused (a
     // person's file, ADR-0073) leaves none of the others written.
-    const files: Array<{ rel: string; abs: string; buffer: Buffer }> = [];
-    for (const { dir, name, bytes } of await filesSent(request)) {
+    const sent = await filesSent(request, async (dir, name) => {
       const rel = path.posix.join(dir, path.basename(name));
       const abs = resolveInside(levelDir, rel);
-      if (!abs) {
-        return fail(reply, 403, "FORBIDDEN", `Path escapes the workspace: ${rel}`);
-      }
+      if (!abs) throw new GatewayError({ code: ErrorCode.FORBIDDEN, message: `Path escapes the workspace: ${rel}`, correlationId: correlationFor(request) });
       const why = await whyNoPath(levelDir, rel);
-      if (why !== null) return refuseNoPath(reply, rel, why);
-      files.push({ rel, abs, buffer: bytes });
-    }
+      if (why !== null) throw new GatewayError({ code: ErrorCode.BAD_REQUEST, message: noPathSaid(rel, why), correlationId: correlationFor(request) });
+      return { rel, abs };
+    });
+    const files = sent.map(({ place, bytes }) => ({ ...place, buffer: bytes }));
     if (!files.length) return fail(reply, 400, "BAD_REQUEST", "No files in the request");
     // One step: every file decided before any is written, under all their
     // locks (#251), each keeping what it replaces (ADR-0084).
