@@ -8,7 +8,7 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { makeFolder, placeAsked, putCopy, putFile, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
 import { EPISODE_SPEC_PATH } from "@studio/contracts/src/layout.mjs";
@@ -16,6 +16,7 @@ import { REFERENCE_SNAPSHOT_DIR, type ReferenceProposal } from "@studio/contract
 import { EDIT_TIMELINE_PATH } from "./edit-timeline-builder.js";
 import { checkEpisode, isSpecDriven } from "./series-compile.js";
 import { notWritable } from "./inside.js";
+import { HeldUnread, askHeldSync, askHeldTextSync, needHeldSync } from "@studio/contracts/src/held-files.mjs";
 
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const sha256 = (bytes: Buffer) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
@@ -50,8 +51,9 @@ export function proposeReference(
   // A spec-driven episode's spec: its pin is checked by the loader below.
   let spec: { template: { id: string; version: string; hash: string } };
   try {
-    spec = JSON.parse(readFileSync(join(episodeDir, EPISODE_SPEC_PATH), "utf-8"));
+    spec = JSON.parse(needHeldSync("spec", join(episodeDir, EPISODE_SPEC_PATH), EPISODE_SPEC_PATH).toString("utf-8"));
   } catch (error) {
+    if (error instanceof HeldUnread) return fail("unreadable", EPISODE_SPEC_PATH, error.message);
     return fail("bad-spec", EPISODE_SPEC_PATH, `${EPISODE_SPEC_PATH} is not JSON: ${(error as Error).message}`);
   }
   const promoted = join(dirname(dirname(episodeDir)), "templates", String(spec?.template?.id), "references", `${referenceId}.json`);
@@ -63,8 +65,9 @@ export function proposeReference(
   const currentPath = join(episodeDir, "output", "current.json");
   let render: string;
   try {
-    render = String(JSON.parse(readFileSync(currentPath, "utf-8")).path);
-  } catch {
+    render = String(JSON.parse(askHeldTextSync("record", currentPath, "output/current.json") ?? "").path);
+  } catch (error) {
+    if (error instanceof HeldUnread) return fail("unreadable", "output/current.json", error.message);
     return fail("no-render", "output/current.json", "the episode has no current render: render it first");
   }
   const renderPath = `output/${render}`;
@@ -74,12 +77,20 @@ export function proposeReference(
   }
   let report: { timeline?: { hash?: unknown } } | null;
   try {
-    report = JSON.parse(readFileSync(join(episodeDir, reportPath), "utf-8"));
-  } catch {
+    report = JSON.parse(needHeldSync("record", join(episodeDir, reportPath), reportPath).toString("utf-8"));
+  } catch (error) {
+    if (error instanceof HeldUnread) return fail("unreadable", reportPath, error.message);
     report = null;
   }
   const timelineFile = join(episodeDir, EDIT_TIMELINE_PATH);
-  const timelineBytes = existsSync(timelineFile) ? readFileSync(timelineFile) : Buffer.alloc(0);
+  let timelineBytes: Buffer, specBytes: Buffer;
+  try {
+    timelineBytes = askHeldSync("cut", timelineFile, EDIT_TIMELINE_PATH) ?? Buffer.alloc(0);
+    specBytes = needHeldSync("spec", join(episodeDir, EPISODE_SPEC_PATH), EPISODE_SPEC_PATH);
+  } catch (error) {
+    if (!(error instanceof HeldUnread)) throw error;
+    return fail("unreadable", error.shown, error.message);
+  }
   if (report?.timeline?.hash !== sha256(timelineBytes)) {
     return fail("timeline-changed", EDIT_TIMELINE_PATH,
       `${EDIT_TIMELINE_PATH} is not the timeline ${render} was made from: render it again, or restore the timeline`);
@@ -92,7 +103,7 @@ export function proposeReference(
   } catch (error) {
     return fail("bad-timeline", EDIT_TIMELINE_PATH, `${EDIT_TIMELINE_PATH} is not JSON: ${(error as Error).message}`);
   }
-  if (timelineDoc?.derivedFrom?.spec?.hash !== sha256(readFileSync(join(episodeDir, EPISODE_SPEC_PATH)))) {
+  if (timelineDoc?.derivedFrom?.spec?.hash !== sha256(specBytes)) {
     return fail("spec-changed", EPISODE_SPEC_PATH,
       `${EPISODE_SPEC_PATH} changed after ${EDIT_TIMELINE_PATH} was compiled: render the episode again before proposing it`);
   }
@@ -120,7 +131,7 @@ export function proposeReference(
   try {
     putCopy(join(episodeDir, EPISODE_SPEC_PATH), join(episodeDir, snapshotDir, "episode-spec.json"), { own: "reference-snapshot" });
     putCopy(join(episodeDir, EDIT_TIMELINE_PATH), join(episodeDir, snapshotDir, "edit-timeline.json"), { own: "reference-snapshot" });
-    const hashOf = (relative: string) => sha256(readFileSync(join(episodeDir, relative)));
+    const hashOf = (relative: string) => sha256(needHeldSync("cut", join(episodeDir, relative), relative));
     proposal = {
       apiVersion: "studio.video/v1alpha1",
       kind: "SeriesReference",

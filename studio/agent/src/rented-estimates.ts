@@ -11,6 +11,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ESTIMATES_FILE, MachineError, withFileLock, writeWhole, type Machine } from "@av/machines";
 import { RENTED_MAX_SECONDS, rentedTimeLimit, suggestedCap, termsOf } from "./rented-approval.js";
+import { readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 export const RENTED_SPEEDS_RELATIVE = join(".render", "rented-speeds.json");
 
@@ -84,7 +85,7 @@ type Speeds = Record<string, Record<string, Speed>>;
 function readSpeeds(file: string, strict = false): Speeds {
   if (!existsSync(file)) return {};
   try {
-    const value = JSON.parse(readFileSync(file, "utf-8")) as { machines?: Speeds };
+    const value = JSON.parse(readHeldTextSync("record", file)) as { machines?: Speeds };
     return value.machines ?? {};
   } catch (e) {
     if (strict) throw new MachineError("bad-machines-file", `${file} does not parse (${e instanceof Error ? e.message : String(e)}): fix or remove it; this run's speed is not recorded`);

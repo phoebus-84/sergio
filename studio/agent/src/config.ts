@@ -9,6 +9,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { FILE_NAMES, HARNESS_NAMES, holdStart, isHeld, otherCaseIn, otherCaseWords, ownAddress, shownAddress, StartFolderError } from "@av/start-environment";
 import { ARCHIVE_KEY_NAMES, ATLAS_KEY_NAME, besideEnvironment, parseEnvFile } from "@studio/contracts/src/provider-keys.mjs";
+import { readHeldText } from "@studio/contracts/src/held-files.mjs";
 
 // ── Configuration types ─────────────────────────────────────────────────────
 
@@ -263,7 +264,7 @@ export async function resolveConfig(): Promise<StudioConfig> {
     // Try reading from .gateway-token file
     try {
       const tokenFile = path.resolve(process.cwd(), ".gateway-token");
-      gatewayToken = (await fs.readFile(tokenFile, "utf-8")).trim();
+      gatewayToken = (await readHeldText("settings", tokenFile)).trim();
       diagnostics.push({
         level: "info",
         key: "gatewayToken",

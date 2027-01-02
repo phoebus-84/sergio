@@ -22,7 +22,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { probe } from "@av/blender";
@@ -46,6 +46,7 @@ import { modelFor, notHere, unitOf, type Chosen } from "./model-choice.js";
 import { falId, runsOnly } from "./model-runs.js";
 import type { ToolRoles } from "./tool-roles.js";
 import type { ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
+import { needHeld, needHeldHash } from "@studio/contracts/src/held-files.mjs";
 
 export const RETARGET_TOOL = "pva_retarget_clip";
 export const MOTION_TOOL = "pva_generate_motion";
@@ -130,7 +131,7 @@ export async function carryClip(request: CarryRequest, extra: Record<string, unk
   const work = mkdtempSync(join(tmpdir(), "clip-carry-"));
   try {
     const clip = await sampleClip({ path: request.sourceFull, outputDir: join(work, "sample"), ...(request.action ? { action: request.action } : {}) }, request.signal ? { signal: request.signal } : {});
-    const rigBytes = readFileSync(request.rigFull);
+    const rigBytes = await needHeld("media", request.rigFull, basename(request.rigFull));
     const { bytes, report } = retargetClip(rigBytes, clip, {
       name: request.name,
       ...(request.faces ? { faces: request.faces } : {}), ...(request.sourceFaces ? { sourceFaces: request.sourceFaces } : {}),
@@ -146,7 +147,7 @@ export async function carryClip(request: CarryRequest, extra: Record<string, unk
       rig: basename(request.rigFull),
       rigSha256: sha256(rigBytes),
       source: basename(request.sourceFull),
-      sourceSha256: sha256(readFileSync(request.sourceFull)),
+      sourceSha256: await needHeldHash("media", request.sourceFull, basename(request.sourceFull)),
       action: clip.action,
       faces: request.faces ?? "+z",
       sourceFaces: request.sourceFaces ?? "+z",

@@ -12,14 +12,15 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { join, relative } from "node:path";
 import { load as parseYaml } from "js-yaml";
 import { ArchiveError, DEFAULT_POLICY, licenceAllowed, type Archive, type LicencePolicy, type MediaType, type Quality } from "@av/archive-media";
 import { checkPictures, checkProvenance, checkReferences, deriveMedia, fetchIntoWorkspace, findLocalMedia, reuseLocalMedia } from "@studio/episode";
 import { channelPath, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { WORKSPACE_PARAMS, workspaceOf } from "./workspace-target.js";
 import { sharedArchive } from "./archives.js";
+import { askHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 const SLUG = /^[a-z0-9][a-z0-9._-]*$/i;
 
@@ -38,9 +39,9 @@ const KINDS = /^(public-domain|CC0|CC-BY(-NC)?(-SA|-ND)?|provider:[a-z0-9.-]+)$/
 export function archiveSettings(libraryRoot: string, channel: string, series?: string): ArchiveSettings {
   const read = (dir: string): Record<string, unknown> => {
     const file = join(dir, "settings.yaml");
-    if (!existsSync(file)) return {};
+    const text = askHeldTextSync("settings", file, relative(libraryRoot, file));
     // A file of only comments is no settings.
-    const text = readFileSync(file, "utf-8");
+    if (text === null) return {};
     if (text.split(/\r?\n/).every((line) => /^\s*(#.*)?$/.test(line))) return {};
     const doc = parseYaml(text, { filename: file }) as { archiveMedia?: unknown } | null | undefined;
     const section = doc?.archiveMedia;

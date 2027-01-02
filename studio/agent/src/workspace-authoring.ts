@@ -15,7 +15,6 @@
 // ---------------------------------------------------------------------------
 
 import { existsSync, mkdirSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { DoorRefused, inOneGo } from "@studio/contracts/src/doors.mjs";
 import { keptInOneGo } from "@studio/contracts/src/kept-in-one-go.mjs";
 import { placeAsked, putFile } from "@studio/contracts/src/guarded-write.mjs";
@@ -34,6 +33,7 @@ import { newEpisodeLayout } from "@studio/episode";
 import { approachMade } from "./approach-tools.js";
 import { resolveConfig } from "./config.js";
 import { refuseLinkToNothing, writePlace } from "./trust-guards.js";
+import { askHeld } from "@studio/contracts/src/held-files.mjs";
 
 const SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 
@@ -100,16 +100,8 @@ function assertContained(root: string, target: string): void {
   }
 }
 
-async function pathExists(target: string): Promise<boolean> {
-  try {
-    await readFile(target);
-    return true;
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "EISDIR") return code === "EISDIR";
-    throw error;
-  }
-}
+/** Whether a level has its own file; one that is there and cannot be read stops what would be made under it. */
+const isMade = async (root: string, file: string): Promise<boolean> => await askHeld("record", file, path.relative(root, file)) !== null;
 
 /**
  * How often the making is asked for. The gateway's route gives a unit its
@@ -250,7 +242,7 @@ export async function createSeriesWorkspace(input: CreateSeriesInput, libraryRoo
 
   const root = libraryRoot ?? (await resolveConfig()).libraryRoot;
   const channelDir = channelPath(root, input.channel);
-  if (!(await pathExists(path.join(channelDir, "channel.json")))) {
+  if (!(await isMade(root, path.join(channelDir, "channel.json")))) {
     throw new Error(`Channel does not exist: ${input.channel}`);
   }
 
@@ -293,7 +285,7 @@ export async function createEpisodeWorkspace(input: CreateEpisodeInput, libraryR
 
   const root = libraryRoot ?? (await resolveConfig()).libraryRoot;
   const seriesDir = seriesPath(root, input.channel, input.series);
-  if (!(await pathExists(path.join(seriesDir, "series.json")))) {
+  if (!(await isMade(root, path.join(seriesDir, "series.json")))) {
     throw new Error(`Series does not exist: ${input.channel}/${input.series}`);
   }
 

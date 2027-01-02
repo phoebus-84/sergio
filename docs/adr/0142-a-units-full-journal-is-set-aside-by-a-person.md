@@ -21,7 +21,7 @@ further, so a unit that reached it took no more work, and nothing but the journa
 3. **The new one begins with a line of its own, and then with the lines of the old one that are still in force, as they were.** The first line, `journal-set-aside`, names every journal kept with its length, and says of each stage how many attempts and takes
    are in those alone and the highest number any had. An attempt is numbered past the highest there was, by that line and by the lines themselves, and the limit of a stage's tries counts those the line tells of. The lines that are carried:
    - everything spent and put aside, always whole: money is not summed up;
-   - of each stage, its last success and all since, the take it stands on, every choice of a take with that take, and the reviews that hold or that wait; and everything a person decided, as they signed it. Another
+   - of each stage, its last success and all since, the take it stands on, every choice of a take with that take, and the reviews that hold or that wait; and everything a person decided, as they signed it, with the agent's last approval and what it sent back after. Another
      reader may tell another thing of a person's line than one's own does: with a key that was replaced, in a channel that several decide in, or of a unit that was renamed;
    - what came over a stage since it was last done and approved, a try more that was granted, the pairings that an approval proves, and what a person had changed of a take's files;
    - each run that has no end yet, each step that a process was stopped in, and each freeing of space not yet known to be said.

@@ -3,15 +3,16 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fsp from "node:fs/promises";
 import fs, { appendFileSync, closeSync, constants, mkdirSync, mkdtempSync, readFileSync, readSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { HELD_FILES, mostOf, readHeld, readHeldSync, readHeldText, readHeldTextSync } from "../src/held-files.mjs";
+import { HELD_FILES, HeldUnread, askHeld, askHeldSync, askHeldTextSync, mostOf, needHeld, needHeldHash, needHeldSync, readHeld, readHeldSync, readHeldText, readHeldTextSync } from "../src/held-files.mjs";
 import * as disk from "../src/disk.mjs";
-import { copyRegularFileSync, openRegularFile, openRegularFileSync, readRegularFile, readRegularFileSync, someLineSync, whyNotRead } from "../src/regular-file.mjs";
+import { copyRegularFile, copyRegularFileSync, hashRegularFile, openRegularFile, openRegularFileSync, readRegularFile, readRegularFileSync, someLineSync, whyNotRead } from "../src/regular-file.mjs";
 
 const box = (t) => {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "held-")));
@@ -179,4 +180,55 @@ test("each kind says what it is, where it is kept and how long it may be, and is
     truncateSync(file, most);
     if (most <= 8 * MiB) assert.deepEqual([(await readHeld(kind, file)).length, readHeldSync(kind, file).length], [most, most], kind);
   }
+});
+
+test("what a file holds, asked for by whoever says what it could not read: nothing where there is none, and where there is one that cannot be read, which, why and what a person does", async (t) => {
+  const dir = box(t), at = (name) => path.join(dir, name);
+  writeFileSync(at("there"), "said");
+  symlinkSync(at("there"), at("linked"));
+  const SHAPES = { "at once": askHeldSync, "waited for": askHeld }, NEEDS = { "at once": needHeldSync, "waited for": needHeld, "its hash": needHeldHash };
+  for (const [shape, ask] of Object.entries(SHAPES)) {
+    for (const name of ["there", "linked"]) assert.equal(String(await ask("settings", at(name), "a/b")), "said", shape);
+    assert.equal(await ask("settings", at("none"), "a/b"), null, shape);
+  }
+  assert.equal(askHeldTextSync("settings", at("there"), "a/b"), "said");
+  assert.equal(askHeldTextSync("settings", at("none"), "a/b"), null);
+  assert.equal(await needHeldHash("media", at("linked"), "a/b"), createHash("sha256").update("said").digest("hex"));
+  for (const need of Object.values(NEEDS)) await assert.rejects(async () => need("settings", at("none"), "a/b"), (error) => error instanceof HeldUnread && error.shown === "a/b" && error.message === "a/b is not there");
+
+  symlinkSync(at("gone"), at("to nothing"));
+  writeFileSync(at("long"), "");
+  truncateSync(at("long"), mostOf("settings") + 1);
+  for (const [what, make] of Object.entries(NO_FILE)) make(at(what));
+  for (const what of ["to nothing", "long", path.join("there", "under"), ...Object.keys(NO_FILE)]) for (const [shape, ask] of Object.entries({ ...SHAPES, ...Object.fromEntries(Object.entries(NEEDS).map(([name, need]) => [`${name}, needed`, need])) })) {
+    await assert.rejects(async () => ask("settings", at(what), "a/b"), (error) => error instanceof HeldUnread && /^a\/b cannot be read: it is .+\. A person puts the file right, or takes it away, and the same can be asked again$/.test(error.message) && !error.message.includes(dir), `${what}, ${shape}`);
+  }
+});
+
+test("a hash is of what the file held when it was opened, a piece at a time, and stops when it is asked to", async (t) => {
+  const dir = box(t), file = path.join(dir, "a"), bytes = Buffer.alloc(3 * 2 ** 20 + 7, "ab");
+  writeFileSync(file, bytes);
+  const made = hashRegularFile(file);
+  assert.equal(await made, createHash("sha256").update(bytes).digest("hex"));
+  await assert.rejects(hashRegularFile(file, { maxBytes: 9 }), { code: "FILE_TOO_LARGE" });
+  await assert.rejects(hashRegularFile(file, { signal: AbortSignal.abort(new Error("stopped")) }), /stopped/);
+  // One that is written to as it is read: what is added is none of it.
+  let asked = 0;
+  assert.equal(await hashRegularFile(file, { signal: { throwIfAborted: () => { if ((asked += 1) === 1) appendFileSync(file, Buffer.alloc(2 ** 21, "z")); } } }), createHash("sha256").update(bytes).digest("hex"));
+  assert.ok(asked > 1);
+  writeFileSync(path.join(dir, "empty"), "");
+  assert.equal(await hashRegularFile(path.join(dir, "empty")), createHash("sha256").digest("hex"));
+});
+
+test("a copy waited for is of a regular file alone, and takes no place of one where it may not", async (t) => {
+  const dir = box(t), file = path.join(dir, "a"), to = path.join(dir, "b");
+  writeFileSync(file, "said");
+  await copyRegularFile(file, to);
+  assert.equal(readFileSync(to, "utf-8"), "said");
+  await assert.rejects(copyRegularFile(file, to, constants.COPYFILE_EXCL), { code: "EEXIST" });
+  for (const [what, make] of Object.entries(NO_FILE)) {
+    make(path.join(dir, what));
+    await assert.rejects(copyRegularFile(path.join(dir, what), path.join(dir, "c")), { code: "NOT_A_REGULAR_FILE" }, what);
+  }
+  assert.ok(!fs.existsSync(path.join(dir, "c")));
 });

@@ -8,8 +8,9 @@
 // module that the guard of a path itself stands on (sheet-reviews.mjs).
 // ---------------------------------------------------------------------------
 
+import { createHash } from "node:crypto";
 import { closeSync, constants, copyFileSync, fstatSync, openSync, readSync } from "node:fs";
-import { NotRegularFile, openRegular, readRegular } from "./disk.mjs";
+import { NotRegularFile, copyFile, openRegular, readRegular } from "./disk.mjs";
 
 /** A regular file longer than whoever reads it takes: none of it was read. */
 export class FileTooLarge extends Error {
@@ -35,6 +36,24 @@ export const readRegularFile = (file, { maxBytes = Infinity } = {}) =>
  */
 export const openRegularFile = (file, { maxBytes = Infinity } = {}) =>
   openRegular(file, (size) => (size > maxBytes ? new FileTooLarge(size, maxBytes) : null));
+
+/** The sha256 of a regular file, in hex, for code that can wait: a piece at a time, of what it held when it was opened. Refuses as `readRegularFile`. */
+export async function hashRegularFile(file, { maxBytes = Infinity, signal } = {}) {
+  const { handle, stat: { size } } = await openRegularFile(file, { maxBytes });
+  try {
+    const hash = createHash("sha256"), piece = Buffer.allocUnsafe(Math.min(1024 * 1024, Math.max(1, size)));
+    for (let at = 0; at < size;) {
+      signal?.throwIfAborted();
+      const { bytesRead } = await handle.read(piece, 0, Math.min(piece.length, size - at), at);
+      if (bytesRead === 0) break;
+      hash.update(piece.subarray(0, bytesRead));
+      at += bytesRead;
+    }
+    return hash.digest("hex");
+  } finally {
+    await handle.close();
+  }
+}
 
 /** A descriptor of a regular file, opened at once and to read; whoever asks closes it, and reads no more than it held (`bytesOfSync`). Refuses as `readRegularFileSync`. */
 export const openRegularFileSync = (file, options) => openedSync(file, options).fd;
@@ -69,6 +88,16 @@ export function copyRegularFileSync(from, to, mode = 0) {
     copyFileSync(process.platform === "linux" ? `/proc/self/fd/${fd}` : from, to, mode);
   } finally {
     closeSync(fd);
+  }
+}
+
+/** The same, for code that can wait. */
+export async function copyRegularFile(from, to, mode = 0) {
+  const { handle } = await openRegularFile(from);
+  try {
+    await copyFile(process.platform === "linux" ? `/proc/self/fd/${handle.fd}` : from, to, mode);
+  } finally {
+    await handle.close();
   }
 }
 
@@ -147,4 +176,5 @@ export const whyNotRead = (error) =>
     : error?.code === "FILE_TOO_LARGE" ? error.message
       // Said of what is there: its name leads to nothing.
       : error?.code === "ENOENT" ? "it is a link to nothing"
+      : error?.code === "ENOTDIR" ? "it is in no folder: a part of its path is a file"
       : error?.code ?? "the machine could not read it");

@@ -32,7 +32,7 @@ import { ffmpegOf } from "@av/media-input/programs";
 import { shownAddress } from "@av/start-environment";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import {
@@ -59,6 +59,7 @@ import { gpuLockOf, machineDeps, MACHINES_RELATIVE, studioMachines } from "./mac
 import { putNarration } from "./narration-put.js";
 import { jsonText, putInUnit } from "./unit-writes.js";
 import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
+import { needHeld, needHeldSync } from "@studio/contracts/src/held-files.mjs";
 
 export { COMFYUI_CONFIG_ENV, COMFYUI_CONFIG_RELATIVE, COMFYUI_URL_ENV, comfyUiConfig } from "./comfyui-library.js";
 export const COMFYUI_PROVIDER = "comfyui-qwen";
@@ -242,7 +243,7 @@ async function flacToWav(flac: Buffer, canonical = false, signal?: AbortSignal):
       child.on("close", (code) => resolve({ status: code, stderr: err }));
     });
     if (status !== 0) throw new Error(`FFmpeg could not turn the server's FLAC into a WAV: ${stderr.trim().slice(-500) || "ffmpeg not found"}`);
-    return readFileSync(output);
+    return needHeldSync("media", output, "the WAV that FFmpeg made");
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -344,7 +345,7 @@ function cloneConsent(r: ComfyUiSpeechRequest, referenceBytes?: Buffer): Record<
  */
 export function checkVoiceConsent(file: { absolutePath: string; relativePath: string }, bound: { referenceBytes: Buffer } | { savedVoice: string }): Record<string, unknown> {
   const referenceBytes = "referenceBytes" in bound ? bound.referenceBytes : undefined;
-  const bytes = readFileSync(file.absolutePath);
+  const bytes = needHeldSync("settings", file.absolutePath, file.relativePath);
   if (bytes.length > 16_384) throw new Error("voice consent record exceeds 16 KiB");
   const value: unknown = JSON.parse(bytes.toString("utf-8"));
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("voice consent must be a JSON object");
@@ -383,7 +384,7 @@ export async function synthesizeWithComfyUi(r: ComfyUiSpeechRequest): Promise<Co
   const saved = r.voice?.startsWith(SAVED_PREFIX) ? r.voice.slice(SAVED_PREFIX.length) : undefined;
   if (saved !== undefined && r.instruct) throw new Error("a saved voice takes no instruct: its manner is the reference's");
 
-  const referenceBytes = r.reference ? readFileSync(r.reference.absolutePath) : undefined;
+  const referenceBytes = r.reference ? await needHeld("media", r.reference.absolutePath, r.reference.relativePath) : undefined;
   const consent = cloneConsent(r, referenceBytes);
   r.signal?.throwIfAborted();
   const endpoint = r.machine ? await comfyUiEndpointOn(r.libraryRoot, r.machine) : await comfyUiEndpoint(r.libraryRoot);
@@ -546,7 +547,7 @@ export async function cleanVoiceWithComfyUi(r: ComfyUiCleanRequest): Promise<{ r
   const endpoint = await comfyUiEndpoint(r.libraryRoot);
   if (!endpoint) throw new Error(COMFYUI_NOT_CONFIGURED);
   const config = endpoint.config;
-  const inputBytes = readFileSync(r.input.absolutePath);
+  const inputBytes = await needHeld("media", r.input.absolutePath, r.input.relativePath);
   const cleaned = await onServer(endpoint, () => cleanVoice({
       client: createComfyUiClient({ baseUrl: endpoint.url }),
       // Only the extension leaves this machine: the package names the upload by its content's hash.

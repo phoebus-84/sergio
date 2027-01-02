@@ -17,12 +17,16 @@ export declare function readRegularFileSync(file: string, options?: RegularFileO
 export declare function readRegularFile(file: string, options?: RegularFileOptions): Promise<Buffer>;
 /** The same, held open: whoever asks closes the handle. */
 export declare function openRegularFile(file: string, options?: RegularFileOptions): Promise<{ handle: FileHandle; stat: Stats }>;
+/** Its sha256, in hex, a piece at a time. */
+export declare function hashRegularFile(file: string, options?: RegularFileOptions & { signal?: AbortSignal }): Promise<string>;
 /** A descriptor of a regular file, opened at once and to read; whoever asks closes it. */
 export declare function openRegularFileSync(file: string, options?: RegularFileOptions): number;
 /** What an open file holds of its first `size` bytes, at once. */
 export declare function bytesOfSync(fd: number, size: number): Buffer;
 /** `copyFileSync` of a regular file alone. */
 export declare function copyRegularFileSync(from: string, to: string, mode?: number): void;
+/** The same, for code that can wait. */
+export declare function copyRegularFile(from: string, to: string, mode?: number): Promise<void>;
 /** Why a file was not read, in words that name no place of the machine. */
 export declare function whyNotRead(error: unknown): string;
 /** How much of a journal is read for an answer: held-files.mjs says it. */

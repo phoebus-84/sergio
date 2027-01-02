@@ -13,7 +13,7 @@ import { fileInput } from "@av/media-input";
 import { ffmpegOf, ffprobeOf } from "@av/media-input/programs";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import { moveFolder, putMade } from "@studio/contracts/src/guarded-write.mjs";
@@ -35,6 +35,7 @@ import {
   type Verdict,
 } from "./version-diff.js";
 import { notWritable } from "./inside.js";
+import { askHeldSync, needHeldHash, needHeldSync } from "@studio/contracts/src/held-files.mjs";
 
 const exec = promisify(execFile);
 
@@ -60,15 +61,16 @@ export interface Version {
 
 const sha256Text = (bytes: Buffer | string) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 
-async function sha256File(path: string): Promise<string> {
-  const hash = createHash("sha256");
-  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
-  return `sha256:${hash.digest("hex")}`;
-}
+const sha256File = async (path: string, shown: string): Promise<string> => `sha256:${await needHeldHash("media", path, shown)}`;
 
-const readJson = (path: string): any => {
+/** What a document says; undefined where there is none, or it is no JSON. One that cannot be read throws HeldUnread, which names it. */
+const readJson = (kind: "record" | "cut", path: string, shown: string): any => {
+  const bytes = askHeldSync(kind, path, shown);
+  return bytes === null ? undefined : jsonOf(bytes);
+};
+const jsonOf = (bytes: Buffer): any => {
   try {
-    return JSON.parse(readFileSync(path, "utf-8"));
+    return JSON.parse(bytes.toString("utf-8"));
   } catch {
     return undefined;
   }
@@ -138,11 +140,11 @@ async function measured(video: string, timelineDoc: unknown, notes: string[]): P
 
 async function renderVersion(episodeDir: string, renderId: string): Promise<Version> {
   const video = join(episodeDir, "output", `${renderId}.mp4`);
-  const report = readJson(join(episodeDir, "output", `${renderId}.report.json`));
+  const report = readJson("record", join(episodeDir, "output", `${renderId}.report.json`), `output/${renderId}.report.json`);
   if (!existsSync(video) || report === undefined) {
     throw new CompareError("no-such-render", `output/${renderId}.mp4 and its report are not both in this episode`);
   }
-  const hash = await sha256File(video);
+  const hash = await sha256File(video, `output/${renderId}.mp4`);
   if (hash !== report?.render?.hash) {
     throw new CompareError("render-changed", `output/${renderId}.mp4 is not the video its report describes (${hash}, the report says ${report?.render?.hash})`);
   }
@@ -150,11 +152,11 @@ async function renderVersion(episodeDir: string, renderId: string): Promise<Vers
   const snapshotPath = `output/${renderId}.timeline.json`;
   let timeline: Version["timeline"] = null;
   let timelineDoc: unknown;
-  if (existsSync(join(episodeDir, snapshotPath))) {
-    const text = readFileSync(join(episodeDir, snapshotPath));
+  const text = askHeldSync("cut", join(episodeDir, snapshotPath), snapshotPath);
+  if (text !== null) {
     if (sha256Text(text) === report?.timeline?.hash) {
       timeline = { path: snapshotPath, hash: sha256Text(text) };
-      timelineDoc = readJson(join(episodeDir, snapshotPath));
+      timelineDoc = jsonOf(text);
     } else {
       notes.push(`${snapshotPath} is not the timeline the report names: aligned by time`);
     }
@@ -166,7 +168,7 @@ async function renderVersion(episodeDir: string, renderId: string): Promise<Vers
 
 async function referenceVersion(episodeDir: string, ref: string, templateId: string, referenceId: string): Promise<Version> {
   const seriesDir = dirname(dirname(episodeDir));
-  const descriptor = readJson(join(seriesDir, "templates", templateId, "references", `${referenceId}.json`));
+  const descriptor = readJson("record", join(seriesDir, "templates", templateId, "references", `${referenceId}.json`), `templates/${templateId}/references/${referenceId}.json`);
   // This episode is <channel>/series/<series>/episodes/<episode>: a reference names its own series.
   const series = basename(seriesDir);
   const channel = basename(dirname(dirname(seriesDir)));
@@ -180,13 +182,13 @@ async function referenceVersion(episodeDir: string, ref: string, templateId: str
   if (!video || !timelinePath || !existsSync(video) || !existsSync(timelinePath)) {
     throw new CompareError("reference-changed", `the files of reference ${referenceId} are not in its episode`);
   }
-  const hash = await sha256File(video);
-  const timelineText = readFileSync(timelinePath);
+  const hash = await sha256File(video, descriptor.render.path);
+  const timelineText = needHeldSync("cut", timelinePath, descriptor.timeline.path);
   if (hash !== descriptor.render.hash || sha256Text(timelineText) !== descriptor.timeline.hash) {
     throw new CompareError("reference-changed", `the render or timeline of reference ${referenceId} is not what its descriptor says`);
   }
   const notes = ["signature not checked: run vpr reference verify for trust"];
-  const sized = await measured(video, readJson(timelinePath), notes);
+  const sized = await measured(video, jsonOf(timelineText), notes);
   return {
     ref,
     episodeDir: refEpisode,
@@ -207,7 +209,7 @@ export async function resolveVersion(episodeDir: string, ref: VersionRef): Promi
 
 /** The render output/current.json points at. */
 function currentRender(episodeDir: string): string {
-  const current = readJson(join(episodeDir, "output", "current.json"));
+  const current = readJson("record", join(episodeDir, "output", "current.json"), "output/current.json");
   if (typeof current?.renderId !== "string") throw new CompareError("no-render", "this episode has no current render (output/current.json) to compare");
   return current.renderId;
 }
@@ -237,7 +239,7 @@ async function decode(video: string, frames: number[], width: number, height: nu
   } catch (error) {
     throw new CompareError("decode-failed", `ffmpeg could not decode ${video}: ${(error as Error).message}`);
   }
-  const bytes = readFileSync(raw);
+  const bytes = needHeldSync("media", raw, "the frames that FFmpeg gave");
   const size = width * height;
   if (bytes.length < size * unique.length) {
     throw new CompareError("decode-failed", `${video} gave ${Math.floor(bytes.length / size)} of the ${unique.length} frames asked for`);
@@ -377,7 +379,7 @@ export async function compareVersions(episodeDir: string, options: CompareOption
         drawn.push(out);
       }
       const stacked = join(temp, "changed.jpg");
-      if (drawn.length === 1) writeFileSync(stacked, readFileSync(drawn[0]!));
+      if (drawn.length === 1) writeFileSync(stacked, needHeldSync("media", drawn[0]!, "the frames that were drawn"));
       else await ffmpeg([...drawn.flatMap((d) => ["-i", d]), "-filter_complex", `vstack=inputs=${drawn.length}`, "-frames:v", "1", "-q:v", "3", stacked]);
     }
     rmSync(frames, { recursive: true, force: true });

@@ -6,13 +6,14 @@
 // without flooding the model window.
 // ---------------------------------------------------------------------------
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { channelPath, episodePath, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { readEpisodeManifest, readSource } from "@studio/episode";
 import { approachLines } from "../src/approach-tools.js";
 import { gatewayOf, resolveConfig } from "../src/config.js";
 import type { SkillCatalog } from "../src/skills.js";
+import { readHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -220,7 +221,7 @@ export async function libraryInstructions(libraryRoot: string, channel: string, 
   const pins = join(episodePath(libraryRoot, channel, series, episode), "source", "pins");
   for (const name of existsSync(pins) ? readdirSync(pins).filter((n) => n.endsWith(".json")).sort() : []) {
     try {
-      const pin = JSON.parse(readFileSync(join(pins, name), "utf-8")) as { id?: string; source?: { kind?: string; name?: string } };
+      const pin = JSON.parse(readHeldTextSync("record", join(pins, name))) as { id?: string; source?: { kind?: string; name?: string } };
       if (pin.source?.kind !== "channel-source" || typeof pin.source.name !== "string") continue;
       const info = await readSource(libraryRoot, channel, pin.source.name);
       out.push(`${rel(channel, "sources", pin.source.name, "README.md")}: source pinned as "${pin.id}"${info.status ? ` (${info.status})` : ""}${info.problem ? ` ⚠️ ${info.problem}` : ""}`);

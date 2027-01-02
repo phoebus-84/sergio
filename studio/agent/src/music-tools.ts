@@ -245,7 +245,9 @@ export function registerMusicTools(pi: ExtensionAPI): void {
         if (listed.orphans.length > 0) lines.push("- rendered from pieces that are gone:", ...listed.orphans.map(render));
         if (listed.invalid.length > 0) lines.push(`⚠️ unreadable records: ${listed.invalid.join(", ")}`);
         // Generated music is a source of its own (ADR-0055): it has a receipt, not a piece.
-        const generated = listGeneratedMusic(ws.dir);
+        const unread: string[] = [];
+        const generated = listGeneratedMusic(ws.dir, unread);
+        lines.push(...unread.map((line) => `⚠️ ${line}`));
         if (generated.length > 0) {
           lines.push("- generated (ComfyUI):", ...generated.map((g) => `  - ${g.path}${g.missing ? " (MISSING or replaced)" : ""}: ${g.workflow}` +
             `${g.seed !== null ? `, seed ${g.seed}` : ""}${g.durationSeconds !== null ? `, ${g.durationSeconds} s` : ""} → ${g.receiptPath}`));

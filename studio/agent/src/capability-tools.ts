@@ -11,7 +11,7 @@ import { withFileMutationQueue, type ExtensionAPI } from "@earendil-works/pi-cod
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
-import { writeFileSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { writeFileSync, existsSync, readdirSync, statSync } from "node:fs";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { engineTarget, hostsConfigOf, probeEngine, remoteRenderer, sharedRenderer, type RemoteRenderResult, type SharedRenderResult } from "@av/render-worker";
 import { findMachine, LOCAL as LOCAL_MACHINE, place, type Machine, type Machines } from "@av/machines";
@@ -111,6 +111,7 @@ import {
   writeEditTimeline,
   type Validation,
 } from "@studio/episode";
+import { askHeldTextSync, needHeldSync } from "@studio/contracts/src/held-files.mjs";
 
 // ── Inline fal client (avoids dynamic import complexity in Pi) ──────────────
 
@@ -497,10 +498,13 @@ export function checkSpeech(p: SpeechAsk, provider: string): void {
 
 // ── Narration ──────────────────────────────────────────────────────────────
 
+const NARRATION_MANIFEST = "artifacts/narration/narration-manifest.json";
+
 export function canonicalNarrationPath(episodeDir: string): string | null {
   const manifestPath = join(episodeDir, "artifacts", "narration", "narration-manifest.json");
-  if (!existsSync(manifestPath)) return null;
-  const manifest = JSON.parse(readFileSync(manifestPath, "utf-8")) as any;
+  const text = askHeldTextSync("record", manifestPath, NARRATION_MANIFEST);
+  if (text === null) return null;
+  const manifest = JSON.parse(text) as any;
   const finalWav = manifest.finalWav ?? manifest.final_wav;
   if (typeof finalWav?.path !== "string" || finalWav.path.length === 0) {
     throw new Error("Canonical narration manifest has no final WAV path");
@@ -923,7 +927,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             `scale it from there rather than draw it again. ${(normalized.stderr || normalized.stdout).trim().slice(-1000)}`,
           );
         }
-        return readFileSync(scaled);
+        return needHeldSync("media", scaled, "the picture at its size");
       });
       files.push({ path: sourcePath, content: result.data });
       source = { path: unitPath(dir, sourcePath), sha256: sha256(result.data) };
@@ -1623,7 +1627,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         const clone = CLONE_VOICE.exec(voice);
         if (clone) {
           const c = await synthesizeWithClone(clone[1]!, params.text, params.language, params.seed, sampling, signal);
-          const wav = readFileSync(c.wav_path);
+          const wav = needHeldSync("media", c.wav_path, "the clone's WAV");
           const wavSha256 = createHash("sha256").update(wav).digest("hex");
           if (wavSha256 !== c.wav_sha256) throw new Error("the clone's WAV changed between the worker and the workspace");
           const receipt = {
@@ -1655,7 +1659,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         const result = await synthesizeSpeech(params.text, voice, params.speed ?? 1.0, params.instruct, params.language, sampling, params.seed, signal);
 
         // The worker's own file, read once: what goes to the workspace's artifacts/narration/ is what the receipt hashes.
-        const wav = readFileSync(result.audioPath);
+        const wav = needHeldSync("media", result.audioPath, "the worker's WAV");
         // The receipt: which job, model and speaker made this WAV, beside it (avg-vzb).
         const r = result.result;
         const receipt = {
@@ -1786,11 +1790,11 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         // that omits it disagrees with the audio it describes by exactly that
         // much. An existing manifest records it; so does the first segment's
         // start offset.
+        // One that is there and cannot be read stops this: it would be written over, and what it said lost.
+        const earlier = askHeldTextSync("record", join(dir, ...NARRATION_MANIFEST.split("/")), NARRATION_MANIFEST);
         let existing: unknown;
         try {
-          existing = JSON.parse(readFileSync(
-            join(dir, "artifacts", "narration", "narration-manifest.json"), "utf-8",
-          ));
+          existing = earlier === null ? undefined : JSON.parse(earlier);
         } catch { /* no earlier manifest to learn from */ }
 
         const document = buildNarrationManifest(dir, {

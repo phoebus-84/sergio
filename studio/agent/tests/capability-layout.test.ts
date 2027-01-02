@@ -1,5 +1,7 @@
 import { describe, expect, it, beforeAll, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { mostOf } from "@studio/contracts/src/held-files.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { guardEpisodePath } from "../src/trust-guards.js";
@@ -89,6 +91,28 @@ describe("capability tools write into the episode", () => {
     expect(existsSync(join(episode, "artifacts", "narration", "narration-manifest.json"))).toBe(true);
     // The path the tools used before the migration.
     expect(existsSync(join(root, PRE_MIGRATION, "artifacts"))).toBe(false);
+  });
+
+  it.each(["too long", "a folder", "a pipe", "a link to nothing", "led to through a file"])("does not write over a manifest that is there and cannot be read: %s", async (bad) => {
+    const episode = join(root, CANONICAL), manifest = join(episode, "artifacts", "narration", "narration-manifest.json"), long = mostOf("record") + 1;
+    mkdirSync(join(episode, "artifacts", "narration"), { recursive: true });
+    wav(join(episode, "artifacts", "narration", "s1.wav"), 2);
+    if (bad === "a folder") mkdirSync(manifest);
+    else if (bad === "a pipe") execFileSync("mkfifo", [manifest]);
+    else if (bad === "a link to nothing") symlinkSync(`${manifest}-gone`, manifest);
+    else if (bad === "led to through a file") { writeFileSync(`${manifest}-file`, ""); symlinkSync(`${manifest}-file/under`, manifest); }
+    else { writeFileSync(manifest, ""); truncateSync(manifest, long); }
+    const was = lstatSync(manifest);
+    const result = await (await tools()).get("pva_write_narration_manifest")!.execute("call-1", { channel: CHANNEL, series: SERIES, episode: EPISODE }, undefined, undefined, undefined);
+    expect([result.isError, JSON.stringify(result)]).toEqual([true, expect.stringMatching(/narration-manifest\.json cannot be read: it is [^"]*\. A person puts the file right/)]);
+    expect([lstatSync(manifest).ino, lstatSync(manifest).size]).toEqual([was.ino, was.size]);
+  });
+
+  it("says of a render's record that cannot be read only that, and what a person does", async () => {
+    mkdirSync(join(root, CANONICAL, "output", "r1.report.json"), { recursive: true });
+    writeFileSync(join(root, CANONICAL, "output", "r1.mp4"), "film");
+    const result = await (await tools()).get("pva_compare_versions")!.execute("call-1", { channel: CHANNEL, series: SERIES, episode: EPISODE, old: "r1", new: "r1" }, undefined, undefined, undefined);
+    expect([result.isError, (result as unknown as { content: { text: string }[] }).content[0]!.text]).toEqual([true, expect.stringMatching(/^❌ output\/r1\.report\.json cannot be read: it is /)]);
   });
 
   it("guards the path the tools actually write to", async () => {

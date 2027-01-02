@@ -25,7 +25,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { RIG_SHOT_DEFAULTS, RIG_SHOT_LIMITS, SHOT_CAMERAS, type ShotCamera } from "@av/blender/rig-shot";
 import { RIG_FACINGS, type RigFacing } from "@av/blender/rig-sheet";
@@ -45,13 +45,14 @@ import { faceOf, feelingAfter, lineOf, noFace, restOf, speechTrack, syncOf, sync
 import { needsFfmpeg } from "./media-programs.js";
 import { restFrame } from "@av/face";
 import { jsonText, putInUnit, type Output, withStaging } from "./unit-writes.js";
+import { needHeldSync } from "@studio/contracts/src/held-files.mjs";
 
 export const STAGE_SHOT_TOOL = "pva_stage_shot";
 
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const XY = /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/;
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
-const fileSha = (path: string) => sha256(readFileSync(path));
+const fileSha = (path: string, shown: string) => sha256(needHeldSync("media", path, shown));
 
 /** A place as it is asked for: a mark's name, or "x, y" in metres. */
 export function placeOf(text: string): StagePlace {
@@ -374,7 +375,7 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
         const does: StageAct[] = (player.does ?? []).map((act, number) => {
           if (act.clip !== undefined && !CLIP_NAME.test(act.clip)) throw new Error(`${name}, act ${number + 1}: clip is the name of one of its clips: letters, digits, dots, underscores and hyphens`);
           const clip = act.clip !== undefined ? rig.clip(act.clip) : null;
-          if (clip) clips[act.clip!] = { file: clip.shown, sha256: fileSha(clip.full) };
+          if (clip) clips[act.clip!] = { file: clip.shown, sha256: fileSha(clip.full, clip.shown) };
           return {
             ...(clip ? { clip: clip.full } : {}), ...(act.loops !== undefined ? { loops: act.loops } : {}), ...(act.seconds !== undefined ? { seconds: act.seconds } : {}),
             ...(act.to !== undefined ? { to: placeOf(act.to) } : {}), ...(act.turn !== undefined ? { turn: act.turn } : {}), ...(act.towards !== undefined ? { towards: act.towards } : {}),
@@ -393,7 +394,7 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
           does: (player.does ?? []).map((act) => ({ ...(act.clip ? { clip: act.clip } : {}), ...(act.to ? { to: act.to } : {}), ...(act.towards ? { towards: act.towards } : {}), ...(act.turn !== undefined ? { turn: act.turn } : {}), ...(act.says !== undefined ? { says: act.says } : {}) })),
           who: rig.cast ? playedBy(rig.cast) : rig.rigShown,
         });
-        kept.push({ name, ...(rig.cast ? { cast: rig.cast } : {}), rig: rig.rigShown, rigSha256: fileSha(rig.rigFull), ...(Object.keys(clips).length ? { clips } : {}), ...(face ? { face: { dir: face.shown, says: [] as unknown[] } } : {}), asked: player });
+        kept.push({ name, ...(rig.cast ? { cast: rig.cast } : {}), rig: rig.rigShown, rigSha256: fileSha(rig.rigFull, rig.rigShown), ...(Object.keys(clips).length ? { clips } : {}), ...(face ? { face: { dir: face.shown, says: [] as unknown[] } } : {}), asked: player });
       }
 
       const videoDir = join(dir, "assets", "video");
@@ -426,7 +427,7 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
           key: blenderKey(params.channel, params.series, params.episode), allowedRoots: [join(LIBRARY_ROOT, params.channel)], libraryRoot: LIBRARY_ROOT, unit: { channel: params.channel, series: params.series, episode: params.episode }, ...(signal ? { signal } : {}), onLog: say,
           ...(frames !== undefined ? { frames, approvedUsd: params.approvedUsd } : {}),
         });
-        const bytes = readFileSync(mediaPath);
+        const bytes = needHeldSync("media", mediaPath, "the shot as it was drawn");
         const outputs: Output[] = [{ path: videoFull, temporary: mediaPath }];
         const provenancePath = join(videoDir, `${params.shotId}.provenance.json`);
         // Every line on one track as long as the shot, at the moment its act began; each mouth measured against its voice.
@@ -458,7 +459,7 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
           staged: kept,
           ...report,
           // The place, by its file; null for an empty stage.
-          set: setFull ? { file: setShown, sha256: fileSha(setFull), ...(params.locationSet ? { locationSet: params.locationSet } : {}), ...(setOf ? { of: setOf } : {}), ...(setPlacement ? { placement: setPlacement } : {}) } : null,
+          set: setFull ? { file: setShown, sha256: fileSha(setFull, setShown ?? basename(setFull)), ...(params.locationSet ? { locationSet: params.locationSet } : {}), ...(setOf ? { of: setOf } : {}), ...(setPlacement ? { placement: setPlacement } : {}) } : null,
           // The machine Blender ran on, when not this one.
           ...(machine ? { machine } : {}),
           madeAt: new Date().toISOString(),

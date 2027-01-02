@@ -19,7 +19,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join } from "node:path";
 import { sizeOf } from "@av/archive-media";
 import { stillExtension, type Still, type Stills } from "@av/reference-stills";
@@ -33,6 +33,7 @@ import { runBy } from "./run-context.js";
 import { sharedStills } from "./archives.js";
 import { guardPath } from "./trust-guards.js";
 import { jsonText, putInUnit, withStaging, type Output } from "./unit-writes.js";
+import { askHeld, needHeld } from "@studio/contracts/src/held-files.mjs";
 
 /** A picture to look at: larger than this is something else. */
 const MAX_PICTURE_BYTES = 64 * 1024 * 1024;
@@ -88,10 +89,7 @@ async function keepRecord(root: string, level: ResearchLevel, definition: string
 }
 
 /** The record a level has under an id, as it is on the disk; null when it has none. */
-const recordAt = (level: ResearchLevel, path: string): Promise<Buffer | null> => readFile(join(level.dir, path)).catch((error: NodeJS.ErrnoException) => {
-  if (error.code === "ENOENT") return null;
-  throw error;
-});
+const recordAt = (level: ResearchLevel, path: string): Promise<Buffer | null> => askHeld("record", join(level.dir, path), path);
 
 /** An id nothing seen from the level has: the one asked, which must be free unless it is replaced, or one made from words. */
 function idFor(asked: string | undefined, words: (string | number | undefined)[], taken: ReadonlyMap<string, Level>, level: ResearchLevel, replace: boolean, tool: string): string {
@@ -357,7 +355,7 @@ export function registerResearchTools(pi: ExtensionAPI, options: { stills?: Stil
       const info = await stat(full).catch(() => null);
       if (!info?.isFile()) throw new Error(`there is no file ${file}`);
       if (info.size > MAX_PICTURE_BYTES) throw new Error(`${file} is over ${MAX_PICTURE_BYTES / 1024 / 1024} MB: a reference is a picture to look at`);
-      const bytes = await readFile(full);
+      const bytes = await needHeld("media", full, file);
       const size = sizeOf(bytes);
       if (!size) throw new Error(`${file} is not a picture that can be read (PNG, JPEG, WebP, GIF, TIFF)`);
       const hash = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
@@ -439,7 +437,7 @@ async function changeRecord(root: string, level: ResearchLevel, params: RecordCh
   if (params.provider !== undefined || params.still !== undefined) throw new Error(another);
   if (params.file !== undefined) {
     const file = isAbsolute(params.file) ? params.file : (await guardPath(level.dir, params.file, `the ${level.at.level}`)).resolved;
-    const bytes = file ? await readFile(file).catch(() => null) : null;
+    const bytes = file ? await askHeld("media", file, params.file) : null;
     if (!bytes) throw new Error(`there is no file ${params.file}`);
     if (`sha256:${createHash("sha256").update(bytes).digest("hex")}` !== old.file.hash) throw new Error(another);
   }

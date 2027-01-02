@@ -24,7 +24,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, extname, join, resolve } from "node:path";
 import { fbxToGlb } from "@av/blender/model-file";
@@ -54,6 +54,7 @@ import { jsonText, othersNamed, putInUnit, type Output } from "./unit-writes.js"
 import { modelFor, notHere, unitOf, type Chosen } from "./model-choice.js";
 import { falId, type Runs } from "./model-runs.js";
 import type { ToolRoles } from "./tool-roles.js";
+import { needHeld } from "@studio/contracts/src/held-files.mjs";
 
 export const RIG_TOOL = "pva_rig_model";
 /** What the tool asks a model for (ADR-0092). */
@@ -278,7 +279,7 @@ export function registerRigTools(pi: ExtensionAPI): void {
       if (rewritten) {
         const work = mkdtempSync(join(tmpdir(), "rig-fbx-"));
         try {
-          sendBytes = readFileSync((await fbxToGlb({ fbxPath: modelFull, outputDir: join(work, "glb") }, signal ? { signal } : {})).glbPath);
+          sendBytes = await needHeld("media", (await fbxToGlb({ fbxPath: modelFull, outputDir: join(work, "glb") }, signal ? { signal } : {})).glbPath, "the .glb that Blender wrote");
         } catch (e) {
           throw new Error(`${params.modelPath} is an FBX, to be written again as a .glb in Blender before it is turned or sent to Meshy, and that failed: ${e instanceof Error ? e.message : String(e)}. ` +
             "Write it as a .glb yourself (Blender: import the FBX, export glTF binary with its textures, no turn) and rig the .glb");

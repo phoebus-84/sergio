@@ -18,7 +18,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { RIG_AXES, RIG_FACINGS, RIG_SHEET_LIMITS, rigSheet, type RigAxis, type RigFacing, type RigClipThrough, type RigSheetReport, type RigStrain, type RigThrough } from "@av/blender/rig-sheet";
 import { blenderApprovalAnswer, blenderKey, MACHINE_PARAM, placeBlender, placeLines, RIG_SHEET_FRAMES, runBlenderAt } from "./blender-place.js";
@@ -26,6 +26,8 @@ import { APPROVED_USD_PARAM } from "./rented.js";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { guardEpisodePath } from "./trust-guards.js";
 import { jsonText, othersNamed, putInUnit, type Output, withStaging } from "./unit-writes.js";
+import { askHeldTextSync, needHeldHash } from "@studio/contracts/src/held-files.mjs";
+import { hashRegularFile } from "@studio/contracts/src/regular-file.mjs";
 
 export const RIG_SHEET_TOOL = "pva_rig_sheet";
 
@@ -35,13 +37,14 @@ export const RIG_STRAIN_MARKS = { strained: 0.02, tornShare: 0.002, fromEdges: 5
 const percent = (share: number) => `${(share * 100).toFixed(1)}%`;
 const slug = (name: string) => name.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "clip";
 
-function readJson(path: string): Record<string, unknown> | null {
-  try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
+/** What a record says; null where there is none, or it is no JSON. */
+function readJson(path: string, shown: string): Record<string, unknown> | null {
+  const text = askHeldTextSync("record", path, shown);
+  try { return text === null ? null : JSON.parse(text); } catch { return null; }
 }
 
-function sha256Of(path: string): string | null {
-  try { return createHash("sha256").update(readFileSync(path)).digest("hex"); } catch { return null; }
-}
+/** Null for a clip that cannot be read: it is not known to be the one played. */
+const sha256Of = (path: string): Promise<string | null> => hashRegularFile(path).catch(() => null);
 
 /** A clip as the sheet keeps it: a clip file played is named, beside the rig, with the bytes it was. */
 type SheetClip = RigSheetReport["clips"][number] & { file?: string; sha256?: string };
@@ -183,9 +186,9 @@ export function registerRigSheetTools(pi: ExtensionAPI): void {
             return { name: file.startsWith(clipPrefix) ? file.slice(clipPrefix.length) : file, path: full };
           }))
         : beside.slice(0, Math.max(0, RIG_SHEET_LIMITS.clips - (params.actions?.length ?? 0)));
-      const rigSha256 = createHash("sha256").update(readFileSync(rigFull)).digest("hex");
+      const rigSha256 = await needHeldHash("media", rigFull, params.rigPath);
       // The bytes of each clip file as Blender is given them: what its sheet shows.
-      const played = new Map(clips.map((clip) => [clip.name, { file: relative(home, clip.path), sha256: sha256Of(clip.path) }]));
+      const played = new Map(await Promise.all(clips.map(async (clip) => [clip.name, { file: relative(home, clip.path), sha256: await sha256Of(clip.path) }] as const)));
 
       const where = await placeBlender(LIBRARY_ROOT, params.machine, signal, { channel: params.channel, series: params.series });
       const waiting = blenderApprovalAnswer(where, LIBRARY_ROOT, [{ frames: RIG_SHEET_FRAMES, engine: "eevee" }], params.approvedUsd);
@@ -207,11 +210,15 @@ export function registerRigSheetTools(pi: ExtensionAPI): void {
         // an earlier sheet of the same file, facing the same way, played, and this one did not, keeps
         // its sheet while the clip is still the bytes it played: a sheet plays eight clips, and a
         // release takes what every sheet of its rig played.
-        const before = readJson(join(home, `${base}.sheet.json`));
+        const before = readJson(join(home, `${base}.sheet.json`), `${base}.sheet.json`);
+        const asPlayed = new Set<string>();
+        for (const clip of Array.isArray(before?.clips) ? before.clips as SheetClip[] : []) {
+          if (typeof clip.file === "string" && typeof clip.sha256 === "string" && await sha256Of(join(home, clip.file)) === clip.sha256) asPlayed.add(clip.file);
+        }
         const earlier = before?.rigSha256 === rigSha256 && before.faces === (params.faces ?? "+z") && Array.isArray(before.clips)
           ? (before.clips as SheetClip[]).filter((clip) => !report.clips.some((now) => now.name === clip.name)
             && typeof clip.sheet === "string" && existsSync(join(home, clip.sheet))
-            && typeof clip.file === "string" && typeof clip.sha256 === "string" && sha256Of(join(home, clip.file)) === clip.sha256)
+            && typeof clip.file === "string" && asPlayed.has(clip.file))
           : [];
         const posesFile = `${base}.poses.png`;
         const outputs: Output[] = [{ path: join(home, posesFile), temporary: join(outputDir, report.poses.sheet) }];

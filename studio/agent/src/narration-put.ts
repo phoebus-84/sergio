@@ -10,12 +10,13 @@
 // becomes of the takes, and the answer says why they did not follow.
 // ---------------------------------------------------------------------------
 
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { extname, join, relative, sep } from "node:path";
 import { OutputRefused } from "@studio/contracts/src/unit-outputs.mjs";
 import { TAKES_PATH, saidOfLeft, takesFollowing, type FollowingTakes, type NewNarration } from "@studio/episode";
 import { putInUnit, type Output } from "./unit-writes.js";
 import { guardPath, readCheckedFile } from "./trust-guards.js";
+import { readHeldSync } from "@studio/contracts/src/held-files.mjs";
 
 /** One line spoken: its files, where its sound goes, and what its record says. */
 export interface SpokenLine {
@@ -28,7 +29,7 @@ export interface SpokenLine {
 /** How often takes.json is read again when another process changes it meanwhile. */
 const TRIES = 5;
 
-const bytesOf = (file: Output): Buffer => (file.temporary !== undefined ? readFileSync(file.temporary) : Buffer.from(file.content as Uint8Array));
+const bytesOf = (file: Output): Buffer => (file.temporary !== undefined ? readHeldSync("media", file.temporary) : Buffer.from(file.content as Uint8Array));
 
 /** The lines as they are and as they will be, for `takesFollowing`. */
 async function asSpoken(dir: string, lines: readonly SpokenLine[]): Promise<NewNarration[]> {

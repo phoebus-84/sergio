@@ -9,9 +9,10 @@
 // and no rented machine starts until a person has looked at it.
 // ---------------------------------------------------------------------------
 
-import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { MachineError, readLeases, type Lease } from "@av/machines";
+import { HeldUnread, askHeldTextSync } from "@studio/contracts/src/held-files.mjs";
 
 export const LEASES_RELATIVE = join(".render", "leases");
 /** Machines stopped whose cost is not yet settled in every ledger their lease named (rented-ledger.ts). */
@@ -38,10 +39,12 @@ export function writeRecord(file: string, record: unknown): void {
 export function readRecord<T>(libraryRoot: string, file: string, is: (value: any) => boolean): T | null {
   let value: unknown;
   try {
-    value = JSON.parse(readFileSync(file, "utf-8"));
+    const text = askHeldTextSync("record", file, shown(libraryRoot, file));
+    if (text === null) return null;
+    value = JSON.parse(text);
     if (!is(value)) throw new Error("it is not a record of its kind");
   } catch (e) {
-    if (isGone(e)) return null;
+    if (e instanceof HeldUnread) throw new MachineError("bad-record", e.message);
     throw new MachineError("bad-record", `${shown(libraryRoot, file)} cannot be read: ${why(e)}`);
   }
   return value as T;

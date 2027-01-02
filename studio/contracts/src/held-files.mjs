@@ -12,7 +12,8 @@
 // (ADR-0139). test/level-files-readers.test.mjs holds the modules to it.
 // ---------------------------------------------------------------------------
 
-import { readRegularFile, readRegularFileSync } from "./regular-file.mjs";
+import { lstatSync } from "node:fs";
+import { hashRegularFile, readRegularFile, readRegularFileSync, whyNotRead } from "./regular-file.mjs";
 
 const KiB = 1024;
 const MiB = 1024 * KiB;
@@ -54,3 +55,51 @@ export const readHeldTextSync = (kind, file) => readHeldSync(kind, file).toStrin
 export const readHeld = (kind, file) => readRegularFile(file, { maxBytes: mostOf(kind) });
 /** The same, as text. */
 export const readHeldText = async (kind, file) => (await readHeld(kind, file)).toString("utf-8");
+
+/** A file that is there and cannot be read, by the name `shown`: what it says is not known, and it is not taken for none. */
+export class HeldUnread extends Error {
+  constructor(shown, cause) {
+    super(cause === null ? `${shown} is not there` : `${shown} cannot be read: ${whyNotRead(cause)}. A person puts the file right, or takes it away, and the same can be asked again`, { cause });
+    this.name = "HeldUnread";
+    this.shown = shown;
+  }
+}
+
+/** Null where nothing is at `file`; where something is, `error` as it is said. A link to nothing is something, and so is a file where a folder of its path would be. */
+function unreadAt(file, shown, error) {
+  if (error?.code === "ENOENT" && !lstatSync(file, { throwIfNoEntry: false })) return null;
+  throw new HeldUnread(shown, error);
+}
+/** What the file of `kind` at `file` holds, for whoever says what it could not read: null where there is none, and HeldUnread, which calls it `shown`, where there is one that cannot be read. */
+export function askHeldSync(kind, file, shown) {
+  try {
+    return readHeldSync(kind, file);
+  } catch (error) {
+    return unreadAt(file, shown, error);
+  }
+}
+/** The same, as text. */
+export const askHeldTextSync = (kind, file, shown) => askHeldSync(kind, file, shown)?.toString("utf-8") ?? null;
+/** The same, for code that can wait. */
+export const askHeld = (kind, file, shown) => readHeld(kind, file).catch((error) => unreadAt(file, shown, error));
+/** The same of a file that must be there: HeldUnread says that it is not. */
+export function needHeldSync(kind, file, shown) {
+  const held = askHeldSync(kind, file, shown);
+  if (held === null) throw new HeldUnread(shown, null);
+  return held;
+}
+export async function needHeld(kind, file, shown) {
+  const held = await askHeld(kind, file, shown);
+  if (held === null) throw new HeldUnread(shown, null);
+  return held;
+}
+/** Its sha256 in hex, a piece at a time: for a file of which nothing else is wanted. */
+export async function needHeldHash(kind, file, shown, { signal } = {}) {
+  try {
+    return await hashRegularFile(file, { maxBytes: mostOf(kind), signal });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    unreadAt(file, shown, error);
+    throw new HeldUnread(shown, null);
+  }
+}

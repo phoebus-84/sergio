@@ -6,10 +6,11 @@
 // encodes H.264 with FFmpeg. No generated code or shell fragments are run.
 // ---------------------------------------------------------------------------
 
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { spawn, spawnSync } from "node:child_process";
 import * as path from "node:path";
 import { ffmpegOf } from "@av/media-input/programs";
+import { needHeld } from "@studio/contracts/src/held-files.mjs";
 
 export type VectorProperty = "x" | "y" | "rotation" | "scaleX" | "scaleY" | "opacity";
 export type VectorEasing = "linear" | "ease-in" | "ease-out" | "ease-in-out" | "hold";
@@ -191,7 +192,7 @@ export function parseVectorAnimationSpec(value: unknown): VectorAnimationSpec {
 }
 
 export async function loadVectorAnimationSpec(specPath: string): Promise<VectorAnimationSpec> {
-  return parseVectorAnimationSpec(JSON.parse(await readFile(specPath, "utf-8")));
+  return parseVectorAnimationSpec(JSON.parse((await needHeld("record", specPath, path.basename(specPath))).toString("utf-8")));
 }
 
 function easedProgress(progress: number, easing: VectorEasing): number {

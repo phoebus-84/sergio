@@ -1,7 +1,7 @@
 // Publish new media without clobbering assets, sidecars or evidence. Rendering
 // happens in a private directory on the destination filesystem. Failed jobs
 // leave no final asset, so the same name can be retried.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { ATTRIBUTIONS_FILE, EVIDENCE_DIR, PROVENANCE_SUFFIX, validateMediaProvenance, type MediaProvenance } from "@studio/contracts/src/media-provenance.mjs";
 import { placeAsked, putFile, putMade, takeAway } from "@studio/contracts/src/guarded-write.mjs";
@@ -10,6 +10,7 @@ import { orKept } from "./or-kept.js";
 import { reportMaking } from "@studio/contracts/src/write-ledger.mjs";
 import { writeAttributions } from "./archive-media.js";
 import { assertMediaAllowed, assertMediaQuality, mediaHash, mediaPath, verifyMediaEvidence, type MediaRules } from "./media-integrity.js";
+import { needHeldHash, needHeldSync } from "@studio/contracts/src/held-files.mjs";
 
 export function newMediaName(name: string): void {
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name)) throw new Error("invalid asset name");
@@ -32,7 +33,7 @@ export async function publishMedia(workspace: string, folder: string, name: stri
     const { record, evidenceText } = await reportMaking(scratch, () => build(file, scratch));
     const problems = validateMediaProvenance(record);
     if (problems.length) throw new Error(`invalid produced provenance: ${problems[0]!.message}`);
-    if (record.file.path !== path || mediaHash(readFileSync(file)) !== record.file.hash) throw new Error("produced media does not match provenance");
+    if (record.file.path !== path || `sha256:${await needHeldHash("media", file, path)}` !== record.file.hash) throw new Error("produced media does not match provenance");
     assertMediaAllowed(record.licence, rules); assertMediaQuality(record, rules);
     verifyMediaEvidence(record, evidenceText);
     const evidence = mediaPath(workspace, record.evidence.path);
@@ -41,10 +42,10 @@ export async function publishMedia(workspace: string, folder: string, name: stri
     await orKept(here, workspace, [{ path, temporary: file }, { path: recordPath, content: recordText }, { path: record.evidence.path, content: evidenceText }], () => {
       for (const each of [evidence, sidecar, target, mediaPath(workspace, ATTRIBUTIONS_FILE)]) placeAsked(each);
       if (existsSync(evidence)) {
-        if (mediaHash(readFileSync(evidence)) !== record.evidence.hash) throw new Error("existing evidence hash mismatch");
+        if (mediaHash(needHeldSync("record", evidence, record.evidence.path)) !== record.evidence.hash) throw new Error("existing evidence hash mismatch");
       } else {
         try { putFile(evidence, evidenceText, { fresh: true }); }
-        catch (error) { if (!existsSync(evidence) || mediaHash(readFileSync(evidence)) !== record.evidence.hash) throw error; }
+        catch (error) { if (!existsSync(evidence) || mediaHash(needHeldSync("record", evidence, record.evidence.path)) !== record.evidence.hash) throw error; }
       }
       try {
         putMade(file, target, { fresh: true }); published = true;
@@ -62,6 +63,6 @@ export async function publishMedia(workspace: string, folder: string, name: stri
 
 export function producedRecord(file: string, path: string, source: Omit<MediaProvenance, "file" | "evidence" | "retrievedAt">,
   evidenceText: string, facts: Omit<MediaProvenance["file"], "path" | "hash" | "bytes">): MediaProvenance {
-  const bytes = readFileSync(file), hash = mediaHash(evidenceText);
+  const bytes = needHeldSync("media", file, path), hash = mediaHash(evidenceText);
   return { ...source, file: { path, hash: mediaHash(bytes), bytes: bytes.length, ...facts }, retrievedAt: new Date().toISOString(), evidence: { path: `${EVIDENCE_DIR}/${hash.slice(7)}.json`, hash } };
 }

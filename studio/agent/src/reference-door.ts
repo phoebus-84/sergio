@@ -22,13 +22,14 @@
 // declaration) is not seen here.
 // ---------------------------------------------------------------------------
 
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, readSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { LOCATIONS_DIR } from "@studio/contracts/src/layout.mjs";
 import { MODEL_ROLES } from "@studio/contracts/src/model-roles.mjs";
 import { referenceLook, researchLevel, type ReferenceLook } from "@studio/contracts/src/research.mjs";
 import { GUIDANCE_REFUSED, REFERENCE_AS_GUIDANCE } from "./reference-guidance.js";
 import { TOOL_ROLES } from "./tool-roles.js";
+import { openRegularFileSync, readRegularFileSync } from "@studio/contracts/src/regular-file.mjs";
 
 /**
  * The parameters that may name a reference-only picture, by tool, each with
@@ -275,7 +276,7 @@ function listed(file: string): string[] | string | null {
   let head: string;
   let size: number;
   try {
-    const fd = openSync(file, "r");
+    const fd = openRegularFileSync(file);
     try {
       const bytes = Buffer.alloc(4096);
       head = bytes.toString("utf-8", 0, readSync(fd, bytes, 0, bytes.length, 0));
@@ -290,7 +291,7 @@ function listed(file: string): string[] | string | null {
   const playlist = first.startsWith("#EXTM3U");
   if (!playlist && !/^(ffconcat\s+version\b|file\s+\S)/.test(first)) return null;
   if (size > LONGEST_LIST) return "it is too long, so what it names";
-  const lines = readFileSync(file, "utf-8").replace(/^\uFEFF/, "").split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== "");
+  const lines = readRegularFileSync(file, { maxBytes: LONGEST_LIST }).toString("utf-8").replace(/^\uFEFF/, "").split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== "");
   const names = playlist
     ? lines.flatMap((line) => (line.startsWith("#") ? [...line.matchAll(/URI="([^"]*)"/g)].map((one) => one[1]!) : [line]))
     : lines.flatMap((line) => (/^file\s/.test(line) ? [unquoted(line.slice(4).trim())] : []));

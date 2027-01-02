@@ -44,7 +44,7 @@ const APART = {
   "sheet-reviews.mjs": ["of journal.mjs, which only its appendJournalEvent is used of: by budget-said.mjs", ""],
   "agent-mode.mjs": ["of settings-said.mjs, which hands it the texts it reads", ""],
   "regular-file.mjs": ["of budget-said.mjs and held-files.mjs, for who cannot wait; what it has for who can asks by the gate", "closeSync×4 copyFileSync fstatSync openSync readSync×2"],
-  "held-files.mjs": ["of what reads a file of a level: by regular-file.mjs", ""],
+  "held-files.mjs": ["of what reads a file of a level: by regular-file.mjs; and, for a tool that cannot wait, whether anything is there", "lstatSync"],
   "ledger-lock.mjs": ["of journal.mjs, which takes the unit's lock for a line near the end of its journal, or long", "mkdir"],
   "journal-put.mjs": ["of journal.mjs: the look at how long a journal is and the line are one step, once its folder was asked for through the gate", "closeSync×2 fstatSync×3 ftruncateSync openSync×2 readSync writeSync"],
   "journal-open.mjs": ["of journal.mjs, of a journal near its end alone, which cannot wait between the count and the line", "closeSync fstatSync readSync"],
