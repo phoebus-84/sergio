@@ -26,7 +26,7 @@
 // ---------------------------------------------------------------------------
 
 import { GatewayError } from "../errors/index.js";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -48,6 +48,7 @@ import { OneAtATime } from "./one-at-a-time.js";
 import type { SessionHandle, SessionIdentity } from "./process-manager.js";
 import { turnContext, turnFor } from "./turns.js";
 import { NO_TURN_FILES, type TurnFiles, type UnitTurns } from "./turn-files.js";
+import { removeOwnFolder } from "../lib/own-folder.js";
 import { modelNamed, RunChoiceKeeper, type AgentModel, type ModelsSaid, type SessionRuns } from "./run-choice.js";
 
 export interface CodexManagerOptions {
@@ -464,7 +465,7 @@ class CodexSession {
     readonly client: CodexClient,
     readonly stateDir: string,
     private readonly publish: (type: string, data: Record<string, unknown>) => void,
-    private readonly stderr: (line: string) => void,
+    readonly stderr: (line: string) => void,
     private readonly runChoice: RunChoiceKeeper = new RunChoiceKeeper("codex", "next-turn", null, async () => ({ models: [] })),
     readonly turns: UnitTurns = NO_TURN_FILES.session(episodeSlug),
   ) {
@@ -1273,7 +1274,7 @@ export class CodexSessionManager implements AgentSessionManager {
     client.on("exit", (exit) => {
       session.exited(exit);
       session.turns.close();
-      rmSync(stateDir, { recursive: true, force: true });
+      removeOwnFolder(stateDir, stderr);
       if (this.sessions.get(episodeSlug) !== session) return;
       this.sessions.delete(episodeSlug);
       if (session.threadId) this.resumable.set(episodeSlug, session.threadId);
@@ -1297,7 +1298,7 @@ export class CodexSessionManager implements AgentSessionManager {
       const reason = error instanceof Error ? error.message : String(error);
       const said = client.lastStderr;
       await client.shutdown().catch(() => {});
-      rmSync(stateDir, { recursive: true, force: true });
+      removeOwnFolder(stateDir, stderr);
       this.startRefused = null;
       // Refused before it was started, in the gateway's own words.
       if (error instanceof GatewayError) {
@@ -1379,7 +1380,7 @@ export class CodexSessionManager implements AgentSessionManager {
     const gone = session.client.shutdown().catch(() => {});
     session.turns.close(gone);
     await gone;
-    rmSync(session.stateDir, { recursive: true, force: true });
+    removeOwnFolder(session.stateDir, session.stderr);
     this.options.bus.publish(createEvent("pi", "session-closed", { backend: "codex", episodeSlug, sessionId: session.identity.sessionId }, episodeSlug));
   }
 

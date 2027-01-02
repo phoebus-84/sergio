@@ -21,6 +21,7 @@ import fastifyStatic from "@fastify/static";
 import fastifyMultipart from "@fastify/multipart";
 import { registerUnreadGuard, registerWorkspaceFileRoutes } from "./routes/workspace-files.js";
 import { proxyUrl, registerMediaRoutes } from "./routes/media.js";
+import { UPLOAD_LIMITS } from "./lib/multipart-files.js";
 import { MediaMeasures } from "./workspace/media-measures.js";
 import { MediaProxies } from "./workspace/media-proxies.js";
 import { registerAssetRoutes } from "./routes/assets.js";
@@ -516,10 +517,7 @@ export async function createGateway(
     });
 
   // ── Serve library assets as static files ─────────────────────────────
-  // Uploads are capped so a stray request cannot fill the library's disk.
-  await app.register(fastifyMultipart, {
-    limits: { fileSize: 512 * 1024 * 1024, files: 20 },
-  });
+  await app.register(fastifyMultipart, { limits: UPLOAD_LIMITS });
 
   // The library's files, to a signed address or the Authorization header
   // (#221, ADR-0071). @fastify/static only sends the file the mount has

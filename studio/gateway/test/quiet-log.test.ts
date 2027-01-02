@@ -81,10 +81,26 @@ describe("the gateway's log at its lowest level", () => {
     const res = await fetch(`${base}${unit}/upload`, { method: "POST", headers: operator(), body: form });
     expect(res.status, await res.text()).toBe(201);
     await written(from, "request completed");
-    // The plugin says what it reads the request with: the line is there, its headers' names too.
-    expect(lines.slice(from).join("")).toContain("busboyOptions");
-    expect(lines.slice(from).join("")).toContain("multipart/form-data");
+    // The gateway reads the body itself, and not by the plugin, whose line at this level holds every header's name.
+    expect(lines.slice(from).join("")).toContain("/upload");
+    expect(lines.slice(from).join("")).not.toMatch(/busboyOptions|multipart\/form-data/);
     expect(saying(from)).toEqual([]);
+  });
+
+  it("says an upload refused, and no header it was sent with", async () => {
+    const file = (name: string): string => `--b\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\n\r\nsome\r\n`;
+    for (const [body, type, status] of [
+      [`${file("a")}${file("b").slice(0, -4)}`, "; boundary=b", 400], [file("a"), "", 400], [`--b\r\nContent-Disposition: form-data; name="dir"\r\nsome\r\n${file("a")}--b--\r\n`, "; boundary=b", 400],
+      [`${file("")}--b--\r\n`, "; boundary=b", 400], [`${file("a").repeat(21)}--b--\r\n`, "; boundary=b", 413],
+    ] as const) {
+      const from = lines.length;
+      const res = await fetch(`${base}${unit}/upload`, { method: "POST", headers: { ...operator(), "content-type": `multipart/form-data${type}` }, body });
+      expect(res.status, await res.text()).toBe(status);
+      await written(from, "request completed");
+      expect(lines.slice(from).join("")).toContain("/upload");
+      expect(lines.slice(from).join("")).not.toMatch(/busboyOptions|multipart\/form-data|x-api-key|x-operator-signature/);
+      expect(saying(from)).toEqual([]);
+    }
   });
 
   it("says JSON sent and refused, a read, and a preflight", async () => {

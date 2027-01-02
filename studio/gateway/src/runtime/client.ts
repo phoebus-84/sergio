@@ -13,8 +13,7 @@
 // init and resolve — which the service does not own.
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { hearPipes } from "../lib/pipes.js";
-import { createInterface } from "node:readline";
+import { eachLine, hearPipes } from "../lib/pipes.js";
 import { createRequire } from "node:module";
 import { ownRuntime } from "@av/start-environment/runtime";
 import { ErrorCode, GatewayError, withoutLibraryPlace } from "../errors/index.js";
@@ -284,14 +283,12 @@ export class RuntimeClient {
       }, timeoutMs);
 
       // Collect stdout
-      const rl = createInterface({ input: proc.stdout! });
-      rl.on("line", (line) => {
+      eachLine(proc.stdout!, (line) => {
         stdout += line + "\n";
       });
 
       // Collect stderr
-      const errRl = createInterface({ input: proc.stderr! });
-      errRl.on("line", (line) => {
+      eachLine(proc.stderr!, (line) => {
         stderr += line + "\n";
       });
 

@@ -234,5 +234,7 @@ export class AgentChooser {
         throw error;
       },
     );
+    // Who only reads the last choice waits for none: whoever does is told.
+    this.making.catch(() => undefined);
   }
 }
