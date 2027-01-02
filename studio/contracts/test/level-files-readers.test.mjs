@@ -21,7 +21,7 @@ const OPENS = ["readFileSync", "readFile", "createReadStream", "openSync", "open
 /** Modules that open a file themselves, and why each may; and how many times each call is written in it. One more is looked at here before it is there. */
 const APART = {
   // The reader itself, and the gate it is asked through.
-  "contracts/src/regular-file.mjs": ["the reader", "copyFileSync openSync"],
+  "contracts/src/regular-file.mjs": ["the reader", "copyFile copyFileSync openSync"],
   "contracts/src/read-checked.mjs": ["the reader, of a path held to its level", "open openSync"],
   "contracts/src/disk.mjs": ["the gate: what it opens, it opens as the reader does", "createReadStream×2 open×2"],
   // What opens without waiting and looks at what it opened, with a rule of its own besides.

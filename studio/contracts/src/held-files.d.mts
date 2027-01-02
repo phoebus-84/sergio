@@ -14,3 +14,22 @@ export declare function readHeldTextSync(kind: HeldKind, file: string): string;
 /** The same, for code that can wait. */
 export declare function readHeld(kind: HeldKind, file: string): Promise<Buffer>;
 export declare function readHeldText(kind: HeldKind, file: string): Promise<string>;
+
+/** A file that is there and cannot be read: `message` names it, says why, and what a person does. */
+export declare class HeldUnread extends Error {
+  constructor(shown: string, cause: unknown);
+  readonly code: "HELD_UNREAD";
+  /** What the file is called in `message`. */
+  readonly shown: string;
+}
+/** What a file holds, called `shown` in what is said of it: null where there is none; throws HeldUnread where there is one that cannot be read. */
+export declare function askHeldSync(kind: HeldKind, file: string, shown: string): Buffer | null;
+/** The same, as text. */
+export declare function askHeldTextSync(kind: HeldKind, file: string, shown: string): string | null;
+/** The same, for code that can wait. */
+export declare function askHeld(kind: HeldKind, file: string, shown: string): Promise<Buffer | null>;
+/** The same of a file that must be there: HeldUnread says that it is not. */
+export declare function needHeldSync(kind: HeldKind, file: string, shown: string): Buffer;
+export declare function needHeld(kind: HeldKind, file: string, shown: string): Promise<Buffer>;
+/** Its sha256 in hex, a piece at a time. */
+export declare function needHeldHash(kind: HeldKind, file: string, shown: string, options?: { signal?: AbortSignal }): Promise<string>;
