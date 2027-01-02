@@ -90,7 +90,6 @@ const WAITED = {
   "gateway/src/workspace/media-measures.ts": "createReadStream",
   "gateway/src/workspace/media-proxies.ts": "createReadStream",
   "gateway/src/workspace/scene-spine.ts": "readFile",
-  "gateway/src/workspace/uiignore.ts": "readFile",
   "runtime/src/execution/declared-outputs.ts": "readFile",
   "runtime/src/execution/journal-review-gate.ts": "readFile",
   "runtime/src/execution/pairings.ts": "readFile×3",

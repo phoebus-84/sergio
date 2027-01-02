@@ -461,7 +461,7 @@ export async function listDirectory(
         continue;
       }
       const isDir = entry.isDirectory();
-      const ignored = rules.isIgnored(abs, isDir);
+      const ignored = await rules.isIgnored(abs, isDir);
       if (ignored && !rules.inherited) ignoredCount += 1;
       if (ignored && !showIgnored) continue;
       out.push({

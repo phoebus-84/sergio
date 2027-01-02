@@ -359,6 +359,13 @@ drafts/
 
 As in `.gitignore`, a comment takes a line of its own.
 
+A `.uiignore` is read up to 32 KiB, and a line of one up to 1 KiB: a file that is
+longer, or is no regular file, is not applied, and a line that is longer is passed
+over alone. Those of a folder and of the folders above it are applied up to 64 KiB
+together, the channel's first. Where holding the files against the lines would be
+some seconds of work, the lines are not applied to what is left of the listing, and
+it shows that. The studio's defaults always are.
+
 A folder that is left out is not opened, so nothing inside it can be brought
 back, as with git. A `.uiignore` is a text file like any other: open it in the
 studio, edit it, save, and the tree follows. Only the listing reads these

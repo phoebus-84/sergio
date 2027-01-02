@@ -21,6 +21,8 @@ const MiB = 1024 * KiB;
 /** Each kind of file: what it is, where it is kept in its level, and the most bytes it is read for. */
 export const HELD_FILES = Object.freeze({
   settings: { what: "a level's settings", at: ["settings.yaml"], most: MiB },
+  // The longest list of a well known kind of project is some 20 KiB. Each file listed is held against each line (ADR-0139).
+  ignore: { what: "what a listing leaves out", at: [".uiignore"], most: 32 * KiB },
   // One length for who runs it and for who judges by it: what one reads, the other does.
   pipeline: { what: "which pipeline a level declares, and a library's own pipelines", at: ["pipeline.yaml", "pipelines/*.yaml"], most: MiB },
   manifest: { what: "what a level of a film says of itself", at: ["film.yaml", "scene.yaml", "shot.yaml"], most: 4 * MiB },

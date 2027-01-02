@@ -22,6 +22,7 @@ const READ: Record<string, { file: string; by: Record<string, Request[]> }> = {
     "a series": [get(`${LEVELS["a series"]!.files}/journal`)],
     ...units((unit) => [get(`${unit}/status`), get(`${unit}/budget`)]),
   } },
+  "what a listing leaves out": { file: ".uiignore", by: Object.fromEntries(Object.entries(LEVELS).map(([level, { files }]) => [level, [get(`${files}/files`), get(`${files}/files?recursive=true`)]])) },
   "a pipeline.yaml": { file: "pipeline.yaml", by: {
     "a channel": [get(`${LEVELS["an episode"]!.unit}/status`)],
     "a series": [get(`${LEVELS["an episode"]!.unit}/status`), get(`${LEVELS["a series"]!.files}/episodes`)],

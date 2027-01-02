@@ -167,7 +167,7 @@ test("a copy is of a file alone, with its bytes and its mode", (t) => {
 test("each kind says what it is, where it is kept and how long it may be, and is read up to that", async (t) => {
   const MiB = 2 ** 20;
   assert.deepEqual(Object.fromEntries(Object.entries(HELD_FILES).map(([kind, { most }]) => [kind, most / MiB])), {
-    settings: 1, pipeline: 1, manifest: 4, style: 4, template: 16, who: 0.25, record: 8, spec: 8, assets: 64, cut: 64, journal: 64, media: Infinity,
+    settings: 1, ignore: 1 / 32, pipeline: 1, manifest: 4, style: 4, template: 16, who: 0.25, record: 8, spec: 8, assets: 64, cut: 64, journal: 64, media: Infinity,
   });
   const file = path.join(box(t), "a");
   for (const [kind, { what, at, most }] of Object.entries(HELD_FILES)) {
