@@ -33,7 +33,9 @@ export function filesSent<T>(request: FastifyRequest, placeOf: (dir: string, nam
   return new Promise((resolve, reject) => {
     const files: { place: Promise<T>; bytes: Buffer }[] = [];
     let dir = "";
+    let isRefused = false;
     const refuse = (error: unknown): void => {
+      isRefused = true;
       raw.unpipe();
       files.length = 0;
       reject(error);
@@ -60,7 +62,7 @@ export function filesSent<T>(request: FastifyRequest, placeOf: (dir: string, nam
       const pieces: Buffer[] = [];
       part.on("data", (piece: Buffer) => { pieces.push(piece); });
       part.on("end", () => {
-        file.bytes = Buffer.concat(pieces);
+        if (!isRefused) file.bytes = Buffer.concat(pieces);
         pieces.length = 0;
       });
       part.on("limit", () => refuse(new RequestFileTooLargeError()));

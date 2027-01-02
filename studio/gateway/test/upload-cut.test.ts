@@ -186,7 +186,14 @@ describe("the files of a body", () => {
     app.post("/", async (request) => (await files(request, { fileSize: 10 })).length);
     const ask = (body: string) => app.inject({ method: "POST", url: "/", headers: { "content-type": "multipart/form-data; boundary=b" }, payload: body });
     expect((await ask(`${HEAD("one")}${"x".repeat(10)}\r\n--b--\r\n`)).statusCode).toBe(200);
-    expect((await ask(`${HEAD("one")}${"x".repeat(11)}\r\n--b--\r\n`)).json()).toMatchObject({ error: "PAYLOAD_TOO_LARGE", message: "request file too large" });
+    const concat = vi.spyOn(Buffer, "concat");
+    try {
+      expect((await ask(`${HEAD("one")}${"x".repeat(11)}\r\n--b--\r\n`)).json()).toMatchObject({ error: "PAYLOAD_TOO_LARGE", message: "request file too large" });
+      // What is not taken is not made one either.
+      expect(concat.mock.results.filter(({ value }) => String(value) === "x".repeat(10))).toEqual([]);
+    } finally {
+      concat.mockRestore();
+    }
     await app.close();
   });
 
